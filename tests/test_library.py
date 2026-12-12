@@ -29,6 +29,7 @@ from librarian.core.selection import (
     ImportedBy,
     Imports,
     Locked,
+    Named,
     OfRole,
     One,
     Settings,
@@ -38,7 +39,7 @@ from librarian.core.selection import (
     import_graph,
 )
 from librarian.core.settings import KeyPath, config_settings, key_path
-from librarian.core.symbols import extract
+from librarian.core.symbols import TOPLEVEL, extract
 from librarian.core.tree import (
     Directory,
     Fault,
@@ -64,7 +65,7 @@ from tests.support import (
     tracked_file,
 )
 lazy from librarian.core.keys import Key
-lazy from librarian.core.selection import Selection
+lazy from librarian.core.selection import Selection, UnknownName
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import File
 
@@ -147,7 +148,7 @@ def _body(selection: Selection) -> FrozenList[Read]:
     return FrozenList((Read(selection=selection, aspect=Aspect.BODY),))
 
 
-def _key(keys: Keys, selection: Selection) -> Key:
+def _key(keys: Keys, selection: Selection) -> Key | UnknownName:
     return keys.key(RUN, reads=_body(selection))
 
 
@@ -264,7 +265,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     assert refreshed == replace(keys, librarian=edited, synced=_synced("9z"))
 
 
-def _digested(keys: Keys, digest: Digest) -> Key:
+def _digested(keys: Keys, digest: Digest) -> Key | UnknownName:
     inputs = FrozenOrderedDict(((InputName("schema"), digest),))
     run = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=inputs)
     return keys.key(run, reads=_body(_exactly(keys, "a.py")))
@@ -428,7 +429,7 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
     ))
 
 
-def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
+def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key | UnknownName]:
     return FrozenOrderedDict(
         (name, keys.key(RUN, reads=(read,)))
         for name, read in _claim_reads(keys).items()
@@ -489,3 +490,13 @@ def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
     alone = keys.covered_keys(RUN, coverages=keys.coverages((module,)))
     assert FrozenList(covered) == FrozenList((function, module))
     assert entry(covered, module) == entry(alone, module)
+
+
+def test_a_claim_naming_no_symbol_keys_as_the_unknown_name() -> None:
+    keys = _keys()
+    missing = Named(module="nowhere", qualname=TOPLEVEL)
+    known = Claimed(run=RUN, reads=_body(_exactly(keys, "a.py")))
+    unknown = Claimed(run=RUN, reads=_body(missing))
+    found = keys.keys((known, unknown))
+    assert found.get(unknown) == UnknownName(name=missing)
+    assert found.get(known) == keys.key(RUN, reads=known.reads)
