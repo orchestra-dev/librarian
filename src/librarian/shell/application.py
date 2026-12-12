@@ -292,8 +292,6 @@ class Holds(Protocol):
 class SymbolGraph(Protocol):
     def index_stamp(self) -> str | None: ...
 
-    def mounts(self) -> FrozenOrderedDict[str, str]: ...
-
     def load_index(self, stamp: str, *, contents: IndexContents) -> None: ...
 
     def stale(
@@ -356,6 +354,8 @@ class SymbolGraph(Protocol):
 
 class Index(Protocol):
     def stamp(self) -> str: ...
+
+    def mounts(self) -> FrozenOrderedDict[str, str]: ...
 
     def built(self) -> IndexMeta | None: ...
 
@@ -463,21 +463,19 @@ class Librarian:
         if reindexed:
             self.graph.load_index(stamp, contents=self.index.contents())
         checkout = self.checkout
-        installed = InstalledFiles(files=self.graph.mounts())
+        mounted = InstalledFiles(files=self.index.mounts())
         present = (
             checkout.stats(graphed(checkout.tracked_files(status=status)))
-            | installed.stats()
+            | mounted.stats()
         )
         stale = self.graph.stale(present)
         paths = FrozenList(stale)
         read = read_files(
             stale,
             contents=checkout.contents(
-                FrozenList(
-                    path for path in paths if path not in installed.files
-                )
+                FrozenList(path for path in paths if path not in mounted.files)
             )
-            | installed.contents(paths),
+            | mounted.contents(paths),
         )
         return Refresh(
             files=self.graph.store(present, read=read), reindexed=reindexed
@@ -515,7 +513,7 @@ class Librarian:
     def _mounted(self) -> FrozenList[RepoPath]:
         return FrozenList(
             path
-            for text in self.graph.mounts()
+            for text in self.index.mounts()
             if isinstance(path := parse_path(text), RepoPath)
         )
 
@@ -763,7 +761,7 @@ class Librarian:
     def _same_files(self, tree: FileTree) -> bool:
         tracked = FrozenOrderedSet((
             *self.checkout.tracked_files(),
-            *self.graph.mounts(),
+            *self.index.mounts(),
         ))
         return tracked == FrozenOrderedSet(
             str(file.path) for file in tree_files(tree)
@@ -872,14 +870,14 @@ class Librarian:
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
-        installed = InstalledFiles(files=self.graph.mounts())
+        mounted = InstalledFiles(files=self.index.mounts())
         target = request.target
-        match installed.mounted(target), self.checkout.relative(target):
+        match mounted.mounted(target), self.checkout.relative(target):
             case str() as path, _:
                 return self._check_edit(
                     request,
                     path=path,
-                    current=installed.contents((path,)).get(path),
+                    current=mounted.contents((path,)).get(path),
                 )
             case None, str() as path:
                 return self._check_edit(

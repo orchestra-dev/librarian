@@ -1,5 +1,6 @@
 from dataclasses import field
 from typing import Final, final
+lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -18,8 +19,15 @@ from librarian.core.dependencies import (
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
 from librarian.core.keys import KeySession
 from librarian.core.packages import PackageName
-from librarian.core.selection import Closure, One, Uses, all_symbols, select
-from librarian.core.tree import File, Role, classify
+from librarian.core.selection import (
+    Closure,
+    One,
+    Uses,
+    all_symbols,
+    select,
+    symbols_of,
+)
+from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.infrastructure.index import CACHE_ENV
@@ -27,7 +35,15 @@ from librarian.shell.manifests import read_config, read_lock
 from tests.fakes import CallLog
 from tests.program import InProcessLaunch, claim
 from tests.scip_fixtures import Range, doc, index, occ
-from tests.support import commit, init, repo_path, stage, symbol, write_file
+from tests.support import (
+    commit,
+    entry,
+    init,
+    repo_path,
+    stage,
+    symbol,
+    write_file,
+)
 lazy from librarian.core.symbols import SymbolId
 
 COMMIT: Final = "1" * 40
@@ -121,7 +137,13 @@ class DependencyIndexer:
     def index(
         self, _root: Path, /, *, output: Path, **_options: object
     ) -> None:
+        self.log.add("index")
         _ = output.write_bytes(REPO_INDEX)
+
+    def dependency_runs(self) -> int:
+        return sum(
+            1 for each in self.log.calls if each.method == "index_dependency"
+        )
 
     def index_dependency(
         self, _root: Path, /, *, dependency: Dependency, output: Path
@@ -130,7 +152,7 @@ class DependencyIndexer:
         _ = output.write_bytes(STD_INDEX)
 
 
-def _install(root: Path, name: str, files: FrozenOrderedDict[str, str]) -> None:
+def _install(root: Path, name: str, files: Mapping[str, str]) -> None:
     info = f"{SITE}/{name}-0.1.0.dist-info"
     write_file(root, f"{info}/METADATA", f"Name: {name}\nVersion: 0.1.0\n")
     write_file(root, f"{info}/RECORD", "".join(f"{path},,\n" for path in files))
@@ -188,31 +210,46 @@ def _session(found: Librarian) -> KeySession:
     return session
 
 
-def _closure(start: SymbolId, *, session: KeySession) -> FrozenOrderedSet[str]:
-    graph = session.graph
-    selection = Closure(
+def _reach(start: SymbolId, *, session: KeySession) -> Closure:
+    return Closure(
         step=Uses(
-            of=One(symbol=graph.by_id[start]), within=all_symbols(session.tree)
+            of=One(symbol=entry(session.graph.by_id, start)),
+            within=all_symbols(session.tree),
         )
     )
-    return FrozenOrderedSet(
-        str(node.id)
-        for node in select(selection, tree=session.tree, graph=graph)
-        if not isinstance(node, File)
+
+
+def _closure(start: SymbolId, *, session: KeySession) -> FrozenOrderedSet[str]:
+    found = select(
+        _reach(start, session=session), tree=session.tree, graph=session.graph
     )
+    return FrozenOrderedSet(str(each.id) for each in symbols_of(found))
+
+
+def _uses(
+    start: SymbolId, *, session: KeySession
+) -> FrozenOrderedSet[SymbolId]:
+    return FrozenOrderedSet(
+        edge.dst for edge in entry(session.graph.uses, start)
+    )
+
+
+def _imported(path: str, *, session: KeySession) -> FrozenOrderedSet[str]:
+    found = entry(session.graph.files.imports, repo_path(path))
+    return FrozenOrderedSet(str(each) for each in found)
+
+
+def _mounted_name(path: RepoPath) -> str | None:
+    match path.parts:
+        case ["@deps", name, _, *_]:
+            return name
+        case _:
+            return None
 
 
 def _keys(session: KeySession) -> FrozenList[str]:
     reads = FrozenList(
-        Read(
-            selection=Closure(
-                step=Uses(
-                    of=One(symbol=session.graph.by_id[start]),
-                    within=all_symbols(session.tree),
-                )
-            ),
-            aspect=Aspect.BODY,
-        )
+        Read(selection=_reach(start, session=session), aspect=Aspect.BODY)
         for start in (MAKE, OTHER)
     )
     return FrozenList(read_digests(reads, session=session).values())
@@ -299,20 +336,17 @@ def test_repository_code_has_edges_into_a_git_dependency(
         indexer=DependencyIndexer(),
     )
     session = _session(found)
-    uses = FrozenOrderedSet(edge.dst for edge in session.graph.uses[MAKE])
-    assert MOUNTED_LIST in uses
+    assert MOUNTED_LIST in _uses(MAKE, session=session)
+    assert MOUNTED_SIZE in _uses(OTHER, session=session)
     assert _closure(MAKE, session=session) >= FrozenOrderedSet((
         str(MOUNTED_LIST),
         str(MOUNTED_BASE),
     ))
-    imports = session.graph.files.imports
-    assert (
-        repo_path("@deps/std/std/collections.py")
-        in imports[repo_path("app.py")]
+    assert "@deps/std/std/collections.py" in _imported(
+        "app.py", session=session
     )
-    assert (
-        repo_path("@deps/std/std/base.py")
-        in imports[repo_path("@deps/std/std/collections.py")]
+    assert "@deps/std/std/base.py" in _imported(
+        "@deps/std/std/collections.py", session=session
     )
     assert session.tree.file(repo_path("@deps/std/std/base.py")) == File(
         path=repo_path("@deps/std/std/base.py"),
@@ -330,9 +364,9 @@ def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
         )
     )
     mounted = FrozenOrderedSet(
-        path.parts[1]
+        name
         for path in session.tree.nodes
-        if len(path.parts) > 2 and path.parts[0] == "@deps"
+        if (name := _mounted_name(path)) is not None
     )
     assert mounted == FrozenOrderedSet(("std",))
 
@@ -348,10 +382,8 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
     second = _session(
         _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
     )
-    assert len(indexer.log.calls) == 1
-    assert MOUNTED_LIST in FrozenOrderedSet(
-        edge.dst for edge in second.graph.uses[MAKE]
-    )
+    assert indexer.dependency_runs() == 1
+    assert MOUNTED_LIST in _uses(MAKE, session=second)
     assert _closure(MAKE, session=first) == _closure(MAKE, session=second)
 
 
@@ -365,7 +397,7 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     _changed_std(root)
     changed = _session(_opened(root, cache=cache, indexer=indexer))
     after_make, after_other = _keys(changed)
-    assert len(indexer.log.calls) == 2
+    assert indexer.dependency_runs() == 2
     assert after_make != make
     assert after_other == other
 

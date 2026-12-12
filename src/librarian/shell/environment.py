@@ -51,7 +51,7 @@ def _located(found: metadata.PathDistribution) -> Installed:
     return Installed(
         name=distribution_name(found.name),
         version=found.version,
-        location=str(Path(found.locate_file("")).resolve()),
+        location=str(Path(str(found.locate_file(""))).resolve()),
         files=FrozenList(str(path) for path in found.files or ()),
     )
 

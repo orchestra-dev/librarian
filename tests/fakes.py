@@ -575,9 +575,6 @@ class FakeGraph:
     def index_stamp(self) -> str | None:
         return self._stamp
 
-    def mounts(self) -> FrozenOrderedDict[str, str]:
-        return FrozenOrderedDict()
-
     def load_index(self, stamp: str, *, contents: IndexContents) -> None:
         self._stamp = stamp
         self._edges = contents.edges
@@ -770,9 +767,15 @@ class FakeIndex:
     stamped: str = INDEX_STAMP
     failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
+    mounted: FrozenOrderedDict[str, str] = field(
+        default_factory=FrozenOrderedDict
+    )
 
     def stamp(self) -> str:
         return self.stamped
+
+    def mounts(self) -> FrozenOrderedDict[str, str]:
+        return self.mounted
 
     def built(self) -> IndexMeta | None:
         return self.stored.meta if self.present else None

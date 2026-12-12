@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.dependencies import PYTHON_SOURCES
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
 
@@ -104,7 +105,7 @@ PYTHON_INDEXER: Final = Indexer(
     tool=Tool.NPX,
     setup=FrozenList(),
     command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
-    suffixes=FrozenOrderedSet((".py", ".pyi")),
+    suffixes=PYTHON_SOURCES,
     names=FrozenOrderedSet(),
     needs_tsconfig=False,
     runs_in_uv=True,

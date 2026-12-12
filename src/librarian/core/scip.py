@@ -55,7 +55,6 @@ from librarian.core.symbols import (
     signature_of,
 )
 from librarian.core.tree import RepoPath, parse_path
-lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.symbols import Symbol
 
 DEFINITION: Final = 0x1
@@ -210,7 +209,6 @@ class IndexMeta:
     commit: str | None
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
-    dependencies: FrozenList[Dependency] = FrozenList()
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)

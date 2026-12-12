@@ -270,7 +270,6 @@ class WireIndexMeta:
     commit: str | None
     files: Listed[WireSnapshot]
     commands: Listed[str]
-    dependencies: Listed[WireDependency]
 
     @property
     def meta(self) -> IndexMeta:
@@ -278,9 +277,6 @@ class WireIndexMeta:
             commit=self.commit,
             files=FrozenList(each.snapshot for each in self.files),
             commands=self.commands,
-            dependencies=FrozenList(
-                each.dependency for each in self.dependencies
-            ),
         )
 
 
@@ -289,7 +285,6 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         commit=meta.commit,
         files=FrozenList(map(_wire_snapshot, meta.files)),
         commands=meta.commands,
-        dependencies=FrozenList(map(_wire_dependency, meta.dependencies)),
     )
 
 
@@ -341,6 +336,7 @@ class TsconfigFile:
 
 
 type Packages = Listed[Package]
+type WireDependencies = Listed[WireDependency]
 NO_ENVIRONMENT: Final = PythonEnvironment(
     paths=FrozenList(), packages=FrozenList()
 )
@@ -350,6 +346,7 @@ CONFIG: Final = TypeAdapter(PyrightFile)
 TSCONFIG_FILE: Final = TypeAdapter(TsconfigFile)
 ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
 PACKAGES: Final = TypeAdapter[Packages](Packages)
+DEPENDENCIES: Final = TypeAdapter[WireDependencies](WireDependencies)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 SOURCE: Final = "source"
 INDEX: Final = "index.scip"
@@ -586,7 +583,7 @@ class ProcessIndexer:
             )
         )
 
-    def _indexed(
+    def index_target(
         self, root: Path, *, plan: IndexPlan, target: Target, output: Path
     ) -> None:
         _ = FrozenList(
@@ -608,7 +605,7 @@ class ProcessIndexer:
         _ = FrozenList(part.unlink() for part in parts)
 
     def index(self, root: Path, *, plan: IndexPlan, output: Path) -> None:
-        self._indexed(
+        self.index_target(
             root,
             plan=plan,
             target=Target(source=root, project=root.name, version=self.version),
@@ -618,7 +615,7 @@ class ProcessIndexer:
     def index_dependency(
         self, root: Path, *, dependency: Dependency, output: Path
     ) -> None:
-        replace(self, workdir=output.parent)._indexed(
+        replace(self, workdir=output.parent).index_target(
             root,
             plan=dependency_plan(),
             target=Target(
@@ -653,17 +650,20 @@ class DependencyIndexes:
 
     def mounted(self, dependency: Dependency) -> Mounted | None:
         entry = self.entry(dependency)
-        meta = _decoded(read_optional(entry / META_FILE))
-        data = read_optional(entry / INDEX)
-        if meta is None or data is None:
-            return None
-        return Mounted(
-            dependency=dependency,
-            documents=mounted(
-                unwrapped(decode_index(data)), dependency=dependency
-            ),
-            meta=meta,
-        )
+        match (
+            _decoded(read_optional(entry / META_FILE)),
+            read_optional(entry / INDEX),
+        ):
+            case IndexMeta() as meta, bytes() as data:
+                return Mounted(
+                    dependency=dependency,
+                    documents=mounted(
+                        unwrapped(decode_index(data)), dependency=dependency
+                    ),
+                    meta=meta,
+                )
+            case _:
+                return None
 
     def _staged(self, dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
         source = self.entry(dependency) / SOURCE
@@ -719,7 +719,7 @@ class DependencyIndexes:
 @record
 class IndexFiles:
     path: Path
-    dependencies: DependencyIndexes
+    cache: DependencyIndexes
     launch: Launch = launch_detached
 
     @classmethod
@@ -730,7 +730,28 @@ class IndexFiles:
             path=Path(override)
             if override
             else database.with_name("index.scip"),
-            dependencies=DependencyIndexes(path=cache),
+            cache=DependencyIndexes(path=cache),
+        )
+
+    @property
+    def dependencies_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.deps.json")
+
+    def dependencies(self) -> FrozenList[Dependency]:
+        data = read_optional(self.dependencies_path)
+        if data is None:
+            return FrozenList()
+        try:
+            wire = DEPENDENCIES.validate_json(data)
+        except ValidationError:
+            return FrozenList()
+        return FrozenList(each.dependency for each in wire)
+
+    def mounts(self) -> FrozenOrderedDict[str, str]:
+        return FrozenOrderedDict(
+            (str(path), str(PurePosixPath(dependency.location, file)))
+            for dependency in self.dependencies()
+            for path, file in dependency.mounts().items()
         )
 
     @property
@@ -805,13 +826,10 @@ class IndexFiles:
         meta = self.meta()
         found = FrozenList(
             each
-            for dependency in meta.dependencies
-            if (each := self.dependencies.mounted(dependency)) is not None
+            for dependency in self.dependencies()
+            if (each := self.cache.mounted(dependency)) is not None
         )
-        full = replace(
-            merged(meta, mounted=FrozenList(each.meta for each in found)),
-            dependencies=FrozenList(each.dependency for each in found),
-        )
+        full = merged(meta, mounted=FrozenList(each.meta for each in found))
         documents = FrozenList((
             *unwrapped(decode_index(data)),
             *(doc for each in found for doc in each.documents),
@@ -827,12 +845,8 @@ class IndexFiles:
         *,
         commands: Sequence[str],
         sources: Mapping[str, bytes],
-        dependencies: Sequence[Dependency] = (),
     ) -> IndexMeta:
-        meta = replace(
-            index_meta(commit, commands=commands, sources=sources),
-            dependencies=FrozenList(dependencies),
-        )
+        meta = index_meta(commit, commands=commands, sources=sources)
         _ = self.meta_path.write_bytes(META.dump_json(wire_index_meta(meta)))
         return meta
 
@@ -875,6 +889,17 @@ class IndexFiles:
                 FailedBuild(commit=taken.commit, commands=plan.commands)
             )
         _ = staging.replace(self.path)
+        _ = self.dependencies_path.write_bytes(
+            DEPENDENCIES.dump_json(
+                FrozenList(
+                    _wire_dependency(dependency)
+                    for dependency in taken.dependencies
+                    if self.cache.build(
+                        root, dependency=dependency, indexer=indexer
+                    )
+                )
+            )
+        )
         indexed = FrozenOrderedSet(self.indexed_paths())
         meta = self.write_meta(
             taken.commit,
@@ -883,13 +908,6 @@ class IndexFiles:
                 (path, data)
                 for path, data in taken.sources.items()
                 if path in indexed
-            ),
-            dependencies=FrozenList(
-                dependency
-                for dependency in taken.dependencies
-                if self.dependencies.build(
-                    root, dependency=dependency, indexer=indexer
-                )
             ),
         )
         self.failed_path.unlink(missing_ok=True)

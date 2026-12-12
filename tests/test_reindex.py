@@ -25,7 +25,7 @@ FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
 def _files(tmp_path: Path) -> IndexFiles:
     return IndexFiles(
         path=tmp_path / "index.scip",
-        dependencies=DependencyIndexes(path=tmp_path / "deps"),
+        cache=DependencyIndexes(path=tmp_path / "deps"),
     )
 
 

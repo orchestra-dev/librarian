@@ -97,7 +97,7 @@ class FakeLauncher:
 def _files(tmp_path: Path) -> IndexFiles:
     return IndexFiles(
         path=tmp_path / "out" / "index.scip",
-        dependencies=DependencyIndexes(path=tmp_path / "deps"),
+        cache=DependencyIndexes(path=tmp_path / "deps"),
     )
 
 
@@ -167,13 +167,13 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     shared = DependencyIndexes(path=cache)
     default = IndexFiles.beside(database, override=None, cache=cache)
     assert default == IndexFiles(
-        path=tmp_path / "db" / "index.scip", dependencies=shared
+        path=tmp_path / "db" / "index.scip", cache=shared
     )
     assert IndexFiles.beside(database, override="", cache=cache) == default
     chosen = IndexFiles.beside(
         database, override=str(tmp_path / "x.scip"), cache=cache
     )
-    assert chosen == IndexFiles(path=tmp_path / "x.scip", dependencies=shared)
+    assert chosen == IndexFiles(path=tmp_path / "x.scip", cache=shared)
     assert ProcessIndexer.beside(database) == ProcessIndexer(
         cache=tmp_path / "db" / "indexers",
         workdir=tmp_path / "db" / "scip-python",
@@ -291,6 +291,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     assert _all_started(starter)
     assert sorted(path.name for path in files.path.parent.iterdir()) == [
         "index.scip",
+        "index.scip.deps.json",
         "index.scip.json",
         "index.scip.lock",
     ]
@@ -434,7 +435,7 @@ class EditingIndex:
     def index_dependency(
         self, _root: Path, /, *, output: Path, **_options: object
     ) -> None:
-        _ = output.write_bytes(billing_index())
+        _ = output.write_bytes(self.source.read_bytes())
 
 
 def _taken(root: Path, *paths: str) -> BuildSources:
