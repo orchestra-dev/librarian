@@ -61,11 +61,11 @@ from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
     PROVENANCE,
     entry,
+    ran_case,
     regular,
     repo_path,
     symbol,
     tracked_file,
-    ran_case,
 )
 lazy from librarian.core.selection import Selection, UnknownName
 lazy from librarian.core.symbols import Symbol
@@ -466,9 +466,7 @@ def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
         test=test.path,
         content=Digest("3c"),
         commit=Commit("recorded"),
-        cases=ran_case(
-            "tests/test_a.py::test_f", ran=(symbol("a.py::f"),)
-        ),
+        cases=ran_case("tests/test_a.py::test_f", ran=(symbol("a.py::f"),)),
     )
     keys = _opened(
         FakeApplication(

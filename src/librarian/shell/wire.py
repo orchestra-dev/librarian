@@ -1,6 +1,7 @@
 from functools import lru_cache
 from types import GenericAlias
 from typing import Annotated, Final, Literal, assert_never, final, get_args
+lazy from collections.abc import Iterable, Sequence
 
 from pydantic import (
     AfterValidator,
@@ -13,7 +14,7 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.digests import Digest
@@ -37,8 +38,6 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
-lazy from collections.abc import Iterable, Sequence
-
 lazy from librarian.core.holds import Intent
 lazy from librarian.core.outcomes import Outcome
 lazy from librarian.core.symbols import Declaration, Symbol
@@ -366,19 +365,12 @@ def wire_intent(intent: Intent) -> WireAuto | WireStated:
 type WireIndex = Annotated[int, Field(ge=0)]
 
 
-def _at[T](listed: Sequence[T], *, indices: Iterable[int]) -> FrozenOrderedSet[T]:
+def _at[T](
+    listed: Sequence[T], *, indices: Iterable[int]
+) -> FrozenOrderedSet[T]:
     return FrozenOrderedSet(
         listed[index] for index in indices if index < len(listed)
     )
-
-
-def _indices[T](
-    listed: Sequence[T], *, items: Iterable[T]
-) -> FrozenList[int]:
-    positions = FrozenOrderedDict(
-        (item, index) for index, item in enumerate(listed)
-    )
-    return FrozenList(positions[item] for item in items)
 
 
 @final
@@ -418,28 +410,6 @@ class WireRecording:
                 for each in self.cases
             ),
         )
-
-
-def wire_recording(recording: Recording) -> WireRecording:
-    symbols = FrozenList(recording.symbols)
-    opened = FrozenList(recording.opened)
-    return WireRecording(
-        test=recording.test,
-        content=recording.content,
-        commit=recording.commit,
-        symbols=symbols,
-        opened=opened,
-        cases=FrozenList(
-            WireCase(
-                test=each.test,
-                case=each.case,
-                body=each.body,
-                ran=_indices(symbols, items=each.symbols),
-                opened=_indices(opened, items=each.opened),
-            )
-            for each in recording.cases
-        ),
-    )
 
 
 @final

@@ -24,11 +24,12 @@ from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.packages import DuplicatePackage
 from librarian.core.tree import ROOT, File, InvalidPath, RepoPath, Segment
 from librarian.shell.application import (
-    CaseRun,
     DB_ENV,
+    CaseRun,
     Librarian,
     index_stale,
     record_run,
+    recorded,
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.wire import Listed
@@ -397,10 +398,9 @@ def _picked(librarian: Librarian, *, replay: Replay) -> Picked:
 
 def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
     dumped = _ran(dumps / commit)
-    record_run(
+    found = recorded(
         librarian,
-        run=commit,
-        ran=FrozenList(
+        runs=FrozenList(
             CaseRun(
                 path=Path(each.path),
                 test=each.test,
@@ -411,6 +411,7 @@ def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
             for each in dumped
         ),
     )
+    record_run(librarian, run=commit, recordings=found)
 
 
 def _by_keys(

@@ -91,7 +91,15 @@ from librarian.shell.infrastructure.shared.database import (
     one,
     transaction,
 )
-from librarian.shell.wire import Listed, WireId, WirePath
+from librarian.shell.wire import (
+    Listed,
+    WireCase,
+    WireId,
+    WirePath,
+    WireRecording,
+    read_path,
+    read_symbol_id,
+)
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
@@ -207,19 +215,9 @@ CREATE TABLE IF NOT EXISTS graph_cases (
     symbol TEXT NOT NULL,
     params TEXT,
     body   TEXT NOT NULL,
+    ran    TEXT NOT NULL,
+    opened TEXT NOT NULL,
     PRIMARY KEY (test, name)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS graph_ran (
-    test   TEXT NOT NULL,
-    name   TEXT NOT NULL,
-    symbol TEXT NOT NULL,
-    PRIMARY KEY (test, name, symbol)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS graph_opened (
-    test TEXT NOT NULL,
-    name TEXT NOT NULL,
-    path TEXT NOT NULL,
-    PRIMARY KEY (test, name, path)
 ) WITHOUT ROWID;
 """
 DECLARATIONS: Final = dumps((
@@ -236,10 +234,6 @@ FORGET_RESOLVED: Final = FrozenList((
     "DELETE FROM graph_resolved WHERE path IN (SELECT value FROM json_each(?))",
     "DELETE FROM graph_file_imports WHERE path IN (SELECT value FROM json_each(?))",
     "DELETE FROM graph_third_party WHERE path IN (SELECT value FROM json_each(?))",
-))
-RERECORDED: Final = FrozenList((
-    "DELETE FROM graph_ran WHERE test = ? AND name = ?",
-    "DELETE FROM graph_opened WHERE test = ? AND name = ?",
 ))
 DROP: Final = """
 DROP TABLE IF EXISTS graph_files;
@@ -279,25 +273,32 @@ class RecordingRow:
 
 @final
 @record
-class CaseRow:
-    name: str
+class SharedCaseRow:
     symbol: WireId
     params: str | None
     body: Digest
+    ran: Json[Listed[str]]
+    opened: Json[Listed[str]]
 
 
 @final
 @record
-class RanRow:
-    name: str
+class CaseRow:
     symbol: WireId
+    params: str | None
+    body: Digest
+    ran: Json[Listed[WireId]]
+    opened: Json[Listed[WirePath]]
 
-
-@final
-@record
-class OpenedRow:
-    name: str
-    path: WirePath
+    @property
+    def case(self) -> CaseRecording:
+        return CaseRecording(
+            test=self.symbol,
+            case=self.params,
+            body=self.body,
+            symbols=FrozenOrderedSet(self.ran),
+            opened=FrozenOrderedSet(self.opened),
+        )
 
 
 @final
@@ -734,12 +735,10 @@ type RecordingRows = Listed[RecordingRow]
 RECORDINGS: Final = TypeAdapter[RecordingRows](RecordingRows)
 type RecordedTestRows = Listed[RecordedTestRow]
 RECORDED_TESTS: Final = TypeAdapter[RecordedTestRows](RecordedTestRows)
+type SharedCaseRows = Listed[SharedCaseRow]
+SHARED_CASES: Final = TypeAdapter[SharedCaseRows](SharedCaseRows)
 type CaseRows = Listed[CaseRow]
 CASES: Final = TypeAdapter[CaseRows](CaseRows)
-type RanRows = Listed[RanRow]
-RAN: Final = TypeAdapter[RanRows](RanRows)
-type OpenedRows = Listed[OpenedRow]
-OPENED: Final = TypeAdapter[OpenedRows](OpenedRows)
 type ExactnessRows = Listed[Exactness]
 EXACTNESS: Final = TypeAdapter[ExactnessRows](ExactnessRows)
 
@@ -1195,9 +1194,7 @@ def _keep_environment(db: Connection, *, environment: Environment) -> None:
 
 
 def _case_name(case: CaseRecording) -> str:
-    return (
-        str(case.test) if case.case is None else f"{case.test}[{case.case}]"
-    )
+    return str(case.test) if case.case is None else f"{case.test}[{case.case}]"
 
 
 def _recording(db: Connection, *, test: RepoPath) -> Recording | None:
@@ -1207,53 +1204,64 @@ def _recording(db: Connection, *, test: RepoPath) -> Recording | None:
         sql="SELECT test, content, at FROM graph_recordings WHERE test = ?",
         parameters=(str(test),),
     )
-    cases = fetch(
-        db,
-        adapter=CASES,
-        sql="SELECT name, symbol, params, body FROM graph_cases WHERE test = ? ORDER BY name",
-        parameters=(str(test),),
-    )
-    ran = group(
-        FrozenList(
-            (row.name, row.symbol)
-            for row in fetch(
-                db,
-                adapter=RAN,
-                sql="SELECT name, symbol FROM graph_ran WHERE test = ? ORDER BY name, symbol",
-                parameters=(str(test),),
-            )
-        )
-    )
-    opened = group(
-        FrozenList(
-            (row.name, row.path)
-            for row in fetch(
-                db,
-                adapter=OPENED,
-                sql="SELECT name, path FROM graph_opened WHERE test = ? ORDER BY name, path",
-                parameters=(str(test),),
-            )
-        )
-    )
+    cases = fetch(db, adapter=CASES, sql=CASES_SQL, parameters=(str(test),))
     match found:
         case RecordingRow(test=test_path, content=content, at=at):
             return Recording(
                 test=test_path,
                 content=content,
                 commit=at,
-                cases=FrozenList(
-                    CaseRecording(
-                        test=row.symbol,
-                        case=row.params,
-                        body=row.body,
-                        symbols=FrozenOrderedSet(ran.get(row.name, ())),
-                        opened=FrozenOrderedSet(opened.get(row.name, ())),
-                    )
-                    for row in cases
-                ),
+                cases=FrozenList(row.case for row in cases),
             )
         case _:
             return None
+
+
+CASES_SQL: Final = "SELECT symbol, params, body, ran, opened FROM graph_cases WHERE test = ? ORDER BY name"
+
+
+def _positions(listed: Iterable[str]) -> FrozenOrderedDict[str, int]:
+    return FrozenOrderedDict(
+        (item, index) for index, item in enumerate(FrozenOrderedSet(listed))
+    )
+
+
+def _shared(db: Connection, *, recorded: RecordingRow) -> WireRecording:
+    cases = fetch(
+        db,
+        adapter=SHARED_CASES,
+        sql=CASES_SQL,
+        parameters=(str(recorded.test),),
+    )
+    ran = _positions(each for row in cases for each in row.ran)
+    paths = FrozenOrderedDict(
+        (text, path)
+        for row in cases
+        for text in row.opened
+        if isinstance(path := read_path(text), RepoPath)
+    )
+    opened = _positions(paths)
+    return WireRecording(
+        test=recorded.test,
+        content=recorded.content,
+        commit=recorded.at,
+        symbols=FrozenList(map(read_symbol_id, ran)),
+        opened=FrozenList(paths.values()),
+        cases=FrozenList(
+            WireCase(
+                test=row.symbol,
+                case=row.params,
+                body=row.body,
+                ran=FrozenList(ran[each] for each in row.ran),
+                opened=FrozenList(
+                    found
+                    for each in row.opened
+                    if (found := opened.get(each)) is not None
+                ),
+            )
+            for row in cases
+        ),
+    )
 
 
 @final
@@ -1482,23 +1490,13 @@ class GraphStore:
                 fixtures=_fixture_uses(db),
             )
 
-    def record(
-        self,
-        run: str,
-        *,
-        recordings: Sequence[Recording],
-        share: Callable[[Sequence[Recording]], None],
-    ) -> None:
+    def record(self, run: str, *, recordings: Sequence[Recording]) -> None:
         cases = FrozenList(
             (str(each.test), _case_name(case), case)
             for each in recordings
             for case in each.cases
         )
         with transaction(self.path) as db:
-            for stale in RERECORDED:
-                _ = db.executemany(
-                    stale, ((test, name) for test, name, _ in cases)
-                )
             _ = db.executemany(
                 "INSERT OR REPLACE INTO graph_recordings VALUES (?, ?, ?, ?)",
                 (
@@ -1507,34 +1505,34 @@ class GraphStore:
                 ),
             )
             _ = db.executemany(
-                "INSERT OR REPLACE INTO graph_cases VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO graph_cases VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
-                    (test, name, str(case.test), case.case, case.body)
+                    (
+                        test,
+                        name,
+                        str(case.test),
+                        case.case,
+                        case.body,
+                        _ids(case.symbols),
+                        _paths(map(str, case.opened)),
+                    )
                     for test, name, case in cases
                 ),
             )
-            _ = db.executemany(
-                "INSERT OR IGNORE INTO graph_ran VALUES (?, ?, ?)",
-                (
-                    (test, name, str(symbol_id))
-                    for test, name, case in cases
-                    for symbol_id in case.symbols
-                ),
-            )
-            _ = db.executemany(
-                "INSERT OR IGNORE INTO graph_opened VALUES (?, ?, ?)",
-                (
-                    (test, name, str(path))
-                    for test, name, case in cases
-                    for path in case.opened
-                ),
-            )
-            merged = (_recording(db, test=each.test) for each in recordings)
-            share(FrozenList(each for each in merged if each is not None))
 
     def recording(self, test: RepoPath) -> Recording | None:
         with connect(self.path) as db:
             return _recording(db, test=test)
+
+    def shared_of(self, run: str) -> FrozenList[WireRecording]:
+        with connect(self.path) as db:
+            recorded = fetch(
+                db,
+                adapter=RECORDINGS,
+                sql="SELECT test, content, at FROM graph_recordings WHERE run = ? ORDER BY test",
+                parameters=(run,),
+            )
+            return FrozenList(_shared(db, recorded=row) for row in recorded)
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId]
@@ -1543,7 +1541,7 @@ class GraphStore:
             found = fetch(
                 db,
                 adapter=RECORDED_TESTS,
-                sql="SELECT r.test, r.content, (SELECT json_group_array(DISTINCT g.symbol) FROM graph_ran g WHERE g.test = r.test AND g.symbol IN (SELECT value FROM json_each(?))) AS ran FROM graph_recordings r ORDER BY r.test",
+                sql="SELECT r.test, r.content, (SELECT json_group_array(DISTINCT j.value) FROM graph_cases c, json_each(c.ran) j WHERE c.test = r.test AND j.value IN (SELECT value FROM json_each(?))) AS ran FROM graph_recordings r ORDER BY r.test",
                 parameters=(_ids(symbol_ids),),
             )
         return FrozenList(row.recorded for row in found)

@@ -41,12 +41,12 @@ from librarian.core.tree import file_tree
 from tests.support import (
     PROVENANCE,
     entry,
+    ran_case,
     regular,
     repo_path,
     symbol,
     symbols,
     tracked_file,
-    ran_case,
 )
 lazy from librarian.core.keys import Key
 lazy from librarian.core.recordings import Coverage

@@ -12,7 +12,6 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import BuildSources, FailedBuild
-from librarian.core.symbols import body_of, extract
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -21,12 +20,14 @@ from librarian.core.scip import (
     index_meta,
     scip_edges,
 )
+from librarian.core.symbols import body_of, extract
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import (
     INDEXER_ENV,
     CaseRun,
     Librarian,
     record_run,
+    recorded,
 )
 from librarian.shell.infrastructure.index import unwrapped
 from librarian.shell.interfaces.mcp import claim_view
@@ -612,10 +613,9 @@ def _recorded(
     test: str,
     opened: Sequence[Path] = (),
 ) -> CaseRecording:
-    record_run(
+    ran = recorded(
         found,
-        run="run",
-        ran=FrozenList((
+        runs=FrozenList((
             CaseRun(
                 path=ROOT / "test_calc.py",
                 test=test,
@@ -625,6 +625,7 @@ def _recorded(
             ),
         )),
     )
+    record_run(found, run="run", recordings=ran)
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
     case = recording.case(symbol(f"{TEST_FILE}::{test}"), case=None)

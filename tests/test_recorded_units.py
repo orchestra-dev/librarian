@@ -4,6 +4,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import (
@@ -17,11 +18,7 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import CheckName, KeySession, Scope, Version
 from librarian.core.keys import Tool as Pinned
-from librarian.core.recordings import (
-    CaseRecording,
-    Recording,
-    reads_for_test,
-)
+from librarian.core.recordings import CaseRecording, Recording, reads_for_test
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -35,7 +32,6 @@ from librarian.core.selection import (
 )
 from librarian.core.symbols import body_of, extract
 from librarian.core.tree import RepoPath, file_tree
-from librarian.core import units
 from librarian.core.units import (
     Check,
     InFile,
@@ -60,6 +56,7 @@ from tests.support import (
     tracked_file,
 )
 lazy from librarian.core.keys import Key
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import File
 lazy from librarian.core.units import Subject
 
@@ -297,6 +294,7 @@ def test_scaled(value):
 CASE_SOURCES: Final = FrozenOrderedDict[str, str]((
     ("calc.py", CALC),
     (CASES_TEST, TEST_CALC),
+    ("rates.json", "2"),
 ))
 CASE_EDGES: Final = FrozenList((
     Edge(
@@ -316,27 +314,36 @@ CASES: Final = FrozenOrderedDict[tuple[str, str | None], str]((
 
 def _case_recording() -> Recording:
     found = extract(repo_path(CASES_TEST), source=TEST_CALC.encode())
+    module = symbol(f"{CASES_TEST}::<toplevel>")
+    imported = CaseRecording(
+        test=module,
+        case=None,
+        body=body_of(entry(found, module)),
+        symbols=FrozenOrderedSet(symbols("calc.py::<toplevel>")),
+        opened=FrozenOrderedSet((repo_path("rates.json"),)),
+    )
     return Recording(
         test=repo_path(CASES_TEST),
         content=Digest(TEST_CALC),
         commit=Commit("recorded"),
-        cases=FrozenList(
-            CaseRecording(
-                test=symbol(f"{CASES_TEST}::{test}"),
-                case=case,
-                body=body_of(entry(found, symbol(f"{CASES_TEST}::{test}"))),
-                symbols=FrozenOrderedSet(
-                    symbols(
-                        "calc.py::<toplevel>",
-                        ran,
-                        f"{CASES_TEST}::<toplevel>",
-                        f"{CASES_TEST}::{test}",
-                    )
-                ),
-                opened=FrozenOrderedSet(),
-            )
-            for (test, case), ran in CASES.items()
-        ),
+        cases=FrozenList((imported, *_cases(found))),
+    )
+
+
+def _cases(found: Mapping[SymbolId, Symbol]) -> FrozenList[CaseRecording]:
+    return FrozenList(
+        CaseRecording(
+            test=symbol(f"{CASES_TEST}::{test}"),
+            case=case,
+            body=body_of(entry(found, symbol(f"{CASES_TEST}::{test}"))),
+            symbols=FrozenOrderedSet(
+                symbols(
+                    ran, f"{CASES_TEST}::<toplevel>", f"{CASES_TEST}::{test}"
+                )
+            ),
+            opened=FrozenOrderedSet(),
+        )
+        for (test, case), ran in CASES.items()
     )
 
 
@@ -356,7 +363,10 @@ def _keyed_cases(
 ) -> FrozenOrderedDict[str, Key | Unsupported | UnknownName]:
     keys = _keys(sources, recordings, CASE_EDGES)
     wanted = FrozenOrderedDict(
-        (test if case is None else f"{test}[{case}]", _case_unit(keys, test, case))
+        (
+            test if case is None else f"{test}[{case}]",
+            _case_unit(keys, test, case),
+        )
         for test, case in CASES
     )
     keyed = keys.unit_keys(wanted.values())
@@ -385,6 +395,15 @@ def test_a_body_edit_rekeys_exactly_the_test_functions_that_ran_it() -> None:
     ))
 
 
+def test_a_file_the_test_module_opened_on_import_rekeys_all_its_tests() -> None:
+    assert _rekeyed("rates.json", "2", "3") == FrozenOrderedSet((
+        "test_double",
+        "test_triple",
+        "test_scaled[1]",
+        "test_scaled[2]",
+    ))
+
+
 def test_editing_a_test_function_keeps_its_siblings_keys() -> None:
     assert _rekeyed(
         CASES_TEST, "triple(1) == 3", "triple(2) == 6"
@@ -408,9 +427,7 @@ def _static_case(keys: Keys, test: str) -> Key:
     return fingerprint(claim, session=keys.session)
 
 
-def test_a_test_function_with_no_recording_keys_by_its_static_closure() -> (
-    None
-):
+def test_a_test_function_with_no_recording_keys_by_its_static_closure() -> None:
     keys = _keys(CASE_SOURCES, UNRECORDED, CASE_EDGES)
     assert entry(
         _keyed_cases(recordings=UNRECORDED), "test_double"

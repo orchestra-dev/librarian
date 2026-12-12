@@ -35,12 +35,12 @@ from tests.scip_fixtures import CALLER
 from tests.support import (
     BILLING,
     entry,
+    ran_case,
     repo_path,
     symbol,
     symbols,
     tracked_directory,
     tracked_file,
-    ran_case,
 )
 lazy from librarian.shell.infrastructure.graph import GraphStore
 
@@ -208,8 +208,8 @@ def _ran(
                 cases=ran_case(f"{TEST_FILE}::{test}", ran=symbols(*ran)),
             ),
         )),
-        share=partial(share, notes=notes),
     )
+    share(graph.shared_of("run"), notes=notes)
     found = graph.recording(TEST_FILE)
     assert found is not None
     shared = notes.get(Digest("1a"))

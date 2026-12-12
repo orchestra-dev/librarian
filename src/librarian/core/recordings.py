@@ -100,6 +100,22 @@ class Recording:
             None,
         )
 
+    @property
+    def module(self) -> CaseRecording | None:
+        return self.case(SymbolId(path=self.test, qualname=TOPLEVEL), case=None)
+
+    @property
+    def tests(self) -> FrozenList[CaseRecording]:
+        return FrozenList(
+            each for each in self.cases if each.test.qualname != TOPLEVEL
+        )
+
+    def running(self, symbol: SymbolId) -> FrozenList[CaseRecording]:
+        module = self.module
+        if module is not None and symbol in module.symbols:
+            return self.tests
+        return FrozenList(each for each in self.tests if symbol in each.symbols)
+
 
 def _holds(declaration: Declaration, *, line: int) -> bool:
     return declaration.span.start.line <= line <= declaration.span.end.line
@@ -159,18 +175,14 @@ def declared(symbols: Sequence[Symbol]) -> Declared:
 
 
 def ran(
-    found: Mapping[RepoPath, Sequence[Declaration]],
-    *,
-    starts: Sequence[Start],
+    found: Mapping[RepoPath, Sequence[Declaration]], *, starts: Sequence[Start]
 ) -> FrozenOrderedSet[SymbolId]:
     started = group(FrozenList((start.path, start) for start in starts))
     return FrozenOrderedSet(
         symbol_id
         for path, held in found.items()
         for symbol_id in _file_ran(
-            path,
-            found=held,
-            starts=FrozenList(started.get(path, ())),
+            path, found=held, starts=FrozenList(started.get(path, ()))
         )
     )
 
@@ -238,11 +250,7 @@ def _recorded(
             for read in _owned(owner, tree=session.tree)
         ),
         *own,
-        *(
-            read
-            for path in opened
-            for read in _opened(path, tree=session.tree)
-        ),
+        *(read for path in opened for read in _opened(path, tree=session.tree)),
     ))
 
 
@@ -286,6 +294,27 @@ def _static_case(test: Symbol, *, tree: FileTree) -> FrozenList[Read]:
     ))
 
 
+def _fresh(recorded: CaseRecording, *, graph: Graph) -> bool:
+    current = graph.by_id.get(recorded.test)
+    return current is not None and body_of(current) == recorded.body
+
+
+def _ran(
+    recording: Recording | None,
+    *,
+    test: SymbolId,
+    case: str | None,
+    graph: Graph,
+) -> FrozenList[CaseRecording] | None:
+    if recording is None:
+        return None
+    own, module = recording.case(test, case=case), recording.module
+    found = FrozenList(each for each in (module, own) if each is not None)
+    if own is None or not all(_fresh(each, graph=graph) for each in found):
+        return None
+    return found
+
+
 def reads_for_case(
     test: Symbol,
     *,
@@ -293,19 +322,15 @@ def reads_for_case(
     recording: Recording | None,
     session: KeySession,
 ) -> FrozenList[Read]:
-    found = (
-        recording.case(test.id, case=case) if recording is not None else None
+    found = _ran(recording, test=test.id, case=case, graph=session.graph)
+    if found is None:
+        return _static_case(test, tree=session.tree)
+    return _recorded(
+        _own(test),
+        symbols=(symbol for each in found for symbol in each.symbols),
+        opened=(path for each in found for path in each.opened),
+        session=session,
     )
-    match found:
-        case CaseRecording(body=body) as recorded if body == body_of(test):
-            return _recorded(
-                _own(test),
-                symbols=recorded.symbols,
-                opened=recorded.opened,
-                session=session,
-            )
-        case _:
-            return _static_case(test, tree=session.tree)
 
 
 @final

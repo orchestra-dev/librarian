@@ -9,7 +9,7 @@ from std.record import record
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.recordings import Covered
-from librarian.shell.application import CaseRun, record_run
+from librarian.shell.application import CaseRun, record_run, recorded, share_run
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at, make_repo
 from tests.support import FakeCode, commit, repo_path, tracked_file
@@ -47,10 +47,10 @@ def _record(repo: Path) -> None:
         )
         for path, name, line in RAN
     )
-    record_run(
-        librarian_at(repo),
-        run="recorded",
-        ran=FrozenList((
+    librarian = librarian_at(repo)
+    found = recorded(
+        librarian,
+        runs=FrozenList((
             CaseRun(
                 path=repo / TEST_FILE,
                 test="test_amount",
@@ -60,6 +60,8 @@ def _record(repo: Path) -> None:
             ),
         )),
     )
+    record_run(librarian, run="recorded", recordings=found)
+    share_run(librarian, run="recorded")
 
 
 def _clone(repo: Path, into: Path, *refspecs: str) -> Path:

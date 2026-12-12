@@ -1,7 +1,8 @@
-from os import PathLike, environ, fspath, getpid
+from os import PathLike, environ, fspath
 from pathlib import Path
-from sys import addaudithook, monitoring
+from sys import addaudithook, monitoring, prefix
 from typing import Final, final
+from uuid import uuid4
 lazy from collections.abc import Callable, Generator, Sequence
 lazy from types import CodeType
 
@@ -9,10 +10,18 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-lazy from librarian.shell.application import CaseRun, Librarian, record_run
+lazy from librarian.core.symbols import TOPLEVEL
+lazy from librarian.shell.application import (
+    CaseRun,
+    Librarian,
+    record_run,
+    recorded,
+    share_run,
+)
 
 TOOL: Final = "librarian"
-RUN_ENV: Final = "PYTEST_XDIST_TESTRUNUID"
+WORKER_ENV: Final = "PYTEST_XDIST_WORKER"
+RUN_ENV: Final = "LIBRARIAN_RECORDED_RUN"
 TOOL_IDS: Final = range(6)
 NAME: Final = "librarian-recorder"
 
@@ -42,6 +51,7 @@ class Window:
 
 
 EMPTY: Final = Window(codes=FrozenList(), opened=FrozenOrderedSet())
+ROOT: Final = "/"
 
 
 def _text(path: object) -> str | None:
@@ -81,9 +91,10 @@ class Recorder:
     def __init__(self, save: Save) -> None:
         self._save = save
         self._window: Window | None = None
-        self._collected = FrozenOrderedDict[Path, Window]()
         self._fixtures = FrozenOrderedDict[str, FrozenList[FixtureRun]]()
         self._runs = FrozenList[CaseRun]()
+        self._collected = FrozenOrderedDict[Path, Window]()
+        self._root = ROOT
         self._tool = _free_tool()
         addaudithook(lambda event, args: self._audit(event, args=args))
 
@@ -107,7 +118,8 @@ class Recorder:
             case _:
                 return
 
-    def pytest_configure(self) -> None:
+    def pytest_configure(self, config: pytest.Config) -> None:
+        self._root = str(config.rootpath)
         _ = monitoring.use_tool_id(self._tool, TOOL)
         _ = monitoring.register_callback(
             self._tool, monitoring.events.PY_START, self._started
@@ -123,7 +135,12 @@ class Recorder:
 
     def _started(self, code: CodeType, *_offset: int) -> object:
         window = self._window
-        if window is not None:
+        filename = code.co_filename
+        if (
+            window is not None
+            and filename.startswith(self._root)
+            and not filename.startswith(prefix)
+        ):
             self._window = Window(
                 codes=window.codes + FrozenList((code,)), opened=window.opened
             )
@@ -171,20 +188,6 @@ class Recorder:
             for code in fixture.codes
         )
 
-    def _ran(self, item: pytest.Function, *, window: Window) -> CaseRun:
-        collected = self._collected.get(item.path, EMPTY)
-        return CaseRun(
-            path=item.path,
-            test=_qualname(item),
-            case=_case(item),
-            codes=FrozenList((
-                *collected.codes,
-                *window.codes,
-                *self._fixture_codes(item),
-            )),
-            opened=FrozenOrderedSet((*collected.opened, *window.opened)),
-        )
-
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_protocol(
         self, item: pytest.Item
@@ -193,13 +196,65 @@ class Recorder:
         found = yield
         window = self._close()
         if isinstance(item, pytest.Function):
-            self._runs += FrozenList((self._ran(item, window=window),))
+            run = CaseRun(
+                path=item.path,
+                test=_qualname(item),
+                case=_case(item),
+                codes=window.codes + self._fixture_codes(item),
+                opened=window.opened,
+            )
+            self._runs += FrozenList((run,))
         return found
+
+    def _modules(self) -> FrozenList[CaseRun]:
+        ran = FrozenOrderedSet(run.path for run in self._runs)
+        return FrozenList(
+            CaseRun(
+                path=path,
+                test=str(TOPLEVEL),
+                case=None,
+                codes=window.codes,
+                opened=window.opened,
+            )
+            for path, window in self._collected.items()
+            if path in ran
+        )
 
     def pytest_sessionfinish(self) -> None:
         self._window = None
         self._stop()
-        self._save(self._runs)
+        self._save(FrozenList((*self._modules(), *self._runs)))
+
+
+@final
+@record
+class Recording:
+    librarian: Librarian
+    run: str
+
+    def __call__(self, runs: Sequence[CaseRun]) -> None:
+        found = recorded(self.librarian, runs=runs)
+        record_run(self.librarian, run=self.run, recordings=found)
+
+
+@final
+@record
+class Sharing:
+    recording: Recording
+
+    def __call__(self, runs: Sequence[CaseRun]) -> None:
+        self.recording(runs)
+        share_run(self.recording.librarian, run=self.recording.run)
+
+
+def _save(librarian: Librarian) -> Save:
+    match environ.get(WORKER_ENV), environ.get(RUN_ENV):
+        case str(), str() as run:
+            return Recording(librarian=librarian, run=run)
+        case _:
+            run = uuid4().hex
+            environ[RUN_ENV] = run
+            return Sharing(recording=Recording(librarian=librarian, run=run))
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -207,8 +262,5 @@ def pytest_configure(config: pytest.Config) -> None:
         case None:
             return
         case librarian:
-            run = environ.get(RUN_ENV) or str(getpid())
-            recorder = Recorder(
-                lambda ran: record_run(librarian, run=run, ran=ran)
-            )
+            recorder = Recorder(_save(librarian))
             _ = config.pluginmanager.register(recorder, NAME)

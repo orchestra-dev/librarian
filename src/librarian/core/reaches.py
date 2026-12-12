@@ -178,9 +178,8 @@ def _covering(
             return FrozenList(
                 Unit(check=by, subject=TestCase(test=test, case=case.case))
                 for recording in recordings.values()
-                for case in recording.cases
-                if symbol.id in case.symbols
-                and (test := graph.by_id.get(case.test)) is not None
+                for case in recording.running(symbol.id)
+                if (test := graph.by_id.get(case.test)) is not None
             )
         case _:
             return FrozenList()

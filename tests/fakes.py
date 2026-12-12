@@ -733,22 +733,17 @@ class FakeGraph:
     ) -> FrozenOrderedDict[SymbolId, int]:
         return self._walked(start_walk(symbol_ids, depth=depth), depth).reached
 
-    def record(
-        self,
-        _run: str,
-        /,
-        *,
-        recordings: Sequence[Recording],
-        share: Callable[[Sequence[Recording]], None],
-    ) -> None:
+    def record(self, _run: str, /, *, recordings: Sequence[Recording]) -> None:
         self._recordings = FrozenOrderedDict({
             **self._recordings,
             **{each.test: each for each in recordings},
         })
-        share(recordings)
 
     def recording(self, test: RepoPath) -> Recording | None:
         return self._recordings.get(test)
+
+    def shared_of(self, _run: str, /) -> FrozenList[WireRecording]:
+        return FrozenList()
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /

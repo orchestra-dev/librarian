@@ -41,8 +41,8 @@ from librarian.core.claims import (
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.dependencies import dependencies
 from librarian.core.digests import Digest, FileDigest, Mode
-from librarian.core.grouping import group
 from librarian.core.graph import Impact, affected_tests
+from librarian.core.grouping import group
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
     INDEXER_PINS,
@@ -126,7 +126,7 @@ from librarian.shell.infrastructure.notes import (
     sync,
 )
 from librarian.shell.manifests import read_config, read_lock, read_manifest
-from librarian.shell.wire import WireRecording, wire_recording
+from librarian.shell.wire import WireRecording
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.agents import Committer, Identity
@@ -149,7 +149,7 @@ lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import Declared, Start
+lazy from librarian.core.recordings import Start
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
@@ -279,9 +279,9 @@ class OutcomeStore(Protocol):
     def get(self, key: Key) -> Noted | None: ...
 
 
-def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
+def share(recordings: Sequence[WireRecording], *, notes: Notes) -> None:
     for each in recordings:
-        notes.put(each.content, value=wire_recording(each))
+        notes.put(each.content, value=each)
 
 
 type Planner = Callable[[KeySession, FrozenList[Held], int], ClaimPlan]
@@ -362,15 +362,12 @@ class SymbolGraph(Protocol):
     ) -> FrozenOrderedDict[SymbolId, int]: ...
 
     def record(
-        self,
-        run: str,
-        /,
-        *,
-        recordings: Sequence[Recording],
-        share: Callable[[Sequence[Recording]], None],
+        self, run: str, /, *, recordings: Sequence[Recording]
     ) -> None: ...
 
     def recording(self, test: RepoPath) -> Recording | None: ...
+
+    def shared_of(self, run: str, /) -> FrozenList[WireRecording]: ...
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
@@ -417,7 +414,7 @@ class CaseRun:
 @record
 class Recorded:
     commit: Commit
-    declared: Declared
+    started: FrozenOrderedDict[Start, FrozenOrderedSet[SymbolId]]
     bodies: FrozenOrderedDict[SymbolId, Digest]
     sources: FrozenOrderedDict[str, RepoPath]
     data: FrozenOrderedDict[Path, RepoPath]
@@ -1186,8 +1183,10 @@ def _case(
         test=test,
         case=run.case,
         body=found.bodies.get(test, NO_DIGEST),
-        symbols=ran(
-            found.declared, starts=_starts(run.codes, sources=found.sources)
+        symbols=FrozenOrderedSet(
+            symbol_id
+            for start in _starts(run.codes, sources=found.sources)
+            for symbol_id in found.started.get(start, ())
         ),
         opened=FrozenOrderedSet(
             datum
@@ -1225,42 +1224,54 @@ def _recording(
             return None
 
 
-def record_run(
-    librarian: Librarian, *, run: str, ran: Sequence[CaseRun]
-) -> None:
+def recorded(
+    librarian: Librarian, *, runs: Sequence[CaseRun]
+) -> FrozenList[Recording]:
     match librarian.checkout.head_commit():
         case None:
-            return
+            return FrozenList()
         case head:
             commit = Commit(head)
     checkout = librarian.checkout
     sources = _sources(
-        checkout, codes=(code for each in ran for code in each.codes)
+        checkout, codes=(code for each in runs for code in each.codes)
     )
     symbols = FrozenList(
         symbol
         for path in FrozenOrderedSet(sources.values())
         for symbol in librarian.symbols(str(path))
     )
+    held = declared(symbols)
     found = Recorded(
         commit=commit,
-        declared=declared(symbols),
+        started=FrozenOrderedDict(
+            (start, ran(held, starts=(start,)))
+            for start in _starts(
+                (code for each in runs for code in each.codes), sources=sources
+            )
+        ),
         bodies=FrozenOrderedDict(
             (symbol.id, body_of(symbol)) for symbol in symbols
         ),
         sources=sources,
         data=_data(
-            checkout, opened=(path for each in ran for path in each.opened)
+            checkout, opened=(path for each in runs for path in each.opened)
         ),
     )
     recordings = (
-        _recording(librarian, test=test, runs=runs, found=found)
-        for test, runs in group(
-            FrozenList((each.path, each) for each in ran)
+        _recording(librarian, test=test, runs=cases, found=found)
+        for test, cases in group(
+            FrozenList((each.path, each) for each in runs)
         ).items()
     )
-    librarian.graph.record(
-        run,
-        recordings=FrozenList(each for each in recordings if each is not None),
-        share=partial(share, notes=librarian.notes),
-    )
+    return FrozenList(each for each in recordings if each is not None)
+
+
+def record_run(
+    librarian: Librarian, *, run: str, recordings: Sequence[Recording]
+) -> None:
+    librarian.graph.record(run, recordings=recordings)
+
+
+def share_run(librarian: Librarian, *, run: str) -> None:
+    share(librarian.graph.shared_of(run), notes=librarian.notes)

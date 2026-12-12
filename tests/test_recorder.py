@@ -107,17 +107,22 @@ def _run(pytester: pytest.Pytester, test: str, *, passed: int = 1) -> Saved:
     return saved
 
 
+MODULE: Final = "test_calc.py::<toplevel>"
+COLLECTED: Final = (
+    MODULE,
+    FrozenList(("test_calc.py:<module>", "calc.py:<module>", "calc.py:Box")),
+)
+
+
 def test_a_test_function_records_the_code_it_ran_with_its_fixtures(
     pytester: pytest.Pytester,
 ) -> None:
     saved = _run(pytester, TEST)
     assert saved.ran == FrozenOrderedDict((
+        COLLECTED,
         (
             "test_calc.py::test_double",
             FrozenList((
-                "test_calc.py:<module>",
-                "calc.py:<module>",
-                "calc.py:Box",
                 "test_calc.py:value",
                 "test_calc.py:test_double",
                 "calc.py:double",
@@ -140,9 +145,10 @@ def test_a_test_function_records_only_what_it_ran(
     pytester: pytest.Pytester,
 ) -> None:
     assert _run(pytester, UNCALLED).ran == FrozenOrderedDict((
+        (MODULE, FrozenList(("test_calc.py:<module>",))),
         (
             "test_calc.py::test_nothing",
-            FrozenList(("test_calc.py:<module>", "test_calc.py:test_nothing")),
+            FrozenList(("test_calc.py:test_nothing",)),
         ),
     ))
 
@@ -150,12 +156,11 @@ def test_a_test_function_records_only_what_it_ran(
 def test_each_case_records_apart_with_the_fixtures_it_shares(
     pytester: pytest.Pytester,
 ) -> None:
-    collected = ("test_calc.py:<module>", "calc.py:<module>", "calc.py:Box")
     assert _run(pytester, SIBLINGS, passed=3).ran == FrozenOrderedDict((
+        COLLECTED,
         (
             "test_calc.py::test_double[1]",
             FrozenList((
-                *collected,
                 "test_calc.py:value",
                 "test_calc.py:test_double",
                 "calc.py:double",
@@ -165,7 +170,6 @@ def test_each_case_records_apart_with_the_fixtures_it_shares(
         (
             "test_calc.py::test_double[2]",
             FrozenList((
-                *collected,
                 "test_calc.py:test_double",
                 "calc.py:double",
                 "test_calc.py:value",
@@ -174,7 +178,6 @@ def test_each_case_records_apart_with_the_fixtures_it_shares(
         (
             "test_calc.py::test_box",
             FrozenList((
-                *collected,
                 "test_calc.py:test_box",
                 "calc.py:size",
                 "test_calc.py:value",
