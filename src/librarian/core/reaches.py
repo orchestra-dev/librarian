@@ -5,7 +5,14 @@ from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
 from librarian.core.recordings import reads_for_test
-from librarian.core.selection import Closure, Exactly, One, Uses, all_symbols
+from librarian.core.selection import (
+    Closure,
+    Defines,
+    Exactly,
+    One,
+    Uses,
+    all_symbols,
+)
 from librarian.core.units import (
     Composed,
     InFile,
@@ -68,6 +75,26 @@ def _local(subject: Subject) -> FrozenList[Read] | Unsupported:
             assert_never(subject)
 
 
+def _interface(
+    subject: Subject, *, tree: FileTree
+) -> FrozenList[Read] | Unsupported:
+    match subject:
+        case InFile(file=file):
+            own = Exactly(file=file)
+            uses = Closure(
+                step=Uses(of=Defines(of=own), within=all_symbols(tree))
+            )
+            return FrozenList((
+                Read(selection=own, aspect=Aspect.BODY),
+                Read(selection=uses, aspect=Aspect.SIGNATURE),
+                Read(selection=uses, aspect=Aspect.MEMBERS),
+            ))
+        case Whole() | InPart() | TestCase() | Mutant():
+            return Unsupported(reach=Interface(), subject=subject)
+        case _:
+            assert_never(subject)
+
+
 def _recorded(
     subject: Subject,
     *,
@@ -91,11 +118,13 @@ def _reached(
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject)
+        case Interface():
+            return _interface(unit.subject, tree=session.tree)
         case Recorded():
             return _recorded(
                 unit.subject, recordings=recordings, session=session
             )
-        case Interface() | Composed():
+        case Composed():
             return Unsupported(reach=reach, subject=unit.subject)
         case _:
             assert_never(reach)
