@@ -658,47 +658,101 @@ def _roots_by_target(
     )
 
 
+@final
+@record
+class _Layout:
+    files: FrozenOrderedSet[str]
+    python_packages: FrozenOrderedSet[str]
+    sources: FrozenList[str]
+    found_under: FrozenOrderedDict[str, FrozenOrderedSet[str]]
+
+
+def _layout(files: Sequence[str]) -> _Layout:
+    known = FrozenOrderedSet(files)
+    parents = FrozenList(PurePosixPath(path) for path in known)
+    return _Layout(
+        files=known,
+        python_packages=FrozenOrderedSet(
+            str(path.parent) for path in parents if path.name in PYTHON_PACKAGE
+        ),
+        sources=FrozenList(
+            FrozenOrderedSet(
+                str(parent)
+                for path in parents
+                for parent in path.parents
+                if parent.name == SOURCE_ROOT or parent.parent == MOUNTS
+            )
+        ),
+        found_under=_roots_by_target(known),
+    )
+
+
 def _resolutions(
     imports: Sequence[ImportedPath],
     *,
     files: Sequence[str],
     packages: PackageGraph,
 ) -> FrozenList[tuple[ImportedPath, FrozenList[str]]]:
-    known = FrozenOrderedSet(files)
-    parents = FrozenList(PurePosixPath(path) for path in known)
-    python_packages = FrozenOrderedSet(
-        str(path.parent) for path in parents if path.name in PYTHON_PACKAGE
-    )
-    sources = FrozenList(
-        FrozenOrderedSet(
-            str(parent)
-            for path in parents
-            for parent in path.parents
-            if parent.name == SOURCE_ROOT or parent.parent == MOUNTS
-        )
-    )
+    layout = _layout(files)
     roots = FrozenOrderedDict(
         (
             path,
             FrozenList(
-                _source_roots(path, packages=python_packages, sources=sources)
+                _source_roots(
+                    path,
+                    packages=layout.python_packages,
+                    sources=layout.sources,
+                )
             ),
         )
         for path in FrozenOrderedSet(found.path for found in imports)
     )
-    found_under = _roots_by_target(known)
     return FrozenList(
         (
             found,
             _resolved(
                 found,
                 roots=roots.get(found.path, ()),
-                files=known,
-                found_under=found_under,
+                files=layout.files,
+                found_under=layout.found_under,
                 packages=packages,
             ),
         )
         for found in imports
+    )
+
+
+def _package_root(package: Package) -> str:
+    return str(package.root.path) or CURRENT
+
+
+def module_files(
+    module: str, *, files: Sequence[str], packages: PackageGraph
+) -> FrozenOrderedSet[str]:
+    layout = _layout(files)
+    roots = FrozenList(
+        FrozenOrderedSet((
+            CURRENT,
+            *layout.sources,
+            *(_package_root(each) for each in packages.packages.values()),
+        ))
+    )
+    path = "/".join(module.split("."))
+    return FrozenOrderedSet(
+        found
+        for form in PYTHON_MODULE
+        for found in _resolved(
+            ImportedPath(
+                path=CURRENT,
+                target=form.format(path),
+                anchor=Anchor.SOURCES,
+                users=WHOLE_MODULE,
+            ),
+            roots=roots,
+            files=layout.files,
+            found_under=layout.found_under,
+            packages=packages,
+        )
     )
 
 

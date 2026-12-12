@@ -190,6 +190,17 @@ class Keys:
         claimed = holds.Claimed(run=run, reads=FrozenList(reads))
         return fingerprint(claimed.claim, session=self.session)
 
+    def unknown_names(
+        self, reads: Iterable[holds.Read]
+    ) -> FrozenList[selection.UnknownName]:
+        return FrozenList(
+            unknown
+            for read in reads
+            for unknown in selection.unknown_names(
+                read.selection, tree=self.tree, graph=self.session.graph
+            )
+        )
+
     def keys(
         self, claims: Iterable[holds.Claimed]
     ) -> FrozenOrderedDict[holds.Claimed, keys.Key]:
