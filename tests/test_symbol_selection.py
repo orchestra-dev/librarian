@@ -4,22 +4,27 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from hypothesis import given, strategies
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import Aspect, Read, read_digests
+from librarian.core.keys import KeySession
 from librarian.core.selection import (
     Closure,
     DefinedIn,
     Defines,
+    Dependencies,
     Exactly,
     Graph,
+    Named,
     Node,
     One,
     Selection,
     Under,
     Union,
+    UnknownName,
     UsedBy,
     Uses,
     all_symbols,
@@ -27,18 +32,28 @@ from librarian.core.selection import (
     import_graph,
     select,
     symbols_of,
+    unknown_names,
 )
 from librarian.core.symbols import (
     Function,
     Position,
+    QualName,
     Span,
     Symbol,
     SymbolId,
     extract,
+    parse_qualname,
 )
 from librarian.core.tree import File, file_tree
 from tests.recorded import recorded_repo
-from tests.support import repo_path, symbol, tracked_directory, tracked_file
+from tests.support import (
+    PROVENANCE,
+    repo_path,
+    symbol,
+    tracked_directory,
+    tracked_file,
+)
+lazy from librarian.core.keys import Key
 
 TREE: Final = file_tree(
     FrozenList(
@@ -102,6 +117,62 @@ def test_one_selects_the_symbol() -> None:
 def test_one_selects_the_current_symbol_with_its_id() -> None:
     stale = replace(HELPER, body=Digest("old"))
     assert _selected(One(symbol=stale)) == FrozenList((HELPER,))
+
+
+def _named(module: str, qualname: str) -> Named:
+    found = parse_qualname(qualname)
+    assert isinstance(found, QualName)
+    return Named(module=module, qualname=found)
+
+
+def test_named_selects_the_symbol_its_module_and_qualname_name() -> None:
+    assert _selected(_named("lib.c", "Model")) == _selected(One(symbol=MODEL))
+    assert _selected(_named("a", "run")) == FrozenList((RUN,))
+
+
+def test_named_finds_a_method_in_a_package_module() -> None:
+    tree = file_tree(
+        FrozenList(
+            repo_path(text)
+            for text in ("src/pkg/__init__.py", "src/pkg/mod/__init__.py")
+        )
+    )
+    method = _symbol("src/pkg/mod/__init__.py::Class.method")
+    graph = Graph.of(import_graph((), tree=tree), symbols=(method,), edges=())
+    assert select(
+        _named("pkg.mod", "Class.method"), tree=tree, graph=graph
+    ) == FrozenOrderedSet((method,))
+
+
+def _closure_keys(seed: Selection) -> FrozenList[Key]:
+    session = KeySession(
+        tree=TREE,
+        graph=GRAPH,
+        digests=FrozenOrderedDict(),
+        provenance=PROVENANCE,
+    )
+    reads = FrozenList(
+        Read(selection=Closure(step=step), aspect=Aspect.BODY)
+        for step in (
+            Dependencies(of=seed),
+            Uses(of=seed, within=EVERYTHING, kinds=CALLS),
+        )
+    )
+    return FrozenList(read_digests(reads, session=session).values())
+
+
+def test_a_closure_from_a_name_keys_like_the_closure_from_its_symbol() -> None:
+    assert _closure_keys(_named("a", "run")) == _closure_keys(One(symbol=RUN))
+
+
+def test_a_name_that_resolves_nowhere_is_reported() -> None:
+    missing = _named("lib.c", "absent")
+    selection = Union(parts=FrozenList((One(symbol=RUN), missing)))
+    assert _selected(missing) == FrozenList()
+    assert unknown_names(selection, tree=TREE, graph=GRAPH) == FrozenList((
+        UnknownName(name=missing),
+    ))
+    assert not unknown_names(_named("a", "run"), tree=TREE, graph=GRAPH)
 
 
 def test_defines_selects_the_symbols_of_the_files() -> None:

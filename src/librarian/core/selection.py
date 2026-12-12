@@ -1,11 +1,12 @@
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, final
+from typing import Final, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core import settings
 from librarian.core.edges import ALL_KINDS
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
@@ -17,7 +18,7 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
-from librarian.core.settings import Entry, Named, Setting
+from librarian.core.settings import Entry, Setting
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -31,10 +32,10 @@ from librarian.core.tree import (
     parse_path,
 )
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.imports import PartyUsers
+lazy from librarian.core.imports import PartyUsers, module_files
 lazy from librarian.core.lockfiles import Configs
 lazy from librarian.core.settings import ConfigKey, KeyPath
-lazy from librarian.core.symbols import Symbol, SymbolId
+lazy from librarian.core.symbols import QualName, Symbol, SymbolId
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
 PACKAGE_INIT: Final = Segment("__init__.py")
@@ -85,6 +86,24 @@ class ImportedBy:
 @record
 class One:
     symbol: Symbol
+
+
+@final
+@record
+class Named:
+    module: str
+    qualname: QualName
+
+
+@final
+@record
+class UnknownName:
+    name: Named
+
+    @override
+    def __str__(self) -> str:
+        name = self.name
+        return f"{name.module}:{name.qualname} names no symbol"
 
 
 @final
@@ -199,6 +218,7 @@ type Selection = (
     | Dependents
     | Closure
     | One
+    | Named
     | Settings
     | ByPath
     | ByField
@@ -405,7 +425,7 @@ def _matched(glob: str, *, setting: Setting, files: Sequence[File]) -> bool:
 
 def _glob(setting: Setting, *, selection: ByPath | ByField) -> str | None:
     match (setting.path.parts[len(selection.of.under.parts) :], selection):
-        case ([Named(name=glob), *_], ByPath()):
+        case ([settings.Named(name=glob), *_], ByPath()):
             return glob
         case ([Entry(fields=fields), *_], ByField(field=field)):
             return fields.get(field)
@@ -622,14 +642,77 @@ def _id(symbol: Symbol) -> SymbolId:
     return symbol.id
 
 
-def _leaf(selection: Under | Exactly | One) -> FrozenOrderedSet[Node]:
+def _leaf(
+    selection: Under | Exactly | One | Named, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
     match selection:
         case Under(directory=directory):
             return FrozenOrderedSet(_files(directory))
         case Exactly(file=file):
             return FrozenOrderedSet((file,))
+        case One(symbol=symbol):
+            return FrozenOrderedSet((symbol,))
         case _:
-            return FrozenOrderedSet((selection.symbol,))
+            return _named(selection, tree=tree, graph=graph)
+
+
+def _named(
+    selection: Named, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    paths = module_files(
+        selection.module,
+        files=FrozenList(str(file.path) for file in tree_files(tree)),
+        packages=graph.packages,
+    )
+    return FrozenOrderedSet(
+        symbol
+        for path in paths
+        if isinstance(found := parse_path(path), RepoPath)
+        for symbol in graph.defines.get(found, ())
+        if symbol.id.qualname == selection.qualname
+    )
+
+
+def _inner(selection: Selection) -> FrozenList[Selection]:
+    match selection:
+        case Under() | Exactly() | One() | Named():
+            return FrozenList()
+        case (
+            Imports(of=of, within=other)
+            | ImportedBy(of=of, within=other)
+            | Uses(of=of, within=other)
+            | UsedBy(of=of, within=other)
+            | ByPath(of=of, files=other)
+            | ByField(of=of, files=other)
+            | Minus(base=of, without=other)
+        ):
+            return FrozenList((of, other))
+        case Closure(step=step):
+            return FrozenList((step,))
+        case Union(parts=parts):
+            return parts
+        case _:
+            return FrozenList((selection.of,))
+
+
+def _names(selection: Selection) -> FrozenOrderedSet[Named]:
+    match selection:
+        case Named():
+            return FrozenOrderedSet((selection,))
+        case _:
+            return FrozenOrderedSet(
+                name for inner in _inner(selection) for name in _names(inner)
+            )
+
+
+def unknown_names(
+    selection: Selection, *, tree: FileTree, graph: Graph
+) -> FrozenList[UnknownName]:
+    return FrozenList(
+        UnknownName(name=name)
+        for name in _names(selection)
+        if not _named(name, tree=tree, graph=graph)
+    )
 
 
 def _kept(selection: OfLanguage | OfRole, *, file: File) -> bool:
@@ -794,8 +877,8 @@ def _select(
     selection: Selection, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     match selection:
-        case Under() | Exactly() | One():
-            return _leaf(selection)
+        case Under() | Exactly() | One() | Named():
+            return _leaf(selection, tree=tree, graph=graph)
         case OfLanguage() | OfRole():
             return FrozenOrderedSet(
                 file
