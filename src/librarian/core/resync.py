@@ -10,7 +10,7 @@ from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
 from librarian.core.keys import KeySession
 from librarian.core.lockfiles import Configs, third_party_paths
-from librarian.core.selection import ImportGraph, import_edges
+from librarian.core.selection import ImportGraph, import_edges, modules_of
 from librarian.core.settings import ConfigFiles, config_paths
 from librarian.core.tree import File, InvalidPath, parse_paths
 lazy from librarian.core.digests import FileDigest
@@ -85,6 +85,7 @@ def _files(rows: ChangedRows, *, graph: Graph, tree: FileTree) -> ImportGraph:
             removed=FrozenList((target, path) for path, target in old),
             added=FrozenList((target, path) for path, target in edges),
         ),
+        modules=modules_of(tree),
     )
 
 

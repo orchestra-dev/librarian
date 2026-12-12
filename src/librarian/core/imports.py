@@ -660,17 +660,17 @@ def _roots_by_target(
 
 @final
 @record
-class _Layout:
+class ModuleLayout:
     files: FrozenOrderedSet[str]
     python_packages: FrozenOrderedSet[str]
     sources: FrozenList[str]
     found_under: FrozenOrderedDict[str, FrozenOrderedSet[str]]
 
 
-def _layout(files: Sequence[str]) -> _Layout:
+def module_layout(files: Sequence[str]) -> ModuleLayout:
     known = FrozenOrderedSet(files)
     parents = FrozenList(PurePosixPath(path) for path in known)
-    return _Layout(
+    return ModuleLayout(
         files=known,
         python_packages=FrozenOrderedSet(
             str(path.parent) for path in parents if path.name in PYTHON_PACKAGE
@@ -693,7 +693,7 @@ def _resolutions(
     files: Sequence[str],
     packages: PackageGraph,
 ) -> FrozenList[tuple[ImportedPath, FrozenList[str]]]:
-    layout = _layout(files)
+    layout = module_layout(files)
     roots = FrozenOrderedDict(
         (
             path,
@@ -727,9 +727,8 @@ def _package_root(package: Package) -> str:
 
 
 def module_files(
-    module: str, *, files: Sequence[str], packages: PackageGraph
+    module: str, *, layout: ModuleLayout, packages: PackageGraph
 ) -> FrozenOrderedSet[str]:
-    layout = _layout(files)
     roots = FrozenList(
         FrozenOrderedSet((
             CURRENT,

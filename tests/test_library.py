@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+from time import perf_counter
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -510,3 +511,57 @@ def test_an_outcome_observed_through_keys_reads_back_by_its_key() -> None:
     assert keys.outcome(unit) is None
     keys.observe(unit, observed=observed)
     assert keys.outcome(unit) == observed
+
+
+MANY: Final = 2_000
+CLAIMS: Final = 10_000
+SECONDS: Final = 10.0
+
+
+def _wide() -> KeySession:
+    texts = FrozenList((
+        *(path for path, _ in FILES),
+        *(f"src/pkg/m{index}.py" for index in range(MANY)),
+    ))
+    paths = parse_paths(texts)
+    assert not isinstance(paths, InvalidPath)
+    found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
+    return KeySession(
+        tree=file_tree(paths),
+        graph=replace(
+            Graph.of(
+                import_graph(FrozenList(), tree=file_tree(paths)),
+                symbols=(),
+                edges=(),
+            ),
+            defines=FrozenOrderedDict((
+                (repo_path("a.py"), FrozenOrderedSet(found)),
+            )),
+        ),
+        digests=FrozenOrderedDict(
+            (repo_path(text), regular(f"{index:x}"))
+            for index, text in enumerate(texts)
+        ),
+        provenance=PROVENANCE,
+    )
+
+
+def test_many_claims_naming_one_function_key_in_seconds() -> None:
+    keys = _opened(FakeApplication(session=_wide()))
+    named = Named(module="a", qualname=symbol("a.py::f").qualname)
+    files = FrozenList(
+        tracked_file(keys.tree, f"src/pkg/m{index % MANY}.py")
+        for index in range(CLAIMS)
+    )
+    claims = FrozenList(
+        Claimed(
+            run=replace(RUN, scope=Scope(path=file.path, part=None)),
+            reads=_body(Union(parts=FrozenList((named, Exactly(file=file))))),
+        )
+        for file in files
+    )
+    started = perf_counter()
+    found = keys.keys(claims)
+    took = perf_counter() - started
+    assert not any(isinstance(key, UnknownName) for key in found.values())
+    assert took < SECONDS

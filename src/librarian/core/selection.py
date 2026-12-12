@@ -10,6 +10,7 @@ from librarian.core import settings
 from librarian.core.edges import ALL_KINDS
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
+from librarian.core.imports import module_layout
 from librarian.core.lockfiles import NO_CONFIGS
 from librarian.core.packages import (
     NO_NAMES,
@@ -32,7 +33,7 @@ from librarian.core.tree import (
     parse_path,
 )
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.imports import PartyUsers, module_files
+lazy from librarian.core.imports import ModuleLayout, PartyUsers, module_files
 lazy from librarian.core.lockfiles import Configs
 lazy from librarian.core.settings import ConfigKey, KeyPath
 lazy from librarian.core.symbols import QualName, Symbol, SymbolId
@@ -249,6 +250,7 @@ class ImportRows:
 class ImportGraph:
     imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
     importers: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
+    modules: ModuleLayout
 
 
 @final
@@ -387,6 +389,13 @@ def import_graph(
     return ImportGraph(
         imports=group(edges),
         importers=group(FrozenList((target, path) for path, target in edges)),
+        modules=modules_of(tree),
+    )
+
+
+def modules_of(tree: FileTree) -> ModuleLayout:
+    return module_layout(
+        FrozenList(str(file.path) for file in tree_files(tree))
     )
 
 
@@ -642,7 +651,7 @@ def _id(symbol: Symbol) -> SymbolId:
 
 
 def _leaf(
-    selection: Under | Exactly | One | Named, *, tree: FileTree, graph: Graph
+    selection: Under | Exactly | One | Named, *, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     match selection:
         case Under(directory=directory):
@@ -652,16 +661,12 @@ def _leaf(
         case One(symbol=symbol):
             return FrozenOrderedSet((symbol,))
         case _:
-            return _named(selection, tree=tree, graph=graph)
+            return _named(selection, graph=graph)
 
 
-def _named(
-    selection: Named, *, tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[Node]:
+def _named(selection: Named, *, graph: Graph) -> FrozenOrderedSet[Node]:
     paths = module_files(
-        selection.module,
-        files=FrozenList(str(file.path) for file in tree_files(tree)),
-        packages=graph.packages,
+        selection.module, layout=graph.files.modules, packages=graph.packages
     )
     return FrozenOrderedSet(
         symbol
@@ -705,12 +710,12 @@ def _names(selection: Selection) -> FrozenOrderedSet[Named]:
 
 
 def unknown_names(
-    selection: Selection, *, tree: FileTree, graph: Graph
+    selection: Selection, *, graph: Graph
 ) -> FrozenList[UnknownName]:
     return FrozenList(
         UnknownName(name=name)
         for name in _names(selection)
-        if not _named(name, tree=tree, graph=graph)
+        if not _named(name, graph=graph)
     )
 
 
@@ -890,7 +895,7 @@ def _select(
 ) -> FrozenOrderedSet[Node]:
     match selection:
         case Under() | Exactly() | One() | Named():
-            return _leaf(selection, tree=tree, graph=graph)
+            return _leaf(selection, graph=graph)
         case OfLanguage() | OfRole():
             return FrozenOrderedSet(
                 file
