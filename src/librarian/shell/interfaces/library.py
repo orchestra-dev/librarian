@@ -19,6 +19,7 @@ from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
@@ -40,12 +41,21 @@ class Notes(Protocol):
     def get(self, about: Digest) -> WireRecording | None: ...
 
 
+class Outcomes(Protocol):
+    def put(self, key: keys.Key, *, observed: Observed) -> None: ...
+
+    def get(self, key: keys.Key) -> Noted | None: ...
+
+
 class Application(Protocol):
     @property
     def graph(self) -> Recordings: ...
 
     @property
     def notes(self) -> Notes: ...
+
+    @property
+    def outcomes(self) -> Outcomes: ...
 
     def refresh(self) -> Refresh: ...
 
@@ -158,6 +168,12 @@ class Keys:
             for path, each in found
             if each is not None and each.test == path
         )
+
+    def outcome(self, key: keys.Key) -> Noted | None:
+        return self.librarian.outcomes.get(key)
+
+    def observe(self, key: keys.Key, *, observed: Observed) -> None:
+        self.librarian.outcomes.put(key, observed=observed)
 
     def test_key(self, run: holds.CheckRun, *, test: File) -> keys.Key:
         recording = self._recordings((test.path,)).get(test.path)

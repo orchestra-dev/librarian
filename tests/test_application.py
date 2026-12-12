@@ -29,6 +29,7 @@ from tests.fakes import (
     FakeHolds,
     FakeIndex,
     FakeNotes,
+    FakeOutcomes,
     FakeWorktree,
     call,
 )
@@ -131,6 +132,7 @@ def _librarian(
         holds=holds if holds is not None else FakeHolds(),
         graph=FakeGraph(),
         notes=FakeNotes(),
+        outcomes=FakeOutcomes(),
         index=index
         if index is not None
         else FakeIndex(stored=_billing_contents()),

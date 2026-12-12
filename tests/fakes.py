@@ -52,8 +52,9 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
-lazy from librarian.core.keys import KeySession
+lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.notices import Drift
+lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Since
@@ -173,6 +174,20 @@ class FakeNotes:
 
 
 @final
+class FakeOutcomes:
+    __slots__ = ("_observed",)
+
+    def __init__(self) -> None:
+        self._observed = FrozenOrderedDict[Key, Observed]()
+
+    def put(self, key: Key, *, observed: Observed) -> None:
+        self._observed |= FrozenOrderedDict(((key, observed),))
+
+    def get(self, key: Key) -> Noted | None:
+        return self._observed.get(key)
+
+
+@final
 @record
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
@@ -197,6 +212,7 @@ class FakeApplication:
         default_factory=FrozenOrderedDict["RepoPath", "Recording"]
     )
     notes: FakeNotes = field(default_factory=FakeNotes)
+    outcomes: FakeOutcomes = field(default_factory=FakeOutcomes)
 
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)

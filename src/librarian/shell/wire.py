@@ -18,6 +18,7 @@ from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
+from librarian.core.outcomes import Failed, Finding, Observed, Passed
 from librarian.core.recordings import Recording
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
@@ -37,6 +38,7 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
 lazy from librarian.core.holds import Intent
+lazy from librarian.core.outcomes import Outcome
 lazy from librarian.core.symbols import Declaration, Symbol
 
 NOT_LISTED: Final = "Listed takes exactly one item type"
@@ -386,4 +388,86 @@ def wire_recording(recording: Recording) -> WireRecording:
         commit=recording.commit,
         symbols=FrozenList(recording.symbols),
         opened=FrozenList(recording.opened),
+    )
+
+
+@final
+@record
+class WireFinding:
+    path: WirePath
+    span: Span | None
+    rule: str
+    message: str
+
+    @property
+    def finding(self) -> Finding:
+        return Finding(
+            path=self.path, span=self.span, rule=self.rule, message=self.message
+        )
+
+
+@final
+@record
+class WirePassed:
+    kind: Literal["passed"]
+
+    @property
+    def outcome(self) -> Passed:
+        return Passed()
+
+
+@final
+@record
+class WireFailed:
+    kind: Literal["failed"]
+    findings: Annotated[Listed[WireFinding], Field(min_length=1)]
+
+    @property
+    def outcome(self) -> Failed:
+        return Failed(
+            findings=FrozenList(each.finding for each in self.findings)
+        )
+
+
+type WireOutcome = Annotated[
+    WirePassed | WireFailed, Field(discriminator="kind")
+]
+
+
+@final
+@record
+class WireObserved:
+    outcome: WireOutcome
+    commit: Commit
+
+    @property
+    def observed(self) -> Observed:
+        return Observed(outcome=self.outcome.outcome, commit=self.commit)
+
+
+def _wire_finding(finding: Finding) -> WireFinding:
+    return WireFinding(
+        path=finding.path,
+        span=finding.span,
+        rule=finding.rule,
+        message=finding.message,
+    )
+
+
+def _wire_outcome(outcome: Outcome) -> WirePassed | WireFailed:
+    match outcome:
+        case Passed():
+            return WirePassed(kind="passed")
+        case Failed(findings=findings):
+            return WireFailed(
+                kind="failed",
+                findings=FrozenList(_wire_finding(each) for each in findings),
+            )
+        case _:
+            assert_never(outcome)
+
+
+def wire_observed(observed: Observed) -> WireObserved:
+    return WireObserved(
+        outcome=_wire_outcome(observed.outcome), commit=observed.commit
     )

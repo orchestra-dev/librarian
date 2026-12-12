@@ -1,0 +1,60 @@
+from typing import final
+lazy from collections.abc import Sequence
+
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import record
+
+lazy from librarian.core.holds import Commit
+lazy from librarian.core.symbols import Span
+lazy from librarian.core.tree import RepoPath
+
+
+@final
+@record
+class Finding:
+    path: RepoPath
+    span: Span | None
+    rule: str
+    message: str
+
+
+@final
+@record
+class Passed:
+    pass
+
+
+@final
+@record
+class Failed:
+    findings: FrozenList[Finding]
+
+
+type Outcome = Passed | Failed
+
+
+@final
+@record
+class Observed:
+    outcome: Outcome
+    commit: Commit
+
+
+@final
+@record
+class NonDeterministic:
+    observed: FrozenList[Observed]
+
+
+type Noted = Observed | NonDeterministic
+
+
+def agreed(observed: Sequence[Observed]) -> Noted | None:
+    outcomes = FrozenOrderedSet(each.outcome for each in observed)
+    match observed:
+        case []:
+            return None
+        case [first, *_] if len(outcomes) == 1:
+            return first
+        case _:
+            return NonDeterministic(observed=FrozenList(observed))

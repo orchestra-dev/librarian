@@ -18,6 +18,7 @@ from std.record import record
 
 from librarian.core import holds
 from librarian.core.digests import Digest
+from librarian.core.keys import Key
 from librarian.core.observations import (
     Accumulate,
     Kind,
@@ -25,14 +26,24 @@ from librarian.core.observations import (
     Replace,
     Synced,
 )
+from librarian.core.outcomes import (
+    Failed,
+    Finding,
+    NonDeterministic,
+    Observed,
+    Passed,
+)
 from librarian.core.recordings import Recording
+from librarian.core.symbols import Position, Span
 from librarian.shell.infrastructure.notes import (
     ACCESS_USER,
+    OUTCOMES,
     RECORDING_WIRE,
     RECORDINGS,
     UNSIGNED_HTTPS,
     Connection,
     Log,
+    Outcomes,
     Rejected,
     Single,
     credentials,
@@ -60,6 +71,28 @@ THREE: Final = 3
 NO_ENVIRONMENT: Final = FrozenOrderedDict[str, str]()
 FAKE_ACCESS: Final = "fake-access-for-tests"
 HTTPS: Final = "https://github.com/example/notes.git"
+UNIT: Final = Key("9f" * 32)
+FOUND: Final = Finding(
+    path=repo_path("billing.py"),
+    span=Span(start=Position(line=3, column=4), end=Position(line=3, column=9)),
+    rule="no-print",
+    message="print is a side effect",
+)
+FAILED: Final = Observed(
+    outcome=Failed(
+        findings=FrozenList((
+            FOUND,
+            Finding(
+                path=repo_path("rates.json"),
+                span=None,
+                rule="schema",
+                message="rates is not an object",
+            ),
+        ))
+    ),
+    commit=holds.Commit("c1"),
+)
+PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("c2"))
 
 
 @final
@@ -327,3 +360,52 @@ def test_a_fetch_over_https_without_a_token_is_refused(clones: Clones) -> None:
     assert fetched(
         clones.ours, kinds=BOTH, remote=HTTPS, environment=NO_ENVIRONMENT
     ) == Refused(kind=LATEST, reason=UNSIGNED_HTTPS)
+
+
+def _synced(repository: Repository) -> None:
+    kinds = FrozenList((OUTCOMES,))
+    assert sync(
+        repository, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+
+
+def test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone(
+    clones: Clones,
+) -> None:
+    assert Outcomes(repository=clones.theirs).get(UNIT) is None
+    Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
+    _synced(clones.ours)
+    _synced(clones.theirs)
+    assert Outcomes(repository=clones.theirs).get(UNIT) == FAILED
+
+
+def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
+    outcomes = Outcomes(repository=clones.ours)
+    outcomes.put(UNIT, observed=FAILED)
+    later = Observed(outcome=FAILED.outcome, commit=holds.Commit("c3"))
+    outcomes.put(UNIT, observed=later)
+    assert outcomes.get(UNIT) == FAILED
+
+
+def test_two_clones_with_different_outcomes_read_as_non_deterministic(
+    clones: Clones,
+) -> None:
+    Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
+    Outcomes(repository=clones.theirs).put(UNIT, observed=PASSED)
+    for repository in (clones.ours, clones.theirs, clones.ours):
+        _synced(repository)
+    expected = NonDeterministic(observed=FrozenList((FAILED, PASSED)))
+    assert Outcomes(repository=clones.ours).get(UNIT) == expected
+    assert Outcomes(repository=clones.theirs).get(UNIT) == expected
+
+
+def test_two_clones_with_the_same_outcome_agree_on_one_observation(
+    clones: Clones,
+) -> None:
+    again = Observed(outcome=FAILED.outcome, commit=holds.Commit("c9"))
+    Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
+    Outcomes(repository=clones.theirs).put(UNIT, observed=again)
+    for repository in (clones.ours, clones.theirs, clones.ours):
+        _synced(repository)
+    assert Outcomes(repository=clones.ours).get(UNIT) == FAILED
+    assert Outcomes(repository=clones.theirs).get(UNIT) == FAILED

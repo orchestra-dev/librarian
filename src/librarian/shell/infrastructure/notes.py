@@ -14,22 +14,35 @@ from pygit2 import (
     Tree,
     UserPass,
 )
+from pygit2 import hash as hash_blob
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from pygit2.remotes import Remote
 
-from librarian.core.observations import Kind, Refused, Replace, Synced, merged
-from librarian.shell.wire import WireRecording
+from librarian.core.observations import (
+    Accumulate,
+    Kind,
+    Refused,
+    Replace,
+    Synced,
+    merged,
+)
+from librarian.core.outcomes import agreed
+from librarian.shell.wire import WireObserved, WireRecording, wire_observed
 lazy from librarian.core.digests import Digest
+lazy from librarian.core.keys import Key
+lazy from librarian.core.outcomes import Noted, Observed
 
 RECORDER: Final = Signature("librarian", "librarian@localhost")
 REPLACE: Final = True
 ATTEMPTS: Final = 3
 MERGED: Final = "Merge notes"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
-KINDS: Final = (RECORDINGS,)
+OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
+KINDS: Final = (RECORDINGS, OUTCOMES)
 RECORDING_WIRE: Final = TypeAdapter(WireRecording)
+OBSERVED_WIRE: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 ACCESS_USER: Final = "x-access-token"
 SSH_USER: Final = "git"
@@ -105,6 +118,36 @@ class Log[T]:
             _decoded(self.wire, text=line) for line in found.splitlines()
         )
         return FrozenList(each for each in decoded if each is not None)
+
+
+def _about_key(key: Key) -> Digest:
+    return Digest(str(hash_blob(key.encode())))
+
+
+@final
+@record
+class Outcomes:
+    repository: Repository
+
+    @property
+    def _log(self) -> Log[WireObserved]:
+        return Log(
+            repository=self.repository, kind=OUTCOMES, wire=OBSERVED_WIRE
+        )
+
+    def _noted(self, key: Key) -> FrozenList[Observed]:
+        return FrozenList(
+            each.observed for each in self._log.get(_about_key(key))
+        )
+
+    def put(self, key: Key, *, observed: Observed) -> None:
+        noted = self._noted(key)
+        if any(each.outcome == observed.outcome for each in noted):
+            return
+        self._log.add(_about_key(key), value=wire_observed(observed))
+
+    def get(self, key: Key) -> Noted | None:
+        return agreed(self._noted(key))
 
 
 @final

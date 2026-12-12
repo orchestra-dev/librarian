@@ -105,6 +105,7 @@ from librarian.shell.infrastructure.notes import (
     KINDS,
     RECORDING_WIRE,
     RECORDINGS,
+    Outcomes,
     Single,
     sync,
 )
@@ -126,9 +127,11 @@ lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import Build, IndexPlan
+lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
+lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Start
 lazy from librarian.core.resync import ChangedRows
@@ -252,6 +255,12 @@ class Notes(Protocol):
     def put(self, about: Digest, *, value: WireRecording) -> None: ...
 
     def get(self, about: Digest) -> WireRecording | None: ...
+
+
+class OutcomeStore(Protocol):
+    def put(self, key: Key, *, observed: Observed) -> None: ...
+
+    def get(self, key: Key) -> Noted | None: ...
 
 
 def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
@@ -411,6 +420,7 @@ class Librarian:
     holds: Holds
     graph: SymbolGraph
     notes: Notes
+    outcomes: OutcomeStore
     index: Index
     indexer: Indexer
     indexers: str | None = None
@@ -434,6 +444,7 @@ class Librarian:
                         kind=RECORDINGS,
                         wire=RECORDING_WIRE,
                     ),
+                    outcomes=Outcomes(repository=checkout.repository),
                     index=IndexFiles.beside(
                         path,
                         override=environment.get(INDEX_ENV),

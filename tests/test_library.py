@@ -11,6 +11,7 @@ from librarian.core.keys import (
     KEY_FORMAT,
     CheckName,
     InputName,
+    Key,
     KeySession,
     Part,
     Scope,
@@ -18,6 +19,7 @@ from librarian.core.keys import (
     Version,
 )
 from librarian.core.lockfiles import Configs
+from librarian.core.outcomes import Observed, Passed
 from librarian.core.recordings import Coverages, Covered, Recording, Uncovered
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
@@ -64,7 +66,6 @@ from tests.support import (
     symbol,
     tracked_file,
 )
-lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection, UnknownName
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import File
@@ -500,3 +501,12 @@ def test_a_claim_naming_no_symbol_keys_as_the_unknown_name() -> None:
     found = keys.keys((known, unknown))
     assert found.get(unknown) == UnknownName(name=missing)
     assert found.get(known) == keys.key(RUN, reads=known.reads)
+
+
+def test_an_outcome_observed_through_keys_reads_back_by_its_key() -> None:
+    keys = _keys()
+    unit = Key("5e" * 32)
+    observed = Observed(outcome=Passed(), commit=Commit("c1"))
+    assert keys.outcome(unit) is None
+    keys.observe(unit, observed=observed)
+    assert keys.outcome(unit) == observed
