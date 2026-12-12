@@ -1,3 +1,4 @@
+from hashlib import sha1
 from typing import Final, Protocol, final
 lazy from collections.abc import Iterable, Iterator, Mapping, Sequence
 
@@ -14,7 +15,6 @@ from pygit2 import (
     Tree,
     UserPass,
 )
-from pygit2 import hash as hash_blob
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -121,7 +121,7 @@ class Log[T]:
 
 
 def _about_key(key: Key) -> Digest:
-    return Digest(str(hash_blob(key.encode())))
+    return Digest(sha1(key.encode(), usedforsecurity=False).hexdigest())
 
 
 @final
