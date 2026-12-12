@@ -40,6 +40,7 @@ from tests.support import (
     symbols,
     tracked_directory,
     tracked_file,
+    ran_case,
 )
 lazy from librarian.shell.infrastructure.graph import GraphStore
 
@@ -193,17 +194,18 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     assert affected_tests(FrozenList(found.values())) == FrozenList((TEST,))
 
 
-def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
+def _ran(
+    graph: GraphStore, test: str, *ran: str
+) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
     notes = FakeNotes()
     graph.record(
-        run,
+        "run",
         recordings=FrozenList((
             Recording(
                 test=TEST_FILE,
                 content=Digest("1a"),
                 commit=Commit("abc"),
-                symbols=FrozenOrderedSet(symbols(*ran)),
-                opened=FrozenOrderedSet(),
+                cases=ran_case(f"{TEST_FILE}::{test}", ran=symbols(*ran)),
             ),
         )),
         share=partial(share, notes=notes),
@@ -213,19 +215,22 @@ def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
     shared = notes.get(Digest("1a"))
     assert shared is not None
     assert shared.recording == found
-    return FrozenOrderedSet(map(str, found.symbols))
+    return FrozenOrderedDict(
+        (str(each.test), FrozenOrderedSet(map(str, each.symbols)))
+        for each in found.cases
+    )
 
 
-def test_recordings_of_one_run_merge_and_a_new_run_replaces(
+def test_recording_a_test_function_keeps_its_siblings_and_replaces_itself(
     tmp_path: Path,
 ) -> None:
     graph = _indexed(tmp_path)
-    _ = _ran(graph, "one", str(TOTAL))
-    assert _ran(graph, "one", str(AMOUNT)) == FrozenOrderedSet((
-        str(TOTAL),
-        str(AMOUNT),
+    _ = _ran(graph, "test_total", str(TOTAL))
+    _ = _ran(graph, "test_amount", str(AMOUNT))
+    assert _ran(graph, "test_total", str(REPORT)) == FrozenOrderedDict((
+        (f"{TEST_FILE}::test_amount", FrozenOrderedSet((str(AMOUNT),))),
+        (f"{TEST_FILE}::test_total", FrozenOrderedSet((str(REPORT),))),
     ))
-    assert _ran(graph, "two", str(REPORT)) == FrozenOrderedSet((str(REPORT),))
 
 
 def _store(db: Path, sources: Mapping[str, bytes]) -> GraphStore:

@@ -41,6 +41,7 @@ from librarian.core.claims import (
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.dependencies import dependencies
 from librarian.core.digests import Digest, FileDigest, Mode
+from librarian.core.grouping import group
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
@@ -66,7 +67,14 @@ from librarian.core.keys import (
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
-from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
+from librarian.core.recordings import (
+    CaseRecording,
+    CodeStart,
+    ModuleStart,
+    Recording,
+    declared,
+    ran,
+)
 from librarian.core.resync import Since, carried, resynced, stale_configs
 from librarian.core.selection import Graph, import_graph, tree_files
 from librarian.core.settings import (
@@ -76,7 +84,15 @@ from librarian.core.settings import (
     config_paths,
     config_settings,
 )
-from librarian.core.symbols import Symbol, SymbolId, extract
+from librarian.core.symbols import (
+    NO_DIGEST,
+    QualName,
+    Symbol,
+    SymbolId,
+    body_of,
+    extract,
+    parse_qualname,
+)
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import (
     InvalidPath,
@@ -133,7 +149,7 @@ lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import Start
+lazy from librarian.core.recordings import Declared, Start
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
@@ -389,9 +405,21 @@ class Index(Protocol):
 
 @final
 @record
+class CaseRun:
+    path: Path
+    test: str
+    case: str | None
+    codes: FrozenList[Code]
+    opened: FrozenOrderedSet[Path]
+
+
+@final
+@record
 class Recorded:
     commit: Commit
-    symbols: FrozenList[Symbol]
+    declared: Declared
+    bodies: FrozenOrderedDict[SymbolId, Digest]
+    sources: FrozenOrderedDict[str, RepoPath]
     data: FrozenOrderedDict[Path, RepoPath]
 
 
@@ -1108,16 +1136,14 @@ def index_stale(librarian: Librarian, *, staged: Sequence[str]) -> bool:
 
 
 def _sources(
-    checkout: Worktree, *, executed: Mapping[Path, Sequence[Code]]
+    checkout: Worktree, *, codes: Iterable[Code]
 ) -> FrozenOrderedDict[str, RepoPath]:
     tracked = FrozenOrderedSet(
         graphed(checkout.tracked_files(status=checkout.status()))
     )
     return FrozenOrderedDict(
         (filename, path)
-        for filename in FrozenOrderedSet(
-            code.co_filename for codes in executed.values() for code in codes
-        )
+        for filename in FrozenOrderedSet(code.co_filename for code in codes)
         if (relative := checkout.relative(Path(filename))) in tracked
         and isinstance(path := parse_path(str(relative)), RepoPath)
     )
@@ -1137,17 +1163,37 @@ def _datum(
 
 
 def _data(
-    checkout: Worktree, *, opened: Mapping[Path, Iterable[Path]]
+    checkout: Worktree, *, opened: Iterable[Path]
 ) -> FrozenOrderedDict[Path, RepoPath]:
     tracked = FrozenOrderedSet(checkout.tracked_files(status=checkout.status()))
-    filenames = FrozenOrderedSet(
-        name for names in opened.values() for name in names
-    )
     return FrozenOrderedDict(
         (filename, path)
-        for filename in filenames
+        for filename in FrozenOrderedSet(opened)
         if (path := _datum(checkout, tracked=tracked, filename=filename))
         is not None
+    )
+
+
+def _case(
+    run: CaseRun, *, path: RepoPath, found: Recorded
+) -> CaseRecording | None:
+    match parse_qualname(run.test):
+        case QualName() as qualname:
+            test = SymbolId(path=path, qualname=qualname)
+        case _:
+            return None
+    return CaseRecording(
+        test=test,
+        case=run.case,
+        body=found.bodies.get(test, NO_DIGEST),
+        symbols=ran(
+            found.declared, starts=_starts(run.codes, sources=found.sources)
+        ),
+        opened=FrozenOrderedSet(
+            datum
+            for name in run.opened
+            if (datum := found.data.get(name)) is not None
+        ),
     )
 
 
@@ -1155,8 +1201,7 @@ def _recording(
     librarian: Librarian,
     *,
     test: Path,
-    starts: Sequence[Start],
-    opened: Iterable[Path],
+    runs: Iterable[CaseRun],
     found: Recorded,
 ) -> Recording | None:
     checkout = librarian.checkout
@@ -1169,11 +1214,11 @@ def _recording(
                 test=test_path,
                 content=content,
                 commit=found.commit,
-                symbols=ran(found.symbols, starts=starts),
-                opened=FrozenOrderedSet(
-                    path
-                    for name in opened
-                    if (path := found.data.get(name)) is not None
+                cases=FrozenList(
+                    case
+                    for run in runs
+                    if (case := _case(run, path=test_path, found=found))
+                    is not None
                 ),
             )
         case _:
@@ -1181,36 +1226,38 @@ def _recording(
 
 
 def record_run(
-    librarian: Librarian,
-    *,
-    run: str,
-    executed: Mapping[Path, Sequence[Code]],
-    opened: Mapping[Path, Iterable[Path]],
+    librarian: Librarian, *, run: str, ran: Sequence[CaseRun]
 ) -> None:
     match librarian.checkout.head_commit():
         case None:
             return
         case head:
             commit = Commit(head)
-    sources = _sources(librarian.checkout, executed=executed)
+    checkout = librarian.checkout
+    sources = _sources(
+        checkout, codes=(code for each in ran for code in each.codes)
+    )
+    symbols = FrozenList(
+        symbol
+        for path in FrozenOrderedSet(sources.values())
+        for symbol in librarian.symbols(str(path))
+    )
     found = Recorded(
         commit=commit,
-        symbols=FrozenList(
-            symbol
-            for path in FrozenOrderedSet(sources.values())
-            for symbol in librarian.symbols(str(path))
+        declared=declared(symbols),
+        bodies=FrozenOrderedDict(
+            (symbol.id, body_of(symbol)) for symbol in symbols
         ),
-        data=_data(librarian.checkout, opened=opened),
+        sources=sources,
+        data=_data(
+            checkout, opened=(path for each in ran for path in each.opened)
+        ),
     )
     recordings = (
-        _recording(
-            librarian,
-            test=test,
-            starts=_starts(codes, sources=sources),
-            opened=opened.get(test, ()),
-            found=found,
-        )
-        for test, codes in executed.items()
+        _recording(librarian, test=test, runs=runs, found=found)
+        for test, runs in group(
+            FrozenList((each.path, each) for each in ran)
+        ).items()
     )
     librarian.graph.record(
         run,

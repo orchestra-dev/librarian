@@ -1,17 +1,18 @@
 from typing import Final, final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Iterable, Mapping
 lazy from pathlib import Path
 
 from mcp.client import Client
 from pydantic import TypeAdapter
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.keys import KEY_FORMAT, NameMatched, Provenance
 from librarian.core.languages import parser_for
+from librarian.core.recordings import CaseRecording
 from librarian.core.symbols import (
     Class,
     Function,
@@ -27,6 +28,7 @@ from librarian.shell.manifests import read_config, read_manifest
 lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
+UNRECORDED_BODY: Final = Digest("")
 PROVENANCE: Final = Provenance(
     key_format=KEY_FORMAT,
     indexers=FrozenList(("indexer@1",)),
@@ -142,6 +144,24 @@ def symbol(text: str) -> SymbolId:
 
 def symbols(*texts: str) -> FrozenList[SymbolId]:
     return FrozenList(map(symbol, texts))
+
+
+def ran_case(
+    test: str,
+    *,
+    ran: Iterable[SymbolId],
+    opened: Iterable[RepoPath] = (),
+    body: Digest = UNRECORDED_BODY,
+) -> FrozenList[CaseRecording]:
+    return FrozenList((
+        CaseRecording(
+            test=symbol(test),
+            case=None,
+            body=body,
+            symbols=FrozenOrderedSet(ran),
+            opened=FrozenOrderedSet(opened),
+        ),
+    ))
 
 
 def function_named(text: str) -> Function:

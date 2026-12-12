@@ -13,13 +13,13 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
-from librarian.core.recordings import Recording
+from librarian.core.recordings import CaseRecording, Recording
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -37,6 +37,8 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
+lazy from collections.abc import Iterable, Sequence
+
 lazy from librarian.core.holds import Intent
 lazy from librarian.core.outcomes import Outcome
 lazy from librarian.core.symbols import Declaration, Symbol
@@ -361,6 +363,34 @@ def wire_intent(intent: Intent) -> WireAuto | WireStated:
             assert_never(intent)
 
 
+type WireIndex = Annotated[int, Field(ge=0)]
+
+
+def _at[T](listed: Sequence[T], *, indices: Iterable[int]) -> FrozenOrderedSet[T]:
+    return FrozenOrderedSet(
+        listed[index] for index in indices if index < len(listed)
+    )
+
+
+def _indices[T](
+    listed: Sequence[T], *, items: Iterable[T]
+) -> FrozenList[int]:
+    positions = FrozenOrderedDict(
+        (item, index) for index, item in enumerate(listed)
+    )
+    return FrozenList(positions[item] for item in items)
+
+
+@final
+@record
+class WireCase:
+    test: WireId
+    case: str | None
+    body: Digest
+    ran: Listed[WireIndex]
+    opened: Listed[WireIndex]
+
+
 @final
 @record
 class WireRecording:
@@ -369,6 +399,7 @@ class WireRecording:
     commit: Commit
     symbols: Listed[WireId]
     opened: Listed[WirePath]
+    cases: Listed[WireCase]
 
     @property
     def recording(self) -> Recording:
@@ -376,18 +407,38 @@ class WireRecording:
             test=self.test,
             content=self.content,
             commit=self.commit,
-            symbols=FrozenOrderedSet(self.symbols),
-            opened=FrozenOrderedSet(self.opened),
+            cases=FrozenList(
+                CaseRecording(
+                    test=each.test,
+                    case=each.case,
+                    body=each.body,
+                    symbols=_at(self.symbols, indices=each.ran),
+                    opened=_at(self.opened, indices=each.opened),
+                )
+                for each in self.cases
+            ),
         )
 
 
 def wire_recording(recording: Recording) -> WireRecording:
+    symbols = FrozenList(recording.symbols)
+    opened = FrozenList(recording.opened)
     return WireRecording(
         test=recording.test,
         content=recording.content,
         commit=recording.commit,
-        symbols=FrozenList(recording.symbols),
-        opened=FrozenList(recording.opened),
+        symbols=symbols,
+        opened=opened,
+        cases=FrozenList(
+            WireCase(
+                test=each.test,
+                case=each.case,
+                body=each.body,
+                ran=_indices(symbols, items=each.symbols),
+                opened=_indices(opened, items=each.opened),
+            )
+            for each in recording.cases
+        ),
     )
 
 

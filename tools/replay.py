@@ -24,6 +24,7 @@ from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.packages import DuplicatePackage
 from librarian.core.tree import ROOT, File, InvalidPath, RepoPath, Segment
 from librarian.shell.application import (
+    CaseRun,
     DB_ENV,
     Librarian,
     index_stale,
@@ -119,16 +120,18 @@ class RanCode:
 
 @final
 @std.record.record
-class RanFile:
+class RanCase:
+    path: str
     test: str
+    case: str | None
     codes: Listed[RanCode]
     opened: Listed[str]
 
 
-type RanFiles = Listed[RanFile]
+type RanCases = Listed[RanCase]
 
 
-DUMP: Final = TypeAdapter(RanFiles)
+DUMP: Final = TypeAdapter(RanCases)
 
 
 @final
@@ -286,7 +289,7 @@ def _keys(
     )
 
 
-def _ran(dumps: Path) -> FrozenList[RanFile]:
+def _ran(dumps: Path) -> FrozenList[RanCase]:
     return FrozenList(
         each
         for dump in sorted(dumps.glob("*.json"))
@@ -397,13 +400,13 @@ def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
     record_run(
         librarian,
         run=commit,
-        executed=FrozenOrderedDict(
-            (Path(each.test), each.codes) for each in dumped
-        ),
-        opened=FrozenOrderedDict(
-            (
-                Path(each.test),
-                FrozenOrderedSet(Path(path) for path in each.opened),
+        ran=FrozenList(
+            CaseRun(
+                path=Path(each.path),
+                test=each.test,
+                case=each.case,
+                codes=FrozenList(each.codes),
+                opened=FrozenOrderedSet(Path(path) for path in each.opened),
             )
             for each in dumped
         ),

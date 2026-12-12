@@ -1,6 +1,6 @@
 from itertools import chain
 from typing import assert_never, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -33,6 +33,7 @@ from librarian.core.symbols import (
     Constant,
     Declaration,
     SymbolId,
+    body_of,
     declarations,
     scope_of,
 )
@@ -61,12 +62,43 @@ type Start = ModuleStart | CodeStart
 
 @final
 @record
+class CaseRecording:
+    test: SymbolId
+    case: str | None
+    body: Digest
+    symbols: FrozenOrderedSet[SymbolId]
+    opened: FrozenOrderedSet[RepoPath]
+
+
+@final
+@record
 class Recording:
     test: RepoPath
     content: Digest
     commit: Commit
-    symbols: FrozenOrderedSet[SymbolId]
-    opened: FrozenOrderedSet[RepoPath]
+    cases: FrozenList[CaseRecording]
+
+    @property
+    def symbols(self) -> FrozenOrderedSet[SymbolId]:
+        return FrozenOrderedSet(
+            symbol for each in self.cases for symbol in each.symbols
+        )
+
+    @property
+    def opened(self) -> FrozenOrderedSet[RepoPath]:
+        return FrozenOrderedSet(
+            path for each in self.cases for path in each.opened
+        )
+
+    def case(self, test: SymbolId, *, case: str | None) -> CaseRecording | None:
+        return next(
+            (
+                each
+                for each in self.cases
+                if each.test == test and each.case == case
+            ),
+            None,
+        )
 
 
 def _holds(declaration: Declaration, *, line: int) -> bool:
@@ -114,18 +146,30 @@ def _file_ran(
     ))
 
 
+type Declared = FrozenOrderedDict[RepoPath, FrozenList[Declaration]]
+
+
+def declared(symbols: Sequence[Symbol]) -> Declared:
+    return FrozenOrderedDict(
+        (path, declarations(FrozenList(found)))
+        for path, found in group(
+            FrozenList((each.id.path, each) for each in symbols)
+        ).items()
+    )
+
+
 def ran(
-    symbols: Sequence[Symbol], *, starts: Sequence[Start]
+    found: Mapping[RepoPath, Sequence[Declaration]],
+    *,
+    starts: Sequence[Start],
 ) -> FrozenOrderedSet[SymbolId]:
     started = group(FrozenList((start.path, start) for start in starts))
     return FrozenOrderedSet(
         symbol_id
-        for path, found in group(
-            FrozenList((each.id.path, each) for each in symbols)
-        ).items()
+        for path, held in found.items()
         for symbol_id in _file_ran(
             path,
-            found=declarations(FrozenList(found)),
+            found=held,
             starts=FrozenList(started.get(path, ())),
         )
     )
@@ -171,12 +215,16 @@ def _opened(path: RepoPath, *, tree: FileTree) -> FrozenList[Read]:
 
 
 def _recorded(
-    test: File, *, recording: Recording, session: KeySession
+    own: Sequence[Read],
+    *,
+    symbols: Iterable[SymbolId],
+    opened: Iterable[RepoPath],
+    session: KeySession,
 ) -> FrozenList[Read]:
     graph = session.graph
     ran = FrozenOrderedSet(
         symbol
-        for symbol_id in recording.symbols
+        for symbol_id in symbols
         if (symbol := graph.by_id.get(symbol_id)) is not None
     )
     return FrozenList((
@@ -189,10 +237,10 @@ def _recorded(
             for owner in _owners(ran, graph=graph)
             for read in _owned(owner, tree=session.tree)
         ),
-        Read(selection=Exactly(file=test), aspect=Aspect.BODY),
+        *own,
         *(
             read
-            for path in recording.opened
+            for path in opened
             for read in _opened(path, tree=session.tree)
         ),
     ))
@@ -213,9 +261,51 @@ def reads_for_test(
         case Recording(content=content) if content == session.content(
             test.path
         ):
-            return _recorded(test, recording=recording, session=session)
+            return _recorded(
+                (Read(selection=Exactly(file=test), aspect=Aspect.BODY),),
+                symbols=recording.symbols,
+                opened=recording.opened,
+                session=session,
+            )
         case _:
             return _static(test, tree=session.tree)
+
+
+def _own(test: Symbol) -> FrozenList[Read]:
+    return FrozenList((
+        Read(selection=One(symbol=test), aspect=Aspect.SIGNATURE),
+        Read(selection=One(symbol=test), aspect=Aspect.BODY),
+    ))
+
+
+def _static_case(test: Symbol, *, tree: FileTree) -> FrozenList[Read]:
+    uses = Uses(of=One(symbol=test), within=all_symbols(tree))
+    return FrozenList((
+        *_own(test),
+        Read(selection=Closure(step=uses), aspect=Aspect.BODY),
+    ))
+
+
+def reads_for_case(
+    test: Symbol,
+    *,
+    case: str | None,
+    recording: Recording | None,
+    session: KeySession,
+) -> FrozenList[Read]:
+    found = (
+        recording.case(test.id, case=case) if recording is not None else None
+    )
+    match found:
+        case CaseRecording(body=body) as recorded if body == body_of(test):
+            return _recorded(
+                _own(test),
+                symbols=recorded.symbols,
+                opened=recorded.opened,
+                session=session,
+            )
+        case _:
+            return _static_case(test, tree=session.tree)
 
 
 @final

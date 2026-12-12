@@ -33,7 +33,7 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
-from librarian.core.recordings import Recording
+from librarian.core.recordings import CaseRecording, Recording
 from librarian.core.symbols import Position, Span
 from librarian.shell.infrastructure.notes import (
     ACCESS_USER,
@@ -54,13 +54,21 @@ from librarian.shell.infrastructure.notes import (
 )
 from librarian.shell.interfaces.cli import OK, REFUSED, main
 from tests.fakes import CallLog, FakeOpener, call
-from tests.support import repo_path, symbols
+from tests.support import repo_path, symbol, symbols
 
 WRITER: Final = Signature("t", "t@example.com")
 RECORDINGS_REF: Final = "refs/notes/librarian-recordings"
-RAN: Final = '"symbols":["billing.py::total"],"opened":["rates.json"]}'
+RAN: Final = '"symbols":["billing.py::total"],"opened":["rates.json"]'
+CASES: Final = (
+    '"cases":[{"test":"tests/test_billing.py::test_total","case":"cents",'
+    '"body":"2b","ran":[0],"opened":[0]}]}'
+)
 NOTED_BY_171: Final = (
-    f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN}'
+    f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN}}}'
+)
+NOTED: Final = (
+    f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN},'
+    f"{CASES}"
 )
 LATEST: Final = Kind(name="latest", merge=Replace())
 RUNS: Final = Kind(name="runs", merge=Accumulate())
@@ -135,11 +143,11 @@ def _tip(repository: Repository, kind: Kind) -> Oid | None:
     return found.peel(Commit).id if found is not None else None
 
 
-def test_a_recording_noted_by_171_reads_back_unchanged(clones: Clones) -> None:
+def test_a_recording_noted_per_test_function_reads_back_unchanged(
+    clones: Clones,
+) -> None:
     about = _about(clones.ours, "test file")
-    _ = clones.ours.create_note(
-        NOTED_BY_171, WRITER, WRITER, about, RECORDINGS_REF
-    )
+    _ = clones.ours.create_note(NOTED, WRITER, WRITER, about, RECORDINGS_REF)
     store = Single(repository=clones.ours, kind=RECORDINGS, wire=RECORDING_WIRE)
     found = store.get(about)
     assert found is not None
@@ -147,13 +155,29 @@ def test_a_recording_noted_by_171_reads_back_unchanged(clones: Clones) -> None:
         test=repo_path("tests/test_billing.py"),
         content=Digest("1a"),
         commit=holds.Commit("abc"),
-        symbols=FrozenOrderedSet(symbols("billing.py::total")),
-        opened=FrozenOrderedSet((repo_path("rates.json"),)),
+        cases=FrozenList((
+            CaseRecording(
+                test=symbol("tests/test_billing.py::test_total"),
+                case="cents",
+                body=Digest("2b"),
+                symbols=FrozenOrderedSet(symbols("billing.py::total")),
+                opened=FrozenOrderedSet((repo_path("rates.json"),)),
+            ),
+        )),
     )
     store.put(about, value=found)
-    assert clones.ours.lookup_note(about, RECORDINGS_REF).message == (
-        NOTED_BY_171
+    assert clones.ours.lookup_note(about, RECORDINGS_REF).message == NOTED
+
+
+def test_a_recording_noted_per_test_file_by_171_reads_as_none(
+    clones: Clones,
+) -> None:
+    about = _about(clones.ours, "test file")
+    _ = clones.ours.create_note(
+        NOTED_BY_171, WRITER, WRITER, about, RECORDINGS_REF
     )
+    store = Single(repository=clones.ours, kind=RECORDINGS, wire=RECORDING_WIRE)
+    assert store.get(about) is None
 
 
 def test_a_single_keeps_the_last_value_put(clones: Clones) -> None:
@@ -250,9 +274,7 @@ def test_an_unreachable_remote_is_refused(
 
 def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     about = _about(clones.ours, "test file")
-    _ = clones.ours.create_note(
-        NOTED_BY_171, WRITER, WRITER, about, RECORDINGS_REF
-    )
+    _ = clones.ours.create_note(NOTED, WRITER, WRITER, about, RECORDINGS_REF)
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync"),

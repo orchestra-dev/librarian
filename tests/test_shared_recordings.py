@@ -9,7 +9,7 @@ from std.record import record
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.recordings import Covered
-from librarian.shell.application import record_run
+from librarian.shell.application import CaseRun, record_run
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at, make_repo
 from tests.support import FakeCode, commit, repo_path, tracked_file
@@ -50,8 +50,15 @@ def _record(repo: Path) -> None:
     record_run(
         librarian_at(repo),
         run="recorded",
-        executed=FrozenOrderedDict(((repo / TEST_FILE, codes),)),
-        opened=FrozenOrderedDict(),
+        ran=FrozenList((
+            CaseRun(
+                path=repo / TEST_FILE,
+                test="test_amount",
+                case=None,
+                codes=codes,
+                opened=FrozenOrderedSet(),
+            ),
+        )),
     )
 
 

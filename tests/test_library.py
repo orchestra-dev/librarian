@@ -65,6 +65,7 @@ from tests.support import (
     repo_path,
     symbol,
     tracked_file,
+    ran_case,
 )
 lazy from librarian.core.selection import Selection, UnknownName
 lazy from librarian.core.symbols import Symbol
@@ -465,8 +466,9 @@ def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
         test=test.path,
         content=Digest("3c"),
         commit=Commit("recorded"),
-        symbols=FrozenOrderedSet((symbol("a.py::f"),)),
-        opened=FrozenOrderedSet(),
+        cases=ran_case(
+            "tests/test_a.py::test_f", ran=(symbol("a.py::f"),)
+        ),
     )
     keys = _opened(
         FakeApplication(

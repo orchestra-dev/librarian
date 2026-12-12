@@ -2,20 +2,20 @@ from json import dumps
 from os import environ, getpid
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Iterable, Mapping, Sequence
-lazy from types import CodeType
+lazy from collections.abc import Sequence
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.shell.interfaces.recorder import Recorder
+lazy from librarian.shell.application import CaseRun, Code
 
 DUMP_ENV: Final = "LIBRARIAN_REPLAY_DUMP"
 NAME: Final = "librarian-replay-recorder"
 
 
-def _code(code: CodeType) -> FrozenOrderedDict[str, str | int]:
+def _code(code: Code) -> FrozenOrderedDict[str, str | int]:
     return FrozenOrderedDict((
         ("co_filename", code.co_filename),
         ("co_name", code.co_name),
@@ -28,24 +28,19 @@ def _code(code: CodeType) -> FrozenOrderedDict[str, str | int]:
 class Dump:
     into: Path
 
-    def __call__(
-        self,
-        ran: Mapping[Path, Sequence[CodeType]],
-        opened: Mapping[Path, Iterable[Path]],
-    ) -> None:
-        files = FrozenList(
+    def __call__(self, ran: Sequence[CaseRun]) -> None:
+        cases = FrozenList(
             FrozenOrderedDict((
-                ("test", str(test)),
-                ("codes", FrozenList(_code(code) for code in codes)),
-                (
-                    "opened",
-                    FrozenList(str(path) for path in opened.get(test, ())),
-                ),
+                ("path", str(each.path)),
+                ("test", each.test),
+                ("case", each.case),
+                ("codes", FrozenList(_code(code) for code in each.codes)),
+                ("opened", FrozenList(str(path) for path in each.opened)),
             ))
-            for test, codes in ran.items()
+            for each in ran
         )
         _ = (self.into / f"{getpid()}.json").write_text(
-            dumps(files, default=dict), encoding="utf-8"
+            dumps(cases, default=dict), encoding="utf-8"
         )
 
 

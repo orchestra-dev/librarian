@@ -16,7 +16,7 @@ from librarian.core.reaches import unit_keys, unit_reads
 from librarian.core.recordings import coverages, covered_keys, reads_for_test
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
-from librarian.core.units import InFile, Recorded, Unsupported
+from librarian.core.units import InFile, Recorded, TestCase, Unsupported
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
@@ -26,7 +26,7 @@ lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath, Untracked
-lazy from librarian.core.units import Unit
+lazy from librarian.core.units import Subject, Unit
 lazy from librarian.shell.wire import WireRecording
 
 
@@ -73,6 +73,16 @@ class Opener(Protocol):
     def __call__(
         self, start: Path, *, environment: Mapping[str, str]
     ) -> Application | None: ...
+
+
+def _recorded_path(subject: Subject) -> RepoPath | None:
+    match subject:
+        case InFile(file=file):
+            return file.path
+        case TestCase(test=test):
+            return test.id.path
+        case _:
+            return None
 
 
 @final
@@ -172,6 +182,20 @@ class Keys:
             if each is not None and each.test == path
         )
 
+    def _case_recordings(
+        self, paths: Iterable[RepoPath]
+    ) -> FrozenOrderedDict[RepoPath, Recording]:
+        wanted = FrozenList(paths)
+        current = self._recordings(wanted)
+        graph = self.librarian.graph
+        found = (
+            (path, current.get(path) or graph.recording(path))
+            for path in wanted
+        )
+        return FrozenOrderedDict(
+            (path, each) for path, each in found if each is not None
+        )
+
     def outcome(self, key: keys.Key) -> Noted | None:
         return self.librarian.outcomes.get(key)
 
@@ -266,12 +290,12 @@ class Keys:
         Unit, keys.Key | Unsupported | selection.UnknownName
     ]:
         wanted = FrozenList(units)
-        recordings = self._recordings(
+        recordings = self._case_recordings(
             FrozenOrderedSet(
-                subject.file.path
+                path
                 for unit in wanted
                 if isinstance(unit.check.reach, Recorded)
-                and isinstance(subject := unit.subject, InFile)
+                and (path := _recorded_path(unit.subject)) is not None
             )
         )
         found = FrozenOrderedDict(

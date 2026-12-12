@@ -2,20 +2,14 @@ from os import PathLike, environ, fspath, getpid
 from pathlib import Path
 from sys import addaudithook, monitoring
 from typing import Final, final
-lazy from collections.abc import (
-    Callable,
-    Generator,
-    Iterable,
-    Mapping,
-    Sequence,
-)
+lazy from collections.abc import Callable, Generator, Sequence
 lazy from types import CodeType
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-lazy from librarian.shell.application import Librarian, record_run
+lazy from librarian.shell.application import CaseRun, Librarian, record_run
 
 TOOL: Final = "librarian"
 RUN_ENV: Final = "PYTEST_XDIST_TESTRUNUID"
@@ -24,9 +18,7 @@ NAME: Final = "librarian-recorder"
 
 OPEN: Final = "open"
 
-type Save = Callable[
-    [Mapping[Path, Sequence[CodeType]], Mapping[Path, Iterable[Path]]], None
-]
+type Save = Callable[[Sequence[CaseRun]], None]
 
 
 @final
@@ -40,6 +32,16 @@ class NoFreeToolError(RuntimeError):
 class FixtureRun:
     baseid: str
     codes: FrozenList[CodeType]
+
+
+@final
+@record
+class Window:
+    codes: FrozenList[CodeType]
+    opened: FrozenOrderedSet[Path]
+
+
+EMPTY: Final = Window(codes=FrozenList(), opened=FrozenOrderedSet())
 
 
 def _text(path: object) -> str | None:
@@ -60,45 +62,48 @@ def _free_tool() -> int:
     raise NoFreeToolError
 
 
+def _qualname(item: pytest.Function) -> str:
+    owners = (
+        node.name for node in item.listchain() if isinstance(node, pytest.Class)
+    )
+    return ".".join((*owners, item.originalname))
+
+
+def _case(item: pytest.Function) -> str | None:
+    name, original = item.name, item.originalname
+    if name == original:
+        return None
+    return name.removeprefix(f"{original}[").removesuffix("]")
+
+
 @final
 class Recorder:
     def __init__(self, save: Save) -> None:
         self._save = save
-        self._ran = FrozenOrderedDict[Path, FrozenList[CodeType]]()
+        self._window: Window | None = None
+        self._collected = FrozenOrderedDict[Path, Window]()
         self._fixtures = FrozenOrderedDict[str, FrozenList[FixtureRun]]()
-        self._opened = FrozenOrderedDict[Path, FrozenOrderedSet[Path]]()
-        self._path: Path | None = None
+        self._runs = FrozenList[CaseRun]()
         self._tool = _free_tool()
         addaudithook(lambda event, args: self._audit(event, args=args))
 
-    def _codes(self, path: Path | None) -> FrozenList[CodeType]:
-        return (
-            self._ran.get(path, FrozenList())
-            if path is not None
-            else FrozenList()
-        )
-
-    def _add_codes(
-        self, path: Path | None, *, codes: Sequence[CodeType]
-    ) -> None:
-        if path is not None:
-            self._ran |= FrozenOrderedDict((
-                (path, self._codes(path) + FrozenList(codes)),
-            ))
-
-    def _add_opened(self, path: Path, *, files: Sequence[Path]) -> None:
-        opened = self._opened.get(path, FrozenOrderedSet())
-        self._opened |= FrozenOrderedDict((
-            (path, FrozenOrderedSet((*opened, *files))),
-        ))
+    def _codes(self) -> FrozenList[CodeType]:
+        window = self._window
+        return window.codes if window is not None else FrozenList()
 
     def _audit(self, event: str, *, args: Sequence[object]) -> None:
-        path = self._path
-        if path is None or event != OPEN:
+        window = self._window
+        if window is None or event != OPEN:
             return
         match args:
             case [target, *_] if (text := _text(target)) is not None:
-                self._add_opened(path, files=(Path(text).absolute(),))
+                self._window = Window(
+                    codes=window.codes,
+                    opened=FrozenOrderedSet((
+                        *window.opened,
+                        Path(text).absolute(),
+                    )),
+                )
             case _:
                 return
 
@@ -117,70 +122,84 @@ class Recorder:
         monitoring.free_tool_id(self._tool)
 
     def _started(self, code: CodeType, *_offset: int) -> object:
-        self._add_codes(self._path, codes=(code,))
+        window = self._window
+        if window is not None:
+            self._window = Window(
+                codes=window.codes + FrozenList((code,)), opened=window.opened
+            )
         return monitoring.DISABLE
 
-    def _enter(self, path: Path) -> None:
-        if path == self._path:
-            return
-        self._path = path
-        self._add_codes(path, codes=())
-        self._add_opened(path, files=())
+    def _open(self) -> None:
+        self._window = EMPTY
         monitoring.restart_events()
+
+    def _close(self) -> Window:
+        found = self._window
+        self._window = None
+        return found if found is not None else EMPTY
 
     @pytest.hookimpl(wrapper=True)
     def pytest_make_collect_report(
         self, collector: pytest.Collector
     ) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
-        if isinstance(collector, pytest.Module):
-            self._enter(collector.path)
-        return (yield)
+        if not isinstance(collector, pytest.Module):
+            return (yield)
+        self._open()
+        found = yield
+        self._collected |= FrozenOrderedDict(((collector.path, self._close()),))
+        return found
 
     @pytest.hookimpl(wrapper=True)
     def pytest_fixture_setup(
         self, fixturedef: pytest.FixtureDef[object]
     ) -> Generator[None, object, object]:
-        path = self._path
-        before = len(self._codes(path))
+        before = len(self._codes())
         found = yield
         name = fixturedef.argname
-        run = FixtureRun(
-            baseid=fixturedef.baseid, codes=self._codes(path)[before:]
-        )
+        run = FixtureRun(baseid=fixturedef.baseid, codes=self._codes()[before:])
         self._fixtures |= FrozenOrderedDict((
             (name, FrozenList((*self._fixtures.get(name, ()), run))),
         ))
         return found
 
-    def _fixtures_of(self, item: pytest.Function) -> FrozenList[FixtureRun]:
-        return FrozenList(
-            fixture
-            for name in item.fixturenames
-            for fixture in self._fixtures.get(name, ())
-            if item.nodeid.startswith(fixture.baseid)
-        )
-
     def _fixture_codes(self, item: pytest.Function) -> FrozenList[CodeType]:
         return FrozenList(
             code
-            for fixture in self._fixtures_of(item)
+            for name in item.fixturenames
+            for fixture in self._fixtures.get(name, ())
+            if item.nodeid.startswith(fixture.baseid)
             for code in fixture.codes
+        )
+
+    def _ran(self, item: pytest.Function, *, window: Window) -> CaseRun:
+        collected = self._collected.get(item.path, EMPTY)
+        return CaseRun(
+            path=item.path,
+            test=_qualname(item),
+            case=_case(item),
+            codes=FrozenList((
+                *collected.codes,
+                *window.codes,
+                *self._fixture_codes(item),
+            )),
+            opened=FrozenOrderedSet((*collected.opened, *window.opened)),
         )
 
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_protocol(
         self, item: pytest.Item
     ) -> Generator[None, object, object]:
-        self._enter(item.path)
+        self._open()
         found = yield
+        window = self._close()
         if isinstance(item, pytest.Function):
-            self._add_codes(item.path, codes=self._fixture_codes(item))
+            self._runs += FrozenList((self._ran(item, window=window),))
         return found
 
     def pytest_sessionfinish(self) -> None:
-        self._path = None
+        self._window = None
         self._stop()
-        self._save(self._ran, self._opened)
+        self._save(self._runs)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -190,8 +209,6 @@ def pytest_configure(config: pytest.Config) -> None:
         case librarian:
             run = environ.get(RUN_ENV) or str(getpid())
             recorder = Recorder(
-                lambda executed, opened: record_run(
-                    librarian, run=run, executed=executed, opened=opened
-                )
+                lambda ran: record_run(librarian, run=run, ran=ran)
             )
             _ = config.pluginmanager.register(recorder, NAME)

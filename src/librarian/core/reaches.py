@@ -4,7 +4,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
-from librarian.core.recordings import reads_for_test
+from librarian.core.recordings import reads_for_case, reads_for_test
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -106,7 +106,14 @@ def _recorded(
             return reads_for_test(
                 file, recording=recordings.get(file.path), session=session
             )
-        case Whole() | InPart() | TestCase() | Mutant():
+        case TestCase(test=test, case=case):
+            return reads_for_case(
+                test,
+                case=case,
+                recording=recordings.get(test.id.path),
+                session=session,
+            )
+        case Whole() | InPart() | Mutant():
             return Unsupported(reach=Recorded(), subject=subject)
         case _:
             assert_never(subject)

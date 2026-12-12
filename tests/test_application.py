@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -8,9 +8,11 @@ from librarian.core.agents import Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
+from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import BuildSources, FailedBuild
+from librarian.core.symbols import body_of, extract
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -20,7 +22,12 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
-from librarian.shell.application import INDEXER_ENV, Librarian, record_run
+from librarian.shell.application import (
+    INDEXER_ENV,
+    CaseRun,
+    Librarian,
+    record_run,
+)
 from librarian.shell.infrastructure.index import unwrapped
 from librarian.shell.interfaces.mcp import claim_view
 from tests.fakes import (
@@ -34,9 +41,18 @@ from tests.fakes import (
     call,
 )
 from tests.scip_fixtures import CALLER, billing_index
-from tests.support import BILLING, TESTS, FakeCode, repo_path, symbol, symbols
+from tests.support import (
+    BILLING,
+    TESTS,
+    FakeCode,
+    entry,
+    repo_path,
+    symbol,
+    symbols,
+)
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
+lazy from librarian.core.recordings import CaseRecording
 lazy from librarian.core.symbols import SymbolId
 
 ROOT: Final = Path("/repo")
@@ -591,25 +607,38 @@ def _calc() -> tuple[FakeWorktree, Librarian]:
 
 def _recorded(
     found: Librarian,
-    run: str,
     codes: Sequence[FakeCode],
-    opened: Mapping[Path, Sequence[Path]] | None = None,
-) -> FrozenOrderedSet[SymbolId]:
-    test = ROOT / "test_calc.py"
+    *,
+    test: str,
+    opened: Sequence[Path] = (),
+) -> CaseRecording:
     record_run(
         found,
-        run=run,
-        executed=FrozenOrderedDict({test: codes}),
-        opened=opened or FrozenOrderedDict(),
+        run="run",
+        ran=FrozenList((
+            CaseRun(
+                path=ROOT / "test_calc.py",
+                test=test,
+                case=None,
+                codes=FrozenList(codes),
+                opened=FrozenOrderedSet(opened),
+            ),
+        )),
     )
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
-    return recording.symbols
+    case = recording.case(symbol(f"{TEST_FILE}::{test}"), case=None)
+    assert case is not None
+    return case
 
 
-def test_a_run_records_what_its_test_file_ran_and_the_data_it_opened() -> None:
+def _body(source: str, test: str) -> Digest:
+    found = extract(TEST_FILE, source=source.encode())
+    return body_of(entry(found, symbol(f"{TEST_FILE}::{test}")))
+
+
+def test_a_run_records_what_each_test_function_ran_and_opened() -> None:
     worktree, found = _calc()
-    test = ROOT / "test_calc.py"
     ran = (
         *_codes("calc.py", (MODULE_CODE, 1), ("double", 4)),
         *_codes("test_calc.py", (MODULE_CODE, 1), ("test_double", 4)),
@@ -618,9 +647,8 @@ def test_a_run_records_what_its_test_file_ran_and_the_data_it_opened() -> None:
         ),
     )
     opened = (ROOT / "data.json", ROOT / "calc.py", ROOT / "x")
-    assert _recorded(
-        found, "first", ran, FrozenOrderedDict({test: opened})
-    ) == FrozenOrderedSet(
+    first = _recorded(found, ran, test="test_double", opened=opened)
+    assert first.symbols == FrozenOrderedSet(
         symbols(
             "calc.py::<toplevel>",
             "calc.py::RATE",
@@ -629,19 +657,17 @@ def test_a_run_records_what_its_test_file_ran_and_the_data_it_opened() -> None:
             "test_calc.py::test_double",
         )
     )
-    first = found.graph.recording(TEST_FILE)
-    assert first is not None
     assert first.opened == FrozenOrderedSet((repo_path("data.json"),))
+    assert first.body == _body(TEST_CALC, "test_double")
     worktree.write("test_calc.py", UNCALLED.encode())
     worktree.stage()
     worktree.commit()
     rerun = _codes("test_calc.py", (MODULE_CODE, 1), ("test_nothing", 1))
-    assert _recorded(found, "second", rerun) == FrozenOrderedSet(
+    second = _recorded(found, rerun, test="test_nothing")
+    assert second.symbols == FrozenOrderedSet(
         symbols("test_calc.py::<toplevel>", "test_calc.py::test_nothing")
     )
-    second = found.graph.recording(TEST_FILE)
-    assert second is not None
-    assert (second.content, second.commit) != (first.content, first.commit)
+    assert second.body == _body(UNCALLED, "test_nothing")
 
 
 def test_a_config_edit_claims_only_the_settings_it_changes() -> None:

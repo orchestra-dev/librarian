@@ -46,6 +46,7 @@ from tests.support import (
     symbol,
     symbols,
     tracked_file,
+    ran_case,
 )
 lazy from librarian.core.keys import Key
 lazy from librarian.core.recordings import Coverage
@@ -159,10 +160,11 @@ def _recording(name: str, ran: Sequence[str], *opened: str) -> Recording:
         test=repo_path(test),
         content=_digest(entry(SOURCES, test)),
         commit=Commit("recorded"),
-        symbols=FrozenOrderedSet(
-            symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}")
+        cases=ran_case(
+            f"{test}::{name}",
+            ran=symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}"),
+            opened=map(repo_path, opened),
         ),
-        opened=FrozenOrderedSet(map(repo_path, opened)),
     )
 
 
@@ -321,16 +323,16 @@ def _nested_key(sources: Mapping[str, str]) -> Key:
         test=test.path,
         content=_digest(entry(sources, "tests/test_record.py")),
         commit=Commit("recorded"),
-        symbols=FrozenOrderedSet(
-            symbols(
+        cases=ran_case(
+            "tests/test_record.py::test_record",
+            ran=symbols(
                 "src/pkg/wire.py::item",
                 "tools/recordings.py::repo_digest",
                 "tests/support.py::write_file",
                 "tests/test_record.py::<toplevel>",
                 "tests/test_record.py::test_record",
-            )
+            ),
         ),
-        opened=FrozenOrderedSet(),
     )
     return _key(
         session, reads_for_test(test, recording=recording, session=session)
