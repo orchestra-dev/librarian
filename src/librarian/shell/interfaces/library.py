@@ -203,7 +203,7 @@ class Keys:
             missing
             for read in claimed.reads
             for missing in selection.unknown_names(
-                read.selection, tree=self.tree, graph=self.session.graph
+                read.selection, graph=self.session.graph
             )
         )
         return next(unknown, None)

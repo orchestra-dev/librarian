@@ -169,10 +169,10 @@ def test_a_name_that_resolves_nowhere_is_reported() -> None:
     missing = _named("lib.c", "absent")
     selection = Union(parts=FrozenList((One(symbol=RUN), missing)))
     assert _selected(missing) == FrozenList()
-    assert unknown_names(selection, tree=TREE, graph=GRAPH) == FrozenList((
+    assert unknown_names(selection, graph=GRAPH) == FrozenList((
         UnknownName(name=missing),
     ))
-    assert not unknown_names(_named("a", "run"), tree=TREE, graph=GRAPH)
+    assert not unknown_names(_named("a", "run"), graph=GRAPH)
 
 
 def test_defines_selects_the_symbols_of_the_files() -> None:
