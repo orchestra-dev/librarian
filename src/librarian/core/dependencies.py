@@ -1,0 +1,139 @@
+from dataclasses import replace
+from typing import final
+lazy from collections.abc import Sequence
+
+from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
+
+from librarian.core.indexers import PYTHON_INDEXER
+from librarian.core.lockfiles import distribution_name
+from librarian.core.packages import PackageName
+from librarian.core.scip import Document, IndexMeta
+from librarian.core.tree import (
+    DEPENDENCIES,
+    SEPARATOR,
+    RepoPath,
+    parse_path,
+)
+
+
+@final
+@record
+class Registry:
+    pass
+
+
+@final
+@record
+class Git:
+    commit: str
+
+
+@final
+@record
+class Local:
+    pass
+
+
+type Source = Registry | Git | Local
+
+
+@final
+@record
+class Locked:
+    name: PackageName
+    source: Source
+
+
+@final
+@record
+class Installed:
+    name: PackageName
+    version: str
+    location: str
+    files: FrozenList[str]
+
+
+@final
+@record
+class Dependency:
+    name: PackageName
+    version: str
+    pin: str
+    location: str
+    files: FrozenList[str]
+
+    def mounted(self, path: str) -> str:
+        return SEPARATOR.join((DEPENDENCIES, self.name, path))
+
+    def mounts(self) -> FrozenOrderedDict[RepoPath, str]:
+        return FrozenOrderedDict(
+            (found, path)
+            for path in self.files
+            if isinstance(found := parse_path(self.mounted(path)), RepoPath)
+        )
+
+
+def _pin(source: Source, *, version: str) -> str | None:
+    match source:
+        case Git(commit=commit):
+            return commit
+        case Local():
+            return version
+        case _:
+            return None
+
+
+def _sources(files: Sequence[str]) -> FrozenList[str]:
+    return FrozenList(
+        path
+        for path in files
+        if PYTHON_INDEXER.matches(path) and isinstance(parse_path(path), RepoPath)
+    )
+
+
+def _dependency(locked: Locked, *, installed: Installed) -> Dependency | None:
+    pin = _pin(locked.source, version=installed.version)
+    files = _sources(installed.files)
+    if pin is None or not files:
+        return None
+    return Dependency(
+        name=locked.name,
+        version=installed.version,
+        pin=pin,
+        location=installed.location,
+        files=files,
+    )
+
+
+def dependencies(
+    locked: Sequence[Locked], *, installed: Sequence[Installed]
+) -> FrozenList[Dependency]:
+    by_name = FrozenOrderedDict(
+        (distribution_name(found.name), found) for found in installed
+    )
+    return FrozenList(
+        dependency
+        for each in locked
+        if (found := by_name.get(distribution_name(each.name))) is not None
+        and (dependency := _dependency(each, installed=found)) is not None
+    )
+
+
+def mounted(
+    documents: Sequence[Document], *, dependency: Dependency
+) -> FrozenList[Document]:
+    return FrozenList(
+        replace(doc, relative_path=dependency.mounted(doc.relative_path))
+        for doc in documents
+    )
+
+
+def merged(meta: IndexMeta, *, mounted: Sequence[IndexMeta]) -> IndexMeta:
+    return replace(
+        meta,
+        files=FrozenList((
+            *meta.files,
+            *(snap for each in mounted for snap in each.files),
+        )),
+    )

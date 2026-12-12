@@ -5,9 +5,11 @@ lazy from collections.abc import Sequence
 
 from std.collections import FrozenList
 
+from librarian.core.dependencies import Installed
 from librarian.core.lockfiles import (
     Distribution,
     Environment,
+    distribution_name,
     module_distributions,
 )
 
@@ -42,4 +44,19 @@ def environment(root: Path, *, listing: Sequence[str]) -> Environment:
                 for found in listing
             )
         ),
+    )
+
+
+def _located(found: metadata.PathDistribution) -> Installed:
+    return Installed(
+        name=distribution_name(found.name),
+        version=found.version,
+        location=str(Path(found.locate_file("")).resolve()),
+        files=FrozenList(str(path) for path in found.files or ()),
+    )
+
+
+def installed(root: Path, *, listing: Sequence[str]) -> FrozenList[Installed]:
+    return FrozenList(
+        _located(metadata.PathDistribution(root / found)) for found in listing
     )

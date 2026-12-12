@@ -1,5 +1,6 @@
 from itertools import accumulate, chain, repeat
 from json import dumps
+from pathlib import PurePosixPath
 from sqlite3 import Connection, OperationalError
 from typing import Annotated, Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -96,7 +97,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "14"
+SCHEMA_VERSION: Final = "15"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -206,6 +207,10 @@ CREATE TABLE IF NOT EXISTS graph_ran (
     symbol TEXT NOT NULL,
     PRIMARY KEY (test, symbol)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_mounts (
+    path      TEXT PRIMARY KEY,
+    installed TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_opened (
     test TEXT NOT NULL,
     path TEXT NOT NULL,
@@ -249,6 +254,7 @@ DROP TABLE IF EXISTS graph_fixture_edges;
 DROP TABLE IF EXISTS graph_recordings;
 DROP TABLE IF EXISTS graph_ran;
 DROP TABLE IF EXISTS graph_opened;
+DROP TABLE IF EXISTS graph_mounts;
 """
 
 
@@ -276,6 +282,13 @@ class RanRow:
 @record
 class OpenedRow:
     path: WirePath
+
+
+@final
+@record
+class MountRow:
+    path: str
+    installed: str
 
 
 @final
@@ -718,6 +731,8 @@ type OpenedRows = Listed[OpenedRow]
 OPENED: Final = TypeAdapter[OpenedRows](OpenedRows)
 type ExactnessRows = Listed[Exactness]
 EXACTNESS: Final = TypeAdapter[ExactnessRows](ExactnessRows)
+type MountRows = Listed[MountRow]
+MOUNTS: Final = TypeAdapter[MountRows](MountRows)
 
 
 def _paths(paths: Iterable[str]) -> str:
@@ -1239,6 +1254,15 @@ class GraphStore:
                     for hashes in indexed_hashes(contents.meta)
                 ),
             )
+            _ = db.execute("DELETE FROM graph_mounts")
+            _ = db.executemany(
+                "INSERT OR REPLACE INTO graph_mounts VALUES (?, ?)",
+                (
+                    (str(path), str(PurePosixPath(dependency.location, file)))
+                    for dependency in contents.meta.dependencies
+                    for path, file in dependency.mounts().items()
+                ),
+            )
             _ = db.execute(
                 "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)",
                 (stamp,),
@@ -1250,6 +1274,17 @@ class GraphStore:
                     db,
                     sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
                 ),
+            )
+
+    def mounts(self) -> FrozenOrderedDict[str, str]:
+        with connect(self.path) as db:
+            return FrozenOrderedDict(
+                (row.path, row.installed)
+                for row in fetch(
+                    db,
+                    adapter=MOUNTS,
+                    sql="SELECT path, installed FROM graph_mounts ORDER BY path",
+                )
             )
 
     def stale(

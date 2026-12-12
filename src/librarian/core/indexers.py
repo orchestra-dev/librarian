@@ -7,10 +7,12 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
 
 SEPARATOR: Final = ";;"
 TSCONFIG: Final = "tsconfig.json"
+UV_LOCK: Final = "uv.lock"
 TSCONFIG_PROJECT: Final = f" {{workdir}}/{TSCONFIG}"
 TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
 TYPE_ROOTS: Final = "node_modules/@types"
@@ -97,17 +99,18 @@ class PyrightConfig:
     extra_paths: FrozenList[str]
 
 
+PYTHON_INDEXER: Final = Indexer(
+    language="python",
+    tool=Tool.NPX,
+    setup=FrozenList(),
+    command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
+    suffixes=FrozenOrderedSet((".py", ".pyi")),
+    names=FrozenOrderedSet(),
+    needs_tsconfig=False,
+    runs_in_uv=True,
+)
 INDEXERS: Final = FrozenList((
-    Indexer(
-        language="python",
-        tool=Tool.NPX,
-        setup=FrozenList(),
-        command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
-        suffixes=FrozenOrderedSet((".py", ".pyi")),
-        names=FrozenOrderedSet(),
-        needs_tsconfig=False,
-        runs_in_uv=True,
-    ),
+    PYTHON_INDEXER,
     Indexer(
         language="typescript",
         tool=Tool.NPX,
@@ -238,6 +241,20 @@ def plan(
     )
 
 
+def dependency_plan() -> IndexPlan:
+    return IndexPlan(
+        setup=FrozenList(),
+        commands=FrozenList((
+            command_for(PYTHON_INDEXER, has_tsconfig=True, has_uv_lock=True),
+        )),
+        missing=FrozenList(),
+        environment=environment_command(
+            FrozenList((PYTHON_INDEXER,)), has_uv_lock=True
+        ),
+        tsconfig=None,
+    )
+
+
 def given(commands: Sequence[str]) -> IndexPlan:
     return IndexPlan(
         setup=FrozenList(),
@@ -267,6 +284,7 @@ def indexed(path: str) -> bool:
 class BuildSources:
     commit: str | None
     sources: FrozenOrderedDict[str, bytes]
+    dependencies: FrozenList[Dependency] = FrozenList()
 
 
 @final
@@ -292,8 +310,11 @@ def _outdated(built: Build, *, source: IndexSource) -> bool:
         case None:
             return True
         case changed:
-            return built.commands != source.commands or any(
-                map(indexed, (*changed, *source.staged))
+            touched = (*changed, *source.staged)
+            return (
+                built.commands != source.commands
+                or UV_LOCK in touched
+                or any(map(indexed, touched))
             )
 
 

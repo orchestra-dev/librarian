@@ -8,6 +8,7 @@ from std.decode import decoded_json, decoded_toml, validated
 from std.result import Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
+from librarian.core.dependencies import Git, Local, Locked, Registry
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -27,6 +28,7 @@ REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
 CURRENT: Final = "."
+COMMIT: Final = "#"
 
 
 class Source(TypedDict, total=False, extra_items=TomlValue):
@@ -244,6 +246,58 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
         ),
         entries=NO_ENTRIES,
     )
+
+
+class LockSource(TypedDict, total=False, extra_items=TomlValue):
+    git: str
+    path: str
+    directory: str
+    editable: str
+    virtual: str
+
+
+class LockPackage(TypedDict, total=False, extra_items=TomlValue):
+    name: str
+    source: LockSource
+
+
+class UvLock(TypedDict, total=False, extra_items=TomlValue):
+    package: Sequence[LockPackage]
+
+
+def _locked_source(source: LockSource) -> Git | Local | Registry:
+    match source:
+        case {"git": str() as url}:
+            _, _, commit = url.rpartition(COMMIT)
+            return Git(commit=commit)
+        case (
+            {"path": str()}
+            | {"directory": str()}
+            | {"editable": str()}
+            | {"virtual": str()}
+        ):
+            return Local()
+        case _:
+            return Registry()
+
+
+def _locked(lock: UvLock) -> FrozenList[Locked]:
+    return FrozenList(
+        Locked(
+            name=distribution_name(name),
+            source=_locked_source(package.get("source", LockSource())),
+        )
+        for package in lock.get("package", ())
+        if (name := package.get("name")) is not None
+    )
+
+
+def read_lock(value: ConfigValue | None) -> FrozenList[Locked]:
+    match validated(value, schema=UvLock):
+        case Ok(lock):
+            return _locked(lock)
+        case _:
+            return FrozenList()
 
 
 def _npm_members(json: PackageJson) -> Members | None:

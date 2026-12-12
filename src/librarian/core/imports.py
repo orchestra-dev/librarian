@@ -28,7 +28,7 @@ from librarian.core.symbols import (
     innermost,
     start_of,
 )
-from librarian.core.tree import Directory, normalized
+from librarian.core.tree import DEPENDENCIES, Directory, normalized
 lazy from librarian.core.symbols import Declaration, ParsedSource
 
 PYTHON_MODULE: Final = ("{}.py", "{}/__init__.py")
@@ -44,6 +44,7 @@ SCRIPT_MODULE: Final = (
     *(f"{{}}/index{extension}" for extension in SCRIPT_EXTENSIONS),
 )
 SOURCE_ROOT: Final = "src"
+MOUNTS: Final = PurePosixPath(DEPENDENCIES)
 CURRENT: Final = "."
 SCOPE: Final = "@"
 PACKAGE_INDEX: Final = "src/index.ts"
@@ -673,7 +674,7 @@ def _resolutions(
             str(parent)
             for path in parents
             for parent in path.parents
-            if parent.name == SOURCE_ROOT
+            if parent.name == SOURCE_ROOT or parent.parent == MOUNTS
         )
     )
     roots = FrozenOrderedDict(

@@ -39,12 +39,14 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.digests import Digest
+from librarian.core.dependencies import dependencies
+from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
     INDEXER_PINS,
     TSCONFIG,
+    UV_LOCK,
     BuildSources,
     IndexSource,
     configured,
@@ -80,11 +82,13 @@ from librarian.core.tree import (
     InvalidPath,
     Language,
     RepoPath,
+    Segment,
     language_of,
     parse_path,
+    with_files,
 )
 from librarian.core.writes import WriteRequest, new_content
-from librarian.shell.environment import dist_infos, environment
+from librarian.shell.environment import dist_infos, environment, installed
 from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
@@ -94,7 +98,9 @@ from librarian.shell.infrastructure.index import (
     IndexFiles,
     ProcessIndexer,
     available,
+    dependency_cache,
 )
+from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.notes import (
     KINDS,
     RECORDING_WIRE,
@@ -102,7 +108,7 @@ from librarian.shell.infrastructure.notes import (
     Single,
     sync,
 )
-from librarian.shell.manifests import read_config, read_manifest
+from librarian.shell.manifests import read_config, read_lock, read_manifest
 from librarian.shell.wire import WireRecording, wire_recording
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
@@ -117,7 +123,7 @@ lazy from librarian.core.claims import (
     UnknownSymbol,
 )
 lazy from librarian.core.diff import Change
-lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.lockfiles import Environment
@@ -140,8 +146,8 @@ lazy from librarian.core.tree import FileTree
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
-UV_LOCK: Final = "uv.lock"
 MODULE_CODE: Final = "<module>"
+LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 
 
 def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
@@ -286,6 +292,8 @@ class Holds(Protocol):
 class SymbolGraph(Protocol):
     def index_stamp(self) -> str | None: ...
 
+    def mounts(self) -> FrozenOrderedDict[str, str]: ...
+
     def load_index(self, stamp: str, *, contents: IndexContents) -> None: ...
 
     def stale(
@@ -427,7 +435,9 @@ class Librarian:
                         wire=RECORDING_WIRE,
                     ),
                     index=IndexFiles.beside(
-                        path, override=environment.get(INDEX_ENV)
+                        path,
+                        override=environment.get(INDEX_ENV),
+                        cache=dependency_cache(environment),
                     ),
                     indexer=ProcessIndexer.beside(path),
                     indexers=environment.get(INDEXER_ENV),
@@ -453,9 +463,20 @@ class Librarian:
         if reindexed:
             self.graph.load_index(stamp, contents=self.index.contents())
         checkout = self.checkout
-        present = checkout.stats(graphed(checkout.tracked_files(status=status)))
+        installed = InstalledFiles(files=self.graph.mounts())
+        present = (
+            checkout.stats(graphed(checkout.tracked_files(status=status)))
+            | installed.stats()
+        )
         stale = self.graph.stale(present)
-        read = read_files(stale, contents=checkout.contents(FrozenList(stale)))
+        paths = FrozenList(stale)
+        read = read_files(
+            stale,
+            contents=checkout.contents(
+                FrozenList(path for path in paths if path not in installed.files)
+            )
+            | installed.contents(paths),
+        )
         return Refresh(
             files=self.graph.store(present, read=read), reindexed=reindexed
         )
@@ -489,10 +510,35 @@ class Librarian:
     def _worktree(self) -> WorktreeRoot:
         return WorktreeRoot(str(self.checkout.root))
 
+    def _mounted(self) -> FrozenList[RepoPath]:
+        return FrozenList(
+            path
+            for text in self.graph.mounts()
+            if isinstance(path := parse_path(text), RepoPath)
+        )
+
+    def _tree(self) -> FileTree | InvalidPath:
+        match self.checkout.tree():
+            case InvalidPath() as invalid:
+                return invalid
+            case tree:
+                return with_files(tree, paths=self._mounted())
+
+    def _digests(
+        self, tree: FileTree, *, status: WorktreeStatus
+    ) -> FrozenOrderedDict[RepoPath, FileDigest]:
+        stored = self.graph.synced().files
+        mounted = FrozenOrderedDict(
+            (path, FileDigest(content=Digest(found), mode=Mode.REGULAR))
+            for path in self._mounted()
+            if (found := stored.get(str(path))) is not None
+        )
+        return self.checkout.digests(tree, status=status) | mounted
+
     def _holding(self) -> Opened | InvalidPath:
         status = self.checkout.status()
         _ = self._refreshed(status)
-        match self.checkout.tree():
+        match self._tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
@@ -688,7 +734,7 @@ class Librarian:
     ) -> KeySession | DuplicatePackage:
         tree = session.tree
         checkout = self.checkout
-        digests = checkout.digests(tree, status=checkout.status())
+        digests = self._digests(tree, status=checkout.status())
         stale = stale_configs(session, digests=digests)
         configs = carried(session, fresh=self._decoded(stale, digests=digests))
         environment = self._environment()
@@ -713,13 +759,16 @@ class Librarian:
                 )
 
     def _same_files(self, tree: FileTree) -> bool:
-        tracked = FrozenOrderedSet(self.checkout.tracked_files())
+        tracked = FrozenOrderedSet((
+            *self.checkout.tracked_files(),
+            *self.graph.mounts(),
+        ))
         return tracked == FrozenOrderedSet(
             str(file.path) for file in tree_files(tree)
         )
 
     def _linked(self, tree: FileTree, *, status: WorktreeStatus) -> Opened:
-        digests = self.checkout.digests(tree, status=status)
+        digests = self._digests(tree, status=status)
         configs = self._decoded(config_paths(tree), digests=digests)
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
@@ -738,7 +787,7 @@ class Librarian:
         )
 
     def _opened(self) -> KeySession | InvalidPath | DuplicatePackage:
-        match self.checkout.tree():
+        match self._tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
@@ -806,9 +855,8 @@ class Librarian:
         )
 
     def _check_edit(
-        self, request: WriteRequest, *, path: str
+        self, request: WriteRequest, *, path: str, current: bytes | None
     ) -> Decision | None:
-        current = self.checkout.read(path)
         match new_content(
             request.tool, tool_input=request.tool_input, current=current
         ):
@@ -822,11 +870,21 @@ class Librarian:
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
-        match self.checkout.relative(request.target):
-            case None:
+        installed = InstalledFiles(files=self.graph.mounts())
+        target = request.target
+        match installed.mounted(target), self.checkout.relative(target):
+            case str() as path, _:
+                return self._check_edit(
+                    request,
+                    path=path,
+                    current=installed.contents((path,)).get(path),
+                )
+            case None, str() as path:
+                return self._check_edit(
+                    request, path=path, current=self.checkout.read(path)
+                )
+            case _:
                 return None
-            case path:
-                return self._check_edit(request, path=path)
 
     def _staged(self, paths: Sequence[str]) -> Proposed:
         return combined(
@@ -877,6 +935,15 @@ class Librarian:
     def _reindex(self, staged: Sequence[str]) -> bool:
         return index_stale(self, staged=staged) and self._rebuild()
 
+    def _dependencies(self) -> FrozenList[Dependency]:
+        root = self.checkout.root
+        return dependencies(
+            read_lock(
+                _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
+            ),
+            installed=installed(root, listing=dist_infos(root)),
+        )
+
     def _build_sources(self) -> BuildSources:
         checkout = self.checkout
         return BuildSources(
@@ -889,6 +956,7 @@ class Librarian:
                     )
                 )
             ),
+            dependencies=self._dependencies(),
         )
 
     def _committed_changes(self, base: str) -> FrozenList[Change]:

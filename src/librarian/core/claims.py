@@ -47,7 +47,7 @@ from librarian.core.symbols import (
     module_id,
     parse_symbol_id,
 )
-from librarian.core.tree import RepoPath, classify, parse_path
+from librarian.core.tree import RepoPath, Role, classify, parse_path
 lazy from librarian.core.agents import Committer, Identity, SessionId
 lazy from librarian.core.holds import (
     Claim,
@@ -188,6 +188,16 @@ class MissingAspect:
     @override
     def __str__(self) -> str:
         return f"{self.symbol.id} is a {kind_of(self.symbol)} and has no {self.aspect} to write"
+
+
+@final
+@record
+class ReadOnly:
+    path: RepoPath
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.path} is installed dependency code and is read-only; change it in its own repository"
 
 
 @final
@@ -351,6 +361,19 @@ def _missing(edit: Edit) -> MissingAspect | None:
             return MissingAspect(symbol=symbol, aspect=edit.aspect)
 
 
+def _read_only(edit: Edit) -> ReadOnly | None:
+    path = _file_of(target_subject(edit.target))
+    match classify(path).role:
+        case Role.DEPENDENCY:
+            return ReadOnly(path=path)
+        case _:
+            return None
+
+
+def _refused(edit: Edit) -> ReadOnly | MissingAspect | None:
+    return _read_only(edit) or _missing(edit)
+
+
 def _covers(held: Aspect, *, wanted: Aspect) -> bool:
     return held is Aspect.SIGNATURE or held is wanted
 
@@ -382,9 +405,9 @@ def plan_commit(
     session: KeySession,
     live: Sequence[Held],
 ) -> ClaimPlan:
-    missing = next(filter(None, map(_missing, terms.edits)), None)
-    if missing is not None:
-        return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(missing))
+    refused = next(filter(None, map(_refused, terms.edits)), None)
+    if refused is not None:
+        return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(refused))
     tree, graph = session.tree, session.graph
     own = FrozenOrderedSet(held.id for held in live if owns(owner, held=held))
     holds = FrozenOrderedDict(

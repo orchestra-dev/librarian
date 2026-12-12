@@ -575,6 +575,9 @@ class FakeGraph:
     def index_stamp(self) -> str | None:
         return self._stamp
 
+    def mounts(self) -> FrozenOrderedDict[str, str]:
+        return FrozenOrderedDict()
+
     def load_index(self, stamp: str, *, contents: IndexContents) -> None:
         self._stamp = stamp
         self._edges = contents.edges
@@ -746,6 +749,11 @@ class RecordedIndex:
     data: bytes
 
     def index(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        _ = output.write_bytes(self.data)
+
+    def index_dependency(
         self, _root: Path, /, *, output: Path, **_options: object
     ) -> None:
         _ = output.write_bytes(self.data)

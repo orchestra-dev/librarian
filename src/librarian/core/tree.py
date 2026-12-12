@@ -14,6 +14,7 @@ from librarian.core.grouping import group
 Segment = NewType("Segment", str)
 
 SEPARATOR: Final = "/"
+DEPENDENCIES: Final = Segment("@deps")
 
 
 class Fault(StrEnum):
@@ -39,6 +40,7 @@ class Role(StrEnum):
     DATA = auto()
     DOC = auto()
     CONFIG = auto()
+    DEPENDENCY = auto()
 
 
 FAULTS: Final = FrozenOrderedDict[str, Fault]((
@@ -271,6 +273,8 @@ def _test_data(directories: Sequence[Segment]) -> bool:
 
 def role_of(path: RepoPath, *, language: Language) -> Role:
     match path.parts:
+        case [first, *_] if first == DEPENDENCIES:
+            return Role.DEPENDENCY
         case [*directories, _] if _test_data(directories):
             return Role.DATA
         case [*directories, name] if _test_name(
@@ -343,3 +347,10 @@ def file_tree(paths: Sequence[RepoPath]) -> FileTree:
         root=root,
         nodes=FrozenOrderedDict((node.path, node) for node in _nodes(root)),
     )
+
+
+def with_files(tree: FileTree, *, paths: Sequence[RepoPath]) -> FileTree:
+    if not paths:
+        return tree
+    present = (node.path for node in tree.nodes.values() if isinstance(node, File))
+    return file_tree(FrozenList((*present, *paths)))

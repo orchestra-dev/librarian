@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
 from os import (
@@ -27,6 +28,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Err, Ok
 
+from librarian.core.dependencies import Dependency, merged, mounted
 from librarian.core.graph import NO_INDEX
 from librarian.core.implicit import (
     Access,
@@ -47,12 +49,14 @@ from librarian.core.indexers import (
     TSCONFIG,
     FailedBuild,
     Tool,
+    dependency_plan,
     pyright_config,
     typescript_config,
 )
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
+    Document,
     IndexContents,
     IndexMeta,
     Snapshot,
@@ -61,6 +65,7 @@ from librarian.core.scip import (
     indexable,
     scip_edges,
 )
+from librarian.core.packages import PackageName
 from librarian.core.symbols import Span
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
@@ -231,10 +236,41 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
 
 @final
 @record
+class WireDependency:
+    name: str
+    version: str
+    pin: str
+    location: str
+    files: Listed[str]
+
+    @property
+    def dependency(self) -> Dependency:
+        return Dependency(
+            name=PackageName(self.name),
+            version=self.version,
+            pin=self.pin,
+            location=self.location,
+            files=self.files,
+        )
+
+
+def _wire_dependency(dependency: Dependency) -> WireDependency:
+    return WireDependency(
+        name=dependency.name,
+        version=dependency.version,
+        pin=dependency.pin,
+        location=dependency.location,
+        files=dependency.files,
+    )
+
+
+@final
+@record
 class WireIndexMeta:
     commit: str | None
     files: Listed[WireSnapshot]
     commands: Listed[str]
+    dependencies: Listed[WireDependency]
 
     @property
     def meta(self) -> IndexMeta:
@@ -242,6 +278,9 @@ class WireIndexMeta:
             commit=self.commit,
             files=FrozenList(each.snapshot for each in self.files),
             commands=self.commands,
+            dependencies=FrozenList(
+                each.dependency for each in self.dependencies
+            ),
         )
 
 
@@ -250,6 +289,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         commit=meta.commit,
         files=FrozenList(map(_wire_snapshot, meta.files)),
         commands=meta.commands,
+        dependencies=FrozenList(map(_wire_dependency, meta.dependencies)),
     )
 
 
@@ -311,6 +351,14 @@ TSCONFIG_FILE: Final = TypeAdapter(TsconfigFile)
 ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
 PACKAGES: Final = TypeAdapter[Packages](Packages)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
+SOURCE: Final = "source"
+INDEX: Final = "index.scip"
+META_FILE: Final = "index.scip.json"
+STAGING: Final = "index.tmp"
+LOCK: Final = "index.lock"
+CACHE_ENV: Final = "XDG_CACHE_HOME"
+HOME_CACHE: Final = ".cache"
+DEPENDENCY_CACHE: Final = "librarian/deps"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
 LOG_MODE: Final = 0o644
@@ -408,6 +456,14 @@ def _exclusive(lock: Path) -> Generator[bool]:
         yield True
 
 
+@contextmanager
+def _waiting(lock: Path) -> Generator[None]:
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("ab") as held:
+        flock(held, LOCK_EX)
+        yield
+
+
 def available() -> FrozenOrderedSet[Tool]:
     return FrozenOrderedSet(tool for tool in Tool if which(tool))
 
@@ -416,6 +472,18 @@ class Indexer(Protocol):
     def index(
         self, root: Path, /, *, plan: IndexPlan, output: Path
     ) -> None: ...
+
+    def index_dependency(
+        self, root: Path, /, *, dependency: Dependency, output: Path
+    ) -> None: ...
+
+
+@final
+@record
+class Target:
+    source: Path
+    project: str
+    version: str
 
 
 @final
@@ -449,13 +517,12 @@ class ProcessIndexer:
         )
 
     def _run(
-        self, command: str, *, root: Path, output: Path, number: int
+        self, command: str, *, root: Path, target: Target, part: Path
     ) -> Path:
-        part = output.with_name(f"{output.name}.part{number}")
         _ = self._started(
             command.format(
-                project=quote(root.name),
-                version=quote(self.version),
+                project=quote(target.project),
+                version=quote(target.version),
                 output=quote(str(part)),
                 workdir=quote(str(self.workdir.resolve())),
             ),
@@ -478,8 +545,10 @@ class ProcessIndexer:
                     self._started(command, root=root, captured=True)
                 )
 
-    def _configure(self, command: str | None, *, root: Path) -> None:
-        checkout = root.resolve()
+    def _configure(
+        self, command: str | None, *, root: Path, source: Path
+    ) -> None:
+        checkout = source.resolve()
         link = self.workdir / CHECKOUT_LINK
         self.workdir.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
@@ -517,33 +586,151 @@ class ProcessIndexer:
             )
         )
 
-    def index(self, root: Path, *, plan: IndexPlan, output: Path) -> None:
+    def _indexed(
+        self, root: Path, *, plan: IndexPlan, target: Target, output: Path
+    ) -> None:
         _ = FrozenList(
             self._prepare(command, root=root) for command in plan.setup
         )
-        self._configure(plan.environment, root=root)
+        self._configure(plan.environment, root=root, source=target.source)
         if plan.tsconfig is not None:
             self._tsconfig(plan.tsconfig, root=root)
         parts = FrozenList(
-            self._run(command, root=root, output=output, number=number)
+            self._run(
+                command,
+                root=root,
+                target=target,
+                part=output.with_name(f"{output.name}.part{number}"),
+            )
             for number, command in enumerate(plan.commands)
         )
         _ = output.write_bytes(b"".join(part.read_bytes() for part in parts))
         _ = FrozenList(part.unlink() for part in parts)
+
+    def index(self, root: Path, *, plan: IndexPlan, output: Path) -> None:
+        self._indexed(
+            root,
+            plan=plan,
+            target=Target(source=root, project=root.name, version=self.version),
+            output=output,
+        )
+
+    def index_dependency(
+        self, root: Path, *, dependency: Dependency, output: Path
+    ) -> None:
+        replace(self, workdir=output.parent)._indexed(
+            root,
+            plan=dependency_plan(),
+            target=Target(
+                source=output.with_name(SOURCE),
+                project=dependency.name,
+                version=dependency.version,
+            ),
+            output=output,
+        )
+
+
+def dependency_cache(environment: Mapping[str, str]) -> Path:
+    base = environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE)
+    return Path(base) / DEPENDENCY_CACHE
+
+
+@final
+@record
+class Mounted:
+    dependency: Dependency
+    documents: FrozenList[Document]
+    meta: IndexMeta
+
+
+@final
+@record
+class DependencyIndexes:
+    path: Path
+
+    def entry(self, dependency: Dependency) -> Path:
+        return self.path / dependency.name / dependency.pin
+
+    def mounted(self, dependency: Dependency) -> Mounted | None:
+        entry = self.entry(dependency)
+        meta = _decoded(read_optional(entry / META_FILE))
+        data = read_optional(entry / INDEX)
+        if meta is None or data is None:
+            return None
+        return Mounted(
+            dependency=dependency,
+            documents=mounted(
+                unwrapped(decode_index(data)), dependency=dependency
+            ),
+            meta=meta,
+        )
+
+    def _staged(self, dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
+        source = self.entry(dependency) / SOURCE
+        installed = Path(dependency.location)
+        found = FrozenOrderedDict(
+            (path, data)
+            for path in dependency.files
+            if (data := read_optional(installed / path)) is not None
+        )
+        for path, data in found.items():
+            staged = source / path
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            _ = staged.write_bytes(data)
+        return found
+
+    def _built(
+        self, root: Path, *, dependency: Dependency, indexer: Indexer
+    ) -> bool:
+        entry = self.entry(dependency)
+        sources = self._staged(dependency)
+        staging = entry / STAGING
+        try:
+            indexer.index_dependency(
+                root, dependency=dependency, output=staging
+            )
+        except OSError, SubprocessError:
+            return False
+        _ = staging.replace(entry / INDEX)
+        meta = index_meta(
+            None,
+            commands=FrozenList(),
+            sources=FrozenOrderedDict(
+                (dependency.mounted(path), data)
+                for path, data in sources.items()
+            ),
+        )
+        written = entry / f"{META_FILE}.tmp"
+        _ = written.write_bytes(META.dump_json(wire_index_meta(meta)))
+        _ = written.replace(entry / META_FILE)
+        return True
+
+    def build(
+        self, root: Path, *, dependency: Dependency, indexer: Indexer
+    ) -> bool:
+        entry = self.entry(dependency)
+        with _waiting(entry / LOCK):
+            return (entry / META_FILE).exists() or self._built(
+                root, dependency=dependency, indexer=indexer
+            )
 
 
 @final
 @record
 class IndexFiles:
     path: Path
+    dependencies: DependencyIndexes
     launch: Launch = launch_detached
 
     @classmethod
-    def beside(cls, database: Path, *, override: str | None) -> IndexFiles:
+    def beside(
+        cls, database: Path, *, override: str | None, cache: Path
+    ) -> IndexFiles:
         return cls(
             path=Path(override)
             if override
-            else database.with_name("index.scip")
+            else database.with_name("index.scip"),
+            dependencies=DependencyIndexes(path=cache),
         )
 
     @property
@@ -616,9 +803,21 @@ class IndexFiles:
         if data is None:
             return NO_CONTENTS
         meta = self.meta()
+        found = FrozenList(
+            each
+            for dependency in meta.dependencies
+            if (each := self.dependencies.mounted(dependency)) is not None
+        )
+        full = replace(
+            merged(meta, mounted=FrozenList(each.meta for each in found)),
+            dependencies=FrozenList(each.dependency for each in found),
+        )
+        documents = FrozenList((
+            *unwrapped(decode_index(data)),
+            *(doc for each in found for doc in each.documents),
+        ))
         return IndexContents(
-            edges=scip_edges(unwrapped(decode_index(data)), meta=meta),
-            meta=meta,
+            edges=scip_edges(documents, meta=full), meta=full
         )
 
     def indexed_paths(self) -> FrozenList[str]:
@@ -630,8 +829,12 @@ class IndexFiles:
         *,
         commands: Sequence[str],
         sources: Mapping[str, bytes],
+        dependencies: Sequence[Dependency] = (),
     ) -> IndexMeta:
-        meta = index_meta(commit, commands=commands, sources=sources)
+        meta = replace(
+            index_meta(commit, commands=commands, sources=sources),
+            dependencies=FrozenList(dependencies),
+        )
         _ = self.meta_path.write_bytes(META.dump_json(wire_index_meta(meta)))
         return meta
 
@@ -682,6 +885,13 @@ class IndexFiles:
                 (path, data)
                 for path, data in taken.sources.items()
                 if path in indexed
+            ),
+            dependencies=FrozenList(
+                dependency
+                for dependency in taken.dependencies
+                if self.dependencies.build(
+                    root, dependency=dependency, indexer=indexer
+                )
             ),
         )
         self.failed_path.unlink(missing_ok=True)

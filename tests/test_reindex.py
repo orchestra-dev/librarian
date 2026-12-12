@@ -13,7 +13,7 @@ from librarian.core.indexers import (
     stale,
 )
 from librarian.core.scip import IndexMeta
-from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.index import DependencyIndexes, IndexFiles
 from tests.fakes import EMPTY_INDEX
 
 BUILT: Final = IndexMeta(
@@ -23,7 +23,10 @@ FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(path=tmp_path / "index.scip")
+    return IndexFiles(
+        path=tmp_path / "index.scip",
+        dependencies=DependencyIndexes(path=tmp_path / "deps"),
+    )
 
 
 def _source(

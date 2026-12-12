@@ -19,7 +19,7 @@ Version = NewType("Version", str)
 InputName = NewType("InputName", str)
 Key = NewType("Key", str)
 
-KEY_FORMAT: Final = "1"
+KEY_FORMAT: Final = "2"
 
 
 @final

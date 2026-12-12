@@ -27,6 +27,7 @@ from librarian.shell.infrastructure.index import (
     PACKAGES,
     REBUILD,
     TSCONFIG_FILE,
+    DependencyIndexes,
     Detached,
     IndexFiles,
     Package,
@@ -94,7 +95,10 @@ class FakeLauncher:
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(path=tmp_path / "out" / "index.scip")
+    return IndexFiles(
+        path=tmp_path / "out" / "index.scip",
+        dependencies=DependencyIndexes(path=tmp_path / "deps"),
+    )
 
 
 def _starter(
@@ -159,11 +163,17 @@ def _part(tmp_path: Path, number: int) -> str:
 
 def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     database = tmp_path / "db" / "graph.db"
-    default = IndexFiles.beside(database, override=None)
-    assert default == IndexFiles(path=tmp_path / "db" / "index.scip")
-    assert IndexFiles.beside(database, override="") == default
-    chosen = IndexFiles.beside(database, override=str(tmp_path / "x.scip"))
-    assert chosen == IndexFiles(path=tmp_path / "x.scip")
+    cache = tmp_path / "deps"
+    shared = DependencyIndexes(path=cache)
+    default = IndexFiles.beside(database, override=None, cache=cache)
+    assert default == IndexFiles(
+        path=tmp_path / "db" / "index.scip", dependencies=shared
+    )
+    assert IndexFiles.beside(database, override="", cache=cache) == default
+    chosen = IndexFiles.beside(
+        database, override=str(tmp_path / "x.scip"), cache=cache
+    )
+    assert chosen == IndexFiles(path=tmp_path / "x.scip", dependencies=shared)
     assert ProcessIndexer.beside(database) == ProcessIndexer(
         cache=tmp_path / "db" / "indexers",
         workdir=tmp_path / "db" / "scip-python",
@@ -420,6 +430,11 @@ class EditingIndex:
     ) -> None:
         _ = output.write_bytes(billing_index())
         _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
+
+    def index_dependency(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        _ = output.write_bytes(billing_index())
 
 
 def _taken(root: Path, *paths: str) -> BuildSources:
