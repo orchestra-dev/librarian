@@ -1,0 +1,124 @@
+from typing import NewType, final
+
+from std.collections import FrozenList
+from std.record import record
+
+lazy from librarian.core.keys import Part, Version
+lazy from librarian.core.selection import Settings
+lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.tree import File
+
+ToolName = NewType("ToolName", str)
+
+
+@final
+@record
+class Tool:
+    name: ToolName
+    version: Version
+
+
+@final
+@record
+class RuleFile:
+    file: File
+
+
+@final
+@record
+class RuleCode:
+    symbol: Symbol
+
+
+@final
+@record
+class RuleTool:
+    id: str
+
+
+type Rule = RuleFile | RuleCode | RuleTool
+
+
+@final
+@record
+class Local:
+    pass
+
+
+@final
+@record
+class Interface:
+    pass
+
+
+@final
+@record
+class Recorded:
+    pass
+
+
+@final
+@record
+class Composed:
+    by: Check
+
+
+type Reach = Local | Interface | Recorded | Composed
+
+
+@final
+@record
+class Check:
+    tool: Tool
+    rule: Rule
+    config: FrozenList[Settings]
+    reach: Reach
+
+
+@final
+@record
+class Whole:
+    pass
+
+
+@final
+@record
+class InPart:
+    part: Part
+
+
+@final
+@record
+class InFile:
+    file: File
+
+
+@final
+@record
+class TestCase:
+    test: Symbol
+    case: str | None
+
+
+@final
+@record
+class Mutant:
+    symbol: Symbol
+    mutation: str
+
+
+type Subject = Whole | InPart | InFile | TestCase | Mutant
+
+
+@final
+@record
+class Unit:
+    check: Check
+    subject: Subject
+
+
+@final
+@record
+class Unsupported:
+    reach: Reach
+    subject: Subject

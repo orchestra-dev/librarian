@@ -33,6 +33,22 @@ from librarian.core.symbols import (
     Function,
     TopLevel,
 )
+from librarian.core.units import (
+    Composed,
+    InFile,
+    InPart,
+    Interface,
+    Local,
+    Mutant,
+    Recorded,
+    RuleCode,
+    RuleFile,
+    RuleTool,
+    TestCase,
+    Unit,
+    Whole,
+)
+lazy from librarian.core import units
 lazy from librarian.core.keys import (
     CheckName,
     KeySession,
@@ -50,6 +66,7 @@ lazy from librarian.core.symbols import (
     signature_of,
 )
 lazy from librarian.core.tree import FileTree, RepoPath
+lazy from librarian.core.units import Check, Reach, Rule
 
 AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
@@ -125,7 +142,7 @@ class CheckRun:
     )
 
 
-type Holder = Agent | CheckRun
+type Holder = Agent | CheckRun | Unit
 
 
 @final
@@ -414,6 +431,23 @@ class _CheckDocument:
 
 @final
 @record
+class _UnitCheckDocument:
+    tool: str
+    version: str
+    rule: FrozenList[str]
+    reach: FrozenList[str]
+    by: _UnitCheckDocument | None
+
+
+@final
+@record
+class _UnitDocument:
+    check: _UnitCheckDocument
+    subject: FrozenList[str]
+
+
+@final
+@record
 class _SettingDocument:
     file: str
     path: str
@@ -432,7 +466,7 @@ class _ReadDocument:
 @final
 @record
 class _Document:
-    holder: _AgentDocument | _CheckDocument
+    holder: _AgentDocument | _CheckDocument | _UnitDocument
     reads: FrozenList[Key]
     provenance: Provenance | None
 
@@ -441,7 +475,70 @@ def _setting_order(document: _SettingDocument) -> tuple[str, str]:
     return document.file, document.path
 
 
-def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
+def _rule(rule: Rule) -> FrozenList[str]:
+    match rule:
+        case RuleFile(file=file):
+            return FrozenList(("file", str(file.path)))
+        case RuleCode(symbol=symbol):
+            return FrozenList(("code", str(symbol.id)))
+        case RuleTool(id=rule_id):
+            return FrozenList(("tool", rule_id))
+        case _:
+            assert_never(rule)
+
+
+def _reach(reach: Reach) -> FrozenList[str]:
+    match reach:
+        case Local():
+            return FrozenList(("local",))
+        case Interface():
+            return FrozenList(("interface",))
+        case Recorded():
+            return FrozenList(("recorded",))
+        case Composed():
+            return FrozenList(("composed",))
+        case _:
+            assert_never(reach)
+
+
+def _by(reach: Reach) -> _UnitCheckDocument | None:
+    match reach:
+        case Composed(by=by):
+            return _unit_check(by)
+        case Local() | Interface() | Recorded():
+            return None
+        case _:
+            assert_never(reach)
+
+
+def _unit_check(check: Check) -> _UnitCheckDocument:
+    return _UnitCheckDocument(
+        tool=check.tool.name,
+        version=check.tool.version,
+        rule=_rule(check.rule),
+        reach=_reach(check.reach),
+        by=_by(check.reach),
+    )
+
+
+def _unit_subject(subject: units.Subject) -> FrozenList[str]:
+    match subject:
+        case Whole():
+            return FrozenList(("whole",))
+        case InPart(part=part):
+            return FrozenList(("part", str(part.path)))
+        case InFile(file=file):
+            return FrozenList(("file", str(file.path)))
+        case TestCase(test=test, case=case):
+            cases = (case,) if case is not None else ()
+            return FrozenList(("test", str(test.id), *cases))
+        case Mutant(symbol=symbol, mutation=mutation):
+            return FrozenList(("mutant", str(symbol.id), mutation))
+        case _:
+            assert_never(subject)
+
+
+def _holder(holder: Holder) -> _AgentDocument | _CheckDocument | _UnitDocument:
     match holder:
         case Agent(name=name):
             return _AgentDocument(agent=name)
@@ -452,6 +549,10 @@ def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
                 scope=_ScopeDocument(path=str(scope.path), part=part),
                 pins=FrozenList(sorted(pins.items())),
                 inputs=FrozenList(sorted(inputs.items())),
+            )
+        case Unit(check=check, subject=subject):
+            return _UnitDocument(
+                check=_unit_check(check), subject=_unit_subject(subject)
             )
         case _:
             assert_never(holder)
@@ -595,7 +696,7 @@ def _provenance(holder: Holder, *, session: KeySession) -> Provenance | None:
     match holder:
         case Agent():
             return None
-        case CheckRun():
+        case CheckRun() | Unit():
             return session.provenance
         case _:
             assert_never(holder)
