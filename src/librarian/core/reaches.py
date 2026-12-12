@@ -7,7 +7,14 @@ from std.record import record
 
 from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
 from librarian.core.recordings import reads_for_test
-from librarian.core.selection import Closure, Exactly, One, Uses, all_symbols
+from librarian.core.selection import (
+    Closure,
+    Defines,
+    Exactly,
+    One,
+    Uses,
+    all_symbols,
+)
 from librarian.core.units import (
     Check,
     Composed,
@@ -94,20 +101,42 @@ def _composed(
             assert_never(subject)
 
 
-def _reached(unit: Unit) -> FrozenList[Read] | Unsupported:
+def _interface(
+    subject: Subject, *, tree: FileTree
+) -> FrozenList[Read] | Unsupported:
+    match subject:
+        case InFile(file=file):
+            own = Exactly(file=file)
+            uses = Closure(
+                step=Uses(of=Defines(of=own), within=all_symbols(tree))
+            )
+            return FrozenList((
+                Read(selection=own, aspect=Aspect.BODY),
+                Read(selection=uses, aspect=Aspect.SIGNATURE),
+                Read(selection=uses, aspect=Aspect.MEMBERS),
+            ))
+        case Whole() | InPart() | TestCase() | Mutant():
+            return Unsupported(reach=Interface(), subject=subject)
+        case _:
+            assert_never(subject)
+
+
+def _reached(unit: Unit, *, tree: FileTree) -> FrozenList[Read] | Unsupported:
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject)
+        case Interface():
+            return _interface(unit.subject, tree=tree)
         case Composed():
             return _composed(reach, subject=unit.subject)
-        case Interface() | Recorded():
+        case Recorded():
             return Unsupported(reach=reach, subject=unit.subject)
         case _:
             assert_never(reach)
 
 
 def unit_reads(unit: Unit, *, tree: FileTree) -> FrozenList[Read] | Unsupported:
-    match _reached(unit):
+    match _reached(unit, tree=tree):
         case Unsupported() as unsupported:
             return unsupported
         case reached:

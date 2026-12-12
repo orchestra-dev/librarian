@@ -62,6 +62,13 @@ SUBJECTS: Final = "a.py", "b.py"
 CODE: Final = "checks.py"
 TEST_HELPER: Final = "tests/test_helper.py"
 TEST_OTHER: Final = "tests/test_other.py"
+LIB: Final = "lib.py"
+MID: Final = "mid.py"
+APP: Final = "app.py"
+INTERFACED: Final = LIB, MID, APP
+LIB_TEXT: Final = (
+    "def f(x: int) -> int:\n    return x\n\n\nclass Shape:\n    pass\n"
+)
 RULE: Final = b"def rule():\n    return helper()\n\n\ndef helper():\n    return 1\n\n\ndef other():\n    return 2\n"
 TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (
@@ -76,28 +83,41 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (CODE, RULE.decode()),
     (TEST_HELPER, "def test_helper():\n    assert helper() == 1\n"),
     (TEST_OTHER, "def test_other():\n    assert other() == 2\n"),
+    (LIB, LIB_TEXT),
+    (MID, "def wrap(x: int) -> int:\n    return f(x)\n"),
+    (APP, "def main(s: Shape) -> int:\n    return wrap(1)\n"),
 ))
 VERSION: Final = Version("0.40.0")
 LOCAL: Final = Local()
 NO_RECORDINGS: Final = FrozenOrderedDict[RepoPath, Recording]()
 
 
+def _edge(src: str, dst: str, *, kind: EdgeKind) -> Edge:
+    source = symbol(src)
+    return Edge(src=source, dst=symbol(dst), kind=kind, path=source.path)
+
+
+EDGES: Final = (
+    _edge("checks.py::rule", "checks.py::helper", kind=EdgeKind.CALL),
+    _edge("mid.py::wrap", "lib.py::f", kind=EdgeKind.CALL),
+    _edge("app.py::main", "mid.py::wrap", kind=EdgeKind.CALL),
+    _edge("app.py::main", "lib.py::Shape", kind=EdgeKind.TYPE),
+)
+
+
 def _graph(texts: Mapping[str, str]) -> Graph:
     tree = file_tree(FrozenList(map(repo_path, texts)))
-    code = repo_path(CODE)
     found = FrozenList(
-        extract(code, source=entry(texts, CODE).encode()).values()
-    )
-    calls = Edge(
-        src=symbol("checks.py::rule"),
-        dst=symbol("checks.py::helper"),
-        kind=EdgeKind.CALL,
-        path=code,
+        each
+        for path in (CODE, *INTERFACED)
+        for each in extract(
+            repo_path(path), source=entry(texts, path).encode()
+        ).values()
     )
     return Graph.of(
         import_graph((), tree=tree),
         symbols=found,
-        edges=(calls,),
+        edges=EDGES,
         configs=Configs.of(
             FrozenOrderedDict((
                 (
@@ -293,7 +313,7 @@ def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
 def test_reaches_without_keying_yet_come_back_unsupported() -> None:
     keys = _keys()
     rule = _file_rule(keys, LONG)
-    reaches = FrozenList[Reach]((Interface(), Recorded()))
+    reaches = FrozenList[Reach]((Recorded(),))
     units = FrozenList(
         Unit(check=_check(keys, rule, reach=reach), subject=_in(keys, "a.py"))
         for reach in reaches
@@ -412,4 +432,51 @@ def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
     unit = Unit(check=check, subject=_in(keys, "a.py"))
     assert keys.unit_keys((unit,)) == FrozenOrderedDict((
         (unit, Unsupported(reach=check.reach, subject=unit.subject)),
+    ))
+
+
+def _interfaced(
+    keys: Keys,
+) -> FrozenOrderedDict[str, Key | Unsupported | UnknownName]:
+    check = _check(keys, _file_rule(keys, LONG), reach=Interface())
+    units = FrozenList(
+        Unit(check=check, subject=_in(keys, path)) for path in INTERFACED
+    )
+    return FrozenOrderedDict(
+        zip(INTERFACED, keys.unit_keys(units).values(), strict=True)
+    )
+
+
+def _changed(*edits: tuple[str, str]) -> FrozenOrderedSet[str]:
+    before = _interfaced(_keys())
+    after = _interfaced(_keys(*edits))
+    return FrozenOrderedSet(
+        path for path in INTERFACED if entry(after, path) != entry(before, path)
+    )
+
+
+def test_a_body_edit_changes_the_interface_keys_of_its_own_file_only() -> None:
+    edited = LIB_TEXT.replace("return x", "return x + 1")
+    assert _changed((LIB, edited)) == FrozenOrderedSet((LIB,))
+
+
+def test_a_signature_edit_changes_the_interface_keys_of_its_importers() -> None:
+    edited = LIB_TEXT.replace("x: int)", "x: int, y: int = 0)")
+    assert _changed((LIB, edited)) == FrozenOrderedSet(INTERFACED)
+
+
+def test_a_new_class_member_changes_the_interface_keys_of_its_users() -> None:
+    edited = LIB_TEXT.replace(
+        "pass", "def area(self) -> int:\n        return 0"
+    )
+    assert _changed((LIB, edited)) == FrozenOrderedSet((LIB, APP))
+
+
+def test_an_interface_unit_without_a_file_comes_back_unsupported() -> None:
+    keys = _keys()
+    subject: Subject = Whole()
+    check = _check(keys, _file_rule(keys, LONG), reach=Interface())
+    unit = Unit(check=check, subject=subject)
+    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
+        (unit, Unsupported(reach=Interface(), subject=subject)),
     ))
