@@ -310,20 +310,6 @@ def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
     assert _tooled(edited, "E501") == _tooled(_keys(), "E501")
 
 
-def test_reaches_without_keying_yet_come_back_unsupported() -> None:
-    keys = _keys()
-    rule = _file_rule(keys, LONG)
-    reaches = FrozenList[Reach]((Recorded(),))
-    units = FrozenList(
-        Unit(check=_check(keys, rule, reach=reach), subject=_in(keys, "a.py"))
-        for reach in reaches
-    )
-    assert FrozenList(keys.unit_keys(units).values()) == FrozenList(
-        Unsupported(reach=unit.check.reach, subject=unit.subject)
-        for unit in units
-    )
-
-
 def test_a_local_unit_without_a_file_comes_back_unsupported() -> None:
     keys = _keys()
     subject: Subject = Whole()

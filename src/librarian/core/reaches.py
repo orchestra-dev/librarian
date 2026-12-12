@@ -1,9 +1,8 @@
 from itertools import chain
-from typing import assert_never, final
+from typing import assert_never
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
 
 from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
 from librarian.core.recordings import reads_for_test
@@ -15,6 +14,7 @@ from librarian.core.selection import (
     Uses,
     all_symbols,
 )
+from librarian.core.tree import File
 from librarian.core.units import (
     Check,
     Composed,
@@ -34,16 +34,8 @@ from librarian.core.units import (
 )
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.recordings import Recording
-lazy from librarian.core.tree import File, FileTree
+lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
-
-
-@final
-@record
-class Tested:
-    unit: Unit
-    test: File
-    recording: Recording
 
 
 def _rule_reads(rule: Rule, *, tree: FileTree) -> FrozenList[Read]:
@@ -121,108 +113,119 @@ def _interface(
             assert_never(subject)
 
 
-def _reached(unit: Unit, *, tree: FileTree) -> FrozenList[Read] | Unsupported:
+def _recorded(
+    subject: Subject,
+    *,
+    recordings: Mapping[RepoPath, Recording],
+    session: KeySession,
+) -> FrozenList[Read] | Unsupported:
+    match subject:
+        case InFile(file=file):
+            return reads_for_test(
+                file, recording=recordings.get(file.path), session=session
+            )
+        case Whole() | InPart() | TestCase() | Mutant():
+            return Unsupported(reach=Recorded(), subject=subject)
+        case _:
+            assert_never(subject)
+
+
+def _reached(
+    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
+) -> FrozenList[Read] | Unsupported:
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject)
         case Interface():
-            return _interface(unit.subject, tree=tree)
+            return _interface(unit.subject, tree=session.tree)
+        case Recorded():
+            return _recorded(
+                unit.subject, recordings=recordings, session=session
+            )
         case Composed():
             return _composed(reach, subject=unit.subject)
-        case Recorded():
-            return Unsupported(reach=reach, subject=unit.subject)
         case _:
             assert_never(reach)
 
 
-def unit_reads(unit: Unit, *, tree: FileTree) -> FrozenList[Read] | Unsupported:
-    match _reached(unit, tree=tree):
+def unit_reads(
+    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
+) -> FrozenList[Read] | Unsupported:
+    match _reached(unit, recordings=recordings, session=session):
         case Unsupported() as unsupported:
             return unsupported
         case reached:
-            return FrozenList((*_check_reads(unit.check, tree=tree), *reached))
+            return FrozenList((
+                *_check_reads(unit.check, tree=session.tree),
+                *reached,
+            ))
 
 
-def _tested(
-    unit: Unit, *, recordings: Mapping[File, Recording]
-) -> FrozenList[Tested]:
+def _covering(
+    unit: Unit, *, recordings: Mapping[RepoPath, Recording], tree: FileTree
+) -> FrozenList[Unit]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
         ):
             return FrozenList(
-                Tested(
-                    unit=Unit(check=by, subject=InFile(file=test)),
-                    test=test,
-                    recording=recording,
-                )
-                for test, recording in recordings.items()
+                Unit(check=by, subject=InFile(file=test))
+                for path, recording in recordings.items()
                 if symbol.id in recording.symbols
+                and isinstance(test := tree.file(path), File)
             )
         case _:
             return FrozenList()
 
 
 def covering(
-    units: Iterable[Unit], *, recordings: Mapping[File, Recording]
-) -> FrozenOrderedDict[Unit, FrozenList[Tested]]:
+    units: Iterable[Unit],
+    *,
+    recordings: Mapping[RepoPath, Recording],
+    tree: FileTree,
+) -> FrozenOrderedDict[Unit, FrozenList[Unit]]:
     return FrozenOrderedDict(
-        (unit, tested)
+        (unit, tests)
         for unit in units
-        if (tested := _tested(unit, recordings=recordings))
+        if (tests := _covering(unit, recordings=recordings, tree=tree))
     )
 
 
 def unit_keys(
     reads: Mapping[Unit, Sequence[Read]],
     *,
-    covered: Mapping[Unit, Sequence[Tested]],
+    covered: Mapping[Unit, Sequence[Unit]],
     session: KeySession,
 ) -> FrozenOrderedDict[Unit, Key]:
-    tests = FrozenOrderedDict(
-        (
-            each.unit,
-            reads_for_test(
-                each.test, recording=each.recording, session=session
-            ),
-        )
-        for tested in covered.values()
-        for each in tested
-    )
     digests = read_digests(
-        FrozenList(
-            read
-            for each in chain(reads.values(), tests.values())
-            for read in each
-        ),
+        FrozenList(read for each in reads.values() for read in each),
         session=session,
     )
-    tested = FrozenOrderedDict(
-        (
-            unit,
-            keyed(
-                unit,
-                reads=digested(each, digests=digests),
-                provenance=session.provenance,
-            ),
-        )
-        for unit, each in tests.items()
+    own = FrozenOrderedDict(
+        (unit, digested(each, digests=digests)) for unit, each in reads.items()
     )
-    return FrozenOrderedDict(
+    tested = FrozenOrderedDict(
+        (unit, keyed(unit, reads=each, provenance=session.provenance))
+        for unit, each in own.items()
+        if unit not in covered
+    )
+    composed = FrozenOrderedDict(
         (
             unit,
             keyed(
                 unit,
                 reads=FrozenList((
-                    *digested(each, digests=digests),
+                    *each,
                     *(
                         key
                         for test in covered.get(unit, ())
-                        if (key := tested.get(test.unit)) is not None
+                        if (key := tested.get(test)) is not None
                     ),
                 )),
                 provenance=session.provenance,
             ),
         )
-        for unit, each in reads.items()
+        for unit, each in own.items()
+        if unit in covered
     )
+    return FrozenOrderedDict(chain(tested.items(), composed.items()))

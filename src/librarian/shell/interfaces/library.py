@@ -15,18 +15,17 @@ from librarian.core.packages import DuplicatePackage
 from librarian.core.reaches import covering, unit_keys, unit_reads
 from librarian.core.recordings import coverages, covered_keys, reads_for_test
 from librarian.core.resync import Since, resync_paths
-from librarian.core.tree import File, FileTree, InvalidPath
-from librarian.core.units import Composed, Unsupported
+from librarian.core.tree import FileTree, InvalidPath
+from librarian.core.units import Composed, InFile, Recorded, Unsupported
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.outcomes import Noted, Observed
-lazy from librarian.core.reaches import Tested
 lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
-lazy from librarian.core.tree import RepoPath, Untracked
+lazy from librarian.core.tree import File, RepoPath, Untracked
 lazy from librarian.core.units import Unit
 lazy from librarian.shell.wire import WireRecording
 
@@ -252,53 +251,59 @@ class Keys:
         return FrozenOrderedDict(chain(known.items(), unresolved))
 
     def _unit_reads(
-        self, unit: Unit
+        self, unit: Unit, *, recordings: Mapping[RepoPath, Recording]
     ) -> FrozenList[holds.Read] | Unsupported | selection.UnknownName:
-        match unit_reads(unit, tree=self.tree):
+        match unit_reads(unit, recordings=recordings, session=self.session):
             case Unsupported() as unsupported:
                 return unsupported
             case reads:
                 missing = self._unknown(reads)
                 return missing if missing is not None else reads
 
-    def _recorded_files(self) -> FrozenOrderedDict[File, Recording]:
-        return FrozenOrderedDict(
-            (test, recording)
-            for path, recording in self._recordings(
-                self.session.digests
-            ).items()
-            if isinstance(test := self.tree.file(path), File)
+    def _recorded_paths(
+        self, units: Sequence[Unit]
+    ) -> FrozenOrderedSet[RepoPath]:
+        if any(isinstance(unit.check.reach, Composed) for unit in units):
+            return FrozenOrderedSet(self.session.digests)
+        return FrozenOrderedSet(
+            subject.file.path
+            for unit in units
+            if isinstance(unit.check.reach, Recorded)
+            and isinstance(subject := unit.subject, InFile)
         )
-
-    def _covered(
-        self, units: Iterable[Unit]
-    ) -> FrozenOrderedDict[Unit, FrozenList[Tested]]:
-        composed = FrozenList(
-            unit for unit in units if isinstance(unit.check.reach, Composed)
-        )
-        if not composed:
-            return FrozenOrderedDict()
-        return covering(composed, recordings=self._recorded_files())
 
     def unit_keys(
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[
         Unit, keys.Key | Unsupported | selection.UnknownName
     ]:
-        found = FrozenOrderedDict(
-            (unit, self._unit_reads(unit)) for unit in units
+        wanted = FrozenList(units)
+        recordings = self._recordings(self._recorded_paths(wanted))
+        covered = covering(wanted, recordings=recordings, tree=self.tree)
+        tests = FrozenOrderedSet(
+            test for each in covered.values() for test in each
         )
-        reached = FrozenOrderedDict(
-            (unit, reads)
-            for unit, reads in found.items()
-            if isinstance(reads, FrozenList)
+        found = FrozenOrderedDict(
+            (unit, self._unit_reads(unit, recordings=recordings))
+            for unit in FrozenOrderedSet((*wanted, *tests))
         )
         known = unit_keys(
-            reached, covered=self._covered(reached), session=self.session
+            FrozenOrderedDict(
+                (unit, reads)
+                for unit, reads in found.items()
+                if isinstance(reads, FrozenList)
+            ),
+            covered=covered,
+            session=self.session,
         )
         failed = (
             (unit, reads)
             for unit, reads in found.items()
             if not isinstance(reads, FrozenList)
         )
-        return FrozenOrderedDict(chain(known.items(), failed))
+        asked = FrozenOrderedSet(wanted)
+        return FrozenOrderedDict(
+            (unit, each)
+            for unit, each in chain(known.items(), failed)
+            if unit in asked
+        )
