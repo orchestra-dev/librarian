@@ -84,6 +84,7 @@ from librarian.core.tree import (
 )
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.environment import dist_infos, environment
+from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
@@ -105,7 +106,7 @@ from librarian.shell.version import VERSION
 from librarian.shell.wire import WireRecording, wire_recording
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
-lazy from librarian.core.agents import Committer, Identity, ToolUseId
+lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.claims import (
     ClaimPlan,
     Edit,
@@ -135,7 +136,6 @@ lazy from librarian.core.sync import (
     WorktreeStatus,
 )
 lazy from librarian.core.tree import FileTree
-lazy from librarian.core.writes import Caller
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
@@ -283,12 +283,6 @@ class Holds(Protocol):
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
 
-class Callers(Protocol):
-    def record_caller(self, caller: Caller) -> None: ...
-
-    def caller(self, tool_use: ToolUseId) -> Caller | None: ...
-
-
 class SymbolGraph(Protocol):
     def index_stamp(self) -> str | None: ...
 
@@ -407,7 +401,6 @@ def _starts(
 class Librarian:
     checkout: Worktree
     holds: Holds
-    callers: Callers
     graph: SymbolGraph
     notes: Notes
     index: Index
@@ -424,11 +417,9 @@ class Librarian:
             case checkout:
                 override = environment.get(DB_ENV)
                 path = checkout.graph_database(override)
-                holds = HoldStore(path=checkout.holds_database(override))
                 return cls(
                     checkout=checkout,
-                    holds=holds,
-                    callers=holds,
+                    holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
                     notes=Single(
                         repository=checkout.repository,
@@ -971,6 +962,10 @@ def sync_notes(
                 remote=remote,
                 environment=environment,
             )
+
+
+def callers_at(environment: Mapping[str, str]) -> CallerStore:
+    return CallerStore(path=callers_path(environment))
 
 
 def worktrees[T](

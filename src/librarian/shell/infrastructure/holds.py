@@ -25,7 +25,6 @@ from librarian.core.holds import Aspect
 from librarian.core.notices import Notice
 from librarian.core.settings import Setting
 from librarian.core.tree import classify
-from librarian.core.writes import Caller
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
     connect,
@@ -42,13 +41,13 @@ from librarian.shell.wire import (
     wire_intent,
     wire_symbol,
 )
-lazy from librarian.core.agents import Identity, SessionId, ToolUseId
+lazy from librarian.core.agents import Identity, SessionId
 lazy from librarian.core.claims import ClaimPlan, Target
 lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "10"
+SCHEMA_VERSION: Final = "11"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -71,12 +70,6 @@ CREATE TABLE IF NOT EXISTS notices (
     hold       INTEGER NOT NULL,
     agent      TEXT NOT NULL,
     message    TEXT NOT NULL,
-    created_at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS callers (
-    tool_use   TEXT PRIMARY KEY,
-    caller     TEXT NOT NULL,
-    cwd        TEXT NOT NULL,
     created_at REAL NOT NULL
 );
 """
@@ -260,22 +253,6 @@ NOTICES: Final = TypeAdapter[NoticeRows](NoticeRows)
 TERMS: Final = TypeAdapter(WireTerms)
 
 
-@final
-@record
-class CallerRow:
-    tool_use: ToolUseId
-    caller: Json[WireIdentity]
-    cwd: str
-
-    @property
-    def recorded(self) -> Caller:
-        return Caller(
-            tool_use=self.tool_use, cwd=self.cwd, agent=self.caller.identity
-        )
-
-
-type CallerRows = Listed[CallerRow]
-CALLERS: Final = TypeAdapter[CallerRows](CallerRows)
 IDENTITY: Final = TypeAdapter[WireIdentity](WireIdentity)
 
 
@@ -314,9 +291,8 @@ def _version(db: Connection) -> str | None:
     return found.value if found is not None else None
 
 
-def _purge(db: Connection, *, now: float, ttl: float) -> None:
+def _purge(db: Connection, *, now: float) -> None:
     _ = db.execute("DELETE FROM holds WHERE expires_at <= ?", (now,))
-    _ = db.execute("DELETE FROM callers WHERE created_at <= ?", (now - ttl,))
     _ = db.execute(
         "DELETE FROM notices WHERE hold NOT IN (SELECT id FROM holds)"
     )
@@ -368,7 +344,7 @@ class HoldStore:
     ) -> ClaimResult:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now=now, ttl=self.ttl)
+            _purge(db, now=now)
             live = _holds(
                 db,
                 sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
@@ -405,7 +381,7 @@ class HoldStore:
     ) -> int:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now=now, ttl=self.ttl)
+            _purge(db, now=now)
             mine = _holds(
                 db,
                 sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
@@ -422,7 +398,7 @@ class HoldStore:
         self, agent: AgentName, *, revise: Callable[[Held], Held | None]
     ) -> int:
         with transaction(self.path) as db:
-            _purge(db, now=self.clock(), ttl=self.ttl)
+            _purge(db, now=self.clock())
             mine = _holds(
                 db,
                 sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
@@ -432,7 +408,7 @@ class HoldStore:
 
     def holds_for(self, agent: AgentName) -> FrozenList[Held]:
         with transaction(self.path) as db:
-            _purge(db, now=self.clock(), ttl=self.ttl)
+            _purge(db, now=self.clock())
             return _holds(
                 db,
                 sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ? ORDER BY id",
@@ -441,7 +417,7 @@ class HoldStore:
 
     def active(self) -> FrozenList[Held]:
         with transaction(self.path) as db:
-            _purge(db, now=self.clock(), ttl=self.ttl)
+            _purge(db, now=self.clock())
             return _holds(
                 db,
                 sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds ORDER BY agent, id",
@@ -450,7 +426,7 @@ class HoldStore:
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now=now, ttl=self.ttl)
+            _purge(db, now=now)
             found = plan(
                 _holds(
                     db,
@@ -483,23 +459,3 @@ class HoldStore:
             )
             _ = db.execute("DELETE FROM notices WHERE agent = ?", (agent,))
             return found
-
-    def record_caller(self, caller: Caller) -> None:
-        now = self.clock()
-        with transaction(self.path) as db:
-            _purge(db, now=now, ttl=self.ttl)
-            _ = db.execute(
-                "INSERT OR REPLACE INTO callers VALUES (?, ?, ?, ?)",
-                (caller.tool_use, _holder(caller.agent), caller.cwd, now),
-            )
-
-    def caller(self, tool_use: ToolUseId) -> Caller | None:
-        with transaction(self.path) as db:
-            _purge(db, now=self.clock(), ttl=self.ttl)
-            found = first(
-                db,
-                adapter=CALLERS,
-                sql="DELETE FROM callers WHERE tool_use = ? RETURNING tool_use, caller, cwd",
-                parameters=(tool_use,),
-            )
-            return found.recorded if found is not None else None

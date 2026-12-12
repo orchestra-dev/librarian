@@ -4,7 +4,7 @@ from argparse import ArgumentParser
 from functools import partial
 from pathlib import Path
 from typing import Final, Literal, Protocol, final
-lazy from collections.abc import Callable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from typing import IO
 
 from std.record import record
@@ -13,7 +13,12 @@ from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
 from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.observations import Refused
 from librarian.core.writes import report
-from librarian.shell.application import Librarian, sync_notes, worktrees
+from librarian.shell.application import (
+    Librarian,
+    callers_at,
+    sync_notes,
+    worktrees,
+)
 from librarian.shell.interfaces import hook, mcp
 lazy from librarian.core.agents import Committer
 
@@ -35,12 +40,17 @@ def _committer(value: str | None, *, fallback: Committer | None) -> Committer:
     return found
 
 
+def _fallback(environment: Mapping[str, str]) -> Committer | None:
+    return committer(
+        named=environment.get(AGENT_ENV), session=environment.get(SESSION_ENV)
+    )
+
+
 @final
 @record
 class Invocation:
     librarian: mcp.Application
     fallback: Committer | None
-    worktree: Callable[[Path], mcp.Application | None]
 
 
 @final
@@ -70,12 +80,16 @@ class GateCommand:
 class McpCommand:
     repo: str
 
-    @staticmethod
-    def run(invocation: Invocation) -> int:
+    def run(
+        self, *, environment: Mapping[str, str], open_application: Opener
+    ) -> int:
         mcp.build_server(
-            invocation.librarian,
-            fallback=invocation.fallback,
-            worktree=invocation.worktree,
+            callers_at(environment),
+            fallback=_fallback(environment),
+            start=Path(self.repo).absolute(),
+            worktree=worktrees(
+                partial(open_application, environment=environment)
+            ),
         ).run()
         return OK
 
@@ -215,6 +229,10 @@ def main(
             return hook.run(stdin=stdin, env=environment)
         case NotesSyncCommand() as notes:
             return notes.run(environment=environment)
+        case McpCommand() as served:
+            return served.run(
+                environment=environment, open_application=open_application
+            )
         case command:
             return _in_repository(
                 command,
@@ -224,7 +242,7 @@ def main(
 
 
 def _in_repository(
-    command: GateCommand | McpCommand | MapCommand,
+    command: GateCommand | MapCommand,
     *,
     environment: Mapping[str, str],
     open_application: Opener,
@@ -234,14 +252,5 @@ def _in_repository(
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
             return command.run(
-                Invocation(
-                    librarian=librarian,
-                    fallback=committer(
-                        named=environment.get(AGENT_ENV),
-                        session=environment.get(SESSION_ENV),
-                    ),
-                    worktree=worktrees(
-                        partial(open_application, environment=environment)
-                    ),
-                )
+                Invocation(librarian=librarian, fallback=_fallback(environment))
             )

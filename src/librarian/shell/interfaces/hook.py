@@ -19,21 +19,14 @@ from librarian.core.writes import (
     hook_request,
     report,
 )
-from librarian.shell.application import Librarian
+from librarian.shell.application import Librarian, callers_at
 lazy from librarian.core.check import Decision
 
 PAYLOAD: Final = TypeAdapter(Payload)
 
 
-class Callers(Protocol):
-    def record_caller(self, caller: Caller) -> None: ...
-
-
 class Application(Protocol):
     def check_write(self, request: WriteRequest) -> Decision | None: ...
-
-    @property
-    def callers(self) -> Callers: ...
 
 
 class Opener(Protocol):
@@ -74,15 +67,6 @@ def _judge(
             return exit_code(decision)
 
 
-def _record(
-    caller: Caller, *, env: Mapping[str, str], open_application: Opener
-) -> int:
-    librarian = open_application(Path(caller.cwd), environment=env)
-    if librarian is not None:
-        librarian.callers.record_caller(caller)
-    return ALLOWED
-
-
 def run(
     *,
     stdin: IO[str] = sys.stdin,
@@ -100,7 +84,8 @@ def run(
             _ = stderr.write(f"{unnamed}\n")
             return BLOCKED
         case Caller() as caller:
-            return _record(caller, env=env, open_application=open_application)
+            callers_at(env).record_caller(caller)
+            return ALLOWED
         case request:
             return _judge(
                 request,

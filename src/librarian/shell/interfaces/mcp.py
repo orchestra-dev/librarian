@@ -1,8 +1,9 @@
+from functools import partial
 from pathlib import Path, PurePath
 from typing import Final, NotRequired, Protocol, TypedDict, final
 lazy from collections.abc import Callable, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from mcp.server.mcpserver import Context, MCPServer
 
@@ -186,9 +187,6 @@ class Application(Protocol):
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
 
-    @property
-    def callers(self) -> Callers: ...
-
     def renew(self, agent: AgentName) -> int: ...
 
     def release(
@@ -267,9 +265,28 @@ class Acting:
 
 @final
 @record
+class OutsideRepository:
+    cwd: str
+    error: str
+
+
+def _outside(folder: Path) -> OutsideRepository:
+    return OutsideRepository(
+        cwd=str(folder),
+        error=f"librarian works inside a git repository; {folder} is not in one",
+    )
+
+
+def _path(librarian: Application, *, path: str) -> str:
+    return librarian.relative(PurePath(path))
+
+
+@final
+@record
 class Tools:
-    librarian: Application
+    callers: Callers
     fallback: Committer | None
+    start: Path
     worktree: Callable[[Path], Application | None]
 
     def _caller(self, context: Context | None) -> Caller | None:
@@ -277,26 +294,57 @@ class Tools:
             case None:
                 return None
             case tool_use:
-                return self.librarian.callers.caller(tool_use)
+                return self.callers.caller(tool_use)
 
-    def _acting(self, agent: str | None, *, context: Context | None) -> Acting:
+    def _repository(
+        self, caller: Caller | None
+    ) -> Application | OutsideRepository:
+        folder = Path(caller.cwd) if caller is not None else self.start
+        folders = FrozenOrderedSet((folder, self.start))
+        match next(filter(None, map(self.worktree, folders)), None):
+            case None:
+                return _outside(folder)
+            case found:
+                return found
+
+    def _agent(self, agent: str | None, *, caller: Caller | None) -> Identity:
         if agent:
-            return Acting(
-                agent=Named(name=AgentName(agent)), librarian=self.librarian
-            )
-        match self._caller(context), self.fallback:
-            case Caller(cwd=cwd, agent=found), _:
-                return Acting(
-                    agent=found,
-                    librarian=self.worktree(Path(cwd)) or self.librarian,
-                )
-            case None, None:
+            return Named(name=AgentName(agent))
+        match caller:
+            case Caller(agent=found):
+                return found
+            case _ if self.fallback is not None:
+                return self.fallback
+            case _:
                 raise MissingAgentError
-            case None, fallback:
-                return Acting(agent=fallback, librarian=self.librarian)
 
-    def _path(self, path: str) -> str:
-        return self.librarian.relative(PurePath(path))
+    def _answer[T](
+        self, context: Context | None, *, answer: Callable[[Application], T]
+    ) -> T | OutsideRepository:
+        match self._repository(self._caller(context)):
+            case OutsideRepository() as outside:
+                return outside
+            case librarian:
+                return answer(librarian)
+
+    def _act[T](
+        self,
+        agent: str | None,
+        *,
+        context: Context | None,
+        act: Callable[[Acting], T],
+    ) -> T | OutsideRepository:
+        caller = self._caller(context)
+        match self._repository(caller):
+            case OutsideRepository() as outside:
+                return outside
+            case librarian:
+                return act(
+                    Acting(
+                        agent=self._agent(agent, caller=caller),
+                        librarian=librarian,
+                    )
+                )
 
     def claim(
         self,
@@ -306,44 +354,23 @@ class Tools:
         intent: str = "",
         agent: str | None = None,
         context: Context | None = None,
-    ) -> ClaimView:
-        acting = self._acting(agent, context=context)
-        match acting.resolve(
-            FrozenList(item.symbol for item in (*writes, *reads))
-        ):
-            case UnknownSymbol() | InvalidPath() as refused:
-                return claim_view(
-                    ClaimResult(
-                        granted=FrozenList(),
-                        conflicts=FrozenList(),
-                        error=str(refused),
-                    )
-                )
-            case targets:
-                terms = Terms(
-                    edits=FrozenList(
-                        Edit(target=target, aspect=item.aspect)
-                        for item in writes
-                        if (target := targets.get(read_symbol_id(item.symbol)))
-                        is not None
-                    ),
-                    reads=FrozenList(
-                        Reading(target=target, aspect=item.aspect)
-                        for item in reads
-                        if (target := targets.get(read_symbol_id(item.symbol)))
-                        is not None
-                    ),
-                    intent=Stated(text=intent),
-                )
-                return claim_view(
-                    acting.librarian.claim(acting.agent, terms=terms)
-                )
+    ) -> ClaimView | OutsideRepository:
+        return self._act(
+            agent,
+            context=context,
+            act=partial(_claim, writes=writes, reads=reads, intent=intent),
+        )
 
     def renew(
         self, agent: str | None = None, *, context: Context | None = None
-    ) -> Renewed:
-        acting = self._acting(agent, context=context)
-        return Renewed(renewed=acting.librarian.renew(acting.name))
+    ) -> Renewed | OutsideRepository:
+        return self._act(
+            agent,
+            context=context,
+            act=lambda acting: Renewed(
+                renewed=acting.librarian.renew(acting.name)
+            ),
+        )
 
     def release(
         self,
@@ -351,51 +378,80 @@ class Tools:
         *,
         agent: str | None = None,
         context: Context | None = None,
-    ) -> Released:
-        acting = self._acting(agent, context=context)
-        return Released(
-            released=acting.librarian.release(
-                acting.name, symbols=FrozenList(map(read_symbol_id, symbols))
-            )
+    ) -> Released | OutsideRepository:
+        return self._act(
+            agent,
+            context=context,
+            act=lambda acting: Released(
+                released=acting.librarian.release(
+                    acting.name,
+                    symbols=FrozenList(map(read_symbol_id, symbols)),
+                )
+            ),
         )
 
-    def who_owns(self, target: str) -> Listed[HoldView] | Refused:
-        path, separator, qualname = target.partition(ID_SEPARATOR)
-        match parse_owned(f"{self._path(path)}{separator}{qualname}"):
-            case InvalidSymbolId() | InvalidPath() as refused:
-                return Refused(error=f"{refused}; {OWNED_FORM}")
-            case owned:
-                return hold_views(self.librarian.who_owns(owned))
+    def who_owns(
+        self, target: str, *, context: Context | None = None
+    ) -> Listed[HoldView] | Refused | OutsideRepository:
+        return self._answer(context, answer=partial(_who_owns, target=target))
 
     def my_holds(
         self, agent: str | None = None, *, context: Context | None = None
-    ) -> Listed[HoldView]:
-        acting = self._acting(agent, context=context)
-        return hold_views(acting.librarian.held(acting.name))
+    ) -> Listed[HoldView] | OutsideRepository:
+        return self._act(
+            agent,
+            context=context,
+            act=lambda acting: hold_views(acting.librarian.held(acting.name)),
+        )
 
     def notices(
         self, agent: str | None = None, *, context: Context | None = None
-    ) -> Listed[str]:
-        acting = self._acting(agent, context=context)
-        return FrozenList(
-            notice.message for notice in acting.librarian.notices(acting.name)
+    ) -> Listed[str] | OutsideRepository:
+        return self._act(
+            agent,
+            context=context,
+            act=lambda acting: FrozenList(
+                notice.message
+                for notice in acting.librarian.notices(acting.name)
+            ),
         )
 
-    def symbols(self, path: str) -> Listed[SymbolView]:
-        return symbol_views(self.librarian.symbols(self._path(path)))
+    def symbols(
+        self, path: str, *, context: Context | None = None
+    ) -> Listed[SymbolView] | OutsideRepository:
+        return self._answer(
+            context,
+            answer=lambda librarian: symbol_views(
+                librarian.symbols(_path(librarian, path=path))
+            ),
+        )
 
     def dependents(
-        self, symbol: str, *, kinds: Sequence[EdgeKind] | None = None
-    ) -> Listed[EdgeView]:
-        return edge_views(
-            self.librarian.dependents(read_symbol_id(symbol), kinds=kinds)
+        self,
+        symbol: str,
+        *,
+        kinds: Sequence[EdgeKind] | None = None,
+        context: Context | None = None,
+    ) -> Listed[EdgeView] | OutsideRepository:
+        return self._answer(
+            context,
+            answer=lambda librarian: edge_views(
+                librarian.dependents(read_symbol_id(symbol), kinds=kinds)
+            ),
         )
 
     def dependencies(
-        self, symbol: str, *, kinds: Sequence[EdgeKind] | None = None
-    ) -> Listed[EdgeView]:
-        return edge_views(
-            self.librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
+        self,
+        symbol: str,
+        *,
+        kinds: Sequence[EdgeKind] | None = None,
+        context: Context | None = None,
+    ) -> Listed[EdgeView] | OutsideRepository:
+        return self._answer(
+            context,
+            answer=lambda librarian: edge_views(
+                librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
+            ),
         )
 
     def impact(
@@ -404,29 +460,87 @@ class Tools:
         *,
         depth: int | None = None,
         tests_only: bool = False,
-    ) -> ImpactView:
-        return impact_view(
-            self.librarian.impact(
-                FrozenList(map(read_symbol_id, symbols)), depth=depth
+        context: Context | None = None,
+    ) -> ImpactView | OutsideRepository:
+        return self._answer(
+            context,
+            answer=lambda librarian: impact_view(
+                librarian.impact(
+                    FrozenList(map(read_symbol_id, symbols)), depth=depth
+                ),
+                tests_only=tests_only,
             ),
-            tests_only=tests_only,
         )
 
-    def preview(self, path: str) -> Listed[str]:
-        return FrozenList(
-            change_line(change)
-            for change in self.librarian.diff(self._path(path))
+    def preview(
+        self, path: str, *, context: Context | None = None
+    ) -> Listed[str] | OutsideRepository:
+        return self._answer(
+            context,
+            answer=lambda librarian: FrozenList(
+                change_line(change)
+                for change in librarian.diff(_path(librarian, path=path))
+            ),
         )
+
+
+def _claim(
+    acting: Acting,
+    *,
+    writes: Sequence[AspectItem],
+    reads: Sequence[AspectItem],
+    intent: str,
+) -> ClaimView:
+    match acting.resolve(FrozenList(item.symbol for item in (*writes, *reads))):
+        case UnknownSymbol() | InvalidPath() as refused:
+            return claim_view(
+                ClaimResult(
+                    granted=FrozenList(),
+                    conflicts=FrozenList(),
+                    error=str(refused),
+                )
+            )
+        case targets:
+            terms = Terms(
+                edits=FrozenList(
+                    Edit(target=target, aspect=item.aspect)
+                    for item in writes
+                    if (target := targets.get(read_symbol_id(item.symbol)))
+                    is not None
+                ),
+                reads=FrozenList(
+                    Reading(target=target, aspect=item.aspect)
+                    for item in reads
+                    if (target := targets.get(read_symbol_id(item.symbol)))
+                    is not None
+                ),
+                intent=Stated(text=intent),
+            )
+            return claim_view(acting.librarian.claim(acting.agent, terms=terms))
+
+
+def _who_owns(
+    librarian: Application, *, target: str
+) -> Listed[HoldView] | Refused:
+    path, separator, qualname = target.partition(ID_SEPARATOR)
+    match parse_owned(f"{_path(librarian, path=path)}{separator}{qualname}"):
+        case InvalidSymbolId() | InvalidPath() as refused:
+            return Refused(error=f"{refused}; {OWNED_FORM}")
+        case owned:
+            return hold_views(librarian.who_owns(owned))
 
 
 def build_server(
-    librarian: Application,
+    callers: Callers,
     *,
     fallback: Committer | None,
+    start: Path,
     worktree: Callable[[Path], Application | None],
 ) -> MCPServer:
     server = MCPServer("librarian")
-    tools = Tools(librarian=librarian, fallback=fallback, worktree=worktree)
+    tools = Tools(
+        callers=callers, fallback=fallback, start=start, worktree=worktree
+    )
     server.add_tool(tools.claim, description=CLAIM)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)

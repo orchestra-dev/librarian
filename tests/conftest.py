@@ -7,6 +7,7 @@ import pytest
 from hypothesis import settings
 from std.collections import FrozenOrderedSet
 
+from librarian.shell.infrastructure.callers import CallerStore
 from tests.support import BILLING, FakeClock, commit, init, stage
 
 SPAWNS: Final = FrozenOrderedSet((
@@ -46,3 +47,8 @@ def repo(tmp_path: Path) -> Path:
     stage(root)
     commit(root, "init")
     return root
+
+
+@pytest.fixture
+def callers(tmp_path: Path, clock: FakeClock) -> CallerStore:
+    return CallerStore(path=tmp_path / "state" / "callers.db", clock=clock)

@@ -46,7 +46,7 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
-lazy from librarian.core.agents import Committer, Identity, ToolUseId
+lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -61,7 +61,7 @@ lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
-lazy from librarian.core.writes import Caller, WriteRequest
+lazy from librarian.core.writes import WriteRequest
 lazy from librarian.shell.wire import WireRecording
 
 ALLOWED: Final = Decision(
@@ -174,22 +174,6 @@ class FakeNotes:
 
 @final
 @record
-class FakeCallers:
-    log: CallLog = field(default_factory=CallLog)
-    known: FrozenOrderedDict[ToolUseId, Caller] = field(
-        default_factory=FrozenOrderedDict["ToolUseId", "Caller"]
-    )
-
-    def record_caller(self, caller: Caller) -> None:
-        self.log.add("record_caller", caller)
-
-    def caller(self, tool_use: ToolUseId) -> Caller | None:
-        self.log.add("caller", tool_use)
-        return self.known.get(tool_use)
-
-
-@final
-@record
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
@@ -213,7 +197,6 @@ class FakeApplication:
         default_factory=FrozenOrderedDict["RepoPath", "Recording"]
     )
     notes: FakeNotes = field(default_factory=FakeNotes)
-    callers: FakeCallers = field(default_factory=FakeCallers)
 
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)
@@ -480,14 +463,11 @@ class FakeWorktree:
 
 @final
 class FakeHolds:
-    __slots__ = ("_callers", "_holds", "_notices")
+    __slots__ = ("_holds", "_notices")
 
     def __init__(self) -> None:
         self._holds: FrozenList[Held] = FrozenList()
         self._notices: FrozenList[Notice] = FrozenList()
-        self._callers: FrozenOrderedDict[ToolUseId, Caller] = (
-            FrozenOrderedDict()
-        )
 
     def claim(
         self,
@@ -575,21 +555,6 @@ class FakeHolds:
         )
         self._notices = FrozenList(
             notice for notice in self._notices if notice.agent != agent
-        )
-        return found
-
-    def record_caller(self, caller: Caller) -> None:
-        self._callers = FrozenOrderedDict({
-            **self._callers,
-            caller.tool_use: caller,
-        })
-
-    def caller(self, tool_use: ToolUseId) -> Caller | None:
-        found = self._callers.get(tool_use)
-        self._callers = FrozenOrderedDict(
-            (key, value)
-            for key, value in self._callers.items()
-            if key != tool_use
         )
         return found
 

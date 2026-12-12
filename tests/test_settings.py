@@ -280,7 +280,6 @@ def _librarian(worktree: FakeWorktree) -> Librarian:
     return Librarian(
         checkout=worktree,
         holds=FakeHolds(),
-        callers=FakeHolds(),
         graph=FakeGraph(),
         notes=FakeNotes(),
         index=FakeIndex(stored=NO_CONTENTS),

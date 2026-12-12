@@ -129,7 +129,6 @@ def _librarian(
     return Librarian(
         checkout=worktree,
         holds=holds if holds is not None else FakeHolds(),
-        callers=FakeHolds(),
         graph=FakeGraph(),
         notes=FakeNotes(),
         index=index

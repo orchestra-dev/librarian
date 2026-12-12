@@ -8,14 +8,7 @@ lazy from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.agents import (
-    Named,
-    Session,
-    SessionId,
-    Subagent,
-    ToolUseId,
-    name_of,
-)
+from librarian.core.agents import Named, SessionId, Subagent, name_of
 from librarian.core.claims import (
     ClaimResult,
     Edit,
@@ -49,7 +42,6 @@ lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import Held
 lazy from librarian.core.holds import Intent
 lazy from librarian.core.symbols import SymbolId
-lazy from librarian.core.writes import Caller
 
 TOTAL: Final = symbol("billing.py::total")
 VAT: Final = symbol("billing.py::Invoice.vat")
@@ -331,30 +323,9 @@ def test_a_hold_on_a_setting_reads_back_as_that_setting(
 
 
 LANE: Final = Subagent(session=SessionId("s"), agent="x")
-TOOL_USE: Final = ToolUseId("toolu_1")
 
 
 def test_a_hold_keeps_its_agents_session(store: HoldStore) -> None:
     assert _claim(store, LANE, Aspect.BODY, TOTAL).ok
     (held,) = store.active()
     assert (held.agent, held.holder) == ("s/x", LANE)
-
-
-@pytest.mark.parametrize(
-    "caller",
-    FrozenList((LANE, Session(id=SessionId("s")), Named(name=AgentName("a")))),
-)
-def test_a_recorded_caller_is_read_once(
-    store: HoldStore, caller: Identity
-) -> None:
-    recorded = Caller(tool_use=TOOL_USE, cwd="/repo/wb", agent=caller)
-    store.record_caller(recorded)
-    assert store.caller(TOOL_USE) == recorded
-    assert store.caller(TOOL_USE) is None
-
-
-def test_an_unread_caller_goes_stale(
-    store: HoldStore, clock: FakeClock
-) -> None:
-    store.record_caller(Caller(tool_use=TOOL_USE, cwd="/repo", agent=LANE))
-    assert _later(store, clock, 700).caller(TOOL_USE) is None

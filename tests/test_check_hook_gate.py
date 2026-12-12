@@ -18,6 +18,7 @@ from librarian.core.writes import (
     ToolInput,
     WriteRequest,
 )
+from librarian.shell.application import callers_at
 from librarian.shell.interfaces import hook
 from tests.fakes import FakeApplication, FakeOpener, call
 
@@ -240,7 +241,8 @@ def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
 
 
 def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
-    application = FakeApplication()
+    state = FrozenOrderedDict({"XDG_STATE_HOME": str(tmp_path / "state")})
+    opener = FakeOpener(application=FakeApplication())
     payload = StringIO(
         dumps(
             FrozenOrderedDict({
@@ -256,20 +258,15 @@ def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
         hook.run(
             stdin=payload,
             stderr=StringIO(),
-            env=FrozenOrderedDict(),
+            env=state,
             cwd=_nowhere,
-            open_application=FakeOpener(application=application),
+            open_application=opener,
         )
         == ALLOWED
     )
-    assert application.callers.log.calls == FrozenList((
-        call(
-            "record_caller",
-            Caller(
-                tool_use=ToolUseId("toolu_1"),
-                cwd=str(tmp_path),
-                agent=Session(id=SessionId("s")),
-            ),
-        ),
-    ))
-    assert not application.log.calls
+    assert callers_at(state).caller(ToolUseId("toolu_1")) == Caller(
+        tool_use=ToolUseId("toolu_1"),
+        cwd=str(tmp_path),
+        agent=Session(id=SessionId("s")),
+    )
+    assert not opener.opened

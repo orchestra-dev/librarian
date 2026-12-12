@@ -3,6 +3,7 @@ lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from mcp.client import Client
+from pydantic import TypeAdapter
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
 from std.collections import FrozenList
 from std.record import record
@@ -216,3 +217,23 @@ IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
 
 def regular(text: str) -> FileDigest:
     return FileDigest(content=Digest(text), mode=Mode.REGULAR)
+
+
+@final
+@record
+class Answer[T]:
+    result: T
+
+
+@final
+@record
+class Structured[T]:
+    structured_content: Answer[T]
+
+
+def answer[T](
+    found: CallToolResult, *, adapter: TypeAdapter[Structured[T]]
+) -> T:
+    return adapter.validate_json(
+        found.model_dump_json()
+    ).structured_content.result

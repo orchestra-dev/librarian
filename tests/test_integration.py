@@ -8,18 +8,30 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 
 from mcp.client import Client
-from mcp_types import RequestParamsMeta
+from mcp.server.mcpserver import MCPServer
+from mcp_types import CallToolResult, RequestParamsMeta
+from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
-from librarian.core.agents import Named, Session, SessionId
+from librarian.core.agents import Named, Session, SessionId, ToolUseId
 from librarian.core.holds import AgentName, Aspect
-from librarian.core.writes import ALLOWED, BLOCKED
-from librarian.shell.application import INDEXER_ENV, worktrees
+from librarian.core.symbols import SymbolId
+from librarian.core.writes import ALLOWED, BLOCKED, Caller
+from librarian.shell.application import INDEXER_ENV, callers_at, worktrees
+from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.interfaces import hook
-from librarian.shell.interfaces.mcp import TOOL_USE, AspectView, build_server
+from librarian.shell.interfaces.mcp import (
+    TOOL_USE,
+    AspectView,
+    ClaimView,
+    HoldView,
+    SymbolView,
+    build_server,
+)
+from librarian.shell.wire import Listed
 from tests.fakes import EMPTY_INDEX
 from tests.program import (
     InProcessLaunch,
@@ -33,9 +45,12 @@ from tests.program import (
 from tests.scip_fixtures import billing_index
 from tests.support import (
     BILLING,
+    Structured,
     add_worktree,
+    answer,
     call_tool,
     commit,
+    init,
     stage,
     symbol,
     write_file,
@@ -53,6 +68,13 @@ PRICING: Final = (
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
 PINNED: Final = FrozenOrderedDict({INDEXER_ENV: ""})
 SESSION: Final = Session(id=SessionId("s"))
+AS_A: Final = Named(name=AgentName("a"))
+type Claimed = Structured[ClaimView]
+type Holds = Structured[Listed[HoldView]]
+type Symbols = Structured[Listed[SymbolView]]
+CLAIMED: Final = TypeAdapter[Claimed](Claimed)
+HOLDS: Final = TypeAdapter[Holds](Holds)
+SYMBOLS: Final = TypeAdapter[Symbols](Symbols)
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
@@ -191,12 +213,21 @@ class Outcome:
     message: str
 
 
-def _hook(launch: InProcessLaunch, payload: Mapping[str, object]) -> Outcome:
+def _state(tmp_path: Path) -> Mapping[str, str]:
+    return FrozenOrderedDict({**PINNED, STATE_ENV: str(tmp_path / "state")})
+
+
+def _hook(
+    launch: InProcessLaunch,
+    payload: Mapping[str, object],
+    *,
+    env: Mapping[str, str],
+) -> Outcome:
     err = StringIO()
     code = hook.run(
         stdin=StringIO(dumps(payload, default=dict)),
         stderr=err,
-        env=PINNED,
+        env=env,
         cwd=Path.cwd,
         open_application=launch.opened,
     )
@@ -207,6 +238,7 @@ def _subagent_claims(
     launch: InProcessLaunch, *, session: Path, agent: str, cwd: Path, write: str
 ) -> None:
     tool_use = f"toolu_{agent}"
+    env = _state(session.parent)
     recorded = _hook(
         launch,
         FrozenOrderedDict({
@@ -216,11 +248,13 @@ def _subagent_claims(
             "tool_name": "mcp__librarian__claim",
             "tool_use_id": tool_use,
         }),
+        env=env,
     )
     assert recorded.code == ALLOWED
     server = build_server(
-        librarian_at(session),
+        callers_at(env),
         fallback=SESSION,
+        start=session,
         worktree=worktrees(partial(launch.opened, environment=PINNED)),
     )
 
@@ -243,6 +277,7 @@ def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
 ) -> None:
     wa, wb = _shop(repo, tmp_path)
     launch = InProcessLaunch(indexer=EMPTY_INDEX)
+    env = _state(tmp_path)
     _subagent_claims(launch, session=repo, agent="x", cwd=wa, write=str(PRICE))
     _subagent_claims(launch, session=repo, agent="y", cwd=wb, write=str(LINE))
     assert [
@@ -262,9 +297,107 @@ def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
                 "new_string": "amount * rate * 1.0",
             }),
         }),
+        env=env,
     )
     assert refused.code == BLOCKED
     assert "s/x writes its body" in refused.message
     write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
     stage(wb)
     assert librarian_at(wb).gate(SESSION, notify=True).allowed
+
+
+def _served(tmp_path: Path) -> tuple[CallerStore, MCPServer]:
+    callers = callers_at(_state(tmp_path))
+    launch = InProcessLaunch(indexer=EMPTY_INDEX)
+    return callers, build_server(
+        callers,
+        fallback=None,
+        start=tmp_path,
+        worktree=worktrees(partial(launch.opened, environment=PINNED)),
+    )
+
+
+def _second_repository(tmp_path: Path) -> Path:
+    other = tmp_path / "other"
+    other.mkdir()
+    init(other)
+    write_file(other, "ledger.py", "def balance() -> int:\n    return 0\n")
+    stage(other)
+    commit(other, "init")
+    return other
+
+
+@final
+@record
+class Lane:
+    callers: CallerStore
+    client: Client
+    cwd: Path
+
+    async def call(self, name: str, **arguments: object) -> CallToolResult:
+        tool_use = f"toolu_{name}_{self.cwd.name}"
+        self.callers.record_caller(
+            Caller(tool_use=ToolUseId(tool_use), cwd=str(self.cwd), agent=AS_A)
+        )
+        return await call_tool(
+            self.client,
+            name,
+            meta=RequestParamsMeta(**FrozenOrderedDict({TOOL_USE: tool_use})),
+            **arguments,
+        )
+
+    async def claim(self, symbol: SymbolId) -> ClaimView:
+        return answer(
+            await self.call(
+                "claim",
+                writes=FrozenList((
+                    AspectView(symbol=str(symbol), aspect="body"),
+                )),
+            ),
+            adapter=CLAIMED,
+        )
+
+    async def holders(self) -> FrozenList[str]:
+        found = answer(await self.call("my_holds"), adapter=HOLDS)
+        return FrozenList(held.get("agent") for held in found)
+
+    async def symbols(self, path: str) -> FrozenList[str]:
+        found = answer(await self.call("symbols", path=path), adapter=SYMBOLS)
+        return FrozenList(listed.get("id") for listed in found)
+
+
+def test_a_server_started_outside_any_repository_serves_one_below_it(
+    repo: Path, tmp_path: Path
+) -> None:
+    (repo / "sub").mkdir()
+    callers, server = _served(tmp_path)
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            lane = Lane(callers=callers, client=client, cwd=repo / "sub")
+            assert (await lane.claim(TOTAL)).get("ok")
+            assert await lane.holders() == FrozenList(("a",))
+            assert str(TOTAL) in await lane.symbols("billing.py")
+
+    run(scenario())
+
+
+def test_two_repositories_from_one_server_answer_for_themselves(
+    repo: Path, tmp_path: Path
+) -> None:
+    other = _second_repository(tmp_path)
+    callers, server = _served(tmp_path)
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            here = Lane(callers=callers, client=client, cwd=repo)
+            there = Lane(callers=callers, client=client, cwd=other)
+            assert (await here.claim(TOTAL)).get("ok")
+            assert await here.holders() == FrozenList(("a",))
+            assert not await there.holders()
+            assert await there.symbols("ledger.py") == FrozenList((
+                "ledger.py::balance",
+            ))
+            assert not await here.symbols("ledger.py")
+
+    run(scenario())
