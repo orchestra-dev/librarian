@@ -26,7 +26,6 @@ from librarian.core.units import (
     InFile,
     Interface,
     Local,
-    Recorded,
     RuleCode,
     RuleFile,
     RuleTool,
@@ -280,11 +279,7 @@ def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
 def test_reaches_without_keying_yet_come_back_unsupported() -> None:
     keys = _keys()
     rule = _file_rule(keys, LONG)
-    reaches = FrozenList[Reach]((
-        Interface(),
-        Recorded(),
-        Composed(by=_check(keys, rule)),
-    ))
+    reaches = FrozenList[Reach]((Interface(), Composed(by=_check(keys, rule))))
     units = FrozenList(
         Unit(check=_check(keys, rule, reach=reach), subject=_in(keys, "a.py"))
         for reach in reaches

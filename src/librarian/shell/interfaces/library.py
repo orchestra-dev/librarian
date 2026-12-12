@@ -16,7 +16,7 @@ from librarian.core.reaches import unit_keys, unit_reads
 from librarian.core.recordings import coverages, covered_keys, reads_for_test
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
-from librarian.core.units import Unsupported
+from librarian.core.units import InFile, Recorded, Unsupported
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
@@ -251,9 +251,9 @@ class Keys:
         return FrozenOrderedDict(chain(known.items(), unresolved))
 
     def _unit_reads(
-        self, unit: Unit
+        self, unit: Unit, *, recordings: Mapping[RepoPath, Recording]
     ) -> FrozenList[holds.Read] | Unsupported | selection.UnknownName:
-        match unit_reads(unit, tree=self.tree):
+        match unit_reads(unit, recordings=recordings, session=self.session):
             case Unsupported() as unsupported:
                 return unsupported
             case reads:
@@ -265,8 +265,18 @@ class Keys:
     ) -> FrozenOrderedDict[
         Unit, keys.Key | Unsupported | selection.UnknownName
     ]:
+        wanted = FrozenList(units)
+        recordings = self._recordings(
+            FrozenOrderedSet(
+                subject.file.path
+                for unit in wanted
+                if isinstance(unit.check.reach, Recorded)
+                and isinstance(subject := unit.subject, InFile)
+            )
+        )
         found = FrozenOrderedDict(
-            (unit, self._unit_reads(unit)) for unit in units
+            (unit, self._unit_reads(unit, recordings=recordings))
+            for unit in wanted
         )
         known = unit_keys(
             FrozenOrderedDict(

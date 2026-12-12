@@ -4,6 +4,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
+from librarian.core.recordings import reads_for_test
 from librarian.core.selection import Closure, Exactly, One, Uses, all_symbols
 from librarian.core.units import (
     Composed,
@@ -21,7 +22,8 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core.keys import Key, KeySession
-lazy from librarian.core.tree import FileTree
+lazy from librarian.core.recordings import Recording
+lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Check, Rule, Subject, Unit
 
 
@@ -66,22 +68,50 @@ def _local(subject: Subject) -> FrozenList[Read] | Unsupported:
             assert_never(subject)
 
 
-def _reached(unit: Unit) -> FrozenList[Read] | Unsupported:
+def _recorded(
+    subject: Subject,
+    *,
+    recordings: Mapping[RepoPath, Recording],
+    session: KeySession,
+) -> FrozenList[Read] | Unsupported:
+    match subject:
+        case InFile(file=file):
+            return reads_for_test(
+                file, recording=recordings.get(file.path), session=session
+            )
+        case Whole() | InPart() | TestCase() | Mutant():
+            return Unsupported(reach=Recorded(), subject=subject)
+        case _:
+            assert_never(subject)
+
+
+def _reached(
+    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
+) -> FrozenList[Read] | Unsupported:
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject)
-        case Interface() | Recorded() | Composed():
+        case Recorded():
+            return _recorded(
+                unit.subject, recordings=recordings, session=session
+            )
+        case Interface() | Composed():
             return Unsupported(reach=reach, subject=unit.subject)
         case _:
             assert_never(reach)
 
 
-def unit_reads(unit: Unit, *, tree: FileTree) -> FrozenList[Read] | Unsupported:
-    match _reached(unit):
+def unit_reads(
+    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
+) -> FrozenList[Read] | Unsupported:
+    match _reached(unit, recordings=recordings, session=session):
         case Unsupported() as unsupported:
             return unsupported
         case reached:
-            return FrozenList((*_check_reads(unit.check, tree=tree), *reached))
+            return FrozenList((
+                *_check_reads(unit.check, tree=session.tree),
+                *reached,
+            ))
 
 
 def unit_keys(
