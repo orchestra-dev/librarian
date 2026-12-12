@@ -9,12 +9,7 @@ from librarian.core.indexers import PYTHON_INDEXER
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import PackageName
 from librarian.core.scip import Document, IndexMeta
-from librarian.core.tree import (
-    DEPENDENCIES,
-    SEPARATOR,
-    RepoPath,
-    parse_path,
-)
+from librarian.core.tree import DEPENDENCIES, SEPARATOR, RepoPath, parse_path
 
 
 @final
@@ -88,7 +83,8 @@ def _sources(files: Sequence[str]) -> FrozenList[str]:
     return FrozenList(
         path
         for path in files
-        if PYTHON_INDEXER.matches(path) and isinstance(parse_path(path), RepoPath)
+        if PYTHON_INDEXER.matches(path)
+        and isinstance(parse_path(path), RepoPath)
     )
 
 

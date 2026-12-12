@@ -35,7 +35,5 @@ class InstalledFiles:
 
     def mounted(self, target: PurePath) -> str | None:
         installed = str(Path(target).resolve())
-        found = (
-            path for path, file in self.files.items() if file == installed
-        )
+        found = (path for path, file in self.files.items() if file == installed)
         return next(found, None)

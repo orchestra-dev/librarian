@@ -122,8 +122,8 @@ lazy from librarian.core.claims import (
     Target,
     UnknownSymbol,
 )
-lazy from librarian.core.diff import Change
 lazy from librarian.core.dependencies import Dependency
+lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.lockfiles import Environment
@@ -473,7 +473,9 @@ class Librarian:
         read = read_files(
             stale,
             contents=checkout.contents(
-                FrozenList(path for path in paths if path not in installed.files)
+                FrozenList(
+                    path for path in paths if path not in installed.files
+                )
             )
             | installed.contents(paths),
         )

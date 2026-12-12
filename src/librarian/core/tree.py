@@ -352,5 +352,7 @@ def file_tree(paths: Sequence[RepoPath]) -> FileTree:
 def with_files(tree: FileTree, *, paths: Sequence[RepoPath]) -> FileTree:
     if not paths:
         return tree
-    present = (node.path for node in tree.nodes.values() if isinstance(node, File))
+    present = (
+        node.path for node in tree.nodes.values() if isinstance(node, File)
+    )
     return file_tree(FrozenList((*present, *paths)))

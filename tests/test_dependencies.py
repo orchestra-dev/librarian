@@ -1,0 +1,403 @@
+from dataclasses import field
+from typing import Final, final
+lazy from pathlib import Path
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
+
+from librarian.core.agents import Named
+from librarian.core.dependencies import (
+    Dependency,
+    Git,
+    Installed,
+    Local,
+    Locked,
+    Registry,
+    dependencies,
+)
+from librarian.core.holds import AgentName, Aspect, Read, read_digests
+from librarian.core.keys import KeySession
+from librarian.core.packages import PackageName
+from librarian.core.selection import Closure, One, Uses, all_symbols, select
+from librarian.core.tree import File, Role, classify
+from librarian.core.writes import WRITE, ToolInput, WriteRequest
+from librarian.shell.application import INDEXER_ENV, Librarian
+from librarian.shell.infrastructure.index import CACHE_ENV
+from librarian.shell.manifests import read_config, read_lock
+from tests.fakes import CallLog
+from tests.program import InProcessLaunch, claim
+from tests.scip_fixtures import Range, doc, index, occ
+from tests.support import commit, init, repo_path, stage, symbol, write_file
+lazy from librarian.core.symbols import SymbolId
+
+COMMIT: Final = "1" * 40
+BUMPED: Final = "2" * 40
+SITE: Final = ".venv/lib/python3.15/site-packages"
+STD: Final = "scip-python python std 0.1.0 "
+FROZEN_LIST: Final = f"{STD}`std.collections`/FrozenList#"
+SIZE: Final = f"{STD}`std.collections`/size()."
+BASE: Final = f"{STD}`std.base`/Base#"
+APP: Final = """\
+from std.collections import FrozenList, size
+
+
+def make():
+    return FrozenList()
+
+
+def other(items):
+    return size(items)
+"""
+COLLECTIONS: Final = """\
+from std.base import Base
+
+
+class FrozenList(Base):
+    pass
+
+
+def size(items):
+    return len(items)
+"""
+BASE_MODULE: Final = "class Base:\n    pass\n"
+CHANGED_BASE: Final = "class Base:\n    kind = 1\n"
+REPO_INDEX: Final = index(
+    doc(
+        "app.py",
+        occ(FROZEN_LIST, Range(line=4, start=11, end=21)),
+        occ(SIZE, Range(line=8, start=11, end=15)),
+    )
+)
+STD_INDEX: Final = index(
+    doc(
+        "std/collections.py",
+        occ(FROZEN_LIST, Range(line=3, start=6, end=16), definition=True),
+        occ(BASE, Range(line=3, start=17, end=21)),
+        occ(SIZE, Range(line=7, start=4, end=8), definition=True),
+    ),
+    doc(
+        "std/base.py",
+        occ(BASE, Range(line=0, start=6, end=10), definition=True),
+    ),
+)
+MAKE: Final = symbol("app.py::make")
+OTHER: Final = symbol("app.py::other")
+MOUNTED_LIST: Final = symbol("@deps/std/std/collections.py::FrozenList")
+MOUNTED_BASE: Final = symbol("@deps/std/std/base.py::Base")
+MOUNTED_SIZE: Final = symbol("@deps/std/std/collections.py::size")
+
+
+def _lock(commit: str) -> str:
+    return f"""\
+version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = {{ virtual = "." }}
+
+[[package]]
+name = "pydantic"
+version = "2.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+
+[[package]]
+name = "std"
+version = "0.1.0"
+source = {{ git = "https://example.com/std.git?rev=main#{commit}" }}
+
+[[package]]
+name = "tools"
+version = "0.2.0"
+source = {{ editable = "tools" }}
+"""
+
+
+@final
+@record
+class DependencyIndexer:
+    log: CallLog = field(default_factory=CallLog)
+
+    def index(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        _ = output.write_bytes(REPO_INDEX)
+
+    def index_dependency(
+        self, _root: Path, /, *, dependency: Dependency, output: Path
+    ) -> None:
+        self.log.add("index_dependency", dependency.name, dependency.pin)
+        _ = output.write_bytes(STD_INDEX)
+
+
+def _install(root: Path, name: str, files: FrozenOrderedDict[str, str]) -> None:
+    info = f"{SITE}/{name}-0.1.0.dist-info"
+    write_file(root, f"{info}/METADATA", f"Name: {name}\nVersion: 0.1.0\n")
+    write_file(root, f"{info}/RECORD", "".join(f"{path},,\n" for path in files))
+    for path, text in files.items():
+        write_file(root, f"{SITE}/{path}", text)
+
+
+def _repo(root: Path) -> Path:
+    init(root)
+    write_file(root, ".gitignore", ".venv/\n")
+    write_file(root, "app.py", APP)
+    write_file(root, "uv.lock", _lock(COMMIT))
+    _install(
+        root,
+        "std",
+        FrozenOrderedDict({
+            "std/__init__.py": "",
+            "std/collections.py": COLLECTIONS,
+            "std/base.py": BASE_MODULE,
+            "../../../bin/std-tool": "",
+        }),
+    )
+    _install(
+        root,
+        "pydantic",
+        FrozenOrderedDict({
+            "pydantic/__init__.py": "class BaseModel:\n    pass\n"
+        }),
+    )
+    _install(root, "tools", FrozenOrderedDict({"tools.pth": "/elsewhere\n"}))
+    stage(root)
+    commit(root, "init")
+    return root
+
+
+def _opened(
+    root: Path, *, cache: Path, indexer: DependencyIndexer
+) -> Librarian:
+    found = InProcessLaunch(indexer=indexer).opened(
+        root,
+        environment=FrozenOrderedDict({
+            INDEXER_ENV: "index",
+            CACHE_ENV: str(cache),
+        }),
+    )
+    assert found is not None
+    _ = found.build_index()
+    return found
+
+
+def _session(found: Librarian) -> KeySession:
+    _ = found.refresh()
+    session = found.keys()
+    assert isinstance(session, KeySession)
+    return session
+
+
+def _closure(start: SymbolId, *, session: KeySession) -> FrozenOrderedSet[str]:
+    graph = session.graph
+    selection = Closure(
+        step=Uses(
+            of=One(symbol=graph.by_id[start]), within=all_symbols(session.tree)
+        )
+    )
+    return FrozenOrderedSet(
+        str(node.id)
+        for node in select(selection, tree=session.tree, graph=graph)
+        if not isinstance(node, File)
+    )
+
+
+def _keys(session: KeySession) -> FrozenList[str]:
+    reads = FrozenList(
+        Read(
+            selection=Closure(
+                step=Uses(
+                    of=One(symbol=session.graph.by_id[start]),
+                    within=all_symbols(session.tree),
+                )
+            ),
+            aspect=Aspect.BODY,
+        )
+        for start in (MAKE, OTHER)
+    )
+    return FrozenList(read_digests(reads, session=session).values())
+
+
+def _changed_std(root: Path) -> None:
+    write_file(root, "uv.lock", _lock(BUMPED))
+    write_file(root, f"{SITE}/std/base.py", CHANGED_BASE)
+    stage(root)
+    commit(root, "bump std")
+
+
+def test_a_lock_keeps_git_and_local_sources_and_drops_the_registry() -> None:
+    value = read_config(repo_path("uv.lock"), text=_lock(COMMIT))
+    assert read_lock(value) == FrozenList((
+        Locked(name=PackageName("app"), source=Local()),
+        Locked(name=PackageName("pydantic"), source=Registry()),
+        Locked(name=PackageName("std"), source=Git(commit=COMMIT)),
+        Locked(name=PackageName("tools"), source=Local()),
+    ))
+
+
+def test_only_installed_sources_of_git_and_local_packages_are_indexed() -> None:
+    locked = FrozenList((
+        Locked(name=PackageName("pydantic"), source=Registry()),
+        Locked(name=PackageName("std"), source=Git(commit=COMMIT)),
+        Locked(name=PackageName("tools"), source=Local()),
+        Locked(name=PackageName("local_lib"), source=Local()),
+    ))
+    installed = FrozenList((
+        Installed(
+            name=PackageName("pydantic"),
+            version="2.0.0",
+            location="/site",
+            files=FrozenList(("pydantic/__init__.py",)),
+        ),
+        Installed(
+            name=PackageName("std"),
+            version="0.1.0",
+            location="/site",
+            files=FrozenList(("std/a.py", "std/py.typed", "../../bin/std")),
+        ),
+        Installed(
+            name=PackageName("tools"),
+            version="0.2.0",
+            location="/site",
+            files=FrozenList(("tools.pth",)),
+        ),
+        Installed(
+            name=PackageName("local-lib"),
+            version="1.0",
+            location="/site",
+            files=FrozenList(("local_lib/b.pyi",)),
+        ),
+    ))
+    assert dependencies(locked, installed=installed) == FrozenList((
+        Dependency(
+            name=PackageName("std"),
+            version="0.1.0",
+            pin=COMMIT,
+            location="/site",
+            files=FrozenList(("std/a.py",)),
+        ),
+        Dependency(
+            name=PackageName("local_lib"),
+            version="1.0",
+            pin="1.0",
+            location="/site",
+            files=FrozenList(("local_lib/b.pyi",)),
+        ),
+    ))
+
+
+def test_dependency_files_are_mounted_read_only() -> None:
+    assert classify(repo_path("@deps/std/std/base.py")).role is Role.DEPENDENCY
+
+
+def test_repository_code_has_edges_into_a_git_dependency(
+    tmp_path: Path,
+) -> None:
+    found = _opened(
+        _repo(tmp_path / "repo"),
+        cache=tmp_path / "cache",
+        indexer=DependencyIndexer(),
+    )
+    session = _session(found)
+    uses = FrozenOrderedSet(edge.dst for edge in session.graph.uses[MAKE])
+    assert MOUNTED_LIST in uses
+    assert _closure(MAKE, session=session) >= FrozenOrderedSet((
+        str(MOUNTED_LIST),
+        str(MOUNTED_BASE),
+    ))
+    imports = session.graph.files.imports
+    assert (
+        repo_path("@deps/std/std/collections.py")
+        in imports[repo_path("app.py")]
+    )
+    assert (
+        repo_path("@deps/std/std/base.py")
+        in imports[repo_path("@deps/std/std/collections.py")]
+    )
+    assert session.tree.file(repo_path("@deps/std/std/base.py")) == File(
+        path=repo_path("@deps/std/std/base.py"),
+        language=classify(repo_path("x.py")).language,
+        role=Role.DEPENDENCY,
+    )
+
+
+def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
+    session = _session(
+        _opened(
+            _repo(tmp_path / "repo"),
+            cache=tmp_path / "cache",
+            indexer=DependencyIndexer(),
+        )
+    )
+    mounted = FrozenOrderedSet(
+        path.parts[1]
+        for path in session.tree.nodes
+        if len(path.parts) > 2 and path.parts[0] == "@deps"
+    )
+    assert mounted == FrozenOrderedSet(("std",))
+
+
+def test_a_second_repository_reuses_the_cached_dependency_index(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    first = _session(
+        _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
+    )
+    second = _session(
+        _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
+    )
+    assert len(indexer.log.calls) == 1
+    assert MOUNTED_LIST in FrozenOrderedSet(
+        edge.dst for edge in second.graph.uses[MAKE]
+    )
+    assert _closure(MAKE, session=first) == _closure(MAKE, session=second)
+
+
+def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    make, other = _keys(_session(_opened(root, cache=cache, indexer=indexer)))
+    _changed_std(root)
+    changed = _session(_opened(root, cache=cache, indexer=indexer))
+    after_make, after_other = _keys(changed)
+    assert len(indexer.log.calls) == 2
+    assert after_make != make
+    assert after_other == other
+
+
+def test_claiming_dependency_code_is_refused(tmp_path: Path) -> None:
+    found = _opened(
+        _repo(tmp_path / "repo"),
+        cache=tmp_path / "cache",
+        indexer=DependencyIndexer(),
+    )
+    result = claim(found, "a", Aspect.BODY, MOUNTED_BASE)
+    assert result.error == (
+        "@deps/std/std/base.py is installed dependency code and is read-only;"
+        " change it in its own repository"
+    )
+
+
+def test_writing_an_installed_dependency_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    _ = found.refresh()
+    target = root / SITE / "std/base.py"
+    decision = found.check_write(
+        WriteRequest(
+            tool=WRITE,
+            target=target,
+            agent=Named(name=AgentName("a")),
+            tool_input=ToolInput(file_path=str(target), content=CHANGED_BASE),
+        )
+    )
+    assert decision is not None
+    assert not decision.allowed
+    assert "read-only" in decision.message

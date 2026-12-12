@@ -53,6 +53,7 @@ from librarian.core.indexers import (
     pyright_config,
     typescript_config,
 )
+from librarian.core.packages import PackageName
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
@@ -65,7 +66,6 @@ from librarian.core.scip import (
     indexable,
     scip_edges,
 )
-from librarian.core.packages import PackageName
 from librarian.core.symbols import Span
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
@@ -816,9 +816,7 @@ class IndexFiles:
             *unwrapped(decode_index(data)),
             *(doc for each in found for doc in each.documents),
         ))
-        return IndexContents(
-            edges=scip_edges(documents, meta=full), meta=full
-        )
+        return IndexContents(edges=scip_edges(documents, meta=full), meta=full)
 
     def indexed_paths(self) -> FrozenList[str]:
         return indexable(unwrapped(decode_index(self.path.read_bytes())))
