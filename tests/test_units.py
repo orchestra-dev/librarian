@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final
 lazy from collections.abc import Mapping
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
@@ -52,7 +52,9 @@ lazy from librarian.core.units import Reach, Rule, Subject
 
 ROOT: Final = Path("/repo")
 PYPROJECT: Final = "pyproject.toml"
-RULES: Final = "rules/long.yml", "rules/print.yml"
+LONG: Final = "rules/long.yml"
+PRINTS: Final = "rules/print.yml"
+RULES: Final = LONG, PRINTS
 SUBJECTS: Final = "a.py", "b.py"
 CODE: Final = "checks.py"
 RULE: Final = b"def rule():\n    return helper()\n\n\ndef helper():\n    return 1\n\n\ndef other():\n    return 2\n"
@@ -61,10 +63,10 @@ TEXTS: Final = FrozenOrderedDict((
         PYPROJECT,
         "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = true\n",
     ),
-    (RULES[0], "id: long\n"),
-    (RULES[1], "id: print\n"),
-    (SUBJECTS[0], "x = 1\n"),
-    (SUBJECTS[1], "y = 2\n"),
+    (LONG, "id: long\n"),
+    (PRINTS, "id: print\n"),
+    ("a.py", "x = 1\n"),
+    ("b.py", "y = 2\n"),
     ("c.py", "z = 3\n"),
     (CODE, RULE.decode()),
 ))
@@ -75,7 +77,9 @@ LOCAL: Final = Local()
 def _graph(texts: Mapping[str, str]) -> Graph:
     tree = file_tree(FrozenList(map(repo_path, texts)))
     code = repo_path(CODE)
-    found = FrozenList(extract(code, source=texts[CODE].encode()).values())
+    found = FrozenList(
+        extract(code, source=entry(texts, CODE).encode()).values()
+    )
     calls = Edge(
         src=symbol("checks.py::rule"),
         dst=symbol("checks.py::helper"),
@@ -92,9 +96,9 @@ def _graph(texts: Mapping[str, str]) -> Graph:
                     repo_path(PYPROJECT),
                     config_settings(
                         read_config(
-                            repo_path(PYPROJECT), text=texts[PYPROJECT]
+                            repo_path(PYPROJECT), text=entry(texts, PYPROJECT)
                         ),
-                        content=Digest(texts[PYPROJECT]),
+                        content=Digest(entry(texts, PYPROJECT)),
                     ),
                 ),
             ))
@@ -168,8 +172,8 @@ def _one(
     keys: Keys,
     *,
     version: Version = VERSION,
-    rule: str = RULES[0],
-    subject: str = SUBJECTS[0],
+    rule: str = LONG,
+    subject: str = "a.py",
 ) -> Key | Unsupported | UnknownName:
     unit = Unit(
         check=_check(keys, _file_rule(keys, rule), version=version),
@@ -183,9 +187,7 @@ def test_a_local_unit_keys_alike_over_unchanged_files() -> None:
 
 
 def test_a_local_unit_key_follows_its_rule_file() -> None:
-    assert _one(_keys((RULES[0], "id: long\nseverity: error\n"))) != _one(
-        _keys()
-    )
+    assert _one(_keys((LONG, "id: long\nseverity: error\n"))) != _one(_keys())
 
 
 def test_a_local_unit_key_follows_its_subject_file() -> None:
@@ -211,26 +213,31 @@ def test_a_local_unit_key_stays_when_a_setting_it_does_not_read_changes() -> (
 
 def test_a_local_unit_key_stays_when_another_file_changes() -> None:
     edited = _keys(
-        ("c.py", "z = 4\n"), ("b.py", "y = 3\n"), (RULES[1], "id: p\n")
+        ("c.py", "z = 4\n"), ("b.py", "y = 3\n"), (PRINTS, "id: p\n")
     )
     assert _one(edited) == _one(_keys())
 
 
 def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
     keyed = _keyed(_keys())
-    assert len(frozenset(keyed)) == len(keyed)
+    assert len(FrozenOrderedSet(keyed)) == len(keyed)
 
 
 def test_editing_one_rule_file_changes_only_that_rules_unit_keys() -> None:
-    before = _keyed(_keys())
-    after = _keyed(_keys((RULES[0], "id: long\nseverity: error\n")))
-    assert FrozenList(
-        was != now for was, now in zip(before, after, strict=True)
-    ) == (FrozenList((True, True, False, False)))
+    keys = _keys()
+    before = keys.unit_keys(_units(keys))
+    after = _keys((LONG, "id: long\nseverity: error\n")).unit_keys(_units(keys))
+    assert FrozenOrderedSet(
+        (unit.check.rule, unit.subject)
+        for unit, key in before.items()
+        if after.get(unit) != key
+    ) == FrozenOrderedSet(
+        (_file_rule(keys, LONG), _in(keys, path)) for path in SUBJECTS
+    )
 
 
 def _coded(keys: Keys) -> Key | Unsupported | UnknownName:
-    rule = keys.session.graph.by_id[symbol("checks.py::rule")]
+    rule = entry(keys.session.graph.by_id, symbol("checks.py::rule"))
     unit = Unit(
         check=_check(keys, RuleCode(symbol=rule)), subject=_in(keys, "a.py")
     )
@@ -266,14 +273,14 @@ def test_rules_inside_one_tool_key_apart() -> None:
 
 
 def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
-    edited = _keys((RULES[0], "id: other\n"), (CODE, _code("return 9", "")))
+    edited = _keys((LONG, "id: other\n"), (CODE, _code("return 9", "")))
     assert _tooled(edited, "E501") == _tooled(_keys(), "E501")
 
 
 def test_reaches_without_keying_yet_come_back_unsupported() -> None:
     keys = _keys()
-    rule = _file_rule(keys, RULES[0])
-    reaches: FrozenList[Reach] = FrozenList((
+    rule = _file_rule(keys, LONG)
+    reaches = FrozenList[Reach]((
         Interface(),
         Recorded(),
         Composed(by=_check(keys, rule)),
@@ -291,7 +298,7 @@ def test_reaches_without_keying_yet_come_back_unsupported() -> None:
 def test_a_local_unit_without_a_file_comes_back_unsupported() -> None:
     keys = _keys()
     subject: Subject = Whole()
-    unit = Unit(check=_check(keys, _file_rule(keys, RULES[0])), subject=subject)
+    unit = Unit(check=_check(keys, _file_rule(keys, LONG)), subject=subject)
     assert keys.unit_keys((unit,)) == FrozenOrderedDict((
         (unit, Unsupported(reach=Local(), subject=subject)),
     ))
@@ -303,7 +310,7 @@ def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
     under = key_path("tool.ruff")
     assert isinstance(under, KeyPath)
     check = replace(
-        _check(keys, _file_rule(keys, RULES[0])),
+        _check(keys, _file_rule(keys, LONG)),
         config=FrozenList((Settings(of=missing, under=under),)),
     )
     unit = Unit(check=check, subject=_in(keys, "a.py"))

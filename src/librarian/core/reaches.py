@@ -67,8 +67,7 @@ def _local(subject: Subject) -> FrozenList[Read] | Unsupported:
 
 
 def _reached(unit: Unit) -> FrozenList[Read] | Unsupported:
-    reach = unit.check.reach
-    match reach:
+    match reach := unit.check.reach:
         case Local():
             return _local(unit.subject)
         case Interface() | Recorded() | Composed():

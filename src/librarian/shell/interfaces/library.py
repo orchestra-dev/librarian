@@ -242,7 +242,7 @@ class Keys:
                 return unsupported
             case reads:
                 missing = self._unknown(reads)
-                return reads if missing is None else missing
+                return missing if missing is not None else reads
 
     def unit_keys(
         self, units: Iterable[Unit]
@@ -260,7 +260,9 @@ class Keys:
             ),
             session=self.session,
         )
-        return FrozenOrderedDict(
-            (unit, known[unit] if isinstance(reads, FrozenList) else reads)
+        failed = (
+            (unit, reads)
             for unit, reads in found.items()
+            if not isinstance(reads, FrozenList)
         )
+        return FrozenOrderedDict(chain(known.items(), failed))

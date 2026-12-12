@@ -48,6 +48,7 @@ from librarian.core.units import (
     Unit,
     Whole,
 )
+lazy from librarian.core import units
 lazy from librarian.core.keys import (
     CheckName,
     KeySession,
@@ -66,7 +67,6 @@ lazy from librarian.core.symbols import (
 )
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Check, Reach, Rule
-lazy from librarian.core.units import Subject as UnitSubject
 
 AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
@@ -521,7 +521,7 @@ def _unit_check(check: Check) -> _UnitCheckDocument:
     )
 
 
-def _unit_subject(subject: UnitSubject) -> FrozenList[str]:
+def _unit_subject(subject: units.Subject) -> FrozenList[str]:
     match subject:
         case Whole():
             return FrozenList(("whole",))
@@ -530,7 +530,7 @@ def _unit_subject(subject: UnitSubject) -> FrozenList[str]:
         case InFile(file=file):
             return FrozenList(("file", str(file.path)))
         case TestCase(test=test, case=case):
-            cases = () if case is None else (case,)
+            cases = (case,) if case is not None else ()
             return FrozenList(("test", str(test.id), *cases))
         case Mutant(symbol=symbol, mutation=mutation):
             return FrozenList(("mutant", str(symbol.id), mutation))
