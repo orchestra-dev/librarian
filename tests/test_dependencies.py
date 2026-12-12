@@ -6,7 +6,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.agents import Named
+from librarian.core import agents
 from librarian.core.dependencies import (
     Dependency,
     Git,
@@ -21,12 +21,15 @@ from librarian.core.keys import KeySession
 from librarian.core.packages import PackageName
 from librarian.core.selection import (
     Closure,
+    Named,
     One,
+    Union,
     Uses,
     all_symbols,
     select,
     symbols_of,
 )
+from librarian.core.symbols import QualName, parse_qualname
 from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
@@ -63,6 +66,10 @@ def make():
 
 def other(items):
     return size(items)
+
+
+def check():
+    return None
 """
 COLLECTIONS: Final = """\
 from std.base import Base
@@ -74,6 +81,10 @@ class FrozenList(Base):
 
 def size(items):
     return len(items)
+
+
+def unused():
+    return 0
 """
 BASE_MODULE: Final = "class Base:\n    pass\n"
 CHANGED_BASE: Final = "class Base:\n    kind = 1\n"
@@ -426,10 +437,48 @@ def test_writing_an_installed_dependency_file_is_refused(
         WriteRequest(
             tool=WRITE,
             target=target,
-            agent=Named(name=AgentName("a")),
+            agent=agents.Named(name=AgentName("a")),
             tool_input=ToolInput(file_path=str(target), content=CHANGED_BASE),
         )
     )
     assert decision is not None
     assert not decision.allowed
     assert "read-only" in decision.message
+
+
+def _checked(start: SymbolId, *, session: KeySession) -> str:
+    qualname = parse_qualname("check")
+    assert isinstance(qualname, QualName)
+    scope = One(symbol=entry(session.graph.by_id, start))
+    unit = Closure(
+        step=Uses(
+            of=Union(
+                parts=FrozenList((
+                    scope,
+                    Named(module="app", qualname=qualname),
+                ))
+            ),
+            within=all_symbols(session.tree),
+        )
+    )
+    read = Read(selection=unit, aspect=Aspect.BODY)
+    return entry(read_digests((read,), session=session), read)
+
+
+def _edited(root: Path, *, old: str, new: str) -> None:
+    installed = root / SITE / "std/collections.py"
+    _ = installed.write_text(installed.read_text().replace(old, new))
+
+
+def test_a_check_unit_key_follows_the_std_function_its_scope_calls(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    before = _checked(OTHER, session=_session(found))
+    _edited(root, old="return 0", new="return 1")
+    unrelated = _checked(OTHER, session=_session(found))
+    _edited(root, old="len(items)", new="len(items) + 0")
+    called = _checked(OTHER, session=_session(found))
+    assert unrelated == before
+    assert called != before
