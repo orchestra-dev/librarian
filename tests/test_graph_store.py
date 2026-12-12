@@ -18,7 +18,7 @@ from librarian.core.packages import (
     PackageName,
 )
 from librarian.core.recordings import Recording
-from librarian.core.scip import NO_CONTENTS
+from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.tree import FileTree, file_tree
 from librarian.shell.application import share
@@ -54,6 +54,10 @@ CALLS: Final = Edge(
 REPO: Final = "billing"
 IMPORTS: Final = "imports-py"
 TEST_FILE: Final = repo_path("tests/test_billing.py")
+
+
+def _no_contents() -> IndexContents:
+    return NO_CONTENTS
 
 
 def _named(tmp_path: Path) -> GraphStore:
@@ -158,8 +162,8 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
     assert graph.is_exact(REPORT)
     assert CALLS in graph.edges_from(REPORT)
-    graph.load_index("empty", contents=NO_CONTENTS)
-    assert graph.index_stamp() == "empty"
+    assert graph.load_index("empty", contents=_no_contents)
+    assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(REPORT)
 
@@ -290,7 +294,9 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
     graph = _named(tmp_path)
     _ = graph.file_imports(NO_PACKAGES)
     sources = repo_sources(REPO)
-    graph.load_index(RECORDED_STAMP, contents=recorded_contents(REPO, sources))
+    assert graph.load_index(
+        RECORDED_STAMP, contents=partial(recorded_contents, REPO, sources)
+    )
     fresh = recorded_repo(REPO, tmp_path / "fresh.db").graph
     assert graph.file_imports(NO_PACKAGES) == fresh.file_imports(NO_PACKAGES)
 

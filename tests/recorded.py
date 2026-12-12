@@ -1,3 +1,4 @@
+from functools import partial
 from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
@@ -96,8 +97,8 @@ def recorded_repo(name: str, db: Path, *, indexed: bool = True) -> RecordedRepo:
     sources = repo_sources(name)
     graph = GraphStore.open(db)
     if indexed:
-        graph.load_index(
-            RECORDED_STAMP, contents=recorded_contents(name, sources)
+        _ = graph.load_index(
+            RECORDED_STAMP, contents=partial(recorded_contents, name, sources)
         )
     _ = stored(graph, sources)
     return RecordedRepo(

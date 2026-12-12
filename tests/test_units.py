@@ -457,11 +457,13 @@ def _interfaced(
     keys: Keys,
 ) -> FrozenOrderedDict[str, Key | Unsupported | UnknownName]:
     check = _check(keys, _file_rule(keys, LONG), reach=Interface())
-    units = FrozenList(
-        Unit(check=check, subject=_in(keys, path)) for path in INTERFACED
+    wanted = FrozenOrderedDict(
+        (path, Unit(check=check, subject=_in(keys, path)))
+        for path in INTERFACED
     )
+    keyed = keys.unit_keys(wanted.values())
     return FrozenOrderedDict(
-        zip(INTERFACED, keys.unit_keys(units).values(), strict=True)
+        (path, entry(keyed, unit)) for path, unit in wanted.items()
     )
 
 

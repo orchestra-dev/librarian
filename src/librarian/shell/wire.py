@@ -14,7 +14,7 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.digests import Digest
@@ -368,8 +368,9 @@ type WireIndex = Annotated[int, Field(ge=0)]
 def _at[T](
     listed: Sequence[T], *, indices: Iterable[int]
 ) -> FrozenOrderedSet[T]:
+    by_index = FrozenOrderedDict(enumerate(listed))
     return FrozenOrderedSet(
-        listed[index] for index in indices if index < len(listed)
+        found for index in indices if (found := by_index.get(index)) is not None
     )
 
 

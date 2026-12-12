@@ -159,12 +159,14 @@ class Recorder:
     def pytest_make_collect_report(
         self, collector: pytest.Collector
     ) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
-        if not isinstance(collector, pytest.Module):
-            return (yield)
-        self._open()
-        found = yield
-        self._collected |= FrozenOrderedDict(((collector.path, self._close()),))
-        return found
+        match collector:
+            case pytest.Module(path=path):
+                self._open()
+                found = yield
+                self._collected |= FrozenOrderedDict(((path, self._close()),))
+                return found
+            case _:
+                return (yield)
 
     @pytest.hookimpl(wrapper=True)
     def pytest_fixture_setup(
@@ -179,12 +181,18 @@ class Recorder:
         ))
         return found
 
-    def _fixture_codes(self, item: pytest.Function) -> FrozenList[CodeType]:
+    def _fixture_runs(self, item: pytest.Function) -> FrozenList[FixtureRun]:
         return FrozenList(
-            code
+            fixture
             for name in item.fixturenames
             for fixture in self._fixtures.get(name, ())
             if item.nodeid.startswith(fixture.baseid)
+        )
+
+    def _fixture_codes(self, item: pytest.Function) -> FrozenList[CodeType]:
+        return FrozenList(
+            code
+            for fixture in self._fixture_runs(item)
             for code in fixture.codes
         )
 
@@ -253,7 +261,7 @@ def _save(librarian: Librarian) -> Save:
             return Recording(librarian=librarian, run=run)
         case _:
             run = uuid4().hex
-            environ[RUN_ENV] = run
+            environ.update(((RUN_ENV, run),))
             return Sharing(recording=Recording(librarian=librarian, run=run))
 
 

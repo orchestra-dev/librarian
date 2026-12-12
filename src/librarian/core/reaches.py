@@ -1,6 +1,6 @@
 from itertools import chain
 from typing import assert_never
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict
 
@@ -186,7 +186,7 @@ def _covering(
 
 
 def covering(
-    units: Iterable[Unit],
+    units: Sequence[Unit],
     *,
     recordings: Mapping[RepoPath, Recording],
     graph: Graph,

@@ -315,9 +315,9 @@ class Holds(Protocol):
 
 
 class SymbolGraph(Protocol):
-    def index_stamp(self) -> str | None: ...
-
-    def load_index(self, stamp: str, *, contents: IndexContents) -> None: ...
+    def load_index(
+        self, stamp: str, *, contents: Callable[[], IndexContents]
+    ) -> bool: ...
 
     def stale(
         self, present: Mapping[str, FileStat]
@@ -495,9 +495,7 @@ class Librarian:
 
     def _refreshed(self, status: WorktreeStatus) -> Refresh:
         stamp = self.index.stamp()
-        reindexed = self.graph.index_stamp() != stamp
-        if reindexed:
-            self.graph.load_index(stamp, contents=self.index.contents())
+        reindexed = self.graph.load_index(stamp, contents=self.index.contents)
         checkout = self.checkout
         mounted = InstalledFiles(files=self.index.mounts())
         present = (

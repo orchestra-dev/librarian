@@ -93,7 +93,7 @@ class Saved:
 
 def _test(run: CaseRun) -> str:
     named = f"{run.path.name}::{run.test}"
-    return named if run.case is None else f"{named}[{run.case}]"
+    return f"{named}[{run.case}]" if run.case is not None else named
 
 
 def _run(pytester: pytest.Pytester, test: str, *, passed: int = 1) -> Saved:

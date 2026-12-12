@@ -588,12 +588,14 @@ class FakeGraph:
             FrozenOrderedDict()
         )
 
-    def index_stamp(self) -> str | None:
-        return self._stamp
-
-    def load_index(self, stamp: str, *, contents: IndexContents) -> None:
+    def load_index(
+        self, stamp: str, *, contents: Callable[[], IndexContents]
+    ) -> bool:
+        if self._stamp == stamp:
+            return False
         self._stamp = stamp
-        self._edges = contents.edges
+        self._edges = contents().edges
+        return True
 
     def stale(
         self, present: Mapping[str, FileStat]
@@ -742,7 +744,8 @@ class FakeGraph:
     def recording(self, test: RepoPath) -> Recording | None:
         return self._recordings.get(test)
 
-    def shared_of(self, _run: str, /) -> FrozenList[WireRecording]:
+    @staticmethod
+    def shared_of(_run: str, /) -> FrozenList[WireRecording]:
         return FrozenList()
 
     def recorded_tests(

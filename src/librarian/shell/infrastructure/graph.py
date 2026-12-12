@@ -1194,7 +1194,9 @@ def _keep_environment(db: Connection, *, environment: Environment) -> None:
 
 
 def _case_name(case: CaseRecording) -> str:
-    return str(case.test) if case.case is None else f"{case.test}[{case.case}]"
+    return (
+        f"{case.test}[{case.case}]" if case.case is not None else str(case.test)
+    )
 
 
 def _recording(db: Connection, *, test: RepoPath) -> Recording | None:
@@ -1252,7 +1254,11 @@ def _shared(db: Connection, *, recorded: RecordingRow) -> WireRecording:
                 test=row.symbol,
                 case=row.params,
                 body=row.body,
-                ran=FrozenList(ran[each] for each in row.ran),
+                ran=FrozenList(
+                    found
+                    for each in row.ran
+                    if (found := ran.get(each)) is not None
+                ),
                 opened=FrozenList(
                     found
                     for each in row.opened
@@ -1274,11 +1280,13 @@ class GraphStore:
         _migrate(path)
         return cls(path=path)
 
-    def index_stamp(self) -> str | None:
+    def load_index(
+        self, stamp: str, *, contents: Callable[[], IndexContents]
+    ) -> bool:
         with connect(self.path) as db:
-            return _meta(db, key="stamp")
-
-    def load_index(self, stamp: str, *, contents: IndexContents) -> None:
+            if _meta(db, key="stamp") == stamp:
+                return False
+        loaded = contents()
         with transaction(self.path) as db:
             _ = db.execute("DELETE FROM graph_edges")
             _ = db.execute("DELETE FROM graph_indexed")
@@ -1291,14 +1299,14 @@ class GraphStore:
                         edge.kind.value,
                         str(edge.path),
                     )
-                    for edge in contents.edges
+                    for edge in loaded.edges
                 ),
             )
             _ = db.executemany(
                 "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
                 (
                     (str(hashes.id), hashes.signature, hashes.body)
-                    for hashes in indexed_hashes(contents.meta)
+                    for hashes in indexed_hashes(loaded.meta)
                 ),
             )
             _ = db.execute(
@@ -1313,6 +1321,7 @@ class GraphStore:
                     sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
                 ),
             )
+        return True
 
     def stale(
         self, present: Mapping[str, FileStat]

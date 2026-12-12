@@ -16,8 +16,7 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.keys import CheckName, KeySession, Scope, Version
-from librarian.core.keys import Tool as Pinned
+from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 from librarian.core.recordings import CaseRecording, Recording, reads_for_test
 from librarian.core.selection import (
     Closure,
@@ -37,7 +36,6 @@ from librarian.core.units import (
     InFile,
     Recorded,
     RuleTool,
-    Tool,
     ToolName,
     Unit,
     Unsupported,
@@ -64,10 +62,10 @@ ROOT: Final = Path("/repo")
 RUN: Final = CheckRun(
     check=CheckName("tests"),
     scope=Scope(path=repo_path("tests"), part=None),
-    pins=FrozenOrderedDict(((Pinned("pytest"), Version("9")),)),
+    pins=FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
 )
 CHECK: Final = Check(
-    tool=Tool(name=ToolName("pytest"), version=Version("9")),
+    tool=units.Tool(name=ToolName("pytest"), version=Version("9")),
     rule=RuleTool(id="pytest"),
     config=FrozenList(),
     reach=Recorded(),
@@ -115,7 +113,7 @@ def _recording(name: str, *ran: str, opened: str | None = None) -> Recording:
         cases=ran_case(
             f"{test}::{name}",
             ran=symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}"),
-            opened=() if opened is None else (repo_path(opened),),
+            opened=(repo_path(opened),) if opened is not None else (),
         ),
     )
 
@@ -364,7 +362,7 @@ def _keyed_cases(
     keys = _keys(sources, recordings, CASE_EDGES)
     wanted = FrozenOrderedDict(
         (
-            test if case is None else f"{test}[{case}]",
+            f"{test}[{case}]" if case is not None else test,
             _case_unit(keys, test, case),
         )
         for test, case in CASES
