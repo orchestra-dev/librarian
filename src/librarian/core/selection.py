@@ -449,10 +449,9 @@ def _by_path(
     )
 
 
-def _locked(
-    selection: Locked, *, tree: FileTree, graph: Graph
+def _locks(
+    nodes: OrderedSet[Node], *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
-    nodes = _select(selection.of, tree=tree, graph=graph)
     configs = graph.configs
     keys = chain(
         chain.from_iterable(
@@ -780,8 +779,10 @@ def _attached(
             return _settings(selection, tree=tree, graph=graph)
         case ByPath() | ByField():
             return _by_path(selection, tree=tree, graph=graph)
-        case Locked():
-            return _locked(selection, tree=tree, graph=graph)
+        case Locked(of=of):
+            return _locks(
+                _select(of, tree=tree, graph=graph), tree=tree, graph=graph
+            )
         case _:
             return _defined_in(
                 symbols_of(_select(selection.of, tree=tree, graph=graph)),
@@ -835,6 +836,17 @@ def _packaged(
 
 
 def _walked(
+    walk: Walk, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    reached = _reached(walk, tree=tree, graph=graph)
+    match walk:
+        case Closure():
+            return reached | _locks(reached, tree=tree, graph=graph)
+        case _:
+            return reached
+
+
+def _reached(
     walk: Walk, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     match _stepped(walk):

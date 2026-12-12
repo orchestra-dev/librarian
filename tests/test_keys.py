@@ -228,9 +228,9 @@ def test_key_format_and_indexer_versions_change_every_key() -> None:
 
 
 def test_a_changed_fingerprint_must_bump_the_key_format() -> None:
-    assert KEY_FORMAT == "1"
+    assert KEY_FORMAT == "2"
     assert _key(_session()) == (
-        "54fcbb2e9973cd919eaeb0824c314edc88d9037b956385ddc2785ce464a56107"
+        "f1b7259cf6bea0afcbd765cd8b4a156c20e1059c1c929c0a94f779b2c9abfdee"
     )
 
 
@@ -384,7 +384,7 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 def test_a_check_key_hashes_one_canonical_document() -> None:
     read = '{"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
     digest = sha256(read.encode()).hexdigest()
-    document = f'{{"holder":{{"check":"lint","scope":{{"path":"src","part":""}},"pins":[["ruff","1"]],"inputs":[["schema","d"]]}},"reads":["{digest}"],"provenance":{{"key_format":"1","indexers":["indexer@1"],"index":{{}}}}}}'
+    document = f'{{"holder":{{"check":"lint","scope":{{"path":"src","part":""}},"pins":[["ruff","1"]],"inputs":[["schema","d"]]}},"reads":["{digest}"],"provenance":{{"key_format":"2","indexers":["indexer@1"],"index":{{}}}}}}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,

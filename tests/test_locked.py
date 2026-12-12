@@ -25,12 +25,18 @@ from librarian.core.lockfiles import (
 )
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import (
+    Closure,
     Exactly,
+    FileImport,
     Graph,
+    Imports,
     Locked,
     One,
+    Selection,
+    Under,
     import_graph,
     select,
+    settings_of,
 )
 from librarian.core.settings import Setting, config_settings
 from librarian.core.symbols import extract
@@ -134,6 +140,10 @@ INSTALLED: Final = Environment(
     listing=FrozenList(("site-packages",)),
     modules=module_distributions(DISTRIBUTIONS),
 )
+LOCAL: Final = FrozenList((
+    FileImport(path="pkg/src/pkg/models.py", target="pkg/src/pkg/lint.py"),
+    FileImport(path="pkg/src/pkg/plain.py", target="pkg/src/pkg/__init__.py"),
+))
 RUN: Final = CheckRun(
     check=CheckName("lint"),
     scope=Scope(path=ROOT, part=None),
@@ -177,7 +187,7 @@ def _session(
     return KeySession(
         tree=TREE,
         graph=Graph.of(
-            import_graph((), tree=TREE),
+            import_graph(LOCAL, tree=TREE),
             symbols=(),
             edges=(),
             configs=Configs.of(
@@ -233,7 +243,7 @@ def _key(
 
 
 def _keyed(
-    locked: Locked,
+    locked: Selection,
     *,
     locks: Mapping[str, str],
     environment: Environment = INSTALLED,
@@ -337,3 +347,30 @@ def test_bumping_a_package_changes_only_keys_of_symbols_using_it() -> None:
         "pkg/src/pkg/use.py::lints",
         "pkg/src/pkg/use.py::<toplevel>",
     ))
+
+
+def _closure(path: str) -> Closure:
+    return Closure(
+        step=Imports(
+            of=Exactly(file=tracked_file(TREE, path)),
+            within=Under(directory=TREE.root),
+        )
+    )
+
+
+def test_a_closure_reads_the_lock_entries_of_the_packages_it_reaches() -> None:
+    bumped = FrozenOrderedDict({**LOCKFILES, "pkg/uv.lock": BUMPED})
+    models = _closure("pkg/src/pkg/models.py")
+    assert _keyed(models, locks=LOCKFILES) != _keyed(models, locks=bumped)
+    graph = _session(LOCKFILES).graph
+    assert settings_of(select(models, tree=TREE, graph=graph)) == select(
+        Locked(of=models), tree=TREE, graph=graph
+    )
+
+
+def test_a_closure_reaching_no_registry_package_reads_only_code() -> None:
+    bumped = FrozenOrderedDict({**LOCKFILES, "pkg/uv.lock": BUMPED})
+    plain = _closure("pkg/src/pkg/plain.py")
+    init = Exactly(file=tracked_file(TREE, "pkg/src/pkg/__init__.py"))
+    assert _keyed(plain, locks=LOCKFILES) == _keyed(plain, locks=bumped)
+    assert _keyed(plain, locks=LOCKFILES) == _keyed(init, locks=LOCKFILES)
