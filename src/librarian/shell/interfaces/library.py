@@ -12,20 +12,21 @@ from librarian.core import holds, keys, selection, symbols
 from librarian.core.holds import fingerprint, fingerprints
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
-from librarian.core.reaches import unit_keys, unit_reads
+from librarian.core.reaches import covering, unit_keys, unit_reads
 from librarian.core.recordings import coverages, covered_keys, reads_for_test
 from librarian.core.resync import Since, resync_paths
-from librarian.core.tree import FileTree, InvalidPath
-from librarian.core.units import Unsupported
+from librarian.core.tree import File, FileTree, InvalidPath
+from librarian.core.units import Composed, Unsupported
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.outcomes import Noted, Observed
+lazy from librarian.core.reaches import Tested
 lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
-lazy from librarian.core.tree import File, RepoPath, Untracked
+lazy from librarian.core.tree import RepoPath, Untracked
 lazy from librarian.core.units import Unit
 lazy from librarian.shell.wire import WireRecording
 
@@ -260,6 +261,25 @@ class Keys:
                 missing = self._unknown(reads)
                 return missing if missing is not None else reads
 
+    def _recorded_files(self) -> FrozenOrderedDict[File, Recording]:
+        return FrozenOrderedDict(
+            (test, recording)
+            for path, recording in self._recordings(
+                self.session.digests
+            ).items()
+            if isinstance(test := self.tree.file(path), File)
+        )
+
+    def _covered(
+        self, units: Iterable[Unit]
+    ) -> FrozenOrderedDict[Unit, FrozenList[Tested]]:
+        composed = FrozenList(
+            unit for unit in units if isinstance(unit.check.reach, Composed)
+        )
+        if not composed:
+            return FrozenOrderedDict()
+        return covering(composed, recordings=self._recorded_files())
+
     def unit_keys(
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[
@@ -268,13 +288,13 @@ class Keys:
         found = FrozenOrderedDict(
             (unit, self._unit_reads(unit)) for unit in units
         )
+        reached = FrozenOrderedDict(
+            (unit, reads)
+            for unit, reads in found.items()
+            if isinstance(reads, FrozenList)
+        )
         known = unit_keys(
-            FrozenOrderedDict(
-                (unit, reads)
-                for unit, reads in found.items()
-                if isinstance(reads, FrozenList)
-            ),
-            session=self.session,
+            reached, covered=self._covered(reached), session=self.session
         )
         failed = (
             (unit, reads)

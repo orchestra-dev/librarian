@@ -7,8 +7,10 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import Commit
 from librarian.core.keys import KeySession, Version
 from librarian.core.lockfiles import Configs
+from librarian.core.recordings import Recording
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -19,13 +21,14 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import KeyPath, config_settings, key_path
 from librarian.core.symbols import extract
-from librarian.core.tree import file_tree
+from librarian.core.tree import RepoPath, file_tree
 from librarian.core.units import (
     Check,
     Composed,
     InFile,
     Interface,
     Local,
+    Mutant,
     Recorded,
     RuleCode,
     RuleFile,
@@ -57,8 +60,10 @@ PRINTS: Final = "rules/print.yml"
 RULES: Final = LONG, PRINTS
 SUBJECTS: Final = "a.py", "b.py"
 CODE: Final = "checks.py"
+TEST_HELPER: Final = "tests/test_helper.py"
+TEST_OTHER: Final = "tests/test_other.py"
 RULE: Final = b"def rule():\n    return helper()\n\n\ndef helper():\n    return 1\n\n\ndef other():\n    return 2\n"
-TEXTS: Final = FrozenOrderedDict((
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (
         PYPROJECT,
         "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = true\n",
@@ -69,9 +74,12 @@ TEXTS: Final = FrozenOrderedDict((
     ("b.py", "y = 2\n"),
     ("c.py", "z = 3\n"),
     (CODE, RULE.decode()),
+    (TEST_HELPER, "def test_helper():\n    assert helper() == 1\n"),
+    (TEST_OTHER, "def test_other():\n    assert other() == 2\n"),
 ))
 VERSION: Final = Version("0.40.0")
 LOCAL: Final = Local()
+NO_RECORDINGS: Final = FrozenOrderedDict[RepoPath, Recording]()
 
 
 def _graph(texts: Mapping[str, str]) -> Graph:
@@ -106,7 +114,10 @@ def _graph(texts: Mapping[str, str]) -> Graph:
     )
 
 
-def _keys(*edits: tuple[str, str]) -> Keys:
+def _keys(
+    *edits: tuple[str, str],
+    recordings: Mapping[RepoPath, Recording] = NO_RECORDINGS,
+) -> Keys:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
     session = KeySession(
@@ -120,7 +131,9 @@ def _keys(*edits: tuple[str, str]) -> Keys:
     found = Keys.at(
         ROOT,
         open_application=FakeOpener(
-            application=FakeApplication(session=session)
+            application=FakeApplication(
+                session=session, recordings=FrozenOrderedDict(recordings)
+            )
         ),
     )
     assert isinstance(found, Keys)
@@ -280,11 +293,7 @@ def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
 def test_reaches_without_keying_yet_come_back_unsupported() -> None:
     keys = _keys()
     rule = _file_rule(keys, LONG)
-    reaches = FrozenList[Reach]((
-        Interface(),
-        Recorded(),
-        Composed(by=_check(keys, rule)),
-    ))
+    reaches = FrozenList[Reach]((Interface(), Recorded()))
     units = FrozenList(
         Unit(check=_check(keys, rule, reach=reach), subject=_in(keys, "a.py"))
         for reach in reaches
@@ -316,3 +325,91 @@ def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
     unit = Unit(check=check, subject=_in(keys, "a.py"))
     found = keys.unit_keys((unit,))
     assert entry(found, unit) == UnknownName(name=missing)
+
+
+def _recording(test: str, *, ran: str, opened: str) -> Recording:
+    return Recording(
+        test=repo_path(test),
+        content=Digest(entry(TEXTS, test)),
+        commit=Commit("recorded"),
+        symbols=FrozenOrderedSet((symbol(f"checks.py::{ran}"),)),
+        opened=FrozenOrderedSet((repo_path(opened),)),
+    )
+
+
+RECORDINGS: Final = FrozenOrderedDict((
+    (
+        repo_path(TEST_HELPER),
+        _recording(TEST_HELPER, ran="helper", opened="c.py"),
+    ),
+    (repo_path(TEST_OTHER), _recording(TEST_OTHER, ran="other", opened="b.py")),
+))
+
+
+def _pytest(keys: Keys) -> Check:
+    return replace(
+        _check(keys, RuleTool(id="pytest")),
+        tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
+        reach=Recorded(),
+    )
+
+
+def _mutant(
+    keys: Keys, *, mutated: str = "helper", mutation: str = "x_helper__1"
+) -> Unit:
+    found = entry(keys.session.graph.by_id, symbol(f"checks.py::{mutated}"))
+    return Unit(
+        check=replace(
+            _check(keys, RuleTool(id="mutmut")),
+            tool=Tool(name=ToolName("mutmut"), version=Version("3.0.0")),
+            reach=Composed(by=_pytest(keys)),
+        ),
+        subject=Mutant(symbol=found, mutation=mutation),
+    )
+
+
+def _mutated(*edits: tuple[str, str]) -> Key | Unsupported | UnknownName:
+    keys = _keys(*edits, recordings=RECORDINGS)
+    unit = _mutant(keys)
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def test_a_mutant_keys_alike_over_unchanged_files() -> None:
+    found = _mutated()
+    assert isinstance(found, str)
+    assert found == _mutated()
+
+
+def test_a_mutant_key_follows_its_symbols_body() -> None:
+    assert _mutated((CODE, _code("return 9", "return 2"))) != _mutated()
+
+
+def test_a_mutant_key_follows_a_test_that_ran_its_symbol() -> None:
+    assert _mutated(("c.py", "z = 4\n")) != _mutated()
+
+
+def test_a_mutant_key_stays_when_a_test_that_never_ran_it_changes() -> None:
+    edited = _mutated(
+        ("b.py", "y = 3\n"),
+        (TEST_OTHER, "def test_other():\n    assert other() == 3\n"),
+        (CODE, _code("return 1", "return 9")),
+    )
+    assert edited == _mutated()
+
+
+def test_mutations_of_one_symbol_key_apart() -> None:
+    keys = _keys(recordings=RECORDINGS)
+    units = FrozenList((_mutant(keys), _mutant(keys, mutation="x_helper__2")))
+    found = keys.unit_keys(units)
+    assert len(FrozenOrderedSet(found.values())) == len(units)
+
+
+def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
+    keys = _keys()
+    check = replace(
+        _check(keys, RuleTool(id="mutmut")), reach=Composed(by=_pytest(keys))
+    )
+    unit = Unit(check=check, subject=_in(keys, "a.py"))
+    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
+        (unit, Unsupported(reach=check.reach, subject=unit.subject)),
+    ))
