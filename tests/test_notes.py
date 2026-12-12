@@ -36,6 +36,7 @@ from librarian.shell.infrastructure.notes import (
     Rejected,
     Single,
     credentials,
+    fetched,
     pushed,
     sync,
     synced_through,
@@ -285,3 +286,44 @@ def test_ssh_uses_the_agent(clones: Clones, url: str, user: str) -> None:
     assert isinstance(found.credentials, KeypairFromAgent)
     named, _, _, _ = found.credentials.credential_tuple
     assert named == user
+
+
+def test_a_fetch_takes_synced_notes_and_leaves_the_remote(
+    clones: Clones,
+) -> None:
+    theirs = _about(clones.theirs, "theirs")
+    ours = _about(clones.ours, "ours")
+    _latest(clones.theirs).put(theirs, value=1)
+    _latest(clones.ours).put(ours, value=2)
+    _runs(clones.theirs).add(theirs, value=3)
+    assert sync(
+        clones.theirs, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=BOTH)
+    shared = FrozenList(_tip(clones.remote, kind) for kind in BOTH)
+    assert fetched(
+        clones.ours, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=BOTH)
+    assert FrozenList(_tip(clones.remote, kind) for kind in BOTH) == shared
+    assert _latest(clones.ours).get(theirs) == 1
+    assert _latest(clones.ours).get(ours) == TWO
+    assert _runs(clones.ours).get(theirs) == FrozenList((3,))
+    assert clones.ours.references.get(f"{RECORDINGS_REF}-incoming") is None
+
+
+def test_a_fetch_from_a_remote_without_notes_changes_nothing(
+    clones: Clones,
+) -> None:
+    _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
+    before = _tip(clones.ours, LATEST)
+    assert fetched(
+        clones.ours, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=BOTH)
+    assert _tip(clones.ours, LATEST) == before
+    assert _tip(clones.ours, RUNS) is None
+    assert _tip(clones.remote, LATEST) is None
+
+
+def test_a_fetch_over_https_without_a_token_is_refused(clones: Clones) -> None:
+    assert fetched(
+        clones.ours, kinds=BOTH, remote=HTTPS, environment=NO_ENVIRONMENT
+    ) == Refused(kind=LATEST, reason=UNSIGNED_HTTPS)

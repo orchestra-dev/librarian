@@ -1,5 +1,5 @@
 from typing import Final, Protocol, final
-lazy from collections.abc import Iterator, Mapping, Sequence
+lazy from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import (
@@ -252,6 +252,23 @@ def _fetched(
     repository.references.delete(incoming)
 
 
+def _received(
+    repository: Repository, *, connection: Connection, kind: Kind
+) -> Refused | None:
+    try:
+        _fetched(repository, connection=connection, kind=kind)
+    except GitError as failed:
+        return Refused(kind=kind, reason=str(failed))
+    return None
+
+
+def _outcome(
+    kinds: Sequence[Kind], *, refusals: Iterable[Refused | None]
+) -> Synced | Refused:
+    found = (each for each in refusals if each is not None)
+    return next(found, Synced(kinds=FrozenList(kinds)))
+
+
 def _shared(
     repository: Repository,
     *,
@@ -260,10 +277,9 @@ def _shared(
     push: Push,
     attempts: int,
 ) -> Refused | None:
-    try:
-        _fetched(repository, connection=connection, kind=kind)
-    except GitError as failed:
-        return Refused(kind=kind, reason=str(failed))
+    received = _received(repository, connection=connection, kind=kind)
+    if received is not None:
+        return received
     tip = _tip(repository, ref=_ref(kind))
     if tip is None:
         return None
@@ -289,26 +305,44 @@ def synced_through(
     connection: Connection,
     push: Push,
 ) -> Synced | Refused:
-    refusals = (
-        refused
-        for kind in kinds
-        if (
-            refused := _shared(
+    return _outcome(
+        kinds,
+        refusals=(
+            _shared(
                 repository,
                 connection=connection,
                 kind=kind,
                 push=push,
                 attempts=ATTEMPTS,
             )
-        )
-        is not None
+            for kind in kinds
+        ),
     )
-    return next(refusals, Synced(kinds=FrozenList(kinds)))
 
 
 def _remote(repository: Repository, *, name: str) -> Remote:
     named = (each for each in repository.remotes if each.name == name)
     return next(named, None) or repository.remotes.create_anonymous(name)
+
+
+def _connection(
+    repository: Repository, *, remote: str, environment: Mapping[str, str]
+) -> Connection | Rejected:
+    match credentials(
+        _remote(repository, name=remote), environment=environment
+    ):
+        case Rejected() as rejected:
+            return rejected
+        case callbacks:
+            return Connection(
+                repository=repository, remote=remote, callbacks=callbacks
+            )
+
+
+def _rejected(kinds: Sequence[Kind], *, reason: str) -> Synced | Refused:
+    return _outcome(
+        kinds, refusals=(Refused(kind=kind, reason=reason) for kind in kinds)
+    )
 
 
 def sync(
@@ -318,18 +352,30 @@ def sync(
     remote: str,
     environment: Mapping[str, str],
 ) -> Synced | Refused:
-    match credentials(
-        _remote(repository, name=remote), environment=environment
-    ):
+    match _connection(repository, remote=remote, environment=environment):
         case Rejected(reason=reason):
-            refusals = (Refused(kind=kind, reason=reason) for kind in kinds)
-            return next(refusals, Synced(kinds=FrozenList(kinds)))
-        case callbacks:
+            return _rejected(kinds, reason=reason)
+        case connection:
             return synced_through(
-                repository,
-                kinds=kinds,
-                connection=Connection(
-                    repository=repository, remote=remote, callbacks=callbacks
+                repository, kinds=kinds, connection=connection, push=pushed
+            )
+
+
+def fetched(
+    repository: Repository,
+    *,
+    kinds: Sequence[Kind],
+    remote: str,
+    environment: Mapping[str, str],
+) -> Synced | Refused:
+    match _connection(repository, remote=remote, environment=environment):
+        case Rejected(reason=reason):
+            return _rejected(kinds, reason=reason)
+        case connection:
+            return _outcome(
+                kinds,
+                refusals=(
+                    _received(repository, connection=connection, kind=kind)
+                    for kind in kinds
                 ),
-                push=pushed,
             )
