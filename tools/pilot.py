@@ -500,7 +500,7 @@ def _check_keys(
     return FrozenOrderedDict(
         (subject, key)
         for subject, claimed in claims.items()
-        if (key := found.get(claimed)) is not None
+        if isinstance(key := found.get(claimed), str)
     )
 
 
