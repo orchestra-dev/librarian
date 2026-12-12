@@ -1,4 +1,4 @@
-from typing import NewType, final
+from typing import Final, NewType, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -18,6 +18,8 @@ Tool = NewType("Tool", str)
 Version = NewType("Version", str)
 InputName = NewType("InputName", str)
 Key = NewType("Key", str)
+
+KEY_FORMAT: Final = "1"
 
 
 @final
@@ -48,7 +50,7 @@ class NameMatched:
 @final
 @record
 class Provenance:
-    librarian: Version
+    key_format: str
     indexers: FrozenList[str]
     index: Indexed | NameMatched
 

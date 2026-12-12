@@ -54,6 +54,7 @@ from librarian.core.indexers import (
     stale,
 )
 from librarian.core.keys import (
+    KEY_FORMAT,
     Indexed,
     KeySession,
     NameMatched,
@@ -102,7 +103,6 @@ from librarian.shell.infrastructure.notes import (
     sync,
 )
 from librarian.shell.manifests import read_config, read_manifest
-from librarian.shell.version import VERSION
 from librarian.shell.wire import WireRecording, wire_recording
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
@@ -658,7 +658,9 @@ class Librarian:
             ),
             digests=FrozenOrderedDict(digests),
             provenance=Provenance(
-                librarian=VERSION, indexers=INDEXER_PINS, index=self._indexed()
+                key_format=KEY_FORMAT,
+                indexers=INDEXER_PINS,
+                index=self._indexed(),
             ),
             manifests=configs.manifests,
         )

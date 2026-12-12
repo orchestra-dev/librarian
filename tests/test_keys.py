@@ -21,6 +21,7 @@ from librarian.core.holds import (
     fingerprints,
 )
 from librarian.core.keys import (
+    KEY_FORMAT,
     CheckName,
     Indexed,
     InputName,
@@ -219,11 +220,18 @@ def test_stores_differing_only_in_a_loaded_index_key_differently() -> None:
     )
 
 
-def test_librarian_and_indexer_versions_change_every_key() -> None:
-    bumped = replace(PROVENANCE, librarian=Version("0.0.1"))
+def test_key_format_and_indexer_versions_change_every_key() -> None:
+    bumped = replace(PROVENANCE, key_format="0")
     pinned = replace(PROVENANCE, indexers=FrozenList(("indexer@2",)))
     assert _made_by(bumped) != _key(_session())
     assert _made_by(pinned) != _key(_session())
+
+
+def test_a_changed_fingerprint_must_bump_the_key_format() -> None:
+    assert KEY_FORMAT == "1"
+    assert _key(_session()) == (
+        "54fcbb2e9973cd919eaeb0824c314edc88d9037b956385ddc2785ce464a56107"
+    )
 
 
 def test_equal_selections_over_equal_content_key_equally() -> None:
@@ -376,7 +384,7 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 def test_a_check_key_hashes_one_canonical_document() -> None:
     read = '{"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
     digest = sha256(read.encode()).hexdigest()
-    document = f'{{"holder":{{"check":"lint","scope":{{"path":"src","part":""}},"pins":[["ruff","1"]],"inputs":[["schema","d"]]}},"reads":["{digest}"],"provenance":{{"librarian":"0.0.0","indexers":["indexer@1"],"index":{{}}}}}}'
+    document = f'{{"holder":{{"check":"lint","scope":{{"path":"src","part":""}},"pins":[["ruff","1"]],"inputs":[["schema","d"]]}},"reads":["{digest}"],"provenance":{{"key_format":"1","indexers":["indexer@1"],"index":{{}}}}}}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,

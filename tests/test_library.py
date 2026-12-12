@@ -8,6 +8,7 @@ from librarian.core import symbols
 from librarian.core.digests import Digest
 from librarian.core.holds import Aspect, CheckRun, Claimed, Commit, Read
 from librarian.core.keys import (
+    KEY_FORMAT,
     CheckName,
     InputName,
     KeySession,
@@ -161,6 +162,10 @@ def test_keys_on_an_untracked_tree_are_refused() -> None:
         )
         == UNTRACKED
     )
+
+
+def test_keys_name_the_key_format_they_were_made_under() -> None:
+    assert _keys().key_format == KEY_FORMAT
 
 
 def test_a_module_reads_what_it_imports() -> None:

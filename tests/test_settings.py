@@ -17,6 +17,7 @@ from librarian.core.holds import (
 )
 from librarian.core.indexers import INDEXER_PINS
 from librarian.core.keys import (
+    KEY_FORMAT,
     CheckName,
     Indexed,
     KeySession,
@@ -53,7 +54,6 @@ from librarian.core.tree import ROOT, RepoPath, file_tree
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
-from librarian.shell.version import VERSION
 from tests.fakes import (
     EMPTY_INDEX,
     FakeGraph,
@@ -305,7 +305,7 @@ def test_a_session_names_the_index_its_graph_holds() -> None:
         _librarian(worktree), index=FakeIndex(stored=built, present=False)
     )
     assert _opened(indexed).provenance == Provenance(
-        librarian=VERSION,
+        key_format=KEY_FORMAT,
         indexers=INDEXER_PINS,
         index=Indexed(commands=commands),
     )

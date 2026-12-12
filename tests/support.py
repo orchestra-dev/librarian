@@ -10,7 +10,7 @@ from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode
-from librarian.core.keys import NameMatched, Provenance, Version
+from librarian.core.keys import KEY_FORMAT, NameMatched, Provenance
 from librarian.core.languages import parser_for
 from librarian.core.symbols import (
     Class,
@@ -28,7 +28,7 @@ lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
 PROVENANCE: Final = Provenance(
-    librarian=Version("0.0.0"),
+    key_format=KEY_FORMAT,
     indexers=FrozenList(("indexer@1",)),
     index=NameMatched(),
 )

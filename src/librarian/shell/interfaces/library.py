@@ -108,6 +108,10 @@ class Keys:
                 return replace(self, session=session, synced=synced)
 
     @property
+    def key_format(self) -> str:
+        return self.session.provenance.key_format
+
+    @property
     def tree(self) -> FileTree:
         return self.session.tree
 
