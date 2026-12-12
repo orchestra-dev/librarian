@@ -1,5 +1,6 @@
 import os
 from dataclasses import replace
+from itertools import chain
 from typing import Protocol, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
@@ -160,7 +161,7 @@ class Keys:
 
     def test_key(self, run: holds.CheckRun, *, test: File) -> keys.Key:
         recording = self._recordings((test.path,)).get(test.path)
-        return self.key(
+        return self._fingerprint(
             run,
             reads=reads_for_test(
                 test, recording=recording, session=self.session
@@ -186,22 +187,44 @@ class Keys:
 
     def key(
         self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
+    ) -> keys.Key | selection.UnknownName:
+        claimed = holds.Claimed(run=run, reads=FrozenList(reads))
+        (found,) = self.keys((claimed,)).values()
+        return found
+
+    def _fingerprint(
+        self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
     ) -> keys.Key:
         claimed = holds.Claimed(run=run, reads=FrozenList(reads))
         return fingerprint(claimed.claim, session=self.session)
 
-    def unknown_names(
-        self, reads: Iterable[holds.Read]
-    ) -> FrozenList[selection.UnknownName]:
-        return FrozenList(
-            unknown
-            for read in reads
-            for unknown in selection.unknown_names(
+    def _unknown(self, claimed: holds.Claimed) -> selection.UnknownName | None:
+        unknown = (
+            missing
+            for read in claimed.reads
+            for missing in selection.unknown_names(
                 read.selection, tree=self.tree, graph=self.session.graph
             )
         )
+        return next(unknown, None)
 
     def keys(
         self, claims: Iterable[holds.Claimed]
-    ) -> FrozenOrderedDict[holds.Claimed, keys.Key]:
-        return fingerprints(FrozenList(claims), session=self.session)
+    ) -> FrozenOrderedDict[holds.Claimed, keys.Key | selection.UnknownName]:
+        unknown = FrozenOrderedDict(
+            (claimed, self._unknown(claimed)) for claimed in claims
+        )
+        known = fingerprints(
+            FrozenList(
+                claimed
+                for claimed, missing in unknown.items()
+                if missing is None
+            ),
+            session=self.session,
+        )
+        unresolved = (
+            (claimed, missing)
+            for claimed, missing in unknown.items()
+            if missing is not None
+        )
+        return FrozenOrderedDict(chain(known.items(), unresolved))
