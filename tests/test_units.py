@@ -1,0 +1,311 @@
+from dataclasses import replace
+from pathlib import Path
+from typing import Final
+lazy from collections.abc import Mapping
+
+from std.collections import FrozenList, FrozenOrderedDict
+
+from librarian.core.digests import Digest
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.keys import KeySession, Version
+from librarian.core.lockfiles import Configs
+from librarian.core.selection import (
+    Exactly,
+    Graph,
+    Named,
+    Settings,
+    UnknownName,
+    import_graph,
+)
+from librarian.core.settings import KeyPath, config_settings, key_path
+from librarian.core.symbols import extract
+from librarian.core.tree import file_tree
+from librarian.core.units import (
+    Check,
+    Composed,
+    InFile,
+    Interface,
+    Local,
+    Recorded,
+    RuleCode,
+    RuleFile,
+    RuleTool,
+    Tool,
+    ToolName,
+    Unit,
+    Unsupported,
+    Whole,
+)
+from librarian.shell.interfaces.library import Keys
+from librarian.shell.manifests import read_config
+from tests.fakes import FakeApplication, FakeOpener
+from tests.support import (
+    PROVENANCE,
+    entry,
+    regular,
+    repo_path,
+    symbol,
+    tracked_file,
+)
+lazy from librarian.core.keys import Key
+lazy from librarian.core.units import Reach, Rule, Subject
+
+ROOT: Final = Path("/repo")
+PYPROJECT: Final = "pyproject.toml"
+RULES: Final = "rules/long.yml", "rules/print.yml"
+SUBJECTS: Final = "a.py", "b.py"
+CODE: Final = "checks.py"
+RULE: Final = b"def rule():\n    return helper()\n\n\ndef helper():\n    return 1\n\n\ndef other():\n    return 2\n"
+TEXTS: Final = FrozenOrderedDict((
+    (
+        PYPROJECT,
+        "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = true\n",
+    ),
+    (RULES[0], "id: long\n"),
+    (RULES[1], "id: print\n"),
+    (SUBJECTS[0], "x = 1\n"),
+    (SUBJECTS[1], "y = 2\n"),
+    ("c.py", "z = 3\n"),
+    (CODE, RULE.decode()),
+))
+VERSION: Final = Version("0.40.0")
+LOCAL: Final = Local()
+
+
+def _graph(texts: Mapping[str, str]) -> Graph:
+    tree = file_tree(FrozenList(map(repo_path, texts)))
+    code = repo_path(CODE)
+    found = FrozenList(extract(code, source=texts[CODE].encode()).values())
+    calls = Edge(
+        src=symbol("checks.py::rule"),
+        dst=symbol("checks.py::helper"),
+        kind=EdgeKind.CALL,
+        path=code,
+    )
+    return Graph.of(
+        import_graph((), tree=tree),
+        symbols=found,
+        edges=(calls,),
+        configs=Configs.of(
+            FrozenOrderedDict((
+                (
+                    repo_path(PYPROJECT),
+                    config_settings(
+                        read_config(
+                            repo_path(PYPROJECT), text=texts[PYPROJECT]
+                        ),
+                        content=Digest(texts[PYPROJECT]),
+                    ),
+                ),
+            ))
+        ),
+    )
+
+
+def _keys(*edits: tuple[str, str]) -> Keys:
+    texts = FrozenOrderedDict((*TEXTS.items(), *edits))
+    tree = file_tree(FrozenList(map(repo_path, texts)))
+    session = KeySession(
+        tree=tree,
+        graph=_graph(texts),
+        digests=FrozenOrderedDict(
+            (repo_path(path), regular(text)) for path, text in texts.items()
+        ),
+        provenance=PROVENANCE,
+    )
+    found = Keys.at(
+        ROOT,
+        open_application=FakeOpener(
+            application=FakeApplication(session=session)
+        ),
+    )
+    assert isinstance(found, Keys)
+    return found
+
+
+def _ruff(keys: Keys) -> Settings:
+    under = key_path("tool.ruff")
+    assert isinstance(under, KeyPath)
+    return Settings(
+        of=Exactly(file=tracked_file(keys.tree, PYPROJECT)), under=under
+    )
+
+
+def _check(
+    keys: Keys, rule: Rule, *, version: Version = VERSION, reach: Reach = LOCAL
+) -> Check:
+    return Check(
+        tool=Tool(name=ToolName("ast-grep"), version=version),
+        rule=rule,
+        config=FrozenList((_ruff(keys),)),
+        reach=reach,
+    )
+
+
+def _file_rule(keys: Keys, path: str) -> RuleFile:
+    return RuleFile(file=tracked_file(keys.tree, path))
+
+
+def _in(keys: Keys, path: str) -> InFile:
+    return InFile(file=tracked_file(keys.tree, path))
+
+
+def _units(keys: Keys) -> FrozenList[Unit]:
+    return FrozenList(
+        Unit(
+            check=_check(keys, _file_rule(keys, rule)), subject=_in(keys, path)
+        )
+        for rule in RULES
+        for path in SUBJECTS
+    )
+
+
+def _keyed(keys: Keys) -> FrozenList[Key | Unsupported | UnknownName]:
+    return FrozenList(keys.unit_keys(_units(keys)).values())
+
+
+def _one(
+    keys: Keys,
+    *,
+    version: Version = VERSION,
+    rule: str = RULES[0],
+    subject: str = SUBJECTS[0],
+) -> Key | Unsupported | UnknownName:
+    unit = Unit(
+        check=_check(keys, _file_rule(keys, rule), version=version),
+        subject=_in(keys, subject),
+    )
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def test_a_local_unit_keys_alike_over_unchanged_files() -> None:
+    assert _one(_keys()) == _one(_keys())
+
+
+def test_a_local_unit_key_follows_its_rule_file() -> None:
+    assert _one(_keys((RULES[0], "id: long\nseverity: error\n"))) != _one(
+        _keys()
+    )
+
+
+def test_a_local_unit_key_follows_its_subject_file() -> None:
+    assert _one(_keys(("a.py", "x = 2\n"))) != _one(_keys())
+
+
+def test_a_local_unit_key_follows_the_tool_version() -> None:
+    keys = _keys()
+    assert _one(keys, version=Version("0.41.0")) != _one(keys)
+
+
+def test_a_local_unit_key_follows_a_setting_its_check_reads() -> None:
+    longer = "[tool.ruff]\nline-length = 100\n\n[tool.mypy]\nstrict = true\n"
+    assert _one(_keys((PYPROJECT, longer))) != _one(_keys())
+
+
+def test_a_local_unit_key_stays_when_a_setting_it_does_not_read_changes() -> (
+    None
+):
+    looser = "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = false\n"
+    assert _one(_keys((PYPROJECT, looser))) == _one(_keys())
+
+
+def test_a_local_unit_key_stays_when_another_file_changes() -> None:
+    edited = _keys(
+        ("c.py", "z = 4\n"), ("b.py", "y = 3\n"), (RULES[1], "id: p\n")
+    )
+    assert _one(edited) == _one(_keys())
+
+
+def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
+    keyed = _keyed(_keys())
+    assert len(frozenset(keyed)) == len(keyed)
+
+
+def test_editing_one_rule_file_changes_only_that_rules_unit_keys() -> None:
+    before = _keyed(_keys())
+    after = _keyed(_keys((RULES[0], "id: long\nseverity: error\n")))
+    assert FrozenList(
+        was != now for was, now in zip(before, after, strict=True)
+    ) == (FrozenList((True, True, False, False)))
+
+
+def _coded(keys: Keys) -> Key | Unsupported | UnknownName:
+    rule = keys.session.graph.by_id[symbol("checks.py::rule")]
+    unit = Unit(
+        check=_check(keys, RuleCode(symbol=rule)), subject=_in(keys, "a.py")
+    )
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def _code(helper: str, other: str) -> str:
+    return RULE.decode().replace("return 1", helper).replace("return 2", other)
+
+
+def test_a_code_rule_unit_key_follows_what_the_rule_calls() -> None:
+    edited = _keys((CODE, _code("return 9", "return 2")))
+    assert _coded(edited) != _coded(_keys())
+
+
+def test_a_code_rule_unit_key_stays_when_code_it_does_not_call_changes() -> (
+    None
+):
+    edited = _keys((CODE, _code("return 1", "return 9")))
+    assert _coded(edited) == _coded(_keys())
+
+
+def _tooled(keys: Keys, rule: str) -> Key | Unsupported | UnknownName:
+    unit = Unit(
+        check=_check(keys, RuleTool(id=rule)), subject=_in(keys, "a.py")
+    )
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def test_rules_inside_one_tool_key_apart() -> None:
+    keys = _keys()
+    assert _tooled(keys, "E501") != _tooled(keys, "F401")
+
+
+def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
+    edited = _keys((RULES[0], "id: other\n"), (CODE, _code("return 9", "")))
+    assert _tooled(edited, "E501") == _tooled(_keys(), "E501")
+
+
+def test_reaches_without_keying_yet_come_back_unsupported() -> None:
+    keys = _keys()
+    rule = _file_rule(keys, RULES[0])
+    reaches: FrozenList[Reach] = FrozenList((
+        Interface(),
+        Recorded(),
+        Composed(by=_check(keys, rule)),
+    ))
+    units = FrozenList(
+        Unit(check=_check(keys, rule, reach=reach), subject=_in(keys, "a.py"))
+        for reach in reaches
+    )
+    assert FrozenList(keys.unit_keys(units).values()) == FrozenList(
+        Unsupported(reach=unit.check.reach, subject=unit.subject)
+        for unit in units
+    )
+
+
+def test_a_local_unit_without_a_file_comes_back_unsupported() -> None:
+    keys = _keys()
+    subject: Subject = Whole()
+    unit = Unit(check=_check(keys, _file_rule(keys, RULES[0])), subject=subject)
+    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
+        (unit, Unsupported(reach=Local(), subject=subject)),
+    ))
+
+
+def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
+    keys = _keys()
+    missing = Named(module="nowhere", qualname=symbol("a.py::f").qualname)
+    under = key_path("tool.ruff")
+    assert isinstance(under, KeyPath)
+    check = replace(
+        _check(keys, _file_rule(keys, RULES[0])),
+        config=FrozenList((Settings(of=missing, under=under),)),
+    )
+    unit = Unit(check=check, subject=_in(keys, "a.py"))
+    found = keys.unit_keys((unit,))
+    assert entry(found, unit) == UnknownName(name=missing)

@@ -12,9 +12,11 @@ from librarian.core import holds, keys, selection, symbols
 from librarian.core.holds import fingerprint, fingerprints
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
+from librarian.core.reaches import unit_keys, unit_reads
 from librarian.core.recordings import coverages, covered_keys, reads_for_test
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
+from librarian.core.units import Unsupported
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
@@ -23,6 +25,7 @@ lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath, Untracked
+lazy from librarian.core.units import Unit
 lazy from librarian.shell.wire import WireRecording
 
 
@@ -198,10 +201,12 @@ class Keys:
         claimed = holds.Claimed(run=run, reads=FrozenList(reads))
         return fingerprint(claimed.claim, session=self.session)
 
-    def _unknown(self, claimed: holds.Claimed) -> selection.UnknownName | None:
+    def _unknown(
+        self, reads: Iterable[holds.Read]
+    ) -> selection.UnknownName | None:
         unknown = (
             missing
-            for read in claimed.reads
+            for read in reads
             for missing in selection.unknown_names(
                 read.selection, tree=self.tree, graph=self.session.graph
             )
@@ -212,7 +217,7 @@ class Keys:
         self, claims: Iterable[holds.Claimed]
     ) -> FrozenOrderedDict[holds.Claimed, keys.Key | selection.UnknownName]:
         unknown = FrozenOrderedDict(
-            (claimed, self._unknown(claimed)) for claimed in claims
+            (claimed, self._unknown(claimed.reads)) for claimed in claims
         )
         known = fingerprints(
             FrozenList(
@@ -228,3 +233,34 @@ class Keys:
             if missing is not None
         )
         return FrozenOrderedDict(chain(known.items(), unresolved))
+
+    def _unit_reads(
+        self, unit: Unit
+    ) -> FrozenList[holds.Read] | Unsupported | selection.UnknownName:
+        match unit_reads(unit, tree=self.tree):
+            case Unsupported() as unsupported:
+                return unsupported
+            case reads:
+                missing = self._unknown(reads)
+                return reads if missing is None else missing
+
+    def unit_keys(
+        self, units: Iterable[Unit]
+    ) -> FrozenOrderedDict[
+        Unit, keys.Key | Unsupported | selection.UnknownName
+    ]:
+        found = FrozenOrderedDict(
+            (unit, self._unit_reads(unit)) for unit in units
+        )
+        known = unit_keys(
+            FrozenOrderedDict(
+                (unit, reads)
+                for unit, reads in found.items()
+                if isinstance(reads, FrozenList)
+            ),
+            session=self.session,
+        )
+        return FrozenOrderedDict(
+            (unit, known[unit] if isinstance(reads, FrozenList) else reads)
+            for unit, reads in found.items()
+        )
