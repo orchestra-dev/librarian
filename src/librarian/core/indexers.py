@@ -20,6 +20,9 @@ TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
 TYPE_ROOTS: Final = "node_modules/@types"
 EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
+UV_SYNC: Final = "uv sync --frozen --all-packages --all-groups --quiet"
+UV_ENVIRONMENT: Final = "UV_PROJECT_ENVIRONMENT"
+UNNAMED: Final = "project"
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 1"
@@ -73,6 +76,7 @@ class InferredTsconfig:
 @final
 @record
 class IndexPlan:
+    project: str
     setup: FrozenList[str]
     commands: FrozenList[str]
     missing: FrozenList[Indexer]
@@ -215,9 +219,14 @@ def typescript_config(
     )
 
 
+def project_name(name: str | None) -> str:
+    return name or UNNAMED
+
+
 def plan(
     files: Sequence[str],
     *,
+    project: str,
     installed: OrderedSet[Tool],
     has_tsconfig: bool,
     has_uv_lock: bool,
@@ -226,8 +235,13 @@ def plan(
     ready = FrozenList(
         indexer for indexer in present if indexer.tool in installed
     )
+    environment = environment_command(ready, has_uv_lock=has_uv_lock)
     return IndexPlan(
-        setup=FrozenList(step for indexer in ready for step in indexer.setup),
+        project=project,
+        setup=FrozenList((
+            *((UV_SYNC,) if environment else ()),
+            *(step for indexer in ready for step in indexer.setup),
+        )),
         commands=FrozenList(
             command_for(
                 indexer, has_tsconfig=has_tsconfig, has_uv_lock=has_uv_lock
@@ -237,7 +251,7 @@ def plan(
         missing=FrozenList(
             indexer for indexer in present if indexer not in ready
         ),
-        environment=environment_command(ready, has_uv_lock=has_uv_lock),
+        environment=environment,
         tsconfig=inferred_tsconfig(files)
         if not has_tsconfig and any(indexer.needs_tsconfig for indexer in ready)
         else None,
@@ -247,13 +261,14 @@ def plan(
 def dependency_identity(dependency: Dependency) -> FrozenList[str]:
     return FrozenList((
         DEPENDENCY_INDEX_FORMAT,
-        *dependency_plan().commands,
+        *dependency_plan(dependency.name).commands,
         sha256("\n".join(sorted(dependency.files)).encode()).hexdigest(),
     ))
 
 
-def dependency_plan() -> IndexPlan:
+def dependency_plan(project: str) -> IndexPlan:
     return IndexPlan(
+        project=project,
         setup=FrozenList(),
         commands=FrozenList((
             command_for(PYTHON_INDEXER, has_tsconfig=True, has_uv_lock=True),
@@ -266,8 +281,9 @@ def dependency_plan() -> IndexPlan:
     )
 
 
-def given(commands: Sequence[str]) -> IndexPlan:
+def given(commands: Sequence[str], *, project: str) -> IndexPlan:
     return IndexPlan(
+        project=project,
         setup=FrozenList(),
         commands=FrozenList(commands),
         missing=FrozenList(),

@@ -55,11 +55,13 @@ from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import (
     EMPTY_INDEX,
+    TREE_ROOT,
     FakeGraph,
     FakeHolds,
     FakeIndex,
     FakeNotes,
     FakeOutcomes,
+    FakeTree,
     FakeWorktree,
 )
 from tests.support import PROVENANCE, regular, repo_path, tracked_file
@@ -281,6 +283,7 @@ def _librarian(worktree: FakeWorktree) -> Librarian:
         outcomes=FakeOutcomes(),
         index=FakeIndex(stored=NO_CONTENTS),
         indexer=EMPTY_INDEX,
+        tree=FakeTree(root=TREE_ROOT),
         indexers="",
     )
 

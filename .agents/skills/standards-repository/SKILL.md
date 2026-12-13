@@ -12,10 +12,6 @@ description: The standards' rules for the repository's files. Use whenever you w
 - write behaviour as tests, names and types, research as a research issue, and agent skills under `.agents/skills`; keep the repository's few Markdown files within their line budgets (`markdown`)
 - read and write a delimited record through a codec with a declared record type, in place of joining, splitting or trimming its text (`record-format`)
 
-## Tests
-
-- write tests that kill at least 80% of each file's counted mutants: assert the exact values and errors a function gives, not only that it ran (`mutation`)
-
 ## Comments
 
 - say what code means through its names, types and structure, and keep the reasoning behind it in the design docs, so source files carry only a licence header (`comment`)

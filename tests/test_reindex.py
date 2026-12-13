@@ -94,6 +94,7 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
 ) -> None:
     files = _files(tmp_path)
     plan = IndexPlan(
+        project="app",
         setup=FrozenList(),
         commands=FrozenList(("true",)),
         missing=FrozenList(),

@@ -78,6 +78,7 @@ def _record(repo: Path, *, scratch: Path) -> None:
     _committed(root)
     chosen = plan(
         files,
+        project=repo.name,
         installed=available(),
         has_tsconfig=(root / "tsconfig.json").exists(),
         has_uv_lock=(root / "uv.lock").exists(),
@@ -86,6 +87,7 @@ def _record(repo: Path, *, scratch: Path) -> None:
     ProcessIndexer.beside(
         root / ".git" / "librarian" / "graph.db",
         installs=indexer_cache(environ),
+        venv=scratch / "venv",
     ).index(root, plan=chosen, output=output)
     index = output.read_bytes()
     recording = Recording(

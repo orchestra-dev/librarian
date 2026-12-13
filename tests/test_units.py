@@ -575,7 +575,9 @@ def test_a_run_that_read_bytecode_stops_covering() -> None:
             repo_path(TEST_HELPER),
             _recording(
                 TEST_HELPER,
-                _case(TEST_HELPER, "test_helper", "helper", opened=BYTECODE_READ),
+                _case(
+                    TEST_HELPER, "test_helper", "helper", opened=BYTECODE_READ
+                ),
             ),
         ),
     ))

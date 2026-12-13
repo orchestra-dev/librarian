@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import cache, partial
 from hashlib import sha256
@@ -53,6 +54,7 @@ from librarian.core.indexers import (
     given,
     indexed,
     plan,
+    project_name,
     stale,
 )
 from librarian.core.keys import (
@@ -130,6 +132,7 @@ from librarian.shell.infrastructure.notes import (
     RecordingNotes,
     sync,
 )
+from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.manifests import read_config, read_lock, read_manifest
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
@@ -146,6 +149,7 @@ lazy from librarian.core.claims import (
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.hermetic import InsideRepository, TreeRun, Unrunnable
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Environment
@@ -179,6 +183,7 @@ INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 MODULE_CODE: Final = "<module>"
 LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
+PYPROJECT: Final = RepoPath(parts=FrozenList((Segment("pyproject.toml"),)))
 
 
 def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
@@ -417,6 +422,12 @@ class Index(Protocol):
     ) -> Build | None: ...
 
 
+class Tree(Protocol):
+    def synced(self) -> TreeSync | InsideRepository: ...
+
+    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
+
+
 @final
 @record
 class CaseRun:
@@ -495,6 +506,7 @@ class Librarian:
     outcomes: OutcomeStore
     index: Index
     indexer: Indexer
+    tree: Tree
     indexers: str | None = None
 
     @classmethod
@@ -507,6 +519,9 @@ class Librarian:
             case checkout:
                 override = environment.get(DB_ENV)
                 path = checkout.graph_database(override)
+                tree = TrackedTree.of(
+                    checkout.repository, environment=environment
+                )
                 return cls(
                     checkout=checkout,
                     holds=HoldStore(path=checkout.holds_database(override)),
@@ -519,8 +534,11 @@ class Librarian:
                         cache=dependency_cache(environment),
                     ),
                     indexer=ProcessIndexer.beside(
-                        path, installs=indexer_cache(environment)
+                        path,
+                        installs=indexer_cache(environment),
+                        venv=tree.venv,
                     ),
+                    tree=tree,
                     indexers=environment.get(INDEXER_ENV),
                 )
 
@@ -1092,12 +1110,16 @@ class Librarian:
         chosen = _index_plan(self)
         if not index_stale(self, staged=()):
             return chosen
-        _ = self.index.build(
-            self.checkout.root,
-            plan=chosen,
-            indexer=self.indexer,
-            snapshot=self._build_sources,
-        )
+        match self.tree.synced():
+            case TreeSync() as synced:
+                _ = self.index.build(
+                    synced.root,
+                    plan=chosen,
+                    indexer=self.indexer,
+                    snapshot=self._build_sources,
+                )
+            case _:
+                pass
         return chosen
 
 
@@ -1146,13 +1168,23 @@ def _uncapped(terms: Terms, *, agent: AgentName, owner: Owner) -> Planner:
     )
 
 
+def _project(checkout: Worktree) -> str:
+    manifest = read_manifest(
+        PYPROJECT,
+        value=_config(PYPROJECT, data=checkout.read(str(PYPROJECT))),
+    )
+    return project_name(manifest.name if manifest is not None else None)
+
+
 def _index_plan(librarian: Librarian) -> IndexPlan:
     checkout = librarian.checkout
+    project = _project(checkout)
     if librarian.indexers is not None:
-        return given(configured(librarian.indexers))
+        return given(configured(librarian.indexers), project=project)
     present = checkout.stats(FrozenList((TSCONFIG, UV_LOCK)))
     return plan(
         checkout.tracked_files(),
+        project=project,
         installed=available(),
         has_tsconfig=TSCONFIG in present,
         has_uv_lock=UV_LOCK in present,
@@ -1199,10 +1231,9 @@ def _datum(
     if relative is None or relative not in tracked:
         return None
     match parse_path(relative):
-        case RepoPath() as path if (
-            language_of(path) != Language.PYTHON
-            and not is_bytecode(path)
-        ):
+        case RepoPath() as path if language_of(
+            path
+        ) != Language.PYTHON and not is_bytecode(path):
             return path
         case _:
             return None

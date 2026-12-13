@@ -59,7 +59,8 @@ def test_name_uses_point_at_the_symbol_from_their_path() -> None:
 
 
 def test_given_commands_make_a_plan_with_nothing_else() -> None:
-    assert given(("a", "b")) == IndexPlan(
+    assert given(("a", "b"), project="app") == IndexPlan(
+        project="app",
         setup=FrozenList(),
         commands=FrozenList(("a", "b")),
         missing=FrozenList(),

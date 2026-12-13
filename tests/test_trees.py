@@ -1,0 +1,273 @@
+from dataclasses import field
+from hashlib import blake2b
+from pathlib import Path, PurePosixPath
+from typing import Final, final
+
+from hypothesis import settings
+from pygit2 import Repository
+from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
+
+from librarian.core.hermetic import (
+    EnvironmentFailed,
+    InsideRepository,
+    Scratch,
+    TreeRun,
+    tree_run,
+)
+from librarian.shell.infrastructure.shared.processes import Process
+from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
+from librarian.shell.plugins.librarian_hermetic import hermetic
+from tests.fakes import CallLog, call
+from tests.support import entry, init, stage, write_file
+
+UV_SYNC: Final = FrozenList((
+    "uv",
+    "sync",
+    "--frozen",
+    "--all-packages",
+    "--all-groups",
+    "--quiet",
+))
+TRACKED: Final = FrozenOrderedDict({
+    ".gitignore": "ignored/\n*.log\n",
+    "a.py": "A = 1\n",
+    "pkg/b.py": "B = 2\n",
+    "run.sh": "#!/bin/sh\n",
+})
+
+
+@final
+@record
+class Starts:
+    log: CallLog = field(default_factory=CallLog)
+    fails: bool = False
+
+    def __call__(self, process: Process) -> str:
+        self.log.add("start", process)
+        if self.fails:
+            raise ChildProcessError(process.arguments)
+        return ""
+
+
+def _repo(tmp_path: Path) -> Path:
+    root = tmp_path / "work"
+    init(root)
+    for path, text in TRACKED.items():
+        write_file(root, path, text)
+    (root / "run.sh").chmod(0o755)
+    (root / "link.py").symlink_to("a.py")
+    stage(root)
+    write_file(root, "untracked.py", "U = 3\n")
+    write_file(root, "ignored/c.py", "C = 4\n")
+    write_file(root, "build.log", "log\n")
+    return root
+
+
+def _tree(
+    root: Path, *, cache: Path, starts: Starts | None = None
+) -> TrackedTree:
+    found = TrackedTree.of(
+        Repository(root),
+        environment=FrozenOrderedDict({"XDG_CACHE_HOME": str(cache)}),
+    )
+    return TrackedTree(
+        repository=found.repository,
+        path=found.path,
+        start=starts or Starts(),
+    )
+
+
+def _files(root: Path) -> FrozenList[str]:
+    return FrozenList(
+        sorted(
+            path.relative_to(root).as_posix()
+            for path in root.rglob("*")
+            if not path.is_dir() or path.is_symlink()
+        )
+    )
+
+
+def _synced(tree: TrackedTree) -> TreeSync:
+    synced = tree.synced()
+    assert isinstance(synced, TreeSync)
+    return synced
+
+
+def test_the_tree_lives_in_the_cache_home_under_its_git_dir(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    git_dir = (root / ".git").resolve().as_posix()
+    digest = blake2b(git_dir.encode(), digest_size=8).hexdigest()
+    assert tree.root == tmp_path / "cache" / "librarian/trees" / digest / "tree"
+    assert tree.venv == tree.root.with_name("venv")
+
+
+def test_a_sync_copies_only_the_tracked_files(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    assert _synced(tree) == TreeSync(root=tree.root, copied=5, removed=0)
+    assert _files(tree.root) == FrozenList((
+        ".gitignore",
+        "a.py",
+        "link.py",
+        "pkg/b.py",
+        "run.sh",
+    ))
+    assert (tree.root / "pkg/b.py").read_text() == "B = 2\n"
+    assert (tree.root / "link.py").readlink() == Path("a.py")
+    assert (tree.root / "run.sh").stat().st_mode & 0o777 == 0o755
+    assert (tree.root / "a.py").stat().st_mode & 0o777 == 0o644
+
+
+def test_a_sync_after_one_edit_copies_that_file_alone(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    _ = _synced(tree)
+    kept = (tree.root / "pkg/b.py").stat().st_ino
+    assert _synced(tree) == TreeSync(root=tree.root, copied=0, removed=0)
+    write_file(root, "a.py", "A = 10\n")
+    write_file(root, "untracked.py", "U = 30\n")
+    assert _synced(tree) == TreeSync(root=tree.root, copied=1, removed=0)
+    assert (tree.root / "a.py").read_text() == "A = 10\n"
+    assert (tree.root / "pkg/b.py").stat().st_ino == kept
+
+
+def test_a_sync_prunes_what_left_the_index_and_its_empty_folders(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    _ = _synced(tree)
+    index = Repository(root).index
+    index.remove("pkg/b.py")
+    index.write()
+    (root / "run.sh").unlink()
+    assert _synced(tree) == TreeSync(root=tree.root, copied=0, removed=2)
+    assert _files(tree.root) == FrozenList((".gitignore", "a.py", "link.py"))
+    assert not (tree.root / "pkg").exists()
+
+
+def test_a_lost_manifest_rebuilds_the_tree_from_scratch(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    _ = _synced(tree)
+    write_file(tree.root, "stray.py", "")
+    _ = (tree.path / "tree.json").write_text("not json")
+    assert _synced(tree).copied == len(TRACKED) + 1
+    assert not (tree.root / "stray.py").exists()
+
+
+def test_a_tree_inside_a_repository_is_refused(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=root / "cache")
+    assert tree.synced() == InsideRepository(path=PurePosixPath(tree.path))
+
+
+def _run(tree: TrackedTree) -> TreeRun:
+    with tree.run() as found:
+        assert isinstance(found, TreeRun)
+        assert all(
+            Path(entry(found.environment, name)).is_dir()
+            for name in ("HOME", "TMPDIR", "PYTHONPYCACHEPREFIX")
+        )
+        return found
+
+
+def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    starts = Starts()
+    tree = _tree(root, cache=tmp_path / "cache", starts=starts)
+    found = _run(tree)
+    assert starts.log.calls == FrozenList((
+        call(
+            "start",
+            Process(
+                arguments=UV_SYNC,
+                cwd=tree.root,
+                environment=FrozenOrderedDict({
+                    "UV_PROJECT_ENVIRONMENT": str(tree.venv)
+                }),
+                captured=True,
+            ),
+        ),
+    ))
+    assert found.root == PurePosixPath(tree.root)
+    assert found.python == PurePosixPath(tree.venv / "bin/python")
+    assert found.pytest == FrozenList(("-p", "no:cacheprovider"))
+    assert "PYTHONPATH" not in found.environment
+    assert not Path(entry(found.environment, "HOME")).exists()
+    assert _files(tree.root) == FrozenList((
+        ".gitignore",
+        "a.py",
+        "link.py",
+        "pkg/b.py",
+        "run.sh",
+    ))
+
+
+def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    installed = "lib/python3.15/site-packages/hypothesis-6.0.dist-info"
+    (tree.venv / installed).mkdir(parents=True)
+    found = _run(tree)
+    assert found.pytest == FrozenList((
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "librarian_hermetic",
+    ))
+    plugins = Path(entry(found.environment, "PYTHONPATH"))
+    assert (plugins / "librarian_hermetic.py").is_file()
+
+
+def test_a_run_whose_environment_fails_to_sync_says_so(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    starts = Starts(fails=True)
+    tree = _tree(root, cache=tmp_path / "cache", starts=starts)
+    with tree.run() as found:
+        assert found == EnvironmentFailed(command=UV_SYNC)
+
+
+def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:
+    scratch = Scratch.within(PurePosixPath("/s"))
+    found = tree_run(
+        PurePosixPath("/t/tree"),
+        venv=PurePosixPath("/t/venv"),
+        scratch=scratch,
+        plugins=PurePosixPath("/p"),
+    )
+    assert found.environment == FrozenOrderedDict({
+        "PATH": "/t/venv/bin:/usr/bin:/bin",
+        "HOME": "/s/home",
+        "TMPDIR": "/s/tmp",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "TZ": "UTC",
+        "PYTHONHASHSEED": "0",
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONSAFEPATH": "1",
+        "PYTHONPYCACHEPREFIX": "/s/pycache",
+        "HYPOTHESIS_STORAGE_DIRECTORY": "/s/hypothesis",
+        "PYTHONPATH": "/p",
+    })
+    assert scratch.folders() == FrozenList(
+        PurePosixPath(f"/s/{name}")
+        for name in ("home", "tmp", "pycache", "hypothesis")
+    )
+
+
+def test_the_hermetic_profile_drops_the_database_and_derandomizes() -> None:
+    found = hermetic(settings(max_examples=3))
+    assert (found.database, found.derandomize, found.max_examples) == (
+        None,
+        True,
+        3,
+    )
