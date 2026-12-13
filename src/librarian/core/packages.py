@@ -15,6 +15,7 @@ from librarian.core.tree import (
     File,
     FileTree,
     RepoPath,
+    Role,
     normalized,
     parse_path,
 )
@@ -167,7 +168,9 @@ def _package(manifest: Manifest, *, tree: FileTree) -> Package | None:
         tree.file(manifest.path),
         tree.directory(_directory_of(manifest.path)),
     ):
-        case (str() as name, File() as file, Directory() as root):
+        case (str() as name, File() as file, Directory() as root) if (
+            file.role is not Role.DEPENDENCY
+        ):
             return Package(
                 name=name, manifest=file, root=root, entries=manifest.entries
             )
