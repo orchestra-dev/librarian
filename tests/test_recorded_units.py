@@ -18,7 +18,13 @@ from librarian.core.holds import (
     unit_key,
 )
 from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
-from librarian.core.recordings import CaseRecording, Recording, reads_for_test
+from librarian.core.recordings import (
+    CaseRecording,
+    Recording,
+    case_ids,
+    file_name,
+    reads_for_test,
+)
 from librarian.core.selection import (
     Closure,
     Graph,
@@ -53,6 +59,7 @@ from tests.support import (
     symbols,
     tracked_file,
 )
+from tools.backfill_cases import backfilled
 lazy from librarian.core.keys import Key
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import Symbol, SymbolId
@@ -541,3 +548,13 @@ def test_a_clone_with_only_the_notes_keys_a_based_test_class_alike() -> None:
         noted=(recording,),
         edges=edges,
     )
+
+
+def test_backfilling_notes_the_cases_of_each_current_local_recording() -> None:
+    keys = _keys(CASE_SOURCES, CASE_RECORDINGS, CASE_EDGES, ())
+    (recording,) = CASE_RECORDINGS.values()
+    assert backfilled(keys) == 1
+    assert keys.librarian.notes.cases(file_name(recording)) == case_ids(
+        recording
+    )
+    assert backfilled(keys) == 0
