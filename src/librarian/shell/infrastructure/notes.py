@@ -56,7 +56,6 @@ RECORDER: Final = Signature("librarian", "librarian@localhost")
 REPLACE: Final = True
 ATTEMPTS: Final = 3
 MERGED: Final = "Merge notes"
-NOTED: Final = "Note recordings"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RECORDINGS, OUTCOMES)
@@ -156,36 +155,6 @@ def _about_key(key: Key) -> Digest:
 def _observed(text: str) -> FrozenList[Observed]:
     noted = _lines(OBSERVED_WIRE, text=text)
     return FrozenList(each.observed for each in noted)
-
-
-def _tips(repository: Repository, *, ref: str) -> FrozenList[Commit]:
-    match repository.references.get(ref):
-        case None:
-            return FrozenList()
-        case found:
-            return FrozenList((found.peel(Commit),))
-
-
-def _noted_at_once(
-    repository: Repository, *, kind: Kind, notes: Mapping[str, str]
-) -> None:
-    ref = _ref(kind)
-    tips = _tips(repository, ref=ref)
-    tree = repository.TreeBuilder()
-    for tip in tips:
-        for name, entry in _leaves(tip.peel(Tree), prefix=""):
-            if name not in notes:
-                tree.insert(name, entry.id, FileMode.BLOB)
-    for about, text in notes.items():
-        tree.insert(about, repository.create_blob(text), FileMode.BLOB)
-    _ = repository.create_commit(
-        ref,
-        RECORDER,
-        RECORDER,
-        f"Note {kind.name}",
-        tree.write(),
-        list[Oid](tip.id for tip in tips),
-    )
 
 
 def _texts(
@@ -302,7 +271,7 @@ def _noted_at_once(
         ref,
         RECORDER,
         RECORDER,
-        NOTED,
+        f"Note {kind.name}",
         tree.write(),
         list[Oid]((tip,) if tip is not None else ()),
     )
