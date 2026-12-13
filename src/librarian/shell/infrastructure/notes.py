@@ -1,7 +1,9 @@
+from functools import partial
 from hashlib import sha1
 from json import dumps
+from time import monotonic, sleep
 from typing import Final, Protocol, final
-lazy from collections.abc import Iterable, Iterator, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import (
@@ -11,6 +13,7 @@ from pygit2 import (
     KeypairFromAgent,
     Object,
     Oid,
+    Reference,
     RemoteCallbacks,
     Repository,
     Signature,
@@ -53,8 +56,10 @@ lazy from librarian.core.recordings import (
 )
 
 RECORDER: Final = Signature("librarian", "librarian@localhost")
-REPLACE: Final = True
 ATTEMPTS: Final = 3
+CONTENDED_SECONDS: Final = 60.0
+BACKOFF_SECONDS: Final = 0.002
+CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
@@ -103,13 +108,15 @@ class Single[T]:
     wire: TypeAdapter[T]
 
     def put(self, about: Digest, *, value: T) -> None:
-        _ = self.repository.create_note(
-            self.wire.dump_json(value).decode(),
-            RECORDER,
-            RECORDER,
-            about,
-            _ref(self.kind),
-            REPLACE,
+        _noted_at_once(
+            self.repository,
+            kind=self.kind,
+            abouts=FrozenOrderedSet[str](),
+            notes=_replacing(
+                FrozenOrderedDict((
+                    (about, self.wire.dump_json(value).decode()),
+                ))
+            ),
         )
 
     def get(self, about: Digest) -> T | None:
@@ -124,23 +131,34 @@ class Log[T]:
     kind: Kind
     wire: TypeAdapter[T]
 
-    def add(self, values: Mapping[Digest, T]) -> None:
+    def add(
+        self,
+        values: Mapping[Digest, T],
+        *,
+        known: Callable[[Sequence[T], T], bool] = lambda _noted, _value: False,
+    ) -> None:
         if not values:
             return
-        noted = _texts(
-            self.repository, kind=self.kind, abouts=FrozenOrderedSet(values)
-        )
-        lines = (
-            (about, self.wire.dump_json(value).decode())
-            for about, value in values.items()
-        )
         _noted_at_once(
             self.repository,
             kind=self.kind,
-            notes=FrozenOrderedDict(
-                (about, f"{noted.get(about, '')}{line}\n")
-                for about, line in lines
-            ),
+            abouts=FrozenOrderedSet[str](values),
+            notes=partial(self.appended, values=values, known=known),
+        )
+
+    def appended(
+        self,
+        noted: Mapping[str, str],
+        *,
+        values: Mapping[Digest, T],
+        known: Callable[[Sequence[T], T], bool],
+    ) -> FrozenOrderedDict[str, str]:
+        return FrozenOrderedDict(
+            (about, f"{text}{self.wire.dump_json(value).decode()}\n")
+            for about, value in values.items()
+            if not known(
+                _lines(self.wire, text=(text := noted.get(about, ""))), value
+            )
         )
 
     def get(self, about: Digest) -> FrozenList[T]:
@@ -158,17 +176,21 @@ def _observed(text: str) -> FrozenList[Observed]:
 
 
 def _texts(
-    repository: Repository, *, kind: Kind, abouts: OrderedSet[Digest]
+    repository: Repository, *, kind: Kind, abouts: OrderedSet[str]
 ) -> FrozenOrderedDict[str, str]:
-    match repository.references.get(_ref(kind)):
-        case None:
-            return FrozenOrderedDict()
-        case found:
-            return FrozenOrderedDict(
-                (path, entry.peel(Blob).data.decode())
-                for path, entry in _leaves(found.peel(Tree), prefix="")
-                if path in abouts
-            )
+    return _texts_at(
+        repository, tip=_tip(repository, ref=_ref(kind)), abouts=abouts
+    )
+
+
+def _texts_at(
+    repository: Repository, *, tip: Oid | None, abouts: OrderedSet[str]
+) -> FrozenOrderedDict[str, str]:
+    return FrozenOrderedDict(
+        (path, entry.peel(Blob).data.decode())
+        for path, entry in _noted_before(repository, tip=tip)
+        if path in abouts
+    )
 
 
 @final
@@ -183,21 +205,12 @@ class Outcomes:
         )
 
     def put(self, observed: Mapping[Key, Observed]) -> None:
-        wanted = FrozenOrderedDict(
-            (_about_key(key), seen) for key, seen in observed.items()
-        )
-        texts = _texts(
-            self.repository, kind=OUTCOMES, abouts=FrozenOrderedSet(wanted)
-        )
         self._log.add(
             FrozenOrderedDict(
-                (about, wire_observed(seen))
-                for about, seen in wanted.items()
-                if all(
-                    each.outcome != seen.outcome
-                    for each in _observed(texts.get(about, ""))
-                )
-            )
+                (_about_key(key), wire_observed(seen))
+                for key, seen in observed.items()
+            ),
+            known=_same_outcome,
         )
 
     def noted(
@@ -256,24 +269,85 @@ def _noted_before(
     )
 
 
-def _noted_at_once(
-    repository: Repository, *, kind: Kind, notes: Mapping[str, str]
+def _replacing(
+    notes: Mapping[str, str],
+) -> Callable[[Mapping[str, str]], Mapping[str, str]]:
+    return lambda _noted: notes
+
+
+def _same_outcome(noted: Sequence[WireObserved], value: WireObserved) -> bool:
+    return any(
+        each.observed.outcome == value.observed.outcome for each in noted
+    )
+
+
+def _advanced(
+    repository: Repository, *, ref: str, at: Reference | None, to: Oid
+) -> None:
+    if at is None:
+        _ = repository.references.create(ref, to, force=False)
+    else:
+        at.set_target(to)
+
+
+def _tried(write: Callable[[], None]) -> bool:
+    try:
+        write()
+    except OSError, GitError:
+        return False
+    return True
+
+
+def _contended(write: Callable[[], None], *, until: float) -> None:
+    for attempt in range(1, CONTENDED_ATTEMPTS + 1):
+        if _tried(write):
+            return
+        if monotonic() >= until:
+            break
+        sleep(BACKOFF_SECONDS * min(attempt, 50))
+    write()
+
+
+def _noted_once(
+    repository: Repository,
+    *,
+    kind: Kind,
+    abouts: OrderedSet[str],
+    notes: Callable[[Mapping[str, str]], Mapping[str, str]],
 ) -> None:
     ref = _ref(kind)
-    tip = _tip(repository, ref=ref)
+    at = repository.references.get(ref)
+    tip = at.peel(Commit).id if at is not None else None
+    changed = notes(_texts_at(repository, tip=tip, abouts=abouts))
+    if not changed:
+        return
     tree = repository.TreeBuilder()
     for name, entry in _noted_before(repository, tip=tip):
-        if name not in notes:
+        if name not in changed:
             tree.insert(name, entry.id, FileMode.BLOB)
-    for about, text in notes.items():
+    for about, text in changed.items():
         tree.insert(about, repository.create_blob(text), FileMode.BLOB)
-    _ = repository.create_commit(
-        ref,
+    commit = repository.create_commit(
+        None,
         RECORDER,
         RECORDER,
         f"Note {kind.name}",
         tree.write(),
         list[Oid]((tip,) if tip is not None else ()),
+    )
+    _advanced(repository, ref=ref, at=at, to=commit)
+
+
+def _noted_at_once(
+    repository: Repository,
+    *,
+    kind: Kind,
+    abouts: OrderedSet[str],
+    notes: Callable[[Mapping[str, str]], Mapping[str, str]],
+) -> None:
+    _contended(
+        partial(_noted_once, repository, kind=kind, abouts=abouts, notes=notes),
+        until=monotonic() + CONTENDED_SECONDS,
     )
 
 
@@ -300,8 +374,13 @@ class RecordingNotes:
         _noted_at_once(
             self.repository,
             kind=RECORDINGS,
-            notes=FrozenOrderedDict(
-                note for each in recordings for note in _recording_notes(each)
+            abouts=FrozenOrderedSet[str](),
+            notes=_replacing(
+                FrozenOrderedDict(
+                    note
+                    for each in recordings
+                    for note in _recording_notes(each)
+                )
             ),
         )
 
@@ -424,10 +503,18 @@ def _notes(
 
 
 def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
+    _contended(
+        partial(_merged_once, repository, kind=kind, incoming=incoming),
+        until=monotonic() + CONTENDED_SECONDS,
+    )
+
+
+def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     ref = _ref(kind)
-    ours = _tip(repository, ref=ref)
+    at = repository.references.get(ref)
+    ours = at.peel(Commit).id if at is not None else None
     if ours is None or repository.descendant_of(incoming, ours):
-        _ = repository.references.create(ref, incoming, force=True)
+        _advanced(repository, ref=ref, at=at, to=incoming)
         return
     if ours == incoming or repository.descendant_of(ours, incoming):
         return
@@ -444,14 +531,15 @@ def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
         )
         if note is not None:
             tree.insert(about, repository.create_blob(note), FileMode.BLOB)
-    _ = repository.create_commit(
-        ref,
+    commit = repository.create_commit(
+        None,
         RECORDER,
         RECORDER,
         MERGED,
         tree.write(),
         list[Oid]((ours, incoming)),
     )
+    _advanced(repository, ref=ref, at=at, to=commit)
 
 
 def _fetched(

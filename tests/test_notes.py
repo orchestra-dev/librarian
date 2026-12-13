@@ -1,3 +1,4 @@
+from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha1
 from time import perf_counter
 from typing import Final, final
@@ -635,3 +636,26 @@ def test_outcomes_already_noted_write_no_notes_commit(clones: Clones) -> None:
     outcomes.put(FrozenOrderedDict(((UNIT, later),)))
     assert _notes_commits(clones.ours) == before
     assert _outcome(clones.ours) == FAILED
+
+
+WRITERS: Final = 8
+KEYS_PER_WRITER: Final = 10
+
+
+def _written_alone(repository: str, prefix: str) -> None:
+    outcomes = Outcomes(repository=Repository(repository))
+    for key in _many(prefix, KEYS_PER_WRITER):
+        outcomes.put(FrozenOrderedDict(((key, PASSED),)))
+
+
+def test_processes_observing_at_once_keep_every_outcome(clones: Clones) -> None:
+    prefixes = FrozenList(f"{writer:x}" for writer in range(WRITERS))
+    with ProcessPoolExecutor(WRITERS) as pool:
+        _ = FrozenList(
+            pool.map(_written_alone, (clones.ours.path,) * WRITERS, prefixes)
+        )
+    keys = FrozenList(
+        key for prefix in prefixes for key in _many(prefix, KEYS_PER_WRITER)
+    )
+    found = Outcomes(repository=Repository(clones.ours.path)).noted(keys)
+    assert all(found.get(key) == PASSED for key in keys)
