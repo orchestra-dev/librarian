@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -20,8 +20,6 @@ from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 from librarian.core.recordings import CaseRecording, Recording, reads_for_test
 from librarian.core.selection import (
     Closure,
-    Defines,
-    Exactly,
     Graph,
     One,
     UnknownName,
@@ -42,10 +40,11 @@ from librarian.core.units import (
     Whole,
 )
 from librarian.shell.interfaces.library import Keys
-from tests.fakes import FakeApplication, FakeOpener
+from tests.fakes import FakeApplication, FakeNotes, FakeOpener
 from tests.support import (
     PROVENANCE,
     entry,
+    module_ran,
     ran_case,
     regular,
     repo_path,
@@ -110,6 +109,7 @@ def _recording(name: str, *ran: str, opened: str | None = None) -> Recording:
         test=repo_path(test),
         content=Digest(entry(SOURCES, test)),
         commit=Commit("recorded"),
+        module=module_ran(test),
         cases=ran_case(
             f"{test}::{name}",
             ran=symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}"),
@@ -133,6 +133,7 @@ def _keys(
     sources: Mapping[str, str] = SOURCES,
     recordings: Mapping[RepoPath, Recording] = UNRECORDED,
     edges: Sequence[Edge] = EDGES,
+    noted: Iterable[Recording] | None = None,
 ) -> Keys:
     tree = file_tree(FrozenList(map(repo_path, sources)))
     found = FrozenList(
@@ -149,7 +150,9 @@ def _keys(
         provenance=PROVENANCE,
     )
     application = FakeApplication(
-        session=session, recordings=FrozenOrderedDict(recordings.items())
+        session=session,
+        recordings=FrozenOrderedDict(recordings.items()),
+        notes=FakeNotes(recordings.values() if noted is None else noted),
     )
     opened = Keys.at(ROOT, open_application=FakeOpener(application=application))
     assert isinstance(opened, Keys)
@@ -158,26 +161,6 @@ def _keys(
 
 def _test(keys: Keys, name: str) -> File:
     return tracked_file(keys.tree, f"{name}.py")
-
-
-def _unit(test: File) -> Unit:
-    return Unit(check=CHECK, subject=InFile(file=test))
-
-
-def _unit_key(keys: Keys, name: str) -> Key | Unsupported | UnknownName:
-    unit = _unit(_test(keys, name))
-    return entry(keys.unit_keys((unit,)), unit)
-
-
-def _as_unit(keys: Keys, test: File, *, recording: Recording | None) -> Key:
-    reads = reads_for_test(test, recording=recording, session=keys.session)
-    claim = Claim(
-        holder=_unit(test),
-        writes=FrozenList(),
-        reads=reads,
-        intent=Stated(text="check"),
-    )
-    return fingerprint(claim, session=keys.session)
 
 
 def _as_run(keys: Keys, test: File, *, recording: Recording | None) -> Key:
@@ -195,71 +178,15 @@ def test_every_test_file_keys_by_the_reads_test_key_takes() -> None:
         assert keys.test_key(RUN, test=test) == _as_run(
             keys, test, recording=recording
         )
-        assert _unit_key(keys, name) == _as_unit(
-            keys, test, recording=recording
-        )
 
 
-def _static(keys: Keys, name: str) -> Key:
-    test = _test(keys, name)
-    exactly = Exactly(file=test)
-    uses = Uses(of=Defines(of=exactly), within=all_symbols(keys.tree))
-    claim = Claim(
-        holder=_unit(test),
-        writes=FrozenList(),
-        reads=FrozenList((
-            Read(selection=exactly, aspect=Aspect.BODY),
-            Read(selection=Closure(step=uses), aspect=Aspect.BODY),
-        )),
-        intent=Stated(text="check"),
-    )
-    return fingerprint(claim, session=keys.session)
-
-
-def test_a_test_file_with_no_recording_keys_by_its_static_closure() -> None:
-    keys = _keys()
-    assert _unit_key(keys, "test_double") == _static(keys, "test_double")
-
-
-def test_a_recorded_test_file_keys_apart_from_its_static_closure() -> None:
+def test_a_recorded_unit_on_a_test_file_comes_back_unsupported() -> None:
     keys = _keys(recordings=RECORDINGS)
-    assert _unit_key(keys, "test_double") != _static(keys, "test_double")
-
-
-def test_a_test_file_with_a_stale_recording_keys_by_its_static_closure() -> (
-    None
-):
-    edited = "from calc import double\n\n\ndef test_double():\n    pass\n"
-    keys = _keys(
-        FrozenOrderedDict({**SOURCES, "test_double.py": edited}), RECORDINGS
-    )
-    assert _unit_key(keys, "test_double") == _static(keys, "test_double")
-
-
-def test_a_recorded_unit_key_follows_what_its_test_ran() -> None:
-    changed = CALC.replace("value * 2", "value * 4")
-    before = _keys(recordings=RECORDINGS)
-    after = _keys(
-        FrozenOrderedDict({**SOURCES, "calc.py": changed}), RECORDINGS
-    )
-    assert _unit_key(after, "test_double") != _unit_key(before, "test_double")
-
-
-def test_a_recorded_unit_key_stays_when_code_its_test_did_not_run_changes() -> (
-    None
-):
-    changed = CALC.replace("value * 3", "value * 4")
-    before = _keys(recordings=RECORDINGS)
-    after = _keys(
-        FrozenOrderedDict({**SOURCES, "calc.py": changed}), RECORDINGS
-    )
-    assert _unit_key(after, "test_double") == _unit_key(before, "test_double")
-
-
-def test_a_recorded_unit_key_follows_a_file_its_test_opened() -> None:
-    before = _keys(recordings=RECORDINGS)
-    after = _keys(FrozenOrderedDict({**SOURCES, "data.json": "2"}), RECORDINGS)
-    assert _unit_key(after, "test_data") != _unit_key(before, "test_data")
+    subject: Subject = InFile(file=_test(keys, "test_double"))
+    unit = Unit(check=CHECK, subject=subject)
+    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
+        (unit, Unsupported(reach=Recorded(), subject=subject)),
+    ))
 
 
 def test_a_recorded_unit_without_a_file_comes_back_unsupported() -> None:
@@ -312,19 +239,17 @@ CASES: Final = FrozenOrderedDict[tuple[str, str | None], str]((
 
 def _case_recording() -> Recording:
     found = extract(repo_path(CASES_TEST), source=TEST_CALC.encode())
-    module = symbol(f"{CASES_TEST}::<toplevel>")
-    imported = CaseRecording(
-        test=module,
-        case=None,
-        body=body_of(entry(found, module)),
-        symbols=FrozenOrderedSet(symbols("calc.py::<toplevel>")),
-        opened=FrozenOrderedSet((repo_path("rates.json"),)),
-    )
     return Recording(
         test=repo_path(CASES_TEST),
         content=Digest(TEST_CALC),
         commit=Commit("recorded"),
-        cases=FrozenList((imported, *_cases(found))),
+        module=module_ran(
+            CASES_TEST,
+            ran=symbols("calc.py::<toplevel>"),
+            opened=(repo_path("rates.json"),),
+            body=body_of(entry(found, symbol(f"{CASES_TEST}::<toplevel>"))),
+        ),
+        cases=_cases(found),
     )
 
 
@@ -334,11 +259,7 @@ def _cases(found: Mapping[SymbolId, Symbol]) -> FrozenList[CaseRecording]:
             test=symbol(f"{CASES_TEST}::{test}"),
             case=case,
             body=body_of(entry(found, symbol(f"{CASES_TEST}::{test}"))),
-            symbols=FrozenOrderedSet(
-                symbols(
-                    ran, f"{CASES_TEST}::<toplevel>", f"{CASES_TEST}::{test}"
-                )
-            ),
+            symbols=FrozenOrderedSet(symbols(ran, f"{CASES_TEST}::{test}")),
             opened=FrozenOrderedSet(),
         )
         for (test, case), ran in CASES.items()
@@ -358,8 +279,9 @@ def _case_unit(keys: Keys, test: str, case: str | None) -> Unit:
 def _keyed_cases(
     sources: Mapping[str, str] = CASE_SOURCES,
     recordings: Mapping[RepoPath, Recording] = CASE_RECORDINGS,
+    noted: Iterable[Recording] | None = None,
 ) -> FrozenOrderedDict[str, Key | Unsupported | UnknownName]:
-    keys = _keys(sources, recordings, CASE_EDGES)
+    keys = _keys(sources, recordings, CASE_EDGES, noted)
     wanted = FrozenOrderedDict(
         (
             f"{test}[{case}]" if case is not None else test,
@@ -416,7 +338,6 @@ def _static_case(keys: Keys, test: str) -> Key:
         holder=_case_unit(keys, test, None),
         writes=FrozenList(),
         reads=FrozenList((
-            Read(selection=own, aspect=Aspect.SIGNATURE),
             Read(selection=own, aspect=Aspect.BODY),
             Read(selection=Closure(step=uses), aspect=Aspect.BODY),
         )),
@@ -439,6 +360,37 @@ def test_a_test_function_edited_since_its_recording_keys_statically() -> None:
     edited = FrozenOrderedDict({
         **CASE_SOURCES,
         CASES_TEST: TEST_CALC.replace("double(1) == 2", "double(2) == 4"),
+    })
+    keys = _keys(edited, CASE_RECORDINGS, CASE_EDGES)
+    assert entry(_keyed_cases(edited), "test_double") == _static_case(
+        keys, "test_double"
+    )
+
+
+def test_a_clone_with_only_the_shared_notes_keys_test_cases_alike() -> None:
+    assert (
+        _keyed_cases(recordings=UNRECORDED, noted=CASE_RECORDINGS.values())
+        == _keyed_cases()
+    )
+
+
+def test_a_local_recording_without_its_notes_keys_test_cases_statically() -> (
+    None
+):
+    keys = _keys(CASE_SOURCES, CASE_RECORDINGS, CASE_EDGES, ())
+    assert entry(_keyed_cases(noted=()), "test_double") == _static_case(
+        keys, "test_double"
+    )
+
+
+def test_a_module_edited_since_its_recording_keys_its_tests_statically() -> (
+    None
+):
+    edited = FrozenOrderedDict({
+        **CASE_SOURCES,
+        CASES_TEST: TEST_CALC.replace(
+            "import pytest\n", "import pytest\nprint(1)\n"
+        ),
     })
     keys = _keys(edited, CASE_RECORDINGS, CASE_EDGES)
     assert entry(_keyed_cases(edited), "test_double") == _static_case(

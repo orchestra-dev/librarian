@@ -5,7 +5,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
-from librarian.core.recordings import reads_for_case, reads_for_test
+from librarian.core.recordings import case_name, reads_for_case
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -32,7 +32,7 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core.keys import Key, KeySession
-lazy from librarian.core.recordings import Recording
+lazy from librarian.core.recordings import CaseName, CaseRan, Recording
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
@@ -114,31 +114,19 @@ def _interface(
 
 
 def _recorded(
-    subject: Subject,
-    *,
-    recordings: Mapping[RepoPath, Recording],
-    session: KeySession,
+    subject: Subject, *, ran: CaseRan | None, session: KeySession
 ) -> FrozenList[Read] | Unsupported:
     match subject:
-        case InFile(file=file):
-            return reads_for_test(
-                file, recording=recordings.get(file.path), session=session
-            )
-        case TestCase(test=test, case=case):
-            return reads_for_case(
-                test,
-                case=case,
-                recording=recordings.get(test.id.path),
-                session=session,
-            )
-        case Whole() | InPart() | Mutant():
+        case TestCase(test=test):
+            return reads_for_case(test, ran=ran, session=session)
+        case Whole() | InPart() | InFile() | Mutant():
             return Unsupported(reach=Recorded(), subject=subject)
         case _:
             assert_never(subject)
 
 
 def _reached(
-    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
+    unit: Unit, *, ran: CaseRan | None, session: KeySession
 ) -> FrozenList[Read] | Unsupported:
     match reach := unit.check.reach:
         case Local():
@@ -146,19 +134,28 @@ def _reached(
         case Interface():
             return _interface(unit.subject, tree=session.tree)
         case Recorded():
-            return _recorded(
-                unit.subject, recordings=recordings, session=session
-            )
+            return _recorded(unit.subject, ran=ran, session=session)
         case Composed():
             return _composed(reach, subject=unit.subject)
         case _:
             assert_never(reach)
 
 
+def recorded_case(unit: Unit, *, graph: Graph) -> CaseName | None:
+    match unit:
+        case Unit(
+            check=Check(reach=Recorded()),
+            subject=TestCase(test=test, case=case),
+        ):
+            return case_name(test, case=case, graph=graph)
+        case _:
+            return None
+
+
 def unit_reads(
-    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
+    unit: Unit, *, ran: CaseRan | None, session: KeySession
 ) -> FrozenList[Read] | Unsupported:
-    match _reached(unit, recordings=recordings, session=session):
+    match _reached(unit, ran=ran, session=session):
         case Unsupported() as unsupported:
             return unsupported
         case reached:

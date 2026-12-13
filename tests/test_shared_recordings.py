@@ -1,66 +1,82 @@
-from typing import Final, final
+from typing import Final
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import FrozenList, FrozenOrderedSet
 
-from librarian.core.holds import CheckRun
-from librarian.core.keys import CheckName, Key, Scope, Tool, Version
-from librarian.core.recordings import Covered
-from librarian.shell.application import CaseRun, record_run, recorded, share_run
+from librarian.core import units
+from librarian.core.keys import Version
+from librarian.core.units import Check, Recorded, RuleTool, Tool, ToolName, Unit
+from librarian.shell.application import (
+    CaseRun,
+    ModuleRun,
+    SessionRuns,
+    record_run,
+    recorded,
+    share_run,
+)
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at, make_repo
-from tests.support import FakeCode, commit, repo_path, tracked_file
+from tests.support import FakeCode, commit, entry, symbol
+lazy from librarian.core.keys import Key
+lazy from librarian.core.selection import UnknownName
+lazy from librarian.core.units import Unsupported
 
 RECORDINGS: Final = "refs/notes/librarian-recordings"
 SHARED: Final = f"{RECORDINGS}:{RECORDINGS}"
 HEADS: Final = "refs/heads/*:refs/heads/*"
 TEST_FILE: Final = "tests/test_billing.py"
-RUN: Final = CheckRun(
-    check=CheckName("pytest"),
-    scope=Scope(path=repo_path("tests"), part=None),
-    pins=FrozenOrderedDict[Tool, Version](((Tool("pytest"), Version("9")),)),
+PYTEST: Final = Check(
+    tool=Tool(name=ToolName("pytest"), version=Version("9")),
+    rule=RuleTool(id="pytest"),
+    config=FrozenList(),
+    reach=Recorded(),
 )
+IMPORTED: Final = (("billing.py", "<module>", 1), (TEST_FILE, "<module>", 1))
 RAN: Final = (
-    ("billing.py", "<module>", 1),
     ("billing.py", "total", 6),
     ("billing.py", "amount", 15),
-    (TEST_FILE, "<module>", 1),
     (TEST_FILE, "test_amount", 4),
 )
 
 
-@final
-@record
-class Keyed:
-    test: Key
-    covered: FrozenOrderedSet[str]
-    symbols: FrozenList[Key]
-
-
-def _record(repo: Path) -> None:
-    codes = FrozenList(
+def _codes(
+    repo: Path, ran: tuple[tuple[str, str, int], ...]
+) -> FrozenList[FakeCode]:
+    return FrozenList(
         FakeCode(
             co_filename=str(repo / path), co_name=name, co_firstlineno=line
         )
-        for path, name, line in RAN
+        for path, name, line in ran
     )
+
+
+def _record(repo: Path) -> None:
     librarian = librarian_at(repo)
     found = recorded(
         librarian,
-        runs=FrozenList((
-            CaseRun(
-                path=repo / TEST_FILE,
-                test="test_amount",
-                case=None,
-                codes=codes,
-                opened=FrozenOrderedSet(),
-            ),
-        )),
+        runs=SessionRuns(
+            modules=FrozenList((
+                ModuleRun(
+                    path=repo / TEST_FILE,
+                    codes=_codes(repo, IMPORTED),
+                    opened=FrozenOrderedSet(),
+                ),
+            )),
+            cases=FrozenList((
+                CaseRun(
+                    path=repo / TEST_FILE,
+                    test="test_amount",
+                    case=None,
+                    codes=_codes(repo, RAN),
+                    opened=FrozenOrderedSet(),
+                ),
+            )),
+        ),
     )
-    record_run(librarian, run="recorded", recordings=found)
+    assert found.unrecorded == FrozenList()
+    record_run(librarian, run="recorded", recordings=found.recordings)
     share_run(librarian, run="recorded")
 
 
@@ -72,23 +88,12 @@ def _clone(repo: Path, into: Path, *refspecs: str) -> Path:
     return into
 
 
-def _keyed(repo: Path) -> Keyed:
+def _keyed(repo: Path) -> Key | Unsupported | UnknownName:
     keys = Keys.opened(librarian_at(repo))
     assert isinstance(keys, Keys)
-    found = keys.symbols_in(tracked_file(keys.tree, "billing.py"))
-    assert isinstance(found, FrozenList)
-    coverages = keys.coverages(found)
-    return Keyed(
-        test=keys.test_key(RUN, test=tracked_file(keys.tree, TEST_FILE)),
-        covered=FrozenOrderedSet(
-            str(each.symbol.id)
-            for each in coverages.symbols
-            if isinstance(each, Covered)
-        ),
-        symbols=FrozenList(
-            keys.covered_keys(RUN, coverages=coverages).values()
-        ),
-    )
+    test = entry(keys.session.graph.by_id, symbol(f"{TEST_FILE}::test_amount"))
+    unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
+    return entry(keys.unit_keys((unit,)), unit)
 
 
 def test_a_clone_with_the_shared_recordings_keys_as_the_recorder_did(
@@ -101,6 +106,4 @@ def test_a_clone_with_the_shared_recordings_keys_as_the_recorder_did(
     assert Repository(repo).references.get(RECORDINGS) is not None
     assert _keyed(_clone(repo, tmp_path / "shared", SHARED)) == recorded
     assert _keyed(_clone(repo, tmp_path / "alone")) == unrecorded
-    assert recorded.test != unrecorded.test
-    assert "billing.py::total" in recorded.covered
-    assert unrecorded.covered == FrozenOrderedSet()
+    assert recorded != unrecorded

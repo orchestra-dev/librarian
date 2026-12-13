@@ -17,9 +17,10 @@ from librarian.core.packages import (
     PackageGraph,
     PackageName,
 )
-from librarian.core.recordings import Recording
+from librarian.core.recordings import Recording, case_names
 from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
+from librarian.core.symbols import SymbolId, body_of
 from librarian.core.tree import FileTree, file_tree
 from librarian.shell.application import share
 from tests.fakes import FakeNotes
@@ -35,6 +36,7 @@ from tests.scip_fixtures import CALLER
 from tests.support import (
     BILLING,
     entry,
+    module_ran,
     ran_case,
     repo_path,
     symbol,
@@ -198,8 +200,13 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     assert affected_tests(FrozenList(found.values())) == FrozenList((TEST,))
 
 
+def _body(graph: GraphStore, test: str) -> Digest:
+    found = graph.symbols_by_id((symbol(f"{TEST_FILE}::{test}"),))
+    return body_of(entry(found, symbol(f"{TEST_FILE}::{test}")))
+
+
 def _ran(
-    graph: GraphStore, test: str, *ran: str
+    graph: GraphStore, test: str, *ran: str, body: Digest | None = None
 ) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
     notes = FakeNotes()
     graph.record(
@@ -209,16 +216,20 @@ def _ran(
                 test=TEST_FILE,
                 content=Digest("1a"),
                 commit=Commit("abc"),
-                cases=ran_case(f"{TEST_FILE}::{test}", ran=symbols(*ran)),
+                module=module_ran(str(TEST_FILE)),
+                cases=ran_case(
+                    f"{TEST_FILE}::{test}",
+                    ran=symbols(*ran),
+                    body=body if body is not None else _body(graph, test),
+                ),
             ),
         )),
     )
     share(graph.shared_of("run"), notes=notes)
     found = graph.recording(TEST_FILE)
     assert found is not None
-    shared = notes.get(Digest("1a"))
-    assert shared is not None
-    assert shared.recording == found
+    for name, case in case_names(found).items():
+        assert notes.case(name) == case
     return FrozenOrderedDict(
         (str(each.test), FrozenOrderedSet(map(str, each.symbols)))
         for each in found.cases
@@ -229,12 +240,25 @@ def test_recording_a_test_function_keeps_its_siblings_and_replaces_itself(
     tmp_path: Path,
 ) -> None:
     graph = _indexed(tmp_path)
-    _ = _ran(graph, "test_total", str(TOTAL))
+    _ = _ran(graph, "helper", str(TOTAL))
     _ = _ran(graph, "test_amount", str(AMOUNT))
-    assert _ran(graph, "test_total", str(REPORT)) == FrozenOrderedDict((
+    assert _ran(graph, "helper", str(REPORT)) == FrozenOrderedDict((
+        (f"{TEST_FILE}::helper", FrozenOrderedSet((str(REPORT),))),
         (f"{TEST_FILE}::test_amount", FrozenOrderedSet((str(AMOUNT),))),
-        (f"{TEST_FILE}::test_total", FrozenOrderedSet((str(REPORT),))),
     ))
+
+
+def test_recording_a_file_drops_cases_of_tests_gone_or_edited_since(
+    tmp_path: Path,
+) -> None:
+    graph = _indexed(tmp_path)
+    _ = _ran(graph, "test_total", str(TOTAL), body=Digest("gone"))
+    _ = _ran(graph, "helper", str(REPORT), body=Digest("edited"))
+    assert _ran(graph, "test_amount", str(AMOUNT)) == FrozenOrderedDict((
+        (f"{TEST_FILE}::test_amount", FrozenOrderedSet((str(AMOUNT),))),
+    ))
+    (recorded,) = graph.recorded_tests((TOTAL, REPORT))
+    assert recorded.ran == FrozenList[SymbolId]()
 
 
 def _store(db: Path, sources: Mapping[str, bytes]) -> GraphStore:

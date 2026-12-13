@@ -1,7 +1,7 @@
 from os import PathLike, environ, fspath
 from pathlib import Path
 from sys import addaudithook, monitoring, prefix
-from typing import Final, final
+from typing import Final, assert_never, final
 from uuid import uuid4
 lazy from collections.abc import Callable, Generator, Sequence
 lazy from types import CodeType
@@ -10,10 +10,17 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-lazy from librarian.core.symbols import TOPLEVEL
+lazy from librarian.core.recordings import (
+    UnknownModule,
+    UnknownTest,
+    UnparsableTest,
+    Unrecorded,
+)
 lazy from librarian.shell.application import (
     CaseRun,
     Librarian,
+    ModuleRun,
+    SessionRuns,
     record_run,
     recorded,
     share_run,
@@ -27,7 +34,7 @@ NAME: Final = "librarian-recorder"
 
 OPEN: Final = "open"
 
-type Save = Callable[[Sequence[CaseRun]], None]
+type Save = Callable[[SessionRuns], FrozenList[Unrecorded]]
 
 
 @final
@@ -86,6 +93,18 @@ def _case(item: pytest.Function) -> str | None:
     return name.removeprefix(f"{original}[").removesuffix("]")
 
 
+def _unrecorded(each: Unrecorded) -> str:
+    match each:
+        case UnparsableTest(path=path, test=test):
+            return f"{path}::{test}: the test name does not parse"
+        case UnknownTest(test=test):
+            return f"{test}: the test is not in the symbol graph"
+        case UnknownModule(path=path):
+            return f"{path}: the module's import run is missing"
+        case _:
+            assert_never(each)
+
+
 @final
 class Recorder:
     def __init__(self, save: Save) -> None:
@@ -95,6 +114,7 @@ class Recorder:
         self._runs = FrozenList[CaseRun]()
         self._collected = FrozenOrderedDict[Path, Window]()
         self._root = ROOT
+        self._unrecorded = FrozenList[Unrecorded]()
         self._tool = _free_tool()
         addaudithook(lambda event, args: self._audit(event, args=args))
 
@@ -214,16 +234,10 @@ class Recorder:
             self._runs += FrozenList((run,))
         return found
 
-    def _modules(self) -> FrozenList[CaseRun]:
+    def _modules(self) -> FrozenList[ModuleRun]:
         ran = FrozenOrderedSet(run.path for run in self._runs)
         return FrozenList(
-            CaseRun(
-                path=path,
-                test=str(TOPLEVEL),
-                case=None,
-                codes=window.codes,
-                opened=window.opened,
-            )
+            ModuleRun(path=path, codes=window.codes, opened=window.opened)
             for path, window in self._collected.items()
             if path in ran
         )
@@ -231,7 +245,17 @@ class Recorder:
     def pytest_sessionfinish(self) -> None:
         self._window = None
         self._stop()
-        self._save(FrozenList((*self._modules(), *self._runs)))
+        self._unrecorded = self._save(
+            SessionRuns(modules=self._modules(), cases=self._runs)
+        )
+
+    def pytest_terminal_summary(
+        self, terminalreporter: pytest.TerminalReporter
+    ) -> None:
+        for each in self._unrecorded:
+            terminalreporter.write_line(
+                f"{NAME}: not recorded: {_unrecorded(each)}"
+            )
 
 
 @final
@@ -240,9 +264,10 @@ class Recording:
     librarian: Librarian
     run: str
 
-    def __call__(self, runs: Sequence[CaseRun]) -> None:
+    def __call__(self, runs: SessionRuns) -> FrozenList[Unrecorded]:
         found = recorded(self.librarian, runs=runs)
-        record_run(self.librarian, run=self.run, recordings=found)
+        record_run(self.librarian, run=self.run, recordings=found.recordings)
+        return found.unrecorded
 
 
 @final
@@ -250,9 +275,10 @@ class Recording:
 class Sharing:
     recording: Recording
 
-    def __call__(self, runs: Sequence[CaseRun]) -> None:
-        self.recording(runs)
+    def __call__(self, runs: SessionRuns) -> FrozenList[Unrecorded]:
+        unrecorded = self.recording(runs)
         share_run(self.recording.librarian, run=self.recording.run)
+        return unrecorded
 
 
 def _save(librarian: Librarian) -> Save:

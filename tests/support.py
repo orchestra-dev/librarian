@@ -12,7 +12,7 @@ lazy from mcp_types import CallToolResult, RequestParamsMeta
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.keys import KEY_FORMAT, NameMatched, Provenance
 from librarian.core.languages import parser_for
-from librarian.core.recordings import CaseRecording
+from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.symbols import (
     Class,
     Function,
@@ -162,6 +162,21 @@ def ran_case(
             opened=FrozenOrderedSet(opened),
         ),
     ))
+
+
+def module_ran(
+    path: str,
+    *,
+    ran: Iterable[SymbolId] = (),
+    opened: Iterable[RepoPath] = (),
+    body: Digest = UNRECORDED_BODY,
+) -> ModuleRecording:
+    return ModuleRecording(
+        path=repo_path(path),
+        body=body,
+        symbols=FrozenOrderedSet(ran),
+        opened=FrozenOrderedSet(opened),
+    )
 
 
 def function_named(text: str) -> Function:

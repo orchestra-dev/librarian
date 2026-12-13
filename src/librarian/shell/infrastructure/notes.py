@@ -1,4 +1,5 @@
 from hashlib import sha1
+from json import dumps
 from typing import Final, Protocol, final
 lazy from collections.abc import Iterable, Iterator, Mapping, Sequence
 
@@ -29,10 +30,25 @@ from librarian.core.observations import (
     merged,
 )
 from librarian.core.outcomes import agreed
-from librarian.shell.wire import WireObserved, WireRecording, wire_observed
+from librarian.core.recordings import case_names, module_name
+from librarian.shell.wire import (
+    WireCaseRun,
+    WireModuleRun,
+    WireObserved,
+    wire_case,
+    wire_module,
+    wire_observed,
+)
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
+lazy from librarian.core.recordings import (
+    CaseName,
+    CaseRecording,
+    ModuleName,
+    ModuleRecording,
+    Recording,
+)
 
 RECORDER: Final = Signature("librarian", "librarian@localhost")
 REPLACE: Final = True
@@ -41,7 +57,8 @@ MERGED: Final = "Merge notes"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RECORDINGS, OUTCOMES)
-RECORDING_WIRE: Final = TypeAdapter(WireRecording)
+CASE_WIRE: Final = TypeAdapter(WireCaseRun)
+MODULE_WIRE: Final = TypeAdapter(WireModuleRun)
 OBSERVED_WIRE: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 ACCESS_USER: Final = "x-access-token"
@@ -148,6 +165,60 @@ class Outcomes:
 
     def get(self, key: Key) -> Noted | None:
         return agreed(self._noted(key))
+
+
+def _about_names(*names: str | None) -> Digest:
+    text = dumps(names)
+    return Digest(sha1(text.encode(), usedforsecurity=False).hexdigest())
+
+
+def _about_case(name: CaseName) -> Digest:
+    return _about_names(
+        "case", str(name.test), name.case, name.body, name.module
+    )
+
+
+def _about_module(name: ModuleName) -> Digest:
+    return _about_names("module", str(name.path), name.body)
+
+
+@final
+@record
+class RecordingNotes:
+    repository: Repository
+
+    @property
+    def _cases(self) -> Single[WireCaseRun]:
+        return Single(
+            repository=self.repository, kind=RECORDINGS, wire=CASE_WIRE
+        )
+
+    @property
+    def _modules(self) -> Single[WireModuleRun]:
+        return Single(
+            repository=self.repository, kind=RECORDINGS, wire=MODULE_WIRE
+        )
+
+    def put(self, recording: Recording) -> None:
+        module = recording.module
+        self._modules.put(
+            _about_module(module_name(module)), value=wire_module(module)
+        )
+        cases = self._cases
+        for name, ran in case_names(recording).items():
+            cases.put(_about_case(name), value=wire_case(name, ran=ran))
+
+    def case(self, name: CaseName) -> CaseRecording | None:
+        found = self._cases.get(_about_case(name))
+        if found is None or found.name != name:
+            return None
+        return found.recording
+
+    def module(self, name: ModuleName) -> ModuleRecording | None:
+        found = self._modules.get(_about_module(name))
+        if found is None or module_name(found.recording) != name:
+            return None
+        return found.recording
 
 
 @final

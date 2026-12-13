@@ -41,10 +41,11 @@ from librarian.core.units import (
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
-from tests.fakes import FakeApplication, FakeOpener
+from tests.fakes import FakeApplication, FakeNotes, FakeOpener
 from tests.support import (
     PROVENANCE,
     entry,
+    module_ran,
     regular,
     repo_path,
     symbol,
@@ -159,7 +160,9 @@ def _keys(
         ROOT,
         open_application=FakeOpener(
             application=FakeApplication(
-                session=session, recordings=FrozenOrderedDict(recordings)
+                session=session,
+                recordings=FrozenOrderedDict(recordings),
+                notes=FakeNotes(recordings.values()),
             )
         ),
     )
@@ -353,10 +356,13 @@ def _case(path: str, test: str, *ran: str, opened: str) -> CaseRecording:
 
 
 def _recording(test: str, *cases: CaseRecording) -> Recording:
+    found = extract(repo_path(test), source=entry(TEXTS, test).encode())
+    module = body_of(entry(found, symbol(f"{test}::<toplevel>")))
     return Recording(
         test=repo_path(test),
         content=Digest(entry(TEXTS, test)),
         commit=Commit("recorded"),
+        module=module_ran(test, body=module),
         cases=FrozenList(cases),
     )
 

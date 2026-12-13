@@ -62,6 +62,7 @@ from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
     PROVENANCE,
     entry,
+    module_ran,
     ran_case,
     regular,
     repo_path,
@@ -467,6 +468,7 @@ def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
         test=test.path,
         content=Digest("3c"),
         commit=Commit("recorded"),
+        module=module_ran(str(test.path)),
         cases=ran_case("tests/test_a.py::test_f", ran=(symbol("a.py::f"),)),
     )
     keys = _opened(

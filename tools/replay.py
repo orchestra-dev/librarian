@@ -27,6 +27,8 @@ from librarian.shell.application import (
     DB_ENV,
     CaseRun,
     Librarian,
+    ModuleRun,
+    SessionRuns,
     index_stale,
     record_run,
     recorded,
@@ -129,10 +131,22 @@ class RanCase:
     opened: Listed[str]
 
 
-type RanCases = Listed[RanCase]
+@final
+@std.record.record
+class RanModule:
+    path: str
+    codes: Listed[RanCode]
+    opened: Listed[str]
 
 
-DUMP: Final = TypeAdapter(RanCases)
+@final
+@std.record.record
+class RanSession:
+    modules: Listed[RanModule]
+    cases: Listed[RanCase]
+
+
+DUMP: Final = TypeAdapter(RanSession)
 
 
 @final
@@ -290,11 +304,32 @@ def _keys(
     )
 
 
-def _ran(dumps: Path) -> FrozenList[RanCase]:
-    return FrozenList(
-        each
+def _ran(dumps: Path) -> SessionRuns:
+    found = FrozenList(
+        DUMP.validate_json(dump.read_bytes())
         for dump in sorted(dumps.glob("*.json"))
-        for each in DUMP.validate_json(dump.read_bytes())
+    )
+    return SessionRuns(
+        modules=FrozenList(
+            ModuleRun(
+                path=Path(each.path),
+                codes=FrozenList(each.codes),
+                opened=FrozenOrderedSet(Path(path) for path in each.opened),
+            )
+            for session in found
+            for each in session.modules
+        ),
+        cases=FrozenList(
+            CaseRun(
+                path=Path(each.path),
+                test=each.test,
+                case=each.case,
+                codes=FrozenList(each.codes),
+                opened=FrozenOrderedSet(Path(path) for path in each.opened),
+            )
+            for session in found
+            for each in session.cases
+        ),
     )
 
 
@@ -397,21 +432,8 @@ def _picked(librarian: Librarian, *, replay: Replay) -> Picked:
 
 
 def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
-    dumped = _ran(dumps / commit)
-    found = recorded(
-        librarian,
-        runs=FrozenList(
-            CaseRun(
-                path=Path(each.path),
-                test=each.test,
-                case=each.case,
-                codes=FrozenList(each.codes),
-                opened=FrozenOrderedSet(Path(path) for path in each.opened),
-            )
-            for each in dumped
-        ),
-    )
-    record_run(librarian, run=commit, recordings=found)
+    found = recorded(librarian, runs=_ran(dumps / commit))
+    record_run(librarian, run=commit, recordings=found.recordings)
 
 
 def _by_keys(

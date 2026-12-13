@@ -42,7 +42,6 @@ from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.dependencies import dependencies
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
-from librarian.core.grouping import group
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
     INDEXER_PINS,
@@ -70,8 +69,12 @@ from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.recordings import (
     CaseRecording,
     CodeStart,
+    ModuleRecording,
     ModuleStart,
     Recording,
+    UnknownModule,
+    UnknownTest,
+    UnparsableTest,
     declared,
     ran,
 )
@@ -85,7 +88,7 @@ from librarian.core.settings import (
     config_settings,
 )
 from librarian.core.symbols import (
-    NO_DIGEST,
+    TOPLEVEL,
     QualName,
     Symbol,
     SymbolId,
@@ -119,14 +122,11 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.notes import (
     KINDS,
-    RECORDING_WIRE,
-    RECORDINGS,
     Outcomes,
-    Single,
+    RecordingNotes,
     sync,
 )
 from librarian.shell.manifests import read_config, read_lock, read_manifest
-from librarian.shell.wire import WireRecording
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.agents import Committer, Identity
@@ -149,7 +149,12 @@ lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import Start
+lazy from librarian.core.recordings import (
+    CaseName,
+    ModuleName,
+    Start,
+    Unrecorded,
+)
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
@@ -268,9 +273,11 @@ class Worktree(Protocol):
 
 
 class Notes(Protocol):
-    def put(self, about: Digest, *, value: WireRecording) -> None: ...
+    def put(self, recording: Recording) -> None: ...
 
-    def get(self, about: Digest) -> WireRecording | None: ...
+    def case(self, name: CaseName) -> CaseRecording | None: ...
+
+    def module(self, name: ModuleName) -> ModuleRecording | None: ...
 
 
 class OutcomeStore(Protocol):
@@ -279,9 +286,9 @@ class OutcomeStore(Protocol):
     def get(self, key: Key) -> Noted | None: ...
 
 
-def share(recordings: Sequence[WireRecording], *, notes: Notes) -> None:
+def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
     for each in recordings:
-        notes.put(each.content, value=each)
+        notes.put(each)
 
 
 type Planner = Callable[[KeySession, FrozenList[Held], int], ClaimPlan]
@@ -367,7 +374,7 @@ class SymbolGraph(Protocol):
 
     def recording(self, test: RepoPath) -> Recording | None: ...
 
-    def shared_of(self, run: str, /) -> FrozenList[WireRecording]: ...
+    def shared_of(self, run: str, /) -> FrozenList[Recording]: ...
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
@@ -408,6 +415,28 @@ class CaseRun:
     case: str | None
     codes: FrozenList[Code]
     opened: FrozenOrderedSet[Path]
+
+
+@final
+@record
+class ModuleRun:
+    path: Path
+    codes: FrozenList[Code]
+    opened: FrozenOrderedSet[Path]
+
+
+@final
+@record
+class SessionRuns:
+    modules: FrozenList[ModuleRun]
+    cases: FrozenList[CaseRun]
+
+
+@final
+@record
+class RunRecordings:
+    recordings: FrozenList[Recording]
+    unrecorded: FrozenList[Unrecorded]
 
 
 @final
@@ -464,11 +493,7 @@ class Librarian:
                     checkout=checkout,
                     holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
-                    notes=Single(
-                        repository=checkout.repository,
-                        kind=RECORDINGS,
-                        wire=RECORDING_WIRE,
-                    ),
+                    notes=RecordingNotes(repository=checkout.repository),
                     outcomes=Outcomes(repository=checkout.repository),
                     index=IndexFiles.beside(
                         path,
@@ -1169,71 +1194,111 @@ def _data(
     )
 
 
+def _ran(
+    codes: Iterable[Code], *, found: Recorded
+) -> FrozenOrderedSet[SymbolId]:
+    return FrozenOrderedSet(
+        symbol_id
+        for start in _starts(codes, sources=found.sources)
+        for symbol_id in found.started.get(start, ())
+    )
+
+
+def _data_opened(
+    opened: Iterable[Path], *, found: Recorded
+) -> FrozenOrderedSet[RepoPath]:
+    return FrozenOrderedSet(
+        datum for name in opened if (datum := found.data.get(name)) is not None
+    )
+
+
 def _case(
     run: CaseRun, *, path: RepoPath, found: Recorded
-) -> CaseRecording | None:
+) -> CaseRecording | UnparsableTest | UnknownTest:
     match parse_qualname(run.test):
         case QualName() as qualname:
             test = SymbolId(path=path, qualname=qualname)
         case _:
-            return None
-    return CaseRecording(
-        test=test,
-        case=run.case,
-        body=found.bodies.get(test, NO_DIGEST),
-        symbols=FrozenOrderedSet(
-            symbol_id
-            for start in _starts(run.codes, sources=found.sources)
-            for symbol_id in found.started.get(start, ())
-        ),
-        opened=FrozenOrderedSet(
-            datum
-            for name in run.opened
-            if (datum := found.data.get(name)) is not None
-        ),
+            return UnparsableTest(path=path, test=run.test)
+    match found.bodies.get(test):
+        case None:
+            return UnknownTest(test=test)
+        case body:
+            return CaseRecording(
+                test=test,
+                case=run.case,
+                body=body,
+                symbols=_ran(run.codes, found=found),
+                opened=_data_opened(run.opened, found=found),
+            )
+
+
+def _module(
+    run: ModuleRun | None, *, path: RepoPath, found: Recorded
+) -> ModuleRecording | UnknownModule:
+    body = found.bodies.get(SymbolId(path=path, qualname=TOPLEVEL))
+    if run is None or body is None:
+        return UnknownModule(path=path)
+    return ModuleRecording(
+        path=path,
+        body=body,
+        symbols=_ran(run.codes, found=found),
+        opened=_data_opened(run.opened, found=found),
     )
 
 
 def _recording(
-    librarian: Librarian,
-    *,
-    test: Path,
-    runs: Iterable[CaseRun],
-    found: Recorded,
-) -> Recording | None:
+    librarian: Librarian, *, test: Path, runs: SessionRuns, found: Recorded
+) -> FrozenList[Recording | Unrecorded]:
     checkout = librarian.checkout
     relative = checkout.relative(test)
     if relative is None:
-        return None
+        return FrozenList()
     match parse_path(relative), checkout.digest(relative):
-        case RepoPath() as test_path, str() as content:
-            return Recording(
-                test=test_path,
-                content=content,
-                commit=found.commit,
-                cases=FrozenList(
-                    case
-                    for run in runs
-                    if (case := _case(run, path=test_path, found=found))
-                    is not None
-                ),
-            )
+        case RepoPath() as path, str() as content:
+            pass
         case _:
-            return None
+            return FrozenList()
+    modules = (each for each in runs.modules if each.path == test)
+    match _module(next(modules, None), path=path, found=found):
+        case UnknownModule() as unknown:
+            return FrozenList((unknown,))
+        case module:
+            pass
+    cases = FrozenList(
+        _case(run, path=path, found=found)
+        for run in runs.cases
+        if run.path == test
+    )
+    return FrozenList((
+        Recording(
+            test=path,
+            content=content,
+            commit=found.commit,
+            module=module,
+            cases=FrozenList(
+                each for each in cases if isinstance(each, CaseRecording)
+            ),
+        ),
+        *(each for each in cases if not isinstance(each, CaseRecording)),
+    ))
 
 
-def recorded(
-    librarian: Librarian, *, runs: Sequence[CaseRun]
-) -> FrozenList[Recording]:
+def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
     match librarian.checkout.head_commit():
         case None:
-            return FrozenList()
+            return RunRecordings(
+                recordings=FrozenList(), unrecorded=FrozenList()
+            )
         case head:
             commit = Commit(head)
     checkout = librarian.checkout
-    sources = _sources(
-        checkout, codes=(code for each in runs for code in each.codes)
-    )
+    codes = FrozenList((
+        *(code for each in runs.modules for code in each.codes),
+        *(code for each in runs.cases for code in each.codes),
+    ))
+    sources = _sources(checkout, codes=codes)
+    tests = FrozenOrderedSet(each.path for each in runs.cases)
     symbols = FrozenList(
         symbol
         for path in FrozenOrderedSet(sources.values())
@@ -1244,25 +1309,33 @@ def recorded(
         commit=commit,
         started=FrozenOrderedDict(
             (start, ran(held, starts=(start,)))
-            for start in _starts(
-                (code for each in runs for code in each.codes), sources=sources
-            )
+            for start in _starts(codes, sources=sources)
         ),
         bodies=FrozenOrderedDict(
             (symbol.id, body_of(symbol)) for symbol in symbols
         ),
         sources=sources,
         data=_data(
-            checkout, opened=(path for each in runs for path in each.opened)
+            checkout,
+            opened=(
+                *(path for each in runs.modules for path in each.opened),
+                *(path for each in runs.cases for path in each.opened),
+            ),
         ),
     )
-    recordings = (
-        _recording(librarian, test=test, runs=cases, found=found)
-        for test, cases in group(
-            FrozenList((each.path, each) for each in runs)
-        ).items()
+    results = FrozenList(
+        each
+        for test in tests
+        for each in _recording(librarian, test=test, runs=runs, found=found)
     )
-    return FrozenList(each for each in recordings if each is not None)
+    return RunRecordings(
+        recordings=FrozenList(
+            each for each in results if isinstance(each, Recording)
+        ),
+        unrecorded=FrozenList(
+            each for each in results if not isinstance(each, Recording)
+        ),
+    )
 
 
 def record_run(
