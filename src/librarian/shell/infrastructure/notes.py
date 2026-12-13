@@ -9,6 +9,7 @@ from pygit2 import (
     Commit,
     GitError,
     KeypairFromAgent,
+    Object,
     Oid,
     RemoteCallbacks,
     Repository,
@@ -88,6 +89,11 @@ def _decoded[T](wire: TypeAdapter[T], *, text: str) -> T | None:
         return None
 
 
+def _lines[T](wire: TypeAdapter[T], *, text: str) -> FrozenList[T]:
+    decoded = (_decoded(wire, text=line) for line in text.splitlines())
+    return FrozenList(each for each in decoded if each is not None)
+
+
 @final
 @record
 class Single[T]:
@@ -131,14 +137,16 @@ class Log[T]:
 
     def get(self, about: Digest) -> FrozenList[T]:
         found = _message(self.repository, about=about, kind=self.kind)
-        decoded = (
-            _decoded(self.wire, text=line) for line in found.splitlines()
-        )
-        return FrozenList(each for each in decoded if each is not None)
+        return _lines(self.wire, text=found)
 
 
 def _about_key(key: Key) -> Digest:
     return Digest(sha1(key.encode(), usedforsecurity=False).hexdigest())
+
+
+def _observed(text: str) -> FrozenList[Observed]:
+    noted = _lines(OBSERVED_WIRE, text=text)
+    return FrozenList(each.observed for each in noted)
 
 
 @final
@@ -153,9 +161,8 @@ class Outcomes:
         )
 
     def _noted(self, key: Key) -> FrozenList[Observed]:
-        return FrozenList(
-            each.observed for each in self._log.get(_about_key(key))
-        )
+        about = _about_key(key)
+        return _observed(_message(self.repository, about=about, kind=OUTCOMES))
 
     def put(self, key: Key, *, observed: Observed) -> None:
         noted = self._noted(key)
@@ -163,8 +170,28 @@ class Outcomes:
             return
         self._log.add(_about_key(key), value=wire_observed(observed))
 
-    def get(self, key: Key) -> Noted | None:
-        return agreed(self._noted(key))
+    def _texts(
+        self, abouts: FrozenOrderedSet[Digest]
+    ) -> FrozenOrderedDict[str, str]:
+        tip = _tip(self.repository, ref=_ref(OUTCOMES))
+        if tip is None:
+            return FrozenOrderedDict()
+        tree = self.repository[tip].peel(Tree)
+        return FrozenOrderedDict(
+            (path, entry.peel(Blob).data.decode())
+            for path, entry in _leaves(tree, prefix="")
+            if path in abouts
+        )
+
+    def noted(
+        self, keys: Iterable[Key]
+    ) -> FrozenOrderedDict[Key, Noted | None]:
+        wanted = FrozenOrderedDict((key, _about_key(key)) for key in keys)
+        texts = self._texts(FrozenOrderedSet(wanted.values()))
+        return FrozenOrderedDict(
+            (key, agreed(_observed(texts.get(about, ""))))
+            for key, about in wanted.items()
+        )
 
 
 def _about_names(*names: str | None) -> Digest:
@@ -300,14 +327,21 @@ def pushed(connection: Connection, *, ref: str, tip: Oid) -> Rejected | None:
     return Rejected(reason=f"the remote kept {kept} for {ref}")
 
 
-def _entries(tree: Tree, *, prefix: str) -> Iterator[tuple[str, str]]:
+def _leaves(tree: Tree, *, prefix: str) -> Iterator[tuple[str, Object]]:
     for entry in tree:
         path = f"{prefix}{entry.name}"
         match entry:
             case Tree():
-                yield from _entries(entry, prefix=path)
+                yield from _leaves(entry, prefix=path)
             case _:
-                yield path, entry.peel(Blob).data.decode()
+                yield path, entry
+
+
+def _entries(tree: Tree, *, prefix: str) -> Iterator[tuple[str, str]]:
+    return (
+        (path, entry.peel(Blob).data.decode())
+        for path, entry in _leaves(tree, prefix=prefix)
+    )
 
 
 def _notes(

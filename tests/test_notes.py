@@ -1,3 +1,5 @@
+from hashlib import sha1
+from time import perf_counter
 from typing import Final, final
 lazy from pathlib import Path
 
@@ -10,9 +12,11 @@ from pygit2 import (
     RemoteCallbacks,
     Repository,
     Signature,
+    TreeBuilder,
     UserPass,
     init_repository,
 )
+from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
@@ -30,6 +34,7 @@ from librarian.core.outcomes import (
     Failed,
     Finding,
     NonDeterministic,
+    Noted,
     Observed,
     Passed,
 )
@@ -44,6 +49,7 @@ from librarian.shell.infrastructure.notes import (
     ACCESS_USER,
     CASE_WIRE,
     MODULE_WIRE,
+    OBSERVED_WIRE,
     OUTCOMES,
     RECORDINGS,
     UNSIGNED_HTTPS,
@@ -60,6 +66,7 @@ from librarian.shell.infrastructure.notes import (
     synced_through,
 )
 from librarian.shell.interfaces.cli import OK, REFUSED, main
+from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
 from tests.support import module_ran, repo_path, symbol, symbols
 
@@ -434,14 +441,18 @@ def _synced(repository: Repository) -> None:
     ) == Synced(kinds=kinds)
 
 
+def _outcome(repository: Repository) -> Noted | None:
+    return Outcomes(repository=repository).noted((UNIT,))[UNIT]
+
+
 def test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone(
     clones: Clones,
 ) -> None:
-    assert Outcomes(repository=clones.theirs).get(UNIT) is None
+    assert _outcome(clones.theirs) is None
     Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
     _synced(clones.ours)
     _synced(clones.theirs)
-    assert Outcomes(repository=clones.theirs).get(UNIT) == FAILED
+    assert _outcome(clones.theirs) == FAILED
 
 
 def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
@@ -449,7 +460,7 @@ def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
     outcomes.put(UNIT, observed=FAILED)
     later = Observed(outcome=FAILED.outcome, commit=holds.Commit("c3"))
     outcomes.put(UNIT, observed=later)
-    assert outcomes.get(UNIT) == FAILED
+    assert _outcome(clones.ours) == FAILED
 
 
 def test_two_clones_with_different_outcomes_read_as_non_deterministic(
@@ -460,8 +471,8 @@ def test_two_clones_with_different_outcomes_read_as_non_deterministic(
     for repository in (clones.ours, clones.theirs, clones.ours):
         _synced(repository)
     expected = NonDeterministic(observed=FrozenList((FAILED, PASSED)))
-    assert Outcomes(repository=clones.ours).get(UNIT) == expected
-    assert Outcomes(repository=clones.theirs).get(UNIT) == expected
+    assert _outcome(clones.ours) == expected
+    assert _outcome(clones.theirs) == expected
 
 
 def test_two_clones_with_the_same_outcome_agree_on_one_observation(
@@ -472,5 +483,82 @@ def test_two_clones_with_the_same_outcome_agree_on_one_observation(
     Outcomes(repository=clones.theirs).put(UNIT, observed=again)
     for repository in (clones.ours, clones.theirs, clones.ours):
         _synced(repository)
-    assert Outcomes(repository=clones.ours).get(UNIT) == FAILED
-    assert Outcomes(repository=clones.theirs).get(UNIT) == FAILED
+    assert _outcome(clones.ours) == FAILED
+    assert _outcome(clones.theirs) == FAILED
+
+
+MANY_KEYS: Final = 10_000
+UNWANTED: Final = 5_000
+BATCH_SECONDS: Final = 5.0
+FANNED: Final = 2
+SPLIT: Final = 2
+OUTCOMES_REF: Final = "refs/notes/librarian-outcomes"
+
+
+def _many(prefix: str, count: int) -> FrozenList[Key]:
+    return FrozenList(Key(f"{prefix}{index:060}") for index in range(count))
+
+
+def _note_name(key: Key) -> str:
+    return sha1(key.encode(), usedforsecurity=False).hexdigest()
+
+
+def _fanned_out(
+    repository: Repository,
+    *,
+    root: TreeBuilder,
+    names: FrozenList[str],
+    blob: Oid,
+) -> None:
+    for head in FrozenOrderedSet(name[:SPLIT] for name in names):
+        sub = repository.TreeBuilder()
+        for name in names:
+            if name[:SPLIT] == head:
+                sub.insert(name[SPLIT:], blob, FileMode.BLOB)
+        root.insert(head, sub.write(), FileMode.TREE)
+
+
+def _noted_in_bulk(repository: Repository, keys: FrozenList[Key]) -> None:
+    blob = repository.create_blob(
+        OBSERVED_WIRE.dump_json(wire_observed(PASSED)) + b"\n"
+    )
+    names = FrozenList(map(_note_name, keys))
+    root = repository.TreeBuilder()
+    for name in names[1::FANNED]:
+        root.insert(name, blob, FileMode.BLOB)
+    _fanned_out(
+        repository, root=root, names=FrozenList(names[::FANNED]), blob=blob
+    )
+    _ = repository.create_commit(
+        OUTCOMES_REF, WRITER, WRITER, "bulk", root.write(), list[Oid]()
+    )
+
+
+def test_the_outcomes_of_many_keys_read_back_in_one_pass(
+    clones: Clones,
+) -> None:
+    wanted = _many("a", MANY_KEYS)
+    _noted_in_bulk(clones.ours, FrozenList((*wanted, *_many("b", UNWANTED))))
+    outcomes = Outcomes(repository=clones.ours)
+    failed, flaky, unknown = Key("f" * 64), Key("e" * 64), Key("d" * 64)
+    outcomes.put(failed, observed=FAILED)
+    outcomes.put(flaky, observed=FAILED)
+    outcomes.put(flaky, observed=PASSED)
+    asked = FrozenList((*wanted, failed, flaky, unknown))
+    started = perf_counter()
+    found = outcomes.noted(asked)
+    assert perf_counter() - started < BATCH_SECONDS
+    assert FrozenList(found) == asked
+    assert all(found[key] == PASSED for key in wanted)
+    assert found[failed] == FAILED
+    assert found[flaky] == NonDeterministic(
+        observed=FrozenList((FAILED, PASSED))
+    )
+    assert found[unknown] is None
+
+
+def test_no_outcomes_noted_reads_every_key_as_none(clones: Clones) -> None:
+    keys = FrozenList((UNIT,))
+    assert Outcomes(repository=clones.ours).noted(keys) == FrozenOrderedDict((
+        (UNIT, None),
+    ))

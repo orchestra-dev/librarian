@@ -188,8 +188,13 @@ class Keys:
             return None
         return CaseRan(module=module, case=case)
 
+    def outcomes(
+        self, wanted: Iterable[keys.Key]
+    ) -> FrozenOrderedDict[keys.Key, Noted | None]:
+        return self.librarian.outcomes.noted(wanted)
+
     def outcome(self, key: keys.Key) -> Noted | None:
-        return self.librarian.outcomes.get(key)
+        return self.outcomes((key,))[key]
 
     def observe(self, key: keys.Key, *, observed: Observed) -> None:
         self.librarian.outcomes.put(key, observed=observed)

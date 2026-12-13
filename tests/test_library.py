@@ -515,6 +515,17 @@ def test_an_outcome_observed_through_keys_reads_back_by_its_key() -> None:
     assert keys.outcome(unit) == observed
 
 
+def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
+    keys = _keys()
+    seen, unseen = Key("5e" * 32), Key("6f" * 32)
+    keys.observe(seen, observed=Observed(outcome=Passed(), commit=Commit("c")))
+    found = keys.outcomes((seen, unseen))
+    assert found == FrozenOrderedDict(
+        (each, keys.outcome(each)) for each in (seen, unseen)
+    )
+    assert found[unseen] is None
+
+
 MANY: Final = 2_000
 CLAIMS: Final = 10_000
 SECONDS: Final = 10.0
