@@ -5,8 +5,9 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.keys import Key
 from librarian.core.tree import classify, file_tree
-from tests.support import repo_path
+from tests.support import repo_path, symbol
 from tools.replay_report import (
+    Cost,
     Options,
     Replay,
     Replayed,
@@ -14,17 +15,21 @@ from tools.replay_report import (
     Stopped,
     Timings,
     chosen,
-    failed_files,
+    cost_line,
+    failed_tests,
     file_seconds,
+    missed,
+    node_id,
     options,
     passing,
     suite_files,
     summary,
+    unsafe,
 )
 
-A: Final = repo_path("tests/test_a.py")
-B: Final = repo_path("tests/test_b.py")
-C: Final = repo_path("tests/test_c.py")
+A: Final = "tests/test_a.py::test_one"
+B: Final = "tests/test_a.py::test_two"
+C: Final = "tests/test_b.py::test_three"
 OUTPUT: Final = """....F
 =========================== short test summary info ============================
 FAILED tests/test_a.py::test_one - AssertionError: assert 1 == 2
@@ -35,12 +40,20 @@ ERROR tests/test_b.py - ImportError: no module
 
 
 def _replayed(
-    commit: str, ran: int, failed: Sequence[str], missed: Sequence[str]
+    commit: str,
+    ran: int,
+    failed: Sequence[str],
+    missed: Sequence[str],
+    keyed_status: int = 0,
 ) -> Replayed:
     return Replayed(
         commit=commit,
+        keyed_status=keyed_status,
+        full_status=1 if failed else 0,
         tests=4,
-        ran=FrozenOrderedSet(f"tests/test_{each}.py" for each in range(ran)),
+        ran=FrozenOrderedSet(
+            f"tests/test_{each}.py::test_x" for each in range(ran)
+        ),
         keyed_seconds=2.0,
         full_seconds=10.0,
         timings=Timings(rebuild=3.0, refresh=1.0, keying=0.5),
@@ -60,6 +73,7 @@ def test_options_read_each_flag_and_reject_the_rest() -> None:
         commits=3, budget=2300.0
     )
     assert options(("--commit-limit", "60")) == Options(commit_limit=60.0)
+    assert options(("--runs", "0")) == Options(runs=0)
     assert options(("--budget",)) is None
     assert options(("--budget", "soon")) is None
     assert options(("--other", "1")) is None
@@ -78,28 +92,74 @@ def test_test_files_are_python_files_named_test() -> None:
             )
         )
     )
-    assert suite_files(tree) == FrozenList((classify(A),))
+    assert suite_files(tree) == FrozenList((
+        classify(repo_path("tests/test_a.py")),
+    ))
 
 
-def test_files_run_when_their_key_differs_from_their_last_pass() -> None:
-    keys = FrozenOrderedDict(((A, Key("1")), (B, Key("2")), (C, Key("3"))))
-    passed = FrozenOrderedDict(((A, Key("1")), (B, Key("old"))))
-    assert chosen(keys, passed=passed) == FrozenOrderedSet((B, C))
+def test_a_node_id_names_a_test_function_as_pytest_does() -> None:
+    assert node_id(symbol("tests/test_a.py::test_one")) == A
+    assert node_id(symbol("tests/test_a.py::TestA.test_one")) == (
+        "tests/test_a.py::TestA::test_one"
+    )
+
+
+def test_tests_run_when_unkeyed_or_their_key_differs_from_their_pass() -> None:
+    keys = FrozenOrderedDict[str, Key | None]((
+        (A, Key("1")),
+        (B, Key("2")),
+        (C, Key("3")),
+        ("tests/test_c.py", None),
+    ))
+    passed = FrozenOrderedDict[str, Key](((A, Key("1")), (B, Key("old"))))
+    assert chosen(keys, passed=passed) == FrozenOrderedSet((
+        B,
+        C,
+        "tests/test_c.py",
+    ))
 
 
 def test_a_pass_keeps_the_new_key_and_a_failure_drops_it() -> None:
-    passed = FrozenOrderedDict(((A, Key("1")), (B, Key("2"))))
-    rekeyed = FrozenOrderedDict(((B, Key("new")), (C, Key("3"))))
+    passed = FrozenOrderedDict[str, Key](((A, Key("1")), (B, Key("2"))))
+    rekeyed = FrozenOrderedDict[str, Key](((B, Key("new")), (C, Key("3"))))
     assert passing(
-        passed, rekeyed=rekeyed, failed=FrozenOrderedSet(("tests/test_c.py",))
+        passed, rekeyed=rekeyed, failed=FrozenOrderedSet(("tests/test_b.py",))
     ) == (FrozenOrderedDict(((A, Key("1")), (B, Key("new")))))
 
 
-def test_failed_files_come_from_the_short_summary() -> None:
-    assert failed_files(OUTPUT) == FrozenOrderedSet((
-        "tests/test_a.py",
-        "tests/test_b.py",
-    ))
+def test_failed_tests_come_from_the_short_summary_without_parameters() -> None:
+    assert failed_tests(OUTPUT) == FrozenOrderedSet((A, B, "tests/test_b.py"))
+
+
+def test_a_failure_the_stale_tests_did_not_run_is_missed() -> None:
+    failed = FrozenOrderedSet((A, C, "tests/test_c.py"))
+    ran = FrozenOrderedSet(("tests/test_b.py", B))
+    assert missed(failed, ran=ran) == FrozenOrderedSet((A, "tests/test_c.py"))
+
+
+def test_a_commit_is_unsafe_when_the_stale_tests_pass_but_the_suite_fails() -> (
+    None
+):
+    assert unsafe(_replayed("aaaaaaaaa", 1, (A,), (A,)))
+    assert unsafe(_replayed("aaaaaaaaa", 0, (A,), (A,), keyed_status=5))
+    assert not unsafe(_replayed("aaaaaaaaa", 1, (A,), (), keyed_status=1))
+    assert not unsafe(_replayed("aaaaaaaaa", 1, (), ()))
+
+
+def test_the_cost_is_the_median_of_each_side_over_whole_pairs() -> None:
+    cost = Cost(
+        plain=FrozenList((10.0, 9.0, 11.0, 30.0)),
+        recorded=FrozenList((10.5, 12.0, 10.8)),
+    )
+    assert cost_line(cost) == (
+        "suite wall, median of 3 alternating runs each:"
+        " 10.00s without the recorder, 10.80s with it (+8.0%, limit 10%)\n"
+    )
+
+
+def test_the_cost_says_so_when_no_pair_finished() -> None:
+    cost = Cost(plain=FrozenList((10.0,)), recorded=FrozenList[float]())
+    assert cost_line(cost) == "suite wall: no pair of runs finished\n"
 
 
 def test_summary_tallies_runs_times_and_misses() -> None:
@@ -116,11 +176,12 @@ def test_summary_tallies_runs_times_and_misses() -> None:
     )
     assert summary(replay) == (
         "replayed 3 commits, skipped 1, out of budget before eeeeeee\n"
-        "files run by keys: 7 of 12, median 2 of 4 per commit\n"
+        "tests run by keys: 7 of 12, median 2 of 4 per commit\n"
         "pytest time: keyed 6s, full 30s, saved 24s\n"
         "index: rebuild 9s, refresh 3s, keying 2s\n"
         "saved after refresh and keying 20s, after rebuild too 10s\n"
         "misses: ccccccc tests/test_y.py\n"
+        "stale tests passed but the suite failed: aaaaaaa, ccccccc\n"
         "slowest keyed files:\n"
         "  tests/test_0.py: keyed 4s over 3 runs, full 6s\n"
     )
