@@ -148,11 +148,7 @@ def _canonical(ran: Ran) -> str:
 
 def current_run[T: Ran](found: Sequence[T], *, session: KeySession) -> T | None:
     return min(
-        (
-            each
-            for each in found
-            if _matches(each, session=session)
-        ),
+        (each for each in found if _matches(each, session=session)),
         key=_canonical,
         default=None,
     )
