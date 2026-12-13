@@ -1,3 +1,4 @@
+from sys import executable
 from typing import Final, final
 lazy from collections.abc import Iterable, Mapping
 lazy from pathlib import Path
@@ -29,6 +30,8 @@ lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
 UNRECORDED_BODY: Final = Digest("")
+RECORDER: Final = "librarian.shell.interfaces.recorder"
+PYTHON: Final = executable
 PROVENANCE: Final = Provenance(
     key_format=KEY_FORMAT,
     indexers=FrozenList(("indexer@1",)),
