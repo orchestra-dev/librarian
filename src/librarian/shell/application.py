@@ -283,7 +283,9 @@ class Notes(Protocol):
 class OutcomeStore(Protocol):
     def put(self, key: Key, *, observed: Observed) -> None: ...
 
-    def get(self, key: Key) -> Noted | None: ...
+    def noted(
+        self, keys: Iterable[Key]
+    ) -> FrozenOrderedDict[Key, Noted | None]: ...
 
 
 def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
