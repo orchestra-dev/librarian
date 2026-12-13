@@ -33,6 +33,7 @@ from librarian.core.symbols import (
     Constant,
     Declaration,
     Function,
+    Name,
     SymbolId,
     body_of,
     declarations,
@@ -47,6 +48,8 @@ lazy from librarian.core.tree import FileTree
 
 NOTED: Final = Commit("notes")
 COLLECTED: Final = "test"
+COLLECTED_CLASS: Final = "Test"
+CONSTRUCTOR: Final = Name("__init__")
 
 
 @final
@@ -425,10 +428,17 @@ def _in_classes(scope: SymbolId | None, *, graph: Graph) -> bool:
 
 def _in_class(symbol: Symbol | None, *, graph: Graph) -> bool:
     match symbol:
-        case Class(parent=parent):
+        case Class(id=symbol_id, parent=parent) if (
+            symbol_id.name.startswith(COLLECTED_CLASS)
+            and _constructor(symbol_id) not in graph.by_id
+        ):
             return _in_classes(parent, graph=graph)
         case _:
             return False
+
+
+def _constructor(owner: SymbolId) -> SymbolId:
+    return SymbolId(path=owner.path, qualname=owner.qualname.child(CONSTRUCTOR))
 
 
 def _collected(symbol: Symbol, *, graph: Graph) -> bool:

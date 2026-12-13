@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
+import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import units
@@ -474,6 +475,29 @@ def test_a_clone_with_only_the_shared_notes_keys_a_test_file_alike() -> None:
         == recorded
     )
     assert _test_key(PAIR_SOURCES, recordings=UNRECORDED, noted=()) != recorded
+
+
+HELPERS: Final = (
+    "class Cargo:\n    def tested(self):\n        pass\n",
+    (
+        "class TestRunner:\n    def __init__(self):\n        pass\n\n"
+        "    def test_run(self):\n        pass\n"
+    ),
+)
+
+
+@pytest.mark.parametrize("helper", HELPERS)
+def test_a_class_pytest_skips_keeps_the_notes_recording(helper: str) -> None:
+    source = f"{PAIR_TEST}\n\n{helper}"
+    recording = _pair_recording(source)
+    helped = FrozenOrderedDict({**PAIR_SOURCES, CASES_TEST: source})
+    assert _test_key(
+        helped, recordings=UNRECORDED, noted=(recording,)
+    ) == _test_key(
+        helped,
+        recordings=FrozenOrderedDict(((recording.test, recording),)),
+        noted=(recording,),
+    )
 
 
 def test_a_test_file_with_an_unrecorded_test_keys_statically() -> None:
