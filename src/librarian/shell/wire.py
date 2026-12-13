@@ -376,6 +376,7 @@ class WireCaseRun:
     module: Digest
     symbols: Listed[WireId]
     opened: Listed[WirePath]
+    fingerprint: Digest
 
     @property
     def name(self) -> CaseName:
@@ -391,6 +392,7 @@ class WireCaseRun:
             body=self.body,
             symbols=FrozenOrderedSet(self.symbols),
             opened=FrozenOrderedSet(self.opened),
+            fingerprint=self.fingerprint,
         )
 
 
@@ -402,6 +404,7 @@ def wire_case(name: CaseName, *, ran: CaseRecording) -> WireCaseRun:
         module=name.module,
         symbols=FrozenList(ran.symbols),
         opened=FrozenList(ran.opened),
+        fingerprint=ran.fingerprint,
     )
 
 
@@ -412,6 +415,7 @@ class WireModuleRun:
     body: Digest
     symbols: Listed[WireId]
     opened: Listed[WirePath]
+    fingerprint: Digest
 
     @property
     def recording(self) -> ModuleRecording:
@@ -420,6 +424,7 @@ class WireModuleRun:
             body=self.body,
             symbols=FrozenOrderedSet(self.symbols),
             opened=FrozenOrderedSet(self.opened),
+            fingerprint=self.fingerprint,
         )
 
 
@@ -464,6 +469,7 @@ def wire_module(module: ModuleRecording) -> WireModuleRun:
         body=module.body,
         symbols=FrozenList(module.symbols),
         opened=FrozenList(module.opened),
+        fingerprint=module.fingerprint,
     )
 
 

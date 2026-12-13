@@ -2,7 +2,6 @@ from typing import Final, assert_never
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from std.collections import OrderedSet
 
 from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
@@ -45,7 +44,6 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.recordings import (
     CaseName,
@@ -234,14 +232,6 @@ def _covered(unit: Unit) -> SymbolId | None:
 def covered_symbols(units: Sequence[Unit]) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
         symbol for unit in units if (symbol := _covered(unit)) is not None
-    )
-
-
-def recording_paths(
-    covered: OrderedSet[SymbolId], *, recorded: Sequence[RecordedTest]
-) -> FrozenOrderedSet[RepoPath]:
-    return FrozenOrderedSet(
-        each.test for each in recorded if not covered.isdisjoint(each.ran)
     )
 
 

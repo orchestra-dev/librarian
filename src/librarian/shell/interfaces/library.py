@@ -11,15 +11,12 @@ lazy from std.collections import OrderedSet
 from librarian.core import keys, selection, symbols
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
-from librarian.core.reaches import (
-    covered_symbols,
-    recording_paths,
-    unit_keys,
-    wanted_recordings,
-)
+from librarian.core.reaches import covered_symbols, unit_keys, wanted_recordings
 from librarian.core.recordings import (
     CaseRan,
     FileName,
+    current_run,
+    is_current,
     listed_names,
     noted_recording,
 )
@@ -59,11 +56,11 @@ class Recordings(Protocol):
 class Notes(Protocol):
     def put(self, recordings: Sequence[Recording]) -> None: ...
 
-    def case(self, name: CaseName) -> CaseRecording | None: ...
+    def case(self, name: CaseName) -> FrozenList[CaseRecording]: ...
 
     def cases(self, name: FileName) -> FrozenList[CaseId] | None: ...
 
-    def module(self, name: ModuleName) -> ModuleRecording | None: ...
+    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]: ...
 
 
 class Application(Protocol):
@@ -173,6 +170,7 @@ class Keys:
             (path, found)
             for path in current
             if (found := graph.recording(path)) is not None
+            and is_current(found, session=self.session)
         )
         noted = FrozenOrderedDict(
             (path, self._noted(path, content=content))
@@ -206,40 +204,39 @@ class Keys:
     def _covering_recordings(
         self, covered: OrderedSet[symbols.SymbolId]
     ) -> FrozenOrderedDict[RepoPath, Recording]:
-        graph = self.librarian.graph
-        digests = self.session.digests
-        recorded = graph.recorded_tests(covered)
-        current = FrozenOrderedSet(
-            each.test
-            for each in recorded
-            if self.session.content(each.test) == each.content
-        )
+        recorded = self.librarian.graph.recorded_tests(covered)
         local = FrozenOrderedDict(
-            (path, found)
-            for path in recording_paths(
-                covered,
-                recorded=FrozenList(
-                    each for each in recorded if each.test in current
-                ),
-            )
-            if (found := graph.recording(path)) is not None
+            (each.test, found)
+            for each in recorded
+            if (found := self._current_local(each)) is not None
         )
         noted = (
             (path, self._noted(path, content=content))
-            for path in digests
-            if path not in current
+            for path in self.session.digests
+            if path not in local
             and (content := self.session.content(path)) is not None
         )
-        return local | FrozenOrderedDict(
+        return FrozenOrderedDict(
             (path, found)
-            for path, found in noted
+            for path, found in (*local.items(), *noted)
             if found is not None
             and any(found.running(symbol) for symbol in covered)
         )
 
+    def _current_local(self, recorded: RecordedTest) -> Recording | None:
+        if self.session.content(recorded.test) != recorded.content:
+            return None
+        found = self.librarian.graph.recording(recorded.test)
+        if found is None or not is_current(found, session=self.session):
+            return None
+        return found
+
     def _ran(self, name: CaseName) -> CaseRan | None:
-        notes = self.librarian.notes
-        match notes.case(name), notes.module(name.module_name):
+        notes, session = self.librarian.notes, self.session
+        match (
+            current_run(notes.case(name), session=session),
+            current_run(notes.module(name.module_name), session=session),
+        ):
             case (None, _) | (_, None):
                 return None
             case case, module:

@@ -26,6 +26,7 @@ from std.record import record
 lazy from pygit2.remotes import Remote
 lazy from std.collections import OrderedSet
 
+from librarian.core.grouping import group
 from librarian.core.observations import (
     Accumulate,
     Kind,
@@ -71,8 +72,9 @@ BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
+RUNS: Final = Kind(name="runs", merge=Accumulate())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
-KINDS: Final = (RECORDINGS, OUTCOMES)
+KINDS: Final = (RECORDINGS, RUNS, OUTCOMES)
 CASE_WIRE: Final = TypeAdapter(WireCaseRun)
 MODULE_WIRE: Final = TypeAdapter(WireModuleRun)
 FILE_CASES_WIRE: Final = TypeAdapter(WireFileCases)
@@ -257,19 +259,22 @@ def _about_file(name: FileName) -> Digest:
     return _about_names("file", str(name.path), name.content)
 
 
-def _recording_notes(recording: Recording) -> FrozenList[tuple[str, str]]:
+def _file_note(recording: Recording) -> tuple[str, str]:
+    return (
+        _about_file(file_name(recording)),
+        FILE_CASES_WIRE.dump_json(
+            wire_file_cases(
+                recording.test,
+                content=recording.content,
+                cases=case_ids(recording),
+            )
+        ).decode(),
+    )
+
+
+def _run_lines(recording: Recording) -> FrozenList[tuple[str, str]]:
     module = recording.module
     return FrozenList((
-        (
-            _about_file(file_name(recording)),
-            FILE_CASES_WIRE.dump_json(
-                wire_file_cases(
-                    recording.test,
-                    content=recording.content,
-                    cases=case_ids(recording),
-                )
-            ).decode(),
-        ),
         (
             _about_module(module_name(module)),
             MODULE_WIRE.dump_json(wire_module(module)).decode(),
@@ -282,6 +287,27 @@ def _recording_notes(recording: Recording) -> FrozenList[tuple[str, str]]:
             for name, ran in case_names(recording).items()
         ),
     ))
+
+
+def _appending(
+    lines: Mapping[str, OrderedSet[str]],
+) -> Callable[[Mapping[str, str]], Mapping[str, str]]:
+    return partial(_appended, lines=lines)
+
+
+def _appended(
+    noted: Mapping[str, str], *, lines: Mapping[str, OrderedSet[str]]
+) -> FrozenOrderedDict[str, str]:
+    added = (
+        (about, text, new - FrozenOrderedSet(text.splitlines()))
+        for about, new in lines.items()
+        for text in (noted.get(about, ""),)
+    )
+    return FrozenOrderedDict(
+        (about, text + "".join(f"{line}\n" for line in new))
+        for about, text, new in added
+        if new
+    )
 
 
 def _noted_before(
@@ -380,18 +406,6 @@ def _noted_at_once(
 class RecordingNotes:
     repository: Repository
 
-    @property
-    def _cases(self) -> Single[WireCaseRun]:
-        return Single(
-            repository=self.repository, kind=RECORDINGS, wire=CASE_WIRE
-        )
-
-    @property
-    def _modules(self) -> Single[WireModuleRun]:
-        return Single(
-            repository=self.repository, kind=RECORDINGS, wire=MODULE_WIRE
-        )
-
     def put(self, recordings: Sequence[Recording]) -> None:
         if not recordings:
             return
@@ -399,20 +413,25 @@ class RecordingNotes:
             self.repository,
             kind=RECORDINGS,
             abouts=FrozenOrderedSet[str](),
-            notes=_replacing(
-                FrozenOrderedDict(
-                    note
-                    for each in recordings
-                    for note in _recording_notes(each)
-                )
-            ),
+            notes=_replacing(FrozenOrderedDict(map(_file_note, recordings))),
+        )
+        lines = group(
+            FrozenList(line for each in recordings for line in _run_lines(each))
+        )
+        _noted_at_once(
+            self.repository,
+            kind=RUNS,
+            abouts=FrozenOrderedSet[str](lines),
+            notes=_appending(lines),
         )
 
-    def case(self, name: CaseName) -> CaseRecording | None:
-        found = self._cases.get(_about_case(name))
-        if found is None or found.name != name:
-            return None
-        return found.recording
+    def _runs[T](self, about: Digest, *, wire: TypeAdapter[T]) -> FrozenList[T]:
+        found = _message(self.repository, about=about, kind=RUNS)
+        return _lines(wire, text=found)
+
+    def case(self, name: CaseName) -> FrozenList[CaseRecording]:
+        found = self._runs(_about_case(name), wire=CASE_WIRE)
+        return FrozenList(each.recording for each in found if each.name == name)
 
     def cases(self, name: FileName) -> FrozenList[CaseId] | None:
         found = Single(
@@ -425,11 +444,13 @@ class RecordingNotes:
             return None
         return found.case_ids
 
-    def module(self, name: ModuleName) -> ModuleRecording | None:
-        found = self._modules.get(_about_module(name))
-        if found is None or module_name(found.recording) != name:
-            return None
-        return found.recording
+    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]:
+        found = self._runs(_about_module(name), wire=MODULE_WIRE)
+        return FrozenList(
+            each.recording
+            for each in found
+            if module_name(each.recording) == name
+        )
 
 
 @final

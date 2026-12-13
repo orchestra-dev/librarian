@@ -1,4 +1,5 @@
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from hashlib import sha1
 from time import perf_counter
 from typing import Final, final
@@ -169,6 +170,7 @@ def _case(test: str, *, case: str | None, body: str) -> CaseRecording:
         body=Digest(body),
         symbols=FrozenOrderedSet(symbols("billing.py::total")),
         opened=FrozenOrderedSet((repo_path("rates.json"),)),
+        fingerprint=Digest(""),
     )
 
 
@@ -196,12 +198,11 @@ def test_each_test_case_reads_back_by_its_test_case_and_bodies(
 ) -> None:
     store = RecordingNotes(repository=clones.ours)
     store.put(FrozenList((NOTED_RECORDING,)))
-    assert store.case(_named(CENTS)) == CENTS
-    assert store.case(_named(PLAIN)) == PLAIN
-    assert (
-        store.module(ModuleName(path=repo_path(TEST_FILE), body=Digest("4d")))
-        == NOTED_RECORDING.module
-    )
+    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
+    assert store.case(_named(PLAIN)) == FrozenList((PLAIN,))
+    assert store.module(
+        ModuleName(path=repo_path(TEST_FILE), body=Digest("4d"))
+    ) == FrozenList((NOTED_RECORDING.module,))
 
 
 def test_a_test_file_lists_its_recorded_cases_for_its_content(
@@ -237,8 +238,31 @@ def test_a_session_notes_all_its_recordings_in_one_notes_commit(
     store.put(FrozenList((NOTED_RECORDING,)))
     store.put(FrozenList((other, NOTED_RECORDING)))
     assert _history(clones.ours) == TWO
-    assert store.case(_named(CENTS)) == CENTS
-    assert store.module(module_name(other.module)) == other.module
+    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
+    assert store.module(module_name(other.module)) == FrozenList((
+        other.module,
+    ))
+
+
+def test_recordings_of_a_case_from_two_trees_are_both_kept(
+    clones: Clones,
+) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    other = replace(CENTS, fingerprint=Digest("other tree"))
+    store.put(FrozenList((NOTED_RECORDING,)))
+    store.put(
+        FrozenList((replace(NOTED_RECORDING, cases=FrozenList((other,))),))
+    )
+    assert store.case(_named(CENTS)) == FrozenList((CENTS, other))
+
+
+def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    store.put(FrozenList((NOTED_RECORDING,)))
+    tip = _tip(clones.ours, RUNS)
+    store.put(FrozenList((NOTED_RECORDING,)))
+    assert _tip(clones.ours, RUNS) == tip
+    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
 
 
 def test_a_test_case_reads_as_absent_once_its_body_or_module_changes(
@@ -249,15 +273,15 @@ def test_a_test_case_reads_as_absent_once_its_body_or_module_changes(
     edited = CaseName(
         test=CENTS.test, case=CENTS.case, body=Digest("5e"), module=Digest("4d")
     )
-    assert store.case(edited) is None
-    assert store.case(_named(CENTS, module="6f")) is None
+    assert store.case(edited) == FrozenList()
+    assert store.case(_named(CENTS, module="6f")) == FrozenList()
     other = CaseName(
         test=CENTS.test, case="dollars", body=CENTS.body, module=Digest("4d")
     )
-    assert store.case(other) is None
+    assert store.case(other) == FrozenList()
     assert (
         store.module(ModuleName(path=repo_path(TEST_FILE), body=Digest("6f")))
-        is None
+        == FrozenList()
     )
 
 
