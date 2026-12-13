@@ -296,7 +296,7 @@ class Keys:
             recording_paths(covered, recorded=recorded)
         )
         names = wanted_recordings(
-            wanted, recordings=recordings, graph=self.session.graph
+            wanted, recordings=recordings, session=self.session
         )
         return unit_keys(
             wanted,

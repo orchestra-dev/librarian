@@ -5,17 +5,25 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSet
 
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
-from librarian.core.recordings import case_name, reads_for_case
+from librarian.core.recordings import (
+    case_name,
+    named_case,
+    named_test,
+    reads_for_case,
+    reads_for_named,
+)
 from librarian.core.selection import (
     Closure,
     Defines,
     Exactly,
     One,
+    Under,
     UnknownName,
     Uses,
     all_symbols,
     unknown_names,
 )
+from librarian.core.tree import Directory, NotADirectory, Untracked
 from librarian.core.units import (
     Check,
     Composed,
@@ -24,6 +32,7 @@ from librarian.core.units import (
     Interface,
     Local,
     Mutant,
+    NamedTest,
     Recorded,
     RuleCode,
     RuleFile,
@@ -36,7 +45,12 @@ from librarian.core.units import (
 )
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.keys import Key, KeySession
-lazy from librarian.core.recordings import CaseName, CaseRan, Recording
+lazy from librarian.core.recordings import (
+    CaseName,
+    CaseRan,
+    CaseRecording,
+    Recording,
+)
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import FileTree, RepoPath
@@ -72,13 +86,31 @@ def _check_reads(check: Check, *, tree: FileTree) -> FrozenList[Read]:
     ))
 
 
-def _local(subject: Subject) -> FrozenList[Read] | Unsupported:
+def _under(
+    found: Directory | Untracked | NotADirectory,
+) -> FrozenList[Read] | Untracked | NotADirectory:
+    match found:
+        case Directory():
+            return FrozenList((
+                Read(selection=Under(directory=found), aspect=Aspect.BODY),
+            ))
+        case _:
+            return found
+
+
+def _local(
+    subject: Subject, *, tree: FileTree
+) -> FrozenList[Read] | Unsupported | Untracked | NotADirectory:
     match subject:
         case InFile(file=file):
             return FrozenList((
                 Read(selection=Exactly(file=file), aspect=Aspect.BODY),
             ))
-        case Whole() | InPart() | TestCase() | Mutant():
+        case Whole():
+            return _under(tree.root)
+        case InPart(part=part):
+            return _under(tree.directory(part.path))
+        case TestCase() | NamedTest() | Mutant():
             return Unsupported(reach=Local(), subject=subject)
         case _:
             assert_never(subject)
@@ -92,7 +124,7 @@ def _composed(
             return FrozenList((
                 Read(selection=One(symbol=symbol), aspect=Aspect.BODY),
             ))
-        case Whole() | InPart() | InFile() | TestCase():
+        case Whole() | InPart() | InFile() | TestCase() | NamedTest():
             return Unsupported(reach=reach, subject=subject)
         case _:
             assert_never(subject)
@@ -112,7 +144,7 @@ def _interface(
                 Read(selection=uses, aspect=Aspect.SIGNATURE),
                 Read(selection=uses, aspect=Aspect.MEMBERS),
             ))
-        case Whole() | InPart() | TestCase() | Mutant():
+        case Whole() | InPart() | TestCase() | NamedTest() | Mutant():
             return Unsupported(reach=Interface(), subject=subject)
         case _:
             assert_never(subject)
@@ -124,18 +156,23 @@ def _recorded(
     match subject:
         case TestCase(test=test):
             return reads_for_case(test, ran=ran, session=session)
+        case NamedTest(file=file):
+            return reads_for_named(file, ran=ran, session=session)
         case Whole() | InPart() | InFile() | Mutant():
             return Unsupported(reach=Recorded(), subject=subject)
         case _:
             assert_never(subject)
 
 
+type Unreached = Unsupported | Untracked | NotADirectory
+
+
 def _reached(
     unit: Unit, *, ran: CaseRan | None, session: KeySession
-) -> FrozenList[Read] | Unsupported:
+) -> FrozenList[Read] | Unreached:
     match reach := unit.check.reach:
         case Local():
-            return _local(unit.subject)
+            return _local(unit.subject, tree=session.tree)
         case Interface():
             return _interface(unit.subject, tree=session.tree)
         case Recorded():
@@ -153,16 +190,21 @@ def recorded_case(unit: Unit, *, graph: Graph) -> CaseName | None:
             subject=TestCase(test=test, case=case),
         ):
             return case_name(test, case=case, graph=graph)
+        case Unit(
+            check=Check(reach=Recorded()),
+            subject=NamedTest(file=file, name=name),
+        ):
+            return named_case(file, name=name, graph=graph)
         case _:
             return None
 
 
 def unit_reads(
     unit: Unit, *, ran: CaseRan | None, session: KeySession
-) -> FrozenList[Read] | Unsupported:
+) -> FrozenList[Read] | Unreached:
     match _reached(unit, ran=ran, session=session):
-        case Unsupported() as unsupported:
-            return unsupported
+        case Unsupported() | Untracked() | NotADirectory() as unreached:
+            return unreached
         case reached:
             return FrozenList((
                 *_check_reads(unit.check, tree=session.tree),
@@ -192,25 +234,44 @@ def recording_paths(
     )
 
 
+def _tested(
+    case: CaseRecording, *, session: KeySession
+) -> TestCase | NamedTest | UnknownTest:
+    match named_test(case, tree=session.tree):
+        case None:
+            pass
+        case named:
+            return named
+    match session.graph.by_id.get(case.test):
+        case None:
+            return UnknownTest(test=case.test)
+        case test:
+            return TestCase(test=test, case=case.case)
+
+
 def _covering(
-    unit: Unit, *, recordings: Mapping[RepoPath, Recording], graph: Graph
+    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
 ) -> FrozenList[Unit | UnknownTest]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
         ):
-            return FrozenList(
-                Unit(check=by, subject=TestCase(test=test, case=case.case))
-                if (test := graph.by_id.get(case.test)) is not None
-                else UnknownTest(test=case.test)
+            tested = (
+                _tested(case, session=session)
                 for recording in recordings.values()
                 for case in recording.running(symbol.id)
+            )
+            return FrozenList(
+                each
+                if isinstance(each, UnknownTest)
+                else Unit(check=by, subject=each)
+                for each in tested
             )
         case _:
             return FrozenList()
 
 
-type Unkeyable = Unsupported | UnknownName | UnknownTest
+type Unkeyable = Unreached | UnknownName | UnknownTest
 type UnitKey = Key | Unkeyable
 
 
@@ -225,12 +286,12 @@ def _unknown(reads: Sequence[Read], *, graph: Graph) -> UnknownName | None:
 
 def _reads(
     unit: Unit, *, ran: Mapping[CaseName, CaseRan], session: KeySession
-) -> FrozenList[Read] | Unsupported | UnknownName:
+) -> FrozenList[Read] | Unreached | UnknownName:
     name = recorded_case(unit, graph=session.graph)
     found = ran.get(name) if name is not None else None
     match unit_reads(unit, ran=found, session=session):
-        case Unsupported() as unsupported:
-            return unsupported
+        case Unsupported() | Untracked() | NotADirectory() as unreached:
+            return unreached
         case reads:
             missing = _unknown(reads, graph=session.graph)
             return missing if missing is not None else reads
@@ -239,13 +300,18 @@ def _reads(
 def _keyed(
     unit: Unit,
     *,
-    found: FrozenList[Read] | Unsupported | UnknownName,
+    found: FrozenList[Read] | Unreached | UnknownName,
     covering: Sequence[UnitKey],
     digests: Mapping[Read, Key],
     session: KeySession,
 ) -> UnitKey:
     match found:
-        case Unsupported() | UnknownName() as failed:
+        case (
+            Unsupported()
+            | Untracked()
+            | NotADirectory()
+            | UnknownName() as failed
+        ):
             return failed
         case reads:
             blocked = next(
@@ -267,10 +333,10 @@ def _covered_by(
     units: Iterable[Unit],
     *,
     recordings: Mapping[RepoPath, Recording],
-    graph: Graph,
+    session: KeySession,
 ) -> FrozenOrderedDict[Unit, FrozenList[Unit | UnknownTest]]:
     return FrozenOrderedDict(
-        (unit, _covering(unit, recordings=recordings, graph=graph))
+        (unit, _covering(unit, recordings=recordings, session=session))
         for unit in FrozenOrderedSet(units)
     )
 
@@ -290,13 +356,13 @@ def wanted_recordings(
     units: Sequence[Unit],
     *,
     recordings: Mapping[RepoPath, Recording],
-    graph: Graph,
+    session: KeySession,
 ) -> FrozenOrderedSet[CaseName]:
-    covered = _covered_by(units, recordings=recordings, graph=graph)
+    covered = _covered_by(units, recordings=recordings, session=session)
     return FrozenOrderedSet(
         name
         for unit in FrozenOrderedSet((*units, *_tests(covered)))
-        if (name := recorded_case(unit, graph=graph)) is not None
+        if (name := recorded_case(unit, graph=session.graph)) is not None
     )
 
 
@@ -308,7 +374,7 @@ def unit_keys(
     session: KeySession,
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     wanted = FrozenOrderedSet(units)
-    covered = _covered_by(wanted, recordings=recordings, graph=session.graph)
+    covered = _covered_by(wanted, recordings=recordings, session=session)
     tests = _tests(covered)
     found = FrozenOrderedDict(
         (unit, _reads(unit, ran=ran, session=session))

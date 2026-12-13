@@ -1,6 +1,7 @@
-from os import environ
+from hashlib import sha256
+from os import environ, getpid
+from time import time_ns
 from typing import Final, final
-from uuid import uuid4
 
 import pytest
 from std.collections import FrozenList
@@ -43,12 +44,17 @@ class StoreAndShareRuns:
         return unrecorded
 
 
+def _session_run(librarian: Librarian) -> str:
+    session = f"{librarian.checkout.root}:{getpid()}:{time_ns()}"
+    return sha256(session.encode()).hexdigest()
+
+
 def _save(librarian: Librarian) -> Save:
     match environ.get(WORKER_ENV), environ.get(RUN_ENV):
         case str(), str() as run:
             return StoreRuns(librarian=librarian, run=run)
         case _:
-            run = uuid4().hex
+            run = _session_run(librarian)
             environ.update(((RUN_ENV, run),))
             return StoreAndShareRuns(
                 store=StoreRuns(librarian=librarian, run=run)

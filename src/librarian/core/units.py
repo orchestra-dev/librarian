@@ -102,12 +102,19 @@ class TestCase:
 
 @final
 @record
+class NamedTest:
+    file: File
+    name: str
+
+
+@final
+@record
 class Mutant:
     symbol: Symbol
     mutation: str
 
 
-type Subject = Whole | InPart | InFile | TestCase | Mutant
+type Subject = Whole | InPart | InFile | TestCase | NamedTest | Mutant
 
 
 @final
