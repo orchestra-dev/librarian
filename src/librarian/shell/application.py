@@ -1176,10 +1176,9 @@ def _datum(
     if relative is None or relative not in tracked:
         return None
     match parse_path(relative):
-        case RepoPath() as path if (
-            language_of(path) != Language.PYTHON
-            and not is_bytecode(path)
-        ):
+        case RepoPath() as path if language_of(
+            path
+        ) != Language.PYTHON and not is_bytecode(path):
             return path
         case _:
             return None

@@ -374,7 +374,10 @@ def test_a_fetch_takes_synced_notes_and_leaves_the_remote(
     assert _latest(clones.ours).get(theirs) == 1
     assert _latest(clones.ours).get(ours) == TWO
     assert _runs(clones.ours).get(theirs) == FrozenList((3,))
-    assert clones.ours.references.get("refs/notes/librarian-latest-incoming") is None
+    assert (
+        clones.ours.references.get("refs/notes/librarian-latest-incoming")
+        is None
+    )
 
 
 def test_a_fetch_from_a_remote_without_notes_changes_nothing(

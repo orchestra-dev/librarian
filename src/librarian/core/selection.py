@@ -1,5 +1,5 @@
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, final, override
+from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -958,9 +958,7 @@ def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     found = graph.by_id.get(symbol)
     return chain(
         (edge.dst for edge in graph.uses.get(symbol, ())),
-        _members_of(symbol, graph=graph)
-        if isinstance(found, Class)
-        else (),
+        _members_of(symbol, graph=graph) if isinstance(found, Class) else (),
         _module_of(symbol, graph=graph),
         _imported(found, graph=graph),
     )
@@ -1004,6 +1002,26 @@ def reaching(symbol: SymbolId, *, graph: Graph) -> FrozenOrderedSet[SymbolId]:
     )
 
 
+def _gathered(
+    selection: Union | Reached, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    match selection:
+        case Union(parts=parts):
+            return FrozenOrderedSet(
+                node
+                for part in parts
+                for node in _select(part, tree=tree, graph=graph)
+            )
+        case Reached(of=of):
+            return _reached_from(
+                symbols_of(_select(of, tree=tree, graph=graph)),
+                tree=tree,
+                graph=graph,
+            )
+        case _:
+            assert_never(selection)
+
+
 def _select(
     selection: Selection, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
@@ -1037,18 +1055,8 @@ def _select(
             | Locked()
         ):
             return _attached(selection, tree=tree, graph=graph)
-        case Union(parts=parts):
-            return FrozenOrderedSet(
-                node
-                for part in parts
-                for node in _select(part, tree=tree, graph=graph)
-            )
-        case Reached(of=of):
-            return _reached_from(
-                symbols_of(_select(of, tree=tree, graph=graph)),
-                tree=tree,
-                graph=graph,
-            )
+        case Union() | Reached():
+            return _gathered(selection, tree=tree, graph=graph)
         case _:
             return _select(selection.base, tree=tree, graph=graph) - _select(
                 selection.without, tree=tree, graph=graph

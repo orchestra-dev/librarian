@@ -462,9 +462,7 @@ def test_a_mutant_key_follows_its_symbols_body() -> None:
     assert _mutated((CODE, _code("return 9", "return 2"))) != _mutated()
 
 
-def test_a_mutant_key_follows_a_test_whose_closure_reaches_its_symbol() -> (
-    None
-):
+def test_a_mutant_key_follows_a_test_whose_closure_reaches_its_symbol() -> None:
     edited = HELPER_TESTS.replace("== 1", "!= 2")
     assert _mutated((TEST_HELPER, edited)) != _mutated()
 

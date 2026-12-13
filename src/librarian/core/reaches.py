@@ -246,7 +246,9 @@ def _tested(
 type Unreached = Unsupported | Untracked | NotADirectory
 
 
-def _reached(unit: Unit, *, session: KeySession) -> FrozenList[Read] | Unreached:
+def _reached(
+    unit: Unit, *, session: KeySession
+) -> FrozenList[Read] | Unreached:
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject, tree=session.tree)
@@ -291,11 +293,15 @@ def _reached_tests(
                 (NamedTest(file=file, name=WHOLE_FILE),) if hit else ()
             )
         case names:
-            return FrozenList(
-                TestCase(test=test, case=None)
+            hits = (
+                name.test
                 for name in names
                 if everything or name.test in reached
-                if (test := graph.by_id.get(name.test)) is not None
+            )
+            return FrozenList(
+                TestCase(test=test, case=None)
+                for hit in hits
+                if (test := graph.by_id.get(hit)) is not None
             )
 
 
@@ -396,9 +402,7 @@ def unit_keys(
     covered = FrozenOrderedDict(
         (unit, _covering(unit, session=session)) for unit in wanted
     )
-    tests = FrozenOrderedSet(
-        test for each in covered.values() for test in each
-    )
+    tests = FrozenOrderedSet(test for each in covered.values() for test in each)
     found = FrozenOrderedDict(
         (unit, _reads(unit, session=session))
         for unit in FrozenOrderedSet((*wanted, *tests))

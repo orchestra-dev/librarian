@@ -167,13 +167,17 @@ class FakeRecordings:
 
 @final
 class FakeNotes:
-    __slots__ = ("shared",)
+    __slots__ = ("_shared",)
 
     def __init__(self) -> None:
-        self.shared = FrozenList[Recording]()
+        self._shared = FrozenList[Recording]()
+
+    @property
+    def shared(self) -> FrozenList[Recording]:
+        return self._shared
 
     def put(self, recordings: Sequence[Recording]) -> None:
-        self.shared = FrozenList((*self.shared, *recordings))
+        self._shared = FrozenList((*self._shared, *recordings))
 
 
 @final

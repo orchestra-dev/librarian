@@ -244,13 +244,11 @@ def test_a_mutants_candidates_are_the_tests_whose_closure_reaches_it() -> None:
     assert found == (_test(session, "test_double").subject,)
 
 
-def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> (
-    None
-):
+def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     session = _session()
     triple = entry(session.graph.by_id, symbol(f"{CALC}::triple"))
     found = candidates(triple, session=session)
-    assert found == tuple(_test(session, name).subject for name in TESTED)
+    assert found == FrozenList(_test(session, name).subject for name in TESTED)
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:
@@ -272,9 +270,7 @@ def test_a_mutant_key_follows_a_candidate_tests_key() -> None:
     assert _mutant_key((TESTS, edited)) != _mutant_key()
 
 
-def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> (
-    None
-):
+def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
     edited = TESTS_TEXT.replace("size() == 1", "size() != 2")
     assert _mutant_key((TESTS, edited)) == _mutant_key()
 

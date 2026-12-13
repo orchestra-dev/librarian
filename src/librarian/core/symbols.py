@@ -561,6 +561,20 @@ def _inside(node: Node, *, imports: Sequence[Node]) -> bool:
     )
 
 
+def _uses_import(
+    node: Node,
+    *,
+    names: Mapping[str, OrderedSet[int]],
+    imports: Sequence[Node],
+    spec: LanguageSpec,
+) -> bool:
+    return (
+        node.type in spec.identifier_types
+        and text(node) in names
+        and not _inside(node, imports=imports)
+    )
+
+
 def _owner(
     node: Node, *, declared: Sequence[Declaration], toplevel: SymbolId
 ) -> SymbolId:
@@ -594,9 +608,7 @@ def _bindings_of(
         FrozenList(
             (_owner(node, declared=declared, toplevel=toplevel), index)
             for node in preorder(root)
-            if node.type in spec.identifier_types
-            and text(node) in names
-            and not _inside(node, imports=imports)
+            if _uses_import(node, names=names, imports=imports, spec=spec)
             for index in names.get(text(node), ())
         )
     )
@@ -609,8 +621,7 @@ def _bindings_of(
             _binds(imports, used=statements, everywhere=everywhere),
         )
         for symbol_id in symbols
-        if (statements := used.get(symbol_id, FrozenOrderedSet()))
-        or everywhere
+        if (statements := used.get(symbol_id, FrozenOrderedSet())) or everywhere
     )
 
 
