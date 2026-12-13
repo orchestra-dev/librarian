@@ -219,7 +219,10 @@ class Keys:
         return self.outcomes((key,)).get(key)
 
     def observe(self, key: keys.Key, *, observed: Observed) -> None:
-        self.librarian.outcomes.put(key, observed=observed)
+        self.observe_all(FrozenOrderedDict(((key, observed),)))
+
+    def observe_all(self, observed: Mapping[keys.Key, Observed]) -> None:
+        self.librarian.outcomes.put(observed)
 
     def test_key(self, run: holds.CheckRun, *, test: File) -> keys.Key:
         recording = self._recordings((test.path,)).get(test.path)

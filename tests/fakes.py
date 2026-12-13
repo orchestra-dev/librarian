@@ -194,8 +194,8 @@ class FakeOutcomes:
     def __init__(self) -> None:
         self._observed = FrozenOrderedDict[Key, Observed]()
 
-    def put(self, key: Key, *, observed: Observed) -> None:
-        self._observed |= FrozenOrderedDict(((key, observed),))
+    def put(self, observed: Mapping[Key, Observed]) -> None:
+        self._observed |= FrozenOrderedDict(observed)
 
     def noted(
         self, keys: Iterable[Key]

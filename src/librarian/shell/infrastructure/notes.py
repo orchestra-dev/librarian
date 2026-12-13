@@ -125,16 +125,23 @@ class Log[T]:
     kind: Kind
     wire: TypeAdapter[T]
 
-    def add(self, about: Digest, *, value: T) -> None:
-        noted = _message(self.repository, about=about, kind=self.kind)
-        line = self.wire.dump_json(value).decode()
-        _ = self.repository.create_note(
-            f"{noted}{line}\n",
-            RECORDER,
-            RECORDER,
-            about,
-            _ref(self.kind),
-            REPLACE,
+    def add(self, values: Mapping[Digest, T]) -> None:
+        if not values:
+            return
+        noted = _texts(
+            self.repository, kind=self.kind, abouts=FrozenOrderedSet(values)
+        )
+        lines = (
+            (about, self.wire.dump_json(value).decode())
+            for about, value in values.items()
+        )
+        _noted_at_once(
+            self.repository,
+            kind=self.kind,
+            notes=FrozenOrderedDict(
+                (about, f"{noted.get(about, '')}{line}\n")
+                for about, line in lines
+            ),
         )
 
     def get(self, about: Digest) -> FrozenList[T]:
@@ -151,6 +158,46 @@ def _observed(text: str) -> FrozenList[Observed]:
     return FrozenList(each.observed for each in noted)
 
 
+def _noted_at_once(
+    repository: Repository, *, kind: Kind, notes: Mapping[str, str]
+) -> None:
+    ref = _ref(kind)
+    tip = _tip(repository, ref=ref)
+    kept = (
+        _leaves(repository[tip].peel(Tree), prefix="")
+        if tip is not None
+        else ()
+    )
+    tree = repository.TreeBuilder()
+    for about, entry in kept:
+        if about not in notes:
+            tree.insert(about, entry.id, FileMode.BLOB)
+    for about, text in notes.items():
+        tree.insert(about, repository.create_blob(text), FileMode.BLOB)
+    _ = repository.create_commit(
+        ref,
+        RECORDER,
+        RECORDER,
+        f"Note {kind.name}",
+        tree.write(),
+        list[Oid](() if tip is None else (tip,)),
+    )
+
+
+def _texts(
+    repository: Repository, *, kind: Kind, abouts: OrderedSet[Digest]
+) -> FrozenOrderedDict[str, str]:
+    match repository.references.get(_ref(kind)):
+        case None:
+            return FrozenOrderedDict()
+        case found:
+            return FrozenOrderedDict(
+                (path, entry.peel(Blob).data.decode())
+                for path, entry in _leaves(found.peel(Tree), prefix="")
+                if path in abouts
+            )
+
+
 @final
 @record
 class Outcomes:
@@ -162,32 +209,33 @@ class Outcomes:
             repository=self.repository, kind=OUTCOMES, wire=OBSERVED_WIRE
         )
 
-    def _noted(self, key: Key) -> FrozenList[Observed]:
-        about = _about_key(key)
-        return _observed(_message(self.repository, about=about, kind=OUTCOMES))
-
-    def put(self, key: Key, *, observed: Observed) -> None:
-        noted = self._noted(key)
-        if any(each.outcome == observed.outcome for each in noted):
-            return
-        self._log.add(_about_key(key), value=wire_observed(observed))
-
-    def _texts(self, abouts: OrderedSet[Digest]) -> FrozenOrderedDict[str, str]:
-        match self.repository.references.get(_ref(OUTCOMES)):
-            case None:
-                return FrozenOrderedDict()
-            case found:
-                return FrozenOrderedDict(
-                    (path, entry.peel(Blob).data.decode())
-                    for path, entry in _leaves(found.peel(Tree), prefix="")
-                    if path in abouts
+    def put(self, observed: Mapping[Key, Observed]) -> None:
+        wanted = FrozenOrderedDict(
+            (_about_key(key), seen) for key, seen in observed.items()
+        )
+        texts = _texts(
+            self.repository, kind=OUTCOMES, abouts=FrozenOrderedSet(wanted)
+        )
+        self._log.add(
+            FrozenOrderedDict(
+                (about, wire_observed(seen))
+                for about, seen in wanted.items()
+                if all(
+                    each.outcome != seen.outcome
+                    for each in _observed(texts.get(about, ""))
                 )
+            )
+        )
 
     def noted(
         self, keys: Iterable[Key]
     ) -> FrozenOrderedDict[Key, Noted | None]:
         wanted = FrozenOrderedDict((key, _about_key(key)) for key in keys)
-        texts = self._texts(FrozenOrderedSet(wanted.values()))
+        texts = _texts(
+            self.repository,
+            kind=OUTCOMES,
+            abouts=FrozenOrderedSet(wanted.values()),
+        )
         return FrozenOrderedDict(
             (key, agreed(_observed(texts.get(about, ""))))
             for key, about in wanted.items()

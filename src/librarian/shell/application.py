@@ -283,7 +283,7 @@ class Notes(Protocol):
 
 
 class OutcomeStore(Protocol):
-    def put(self, key: Key, *, observed: Observed) -> None: ...
+    def put(self, observed: Mapping[Key, Observed]) -> None: ...
 
     def noted(
         self, keys: Iterable[Key]

@@ -515,6 +515,17 @@ def test_an_outcome_observed_through_keys_reads_back_by_its_key() -> None:
     assert keys.outcome(unit) == observed
 
 
+def test_outcomes_observed_together_read_back_by_their_keys() -> None:
+    keys = _keys()
+    passed = Observed(outcome=Passed(), commit=Commit("c1"))
+    first, second = Key("5e" * 32), Key("6f" * 32)
+    keys.observe_all(FrozenOrderedDict(((first, passed), (second, passed))))
+    assert keys.outcomes((first, second)) == FrozenOrderedDict((
+        (first, passed),
+        (second, passed),
+    ))
+
+
 def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
     keys = _keys()
     seen, unseen = Key("5e" * 32), Key("6f" * 32)

@@ -268,8 +268,8 @@ def test_a_log_keeps_every_value_added(clones: Clones) -> None:
     about = _about(clones.ours, "a")
     log = _runs(clones.ours)
     assert log.get(about) == FrozenList[int]()
-    log.add(about, value=1)
-    log.add(about, value=2)
+    log.add(FrozenOrderedDict(((about, 1),)))
+    log.add(FrozenOrderedDict(((about, 2),)))
     assert log.get(about) == FrozenList((1, 2))
 
 
@@ -279,8 +279,8 @@ def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
     _latest(clones.ours).put(shared, value=1)
     _latest(clones.theirs).put(shared, value=2)
     _latest(clones.ours).put(ours, value=3)
-    _runs(clones.ours).add(shared, value=4)
-    _runs(clones.theirs).add(shared, value=5)
+    _runs(clones.ours).add(FrozenOrderedDict(((shared, 4),)))
+    _runs(clones.theirs).add(FrozenOrderedDict(((shared, 5),)))
     for repository in (clones.ours, clones.theirs, clones.ours):
         assert sync(
             repository, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
@@ -425,7 +425,7 @@ def test_a_fetch_takes_synced_notes_and_leaves_the_remote(
     ours = _about(clones.ours, "ours")
     _latest(clones.theirs).put(theirs, value=1)
     _latest(clones.ours).put(ours, value=2)
-    _runs(clones.theirs).add(theirs, value=3)
+    _runs(clones.theirs).add(FrozenOrderedDict(((theirs, 3),)))
     assert sync(
         clones.theirs, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
     ) == Synced(kinds=BOTH)
@@ -474,7 +474,7 @@ def test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone(
     clones: Clones,
 ) -> None:
     assert _outcome(clones.theirs) is None
-    Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
     _synced(clones.ours)
     _synced(clones.theirs)
     assert _outcome(clones.theirs) == FAILED
@@ -482,17 +482,17 @@ def test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone(
 
 def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
     outcomes = Outcomes(repository=clones.ours)
-    outcomes.put(UNIT, observed=FAILED)
+    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
     later = Observed(outcome=FAILED.outcome, commit=holds.Commit("c3"))
-    outcomes.put(UNIT, observed=later)
+    outcomes.put(FrozenOrderedDict(((UNIT, later),)))
     assert _outcome(clones.ours) == FAILED
 
 
 def test_two_clones_with_different_outcomes_read_as_non_deterministic(
     clones: Clones,
 ) -> None:
-    Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
-    Outcomes(repository=clones.theirs).put(UNIT, observed=PASSED)
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
+    Outcomes(repository=clones.theirs).put(FrozenOrderedDict(((UNIT, PASSED),)))
     for repository in (clones.ours, clones.theirs, clones.ours):
         _synced(repository)
     expected = NonDeterministic(observed=FrozenList((FAILED, PASSED)))
@@ -504,8 +504,8 @@ def test_two_clones_with_the_same_outcome_agree_on_one_observation(
     clones: Clones,
 ) -> None:
     again = Observed(outcome=FAILED.outcome, commit=holds.Commit("c9"))
-    Outcomes(repository=clones.ours).put(UNIT, observed=FAILED)
-    Outcomes(repository=clones.theirs).put(UNIT, observed=again)
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
+    Outcomes(repository=clones.theirs).put(FrozenOrderedDict(((UNIT, again),)))
     for repository in (clones.ours, clones.theirs, clones.ours):
         _synced(repository)
     assert _outcome(clones.ours) == FAILED
@@ -566,9 +566,9 @@ def test_the_outcomes_of_many_keys_read_back_in_one_pass(
     _noted_in_bulk(clones.ours, FrozenList((*wanted, *_many("b", UNWANTED))))
     outcomes = Outcomes(repository=clones.ours)
     failed, flaky, unknown = Key("f" * 64), Key("e" * 64), Key("d" * 64)
-    outcomes.put(failed, observed=FAILED)
-    outcomes.put(flaky, observed=FAILED)
-    outcomes.put(flaky, observed=PASSED)
+    outcomes.put(FrozenOrderedDict(((failed, FAILED),)))
+    outcomes.put(FrozenOrderedDict(((flaky, FAILED),)))
+    outcomes.put(FrozenOrderedDict(((flaky, PASSED),)))
     asked = FrozenList((*wanted, failed, flaky, unknown))
     started = perf_counter()
     found = outcomes.noted(asked)
@@ -587,3 +587,50 @@ def test_no_outcomes_noted_reads_every_key_as_none(clones: Clones) -> None:
     assert Outcomes(repository=clones.ours).noted(keys) == FrozenOrderedDict((
         (UNIT, None),
     ))
+
+
+OBSERVED_AT_ONCE: Final = 70_000
+OBSERVE_SECONDS: Final = 10.0
+
+
+def _notes_commits(repository: Repository) -> int:
+    found = repository.references.get(OUTCOMES_REF)
+    if found is None:
+        return 0
+    return sum(1 for _ in repository.walk(found.peel(Commit).id))
+
+
+def test_many_outcomes_observed_at_once_write_one_notes_commit(
+    clones: Clones,
+) -> None:
+    outcomes = Outcomes(repository=clones.ours)
+    same, changed = Key("f" * 64), Key("e" * 64)
+    outcomes.put(FrozenOrderedDict(((same, PASSED), (changed, FAILED))))
+    before = _notes_commits(clones.ours)
+    again = Observed(outcome=Passed(), commit=holds.Commit("c9"))
+    fresh = _many("a", OBSERVED_AT_ONCE - 2)
+    observed = FrozenOrderedDict((
+        *((key, PASSED) for key in fresh),
+        (same, again),
+        (changed, PASSED),
+    ))
+    started = perf_counter()
+    outcomes.put(observed)
+    assert perf_counter() - started < OBSERVE_SECONDS
+    assert _notes_commits(clones.ours) == before + 1
+    found = outcomes.noted(observed)
+    assert all(found.get(key) == PASSED for key in fresh)
+    assert found.get(same) == PASSED
+    assert found.get(changed) == NonDeterministic(
+        observed=FrozenList((FAILED, PASSED))
+    )
+
+
+def test_outcomes_already_noted_write_no_notes_commit(clones: Clones) -> None:
+    outcomes = Outcomes(repository=clones.ours)
+    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
+    before = _notes_commits(clones.ours)
+    later = Observed(outcome=FAILED.outcome, commit=holds.Commit("c3"))
+    outcomes.put(FrozenOrderedDict(((UNIT, later),)))
+    assert _notes_commits(clones.ours) == before
+    assert _outcome(clones.ours) == FAILED
