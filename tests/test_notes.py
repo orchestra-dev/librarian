@@ -1,4 +1,5 @@
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from hashlib import sha1
 from time import perf_counter
 from typing import Final, final
@@ -70,6 +71,7 @@ from librarian.shell.infrastructure.notes import (
     sync,
     synced_through,
 )
+from librarian.shell.infrastructure.notes import RUNS as RECORDED_RUNS
 from librarian.shell.interfaces.cli import OK, REFUSED, main
 from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
@@ -241,6 +243,27 @@ def test_a_session_notes_all_its_recordings_in_one_notes_commit(
     assert store.module(module_name(other.module)) == FrozenList((
         other.module,
     ))
+
+
+def test_recordings_of_a_case_from_two_trees_are_both_kept(
+    clones: Clones,
+) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    other = replace(CENTS, fingerprint=Digest("other tree"))
+    store.put(FrozenList((NOTED_RECORDING,)))
+    store.put(
+        FrozenList((replace(NOTED_RECORDING, cases=FrozenList((other,))),))
+    )
+    assert store.case(_named(CENTS)) == FrozenList((CENTS, other))
+
+
+def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    store.put(FrozenList((NOTED_RECORDING,)))
+    tip = _tip(clones.ours, RECORDED_RUNS)
+    store.put(FrozenList((NOTED_RECORDING,)))
+    assert _tip(clones.ours, RECORDED_RUNS) == tip
+    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
 
 
 def test_a_test_case_reads_as_absent_once_its_body_or_module_changes(
