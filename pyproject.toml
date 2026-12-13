@@ -124,6 +124,7 @@ markers = ["slow: runs only in the full profile"]
 
 [tool.mutmut]
 source_paths = ["src/"]
+also_copy = ["tools/"]
 pytest_add_cli_args = ["--hypothesis-profile=mutation", "-n", "0"]
 
 [tool.coverage.run]
