@@ -9,7 +9,7 @@ from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import Commit
-from librarian.core.keys import KeySession, Version
+from librarian.core.keys import KeySession, Part, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
 from librarian.core.recordings import CaseRecording, Recording
@@ -23,11 +23,12 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import KeyPath, config_settings, key_path
 from librarian.core.symbols import body_of, extract
-from librarian.core.tree import RepoPath, file_tree
+from librarian.core.tree import NotADirectory, RepoPath, Untracked, file_tree
 from librarian.core.units import (
     Check,
     Composed,
     InFile,
+    InPart,
     Interface,
     Local,
     Mutant,
@@ -356,13 +357,44 @@ def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
     assert _tooled(edited, "E501") == _tooled(_keys(), "E501")
 
 
-def test_a_local_unit_without_a_file_comes_back_unsupported() -> None:
-    keys = _keys()
-    subject: Subject = Whole()
+def _spanning(keys: Keys, subject: Subject) -> UnitKey:
     unit = Unit(check=_check(keys, _file_rule(keys, LONG)), subject=subject)
-    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
-        (unit, Unsupported(reach=Local(), subject=subject)),
-    ))
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def _in_part(keys: Keys, path: str) -> UnitKey:
+    return _spanning(keys, InPart(part=Part(path=repo_path(path))))
+
+
+def test_a_local_part_unit_key_follows_a_file_under_its_part() -> None:
+    edited = _keys((TEST_OTHER, "def test_other():\n    assert True\n"))
+    before = _in_part(_keys(), "tests")
+    assert isinstance(before, str)
+    assert _in_part(edited, "tests") != before
+
+
+def test_a_local_part_unit_key_stays_when_a_file_outside_it_changes() -> None:
+    edited = _keys(("c.py", "z = 4\n"))
+    assert _in_part(edited, "tests") == _in_part(_keys(), "tests")
+
+
+def test_a_local_part_unit_on_an_untracked_path_keys_as_untracked() -> None:
+    assert _in_part(_keys(), "nowhere") == Untracked(path=repo_path("nowhere"))
+
+
+def test_a_local_part_unit_on_a_file_keys_as_not_a_directory() -> None:
+    assert _in_part(_keys(), "a.py") == NotADirectory(path=repo_path("a.py"))
+
+
+def test_a_local_whole_unit_key_follows_any_tracked_file() -> None:
+    before = _spanning(_keys(), Whole())
+    assert isinstance(before, str)
+    assert _spanning(_keys(("c.py", "z = 4\n")), Whole()) != before
+    assert _spanning(_keys((TEST_OTHER, "x = 0\n")), Whole()) != before
+
+
+def test_a_local_whole_unit_keys_alike_over_unchanged_files() -> None:
+    assert _spanning(_keys(), Whole()) == _spanning(_keys(), Whole())
 
 
 def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
