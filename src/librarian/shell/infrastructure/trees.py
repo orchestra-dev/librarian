@@ -50,19 +50,9 @@ HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
 
 @final
 @record
-class Stamp:
-    mode: int
-    mtime_ns: int
-    ctime_ns: int
-    size: int
-    inode: int
-
-
-@final
-@record
 class Placed:
     path: str
-    stamp: Stamp
+    stamp: str
 
 
 @final
@@ -73,16 +63,14 @@ class TreeSync:
     removed: int
 
 
-MANIFEST: Final = TypeAdapter(Listed[Placed])
+type Manifest = Listed[Placed]
+MANIFEST: Final = TypeAdapter(Manifest)
 
 
-def _stamp(found: stat_result) -> Stamp:
-    return Stamp(
-        mode=found.st_mode,
-        mtime_ns=found.st_mtime_ns,
-        ctime_ns=found.st_ctime_ns,
-        size=found.st_size,
-        inode=found.st_ino,
+def _stamp(found: stat_result) -> str:
+    return (
+        f"{found.st_mode}:{found.st_mtime_ns}:{found.st_ctime_ns}"
+        f":{found.st_size}:{found.st_ino}"
     )
 
 
@@ -198,7 +186,7 @@ class TrackedTree:
     def _manifest(self) -> Path:
         return self.path / "tree.json"
 
-    def _known(self) -> FrozenOrderedDict[str, Stamp]:
+    def _known(self) -> FrozenOrderedDict[str, str]:
         data = read_optional(self._manifest)
         if data is None:
             return FrozenOrderedDict()
@@ -208,7 +196,7 @@ class TrackedTree:
             return FrozenOrderedDict()
         return FrozenOrderedDict((each.path, each.stamp) for each in placed)
 
-    def _recorded(self, placed: Mapping[str, Stamp]) -> None:
+    def _recorded(self, placed: Mapping[str, str]) -> None:
         staging = self.path / "tree.json.tmp"
         _ = staging.write_bytes(
             MANIFEST.dump_json(

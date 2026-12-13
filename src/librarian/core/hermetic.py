@@ -5,6 +5,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 HERMETIC_PLUGIN: Final = "librarian_hermetic"
+PYTEST: Final = FrozenList(("-m", "pytest"))
 NO_CACHE: Final = FrozenList(("-p", "no:cacheprovider"))
 SYSTEM_PATH: Final = "/usr/bin:/bin"
 LOCALE: Final = "C.UTF-8"
@@ -35,8 +36,7 @@ class Scratch:
 @record
 class TreeRun:
     root: PurePosixPath
-    python: PurePosixPath
-    pytest: FrozenList[str]
+    command: FrozenList[str]
     environment: FrozenOrderedDict[str, str]
 
 
@@ -70,8 +70,9 @@ def tree_run(
 ) -> TreeRun:
     return TreeRun(
         root=root,
-        python=venv / "bin" / "python",
-        pytest=FrozenList((
+        command=FrozenList((
+            str(venv / "bin" / "python"),
+            *PYTEST,
             *NO_CACHE,
             *(("-p", HERMETIC_PLUGIN) if plugins is not None else ()),
         )),

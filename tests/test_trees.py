@@ -197,8 +197,13 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
         ),
     ))
     assert found.root == PurePosixPath(tree.root)
-    assert found.python == PurePosixPath(tree.venv / "bin/python")
-    assert found.pytest == FrozenList(("-p", "no:cacheprovider"))
+    assert found.command == FrozenList((
+        str(tree.venv / "bin/python"),
+        "-m",
+        "pytest",
+        "-p",
+        "no:cacheprovider",
+    ))
     assert "PYTHONPATH" not in found.environment
     assert not Path(entry(found.environment, "HOME")).exists()
     assert _files(tree.root) == FrozenList((
@@ -218,7 +223,10 @@ def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
     installed = "lib/python3.15/site-packages/hypothesis-6.0.dist-info"
     (tree.venv / installed).mkdir(parents=True)
     found = _run(tree)
-    assert found.pytest == FrozenList((
+    assert found.command == FrozenList((
+        str(tree.venv / "bin/python"),
+        "-m",
+        "pytest",
         "-p",
         "no:cacheprovider",
         "-p",

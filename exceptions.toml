@@ -4,15 +4,3 @@ rule = "unused"
 names = ["Renewed.renewed", "ImpactView.affected"]
 reason = "external-caller: MCP clients read these keys from the tool results"
 
-
-[[exception]]
-path = "src/librarian/core/hermetic.py"
-rule = "unused"
-names = ["TreeRun.python"]
-reason = "external-caller: standards runs a tree's tests with this interpreter"
-
-[[exception]]
-path = "src/librarian/shell/infrastructure/trees.py"
-rule = "unused"
-names = ["Stamp.ctime_ns", "Stamp.inode"]
-reason = "a sync compares stamps whole, so these fields are read only by equality"
