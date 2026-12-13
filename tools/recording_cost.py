@@ -27,11 +27,11 @@ from tools.replay_report import LIMIT, Cost, overhead
 lazy from librarian.core.tree import RepoPath
 lazy from librarian.shell.interfaces.library import Keys
 
-RECORDER: Final = "src/librarian/shell/interfaces/recorder.py"
+RECORDER_MODULE: Final = "src/librarian/shell/interfaces/recorder.py"
 
 
 RECORDING_CODE: Final = FrozenList((
-    RECORDER,
+    RECORDER_MODULE,
     "src/librarian/shell/interfaces/recording.py",
 ))
 
@@ -95,11 +95,9 @@ def recording_keys(keys: Keys) -> FrozenList[Key] | None:
 
 def known(keys: Keys, *, wanted: Sequence[Key]) -> Noted | None:
     noted = FrozenList(keys.outcomes(wanted).values())
-    match noted:
-        case [first, *_] if None not in noted:
-            return first
-        case _:
-            return None
+    if None in noted:
+        return None
+    return next((each for each in noted if each is not None), None)
 
 
 def judged(cost: Cost, *, path: RepoPath) -> Outcome | None:

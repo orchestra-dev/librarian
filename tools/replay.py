@@ -51,8 +51,13 @@ from librarian.shell.application import (
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.wire import Listed
-from tools.recording_cost import RECORDER as RECORDER_PATH
-from tools.recording_cost import judged, known, noted_line, recording_keys
+from tools.recording_cost import (
+    RECORDER_MODULE,
+    judged,
+    known,
+    noted_line,
+    recording_keys,
+)
 from tools.replay_recorder import DUMP_ENV
 from tools.replay_report import (
     HEADER,
@@ -758,10 +763,10 @@ def _project_keys(project: Path) -> Keys:
 def _observed(
     keys: Keys, *, wanted: Sequence[Key], cost: Cost, at: str
 ) -> None:
-    match parse_path(RECORDER_PATH):
+    match parse_path(RECORDER_MODULE):
         case RepoPath() as path:
             outcome = judged(cost, path=path)
-        case InvalidPath() as failed:
+        case failed:
             raise SystemExit(str(failed))
     match outcome:
         case None:

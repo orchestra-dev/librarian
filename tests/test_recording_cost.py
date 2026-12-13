@@ -14,7 +14,7 @@ from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
-from tests.support import PROVENANCE, regular, repo_path, symbol
+from tests.support import PROVENANCE, entry, regular, repo_path, symbol
 from tools.recording_cost import judged, known, recording_keys
 from tools.replay_report import Cost
 
@@ -129,7 +129,7 @@ def test_the_cost_key_stays_when_code_the_recorder_never_reaches_changes() -> (
 
 
 def test_the_cost_key_follows_any_edit_to_the_recorder_files() -> None:
-    edited = _keys((RECORDING, f"{TEXTS[RECORDING]}\n\nLATER = 1\n"))
+    edited = _keys((RECORDING, f"{entry(TEXTS, RECORDING)}\n\nLATER = 1\n"))
     assert _recording_keys(edited) != _recording_keys(_keys())
 
 
@@ -152,7 +152,7 @@ def test_a_cost_is_unknown_when_new_recording_code_has_no_outcome() -> None:
     for key in _recording_keys(keys):
         keys.observe(key, observed=PASSED)
     grown = _keys(
-        (RECORDER, f"{TEXTS[RECORDER]}\n\ndef later():\n    return 1\n"),
+        (RECORDER, f"{entry(TEXTS, RECORDER)}\n\ndef later():\n    return 1\n"),
         outcomes=outcomes,
     )
     assert known(grown, wanted=_recording_keys(grown)) is None
