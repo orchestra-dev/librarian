@@ -54,7 +54,6 @@ CONTENDED_SECONDS: Final = 60.0
 BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
-MOVED: Final = "the notes ref moved while it was being written"
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RUNS, OUTCOMES)
@@ -296,13 +295,19 @@ def _same_outcome(noted: Sequence[WireObserved], value: WireObserved) -> bool:
     )
 
 
+@final
+class MovedNotesError(OSError):
+    def __init__(self, ref: str) -> None:
+        super().__init__(f"{ref} moved while librarian was writing to it")
+
+
 def _advanced(
     repository: Repository, *, ref: str, at: Oid | None, to: Oid
 ) -> None:
     with repository.transaction() as moving:
         moving.lock_ref(ref)
         if _tip(repository, ref=ref) != at:
-            raise GitError(MOVED)
+            raise MovedNotesError(ref)
         moving.set_target(ref, to)
 
 
