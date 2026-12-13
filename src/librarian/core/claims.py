@@ -13,7 +13,6 @@ from librarian.core.holds import (
     Aspect,
     Auto,
     BothWrite,
-    CheckRun,
     Hold,
     Read,
     Stated,
@@ -53,7 +52,6 @@ lazy from librarian.core.holds import (
     Claim,
     Commit,
     Conflict,
-    Holder,
     HoldId,
     Intent,
     Subject,
@@ -556,16 +554,6 @@ def touching(
     )
 
 
-def holder_name(holder: Holder) -> str:
-    match holder:
-        case Agent(name=name):
-            return name
-        case CheckRun(check=check):
-            return check
-        case _:
-            assert_never(holder)
-
-
 def part_of(subject: Subject, *, aspect: Aspect) -> str:
     match subject:
         case Setting():
@@ -588,7 +576,7 @@ def _why(intent: Intent) -> str:
 
 def describe(conflict: Conflict) -> str:
     claim = conflict.hold.claim
-    holder = holder_name(claim.holder)
+    holder = claim.holder.name
     why = _why(claim.intent)
     match conflict:
         case BothWrite(subject=subject, wanted=wanted, held=held):

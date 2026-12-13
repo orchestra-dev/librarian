@@ -10,26 +10,24 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import (
     Aspect,
-    CheckRun,
     Commit,
     Read,
     digested,
     read_digests,
     unit_key,
 )
-from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
+from librarian.core.keys import KeySession, Version
 from librarian.core.recordings import (
     CaseRecording,
+    ModuleRecording,
     Recording,
     case_ids,
     file_name,
-    reads_for_test,
 )
 from librarian.core.selection import (
     Closure,
     Graph,
     One,
-    UnknownName,
     Uses,
     all_symbols,
     import_graph,
@@ -41,6 +39,7 @@ from librarian.core.units import (
     InFile,
     Recorded,
     RuleTool,
+    Tool,
     ToolName,
     Unit,
     Unsupported,
@@ -67,13 +66,8 @@ lazy from librarian.core.tree import File
 lazy from librarian.core.units import Subject
 
 ROOT: Final = Path("/repo")
-RUN: Final = CheckRun(
-    check=CheckName("tests"),
-    scope=Scope(path=repo_path("tests"), part=None),
-    pins=FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
-)
 CHECK: Final = Check(
-    tool=units.Tool(name=ToolName("pytest"), version=Version("9")),
+    tool=Tool(name=ToolName("pytest"), version=Version("9")),
     rule=RuleTool(id="pytest"),
     config=FrozenList(),
     reach=Recorded(),
@@ -179,23 +173,6 @@ def _keyed_as(keys: Keys, unit: Unit, *, reads: Sequence[Read]) -> Key:
         reads=digested(reads, digests=digests),
         provenance=keys.session.provenance,
     )
-
-
-def _as_run(keys: Keys, test: File, *, recording: Recording | None) -> Key:
-    reads = reads_for_test(test, recording=recording, session=keys.session)
-    found = keys.key(RUN, reads=reads)
-    assert not isinstance(found, UnknownName)
-    return found
-
-
-def test_every_test_file_keys_by_the_reads_test_key_takes() -> None:
-    keys = _keys(recordings=RECORDINGS)
-    for name in TESTS:
-        test = _test(keys, name)
-        recording = RECORDINGS.get(test.path)
-        assert keys.test_key(RUN, test=test) == _as_run(
-            keys, test, recording=recording
-        )
 
 
 def test_a_recorded_unit_on_a_test_file_comes_back_unsupported() -> None:
@@ -459,29 +436,35 @@ def _pair_recording(source: str = PAIR_TEST) -> Recording:
     )
 
 
-def _test_key(
+type Ran = tuple[ModuleRecording, FrozenList[CaseRecording]]
+
+
+def _ran(
     sources: Mapping[str, str],
     *,
     recordings: Mapping[RepoPath, Recording],
     noted: Iterable[Recording],
     edges: Sequence[Edge] = CASE_EDGES,
-) -> Key:
+) -> Ran | None:
     keys = _keys(sources, recordings, edges, noted)
-    return keys.test_key(RUN, test=tracked_file(keys.tree, CASES_TEST))
+    found = keys.recording(repo_path(CASES_TEST))
+    return (found.module, found.cases) if found is not None else None
 
 
-def test_a_clone_with_only_the_shared_notes_keys_a_test_file_alike() -> None:
+def test_a_clone_with_only_the_shared_notes_reads_a_test_files_recording() -> (
+    None
+):
     recording = _pair_recording()
-    recorded = _test_key(
+    recorded = _ran(
         PAIR_SOURCES,
         recordings=FrozenOrderedDict(((recording.test, recording),)),
         noted=(recording,),
     )
     assert (
-        _test_key(PAIR_SOURCES, recordings=UNRECORDED, noted=(recording,))
+        _ran(PAIR_SOURCES, recordings=UNRECORDED, noted=(recording,))
         == recorded
     )
-    assert _test_key(PAIR_SOURCES, recordings=UNRECORDED, noted=()) != recorded
+    assert _ran(PAIR_SOURCES, recordings=UNRECORDED, noted=()) != recorded
 
 
 HELPERS: Final = (
@@ -498,34 +481,32 @@ def test_a_class_pytest_skips_keeps_the_notes_recording(helper: str) -> None:
     source = f"{PAIR_TEST}\n\n{helper}"
     recording = _pair_recording(source)
     helped = FrozenOrderedDict({**PAIR_SOURCES, CASES_TEST: source})
-    assert _test_key(
-        helped, recordings=UNRECORDED, noted=(recording,)
-    ) == _test_key(
+    assert _ran(helped, recordings=UNRECORDED, noted=(recording,)) == _ran(
         helped,
         recordings=FrozenOrderedDict(((recording.test, recording),)),
         noted=(recording,),
     )
 
 
-def test_a_test_file_with_an_unrecorded_test_keys_statically() -> None:
+def test_a_test_file_with_an_unrecorded_test_reads_no_noted_recording() -> None:
     added = FrozenOrderedDict({
         **PAIR_SOURCES,
         CASES_TEST: f"{PAIR_TEST}\n\ndef test_again():\n    assert double(2)\n",
     })
-    assert _test_key(
-        added, recordings=UNRECORDED, noted=(_pair_recording(),)
-    ) == _test_key(added, recordings=UNRECORDED, noted=())
+    assert (
+        _ran(added, recordings=UNRECORDED, noted=(_pair_recording(),)) is None
+    )
 
 
-def test_a_clone_with_only_the_notes_keys_parametrized_cases_alike() -> None:
-    assert _test_key(
+def test_a_clone_with_only_the_notes_reads_parametrized_cases_alike() -> None:
+    assert _ran(
         CASE_SOURCES, recordings=UNRECORDED, noted=CASE_RECORDINGS.values()
-    ) == _test_key(
+    ) == _ran(
         CASE_SOURCES, recordings=CASE_RECORDINGS, noted=CASE_RECORDINGS.values()
     )
 
 
-def test_a_clone_with_only_the_notes_keys_a_based_test_class_alike() -> None:
+def test_a_clone_with_only_the_notes_reads_a_based_test_class_alike() -> None:
     source = f"class Base:\n    pass\n\n\n{PAIR_TEST}".replace(
         "class TestTriple:", "class TestTriple(Base):"
     )
@@ -540,9 +521,9 @@ def test_a_clone_with_only_the_notes_keys_a_based_test_class_alike() -> None:
         ),
     ))
     recording = _pair_recording(source)
-    assert _test_key(
+    assert _ran(
         based, recordings=UNRECORDED, noted=(recording,), edges=edges
-    ) == _test_key(
+    ) == _ran(
         based,
         recordings=FrozenOrderedDict(((recording.test, recording),)),
         noted=(recording,),

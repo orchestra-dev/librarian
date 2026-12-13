@@ -9,15 +9,7 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind, of_kinds
 from librarian.core.grouping import group
-from librarian.core.holds import (
-    Aspect,
-    CheckRun,
-    Commit,
-    Read,
-    digested,
-    keyed,
-    read_digests,
-)
+from librarian.core.holds import Aspect, Commit, Read
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -41,7 +33,7 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import File, RepoPath
 from librarian.core.units import NamedTest, UnknownTest
-lazy from librarian.core.keys import Key, KeySession
+lazy from librarian.core.keys import KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree
@@ -95,20 +87,6 @@ class Recording:
     commit: Commit
     module: ModuleRecording
     cases: FrozenList[CaseRecording]
-
-    @property
-    def symbols(self) -> FrozenOrderedSet[SymbolId]:
-        return FrozenOrderedSet((
-            *self.module.symbols,
-            *(symbol for each in self.cases for symbol in each.symbols),
-        ))
-
-    @property
-    def opened(self) -> FrozenOrderedSet[RepoPath]:
-        return FrozenOrderedSet((
-            *self.module.opened,
-            *(path for each in self.cases for path in each.opened),
-        ))
 
     def running(self, symbol: SymbolId) -> FrozenList[CaseRecording]:
         if symbol in self.module.symbols:
@@ -434,29 +412,12 @@ def _recorded(
     ))
 
 
-def _static(test: File, *, tree: FileTree) -> FrozenList[Read]:
+def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
     uses = Uses(of=Defines(of=Exactly(file=test)), within=all_symbols(tree))
     return FrozenList((
         Read(selection=Exactly(file=test), aspect=Aspect.BODY),
         Read(selection=Closure(step=uses), aspect=Aspect.BODY),
     ))
-
-
-def reads_for_test(
-    test: File, *, recording: Recording | None, session: KeySession
-) -> FrozenList[Read]:
-    match recording:
-        case Recording(content=content) if content == session.content(
-            test.path
-        ):
-            return _recorded(
-                (Read(selection=Exactly(file=test), aspect=Aspect.BODY),),
-                symbols=recording.symbols,
-                opened=recording.opened,
-                session=session,
-            )
-        case _:
-            return _static(test, tree=session.tree)
 
 
 def _in_classes(scope: SymbolId | None, *, graph: Graph) -> bool:
@@ -557,117 +518,6 @@ def reads_for_named(
 ) -> FrozenList[Read]:
     match ran, session.graph.by_id.get(_toplevel(file.path)):
         case (None, _) | (_, None):
-            return _static(file, tree=session.tree)
+            return static_reads(file, tree=session.tree)
         case found, toplevel:
             return reads_for_case(toplevel, ran=found, session=session)
-
-
-@final
-@record
-class Covered:
-    symbol: Symbol
-    tests: FrozenOrderedSet[File]
-
-
-@final
-@record
-class Uncovered:
-    symbol: Symbol
-
-
-type Coverage = Covered | Uncovered
-
-
-@final
-@record
-class Coverages:
-    recordings: FrozenOrderedDict[File, Recording]
-    symbols: FrozenList[Coverage]
-
-
-def _coverage(symbol: Symbol, *, tests: OrderedSet[File]) -> Coverage:
-    if not tests:
-        return Uncovered(symbol=symbol)
-    return Covered(symbol=symbol, tests=FrozenOrderedSet(tests))
-
-
-def coverages(
-    symbols: Sequence[Symbol],
-    *,
-    recordings: Sequence[Recording],
-    tree: FileTree,
-) -> Coverages:
-    tests = FrozenOrderedDict(
-        (test, recording)
-        for recording in recordings
-        if isinstance(test := tree.file(recording.test), File)
-    )
-    ran = group(
-        FrozenList(
-            (symbol_id, test)
-            for test, recording in tests.items()
-            for symbol_id in recording.symbols
-        )
-    )
-    return Coverages(
-        recordings=tests,
-        symbols=FrozenList(
-            _coverage(symbol, tests=ran.get(symbol.id, FrozenOrderedSet()))
-            for symbol in symbols
-        ),
-    )
-
-
-def _tests(coverage: Coverage) -> OrderedSet[File]:
-    match coverage:
-        case Covered(tests=tests):
-            return tests
-        case Uncovered():
-            return FrozenOrderedSet()
-        case _:
-            assert_never(coverage)
-
-
-def covered_keys(
-    run: CheckRun, *, coverages: Coverages, session: KeySession
-) -> FrozenOrderedDict[Symbol, Key]:
-    tested = FrozenOrderedDict(
-        (test, reads_for_test(test, recording=recording, session=session))
-        for test, recording in coverages.recordings.items()
-    )
-    owned = FrozenOrderedDict(
-        (each, Read(selection=One(symbol=each.symbol), aspect=Aspect.BODY))
-        for each in coverages.symbols
-    )
-    digests = read_digests(
-        FrozenList(chain(owned.values(), *tested.values())), session=session
-    )
-    tests = FrozenOrderedDict(
-        (
-            test,
-            keyed(
-                run,
-                reads=digested(reads, digests=digests),
-                provenance=session.provenance,
-            ),
-        )
-        for test, reads in tested.items()
-    )
-    return FrozenOrderedDict(
-        (
-            each.symbol,
-            keyed(
-                run,
-                reads=FrozenList((
-                    *digested((own,), digests=digests),
-                    *(
-                        key
-                        for test in _tests(each)
-                        if (key := tests.get(test)) is not None
-                    ),
-                )),
-                provenance=session.provenance,
-            ),
-        )
-        for each, own in owned.items()
-    )

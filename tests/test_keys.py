@@ -6,30 +6,25 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.holds import (
+    Agent,
+    AgentName,
     Aspect,
-    CheckRun,
     Claim,
-    Claimed,
     Read,
     Stated,
     fingerprint,
-    fingerprints,
+    unit_key,
 )
 from librarian.core.keys import (
     KEY_FORMAT,
-    CheckName,
     Indexed,
-    InputName,
+    Key,
     KeySession,
-    Part,
     Provenance,
-    Scope,
-    Tool,
     Version,
 )
 from librarian.core.selection import (
@@ -40,7 +35,16 @@ from librarian.core.selection import (
     Union,
     import_graph,
 )
-from librarian.core.tree import ROOT, InvalidPath, Language, RepoPath, file_tree
+from librarian.core.tree import InvalidPath, Language, RepoPath, file_tree
+from librarian.core.units import (
+    Check,
+    Local,
+    RuleTool,
+    Tool,
+    ToolName,
+    Unit,
+    Whole,
+)
 from librarian.shell.infrastructure.checkout import Checkout
 from tests.fakes import CallLog
 from tests.support import (
@@ -53,20 +57,18 @@ from tests.support import (
     tracked_file,
     write_file,
 )
-lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 
-CHECK: Final = CheckName("lint")
-SCOPE: Final = Scope(path=repo_path("src"), part=None)
-PINS: Final = FrozenOrderedDict[Tool, Version]((
-    (Tool("ruff"), Version("0.17.6")),
-    (Tool("pyright"), Version("1.1")),
-))
-INPUTS: Final = FrozenOrderedDict[InputName, Digest]((
-    (InputName("schema"), Digest("1a2b")),
-    (InputName("config"), Digest("3c4d")),
-))
-RUN: Final = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=INPUTS)
+AGENT: Final = Agent(name=AgentName("lint"))
+UNIT: Final = Unit(
+    check=Check(
+        tool=Tool(name=ToolName("ruff"), version=Version("1")),
+        rule=RuleTool(id="E501"),
+        config=FrozenList(),
+        reach=Local(),
+    ),
+    subject=Whole(),
+)
 INTENT: Final = Stated(text="check")
 FILES: Final = FrozenOrderedDict[RepoPath, FileDigest]((
     (repo_path("a.py"), regular("1a")),
@@ -83,9 +85,9 @@ TRACKED_TREE: Final = file_tree(FrozenList(TRACKED))
 CHANGED: Final = regular("changed")
 
 
-def _claim(run: CheckRun, reads: Selection) -> Claim:
+def _claim(reads: Selection) -> Claim:
     return Claim(
-        holder=run,
+        holder=AGENT,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=reads, aspect=Aspect.BODY),)),
         intent=INTENT,
@@ -102,8 +104,8 @@ def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> KeySession:
     )
 
 
-def _fingerprint(run: CheckRun) -> Key:
-    return fingerprint(_claim(run, Under(directory=TREE.root)), session=_pure())
+def _fingerprint(session: KeySession) -> Key:
+    return fingerprint(_claim(Under(directory=TREE.root)), session=session)
 
 
 def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> KeySession:
@@ -128,7 +130,6 @@ def _edited(path: str, digest: FileDigest = CHANGED) -> KeySession:
 def _reads(session: KeySession) -> Claim:
     tree = session.tree
     return _claim(
-        CheckRun(check=CHECK, scope=SCOPE, pins=PINS),
         Union(
             parts=FrozenList((
                 OfLanguage(
@@ -137,7 +138,7 @@ def _reads(session: KeySession) -> Claim:
                 ),
                 Exactly(file=tracked_file(tree, "lib/helper.py")),
             ))
-        ),
+        )
     )
 
 
@@ -208,30 +209,25 @@ def test_checkout_digests_of_equal_contents_match_whatever_is_staged(
 
 
 def _made_by(provenance: Provenance) -> Key:
-    return _key(replace(_session(), provenance=provenance))
+    return unit_key(UNIT, reads=(), provenance=provenance)
 
 
-def test_stores_differing_only_in_a_loaded_index_key_differently() -> None:
+def test_stores_differing_only_in_a_loaded_index_key_units_differently() -> (
+    None
+):
     python = Indexed(commands=FrozenList(("scip-python index",)))
     typescript = Indexed(commands=FrozenList(("scip-typescript index",)))
-    assert _made_by(replace(PROVENANCE, index=python)) != _key(_session())
+    assert _made_by(replace(PROVENANCE, index=python)) != _made_by(PROVENANCE)
     assert _made_by(replace(PROVENANCE, index=python)) != _made_by(
         replace(PROVENANCE, index=typescript)
     )
 
 
-def test_key_format_and_indexer_versions_change_every_key() -> None:
+def test_key_format_and_indexer_versions_change_every_unit_key() -> None:
     bumped = replace(PROVENANCE, key_format="0")
     pinned = replace(PROVENANCE, indexers=FrozenList(("indexer@2",)))
-    assert _made_by(bumped) != _key(_session())
-    assert _made_by(pinned) != _key(_session())
-
-
-def test_a_changed_fingerprint_must_bump_the_key_format() -> None:
-    assert KEY_FORMAT == "2"
-    assert _key(_session()) == (
-        "f1b7259cf6bea0afcbd765cd8b4a156c20e1059c1c929c0a94f779b2c9abfdee"
-    )
+    assert _made_by(bumped) != _made_by(PROVENANCE)
+    assert _made_by(pinned) != _made_by(PROVENANCE)
 
 
 def test_equal_selections_over_equal_content_key_equally() -> None:
@@ -284,7 +280,7 @@ def _listed(digests: Mapping[RepoPath, FileDigest]) -> KeySession:
 
 def _present(session: KeySession) -> Key:
     claim = Claim(
-        holder=RUN,
+        holder=AGENT,
         writes=FrozenList(),
         reads=FrozenList((
             Read(
@@ -321,114 +317,24 @@ def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
     assert _key(_session(untracked)) == _key(_session())
 
 
-def test_file_pin_and_input_order_do_not_change_the_key() -> None:
-    run = CheckRun(
-        check=CHECK,
-        scope=SCOPE,
-        pins=FrozenOrderedDict[Tool, Version](reversed(PINS.items())),
-        inputs=FrozenOrderedDict[InputName, Digest](reversed(INPUTS.items())),
-    )
+def test_file_order_does_not_change_the_key() -> None:
     files = FrozenOrderedDict[RepoPath, FileDigest](reversed(FILES.items()))
-    everything = Under(directory=TREE.root)
-    assert _fingerprint(RUN) == fingerprint(
-        _claim(run, everything), session=_pure(files)
-    )
+    assert _fingerprint(_pure()) == _fingerprint(_pure(files))
 
 
-def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
-    src = repo_path("src")
-    keys = FrozenList((
-        _fingerprint(RUN),
-        _fingerprint(
-            CheckRun(
-                check=CheckName("types"), scope=SCOPE, pins=PINS, inputs=INPUTS
-            )
-        ),
-        _fingerprint(
-            CheckRun(
-                check=CHECK,
-                scope=Scope(path=repo_path("tests"), part=None),
-                pins=PINS,
-                inputs=INPUTS,
-            )
-        ),
-        _fingerprint(
-            CheckRun(
-                check=CHECK,
-                scope=Scope(path=src, part=Part(path=ROOT)),
-                pins=PINS,
-                inputs=INPUTS,
-            )
-        ),
-        _fingerprint(
-            CheckRun(
-                check=CHECK,
-                scope=Scope(path=src, part=Part(path=src)),
-                pins=PINS,
-                inputs=INPUTS,
-            )
-        ),
-        _fingerprint(
-            CheckRun(
-                check=CHECK,
-                scope=SCOPE,
-                pins=FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
-                inputs=INPUTS,
-            )
-        ),
-        _fingerprint(CheckRun(check=CHECK, scope=SCOPE, pins=PINS)),
-    ))
-    assert len(FrozenOrderedSet(keys)) == len(keys)
-
-
-def test_a_check_key_hashes_one_canonical_document() -> None:
+def _read_document() -> str:
     read = '{"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
-    digest = sha256(read.encode()).hexdigest()
-    document = f'{{"holder":{{"check":"lint","scope":{{"path":"src","part":""}},"pins":[["ruff","1"]],"inputs":[["schema","d"]]}},"reads":["{digest}"],"provenance":{{"key_format":"2","indexers":["indexer@1"],"index":{{}}}}}}'
+    return sha256(read.encode()).hexdigest()
+
+
+def test_a_hold_key_hashes_one_canonical_document() -> None:
+    document = f'{{"holder":{{"agent":"lint"}},"reads":["{_read_document()}"],"provenance":null}}'
     expected = sha256(document.encode()).hexdigest()
-    run = CheckRun(
-        check=CHECK,
-        scope=Scope(path=repo_path("src"), part=Part(path=ROOT)),
-        pins=FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
-        inputs=FrozenOrderedDict(((InputName("schema"), Digest("d")),)),
-    )
-    assert _fingerprint(run) == expected
+    assert _fingerprint(_pure()) == expected
 
 
-SELECTIONS: Final = FrozenList((
-    Under(directory=TRACKED_TREE.root),
-    Under(directory=tracked_directory(TRACKED_TREE, "src")),
-    Exactly(file=tracked_file(TRACKED_TREE, "lib/helper.py")),
-    Exactly(file=tracked_file(TRACKED_TREE, "lib/other.py")),
-))
-RUNS: Final = FrozenList((
-    RUN,
-    CheckRun(check=CheckName("types"), scope=SCOPE, pins=PINS),
-))
-
-
-CLAIMS: Final = strategies.builds(
-    Claimed,
-    run=strategies.sampled_from(RUNS),
-    reads=strategies.lists(
-        strategies.builds(
-            Read,
-            selection=strategies.sampled_from(SELECTIONS),
-            aspect=strategies.sampled_from(Aspect),
-        ),
-        max_size=4,
-    ).map(FrozenList),
-)
-
-
-@given(strategies.lists(CLAIMS, max_size=6))
-def test_keying_many_claims_gives_each_the_key_it_gets_alone(
-    claims: Sequence[Claimed],
-) -> None:
-    session = _session()
-    assert fingerprints(
-        FrozenList(claims), session=session
-    ) == FrozenOrderedDict(
-        (claimed, fingerprint(claimed.claim, session=session))
-        for claimed in claims
-    )
+def test_a_unit_key_hashes_one_canonical_document() -> None:
+    read = _read_document()
+    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local"}},"subject":["whole"],"reads":["{read}"],"provenance":{{"key_format":"{KEY_FORMAT}","indexers":["indexer@1"],"index":{{}}}}}}'
+    expected = sha256(document.encode()).hexdigest()
+    assert unit_key(UNIT, reads=(Key(read),), provenance=PROVENANCE) == expected

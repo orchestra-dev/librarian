@@ -1,4 +1,4 @@
-from dataclasses import asdict, field, replace
+from dataclasses import asdict, replace
 from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
@@ -10,7 +10,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest, FileDigest
-from librarian.core.keys import InputName, Key
+from librarian.core.keys import Key
 from librarian.core.selection import (
     Exactly,
     One,
@@ -50,14 +50,7 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core import units
-lazy from librarian.core.keys import (
-    CheckName,
-    KeySession,
-    Provenance,
-    Scope,
-    Tool,
-    Version,
-)
+lazy from librarian.core.keys import KeySession, Provenance
 lazy from librarian.core.selection import Graph, Node, Selection
 lazy from librarian.core.symbols import (
     Symbol,
@@ -134,41 +127,11 @@ class Agent:
 
 @final
 @record
-class CheckRun:
-    check: CheckName
-    scope: Scope
-    pins: FrozenOrderedDict[Tool, Version]
-    inputs: FrozenOrderedDict[InputName, Digest] = field(
-        default_factory=FrozenOrderedDict[InputName, Digest]
-    )
-
-
-type Holder = Agent | CheckRun
-
-
-@final
-@record
 class Claim:
-    holder: Holder
+    holder: Agent
     writes: FrozenList[Write]
     reads: FrozenList[Read]
     intent: Intent
-
-
-@final
-@record
-class Claimed:
-    run: CheckRun
-    reads: FrozenList[Read]
-
-    @property
-    def claim(self) -> Claim:
-        return Claim(
-            holder=self.run,
-            writes=FrozenList(),
-            reads=self.reads,
-            intent=Stated(text="check"),
-        )
 
 
 @final
@@ -197,7 +160,7 @@ class BothWrite:
 class WriteUnderRead:
     hold: Hold
     subject: Subject
-    writer: Holder
+    writer: Agent
 
 
 type Conflict = BothWrite | WriteUnderRead
@@ -416,22 +379,6 @@ class _AgentDocument:
 
 @final
 @record
-class _ScopeDocument:
-    path: str
-    part: str | None
-
-
-@final
-@record
-class _CheckDocument:
-    check: CheckName
-    scope: _ScopeDocument
-    pins: FrozenList[tuple[Tool, Version]]
-    inputs: FrozenList[tuple[InputName, Digest]]
-
-
-@final
-@record
 class _UnitCheckDocument:
     tool: str
     version: str
@@ -468,9 +415,9 @@ class _ReadDocument:
 @final
 @record
 class _Document:
-    holder: _AgentDocument | _CheckDocument
+    holder: _AgentDocument
     reads: FrozenList[Key]
-    provenance: Provenance | None
+    provenance: None
 
 
 def _setting_order(document: _SettingDocument) -> tuple[str, str]:
@@ -529,22 +476,6 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
             return FrozenList(("mutant", str(symbol.id), mutation))
         case _:
             assert_never(subject)
-
-
-def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
-    match holder:
-        case Agent(name=name):
-            return _AgentDocument(agent=name)
-        case CheckRun(check=check, scope=scope, pins=pins, inputs=inputs):
-            part = str(scope.part.path) if scope.part is not None else None
-            return _CheckDocument(
-                check=check,
-                scope=_ScopeDocument(path=str(scope.path), part=part),
-                pins=FrozenList(sorted(pins.items())),
-                inputs=FrozenList(sorted(inputs.items())),
-            )
-        case _:
-            assert_never(holder)
 
 
 def _members(symbol: Symbol, *, graph: Graph) -> FrozenList[str]:
@@ -633,17 +564,6 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
     )
 
 
-def keyed(
-    holder: Holder, *, reads: Sequence[Key], provenance: Provenance | None
-) -> Key:
-    document = _Document(
-        holder=_holder(holder),
-        reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-        provenance=provenance,
-    )
-    return _digest(document)
-
-
 def unit_key(
     unit: Unit, *, reads: Sequence[Key], provenance: Provenance
 ) -> Key:
@@ -674,43 +594,20 @@ def digested(
     )
 
 
-def fingerprints(
-    claims: Sequence[Claimed], *, session: KeySession
-) -> FrozenOrderedDict[Claimed, Key]:
-    digests = read_digests(
-        FrozenList(read for claimed in claims for read in claimed.reads),
-        session=session,
-    )
-    return FrozenOrderedDict(
-        (
-            claimed,
-            keyed(
-                claimed.run,
-                reads=digested(claimed.reads, digests=digests),
-                provenance=session.provenance,
-            ),
-        )
-        for claimed in claims
-    )
-
-
-def _provenance(holder: Holder, *, session: KeySession) -> Provenance | None:
-    match holder:
-        case Agent():
-            return None
-        case CheckRun():
-            return session.provenance
-        case _:
-            assert_never(holder)
-
-
 def fingerprint(claim: Claim, *, session: KeySession) -> Key:
-    return keyed(
-        claim.holder,
-        reads=FrozenList(
-            _read_digest(read, session=session) for read in claim.reads
-        ),
-        provenance=_provenance(claim.holder, session=session),
+    return _digest(
+        _Document(
+            holder=_AgentDocument(agent=claim.holder.name),
+            reads=FrozenList(
+                sorted(
+                    FrozenOrderedSet(
+                        _read_digest(read, session=session)
+                        for read in claim.reads
+                    )
+                )
+            ),
+            provenance=None,
+        )
     )
 
 

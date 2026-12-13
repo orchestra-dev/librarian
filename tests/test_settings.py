@@ -8,8 +8,9 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.holds import (
+    Agent,
+    AgentName,
     Aspect,
-    CheckRun,
     Claim,
     Read,
     Stated,
@@ -18,12 +19,10 @@ from librarian.core.holds import (
 from librarian.core.indexers import INDEXER_PINS
 from librarian.core.keys import (
     KEY_FORMAT,
-    CheckName,
     Indexed,
     KeySession,
     NameMatched,
     Provenance,
-    Scope,
 )
 from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since
@@ -50,7 +49,7 @@ from librarian.core.settings import (
     config_settings,
     key_path,
 )
-from librarian.core.tree import ROOT, RepoPath, file_tree
+from librarian.core.tree import RepoPath, file_tree
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
@@ -102,11 +101,7 @@ name = "pydantic"
 version = "2.0"
 """
 TWICE: Final = LOCK + '\n[[package]]\nname = "ruff"\nversion = "0.2"\n'
-RUN: Final = CheckRun(
-    check=CheckName("lint"),
-    scope=Scope(path=ROOT, part=None),
-    pins=FrozenOrderedDict(),
-)
+RUN: Final = Agent(name=AgentName("lint"))
 TREE: Final = file_tree(FrozenList((repo_path(PYPROJECT), repo_path("a.py"))))
 
 

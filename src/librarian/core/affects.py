@@ -9,7 +9,7 @@ lazy from std.collections import OrderedSet
 from librarian.core.claims import hold_of
 from librarian.core.digests import Digest
 from librarian.core.holds import written
-from librarian.core.recordings import reads_for_test
+from librarian.core.recordings import static_reads
 from librarian.core.selection import select, symbols_of
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import File, Language, Role
@@ -72,7 +72,7 @@ def _reaches(
     tree, graph = session.tree, session.graph
     return any(
         symbol.id in writes
-        for read in reads_for_test(test, recording=None, session=session)
+        for read in static_reads(test, tree=tree)
         for symbol in symbols_of(select(read.selection, tree=tree, graph=graph))
     )
 

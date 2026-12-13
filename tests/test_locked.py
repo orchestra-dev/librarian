@@ -5,15 +5,16 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.holds import (
+    Agent,
+    AgentName,
     Aspect,
-    CheckRun,
     Claim,
     Read,
     Stated,
     fingerprint,
 )
 from librarian.core.imports import Ecosystem, PartyUsers, ThirdParty, resolved
-from librarian.core.keys import CheckName, KeySession, Scope
+from librarian.core.keys import KeySession
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import (
     NO_ENVIRONMENT,
@@ -41,7 +42,7 @@ from librarian.core.selection import (
 from librarian.core.settings import Setting, config_settings
 from librarian.core.symbols import extract
 from librarian.core.sync import parsed
-from librarian.core.tree import ROOT, file_tree
+from librarian.core.tree import file_tree
 from librarian.shell.manifests import read_config
 from tests.support import (
     PROVENANCE,
@@ -144,11 +145,7 @@ LOCAL: Final = FrozenList((
     FileImport(path="pkg/src/pkg/models.py", target="pkg/src/pkg/lint.py"),
     FileImport(path="pkg/src/pkg/plain.py", target="pkg/src/pkg/__init__.py"),
 ))
-RUN: Final = CheckRun(
-    check=CheckName("lint"),
-    scope=Scope(path=ROOT, part=None),
-    pins=FrozenOrderedDict(),
-)
+RUN: Final = Agent(name=AgentName("lint"))
 
 
 def _packages() -> PackageGraph:

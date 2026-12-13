@@ -1,27 +1,25 @@
 from dataclasses import replace
 from pathlib import Path
-from time import perf_counter
 from typing import Final
+lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import symbols
 from librarian.core.digests import Digest
-from librarian.core.holds import Aspect, CheckRun, Claimed, Commit, Read
-from librarian.core.keys import (
-    KEY_FORMAT,
-    CheckName,
-    InputName,
-    Key,
-    KeySession,
-    Part,
-    Scope,
-    Tool,
-    Version,
+from librarian.core.holds import (
+    Agent,
+    AgentName,
+    Aspect,
+    Claim,
+    Commit,
+    Read,
+    Stated,
+    fingerprint,
 )
+from librarian.core.keys import KEY_FORMAT, Key, KeySession
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Observed, Passed
-from librarian.core.recordings import Coverages, Covered, Recording, Uncovered
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
     ByPath,
@@ -32,7 +30,6 @@ from librarian.core.selection import (
     ImportedBy,
     Imports,
     Locked,
-    Named,
     OfRole,
     One,
     Settings,
@@ -42,7 +39,7 @@ from librarian.core.selection import (
     import_graph,
 )
 from librarian.core.settings import KeyPath, config_settings, key_path
-from librarian.core.symbols import TOPLEVEL, extract
+from librarian.core.symbols import extract
 from librarian.core.tree import (
     Directory,
     Fault,
@@ -62,27 +59,20 @@ from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
     PROVENANCE,
     entry,
-    module_ran,
-    ran_case,
     regular,
     repo_path,
     symbol,
     tracked_file,
 )
-lazy from librarian.core.selection import Selection, UnknownName
+lazy from librarian.core.selection import Selection
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import File
 
 ROOT: Final = Path("/repo")
-CHECK: Final = CheckName("lint")
 FILES: Final = (("a.py", "1a"), ("b.py", "2b"), ("tests/test_a.py", "3c"))
 
 
-SCOPE: Final = Scope(path=repo_path("src"), part=None)
-PINS: Final = FrozenOrderedDict[Tool, Version]((
-    (Tool("ruff"), Version("0.17.6")),
-))
-RUN: Final = CheckRun(check=CHECK, scope=SCOPE, pins=PINS)
+AGENT: Final = Agent(name=AgentName("lint"))
 
 
 def _session() -> KeySession:
@@ -152,8 +142,18 @@ def _body(selection: Selection) -> FrozenList[Read]:
     return FrozenList((Read(selection=selection, aspect=Aspect.BODY),))
 
 
-def _key(keys: Keys, selection: Selection) -> Key | UnknownName:
-    return keys.key(RUN, reads=_body(selection))
+def _read_key(keys: Keys, reads: Sequence[Read]) -> Key:
+    claim = Claim(
+        holder=AGENT,
+        writes=FrozenList(),
+        reads=FrozenList(reads),
+        intent=Stated(text="check"),
+    )
+    return fingerprint(claim, session=keys.session)
+
+
+def _key(keys: Keys, selection: Selection) -> Key:
+    return _read_key(keys, _body(selection))
 
 
 def test_keys_outside_a_repository_is_none() -> None:
@@ -267,30 +267,6 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
         ),
     ))
     assert refreshed == replace(keys, librarian=edited, synced=_synced("9z"))
-
-
-def _digested(keys: Keys, digest: Digest) -> Key | UnknownName:
-    inputs = FrozenOrderedDict(((InputName("schema"), digest),))
-    run = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=inputs)
-    return keys.key(run, reads=_body(_exactly(keys, "a.py")))
-
-
-def test_an_input_digest_changes_the_key() -> None:
-    keys = _keys()
-    first = _digested(keys, Digest("1a2b"))
-    assert _digested(keys, Digest("1a2b")) == first
-    assert _digested(keys, Digest("3c4d")) != first
-
-
-def test_a_scope_in_a_part_keys_apart_from_one_without() -> None:
-    keys = _keys()
-    reads = _body(_exactly(keys, "a.py"))
-    path = repo_path("tests")
-    alone = CheckRun(check=CHECK, scope=Scope(path=path, part=None), pins=PINS)
-    within = CheckRun(
-        check=CHECK, scope=Scope(path=path, part=Part(path=path)), pins=PINS
-    )
-    assert keys.key(alone, reads=reads) != keys.key(within, reads=reads)
 
 
 def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
@@ -433,23 +409,10 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
     ))
 
 
-def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key | UnknownName]:
+def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
     return FrozenOrderedDict(
-        (name, keys.key(RUN, reads=(read,)))
+        (name, _read_key(keys, (read,)))
         for name, read in _claim_reads(keys).items()
-    )
-
-
-def test_keys_of_many_claims_are_the_keys_of_each() -> None:
-    keys = _configured("F401")
-    reads = FrozenList(_claim_reads(keys).values())
-    claims = FrozenList((
-        *(Claimed(run=RUN, reads=FrozenList((read,))) for read in reads),
-        Claimed(run=RUN, reads=reads),
-    ))
-    assert keys.keys(claims) == FrozenOrderedDict(
-        (claimed, keys.key(claimed.run, reads=claimed.reads))
-        for claimed in claims
     )
 
 
@@ -459,51 +422,6 @@ def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
     assert FrozenOrderedSet(
         name for name, was in before.items() if after.get(name) != was
     ) == FrozenOrderedSet(("settings", "by path"))
-
-
-def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
-    session = _defined()
-    test = tracked_file(session.tree, "tests/test_a.py")
-    ran = Recording(
-        test=test.path,
-        content=Digest("3c"),
-        commit=Commit("recorded"),
-        module=module_ran(str(test.path)),
-        cases=ran_case("tests/test_a.py::test_f", ran=(symbol("a.py::f"),)),
-    )
-    keys = _opened(
-        FakeApplication(
-            session=session, recordings=FrozenOrderedDict(((test.path, ran),))
-        )
-    )
-    subjects = FrozenOrderedDict(
-        (found.id, found)
-        for found in _subjects(session, tracked_file(session.tree, "a.py"))
-    )
-    function = entry(subjects, symbol("a.py::f"))
-    module = entry(subjects, symbol("a.py::<toplevel>"))
-    found = keys.coverages((function, module))
-    assert found == Coverages(
-        recordings=FrozenOrderedDict(((test, ran),)),
-        symbols=FrozenList((
-            Covered(symbol=function, tests=FrozenOrderedSet((test,))),
-            Uncovered(symbol=module),
-        )),
-    )
-    covered = keys.covered_keys(RUN, coverages=found)
-    alone = keys.covered_keys(RUN, coverages=keys.coverages((module,)))
-    assert FrozenList(covered) == FrozenList((function, module))
-    assert entry(covered, module) == entry(alone, module)
-
-
-def test_a_claim_naming_no_symbol_keys_as_the_unknown_name() -> None:
-    keys = _keys()
-    missing = Named(module="nowhere", qualname=TOPLEVEL)
-    known = Claimed(run=RUN, reads=_body(_exactly(keys, "a.py")))
-    unknown = Claimed(run=RUN, reads=_body(missing))
-    found = keys.keys((known, unknown))
-    assert found.get(unknown) == UnknownName(name=missing)
-    assert found.get(known) == keys.key(RUN, reads=known.reads)
 
 
 def test_an_outcome_observed_through_keys_reads_back_by_its_key() -> None:
@@ -535,57 +453,3 @@ def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
         (each, keys.outcome(each)) for each in (seen, unseen)
     )
     assert found.get(unseen) is None
-
-
-MANY: Final = 2_000
-CLAIMS: Final = 10_000
-SECONDS: Final = 10.0
-
-
-def _wide() -> KeySession:
-    texts = FrozenList((
-        *(path for path, _ in FILES),
-        *(f"src/pkg/m{index}.py" for index in range(MANY)),
-    ))
-    paths = parse_paths(texts)
-    assert not isinstance(paths, InvalidPath)
-    found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
-    return KeySession(
-        tree=file_tree(paths),
-        graph=replace(
-            Graph.of(
-                import_graph(FrozenList(), tree=file_tree(paths)),
-                symbols=(),
-                edges=(),
-            ),
-            defines=FrozenOrderedDict((
-                (repo_path("a.py"), FrozenOrderedSet(found)),
-            )),
-        ),
-        digests=FrozenOrderedDict(
-            (repo_path(text), regular(f"{index:x}"))
-            for index, text in enumerate(texts)
-        ),
-        provenance=PROVENANCE,
-    )
-
-
-def test_many_claims_naming_one_function_key_in_seconds() -> None:
-    keys = _opened(FakeApplication(session=_wide()))
-    named = Named(module="a", qualname=symbol("a.py::f").qualname)
-    files = FrozenList(
-        tracked_file(keys.tree, f"src/pkg/m{index % MANY}.py")
-        for index in range(CLAIMS)
-    )
-    claims = FrozenList(
-        Claimed(
-            run=replace(RUN, scope=Scope(path=file.path, part=None)),
-            reads=_body(Union(parts=FrozenList((named, Exactly(file=file))))),
-        )
-        for file in files
-    )
-    started = perf_counter()
-    found = keys.keys(claims)
-    took = perf_counter() - started
-    assert not any(isinstance(key, UnknownName) for key in found.values())
-    assert took < SECONDS

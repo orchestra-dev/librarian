@@ -13,10 +13,7 @@ lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import File, FileTree, RepoPath
 
-CheckName = NewType("CheckName", str)
-Tool = NewType("Tool", str)
 Version = NewType("Version", str)
-InputName = NewType("InputName", str)
 Key = NewType("Key", str)
 
 KEY_FORMAT: Final = "2"
@@ -26,13 +23,6 @@ KEY_FORMAT: Final = "2"
 @record
 class Part:
     path: RepoPath
-
-
-@final
-@record
-class Scope:
-    path: RepoPath
-    part: Part | None
 
 
 @final

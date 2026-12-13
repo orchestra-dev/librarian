@@ -1,6 +1,5 @@
 import os
 from dataclasses import replace
-from itertools import chain
 from typing import Protocol, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
@@ -9,8 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core import holds, keys, selection, symbols
-from librarian.core.holds import fingerprint, fingerprints
+from librarian.core import keys, selection, symbols
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
 from librarian.core.reaches import (
@@ -22,11 +20,8 @@ from librarian.core.reaches import (
 from librarian.core.recordings import (
     CaseRan,
     FileName,
-    coverages,
-    covered_keys,
     listed_names,
     noted_recording,
-    reads_for_test,
 )
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
@@ -40,7 +35,6 @@ lazy from librarian.core.recordings import (
     CaseId,
     CaseName,
     CaseRecording,
-    Coverages,
     ModuleName,
     ModuleRecording,
     Recording,
@@ -264,78 +258,6 @@ class Keys:
 
     def observe_all(self, observed: Mapping[keys.Key, Observed]) -> None:
         self.librarian.outcomes.put(observed)
-
-    def test_key(self, run: holds.CheckRun, *, test: File) -> keys.Key:
-        recording = self._recordings((test.path,)).get(test.path)
-        return self._fingerprint(
-            run,
-            reads=reads_for_test(
-                test, recording=recording, session=self.session
-            ),
-        )
-
-    def coverages(self, subjects: Iterable[symbols.Symbol]) -> Coverages:
-        wanted = FrozenList(subjects)
-        ids = FrozenOrderedSet(each.id for each in wanted)
-        found = self._recordings(self.session.digests).values()
-        return coverages(
-            wanted,
-            recordings=FrozenList(
-                each for each in found if not ids.isdisjoint(each.symbols)
-            ),
-            tree=self.tree,
-        )
-
-    def covered_keys(
-        self, run: holds.CheckRun, *, coverages: Coverages
-    ) -> FrozenOrderedDict[symbols.Symbol, keys.Key]:
-        return covered_keys(run, coverages=coverages, session=self.session)
-
-    def key(
-        self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
-    ) -> keys.Key | selection.UnknownName:
-        claimed = holds.Claimed(run=run, reads=FrozenList(reads))
-        (found,) = self.keys((claimed,)).values()
-        return found
-
-    def _fingerprint(
-        self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
-    ) -> keys.Key:
-        claimed = holds.Claimed(run=run, reads=FrozenList(reads))
-        return fingerprint(claimed.claim, session=self.session)
-
-    def _unknown(
-        self, reads: Iterable[holds.Read]
-    ) -> selection.UnknownName | None:
-        unknown = (
-            missing
-            for read in reads
-            for missing in selection.unknown_names(
-                read.selection, graph=self.session.graph
-            )
-        )
-        return next(unknown, None)
-
-    def keys(
-        self, claims: Iterable[holds.Claimed]
-    ) -> FrozenOrderedDict[holds.Claimed, keys.Key | selection.UnknownName]:
-        unknown = FrozenOrderedDict(
-            (claimed, self._unknown(claimed.reads)) for claimed in claims
-        )
-        known = fingerprints(
-            FrozenList(
-                claimed
-                for claimed, missing in unknown.items()
-                if missing is None
-            ),
-            session=self.session,
-        )
-        unresolved = (
-            (claimed, missing)
-            for claimed, missing in unknown.items()
-            if missing is not None
-        )
-        return FrozenOrderedDict(chain(known.items(), unresolved))
 
     def unit_keys(
         self, units: Iterable[Unit]

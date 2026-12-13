@@ -144,7 +144,14 @@ def _recorded_tests(
         RecordedTest(
             test=each.test,
             content=each.content,
-            ran=FrozenList(ran for ran in each.symbols if ran in wanted),
+            ran=FrozenList(
+                FrozenOrderedSet(
+                    ran
+                    for part in (each.module, *each.cases)
+                    for ran in part.symbols
+                    if ran in wanted
+                )
+            ),
         )
         for each in recordings.values()
     )
