@@ -4,3 +4,6 @@ path = "."
 
 [[e2e]]
 path = "tests/test_integration.py"
+
+[[e2e]]
+path = "tests/test_key_determinism.py"

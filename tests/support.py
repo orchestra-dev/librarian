@@ -36,6 +36,7 @@ lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
 UNRECORDED_BODY: Final = Digest("")
+RECORDER: Final = "librarian.shell.interfaces.recorder"
 PROVENANCE: Final = Provenance(
     key_format=KEY_FORMAT,
     indexers=FrozenList(("indexer@1",)),

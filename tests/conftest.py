@@ -8,6 +8,7 @@ from hypothesis import settings
 from std.collections import FrozenOrderedSet
 
 from librarian.shell.infrastructure.callers import CallerStore
+from tests import support
 from tests.support import BILLING, FakeClock, commit, init, stage
 
 SPAWNS: Final = FrozenOrderedSet((
@@ -17,8 +18,16 @@ SPAWNS: Final = FrozenOrderedSet((
 ))
 
 
-def _refuse(event: str, _arguments: Sequence[object]) -> None:
-    if event in SPAWNS:
+def _records(arguments: Sequence[object]) -> bool:
+    match arguments:
+        case (_, [_, "-m", "pytest", "-p", support.RECORDER], *_):
+            return True
+        case _:
+            return False
+
+
+def _refuse(event: str, arguments: Sequence[object]) -> None:
+    if event in SPAWNS and not _records(arguments):
         pytest.fail(f"a test started a process: {event}")
 
 
