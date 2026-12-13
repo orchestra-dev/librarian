@@ -605,6 +605,7 @@ def _calc() -> tuple[FakeWorktree, Librarian]:
             "calc.py": CALC,
             "test_calc.py": TEST_CALC,
             "data.json": "{}",
+            "__pycache__/calc.cpython-315.pyc": "",
         }),
     )
     return worktree, _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
@@ -694,7 +695,12 @@ def test_a_run_records_what_each_test_function_ran_and_opened() -> None:
             co_filename="/elsewhere.py", co_name="outside", co_firstlineno=1
         ),
     )
-    opened = (ROOT / "data.json", ROOT / "calc.py", ROOT / "x")
+    opened = (
+        ROOT / "data.json",
+        ROOT / "calc.py",
+        ROOT / "__pycache__" / "calc.cpython-315.pyc",
+        ROOT / "x",
+    )
     first = _recorded(found, ran, test="test_double", opened=opened)
     assert first.symbols == FrozenOrderedSet(
         symbols(

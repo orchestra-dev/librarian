@@ -63,7 +63,7 @@ from librarian.core.keys import (
     Opened,
     Provenance,
 )
-from librarian.core.lockfiles import Configs, third_party_paths
+from librarian.core.lockfiles import BYTECODE, Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.recordings import (
@@ -1198,7 +1198,10 @@ def _datum(
     if relative is None or relative not in tracked:
         return None
     match parse_path(relative):
-        case RepoPath() as path if language_of(path) != Language.PYTHON:
+        case RepoPath() as path if (
+            language_of(path) != Language.PYTHON
+            and BYTECODE not in path.parts
+        ):
             return path
         case _:
             return None
