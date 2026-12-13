@@ -49,9 +49,8 @@ def _ignored(repo: Path) -> Callable[[Path], bool]:
     match discover_repository(str(repo)):
         case str(found):
             repository = Repository(found)
-            workdir = Path(repository.workdir).resolve()
             return lambda path: repository.path_is_ignored(
-                path.resolve().relative_to(workdir).as_posix()
+                path.relative_to(repo).as_posix()
             )
         case _:
             return lambda _: False

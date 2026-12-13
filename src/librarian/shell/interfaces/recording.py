@@ -88,15 +88,21 @@ class Recorder:
         self._root = ROOT
         self._unrecorded = FrozenList[Unrecorded]()
         self._tool = _free_tool()
-        addaudithook(lambda event, args: self._audit(event, args=args))
+        addaudithook(
+            lambda event, args: (
+                self._audit(args)
+                if event == OPEN and self._window is not None
+                else None
+            )
+        )
 
     def _codes(self) -> FrozenList[CodeType]:
         window = self._window
         return window.codes if window is not None else FrozenList()
 
-    def _audit(self, event: str, *, args: Sequence[object]) -> None:
+    def _audit(self, args: Sequence[object]) -> None:
         window = self._window
-        if window is None or event != OPEN:
+        if window is None:
             return
         match args:
             case [target, *_] if (text := _text(target)) is not None:

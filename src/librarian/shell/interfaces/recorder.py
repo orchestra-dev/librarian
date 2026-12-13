@@ -19,6 +19,7 @@ lazy from librarian.shell.application import (
 
 WORKER_ENV: Final = "PYTEST_XDIST_WORKER"
 RUN_ENV: Final = "LIBRARIAN_RECORDED_RUN"
+ROOT_ENV: Final = "LIBRARIAN_RECORDED_ROOT"
 
 
 @final
@@ -50,12 +51,13 @@ def _session_run(librarian: Librarian) -> str:
 
 
 def _save(librarian: Librarian) -> Save:
-    match environ.get(WORKER_ENV), environ.get(RUN_ENV):
-        case str(), str() as run:
+    root = str(librarian.checkout.root)
+    match environ.get(WORKER_ENV), environ.get(RUN_ENV), environ.get(ROOT_ENV):
+        case str(), str() as run, str() as session if session == root:
             return StoreRuns(librarian=librarian, run=run)
         case _:
             run = _session_run(librarian)
-            environ.update(((RUN_ENV, run),))
+            environ.update(((RUN_ENV, run), (ROOT_ENV, root)))
             return StoreAndShareRuns(
                 store=StoreRuns(librarian=librarian, run=run)
             )
