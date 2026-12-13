@@ -3,6 +3,7 @@ from pathlib import Path, PurePath
 from typing import Final, NotRequired, Protocol, TypedDict, final
 lazy from collections.abc import Callable, Sequence
 
+from pydantic import ValidationError
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from mcp.server.mcpserver import Context, MCPServer
@@ -19,6 +20,7 @@ from librarian.core.claims import (
     target_subject,
 )
 from librarian.core.diff import change_line
+from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
 from librarian.core.holds import Aspect, Stated
 from librarian.core.symbols import (
@@ -28,7 +30,6 @@ from librarian.core.symbols import (
     kind_of,
 )
 from librarian.core.tree import InvalidPath
-from librarian.core.views import EdgeView, Hop, edge_views
 from librarian.core.writes import Caller
 from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
 lazy from librarian.core.agents import Committer, Identity
@@ -107,6 +108,18 @@ class SymbolView(TypedDict, closed=True):
     lines: tuple[int, int]
 
 
+class EdgeView(TypedDict, closed=True):
+    src: str
+    dst: str
+    kind: str
+    exact: bool
+
+
+class Hop(TypedDict, closed=True):
+    symbol: str
+    hops: int
+
+
 class ImpactView(TypedDict, closed=True):
     affected: NotRequired[Listed[Hop]]
     tests: Listed[str]
@@ -158,6 +171,18 @@ def symbol_views(symbols: Sequence[Symbol]) -> Listed[SymbolView]:
             lines=(symbol.span.start.line, symbol.span.end.line),
         )
         for symbol in declarations(symbols)
+    )
+
+
+def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
+    return FrozenList(
+        EdgeView(
+            src=str(edge.src),
+            dst=str(edge.dst),
+            kind=edge.kind.value,
+            exact=edge.evidence is Evidence.SCIP,
+        )
+        for edge in edges
     )
 
 
@@ -225,6 +250,12 @@ class Application(Protocol):
 class AspectItem:
     symbol: str
     aspect: Aspect
+
+
+@final
+class ServerSettingsError(RuntimeError):
+    def __init__(self, invalid: ValidationError) -> None:
+        super().__init__(f"the MCP server refused its settings: {invalid}")
 
 
 @final
@@ -537,7 +568,10 @@ def build_server(
     start: Path,
     worktree: Callable[[Path], Application | None],
 ) -> MCPServer:
-    server = MCPServer("librarian")
+    try:
+        server = MCPServer("librarian")
+    except ValidationError as invalid:
+        raise ServerSettingsError(invalid) from invalid
     tools = Tools(
         callers=callers, fallback=fallback, start=start, worktree=worktree
     )

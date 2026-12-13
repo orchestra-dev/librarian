@@ -8,7 +8,7 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import RequestParamsMeta
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.agents import (
@@ -27,6 +27,7 @@ from tests.fakes import FakeApplication, FakeWorktrees, call
 from tests.support import Structured, answer, call_tool
 
 TOTAL: Final = "billing.py::total"
+JSON: Final = TypeAdapter[JsonValue](JsonValue)
 NAMED_A: Final = Named(name=AgentName("a"))
 START: Final = Path("/home/lane")
 OUTSIDE: Final = "librarian works inside a git repository"
@@ -34,7 +35,9 @@ CALLS: Final = FrozenList[tuple[str, Mapping[str, object]]]((
     (
         "claim",
         FrozenOrderedDict({
-            "reads": FrozenList(({"symbol": TOTAL, "aspect": "signature"},))
+            "reads": JSON.validate_json(
+                f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]'
+            )
         }),
     ),
     ("who_owns", FrozenOrderedDict({"target": TOTAL})),
@@ -82,6 +85,10 @@ def _at(*found: tuple[Path, FakeApplication]) -> FakeWorktrees:
     return FakeWorktrees(found=FrozenOrderedDict(found))
 
 
+async def _call(server: MCPServer, name: str, **arguments: object) -> None:
+    _ = await server.call_tool(name, arguments)
+
+
 def test_every_tool_reaches_the_application_through_the_server(
     callers: CallerStore,
 ) -> None:
@@ -90,7 +97,7 @@ def test_every_tool_reaches_the_application_through_the_server(
 
     async def scenario() -> None:
         for name, arguments in CALLS:
-            _ = await server.call_tool(name, {**arguments})
+            await _call(server, name, **arguments)
 
     run(scenario())
     assert (
@@ -104,9 +111,11 @@ def test_a_read_without_an_aspect_is_refused_before_claiming(
     application = FakeApplication()
     server = _server(callers, _at((START, application)))
     with pytest.raises(ToolError, match="aspect"):
-        _ = run(
-            server.call_tool(
-                "claim", {"reads": FrozenList(({"symbol": TOTAL},))}
+        run(
+            _call(
+                server,
+                "claim",
+                reads=JSON.validate_json(f'[{{"symbol": "{TOTAL}"}}]'),
             )
         )
     assert not application.log.calls

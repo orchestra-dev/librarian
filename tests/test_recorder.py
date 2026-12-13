@@ -1,12 +1,13 @@
+from types import SimpleNamespace
 from typing import Final, assert_never, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.shell.application import CaseRun, ModuleRun
-from librarian.shell.interfaces.recorder import Recorder
+from librarian.shell.interfaces.recorder import start_recording
 lazy from librarian.core.recordings import Unrecorded
 lazy from librarian.shell.application import Code, SessionRuns
 
@@ -107,12 +108,20 @@ def _test(run: ModuleRun | CaseRun) -> str:
             assert_never(run)
 
 
+def _recording(saved: Saved) -> Callable[[pytest.Config], None]:
+    def configure(config: pytest.Config) -> None:
+        start_recording(config, save=saved)
+
+    return configure
+
+
 def _run(pytester: pytest.Pytester, test: str, *, passed: int = 1) -> Saved:
     _ = pytester.makepyfile(calc=SOURCE, test_calc=test)
     _ = (pytester.path / "data.json").write_text("1", encoding="utf-8")
     saved = Saved(pytester.path)
     found = pytester.runpytest_inprocess(
-        "test_calc.py", plugins=(Recorder(saved),)
+        "test_calc.py",
+        plugins=(SimpleNamespace(pytest_configure=_recording(saved)),),
     )
     found.assert_outcomes(passed=passed)
     return saved
