@@ -15,10 +15,12 @@ from librarian.core.dependencies import (
     Locked,
     Registry,
     dependencies,
+    environment_digest,
 )
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
 from librarian.core.keys import KeySession, Version
 from librarian.core.packages import PackageName
+from librarian.core.scip import index_meta
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -37,7 +39,12 @@ from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
-from librarian.shell.infrastructure.index import CACHE_ENV
+from librarian.shell.infrastructure.index import (
+    CACHE_ENV,
+    META,
+    META_FILE,
+    wire_index_meta,
+)
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock
 from tests.fakes import CallLog
@@ -180,6 +187,9 @@ class DependencyIndexer:
     ) -> None:
         self.log.add("index_dependency", dependency.name, dependency.pin)
         _ = output.write_bytes(STD_INDEX)
+
+
+TWO: Final = 2
 
 
 def _install(root: Path, name: str, files: Mapping[str, str]) -> None:
@@ -349,6 +359,7 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             files=FrozenList(("local_lib/b.pyi",)),
         ),
     ))
+    environment = environment_digest(installed)
     assert dependencies(locked, installed=installed) == FrozenList((
         Dependency(
             name=PackageName("std"),
@@ -360,6 +371,7 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
                 "std/py.typed",
                 "std/rules/long.yml",
             )),
+            environment=environment,
         ),
         Dependency(
             name=PackageName("local_lib"),
@@ -367,6 +379,7 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             pin="1.0",
             location="/site",
             files=FrozenList(("local_lib/b.pyi",)),
+            environment=environment,
         ),
     ))
 
@@ -435,6 +448,60 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
     assert _closure(MAKE, session=first) == _closure(MAKE, session=second)
 
 
+def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    _ = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
+    _outdated(cache)
+    second = _session(
+        _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
+    )
+    assert indexer.dependency_runs() == TWO
+    assert MOUNTED_LIST in _uses(MAKE, session=second)
+    _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
+    assert indexer.dependency_runs() == TWO
+
+
+def _outdated(cache: Path) -> None:
+    (meta,) = cache.rglob(META_FILE)
+    _ = meta.write_bytes(
+        META.dump_json(
+            wire_index_meta(
+                index_meta(
+                    None, commands=FrozenList(), sources=FrozenOrderedDict()
+                )
+            )
+        )
+    )
+
+
+def test_a_rebuilt_dependency_index_reloads_the_checkouts_graph(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    root = _repo(tmp_path / "a")
+    stamp = _opened(root, cache=cache, indexer=indexer).index.stamp()
+    assert _opened(root, cache=cache, indexer=indexer).index.stamp() == stamp
+    _outdated(cache)
+    assert _opened(root, cache=cache, indexer=indexer).index.stamp() != stamp
+
+
+def test_another_environment_indexes_the_dependency_apart(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    _ = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
+    other = _repo(tmp_path / "b")
+    _install(other, "extra", FrozenOrderedDict({"extra/__init__.py": ""}))
+    _ = _opened(other, cache=cache, indexer=indexer)
+    _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
+    assert indexer.dependency_runs() == TWO
+
+
 def test_refreshing_an_unchanged_repository_indexes_it_once(
     tmp_path: Path,
 ) -> None:
@@ -464,7 +531,7 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     _changed_std(root)
     changed = _session(_opened(root, cache=cache, indexer=indexer))
     after_make, after_other = _keys(changed)
-    assert indexer.dependency_runs() == 2
+    assert indexer.dependency_runs() == TWO
     assert after_make != make
     assert after_other == other
 

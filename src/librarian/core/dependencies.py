@@ -1,4 +1,5 @@
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Final, final
 lazy from collections.abc import Sequence
@@ -63,6 +64,7 @@ class Dependency:
     pin: str
     location: str
     files: FrozenList[str]
+    environment: str
 
     def mounted(self, path: str) -> str:
         return SEPARATOR.join((DEPENDENCIES, self.name, path))
@@ -101,7 +103,9 @@ def _sources(files: Sequence[str]) -> FrozenList[str]:
     )
 
 
-def _dependency(locked: Locked, *, installed: Installed) -> Dependency | None:
+def _dependency(
+    locked: Locked, *, installed: Installed, environment: str
+) -> Dependency | None:
     pin = _pin(locked.source, version=installed.version)
     files = _sources(installed.files)
     if pin is None or not files:
@@ -112,7 +116,13 @@ def _dependency(locked: Locked, *, installed: Installed) -> Dependency | None:
         pin=pin,
         location=installed.location,
         files=files,
+        environment=environment,
     )
+
+
+def environment_digest(installed: Sequence[Installed]) -> str:
+    listed = sorted(f"{each.name}=={each.version}" for each in installed)
+    return sha256("\n".join(listed).encode()).hexdigest()
 
 
 def dependencies(
@@ -121,11 +131,17 @@ def dependencies(
     by_name = FrozenOrderedDict(
         (distribution_name(found.name), found) for found in installed
     )
+    environment = environment_digest(installed)
     return FrozenList(
         dependency
         for each in locked
         if (found := by_name.get(distribution_name(each.name))) is not None
-        and (dependency := _dependency(each, installed=found)) is not None
+        and (
+            dependency := _dependency(
+                each, installed=found, environment=environment
+            )
+        )
+        is not None
     )
 
 

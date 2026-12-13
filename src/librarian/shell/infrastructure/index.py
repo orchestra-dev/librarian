@@ -12,6 +12,7 @@ from os import (
     devnull,
     environ,
     posix_spawn,
+    stat_result,
     waitpid,
 )
 from pathlib import Path, PurePosixPath
@@ -49,6 +50,7 @@ from librarian.core.indexers import (
     TSCONFIG,
     FailedBuild,
     Tool,
+    dependency_identity,
     dependency_plan,
     pyright_config,
     typescript_config,
@@ -246,6 +248,7 @@ class WireDependency:
     pin: str
     location: str
     files: Listed[str]
+    environment: str
 
     @property
     def dependency(self) -> Dependency:
@@ -255,6 +258,7 @@ class WireDependency:
             pin=self.pin,
             location=self.location,
             files=self.files,
+            environment=self.environment,
         )
 
 
@@ -265,6 +269,7 @@ def _wire_dependency(dependency: Dependency) -> WireDependency:
         pin=dependency.pin,
         location=dependency.location,
         files=dependency.files,
+        environment=dependency.environment,
     )
 
 
@@ -354,6 +359,7 @@ DEPENDENCIES: Final = TypeAdapter[WireDependencies](WireDependencies)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 SOURCE: Final = "source"
 INDEX: Final = "index.scip"
+STAMP_SEPARATOR: Final = ";"
 META_FILE: Final = "index.scip.json"
 STAGING: Final = "index.tmp"
 LOCK: Final = "index.lock"
@@ -631,6 +637,10 @@ class ProcessIndexer:
         )
 
 
+def _stat_stamp(found: stat_result) -> str:
+    return f"{found.st_mtime_ns}:{found.st_size}"
+
+
 def dependency_cache(environment: Mapping[str, str]) -> Path:
     base = environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE)
     return Path(base) / DEPENDENCY_CACHE
@@ -650,14 +660,29 @@ class DependencyIndexes:
     path: Path
 
     def entry(self, dependency: Dependency) -> Path:
-        return self.path / dependency.name / dependency.pin
+        return (
+            self.path
+            / dependency.name
+            / dependency.pin
+            / dependency.environment
+        )
+
+    def _current(self, dependency: Dependency) -> IndexMeta | None:
+        match _decoded(read_optional(self.entry(dependency) / META_FILE)):
+            case IndexMeta() as meta if meta.commands == dependency_identity(
+                dependency
+            ):
+                return meta
+            case _:
+                return None
+
+    def stamp(self, dependency: Dependency) -> str:
+        found = stat_optional(self.entry(dependency) / META_FILE)
+        return _stat_stamp(found) if found is not None else NO_INDEX
 
     def mounted(self, dependency: Dependency) -> Mounted | None:
         entry = self.entry(dependency)
-        match (
-            _decoded(read_optional(entry / META_FILE)),
-            read_optional(entry / INDEX),
-        ):
+        match self._current(dependency), read_optional(entry / INDEX):
             case IndexMeta() as meta, bytes() as data:
                 return Mounted(
                     dependency=dependency,
@@ -698,7 +723,7 @@ class DependencyIndexes:
         _ = staging.replace(entry / INDEX)
         meta = index_meta(
             None,
-            commands=FrozenList(),
+            commands=dependency_identity(dependency),
             sources=FrozenOrderedDict(
                 (dependency.mounted(path), data)
                 for path, data in sources.items()
@@ -714,7 +739,7 @@ class DependencyIndexes:
     ) -> bool:
         entry = self.entry(dependency)
         with _waiting(entry / LOCK):
-            return (entry / META_FILE).exists() or self._built(
+            return self._current(dependency) is not None or self._built(
                 root, dependency=dependency, indexer=indexer
             )
 
@@ -778,7 +803,10 @@ class IndexFiles:
         found = stat_optional(self.meta_path)
         if found is None or not self.path.exists():
             return NO_INDEX
-        return f"{found.st_mtime_ns}:{found.st_size}"
+        return STAMP_SEPARATOR.join((
+            _stat_stamp(found),
+            *map(self.cache.stamp, self.dependencies()),
+        ))
 
     def _recorded(self) -> IndexMeta | None:
         return _decoded(read_optional(self.meta_path))

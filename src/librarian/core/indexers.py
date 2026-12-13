@@ -1,4 +1,5 @@
 from enum import StrEnum, auto
+from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Final, final
 lazy from collections.abc import Sequence
@@ -21,6 +22,7 @@ EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
+DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 1"
 RUST_TOOLCHAIN: Final = "stable"
 INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_TOOLCHAIN))
 CHECKOUT_LINK: Final = "checkout"
@@ -240,6 +242,14 @@ def plan(
         if not has_tsconfig and any(indexer.needs_tsconfig for indexer in ready)
         else None,
     )
+
+
+def dependency_identity(dependency: Dependency) -> FrozenList[str]:
+    return FrozenList((
+        DEPENDENCY_INDEX_FORMAT,
+        *dependency_plan().commands,
+        sha256("\n".join(sorted(dependency.files)).encode()).hexdigest(),
+    ))
 
 
 def dependency_plan() -> IndexPlan:
