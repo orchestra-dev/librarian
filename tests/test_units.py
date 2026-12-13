@@ -1,7 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -162,6 +162,7 @@ def _keys(
     edges: Sequence[Edge] = NO_EDGES,
     recordings: Mapping[RepoPath, Recording] = NO_RECORDINGS,
     outcomes: FakeOutcomes | None = None,
+    noted: Iterable[Recording] | None = None,
 ) -> Keys:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
@@ -179,7 +180,9 @@ def _keys(
             application=FakeApplication(
                 session=session,
                 recordings=FrozenOrderedDict(recordings),
-                notes=FakeNotes(recordings.values()),
+                notes=FakeNotes(
+                    noted if noted is not None else recordings.values()
+                ),
                 outcomes=outcomes if outcomes is not None else FakeOutcomes(),
             )
         ),
@@ -487,8 +490,11 @@ def _mutant(
     )
 
 
-def _mutated(*edits: tuple[str, str]) -> UnitKey:
-    keys = _keys(*edits, recordings=RECORDINGS)
+def _mutated(
+    *edits: tuple[str, str],
+    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+) -> UnitKey:
+    keys = _keys(*edits, recordings=recordings, noted=RECORDINGS.values())
     unit = _mutant(keys)
     return entry(keys.unit_keys((unit,)), unit)
 
@@ -516,9 +522,16 @@ def test_a_mutant_key_stays_when_a_test_that_never_ran_it_changes() -> None:
     assert edited == _mutated()
 
 
-def test_a_mutant_key_stays_when_a_sibling_of_its_test_changes() -> None:
+def test_a_clone_with_only_the_notes_keys_a_mutant_alike() -> None:
+    assert _mutated(recordings=NO_RECORDINGS) == _mutated()
+
+
+def test_a_test_file_changed_since_its_recording_stops_covering() -> None:
     edited = HELPER_TESTS.replace("assert True", "assert not False")
-    assert _mutated((TEST_HELPER, edited), ("d.py", "w = 5\n")) == _mutated()
+    assert _mutated((TEST_HELPER, edited)) != _mutated()
+    assert _mutated((TEST_HELPER, edited)) == _mutated(
+        (TEST_HELPER, edited), recordings=NO_RECORDINGS
+    )
 
 
 def test_mutations_of_one_symbol_key_apart() -> None:

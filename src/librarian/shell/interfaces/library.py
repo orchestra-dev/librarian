@@ -7,6 +7,7 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core import holds, keys, selection, symbols
 from librarian.core.holds import fingerprint, fingerprints
@@ -209,13 +210,37 @@ class Keys:
         )
 
     def _covering_recordings(
-        self, paths: Iterable[RepoPath]
+        self, covered: OrderedSet[symbols.SymbolId]
     ) -> FrozenOrderedDict[RepoPath, Recording]:
         graph = self.librarian.graph
-        return FrozenOrderedDict(
+        digests = self.session.digests
+        recorded = graph.recorded_tests(covered)
+        current = FrozenOrderedSet(
+            each.test
+            for each in recorded
+            if self.session.content(each.test) == each.content
+        )
+        local = FrozenOrderedDict(
             (path, found)
-            for path in paths
+            for path in recording_paths(
+                covered,
+                recorded=FrozenList(
+                    each for each in recorded if each.test in current
+                ),
+            )
             if (found := graph.recording(path)) is not None
+        )
+        noted = (
+            (path, self._noted(path, content=content))
+            for path in digests
+            if path not in current
+            and (content := self.session.content(path)) is not None
+        )
+        return local | FrozenOrderedDict(
+            (path, found)
+            for path, found in noted
+            if found is not None
+            and any(found.running(symbol) for symbol in covered)
         )
 
     def _ran(self, name: CaseName) -> CaseRan | None:
@@ -317,10 +342,10 @@ class Keys:
     ) -> FrozenOrderedDict[Unit, UnitKey]:
         wanted = FrozenList(units)
         covered = covered_symbols(wanted)
-        graph = self.librarian.graph
-        recorded = graph.recorded_tests(covered) if covered else ()
-        recordings = self._covering_recordings(
-            recording_paths(covered, recorded=recorded)
+        recordings = (
+            self._covering_recordings(covered)
+            if covered
+            else FrozenOrderedDict[RepoPath, Recording]()
         )
         names = wanted_recordings(
             wanted, recordings=recordings, session=self.session
