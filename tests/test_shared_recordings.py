@@ -3,10 +3,11 @@ lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core import units
-from librarian.core.keys import Version
+from librarian.core import keys, units
+from librarian.core.holds import CheckRun
+from librarian.core.keys import CheckName, Scope, Version
 from librarian.core.units import Check, Recorded, RuleTool, Tool, ToolName, Unit
 from librarian.shell.application import (
     CaseRun,
@@ -17,7 +18,15 @@ from librarian.shell.application import (
 )
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at, make_repo
-from tests.support import FakeCode, commit, entry, symbol
+from tests.support import (
+    FakeCode,
+    commit,
+    entry,
+    repo_path,
+    symbol,
+    tracked_file,
+)
+lazy from librarian.core.keys import Key
 lazy from librarian.core.reaches import UnitKey
 
 RECORDINGS: Final = "refs/notes/librarian-recordings"
@@ -29,6 +38,11 @@ PYTEST: Final = Check(
     rule=RuleTool(id="pytest"),
     config=FrozenList(),
     reach=Recorded(),
+)
+RUN: Final = CheckRun(
+    check=CheckName("tests"),
+    scope=Scope(path=repo_path("tests"), part=None),
+    pins=FrozenOrderedDict(((keys.Tool("pytest"), Version("9")),)),
 )
 IMPORTED: Final = (("billing.py", "<module>", 1), (TEST_FILE, "<module>", 1))
 RAN: Final = (
@@ -86,11 +100,12 @@ def _clone(repo: Path, into: Path, *refspecs: str) -> Path:
 
 
 def _keyed(repo: Path) -> UnitKey:
-    keys = Keys.opened(librarian_at(repo))
-    assert isinstance(keys, Keys)
-    test = entry(keys.session.graph.by_id, symbol(f"{TEST_FILE}::test_amount"))
+    opened = Keys.opened(librarian_at(repo))
+    assert isinstance(opened, Keys)
+    graph = opened.session.graph
+    test = entry(graph.by_id, symbol(f"{TEST_FILE}::test_amount"))
     unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(opened.unit_keys((unit,)), unit)
 
 
 def test_a_clone_with_the_shared_recordings_keys_as_the_recorder_did(
@@ -103,4 +118,22 @@ def test_a_clone_with_the_shared_recordings_keys_as_the_recorder_did(
     assert Repository(repo).references.get(RECORDINGS) is not None
     assert _keyed(_clone(repo, tmp_path / "shared", SHARED)) == recorded
     assert _keyed(_clone(repo, tmp_path / "alone")) == unrecorded
+    assert recorded != unrecorded
+
+
+def _test_keyed(repo: Path) -> Key:
+    opened = Keys.opened(librarian_at(repo))
+    assert isinstance(opened, Keys)
+    return opened.test_key(RUN, test=tracked_file(opened.tree, TEST_FILE))
+
+
+def test_a_clone_with_the_shared_recordings_keys_test_files_as_recorded(
+    repo: Path, tmp_path: Path
+) -> None:
+    commit(make_repo(repo, with_index=False), "tests")
+    unrecorded = _test_keyed(_clone(repo, tmp_path / "before"))
+    _record(repo)
+    recorded = _test_keyed(repo)
+    assert _test_keyed(_clone(repo, tmp_path / "shared", SHARED)) == recorded
+    assert _test_keyed(_clone(repo, tmp_path / "alone")) == unrecorded
     assert recorded != unrecorded

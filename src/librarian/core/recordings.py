@@ -1,5 +1,5 @@
 from itertools import chain
-from typing import assert_never, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -32,6 +32,7 @@ from librarian.core.symbols import (
     Class,
     Constant,
     Declaration,
+    Function,
     SymbolId,
     body_of,
     declarations,
@@ -43,6 +44,9 @@ lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree
+
+NOTED: Final = Commit("notes")
+COLLECTED: Final = "test"
 
 
 @final
@@ -389,6 +393,63 @@ def reads_for_test(
             )
         case _:
             return _static(test, tree=session.tree)
+
+
+def _in_classes(scope: SymbolId | None, *, graph: Graph) -> bool:
+    if scope is None:
+        return True
+    match graph.by_id.get(scope):
+        case Class(parent=parent):
+            return _in_classes(parent, graph=graph)
+        case _:
+            return False
+
+
+def _collected(symbol: Symbol, *, graph: Graph) -> bool:
+    match symbol:
+        case Function(id=symbol_id, parent=parent):
+            return symbol_id.name.startswith(COLLECTED) and _in_classes(
+                parent, graph=graph
+            )
+        case _:
+            return False
+
+
+def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
+    return isinstance(symbol, Class) and any(
+        edge.kind is EdgeKind.IMPLEMENTS
+        for edge in graph.uses.get(symbol.id, ())
+    )
+
+
+def file_cases(test: RepoPath, *, graph: Graph) -> FrozenList[CaseName] | None:
+    defined = graph.defines.get(test, FrozenOrderedSet())
+    if any(_inherits(each, graph=graph) for each in defined):
+        return None
+    named = FrozenList(
+        case_name(each, case=None, graph=graph)
+        for each in defined
+        if _collected(each, graph=graph)
+    )
+    names = FrozenList(each for each in named if each is not None)
+    return names if names and len(names) == len(named) else None
+
+
+def noted_recording(
+    test: RepoPath, *, content: Digest, ran: Sequence[CaseRan | None]
+) -> Recording | None:
+    found = FrozenList(each for each in ran if each is not None)
+    match found:
+        case [first, *_] if len(found) == len(ran):
+            return Recording(
+                test=test,
+                content=content,
+                commit=NOTED,
+                module=first.module,
+                cases=FrozenList(each.case for each in found),
+            )
+        case _:
+            return None
 
 
 def _own(test: Symbol) -> FrozenList[Read]:

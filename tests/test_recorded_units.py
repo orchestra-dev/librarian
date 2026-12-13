@@ -404,3 +404,113 @@ def test_a_module_edited_since_its_recording_keys_its_tests_statically() -> (
     assert entry(_keyed_cases(edited), "test_double") == _static_case(
         keys, "test_double"
     )
+
+
+PAIR_TEST: Final = """from calc import double, triple
+
+
+def test_double():
+    assert double(1) == 2
+
+
+class TestTriple:
+    def test_triple(self):
+        assert triple(1) == 3
+"""
+PAIR_SOURCES: Final = FrozenOrderedDict[str, str]((
+    ("calc.py", CALC),
+    (CASES_TEST, PAIR_TEST),
+))
+PAIR_CASES: Final = FrozenOrderedDict[str, str]((
+    ("test_double", "calc.py::double"),
+    ("TestTriple.test_triple", "calc.py::triple"),
+))
+
+
+def _pair_recording(source: str = PAIR_TEST) -> Recording:
+    found = extract(repo_path(CASES_TEST), source=source.encode())
+    return Recording(
+        test=repo_path(CASES_TEST),
+        content=Digest(source),
+        commit=Commit("recorded"),
+        module=module_ran(
+            CASES_TEST,
+            ran=symbols("calc.py::<toplevel>"),
+            body=body_of(entry(found, symbol(f"{CASES_TEST}::<toplevel>"))),
+        ),
+        cases=FrozenList(
+            CaseRecording(
+                test=symbol(f"{CASES_TEST}::{test}"),
+                case=None,
+                body=body_of(entry(found, symbol(f"{CASES_TEST}::{test}"))),
+                symbols=FrozenOrderedSet(symbols(ran)),
+                opened=FrozenOrderedSet(),
+            )
+            for test, ran in PAIR_CASES.items()
+        ),
+    )
+
+
+def _test_key(
+    sources: Mapping[str, str],
+    *,
+    recordings: Mapping[RepoPath, Recording],
+    noted: Iterable[Recording],
+    edges: Sequence[Edge] = CASE_EDGES,
+) -> Key:
+    keys = _keys(sources, recordings, edges, noted)
+    return keys.test_key(RUN, test=tracked_file(keys.tree, CASES_TEST))
+
+
+def test_a_clone_with_only_the_shared_notes_keys_a_test_file_alike() -> None:
+    recording = _pair_recording()
+    recorded = _test_key(
+        PAIR_SOURCES,
+        recordings=FrozenOrderedDict(((recording.test, recording),)),
+        noted=(recording,),
+    )
+    assert (
+        _test_key(PAIR_SOURCES, recordings=UNRECORDED, noted=(recording,))
+        == recorded
+    )
+    assert _test_key(PAIR_SOURCES, recordings=UNRECORDED, noted=()) != recorded
+
+
+def test_a_test_file_with_an_unrecorded_test_keys_statically() -> None:
+    added = FrozenOrderedDict({
+        **PAIR_SOURCES,
+        CASES_TEST: f"{PAIR_TEST}\n\ndef test_again():\n    assert double(2)\n",
+    })
+    assert _test_key(
+        added, recordings=UNRECORDED, noted=(_pair_recording(),)
+    ) == _test_key(added, recordings=UNRECORDED, noted=())
+
+
+def test_a_test_file_with_parametrized_cases_keys_statically_off_notes() -> (
+    None
+):
+    assert _test_key(
+        CASE_SOURCES, recordings=UNRECORDED, noted=CASE_RECORDINGS.values()
+    ) == _test_key(CASE_SOURCES, recordings=UNRECORDED, noted=())
+
+
+def test_a_test_class_with_a_base_keys_statically_off_notes() -> None:
+    source = f"class Base:\n    pass\n\n\n{PAIR_TEST}".replace(
+        "class TestTriple:", "class TestTriple(Base):"
+    )
+    based = FrozenOrderedDict({**PAIR_SOURCES, CASES_TEST: source})
+    edges = FrozenList((
+        *CASE_EDGES,
+        Edge(
+            src=symbol(f"{CASES_TEST}::TestTriple"),
+            dst=symbol(f"{CASES_TEST}::Base"),
+            kind=EdgeKind.IMPLEMENTS,
+            path=repo_path(CASES_TEST),
+        ),
+    ))
+    assert _test_key(
+        based,
+        recordings=UNRECORDED,
+        noted=(_pair_recording(source),),
+        edges=edges,
+    ) == _test_key(based, recordings=UNRECORDED, noted=(), edges=edges)
