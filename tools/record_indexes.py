@@ -1,4 +1,5 @@
 import sys
+from os import environ
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -13,6 +14,7 @@ from librarian.core.scip import fields
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
+    indexer_cache,
     unwrapped,
 )
 from tools.recordings import (
@@ -81,9 +83,10 @@ def _record(repo: Path, *, scratch: Path) -> None:
         has_uv_lock=(root / "uv.lock").exists(),
     )
     output = scratch / "index.scip"
-    ProcessIndexer.beside(root / ".git" / "librarian" / "graph.db").index(
-        root, plan=chosen, output=output
-    )
+    ProcessIndexer.beside(
+        root / ".git" / "librarian" / "graph.db",
+        installs=indexer_cache(environ),
+    ).index(root, plan=chosen, output=output)
     index = output.read_bytes()
     recording = Recording(
         repo=repo_digest(repo), commands=chosen.commands, indexers=_tools(index)

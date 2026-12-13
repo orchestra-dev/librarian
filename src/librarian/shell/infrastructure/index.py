@@ -371,7 +371,6 @@ HOME_CACHE: Final = ".cache"
 DEPENDENCY_CACHE: Final = "librarian/deps"
 INDEXER_CACHE: Final = "librarian/indexers"
 NPM_CACHE: Final = "npm_config_cache"
-NPX_RUN: Final = FrozenList(("npx", "--yes"))
 SHARED_PINS: Final = FrozenOrderedSet((SCIP_PYTHON, SCIP_TYPESCRIPT))
 NPM_BIN: Final = PurePosixPath("node_modules/.bin")
 NPM_INSTALL: Final = (
@@ -521,12 +520,16 @@ def _staging(target: Path) -> Generator[Path]:
         rmtree(staging, ignore_errors=True)
 
 
+def _settled(target: Path, error: OSError) -> None:
+    if not target.is_dir():
+        raise error
+
+
 def _published(staging: Path, target: Path) -> None:
     try:
         _ = staging.rename(target)
-    except OSError:
-        if not target.is_dir():
-            raise
+    except OSError as error:
+        return _settled(target, error)
 
 
 @final
@@ -571,25 +574,13 @@ class ProcessIndexer:
         )
 
     def _resolved(self, arguments: Sequence[str]) -> FrozenList[str]:
-        found = next(
-            (
-                at
-                for at in range(len(arguments) - len(NPX_RUN))
-                if FrozenList(arguments[at : at + len(NPX_RUN)]) == NPX_RUN
-                and arguments[at + len(NPX_RUN)] in SHARED_PINS
-            ),
-            None,
-        )
-        match found:
-            case None:
-                return FrozenList(arguments)
-            case at:
-                spec = arguments[at + len(NPX_RUN)]
-                return FrozenList((
-                    *arguments[:at],
-                    str(self.installs.tool(spec)),
-                    *arguments[at + len(NPX_RUN) + 1 :],
-                ))
+        match arguments:
+            case ["npx", "--yes", spec, *rest] if spec in SHARED_PINS:
+                return FrozenList((str(self.installs.tool(spec)), *rest))
+            case [first, *rest]:
+                return FrozenList((first, *self._resolved(rest)))
+            case _:
+                return FrozenList()
 
     def _started(self, command: str, *, root: Path, captured: bool) -> str:
         return self.start(

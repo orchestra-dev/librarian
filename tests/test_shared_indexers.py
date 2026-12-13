@@ -25,8 +25,9 @@ class CountingInstaller:
     def __call__(self, spec: str, into: Path) -> None:
         with self.journal.open("a", encoding="utf-8") as journal:
             _ = journal.write(spec + "\n")
-        package = spec.rpartition("@")[0]
-        tool = into / "node_modules" / ".bin" / package.rpartition("/")[2]
+        package, _, _ = spec.rpartition("@")
+        *_, name = package.rpartition("/")
+        tool = into / "node_modules" / ".bin" / name
         tool.parent.mkdir(parents=True)
         tool.touch()
 
@@ -52,7 +53,7 @@ class Recorder:
     def __call__(self, process: Process) -> str:
         with self.journal.open("a", encoding="utf-8") as journal:
             _ = journal.write(" ".join(process.arguments) + "\n")
-        output = process.arguments[process.arguments.index("--output") + 1]
+        *_, output = process.arguments
         _ = Path(output).write_bytes(b"")
         return ""
 
@@ -177,7 +178,8 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
         ]
     assert installer.installs() == FrozenList((SCIP_TYPESCRIPT,))
     started = (tmp_path / "started").read_text(encoding="utf-8").splitlines()
-    assert [line.partition(" --output")[0] for line in started] == [
+    heads = (line.partition(" --output") for line in started)
+    assert [head for head, _, _ in heads] == [
         f"{tool}/scip-typescript index"
     ] * 2
 
