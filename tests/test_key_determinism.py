@@ -148,7 +148,7 @@ def _record(clone: Path, *, environment: Mapping[str, str]) -> None:
             arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
             cwd=clone,
             environment=FrozenOrderedDict(environment),
-            captured=True,
+            captured=False,
         )
     )
 
