@@ -2,5 +2,9 @@
 language = "python"
 path = "."
 
+[[part]]
+language = "typescript"
+path = "src/librarian/shell/interfaces/vitest_recorder"
+
 [[e2e]]
 path = "tests/test_integration.py"

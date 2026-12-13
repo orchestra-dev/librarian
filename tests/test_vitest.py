@@ -18,7 +18,14 @@ from librarian.core.units import (
 from librarian.shell.application import INDEXER_ENV
 from librarian.shell.interfaces.cli import OK, main
 from librarian.shell.interfaces.library import Keys
-from librarian.shell.interfaces.vitest import CASE, WireCase, WireStart
+from librarian.shell.interfaces.vitest import (
+    CASE,
+    WireFunctionStart,
+    WireImport,
+    WireModuleStart,
+    WireStart,
+    WireTest,
+)
 from tests.program import librarian_at
 from tests.support import commit, entry, init, stage, symbol, tracked_file
 
@@ -49,17 +56,24 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
+def _start(root: Path, path: str, line: int | None) -> WireStart:
+    file = str(root / path)
+    match line:
+        case None:
+            return WireModuleStart(kind="module", file=file)
+        case number:
+            return WireFunctionStart(kind="function", file=file, line=number)
+
+
 def _case(root: Path, test: str | None, *starts: tuple[str, int | None]) -> str:
-    return CASE.dump_json(
-        WireCase(
-            file=str(root / TEST_FILE),
-            test=test,
-            starts=FrozenList(
-                WireStart(file=str(root / path), line=line)
-                for path, line in starts
-            ),
-        )
-    ).decode()
+    file = str(root / TEST_FILE)
+    started = FrozenList(_start(root, path, line) for path, line in starts)
+    match test:
+        case None:
+            case = WireImport(kind="import", file=file, starts=started)
+        case name:
+            case = WireTest(kind="test", file=file, test=name, starts=started)
+    return CASE.dump_json(case).decode()
 
 
 def _recorded_runs(root: Path) -> Path:
