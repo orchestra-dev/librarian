@@ -7,7 +7,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core import settings
-from librarian.core.edges import ALL_KINDS
+from librarian.core.edges import ALL_KINDS, ALL_SITES
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
 from librarian.core.imports import module_layout
@@ -32,7 +32,7 @@ from librarian.core.tree import (
     language_of,
     parse_path,
 )
-lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.edges import Edge, EdgeKind, Site
 lazy from librarian.core.imports import ModuleLayout, PartyUsers, module_files
 lazy from librarian.core.lockfiles import Configs
 lazy from librarian.core.settings import ConfigKey, KeyPath
@@ -129,6 +129,7 @@ class Uses:
     of: Selection
     within: Selection
     kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
+    sites: FrozenOrderedSet[Site] = ALL_SITES
 
 
 @final
@@ -743,11 +744,11 @@ def _symbol_links(
 ) -> Callable[[SymbolId], Iterable[SymbolId]]:
     kinds = selection.kinds
     match selection:
-        case Uses():
+        case Uses(sites=sites):
             return lambda symbol: (
                 edge.dst
                 for edge in graph.uses.get(symbol, ())
-                if edge.kind in kinds
+                if edge.kind in kinds and edge.site in sites
             )
         case _:
             return lambda symbol: (

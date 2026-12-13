@@ -12,7 +12,7 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.affects import RecordedTest
 from librarian.core.digests import Digest
-from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
+from librarian.core.edges import Edge, EdgeKind, Evidence, Site, of_kinds
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
 from librarian.core.graph import (
     NameLink,
@@ -96,7 +96,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "17"
+SCHEMA_VERSION: Final = "18"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS graph_edges (
     dst  TEXT NOT NULL,
     kind TEXT NOT NULL,
     path TEXT NOT NULL,
+    site TEXT NOT NULL,
     PRIMARY KEY (src, dst, kind, path)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_edges_dst ON graph_edges(dst);
@@ -507,6 +508,7 @@ class EdgeRow:
     kind: EdgeKind
     path: WirePath
     evidence: Evidence = Evidence.SCIP
+    site: Site = Site.SIGNATURE
 
     @property
     def edge(self) -> Edge:
@@ -516,6 +518,7 @@ class EdgeRow:
             kind=self.kind,
             path=self.path,
             evidence=self.evidence,
+            site=self.site,
         )
 
 
@@ -1012,8 +1015,8 @@ def _stored_symbols(
     )
 
 
-SCIP_EDGES: Final = "SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
-SCIP_EDGES_TOUCHING: Final = "SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1 AND s.path IN (SELECT value FROM json_each(?)) UNION SELECT e.src, e.dst, e.kind, e.path FROM json_each(?) c CROSS JOIN graph_edges e ON e.dst >= c.value || ? AND e.dst < c.value || ? JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
+SCIP_EDGES: Final = "SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
+SCIP_EDGES_TOUCHING: Final = "SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1 AND s.path IN (SELECT value FROM json_each(?)) UNION SELECT e.src, e.dst, e.kind, e.path, e.site FROM json_each(?) c CROSS JOIN graph_edges e ON e.dst >= c.value || ? AND e.dst < c.value || ? JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
 NAMED: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))"
 NAMED_TOUCHING: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND f.path IN (SELECT value FROM json_each(?)) UNION SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND s.path IN (SELECT value FROM json_each(?))"
 AFTER_SEPARATOR: Final = ":;"
@@ -1239,13 +1242,14 @@ class GraphStore:
             _ = db.execute("DELETE FROM graph_edges")
             _ = db.execute("DELETE FROM graph_indexed")
             _ = db.executemany(
-                "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?, ?)",
                 (
                     (
                         str(edge.src),
                         str(edge.dst),
                         edge.kind.value,
                         str(edge.path),
+                        edge.site.value,
                     )
                     for edge in loaded.edges
                 ),
@@ -1330,7 +1334,7 @@ class GraphStore:
         with connect(self.path) as db:
             scip = _edges(
                 db,
-                sql="SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE e.dst = ? AND s.exact = 1",
+                sql="SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE e.dst = ? AND s.exact = 1",
                 parameters=(str(symbol_id),),
             )
             names = fetch(
@@ -1368,7 +1372,7 @@ class GraphStore:
         with connect(self.path) as db:
             return _edges(
                 db,
-                sql="SELECT src, dst, kind, path FROM graph_edges WHERE src = ?",
+                sql="SELECT src, dst, kind, path, site FROM graph_edges WHERE src = ?",
                 parameters=(str(symbol_id),),
             )
 

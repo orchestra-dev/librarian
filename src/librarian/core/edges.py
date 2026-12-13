@@ -29,6 +29,14 @@ class EdgeKind(StrEnum):
 ALL_KINDS: Final = FrozenOrderedSet(EdgeKind)
 
 
+class Site(StrEnum):
+    SIGNATURE = auto()
+    BODY = auto()
+
+
+ALL_SITES: Final = FrozenOrderedSet(Site)
+
+
 class Evidence(StrEnum):
     SCIP = auto()
     NAME = auto()
@@ -43,6 +51,7 @@ class Edge:
     kind: EdgeKind
     path: RepoPath
     evidence: Evidence = Evidence.SCIP
+    site: Site = Site.SIGNATURE
 
 
 def kind_for_target(target: Symbol | None) -> EdgeKind:

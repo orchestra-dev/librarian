@@ -1,13 +1,13 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import units
 from librarian.core.digests import Digest
-from librarian.core.edges import Edge, EdgeKind
+from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.holds import Commit
 from librarian.core.keys import KeySession, Part, Version
 from librarian.core.lockfiles import Configs
@@ -74,6 +74,7 @@ INTERFACED: Final = LIB, MID, APP
 LIB_TEXT: Final = (
     "def f(x: int) -> int:\n    return x\n\n\nclass Shape:\n    pass\n"
 )
+MID_TEXT: Final = "def wrap(x: int = f(0)) -> int:\n    return x\n"
 RULE: Final = b"def rule():\n    return helper()\n\n\ndef helper():\n    return 1\n\n\ndef other():\n    return 2\n"
 HELPER_TESTS: Final = """def test_helper():
     assert helper() == 1
@@ -96,7 +97,7 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (TEST_HELPER, HELPER_TESTS),
     (TEST_OTHER, "def test_other():\n    assert other() == 2\n"),
     (LIB, LIB_TEXT),
-    (MID, "def wrap(x: int) -> int:\n    return f(x)\n"),
+    (MID, MID_TEXT),
     (APP, "def main(s: Shape) -> int:\n    return wrap(1)\n"),
 ))
 VERSION: Final = Version("0.40.0")
@@ -104,20 +105,30 @@ LOCAL: Final = Local()
 NO_RECORDINGS: Final = FrozenOrderedDict[RepoPath, Recording]()
 
 
-def _edge(src: str, dst: str, *, kind: EdgeKind) -> Edge:
+def _edge(src: str, dst: str, *, kind: EdgeKind, site: Site) -> Edge:
     source = symbol(src)
-    return Edge(src=source, dst=symbol(dst), kind=kind, path=source.path)
+    return Edge(
+        src=source, dst=symbol(dst), kind=kind, path=source.path, site=site
+    )
 
 
 EDGES: Final = (
-    _edge("checks.py::rule", "checks.py::helper", kind=EdgeKind.CALL),
-    _edge("mid.py::wrap", "lib.py::f", kind=EdgeKind.CALL),
-    _edge("app.py::main", "mid.py::wrap", kind=EdgeKind.CALL),
-    _edge("app.py::main", "lib.py::Shape", kind=EdgeKind.TYPE),
+    _edge(
+        "checks.py::rule",
+        "checks.py::helper",
+        kind=EdgeKind.CALL,
+        site=Site.BODY,
+    ),
+    _edge("mid.py::wrap", "lib.py::f", kind=EdgeKind.CALL, site=Site.SIGNATURE),
+    _edge("app.py::main", "mid.py::wrap", kind=EdgeKind.CALL, site=Site.BODY),
+    _edge(
+        "app.py::main", "lib.py::Shape", kind=EdgeKind.TYPE, site=Site.SIGNATURE
+    ),
 )
+NO_EDGES: Final = FrozenList[Edge]()
 
 
-def _graph(texts: Mapping[str, str]) -> Graph:
+def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
     tree = file_tree(FrozenList(map(repo_path, texts)))
     found = FrozenList(
         each
@@ -129,7 +140,7 @@ def _graph(texts: Mapping[str, str]) -> Graph:
     return Graph.of(
         import_graph((), tree=tree),
         symbols=found,
-        edges=EDGES,
+        edges=(*EDGES, *edges),
         configs=Configs.of(
             FrozenOrderedDict((
                 (
@@ -148,6 +159,7 @@ def _graph(texts: Mapping[str, str]) -> Graph:
 
 def _keys(
     *edits: tuple[str, str],
+    edges: Sequence[Edge] = NO_EDGES,
     recordings: Mapping[RepoPath, Recording] = NO_RECORDINGS,
     outcomes: FakeOutcomes | None = None,
 ) -> Keys:
@@ -155,7 +167,7 @@ def _keys(
     tree = file_tree(FrozenList(map(repo_path, texts)))
     session = KeySession(
         tree=tree,
-        graph=_graph(texts),
+        graph=_graph(texts, edges=edges),
         digests=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in texts.items()
         ),
@@ -595,9 +607,11 @@ def _interfaced(keys: Keys) -> FrozenOrderedDict[str, UnitKey]:
     )
 
 
-def _changed(*edits: tuple[str, str]) -> FrozenOrderedSet[str]:
+def _changed(
+    *edits: tuple[str, str], edges: Sequence[Edge] = NO_EDGES
+) -> FrozenOrderedSet[str]:
     before = _interfaced(_keys())
-    after = _interfaced(_keys(*edits))
+    after = _interfaced(_keys(*edits, edges=edges))
     return FrozenOrderedSet(
         path for path in INTERFACED if entry(after, path) != entry(before, path)
     )
@@ -606,6 +620,16 @@ def _changed(*edits: tuple[str, str]) -> FrozenOrderedSet[str]:
 def test_a_body_edit_changes_the_interface_keys_of_its_own_file_only() -> None:
     edited = LIB_TEXT.replace("return x", "return x + 1")
     assert _changed((LIB, edited)) == FrozenOrderedSet((LIB,))
+
+
+def test_a_call_added_in_a_body_changes_the_interface_keys_of_its_file() -> (
+    None
+):
+    edited = MID_TEXT.replace("return x", "return x + helper()")
+    call = _edge(
+        "mid.py::wrap", "checks.py::helper", kind=EdgeKind.CALL, site=Site.BODY
+    )
+    assert _changed((MID, edited), edges=(call,)) == FrozenOrderedSet((MID,))
 
 
 def test_a_signature_edit_changes_the_interface_keys_of_its_importers() -> None:

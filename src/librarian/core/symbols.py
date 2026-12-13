@@ -596,6 +596,33 @@ def owner_of(symbols: Sequence[Symbol], *, line: int) -> Symbol | None:
             return declaration
 
 
+def _body(node: Node, *, spec: LanguageSpec) -> Node | None:
+    if node.type in spec.function_types or node.type in spec.fn_value_types:
+        return node.child_by_field_name(spec.body_field)
+    if node.type in spec.constant_types:
+        return node.child_by_field_name(BOUND_VALUE)
+    return None
+
+
+def _bodies(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
+    match _body(node, spec=spec):
+        case None:
+            for child in node.children:
+                yield from _bodies(child, spec=spec)
+        case body:
+            yield body
+
+
+def body_spans(path: RepoPath, *, source: bytes) -> FrozenList[Span]:
+    spec = spec_for(str(path))
+    if spec is None:
+        return FrozenList()
+    return FrozenList(
+        Span(start=start_of(body), end=end_of(body))
+        for body in _bodies(parse(spec, source=source).root_node, spec=spec)
+    )
+
+
 def import_lines(path: RepoPath, *, source: bytes) -> FrozenOrderedSet[int]:
     spec = spec_for(str(path))
     if spec is None:

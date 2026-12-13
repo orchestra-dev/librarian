@@ -1,9 +1,10 @@
-from typing import assert_never
+from typing import Final, assert_never
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSet
 
+from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
 from librarian.core.recordings import (
     case_name,
@@ -18,6 +19,7 @@ from librarian.core.selection import (
     Exactly,
     One,
     Under,
+    Union,
     UnknownName,
     Uses,
     all_symbols,
@@ -55,6 +57,8 @@ lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
+
+SIGNATURES: Final = FrozenOrderedSet((Site.SIGNATURE,))
 
 
 def _rule_reads(rule: Rule, *, tree: FileTree) -> FrozenList[Read]:
@@ -136,8 +140,15 @@ def _interface(
     match subject:
         case InFile(file=file):
             own = Exactly(file=file)
-            uses = Closure(
-                step=Uses(of=Defines(of=own), within=all_symbols(tree))
+            within = all_symbols(tree)
+            used = Uses(of=Defines(of=own), within=within)
+            uses = Union(
+                parts=FrozenList((
+                    used,
+                    Closure(
+                        step=Uses(of=used, within=within, sites=SIGNATURES)
+                    ),
+                ))
             )
             return FrozenList((
                 Read(selection=own, aspect=Aspect.BODY),

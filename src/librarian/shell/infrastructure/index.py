@@ -208,6 +208,7 @@ class WireSnapshot:
     module_names: Listed[TypeRef]
     implicit: Listed[ImplicitCall]
     dispatch: WireDispatch
+    bodies: Listed[Span]
 
     @property
     def snapshot(self) -> Snapshot:
@@ -219,6 +220,7 @@ class WireSnapshot:
             module_names=self.module_names,
             implicit=self.implicit,
             dispatch=self.dispatch.dispatch,
+            bodies=self.bodies,
         )
 
 
@@ -231,6 +233,7 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
         module_names=snapshot.module_names,
         implicit=snapshot.implicit,
         dispatch=wire_dispatch(snapshot.dispatch),
+        bodies=snapshot.bodies,
     )
 
 

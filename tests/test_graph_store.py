@@ -6,7 +6,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.edges import Edge, EdgeKind, Evidence
+from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.graph import affected_tests
 from librarian.core.holds import Commit
 from librarian.core.lockfiles import Environment
@@ -51,7 +51,11 @@ TOTAL: Final = symbol("billing.py::total")
 TEST: Final = symbol("tests/test_billing.py::test_amount")
 REPORT: Final = symbol("caller.py::report")
 CALLS: Final = Edge(
-    src=REPORT, dst=TOTAL, kind=EdgeKind.CALL, path=repo_path("caller.py")
+    src=REPORT,
+    dst=TOTAL,
+    kind=EdgeKind.CALL,
+    path=repo_path("caller.py"),
+    site=Site.BODY,
 )
 REPO: Final = "billing"
 IMPORTS: Final = "imports-py"

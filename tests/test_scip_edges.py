@@ -3,7 +3,7 @@ lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.edges import Edge, EdgeKind
+from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.scip import decode_index, index_meta, scip_edges
 from librarian.shell.infrastructure.index import unwrapped
 from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
@@ -43,9 +43,20 @@ def document(path: str, *occurrences: bytes, infos: bytes = b"") -> bytes:
     )
 
 
-def _edge(src: str, dst: str, kind: EdgeKind, path: str) -> Edge:
+def _edge(
+    src: str,
+    dst: str,
+    kind: EdgeKind,
+    path: str,
+    *,
+    site: Site = Site.SIGNATURE,
+) -> Edge:
     return Edge(
-        src=symbol(src), dst=symbol(dst), kind=kind, path=repo_path(path)
+        src=symbol(src),
+        dst=symbol(dst),
+        kind=kind,
+        path=repo_path(path),
+        site=site,
     )
 
 
@@ -80,11 +91,17 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
         )
     )
     assert edges(data, FrozenOrderedDict({"a.py": SOURCE})) == FrozenList((
-        _edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py"),
-        _edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py"),
-        _edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py"),
+        _edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py", site=Site.BODY),
+        _edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py", site=Site.BODY),
+        _edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py", site=Site.BODY),
         _edge("a.py::C.m", "a.py::C", EdgeKind.TYPE, "a.py"),
-        _edge("a.py::C.m", "a.py::<toplevel>", EdgeKind.MEMBER, "a.py"),
+        _edge(
+            "a.py::C.m",
+            "a.py::<toplevel>",
+            EdgeKind.MEMBER,
+            "a.py",
+            site=Site.BODY,
+        ),
         _edge("a.py::<toplevel>", "a.py::C", EdgeKind.TYPE, "a.py"),
     ))
 
@@ -156,10 +173,10 @@ def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
         )
     )
     assert edges(data, FrozenOrderedDict({"a.py": CONSTANTS})) == FrozenList((
-        _edge("a.py::LIMIT", "a.py::g", EdgeKind.CALL, "a.py"),
-        _edge("a.py::LOW", "a.py::g", EdgeKind.CALL, "a.py"),
-        _edge("a.py::HIGH", "a.py::g", EdgeKind.CALL, "a.py"),
-        _edge("a.py::f", "a.py::HIGH", EdgeKind.REF, "a.py"),
+        _edge("a.py::LIMIT", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
+        _edge("a.py::LOW", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
+        _edge("a.py::HIGH", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
+        _edge("a.py::f", "a.py::HIGH", EdgeKind.REF, "a.py", site=Site.BODY),
     ))
 
 
@@ -265,4 +282,25 @@ def test_rust_impl_methods_implement_the_same_named_trait_method() -> None:
             EdgeKind.IMPLEMENTS,
             "lib.rs",
         ),
+    ))
+
+
+SITED: Final = b"def g(y: int) -> int:\n    return y\n\n\ndef f(x: int = g(0)) -> int:\n    return g(x)\n\n\ndef h() -> int:\n    return g(1)\n"
+
+
+def test_an_edge_says_whether_it_comes_from_a_signature_or_a_body() -> None:
+    data = index(
+        document(
+            "a.py",
+            occurrence("py a/g().", 0, 4, 5, DEFINITION),
+            occurrence("py a/f().", 4, 4, 5, DEFINITION),
+            occurrence("py a/h().", 8, 4, 5, DEFINITION),
+            occurrence("py a/g().", 4, 15, 16),
+            occurrence("py a/g().", 5, 11, 12),
+            occurrence("py a/g().", 9, 11, 12),
+        )
+    )
+    assert edges(data, FrozenOrderedDict({"a.py": SITED})) == FrozenList((
+        _edge("a.py::f", "a.py::g", EdgeKind.CALL, "a.py"),
+        _edge("a.py::h", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
     ))

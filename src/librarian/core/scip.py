@@ -1,4 +1,6 @@
 import re
+from bisect import bisect_right
+from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
 from hashlib import sha256
@@ -16,7 +18,7 @@ from std.record import error, record
 from std.result import Err, Ok, Result, collected
 
 from librarian.core.digests import Digest
-from librarian.core.edges import Edge, EdgeKind, kind_for_target
+from librarian.core.edges import Edge, EdgeKind, Site, kind_for_target
 from librarian.core.grouping import group
 from librarian.core.implicit import (
     CONSTRUCTION_DUNDERS,
@@ -48,6 +50,7 @@ from librarian.core.symbols import (
     SymbolId,
     TopLevel,
     body_of,
+    body_spans,
     declarations,
     extract,
     import_lines,
@@ -201,6 +204,7 @@ class Snapshot:
     module_names: FrozenList[TypeRef]
     implicit: FrozenList[ImplicitCall]
     dispatch: Dispatch
+    bodies: FrozenList[Span]
 
 
 @final
@@ -250,6 +254,13 @@ class Container:
     toplevel: TopLevel
     snapshot: Snapshot
 
+    def site(self, at: Position) -> Site:
+        bodies = self.snapshot.bodies
+        index = bisect_right(bodies, at, key=_starts) - 1
+        if index >= 0 and at <= bodies[index].end:
+            return Site.BODY
+        return Site.SIGNATURE
+
     def owners(self, at: Position) -> FrozenList[SymbolId]:
         match innermost(self.symbols, position=at):
             case None:
@@ -260,6 +271,10 @@ class Container:
                     for symbol in self.symbols
                     if symbol.span == owner.span
                 )
+
+
+def _starts(span: Span) -> Position:
+    return span.start
 
 
 def _then[T, U](
@@ -537,6 +552,7 @@ def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
         module_names=FrozenList(module_names(path, source=source)),
         implicit=FrozenList(implicit_calls(path, source=source)),
         dispatch=dispatch(path, source=source),
+        bodies=body_spans(path, source=source),
     )
 
 
@@ -798,6 +814,7 @@ def _document_reference_edges(
             dst=target.id,
             kind=_reference_kind(target),
             path=container.path,
+            site=container.site(found.start),
         )
         for found in _references(doc, container=container)
         if (target := referable.target(found, names=names)) is not None
@@ -1382,6 +1399,7 @@ def _document_typed_edges(
             dst=target.id,
             kind=kind_for_target(target.symbol),
             path=container.path,
+            site=container.site(at),
         )
         for at, target in chain(implicit, accesses)
         for owner in container.owners(at)
@@ -1390,6 +1408,16 @@ def _document_typed_edges(
 
 def _kept(edge: Edge) -> bool:
     return edge.src != edge.dst and not edge.src.encloses(edge.dst)
+
+
+def _signature_first(edges: Iterable[Edge]) -> FrozenList[Edge]:
+    found = FrozenOrderedSet(edges)
+    return FrozenList(
+        edge
+        for edge in found
+        if edge.site is Site.SIGNATURE
+        or replace(edge, site=Site.SIGNATURE) not in found
+    )
 
 
 @final
@@ -1422,4 +1450,4 @@ def scip_edges(
         _reference_edges(documents, containers=containers, referable=referable),
         _typed_edges(documents, containers=containers, classes=classes),
     )
-    return FrozenList(FrozenOrderedSet(edge for edge in edges if _kept(edge)))
+    return _signature_first(edge for edge in edges if _kept(edge))
