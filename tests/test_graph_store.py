@@ -233,7 +233,7 @@ def _ran(
     found = graph.recording(TEST_FILE)
     assert found is not None
     for name, case in case_names(found).items():
-        assert notes.case(name) == case
+        assert notes.case(name) == FrozenList((case,))
     return FrozenOrderedDict(
         (str(each.test), FrozenOrderedSet(map(str, each.symbols)))
         for each in found.cases

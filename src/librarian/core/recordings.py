@@ -1,6 +1,8 @@
+from hashlib import sha256
 from itertools import chain
+from json import dumps
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -30,6 +32,7 @@ from librarian.core.symbols import (
     body_of,
     declarations,
     scope_of,
+    signature_of,
 )
 from librarian.core.tree import File, RepoPath
 from librarian.core.units import NamedTest, UnknownTest
@@ -68,6 +71,7 @@ class CaseRecording:
     body: Digest
     symbols: FrozenOrderedSet[SymbolId]
     opened: FrozenOrderedSet[RepoPath]
+    fingerprint: Digest
 
 
 @final
@@ -77,6 +81,10 @@ class ModuleRecording:
     body: Digest
     symbols: FrozenOrderedSet[SymbolId]
     opened: FrozenOrderedSet[RepoPath]
+    fingerprint: Digest
+
+
+type Ran = CaseRecording | ModuleRecording
 
 
 @final
@@ -92,6 +100,59 @@ class Recording:
         if symbol in self.module.symbols:
             return self.cases
         return FrozenList(each for each in self.cases if symbol in each.symbols)
+
+
+def fingerprint(
+    symbols: Iterable[SymbolId],
+    *,
+    opened: Iterable[RepoPath],
+    by_id: Mapping[SymbolId, Symbol],
+    contents: Callable[[RepoPath], Digest | None],
+) -> Digest:
+    read = sorted(
+        (
+            str(symbol_id),
+            body_of(found) if found is not None else None,
+            signature_of(found) if found is not None else None,
+        )
+        for symbol_id in symbols
+        for found in (by_id.get(symbol_id),)
+    )
+    files = sorted((str(path), contents(path)) for path in opened)
+    text = dumps((read, files))
+    return Digest(sha256(text.encode()).hexdigest())
+
+
+def session_fingerprint(ran: Ran, *, session: KeySession) -> Digest:
+    return fingerprint(
+        ran.symbols,
+        opened=ran.opened,
+        by_id=session.graph.by_id,
+        contents=session.content,
+    )
+
+
+def _canonical(ran: Ran) -> tuple[list[str], list[str]]:
+    return sorted(map(str, ran.symbols)), sorted(map(str, ran.opened))
+
+
+def current_run[T: Ran](found: Iterable[T], *, session: KeySession) -> T | None:
+    return min(
+        (
+            each
+            for each in found
+            if each.fingerprint == session_fingerprint(each, session=session)
+        ),
+        key=_canonical,
+        default=None,
+    )
+
+
+def is_current(recording: Recording, *, session: KeySession) -> bool:
+    return all(
+        each.fingerprint == session_fingerprint(each, session=session)
+        for each in (recording.module, *recording.cases)
+    )
 
 
 @final

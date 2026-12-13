@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final, final
 lazy from collections.abc import Iterable, Mapping
 lazy from pathlib import Path
@@ -12,7 +13,12 @@ lazy from mcp_types import CallToolResult, RequestParamsMeta
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.keys import KEY_FORMAT, NameMatched, Provenance
 from librarian.core.languages import parser_for
-from librarian.core.recordings import CaseRecording, ModuleRecording
+from librarian.core.recordings import (
+    CaseRecording,
+    ModuleRecording,
+    Recording,
+    session_fingerprint,
+)
 from librarian.core.symbols import (
     Class,
     Function,
@@ -25,6 +31,7 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import Directory, File, RepoPath, parse_path
 from librarian.shell.manifests import read_config, read_manifest
+lazy from librarian.core.keys import KeySession
 lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
@@ -164,6 +171,7 @@ def ran_case(
             body=body,
             symbols=FrozenOrderedSet(ran),
             opened=FrozenOrderedSet(opened),
+            fingerprint=UNRECORDED_BODY,
         ),
     ))
 
@@ -180,6 +188,23 @@ def module_ran(
         body=body,
         symbols=FrozenOrderedSet(ran),
         opened=FrozenOrderedSet(opened),
+        fingerprint=UNRECORDED_BODY,
+    )
+
+
+def recorded_on(recording: Recording, *, session: KeySession) -> Recording:
+    module = recording.module
+    return replace(
+        recording,
+        module=replace(
+            module, fingerprint=session_fingerprint(module, session=session)
+        ),
+        cases=FrozenList(
+            replace(
+                each, fingerprint=session_fingerprint(each, session=session)
+            )
+            for each in recording.cases
+        ),
     )
 
 

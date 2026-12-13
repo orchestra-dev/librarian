@@ -75,6 +75,7 @@ from librarian.core.recordings import (
     UnknownModule,
     UnparsableTest,
     declared,
+    fingerprint,
     ran_by,
     started,
 )
@@ -279,11 +280,11 @@ class Worktree(Protocol):
 class Notes(Protocol):
     def put(self, recordings: Sequence[Recording]) -> None: ...
 
-    def case(self, name: CaseName) -> CaseRecording | None: ...
+    def case(self, name: CaseName) -> FrozenList[CaseRecording]: ...
 
     def cases(self, name: FileName) -> FrozenList[CaseId] | None: ...
 
-    def module(self, name: ModuleName) -> ModuleRecording | None: ...
+    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]: ...
 
 
 class OutcomeStore(Protocol):
@@ -451,9 +452,20 @@ class RunRecordings:
 class Recorded:
     commit: Commit
     started: Started
-    bodies: FrozenOrderedDict[SymbolId, Digest]
+    symbols: FrozenOrderedDict[SymbolId, Symbol]
     sources: FrozenOrderedDict[str, RepoPath]
     data: FrozenOrderedDict[Path, RepoPath]
+    contents: FrozenOrderedDict[RepoPath, Digest]
+
+    def fingerprinted(
+        self, symbols: Iterable[SymbolId], *, opened: Iterable[RepoPath]
+    ) -> Digest:
+        return fingerprint(
+            symbols,
+            opened=opened,
+            by_id=self.symbols,
+            contents=self.contents.get,
+        )
 
 
 def _start(code: Code, *, path: RepoPath) -> Start:
@@ -1226,31 +1238,37 @@ def _case(
             test = SymbolId(path=path, qualname=qualname)
         case _:
             return UnparsableTest(path=path, test=run.test)
-    match found.bodies.get(test):
+    match found.symbols.get(test):
         case None:
             return UnknownTest(test=test)
-        case body:
+        case symbol:
+            ran = _ran(run.codes, found=found)
+            opened = _data_opened(run.opened, found=found)
             return CaseRecording(
                 test=test,
                 case=run.case,
-                body=body,
-                symbols=_ran(run.codes, found=found),
-                opened=_data_opened(run.opened, found=found),
+                body=body_of(symbol),
+                symbols=ran,
+                opened=opened,
+                fingerprint=found.fingerprinted(ran, opened=opened),
             )
 
 
 def _module(
     run: ModuleRun | None, *, path: RepoPath, found: Recorded
 ) -> ModuleRecording | UnknownModule:
-    match run, found.bodies.get(SymbolId(path=path, qualname=TOPLEVEL)):
+    match run, found.symbols.get(SymbolId(path=path, qualname=TOPLEVEL)):
         case (None, _) | (_, None):
             return UnknownModule(path=path)
-        case ran, body:
+        case module, symbol:
+            ran = _ran(module.codes, found=found)
+            opened = _data_opened(module.opened, found=found)
             return ModuleRecording(
                 path=path,
-                body=body,
-                symbols=_ran(ran.codes, found=found),
-                opened=_data_opened(ran.opened, found=found),
+                body=body_of(symbol),
+                symbols=ran,
+                opened=opened,
+                fingerprint=found.fingerprinted(ran, opened=opened),
             )
 
 
@@ -1312,19 +1330,23 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
         for symbol in librarian.symbols(str(path))
     )
     held = declared(symbols)
+    data = _data(
+        checkout,
+        opened=(
+            *(path for each in runs.modules for path in each.opened),
+            *(path for each in runs.cases for path in each.opened),
+        ),
+    )
     found = Recorded(
         commit=commit,
         started=started(held, starts=_starts(codes, sources=sources)),
-        bodies=FrozenOrderedDict(
-            (symbol.id, body_of(symbol)) for symbol in symbols
-        ),
+        symbols=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
         sources=sources,
-        data=_data(
-            checkout,
-            opened=(
-                *(path for each in runs.modules for path in each.opened),
-                *(path for each in runs.cases for path in each.opened),
-            ),
+        data=data,
+        contents=FrozenOrderedDict(
+            (path, content)
+            for path in FrozenOrderedSet(data.values())
+            if (content := checkout.digest(str(path))) is not None
         ),
     )
     results = FrozenList(

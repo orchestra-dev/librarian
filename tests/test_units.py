@@ -50,6 +50,7 @@ from tests.support import (
     PROVENANCE,
     entry,
     module_ran,
+    recorded_on,
     regular,
     repo_path,
     symbol,
@@ -157,6 +158,17 @@ def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
     )
 
 
+def _session(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> KeySession:
+    return KeySession(
+        tree=file_tree(FrozenList(map(repo_path, texts))),
+        graph=_graph(texts, edges=edges),
+        digests=FrozenOrderedDict(
+            (repo_path(path), regular(text)) for path, text in texts.items()
+        ),
+        provenance=PROVENANCE,
+    )
+
+
 def _keys(
     *edits: tuple[str, str],
     edges: Sequence[Edge] = NO_EDGES,
@@ -164,15 +176,16 @@ def _keys(
     outcomes: FakeOutcomes | None = None,
     noted: Iterable[Recording] | None = None,
 ) -> Keys:
-    texts = FrozenOrderedDict((*TEXTS.items(), *edits))
-    tree = file_tree(FrozenList(map(repo_path, texts)))
-    session = KeySession(
-        tree=tree,
-        graph=_graph(texts, edges=edges),
-        digests=FrozenOrderedDict(
-            (repo_path(path), regular(text)) for path, text in texts.items()
-        ),
-        provenance=PROVENANCE,
+    session = _session(FrozenOrderedDict((*TEXTS.items(), *edits)), edges=edges)
+    base = _session(TEXTS, edges=edges)
+    recordings = FrozenOrderedDict(
+        (path, recorded_on(each, session=base))
+        for path, each in recordings.items()
+    )
+    noted = (
+        FrozenList(recorded_on(each, session=base) for each in noted)
+        if noted is not None
+        else None
     )
     found = Keys.at(
         ROOT,
@@ -435,6 +448,7 @@ def _case(path: str, test: str, *ran: str, opened: str) -> CaseRecording:
         body=body_of(entry(found, test_id)),
         symbols=FrozenOrderedSet(symbol(f"checks.py::{each}") for each in ran),
         opened=FrozenOrderedSet((repo_path(opened),)),
+        fingerprint=Digest(""),
     )
 
 
@@ -584,7 +598,7 @@ def test_a_mutant_covered_by_a_test_the_graph_lacks_names_it() -> None:
     assert entry(keys.unit_keys((unit,)), unit) == UnknownTest(test=gone.test)
 
 
-def test_a_mutant_loads_only_the_recordings_of_tests_that_ran_it() -> None:
+def test_a_mutant_loads_each_local_recording_of_current_content() -> None:
     keys = _keys(recordings=RECORDINGS)
     application = keys.librarian
     assert isinstance(application, FakeApplication)
@@ -594,7 +608,10 @@ def test_a_mutant_loads_only_the_recordings_of_tests_that_ran_it() -> None:
         for each in application.log.calls
         if each.method == "recording"
     )
-    assert loaded == FrozenOrderedSet(((repo_path(TEST_HELPER),),))
+    assert loaded == FrozenOrderedSet((
+        (repo_path(TEST_HELPER),),
+        (repo_path(TEST_OTHER),),
+    ))
 
 
 def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:

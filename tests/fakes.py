@@ -184,28 +184,35 @@ class FakeNotes:
     __slots__ = ("_cases", "_files", "_modules")
 
     def __init__(self, recordings: Iterable[Recording] = ()) -> None:
-        self._cases = FrozenOrderedDict[CaseName, CaseRecording]()
+        self._cases = FrozenList[tuple[CaseName, CaseRecording]]()
         self._files = FrozenOrderedDict[FileName, FrozenList[CaseId]]()
-        self._modules = FrozenOrderedDict[ModuleName, ModuleRecording]()
+        self._modules = FrozenList[tuple[ModuleName, ModuleRecording]]()
         self.put(FrozenList(recordings))
 
     def put(self, recordings: Sequence[Recording]) -> None:
         for each in recordings:
             module = each.module
-            self._modules |= FrozenOrderedDict(((module_name(module), module),))
-            self._cases |= case_names(each)
+            self._modules = FrozenList(
+                FrozenOrderedSet((
+                    *self._modules,
+                    (module_name(module), module),
+                ))
+            )
+            self._cases = FrozenList(
+                FrozenOrderedSet((*self._cases, *case_names(each).items()))
+            )
             self._files |= FrozenOrderedDict((
                 (file_name(each), case_ids(each)),
             ))
 
-    def case(self, name: CaseName) -> CaseRecording | None:
-        return self._cases.get(name)
+    def case(self, name: CaseName) -> FrozenList[CaseRecording]:
+        return FrozenList(ran for found, ran in self._cases if found == name)
 
     def cases(self, name: FileName) -> FrozenList[CaseId] | None:
         return self._files.get(name)
 
-    def module(self, name: ModuleName) -> ModuleRecording | None:
-        return self._modules.get(name)
+    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]:
+        return FrozenList(ran for found, ran in self._modules if found == name)
 
 
 @final

@@ -52,6 +52,7 @@ from tests.support import (
     entry,
     module_ran,
     ran_case,
+    recorded_on,
     regular,
     repo_path,
     symbol,
@@ -132,25 +133,47 @@ RECORDINGS: Final = FrozenOrderedDict(
 UNRECORDED: Final = FrozenOrderedDict[RepoPath, Recording]()
 
 
-def _keys(
-    sources: Mapping[str, str] = SOURCES,
-    recordings: Mapping[RepoPath, Recording] = UNRECORDED,
-    edges: Sequence[Edge] = EDGES,
-    noted: Iterable[Recording] | None = None,
-) -> Keys:
+def _session(
+    sources: Mapping[str, str], *, edges: Sequence[Edge]
+) -> KeySession:
     tree = file_tree(FrozenList(map(repo_path, sources)))
     found = FrozenList(
         each
         for path, source in sources.items()
         for each in extract(repo_path(path), source=source.encode()).values()
     )
-    session = KeySession(
+    return KeySession(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=edges),
         digests=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in sources.items()
         ),
         provenance=PROVENANCE,
+    )
+
+
+def _recorded(recording: Recording, *, edges: Sequence[Edge]) -> Recording:
+    test = str(recording.test)
+    tree = CASE_SOURCES if test in CASE_SOURCES else SOURCES
+    sources = FrozenOrderedDict({**tree, test: recording.content})
+    return recorded_on(recording, session=_session(sources, edges=edges))
+
+
+def _keys(
+    sources: Mapping[str, str] = SOURCES,
+    recordings: Mapping[RepoPath, Recording] = UNRECORDED,
+    edges: Sequence[Edge] = EDGES,
+    noted: Iterable[Recording] | None = None,
+) -> Keys:
+    session = _session(sources, edges=edges)
+    recordings = FrozenOrderedDict(
+        (path, _recorded(each, edges=edges))
+        for path, each in recordings.items()
+    )
+    noted = (
+        FrozenList(_recorded(each, edges=edges) for each in noted)
+        if noted is not None
+        else None
     )
     application = FakeApplication(
         session=session,
@@ -256,6 +279,7 @@ def _cases(found: Mapping[SymbolId, Symbol]) -> FrozenList[CaseRecording]:
             body=body_of(entry(found, symbol(f"{CASES_TEST}::{test}"))),
             symbols=FrozenOrderedSet(symbols(ran, f"{CASES_TEST}::{test}")),
             opened=FrozenOrderedSet(),
+            fingerprint=Digest(""),
         )
         for (test, case), ran in CASES.items()
     )
@@ -430,6 +454,7 @@ def _pair_recording(source: str = PAIR_TEST) -> Recording:
                 body=body_of(entry(found, symbol(f"{CASES_TEST}::{test}"))),
                 symbols=FrozenOrderedSet(symbols(ran)),
                 opened=FrozenOrderedSet(),
+                fingerprint=Digest(""),
             )
             for test, ran in PAIR_CASES.items()
         ),
