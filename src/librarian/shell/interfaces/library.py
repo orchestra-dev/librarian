@@ -22,12 +22,15 @@ from librarian.core.recordings import (
     CaseRan,
     coverages,
     covered_keys,
+    file_cases,
+    noted_recording,
     reads_for_test,
 )
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.reaches import UnitKey
@@ -165,10 +168,26 @@ class Keys:
             for each in graph.recorded_tests(())
             if contents.get(each.test) == each.content
         )
-        return FrozenOrderedDict(
+        local = FrozenOrderedDict(
             (path, found)
             for path in current
             if (found := graph.recording(path)) is not None
+        )
+        noted = FrozenOrderedDict(
+            (path, self._noted(path, content=content))
+            for path, content in contents.items()
+            if path not in local
+        )
+        return local | FrozenOrderedDict(
+            (path, found) for path, found in noted.items() if found is not None
+        )
+
+    def _noted(self, path: RepoPath, *, content: Digest) -> Recording | None:
+        names = file_cases(path, graph=self.session.graph)
+        if names is None:
+            return None
+        return noted_recording(
+            path, content=content, ran=FrozenList(map(self._ran, names))
         )
 
     def _covering_recordings(
