@@ -136,7 +136,7 @@ def _origin(base: Path) -> Path:
 def _cloned(origin: Path, clone: Path) -> Path:
     repository = init_repository(clone, initial_head=BRANCH)
     _ = repository.remotes.create(REMOTE, str(origin)).fetch([FETCHED])
-    tip = repository.references[f"refs/remotes/{REMOTE}/{BRANCH}"].target
+    tip = repository.lookup_reference(f"refs/remotes/{REMOTE}/{BRANCH}").target
     _ = repository.references.create(f"refs/heads/{BRANCH}", tip)
     repository.reset(tip, ResetMode.HARD)
     return clone
