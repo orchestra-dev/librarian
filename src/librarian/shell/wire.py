@@ -446,9 +446,8 @@ class WireFailed:
 
     @property
     def outcome(self) -> Failed:
-        return Failed(
-            findings=FrozenList(each.finding for each in self.findings)
-        )
+        first, *rest = (each.finding for each in self.findings)
+        return Failed(first=first, rest=FrozenList(rest))
 
 
 type WireOutcome = Annotated[

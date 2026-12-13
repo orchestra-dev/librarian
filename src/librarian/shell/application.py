@@ -1265,11 +1265,5 @@ def recorded(
     return FrozenList(each for each in recordings if each is not None)
 
 
-def record_run(
-    librarian: Librarian, *, run: str, recordings: Sequence[Recording]
-) -> None:
-    librarian.graph.record(run, recordings=recordings)
-
-
 def share_run(librarian: Librarian, *, run: str) -> None:
     share(librarian.graph.shared_of(run), notes=librarian.notes)

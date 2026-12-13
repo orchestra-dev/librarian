@@ -5,11 +5,13 @@ lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import Commit
 from librarian.core.keys import KeySession, Version
 from librarian.core.lockfiles import Configs
+from librarian.core.outcomes import Failed, Finding, Observed
 from librarian.core.recordings import CaseRecording, Recording
 from librarian.core.selection import (
     Exactly,
@@ -36,12 +38,13 @@ from librarian.core.units import (
     Tool,
     ToolName,
     Unit,
+    UnknownTest,
     Unsupported,
     Whole,
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
-from tests.fakes import FakeApplication, FakeOpener
+from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
 from tests.support import (
     PROVENANCE,
     entry,
@@ -50,7 +53,7 @@ from tests.support import (
     symbol,
     tracked_file,
 )
-lazy from librarian.core.keys import Key
+lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.units import Reach, Rule, Subject
 
 ROOT: Final = Path("/repo")
@@ -144,6 +147,7 @@ def _graph(texts: Mapping[str, str]) -> Graph:
 def _keys(
     *edits: tuple[str, str],
     recordings: Mapping[RepoPath, Recording] = NO_RECORDINGS,
+    outcomes: FakeOutcomes | None = None,
 ) -> Keys:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
@@ -159,7 +163,9 @@ def _keys(
         ROOT,
         open_application=FakeOpener(
             application=FakeApplication(
-                session=session, recordings=FrozenOrderedDict(recordings)
+                session=session,
+                recordings=FrozenOrderedDict(recordings),
+                outcomes=outcomes if outcomes is not None else FakeOutcomes(),
             )
         ),
     )
@@ -204,7 +210,7 @@ def _units(keys: Keys) -> FrozenList[Unit]:
     )
 
 
-def _keyed(keys: Keys) -> FrozenList[Key | Unsupported | UnknownName]:
+def _keyed(keys: Keys) -> FrozenList[UnitKey]:
     return FrozenList(keys.unit_keys(_units(keys)).values())
 
 
@@ -214,7 +220,7 @@ def _one(
     version: Version = VERSION,
     rule: str = LONG,
     subject: str = "a.py",
-) -> Key | Unsupported | UnknownName:
+) -> UnitKey:
     unit = Unit(
         check=_check(keys, _file_rule(keys, rule), version=version),
         subject=_in(keys, subject),
@@ -258,6 +264,37 @@ def test_a_local_unit_key_stays_when_another_file_changes() -> None:
     assert _one(edited) == _one(_keys())
 
 
+def _failed() -> Observed:
+    return Observed(
+        outcome=Failed(
+            first=Finding(
+                path=repo_path("a.py"),
+                span=None,
+                rule="long",
+                message="line too long",
+            ),
+            rest=FrozenList(),
+        ),
+        commit=Commit("checked"),
+    )
+
+
+def test_a_unit_gets_its_finding_back_until_its_subject_changes() -> None:
+    outcomes = FakeOutcomes()
+    keys = _keys(outcomes=outcomes)
+    key = _one(keys)
+    assert isinstance(key, str)
+    keys.observe(key, observed=_failed())
+    unrelated = _keys(("c.py", "z = 4\n"), outcomes=outcomes)
+    assert _one(unrelated) == key
+    assert unrelated.outcome(key) == _failed()
+    edited = _keys(("a.py", "x = 2\n"), outcomes=outcomes)
+    rekeyed = _one(edited)
+    assert isinstance(rekeyed, str)
+    assert rekeyed != key
+    assert edited.outcome(rekeyed) is None
+
+
 def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
     keyed = _keyed(_keys())
     assert len(FrozenOrderedSet(keyed)) == len(keyed)
@@ -276,7 +313,7 @@ def test_editing_one_rule_file_changes_only_that_rules_unit_keys() -> None:
     )
 
 
-def _coded(keys: Keys) -> Key | Unsupported | UnknownName:
+def _coded(keys: Keys) -> UnitKey:
     rule = entry(keys.session.graph.by_id, symbol("checks.py::rule"))
     unit = Unit(
         check=_check(keys, RuleCode(symbol=rule)), subject=_in(keys, "a.py")
@@ -300,7 +337,7 @@ def test_a_code_rule_unit_key_stays_when_code_it_does_not_call_changes() -> (
     assert _coded(edited) == _coded(_keys())
 
 
-def _tooled(keys: Keys, rule: str) -> Key | Unsupported | UnknownName:
+def _tooled(keys: Keys, rule: str) -> UnitKey:
     unit = Unit(
         check=_check(keys, RuleTool(id=rule)), subject=_in(keys, "a.py")
     )
@@ -401,7 +438,7 @@ def _mutant(
     )
 
 
-def _mutated(*edits: tuple[str, str]) -> Key | Unsupported | UnknownName:
+def _mutated(*edits: tuple[str, str]) -> UnitKey:
     keys = _keys(*edits, recordings=RECORDINGS)
     unit = _mutant(keys)
     return entry(keys.unit_keys((unit,)), unit)
@@ -442,6 +479,62 @@ def test_mutations_of_one_symbol_key_apart() -> None:
     assert len(FrozenOrderedSet(found.values())) == len(units)
 
 
+def _composed_by(keys: Keys, by: Check) -> Unit:
+    mutant = _mutant(keys)
+    return replace(mutant, check=replace(mutant.check, reach=Composed(by=by)))
+
+
+def test_a_mutant_whose_covering_test_is_unsupported_comes_back_so() -> None:
+    keys = _keys(recordings=RECORDINGS)
+    by = replace(_pytest(keys), reach=LOCAL)
+    unit = _composed_by(keys, by)
+    test = entry(
+        keys.session.graph.by_id, symbol(f"{TEST_HELPER}::test_helper")
+    )
+    assert entry(keys.unit_keys((unit,)), unit) == Unsupported(
+        reach=LOCAL, subject=units.TestCase(test=test, case=None)
+    )
+
+
+def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
+    keys = _keys(recordings=RECORDINGS)
+    missing = Named(module="nowhere", qualname=symbol("a.py::f").qualname)
+    under = key_path("tool.ruff")
+    assert isinstance(under, KeyPath)
+    by = replace(
+        _pytest(keys), config=FrozenList((Settings(of=missing, under=under),))
+    )
+    unit = _composed_by(keys, by)
+    assert entry(keys.unit_keys((unit,)), unit) == UnknownName(name=missing)
+
+
+def test_a_mutant_covered_by_a_test_the_graph_lacks_names_it() -> None:
+    gone = replace(
+        _case(TEST_HELPER, "test_helper", "helper", opened="c.py"),
+        test=symbol(f"{TEST_HELPER}::test_gone"),
+    )
+    keys = _keys(
+        recordings=FrozenOrderedDict((
+            (repo_path(TEST_HELPER), _recording(TEST_HELPER, gone)),
+        ))
+    )
+    unit = _mutant(keys)
+    assert entry(keys.unit_keys((unit,)), unit) == UnknownTest(test=gone.test)
+
+
+def test_a_mutant_loads_only_the_recordings_of_tests_that_ran_it() -> None:
+    keys = _keys(recordings=RECORDINGS)
+    application = keys.librarian
+    assert isinstance(application, FakeApplication)
+    _ = keys.unit_keys((_mutant(keys),))
+    loaded = FrozenOrderedSet(
+        each.arguments
+        for each in application.log.calls
+        if each.method == "recording"
+    )
+    assert loaded == FrozenOrderedSet(((repo_path(TEST_HELPER),),))
+
+
 def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
     keys = _keys()
     check = replace(
@@ -453,9 +546,7 @@ def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
     ))
 
 
-def _interfaced(
-    keys: Keys,
-) -> FrozenOrderedDict[str, Key | Unsupported | UnknownName]:
+def _interfaced(keys: Keys) -> FrozenOrderedDict[str, UnitKey]:
     check = _check(keys, _file_rule(keys, LONG), reach=Interface())
     wanted = FrozenOrderedDict(
         (path, Unit(check=check, subject=_in(keys, path)))

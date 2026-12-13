@@ -9,7 +9,7 @@ from std.record import record
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.recordings import Covered
-from librarian.shell.application import CaseRun, record_run, recorded, share_run
+from librarian.shell.application import CaseRun, recorded, share_run
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at, make_repo
 from tests.support import FakeCode, commit, repo_path, tracked_file
@@ -60,7 +60,7 @@ def _record(repo: Path) -> None:
             ),
         )),
     )
-    record_run(librarian, run="recorded", recordings=found)
+    librarian.graph.record("recorded", recordings=found)
     share_run(librarian, run="recorded")
 
 

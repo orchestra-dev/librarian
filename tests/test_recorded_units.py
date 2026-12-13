@@ -10,11 +10,11 @@ from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import (
     Aspect,
     CheckRun,
-    Claim,
     Commit,
     Read,
-    Stated,
-    fingerprint,
+    digested,
+    read_digests,
+    unit_key,
 )
 from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 from librarian.core.recordings import CaseRecording, Recording, reads_for_test
@@ -54,6 +54,7 @@ from tests.support import (
     tracked_file,
 )
 lazy from librarian.core.keys import Key
+lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import File
 lazy from librarian.core.units import Subject
@@ -164,20 +165,23 @@ def _unit(test: File) -> Unit:
     return Unit(check=CHECK, subject=InFile(file=test))
 
 
-def _unit_key(keys: Keys, name: str) -> Key | Unsupported | UnknownName:
+def _unit_key(keys: Keys, name: str) -> UnitKey:
     unit = _unit(_test(keys, name))
     return entry(keys.unit_keys((unit,)), unit)
 
 
+def _keyed_as(keys: Keys, unit: Unit, *, reads: Sequence[Read]) -> Key:
+    digests = read_digests(reads, session=keys.session)
+    return unit_key(
+        unit,
+        reads=digested(reads, digests=digests),
+        provenance=keys.session.provenance,
+    )
+
+
 def _as_unit(keys: Keys, test: File, *, recording: Recording | None) -> Key:
     reads = reads_for_test(test, recording=recording, session=keys.session)
-    claim = Claim(
-        holder=_unit(test),
-        writes=FrozenList(),
-        reads=reads,
-        intent=Stated(text="check"),
-    )
-    return fingerprint(claim, session=keys.session)
+    return _keyed_as(keys, _unit(test), reads=reads)
 
 
 def _as_run(keys: Keys, test: File, *, recording: Recording | None) -> Key:
@@ -204,16 +208,14 @@ def _static(keys: Keys, name: str) -> Key:
     test = _test(keys, name)
     exactly = Exactly(file=test)
     uses = Uses(of=Defines(of=exactly), within=all_symbols(keys.tree))
-    claim = Claim(
-        holder=_unit(test),
-        writes=FrozenList(),
-        reads=FrozenList((
+    return _keyed_as(
+        keys,
+        _unit(test),
+        reads=(
             Read(selection=exactly, aspect=Aspect.BODY),
             Read(selection=Closure(step=uses), aspect=Aspect.BODY),
-        )),
-        intent=Stated(text="check"),
+        ),
     )
-    return fingerprint(claim, session=keys.session)
 
 
 def test_a_test_file_with_no_recording_keys_by_its_static_closure() -> None:
@@ -358,7 +360,7 @@ def _case_unit(keys: Keys, test: str, case: str | None) -> Unit:
 def _keyed_cases(
     sources: Mapping[str, str] = CASE_SOURCES,
     recordings: Mapping[RepoPath, Recording] = CASE_RECORDINGS,
-) -> FrozenOrderedDict[str, Key | Unsupported | UnknownName]:
+) -> FrozenOrderedDict[str, UnitKey]:
     keys = _keys(sources, recordings, CASE_EDGES)
     wanted = FrozenOrderedDict(
         (
@@ -412,17 +414,15 @@ def _static_case(keys: Keys, test: str) -> Key:
     found = entry(keys.session.graph.by_id, symbol(f"{CASES_TEST}::{test}"))
     own = One(symbol=found)
     uses = Uses(of=own, within=all_symbols(keys.tree))
-    claim = Claim(
-        holder=_case_unit(keys, test, None),
-        writes=FrozenList(),
-        reads=FrozenList((
+    return _keyed_as(
+        keys,
+        _case_unit(keys, test, None),
+        reads=(
             Read(selection=own, aspect=Aspect.SIGNATURE),
             Read(selection=own, aspect=Aspect.BODY),
             Read(selection=Closure(step=uses), aspect=Aspect.BODY),
-        )),
-        intent=Stated(text="check"),
+        ),
     )
-    return fingerprint(claim, session=keys.session)
 
 
 def test_a_test_function_with_no_recording_keys_by_its_static_closure() -> None:

@@ -14,7 +14,6 @@ lazy from librarian.core.symbols import TOPLEVEL
 lazy from librarian.shell.application import (
     CaseRun,
     Librarian,
-    record_run,
     recorded,
     share_run,
 )
@@ -236,33 +235,35 @@ class Recorder:
 
 @final
 @record
-class Recording:
+class StoreRuns:
     librarian: Librarian
     run: str
 
     def __call__(self, runs: Sequence[CaseRun]) -> None:
         found = recorded(self.librarian, runs=runs)
-        record_run(self.librarian, run=self.run, recordings=found)
+        self.librarian.graph.record(self.run, recordings=found)
 
 
 @final
 @record
-class Sharing:
-    recording: Recording
+class StoreAndShareRuns:
+    store: StoreRuns
 
     def __call__(self, runs: Sequence[CaseRun]) -> None:
-        self.recording(runs)
-        share_run(self.recording.librarian, run=self.recording.run)
+        self.store(runs)
+        share_run(self.store.librarian, run=self.store.run)
 
 
 def _save(librarian: Librarian) -> Save:
     match environ.get(WORKER_ENV), environ.get(RUN_ENV):
         case str(), str() as run:
-            return Recording(librarian=librarian, run=run)
+            return StoreRuns(librarian=librarian, run=run)
         case _:
             run = uuid4().hex
             environ.update(((RUN_ENV, run),))
-            return Sharing(recording=Recording(librarian=librarian, run=run))
+            return StoreAndShareRuns(
+                store=StoreRuns(librarian=librarian, run=run)
+            )
 
 
 def pytest_configure(config: pytest.Config) -> None:

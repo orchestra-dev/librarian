@@ -28,7 +28,6 @@ from librarian.shell.application import (
     CaseRun,
     Librarian,
     index_stale,
-    record_run,
     recorded,
 )
 from librarian.shell.interfaces.library import Keys
@@ -411,7 +410,7 @@ def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
             for each in dumped
         ),
     )
-    record_run(librarian, run=commit, recordings=found)
+    librarian.graph.record(commit, recordings=found)
 
 
 def _by_keys(

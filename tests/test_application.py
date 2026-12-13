@@ -26,7 +26,6 @@ from librarian.shell.application import (
     INDEXER_ENV,
     CaseRun,
     Librarian,
-    record_run,
     recorded,
 )
 from librarian.shell.infrastructure.index import unwrapped
@@ -625,7 +624,7 @@ def _recorded(
             ),
         )),
     )
-    record_run(found, run="run", recordings=ran)
+    found.graph.record("run", recordings=ran)
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
     case = recording.case(symbol(f"{TEST_FILE}::{test}"), case=None)
