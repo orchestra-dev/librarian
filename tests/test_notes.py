@@ -71,7 +71,6 @@ from librarian.shell.infrastructure.notes import (
     sync,
     synced_through,
 )
-from librarian.shell.infrastructure.notes import RUNS as RECORDED_RUNS
 from librarian.shell.interfaces.cli import OK, REFUSED, main
 from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
@@ -260,9 +259,9 @@ def test_recordings_of_a_case_from_two_trees_are_both_kept(
 def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
     store = RecordingNotes(repository=clones.ours)
     store.put(FrozenList((NOTED_RECORDING,)))
-    tip = _tip(clones.ours, RECORDED_RUNS)
+    tip = _tip(clones.ours, RUNS)
     store.put(FrozenList((NOTED_RECORDING,)))
-    assert _tip(clones.ours, RECORDED_RUNS) == tip
+    assert _tip(clones.ours, RUNS) == tip
     assert store.case(_named(CENTS)) == FrozenList((CENTS,))
 
 

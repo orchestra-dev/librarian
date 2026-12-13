@@ -1,11 +1,12 @@
 from dataclasses import replace
+from functools import reduce
 from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import units
 from librarian.core.keys import Version
@@ -145,9 +146,7 @@ def _keys(repo: Path) -> tuple[UnitKey, UnitKey]:
 
 
 def _edited(repo: Path, *edits: tuple[str, str]) -> Path:
-    text = BILLING
-    for old, new in edits:
-        text = text.replace(old, new)
+    text = reduce(lambda done, edit: done.replace(*edit), edits, BILLING)
     _ = (repo / "billing.py").write_text(text)
     stage(repo)
     commit(repo, "edit billing")
@@ -161,7 +160,10 @@ def _sharing(repo: Path, *, shared: Path) -> Path:
 
 def _synced(repo: Path) -> None:
     found = sync(
-        Repository(repo), kinds=KINDS, remote=SHARED_REMOTE, environment={}
+        Repository(repo),
+        kinds=KINDS,
+        remote=SHARED_REMOTE,
+        environment=FrozenOrderedDict[str, str](),
     )
     assert isinstance(found, Synced)
 

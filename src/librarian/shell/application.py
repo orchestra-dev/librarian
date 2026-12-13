@@ -458,13 +458,10 @@ class Recorded:
     contents: FrozenOrderedDict[RepoPath, Digest]
 
     def fingerprinted(
-        self, symbols: Iterable[SymbolId], *, opened: Iterable[RepoPath]
+        self, symbols: OrderedSet[SymbolId], *, opened: OrderedSet[RepoPath]
     ) -> Digest:
         return fingerprint(
-            symbols,
-            opened=opened,
-            by_id=self.symbols,
-            contents=self.contents.get,
+            symbols, opened=opened, by_id=self.symbols, contents=self.contents
         )
 
 

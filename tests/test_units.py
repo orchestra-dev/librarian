@@ -178,11 +178,11 @@ def _keys(
 ) -> Keys:
     session = _session(FrozenOrderedDict((*TEXTS.items(), *edits)), edges=edges)
     base = _session(TEXTS, edges=edges)
-    recordings = FrozenOrderedDict(
+    stamped = FrozenOrderedDict(
         (path, recorded_on(each, session=base))
         for path, each in recordings.items()
     )
-    noted = (
+    stamped_noted = (
         FrozenList(recorded_on(each, session=base) for each in noted)
         if noted is not None
         else None
@@ -192,9 +192,11 @@ def _keys(
         open_application=FakeOpener(
             application=FakeApplication(
                 session=session,
-                recordings=FrozenOrderedDict(recordings),
+                recordings=stamped,
                 notes=FakeNotes(
-                    noted if noted is not None else recordings.values()
+                    stamped_noted
+                    if stamped_noted is not None
+                    else stamped.values()
                 ),
                 outcomes=outcomes if outcomes is not None else FakeOutcomes(),
             )

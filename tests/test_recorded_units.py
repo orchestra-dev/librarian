@@ -166,19 +166,21 @@ def _keys(
     noted: Iterable[Recording] | None = None,
 ) -> Keys:
     session = _session(sources, edges=edges)
-    recordings = FrozenOrderedDict(
+    stamped = FrozenOrderedDict(
         (path, _recorded(each, edges=edges))
         for path, each in recordings.items()
     )
-    noted = (
+    stamped_noted = (
         FrozenList(_recorded(each, edges=edges) for each in noted)
         if noted is not None
         else None
     )
     application = FakeApplication(
         session=session,
-        recordings=FrozenOrderedDict(recordings.items()),
-        notes=FakeNotes(noted if noted is not None else recordings.values()),
+        recordings=stamped,
+        notes=FakeNotes(
+            stamped_noted if stamped_noted is not None else stamped.values()
+        ),
     )
     opened = Keys.at(ROOT, open_application=FakeOpener(application=application))
     assert isinstance(opened, Keys)

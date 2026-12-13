@@ -2,7 +2,7 @@ from hashlib import sha256
 from itertools import chain
 from json import dumps
 from typing import Final, assert_never, final
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -103,11 +103,11 @@ class Recording:
 
 
 def fingerprint(
-    symbols: Iterable[SymbolId],
+    symbols: OrderedSet[SymbolId],
     *,
-    opened: Iterable[RepoPath],
+    opened: OrderedSet[RepoPath],
     by_id: Mapping[SymbolId, Symbol],
-    contents: Callable[[RepoPath], Digest | None],
+    contents: Mapping[RepoPath, Digest],
 ) -> Digest:
     read = sorted(
         (
@@ -118,7 +118,7 @@ def fingerprint(
         for symbol_id in symbols
         for found in (by_id.get(symbol_id),)
     )
-    files = sorted((str(path), contents(path)) for path in opened)
+    files = sorted((str(path), contents.get(path)) for path in opened)
     text = dumps((read, files))
     return Digest(sha256(text.encode()).hexdigest())
 
@@ -128,15 +128,19 @@ def session_fingerprint(ran: Ran, *, session: KeySession) -> Digest:
         ran.symbols,
         opened=ran.opened,
         by_id=session.graph.by_id,
-        contents=session.content,
+        contents=FrozenOrderedDict(
+            (path, content)
+            for path in ran.opened
+            if (content := session.content(path)) is not None
+        ),
     )
 
 
-def _canonical(ran: Ran) -> tuple[list[str], list[str]]:
-    return sorted(map(str, ran.symbols)), sorted(map(str, ran.opened))
+def _canonical(ran: Ran) -> str:
+    return dumps((sorted(map(str, ran.symbols)), sorted(map(str, ran.opened))))
 
 
-def current_run[T: Ran](found: Iterable[T], *, session: KeySession) -> T | None:
+def current_run[T: Ran](found: Sequence[T], *, session: KeySession) -> T | None:
     return min(
         (
             each

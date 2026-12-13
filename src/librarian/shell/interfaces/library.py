@@ -204,13 +204,11 @@ class Keys:
     def _covering_recordings(
         self, covered: OrderedSet[symbols.SymbolId]
     ) -> FrozenOrderedDict[RepoPath, Recording]:
-        graph = self.librarian.graph
+        recorded = self.librarian.graph.recorded_tests(covered)
         local = FrozenOrderedDict(
             (each.test, found)
-            for each in graph.recorded_tests(covered)
-            if self.session.content(each.test) == each.content
-            and (found := graph.recording(each.test)) is not None
-            and is_current(found, session=self.session)
+            for each in recorded
+            if (found := self._current_local(each)) is not None
         )
         noted = (
             (path, self._noted(path, content=content))
@@ -224,6 +222,14 @@ class Keys:
             if found is not None
             and any(found.running(symbol) for symbol in covered)
         )
+
+    def _current_local(self, recorded: RecordedTest) -> Recording | None:
+        if self.session.content(recorded.test) != recorded.content:
+            return None
+        found = self.librarian.graph.recording(recorded.test)
+        if found is None or not is_current(found, session=self.session):
+            return None
+        return found
 
     def _ran(self, name: CaseName) -> CaseRan | None:
         notes, session = self.librarian.notes, self.session
