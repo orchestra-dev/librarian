@@ -38,7 +38,7 @@ from librarian.core.symbols import (
     scope_of,
 )
 from librarian.core.tree import File, RepoPath
-from librarian.core.units import UnknownTest
+from librarian.core.units import NamedTest, UnknownTest
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
@@ -153,8 +153,7 @@ def case_names(
 def case_name(
     test: Symbol, *, case: str | None, graph: Graph
 ) -> CaseName | None:
-    toplevel = SymbolId(path=test.id.path, qualname=TOPLEVEL)
-    match graph.by_id.get(toplevel):
+    match graph.by_id.get(_toplevel(test.id.path)):
         case None:
             return None
         case module:
@@ -164,6 +163,35 @@ def case_name(
                 body=body_of(test),
                 module=body_of(module),
             )
+
+
+def _toplevel(path: RepoPath) -> SymbolId:
+    return SymbolId(path=path, qualname=TOPLEVEL)
+
+
+def named_case(file: File, *, name: str, graph: Graph) -> CaseName | None:
+    match graph.by_id.get(_toplevel(file.path)):
+        case None:
+            return None
+        case toplevel:
+            return case_name(toplevel, case=name, graph=graph)
+
+
+def named_test(
+    case: CaseRecording, *, tree: FileTree
+) -> NamedTest | UnknownTest | None:
+    match case:
+        case CaseRecording(test=test, case=str() as name) if (
+            test.qualname == TOPLEVEL
+        ):
+            pass
+        case _:
+            return None
+    match tree.file(test.path):
+        case File() as file:
+            return NamedTest(file=file, name=name)
+        case _:
+            return UnknownTest(test=test)
 
 
 @final
@@ -187,6 +215,18 @@ class UnknownModule:
 
 
 type Unrecorded = UnparsableTest | UnknownTest | UnknownModule
+
+
+def unrecorded_reason(each: Unrecorded) -> str:
+    match each:
+        case UnparsableTest(path=path, test=test):
+            return f"{path}::{test}: the test name does not parse"
+        case UnknownTest(test=test):
+            return f"{test}: the test is not in the symbol graph"
+        case UnknownModule(path=path):
+            return f"{path}: the module's import run is missing"
+        case _:
+            assert_never(each)
 
 
 def _holds(declaration: Declaration, *, line: int) -> bool:
@@ -375,6 +415,15 @@ def reads_for_case(
         opened=chain(module.opened, case.opened),
         session=session,
     )
+
+
+def reads_for_named(
+    file: File, *, ran: CaseRan | None, session: KeySession
+) -> FrozenList[Read]:
+    toplevel = session.graph.by_id.get(_toplevel(file.path))
+    if ran is None or toplevel is None:
+        return _static(file, tree=session.tree)
+    return reads_for_case(toplevel, ran=ran, session=session)
 
 
 @final

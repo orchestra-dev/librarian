@@ -12,6 +12,7 @@ from std.record import record
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
 from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.observations import Refused
+from librarian.core.recordings import unrecorded_reason
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
@@ -160,7 +161,9 @@ class VitestRecordCommand:
             case None:
                 raise SystemExit(NOT_A_REPOSITORY)
             case librarian:
-                record_vitest(librarian, runs=Path(self.runs))
+                for each in record_vitest(librarian, runs=Path(self.runs)):
+                    reason = unrecorded_reason(each)
+                    _ = sys.stderr.write(f"librarian: not recorded: {reason}\n")
                 return OK
 
 

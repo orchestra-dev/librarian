@@ -1,7 +1,7 @@
 from os import PathLike, fspath
 from pathlib import Path
 from sys import addaudithook, monitoring, prefix
-from typing import Final, assert_never, final
+from typing import Final, final
 lazy from collections.abc import Callable, Generator, Sequence
 lazy from types import CodeType
 
@@ -9,12 +9,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-lazy from librarian.core.recordings import (
-    UnknownModule,
-    UnparsableTest,
-    Unrecorded,
-)
-lazy from librarian.core.units import UnknownTest
+lazy from librarian.core.recordings import Unrecorded, unrecorded_reason
 lazy from librarian.shell.application import CaseRun, ModuleRun, SessionRuns
 
 TOOL: Final = "librarian"
@@ -80,18 +75,6 @@ def _case(item: pytest.Function) -> str | None:
     if name == original:
         return None
     return name.removeprefix(f"{original}[").removesuffix("]")
-
-
-def _unrecorded(each: Unrecorded) -> str:
-    match each:
-        case UnparsableTest(path=path, test=test):
-            return f"{path}::{test}: the test name does not parse"
-        case UnknownTest(test=test):
-            return f"{test}: the test is not in the symbol graph"
-        case UnknownModule(path=path):
-            return f"{path}: the module's import run is missing"
-        case _:
-            assert_never(each)
 
 
 @final
@@ -235,7 +218,9 @@ class Recorder:
 
     def summarize(self, reporter: pytest.TerminalReporter) -> None:
         for each in self._unrecorded:
-            reporter.write_line(f"{NAME}: not recorded: {_unrecorded(each)}")
+            reporter.write_line(
+                f"{NAME}: not recorded: {unrecorded_reason(each)}"
+            )
 
 
 RECORDER: Final = pytest.StashKey[Recorder]()

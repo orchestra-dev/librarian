@@ -40,6 +40,7 @@ from librarian.core.units import (
     Interface,
     Local,
     Mutant,
+    NamedTest,
     Recorded,
     RuleCode,
     RuleFile,
@@ -528,6 +529,8 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
         case TestCase(test=test, case=case):
             cases = (case,) if case is not None else ()
             return FrozenList(("test", str(test.id), *cases))
+        case NamedTest(file=file, name=name):
+            return FrozenList(("named", str(file.path), name))
         case Mutant(symbol=symbol, mutation=mutation):
             return FrozenList(("mutant", str(symbol.id), mutation))
         case _:

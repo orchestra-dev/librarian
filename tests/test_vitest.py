@@ -8,13 +8,19 @@ from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core import units
 from librarian.core.keys import Key, Version
-from librarian.core.symbols import TOPLEVEL, SymbolId
-from librarian.core.units import Check, Recorded, RuleTool, ToolName, Unit
+from librarian.core.units import (
+    Check,
+    Composed,
+    Recorded,
+    RuleTool,
+    ToolName,
+    Unit,
+)
 from librarian.shell.application import INDEXER_ENV
 from librarian.shell.interfaces.cli import OK, main
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at
-from tests.support import commit, entry, init, repo_path, stage
+from tests.support import commit, entry, init, stage, symbol, tracked_file
 
 FIXTURE: Final = Path(__file__).parent / "data" / "vitest"
 TEST_FILE: Final = "tests/calc.test.ts"
@@ -26,6 +32,12 @@ CHECK: Final = Check(
     rule=RuleTool(id="vitest"),
     config=FrozenList(),
     reach=Recorded(),
+)
+MUTANTS: Final = Check(
+    tool=units.Tool(name=ToolName("stryker"), version=Version("9")),
+    rule=RuleTool(id="stryker"),
+    config=FrozenList(),
+    reach=Composed(by=CHECK),
 )
 
 
@@ -62,17 +74,38 @@ def _recorded_runs(root: Path) -> Path:
     return runs
 
 
-def _key(root: Path) -> Key:
+def _record(root: Path) -> None:
+    runs = _recorded_runs(root)
+    argv = ("--repo", str(root), "vitest", "record", str(runs))
+    assert main(argv, environment=NO_INDEXER) == OK
+
+
+def _keys(root: Path) -> Keys:
     keys = Keys.opened(librarian_at(root))
     assert isinstance(keys, Keys)
-    test = keys.session.graph.by_id.get(
-        SymbolId(path=repo_path(TEST_FILE), qualname=TOPLEVEL)
-    )
-    assert test is not None
-    unit = Unit(check=CHECK, subject=units.TestCase(test=test, case=DOUBLES))
+    return keys
+
+
+def _keyed(keys: Keys, unit: Unit) -> Key:
     found = entry(keys.unit_keys((unit,)), unit)
     assert isinstance(found, str)
     return Key(found)
+
+
+def _key(root: Path) -> Key:
+    keys = _keys(root)
+    test = units.NamedTest(
+        file=tracked_file(keys.tree, TEST_FILE), name=DOUBLES
+    )
+    return _keyed(keys, Unit(check=CHECK, subject=test))
+
+
+def _mutant_key(root: Path) -> Key:
+    keys = _keys(root)
+    double = keys.session.graph.by_id.get(symbol(f"{SOURCE}::double"))
+    assert double is not None
+    mutant = units.Mutant(symbol=double, mutation="double-1")
+    return _keyed(keys, Unit(check=MUTANTS, subject=mutant))
 
 
 def _edit(root: Path, old: str, new: str) -> Path:
@@ -91,10 +124,19 @@ def _assert_keyed_by_recording(root: Path) -> None:
 
 def test_a_vitest_case_keys_from_what_it_ran(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    runs = _recorded_runs(root)
-    argv = ("--repo", str(root), "vitest", "record", str(runs))
-    assert main(argv, environment=NO_INDEXER) == OK
+    _record(root)
     _assert_keyed_by_recording(root)
+
+
+def test_a_mutant_is_covered_by_the_vitest_cases_that_ran_it(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    uncovered = _mutant_key(root)
+    _record(root)
+    covered = _mutant_key(root)
+    assert covered != uncovered
+    assert _mutant_key(_edit(root, "value * 3", "value * 4")) == covered
 
 
 def test_vitest_setup_names_the_setup_file(
