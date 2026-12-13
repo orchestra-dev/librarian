@@ -38,6 +38,7 @@ from librarian.core.symbols import (
     scope_of,
 )
 from librarian.core.tree import File, RepoPath
+from librarian.core.units import UnknownTest
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
@@ -177,12 +178,6 @@ class CaseRan:
 class UnparsableTest:
     path: RepoPath
     test: str
-
-
-@final
-@record
-class UnknownTest:
-    test: SymbolId
 
 
 @final

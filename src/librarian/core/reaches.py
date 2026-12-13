@@ -1,18 +1,20 @@
-from itertools import chain
 from typing import assert_never
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 
-from librarian.core.holds import Aspect, Read, digested, keyed, read_digests
+from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
 from librarian.core.recordings import case_name, reads_for_case
 from librarian.core.selection import (
     Closure,
     Defines,
     Exactly,
     One,
+    UnknownName,
     Uses,
     all_symbols,
+    unknown_names,
 )
 from librarian.core.units import (
     Check,
@@ -28,12 +30,15 @@ from librarian.core.units import (
     RuleTool,
     TestCase,
     Unit,
+    UnknownTest,
     Unsupported,
     Whole,
 )
+lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.recordings import CaseName, CaseRan, Recording
 lazy from librarian.core.selection import Graph
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
 
@@ -165,71 +170,185 @@ def unit_reads(
             ))
 
 
+def _covered(unit: Unit) -> SymbolId | None:
+    match unit.check.reach, unit.subject:
+        case Composed(), Mutant(symbol=symbol):
+            return symbol.id
+        case _:
+            return None
+
+
+def covered_symbols(units: Sequence[Unit]) -> FrozenOrderedSet[SymbolId]:
+    return FrozenOrderedSet(
+        symbol for unit in units if (symbol := _covered(unit)) is not None
+    )
+
+
+def recording_paths(
+    covered: OrderedSet[SymbolId], *, recorded: Sequence[RecordedTest]
+) -> FrozenOrderedSet[RepoPath]:
+    return FrozenOrderedSet(
+        each.test for each in recorded if not covered.isdisjoint(each.ran)
+    )
+
+
 def _covering(
     unit: Unit, *, recordings: Mapping[RepoPath, Recording], graph: Graph
-) -> FrozenList[Unit]:
+) -> FrozenList[Unit | UnknownTest]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
         ):
             return FrozenList(
                 Unit(check=by, subject=TestCase(test=test, case=case.case))
+                if (test := graph.by_id.get(case.test)) is not None
+                else UnknownTest(test=case.test)
                 for recording in recordings.values()
                 for case in recording.running(symbol.id)
-                if (test := graph.by_id.get(case.test)) is not None
             )
         case _:
             return FrozenList()
 
 
-def covering(
+type Unkeyable = Unsupported | UnknownName | UnknownTest
+type UnitKey = Key | Unkeyable
+
+
+def _unknown(reads: Sequence[Read], *, graph: Graph) -> UnknownName | None:
+    unknown = (
+        missing
+        for read in reads
+        for missing in unknown_names(read.selection, graph=graph)
+    )
+    return next(unknown, None)
+
+
+def _reads(
+    unit: Unit, *, ran: Mapping[CaseName, CaseRan], session: KeySession
+) -> FrozenList[Read] | Unsupported | UnknownName:
+    name = recorded_case(unit, graph=session.graph)
+    found = ran.get(name) if name is not None else None
+    match unit_reads(unit, ran=found, session=session):
+        case Unsupported() as unsupported:
+            return unsupported
+        case reads:
+            missing = _unknown(reads, graph=session.graph)
+            return missing if missing is not None else reads
+
+
+def _keyed(
+    unit: Unit,
+    *,
+    found: FrozenList[Read] | Unsupported | UnknownName,
+    covering: Sequence[UnitKey],
+    digests: Mapping[Read, Key],
+    session: KeySession,
+) -> UnitKey:
+    match found:
+        case Unsupported() | UnknownName() as failed:
+            return failed
+        case reads:
+            blocked = next(
+                (each for each in covering if not isinstance(each, str)), None
+            )
+            if blocked is not None:
+                return blocked
+            return unit_key(
+                unit,
+                reads=FrozenList((
+                    *digested(reads, digests=digests),
+                    *(each for each in covering if isinstance(each, str)),
+                )),
+                provenance=session.provenance,
+            )
+
+
+def _covered_by(
+    units: Iterable[Unit],
+    *,
+    recordings: Mapping[RepoPath, Recording],
+    graph: Graph,
+) -> FrozenOrderedDict[Unit, FrozenList[Unit | UnknownTest]]:
+    return FrozenOrderedDict(
+        (unit, _covering(unit, recordings=recordings, graph=graph))
+        for unit in FrozenOrderedSet(units)
+    )
+
+
+def _tests(
+    covered: Mapping[Unit, Sequence[Unit | UnknownTest]],
+) -> FrozenOrderedSet[Unit]:
+    return FrozenOrderedSet(
+        test
+        for each in covered.values()
+        for test in each
+        if isinstance(test, Unit)
+    )
+
+
+def wanted_recordings(
     units: Sequence[Unit],
     *,
     recordings: Mapping[RepoPath, Recording],
     graph: Graph,
-) -> FrozenOrderedDict[Unit, FrozenList[Unit]]:
-    return FrozenOrderedDict(
-        (unit, tests)
-        for unit in units
-        if (tests := _covering(unit, recordings=recordings, graph=graph))
+) -> FrozenOrderedSet[CaseName]:
+    covered = _covered_by(units, recordings=recordings, graph=graph)
+    return FrozenOrderedSet(
+        name
+        for unit in FrozenOrderedSet((*units, *_tests(covered)))
+        if (name := recorded_case(unit, graph=graph)) is not None
     )
 
 
 def unit_keys(
-    reads: Mapping[Unit, Sequence[Read]],
+    units: Sequence[Unit],
     *,
-    covered: Mapping[Unit, Sequence[Unit]],
+    recordings: Mapping[RepoPath, Recording],
+    ran: Mapping[CaseName, CaseRan],
     session: KeySession,
-) -> FrozenOrderedDict[Unit, Key]:
+) -> FrozenOrderedDict[Unit, UnitKey]:
+    wanted = FrozenOrderedSet(units)
+    covered = _covered_by(wanted, recordings=recordings, graph=session.graph)
+    tests = _tests(covered)
+    found = FrozenOrderedDict(
+        (unit, _reads(unit, ran=ran, session=session))
+        for unit in FrozenOrderedSet((*wanted, *tests))
+    )
     digests = read_digests(
-        FrozenList(read for each in reads.values() for read in each),
+        FrozenList(
+            read
+            for each in found.values()
+            if isinstance(each, FrozenList)
+            for read in each
+        ),
         session=session,
     )
-    own = FrozenOrderedDict(
-        (unit, digested(each, digests=digests)) for unit, each in reads.items()
-    )
     tested = FrozenOrderedDict(
-        (unit, keyed(unit, reads=each, provenance=session.provenance))
-        for unit, each in own.items()
-        if unit not in covered
-    )
-    composed = FrozenOrderedDict(
         (
-            unit,
-            keyed(
-                unit,
-                reads=FrozenList((
-                    *each,
-                    *(
-                        key
-                        for test in covered.get(unit, ())
-                        if (key := tested.get(test)) is not None
-                    ),
-                )),
-                provenance=session.provenance,
+            test,
+            _keyed(
+                test,
+                found=found[test],
+                covering=(),
+                digests=digests,
+                session=session,
             ),
         )
-        for unit, each in own.items()
-        if unit in covered
+        for test in tests
     )
-    return FrozenOrderedDict(chain(tested.items(), composed.items()))
+    return FrozenOrderedDict(
+        (
+            unit,
+            _keyed(
+                unit,
+                found=found[unit],
+                covering=FrozenList(
+                    tested[each] if isinstance(each, Unit) else each
+                    for each in covered[unit]
+                ),
+                digests=digests,
+                session=session,
+            ),
+        )
+        for unit in wanted
+    )

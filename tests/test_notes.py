@@ -92,15 +92,15 @@ FOUND: Final = Finding(
 )
 FAILED: Final = Observed(
     outcome=Failed(
-        findings=FrozenList((
-            FOUND,
+        first=FOUND,
+        rest=FrozenList((
             Finding(
                 path=repo_path("rates.json"),
                 span=None,
                 rule="schema",
                 message="rates is not an object",
             ),
-        ))
+        )),
     ),
     commit=holds.Commit("c1"),
 )

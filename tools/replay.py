@@ -30,7 +30,6 @@ from librarian.shell.application import (
     ModuleRun,
     SessionRuns,
     index_stale,
-    record_run,
     recorded,
 )
 from librarian.shell.interfaces.library import Keys
@@ -433,7 +432,7 @@ def _picked(librarian: Librarian, *, replay: Replay) -> Picked:
 
 def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
     found = recorded(librarian, runs=_ran(dumps / commit))
-    record_run(librarian, run=commit, recordings=found.recordings)
+    librarian.graph.record(commit, recordings=found.recordings)
 
 
 def _by_keys(

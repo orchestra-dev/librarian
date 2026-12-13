@@ -12,7 +12,7 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import BuildSources, FailedBuild
-from librarian.core.recordings import UnknownModule, UnknownTest, UnparsableTest
+from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -22,6 +22,7 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.symbols import body_of, extract
+from librarian.core.units import UnknownTest
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import (
     INDEXER_ENV,
@@ -30,7 +31,6 @@ from librarian.shell.application import (
     ModuleRun,
     RunRecordings,
     SessionRuns,
-    record_run,
     recorded,
 )
 from librarian.shell.infrastructure.index import unwrapped
@@ -646,7 +646,7 @@ def _recorded(
 ) -> CaseRecording:
     ran = recorded(found, runs=_runs(codes, test=test, opened=opened))
     assert ran.unrecorded == FrozenList()
-    record_run(found, run="run", recordings=ran.recordings)
+    found.graph.record("run", recordings=ran.recordings)
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
     assert recording.module.symbols == FrozenOrderedSet(

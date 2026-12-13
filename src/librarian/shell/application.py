@@ -73,7 +73,6 @@ from librarian.core.recordings import (
     ModuleStart,
     Recording,
     UnknownModule,
-    UnknownTest,
     UnparsableTest,
     declared,
     ran,
@@ -106,6 +105,7 @@ from librarian.core.tree import (
     parse_path,
     with_files,
 )
+from librarian.core.units import UnknownTest
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.environment import dist_infos, environment, installed
 from librarian.shell.infrastructure.callers import CallerStore, callers_path
@@ -1336,12 +1336,6 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
             each for each in results if not isinstance(each, Recording)
         ),
     )
-
-
-def record_run(
-    librarian: Librarian, *, run: str, recordings: Sequence[Recording]
-) -> None:
-    librarian.graph.record(run, recordings=recordings)
 
 
 def share_run(librarian: Librarian, *, run: str) -> None:

@@ -12,16 +12,13 @@ from librarian.shell.application import (
     CaseRun,
     ModuleRun,
     SessionRuns,
-    record_run,
     recorded,
     share_run,
 )
 from librarian.shell.interfaces.library import Keys
 from tests.program import librarian_at, make_repo
 from tests.support import FakeCode, commit, entry, symbol
-lazy from librarian.core.keys import Key
-lazy from librarian.core.selection import UnknownName
-lazy from librarian.core.units import Unsupported
+lazy from librarian.core.reaches import UnitKey
 
 RECORDINGS: Final = "refs/notes/librarian-recordings"
 SHARED: Final = f"{RECORDINGS}:{RECORDINGS}"
@@ -76,7 +73,7 @@ def _record(repo: Path) -> None:
         ),
     )
     assert found.unrecorded == FrozenList()
-    record_run(librarian, run="recorded", recordings=found.recordings)
+    librarian.graph.record("recorded", recordings=found.recordings)
     share_run(librarian, run="recorded")
 
 
@@ -88,7 +85,7 @@ def _clone(repo: Path, into: Path, *refspecs: str) -> Path:
     return into
 
 
-def _keyed(repo: Path) -> Key | Unsupported | UnknownName:
+def _keyed(repo: Path) -> UnitKey:
     keys = Keys.opened(librarian_at(repo))
     assert isinstance(keys, Keys)
     test = entry(keys.session.graph.by_id, symbol(f"{TEST_FILE}::test_amount"))

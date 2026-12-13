@@ -27,7 +27,12 @@ class Passed:
 @final
 @record
 class Failed:
-    findings: FrozenList[Finding]
+    first: Finding
+    rest: FrozenList[Finding]
+
+    @property
+    def findings(self) -> FrozenList[Finding]:
+        return FrozenList((self.first, *self.rest))
 
 
 type Outcome = Passed | Failed
