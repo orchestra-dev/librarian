@@ -106,9 +106,8 @@ class Recording:
 
     @property
     def tests(self) -> FrozenList[CaseRecording]:
-        return FrozenList(
-            each for each in self.cases if each.test.qualname != TOPLEVEL
-        )
+        module = self.module
+        return FrozenList(each for each in self.cases if each != module)
 
     def running(self, symbol: SymbolId) -> FrozenList[CaseRecording]:
         module = self.module
