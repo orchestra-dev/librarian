@@ -146,6 +146,18 @@ class Cost:
 
 @final
 @record
+class Overhead:
+    pairs: int
+    plain: float
+    recorded: float
+
+    @property
+    def percent(self) -> float:
+        return (self.recorded / self.plain - 1) * 100
+
+
+@final
+@record
 class Replay:
     steps: FrozenList[Step] = field(default_factory=FrozenList[Step])
     passed: FrozenOrderedDict[str, Key] = field(
@@ -263,17 +275,28 @@ def failed_tests(output: str) -> FrozenOrderedSet[str]:
     )
 
 
-def cost_line(cost: Cost) -> str:
+def overhead(cost: Cost) -> Overhead | None:
     pairs = min(len(cost.plain), len(cost.recorded))
     if not pairs:
-        return "suite wall: no pair of runs finished\n"
-    plain = median(cost.plain[:pairs])
-    recorded = median(cost.recorded[:pairs])
-    return (
-        f"suite wall, median of {pairs} alternating runs each:"
-        f" {plain:.2f}s without the recorder, {recorded:.2f}s with it"
-        f" ({(recorded / plain - 1) * 100:+.1f}%, limit {LIMIT:g}%)\n"
+        return None
+    return Overhead(
+        pairs=pairs,
+        plain=median(cost.plain[:pairs]),
+        recorded=median(cost.recorded[:pairs]),
     )
+
+
+def cost_line(cost: Cost) -> str:
+    match overhead(cost):
+        case None:
+            return "suite wall: no pair of runs finished\n"
+        case found:
+            return (
+                f"suite wall, median of {found.pairs} alternating runs each:"
+                f" {found.plain:.2f}s without the recorder,"
+                f" {found.recorded:.2f}s with it"
+                f" ({found.percent:+.1f}%, limit {LIMIT:g}%)\n"
+            )
 
 
 def _duration(line: str) -> tuple[str, float] | None:

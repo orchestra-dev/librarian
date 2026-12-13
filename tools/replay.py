@@ -22,10 +22,13 @@ from std.collections import (
     OrderedSet,
 )
 
+from librarian.core.holds import Commit
 from librarian.core.keys import Key, Version
+from librarian.core.observations import Refused
+from librarian.core.outcomes import Observed
 from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import file_cases
-from librarian.core.tree import File, InvalidPath
+from librarian.core.tree import File, InvalidPath, RepoPath, parse_path
 from librarian.core.units import (
     Check,
     Recorded,
@@ -44,9 +47,12 @@ from librarian.shell.application import (
     index_stale,
     recorded,
     share_run,
+    sync_notes,
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.wire import Listed
+from tools.recording_cost import RECORDER as RECORDER_PATH
+from tools.recording_cost import judged, known, noted_line, recording_keys
 from tools.replay_recorder import DUMP_ENV
 from tools.replay_report import (
     HEADER,
@@ -125,6 +131,12 @@ RECORDER: Final = FrozenList(("-p", "librarian.shell.interfaces.recorder"))
 
 
 NOTES: Final = "refs/notes/librarian-"
+
+
+REMOTE: Final = "origin"
+
+
+UNKEYED: Final = "replay: the recording code could not be keyed"
 
 
 COMMONDIR: Final = "commondir"
@@ -723,6 +735,66 @@ def _cost(context: Context, *, runs: int) -> Cost:
     return cost
 
 
+def _synced(project: Path) -> None:
+    match sync_notes(project, remote=REMOTE, environment=environ):
+        case None:
+            raise SystemExit(USAGE)
+        case Refused(kind=kind, reason=reason):
+            _ = stdout.write(f"{kind.name} notes did not sync: {reason}\n")
+        case _:
+            pass
+
+
+def _project_keys(project: Path) -> Keys:
+    match Keys.at(project):
+        case None:
+            raise SystemExit(USAGE)
+        case InvalidPath() | DuplicatePackage() as failed:
+            raise SystemExit(str(failed))
+        case keys:
+            return keys
+
+
+def _observed(
+    keys: Keys, *, wanted: Sequence[Key], cost: Cost, at: str
+) -> None:
+    match parse_path(RECORDER_PATH):
+        case RepoPath() as path:
+            outcome = judged(cost, path=path)
+        case InvalidPath() as failed:
+            raise SystemExit(str(failed))
+    match outcome:
+        case None:
+            return
+        case _:
+            observed = Observed(outcome=outcome, commit=Commit(at))
+            for key in wanted:
+                keys.observe(key, observed=observed)
+
+
+def _keyed_cost(context: Context, *, runs: int, at: str) -> Cost:
+    if not runs:
+        return Cost()
+    _synced(context.project)
+    keys = _project_keys(context.project)
+    match recording_keys(keys):
+        case None:
+            raise SystemExit(UNKEYED)
+        case wanted:
+            pass
+    match known(keys, wanted=wanted):
+        case None:
+            pass
+        case noted:
+            _ = stdout.write(noted_line(noted))
+            return Cost()
+    cost = _cost(context, runs=runs)
+    _ = stdout.write(cost_line(cost))
+    _observed(keys, wanted=wanted, cost=cost, at=at)
+    _synced(context.project)
+    return cost
+
+
 @final
 @std.record.record
 class Measured:
@@ -750,8 +822,11 @@ def replay_history(project: Path, *, chosen_options: Options) -> Measured:
             deadline=started + chosen_options.budget,
             commit_limit=chosen_options.commit_limit,
         )
-        cost = _cost(context, runs=chosen_options.runs)
-        _ = stdout.write(cost_line(cost))
+        cost = _keyed_cost(
+            context,
+            runs=chosen_options.runs,
+            at=str(project_repository.head.target),
+        )
         _ = stdout.write(" | ".join(HEADER) + " | wall\n")
         _ = stdout.flush()
         return Measured(
