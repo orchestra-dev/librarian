@@ -213,24 +213,24 @@ def _staged(root: Path) -> Path:
     _install(
         root,
         "std",
-        FrozenOrderedDict({
-            "std/__init__.py": "",
-            "std/collections.py": COLLECTIONS,
-            "std/base.py": BASE_MODULE,
-            RULE_YAML: SHIPPED_RULE,
-            TOOL_TOML: SHIPPED_TOML,
-            TOOL_JSON: SHIPPED_JSON,
-            "../../../bin/std-tool": "",
-        }),
+        FrozenOrderedDict((
+            ("std/__init__.py", ""),
+            ("std/collections.py", COLLECTIONS),
+            ("std/base.py", BASE_MODULE),
+            (RULE_YAML, SHIPPED_RULE),
+            (TOOL_TOML, SHIPPED_TOML),
+            (TOOL_JSON, SHIPPED_JSON),
+            ("../../../bin/std-tool", ""),
+        )),
     )
     _install(
         root,
         "pydantic",
-        FrozenOrderedDict({
-            "pydantic/__init__.py": "class BaseModel:\n    pass\n"
-        }),
+        FrozenOrderedDict((
+            ("pydantic/__init__.py", "class BaseModel:\n    pass\n"),
+        )),
     )
-    _install(root, "tools", FrozenOrderedDict({"tools.pth": "/elsewhere\n"}))
+    _install(root, "tools", FrozenOrderedDict((("tools.pth", "/elsewhere\n"),)))
     stage(root)
     return root
 
@@ -240,10 +240,10 @@ def _opened(
 ) -> Librarian:
     found = InProcessLaunch(indexer=indexer).opened(
         root,
-        environment=FrozenOrderedDict({
-            INDEXER_ENV: "index",
-            CACHE_ENV: str(cache),
-        }),
+        environment=FrozenOrderedDict((
+            (INDEXER_ENV, "index"),
+            (CACHE_ENV, str(cache)),
+        )),
     )
     assert found is not None
     _ = found.build_index()
@@ -496,7 +496,7 @@ def test_another_environment_indexes_the_dependency_apart(
     cache = tmp_path / "cache"
     _ = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
     other = _repo(tmp_path / "b")
-    _install(other, "extra", FrozenOrderedDict({"extra/__init__.py": ""}))
+    _install(other, "extra", FrozenOrderedDict((("extra/__init__.py", ""),)))
     _ = _opened(other, cache=cache, indexer=indexer)
     _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
     assert indexer.dependency_runs() == TWO

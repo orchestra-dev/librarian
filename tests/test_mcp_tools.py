@@ -45,19 +45,19 @@ A: Final = AgentName("a")
 B: Final = AgentName("b")
 NAMED_A: Final = Named(name=A)
 START: Final = Path("/repo")
-DESCRIPTIONS: Final = FrozenOrderedDict({
-    "claim": CLAIM,
-    "renew": RENEW,
-    "release": RELEASE,
-    "who_owns": WHO_OWNS,
-    "my_holds": MY_HOLDS,
-    "notices": NOTICES,
-    "symbols": SYMBOLS,
-    "dependents": DEPENDENTS,
-    "dependencies": DEPENDENCIES,
-    "impact": IMPACT,
-    "preview": PREVIEW,
-})
+DESCRIPTIONS: Final = FrozenOrderedDict((
+    ("claim", CLAIM),
+    ("renew", RENEW),
+    ("release", RELEASE),
+    ("who_owns", WHO_OWNS),
+    ("my_holds", MY_HOLDS),
+    ("notices", NOTICES),
+    ("symbols", SYMBOLS),
+    ("dependents", DEPENDENTS),
+    ("dependencies", DEPENDENCIES),
+    ("impact", IMPACT),
+    ("preview", PREVIEW),
+))
 NO_TERMS: Final = Terms(
     edits=FrozenList(), reads=FrozenList(), intent=Stated(text="fsum")
 )
@@ -73,7 +73,9 @@ def _tools(
         callers=callers,
         fallback=fallback,
         start=START,
-        worktree=FakeWorktrees(found=FrozenOrderedDict({START: application})),
+        worktree=FakeWorktrees(
+            found=FrozenOrderedDict(((START, application),))
+        ),
     )
 
 
@@ -108,7 +110,7 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims(
 ) -> None:
     billing, caller = Module(path=TOTAL.path), Module(path=REPORT.path)
     application = FakeApplication(
-        targets=FrozenOrderedDict({TOTAL: billing, REPORT: caller})
+        targets=FrozenOrderedDict(((TOTAL, billing), (REPORT, caller)))
     )
     view = _answered(
         _tools(application, callers, fallback=NAMED_A).claim(
@@ -155,10 +157,10 @@ def test_explicit_agent_overrides_the_default(callers: CallerStore) -> None:
     application = FakeApplication(count=1)
     tools = _tools(application, callers, fallback=NAMED_A)
     assert _answered(tools.claim(intent="fsum", agent="b")).get("ok")
-    assert tools.renew(agent="b") == FrozenOrderedDict({"renewed": 1})
-    assert tools.release([str(TOTAL)], agent="b") == FrozenOrderedDict({
-        "released": 1
-    })
+    assert tools.renew(agent="b") == FrozenOrderedDict((("renewed", 1),))
+    assert tools.release([str(TOTAL)], agent="b") == FrozenOrderedDict((
+        ("released", 1),
+    ))
     assert tools.my_holds(agent="b") == FrozenList()
     assert tools.my_holds() == FrozenList()
     assert application.log.calls[-4:] == FrozenList((
@@ -203,9 +205,12 @@ def test_who_owns_refuses_a_bad_argument_with_the_expected_form(
     found = _tools(application, callers, fallback=NAMED_A).who_owns(
         "billing.py::a..b"
     )
-    assert found == FrozenOrderedDict({
-        "error": f"'billing.py::a..b' is not a symbol id (name); {OWNED_FORM}"
-    })
+    assert found == FrozenOrderedDict((
+        (
+            "error",
+            f"'billing.py::a..b' is not a symbol id (name); {OWNED_FORM}",
+        ),
+    ))
     assert [logged.method for logged in application.log.calls] == ["relative"]
 
 
@@ -259,8 +264,8 @@ def test_impact_honours_depth_and_lists_the_affected(
     )
     assert impact == impact_view(reached, tests_only=False)
     assert FrozenList(impact.get("affected", ())) == FrozenList((
-        FrozenOrderedDict({"symbol": str(AMOUNT), "hops": 1}),
-        FrozenOrderedDict({"symbol": str(REPORT), "hops": 1}),
+        FrozenOrderedDict((("symbol", str(AMOUNT)), ("hops", 1))),
+        FrozenOrderedDict((("symbol", str(REPORT)), ("hops", 1))),
     ))
     assert application.log.calls == FrozenList((
         call("impact", FrozenList((TOTAL,)), 1),

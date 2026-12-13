@@ -12,7 +12,7 @@ lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
 
 SEPARATOR: Final = ";;"
-PYTHON_SOURCES: Final = FrozenOrderedSet((".py", ".pyi"))
+PYTHON_SOURCES: Final = FrozenOrderedSet[str]((".py", ".pyi"))
 TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
 TSCONFIG_PROJECT: Final = f" {{workdir}}/{TSCONFIG}"

@@ -220,7 +220,7 @@ def _test_key(session: KeySession, name: str) -> Key:
 
 def _changed(path: str, text: str) -> FrozenOrderedSet[str]:
     before = _session(SOURCES)
-    after = _session(FrozenOrderedDict({**SOURCES, path: text}))
+    after = _session(FrozenOrderedDict((*SOURCES.items(), (path, text))))
     return FrozenOrderedSet(
         name
         for name in NAMES
@@ -297,5 +297,5 @@ def test_a_body_change_under_any_root_rekeys_the_test_that_ran_it(
     path: str,
 ) -> None:
     changed = entry(NESTED, path).replace("return", "return 2 *")
-    edited = FrozenOrderedDict({**NESTED, path: changed})
+    edited = FrozenOrderedDict((*NESTED.items(), (path, changed)))
     assert _nested_key(edited) != _nested_key(NESTED)

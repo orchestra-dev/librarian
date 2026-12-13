@@ -32,8 +32,11 @@ def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Function:
 
 
 def test_changes_carry_the_parent_of_their_symbol() -> None:
-    old = FrozenOrderedDict({F: _symbol(F, OLD, "1"), G: _symbol(G, GONE, "1")})
-    new = FrozenOrderedDict({F: _symbol(F, NEW, "2")})
+    old = FrozenOrderedDict((
+        (F, _symbol(F, OLD, "1")),
+        (G, _symbol(G, GONE, "1")),
+    ))
+    new = FrozenOrderedDict(((F, _symbol(F, NEW, "2")),))
     assert diff_symbols(old, new=new) == FrozenList((
         BodyChanged(symbol_id=F, parent=NEW),
         SymbolRemoved(symbol_id=G, parent=GONE),

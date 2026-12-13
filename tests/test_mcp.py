@@ -34,20 +34,23 @@ OUTSIDE: Final = "librarian works inside a git repository"
 CALLS: Final = FrozenList[tuple[str, Mapping[str, object]]]((
     (
         "claim",
-        FrozenOrderedDict({
-            "reads": JSON.validate_json(
-                f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]'
-            )
-        }),
+        FrozenOrderedDict((
+            (
+                "reads",
+                JSON.validate_json(
+                    f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]'
+                ),
+            ),
+        )),
     ),
-    ("who_owns", FrozenOrderedDict({"target": TOTAL})),
+    ("who_owns", FrozenOrderedDict((("target", TOTAL),))),
     ("my_holds", FrozenOrderedDict()),
     ("renew", FrozenOrderedDict()),
-    ("dependents", FrozenOrderedDict({"symbol": TOTAL})),
-    ("dependencies", FrozenOrderedDict({"symbol": TOTAL})),
-    ("impact", FrozenOrderedDict({"symbols": FrozenList((TOTAL,))})),
-    ("symbols", FrozenOrderedDict({"path": "billing.py"})),
-    ("preview", FrozenOrderedDict({"path": "billing.py"})),
+    ("dependents", FrozenOrderedDict((("symbol", TOTAL),))),
+    ("dependencies", FrozenOrderedDict((("symbol", TOTAL),))),
+    ("impact", FrozenOrderedDict((("symbols", FrozenList((TOTAL,))),))),
+    ("symbols", FrozenOrderedDict((("path", "billing.py"),))),
+    ("preview", FrozenOrderedDict((("path", "billing.py"),))),
     ("notices", FrozenOrderedDict()),
     ("release", FrozenOrderedDict()),
 ))
@@ -122,7 +125,7 @@ def test_a_read_without_an_aspect_is_refused_before_claiming(
 
 
 def _meta(tool_use: str) -> RequestParamsMeta:
-    return RequestParamsMeta(**FrozenOrderedDict({TOOL_USE: tool_use}))
+    return RequestParamsMeta(**FrozenOrderedDict(((TOOL_USE, tool_use),)))
 
 
 def test_a_tool_acts_for_the_caller_its_hook_recorded(

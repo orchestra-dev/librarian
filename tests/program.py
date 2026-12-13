@@ -81,7 +81,7 @@ def dependents(
 
 def librarian_at(repo: Path, indexers: str = "") -> Librarian:
     found = InProcessLaunch(indexer=EMPTY_INDEX).opened(
-        repo, environment=FrozenOrderedDict({INDEXER_ENV: indexers})
+        repo, environment=FrozenOrderedDict(((INDEXER_ENV, indexers),))
     )
     assert found is not None
     return found

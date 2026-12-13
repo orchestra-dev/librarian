@@ -27,7 +27,7 @@ class Naming(StrEnum):
 
 NO_TYPES: Final = FrozenOrderedSet[str]()
 NO_FIELDS: Final = FrozenOrderedDict[str, str]()
-IDENTIFIERS: Final = FrozenOrderedSet(("identifier",))
+IDENTIFIERS: Final = FrozenOrderedSet[str](("identifier",))
 
 
 @final
@@ -63,12 +63,12 @@ PYTHON: Final = LanguageSpec(
     class_types=FrozenOrderedSet(("class_definition",)),
     constant_types=FrozenOrderedSet(("assignment",)),
     alias_types=FrozenOrderedSet(("type_alias_statement",)),
-    wrapper_fields=FrozenOrderedDict({
-        "decorated_definition": "definition",
-        "expression_statement": "",
-    }),
-    call_fields=FrozenOrderedDict({"call": "function"}),
-    member_fields=FrozenOrderedDict({"attribute": "attribute"}),
+    wrapper_fields=FrozenOrderedDict((
+        ("decorated_definition", "definition"),
+        ("expression_statement", ""),
+    )),
+    call_fields=FrozenOrderedDict((("call", "function"),)),
+    member_fields=FrozenOrderedDict((("attribute", "attribute"),)),
     import_types=FrozenOrderedSet((
         "import_statement",
         "import_from_statement",
@@ -97,10 +97,10 @@ TYPESCRIPT: Final = LanguageSpec(
         "type_alias_declaration",
         "enum_declaration",
     )),
-    wrapper_fields=FrozenOrderedDict({
-        "export_statement": "declaration",
-        "expression_statement": "",
-    }),
+    wrapper_fields=FrozenOrderedDict((
+        ("export_statement", "declaration"),
+        ("expression_statement", ""),
+    )),
     leading_types=FrozenOrderedSet(("decorator",)),
     var_decl_types=FrozenOrderedSet((
         "lexical_declaration",
@@ -116,11 +116,11 @@ TYPESCRIPT: Final = LanguageSpec(
         "function",
         "generator_function",
     )),
-    call_fields=FrozenOrderedDict({
-        "call_expression": "function",
-        "new_expression": "constructor",
-    }),
-    member_fields=FrozenOrderedDict({"member_expression": "property"}),
+    call_fields=FrozenOrderedDict((
+        ("call_expression", "function"),
+        ("new_expression", "constructor"),
+    )),
+    member_fields=FrozenOrderedDict((("member_expression", "property"),)),
     identifier_types=FrozenOrderedSet((
         "identifier",
         "property_identifier",
@@ -151,15 +151,15 @@ RUST: Final = LanguageSpec(
         "type_item",
     )),
     leading_types=FrozenOrderedSet(("attribute_item",)),
-    call_fields=FrozenOrderedDict({
-        "call_expression": "function",
-        "struct_expression": "name",
-    }),
-    member_fields=FrozenOrderedDict({
-        "field_expression": "field",
-        "scoped_identifier": "name",
-        "generic_function": "function",
-    }),
+    call_fields=FrozenOrderedDict((
+        ("call_expression", "function"),
+        ("struct_expression", "name"),
+    )),
+    member_fields=FrozenOrderedDict((
+        ("field_expression", "field"),
+        ("scoped_identifier", "name"),
+        ("generic_function", "function"),
+    )),
     identifier_types=FrozenOrderedSet((
         "identifier",
         "field_identifier",

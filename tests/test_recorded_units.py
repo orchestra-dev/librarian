@@ -148,7 +148,7 @@ def _session(
 def _recorded(recording: Recording, *, edges: Sequence[Edge]) -> Recording:
     test = str(recording.test)
     tree = CASE_SOURCES if test in CASE_SOURCES else SOURCES
-    sources = FrozenOrderedDict({**tree, test: recording.content})
+    sources = FrozenOrderedDict((*tree.items(), (test, recording.content)))
     return recorded_on(recording, session=_session(sources, edges=edges))
 
 
@@ -312,10 +312,10 @@ def _keyed_cases(
 def _rekeyed(path: str, before: str, after: str) -> FrozenOrderedSet[str]:
     source = entry(CASE_SOURCES, path)
     assert before in source
-    edited = FrozenOrderedDict({
-        **CASE_SOURCES,
-        path: source.replace(before, after),
-    })
+    edited = FrozenOrderedDict((
+        *CASE_SOURCES.items(),
+        (path, source.replace(before, after)),
+    ))
     was, now = _keyed_cases(), _keyed_cases(edited)
     return FrozenOrderedSet(
         name for name, key in now.items() if was.get(name) != key
@@ -369,10 +369,10 @@ def test_a_test_function_with_no_recording_keys_by_its_static_closure() -> None:
 
 
 def test_a_test_function_edited_since_its_recording_keys_statically() -> None:
-    edited = FrozenOrderedDict({
-        **CASE_SOURCES,
-        CASES_TEST: TEST_CALC.replace("double(1) == 2", "double(2) == 4"),
-    })
+    edited = FrozenOrderedDict((
+        *CASE_SOURCES.items(),
+        (CASES_TEST, TEST_CALC.replace("double(1) == 2", "double(2) == 4")),
+    ))
     keys = _keys(edited, CASE_RECORDINGS, CASE_EDGES)
     assert entry(_keyed_cases(edited), "test_double") == _static_case(
         keys, "test_double"
@@ -398,12 +398,13 @@ def test_a_local_recording_without_its_notes_keys_test_cases_statically() -> (
 def test_a_module_edited_since_its_recording_keys_its_tests_statically() -> (
     None
 ):
-    edited = FrozenOrderedDict({
-        **CASE_SOURCES,
-        CASES_TEST: TEST_CALC.replace(
-            "import pytest\n", "import pytest\nprint(1)\n"
+    edited = FrozenOrderedDict((
+        *CASE_SOURCES.items(),
+        (
+            CASES_TEST,
+            TEST_CALC.replace("import pytest\n", "import pytest\nprint(1)\n"),
         ),
-    })
+    ))
     keys = _keys(edited, CASE_RECORDINGS, CASE_EDGES)
     assert entry(_keyed_cases(edited), "test_double") == _static_case(
         keys, "test_double"
@@ -500,7 +501,7 @@ HELPERS: Final = (
 def test_a_class_pytest_skips_keeps_the_notes_recording(helper: str) -> None:
     source = f"{PAIR_TEST}\n\n{helper}"
     recording = _pair_recording(source)
-    helped = FrozenOrderedDict({**PAIR_SOURCES, CASES_TEST: source})
+    helped = FrozenOrderedDict((*PAIR_SOURCES.items(), (CASES_TEST, source)))
     assert _ran(helped, recordings=UNRECORDED, noted=(recording,)) == _ran(
         helped,
         recordings=FrozenOrderedDict(((recording.test, recording),)),
@@ -509,10 +510,13 @@ def test_a_class_pytest_skips_keeps_the_notes_recording(helper: str) -> None:
 
 
 def test_a_test_file_with_an_unrecorded_test_reads_no_noted_recording() -> None:
-    added = FrozenOrderedDict({
-        **PAIR_SOURCES,
-        CASES_TEST: f"{PAIR_TEST}\n\ndef test_again():\n    assert double(2)\n",
-    })
+    added = FrozenOrderedDict((
+        *PAIR_SOURCES.items(),
+        (
+            CASES_TEST,
+            f"{PAIR_TEST}\n\ndef test_again():\n    assert double(2)\n",
+        ),
+    ))
     assert (
         _ran(added, recordings=UNRECORDED, noted=(_pair_recording(),)) is None
     )
@@ -530,7 +534,7 @@ def test_a_clone_with_only_the_notes_reads_a_based_test_class_alike() -> None:
     source = f"class Base:\n    pass\n\n\n{PAIR_TEST}".replace(
         "class TestTriple:", "class TestTriple(Base):"
     )
-    based = FrozenOrderedDict({**PAIR_SOURCES, CASES_TEST: source})
+    based = FrozenOrderedDict((*PAIR_SOURCES.items(), (CASES_TEST, source)))
     edges = FrozenList((
         *CASE_EDGES,
         Edge(

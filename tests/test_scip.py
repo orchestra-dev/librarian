@@ -56,10 +56,10 @@ def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
     return contents(data, sources).edges
 
 
-ORIGINAL: Final = FrozenOrderedDict({
-    "billing.py": BILLING,
-    "caller.py": CALLER,
-})
+ORIGINAL: Final = FrozenOrderedDict[str, str]((
+    ("billing.py", BILLING),
+    ("caller.py", CALLER),
+))
 
 
 def encoded(sources: Mapping[str, str]) -> FrozenOrderedDict[str, bytes]:
@@ -89,7 +89,7 @@ def edited_graph(tmp_path: Path, path: str, source: str) -> GraphStore:
     graph = indexed_graph(tmp_path)
     _ = stored(
         graph,
-        encoded(FrozenOrderedDict({**ORIGINAL, path: source})),
+        encoded(FrozenOrderedDict((*ORIGINAL.items(), (path, source)))),
         mtime_ns=1,
     )
     return graph
@@ -245,9 +245,9 @@ def test_an_edited_file_serves_names_only_from_its_changed_symbols(
     found = FrozenOrderedDict(
         (e.src, e.evidence) for e in graph.edges_to(symbol("caller.py::total"))
     )
-    assert found == FrozenOrderedDict({
-        symbol("billing.py::Invoice.vat"): Evidence.NAME
-    })
+    assert found == FrozenOrderedDict((
+        (symbol("billing.py::Invoice.vat"), Evidence.NAME),
+    ))
     assert named(graph, "billing.py", "caller.py") == FrozenOrderedSet((
         "billing.py",
     ))
@@ -291,7 +291,7 @@ def test_edited_definition_file_still_maps_through_snapshot(
 
 
 def test_no_index_means_names(tmp_path: Path) -> None:
-    graph = named_graph(tmp_path, FrozenOrderedDict({"billing.py": BILLING}))
+    graph = named_graph(tmp_path, FrozenOrderedDict((("billing.py", BILLING),)))
     assert FrozenOrderedSet(
         e.evidence for e in graph.edges_to(symbol("billing.py::total"))
     ) == FrozenOrderedSet(("name",))
@@ -315,10 +315,10 @@ def test_a_reference_to_a_module_links_nothing() -> None:
     )
     found = edges(
         data,
-        FrozenOrderedDict({
-            "mod.py": "def total(items):\n    return items\n",
-            "caller.py": CALLER,
-        }),
+        FrozenOrderedDict((
+            ("mod.py", "def total(items):\n    return items\n"),
+            ("caller.py", CALLER),
+        )),
     )
     assert not found
 
@@ -340,7 +340,7 @@ def test_is_implementation_relationship_links_impl_to_contract() -> None:
     )
     found = edges(
         index(field_bytes(2, document)),
-        FrozenOrderedDict({"impl.py": IMPL_SRC}),
+        FrozenOrderedDict((("impl.py", IMPL_SRC),)),
     )
     assert symbol("impl.py::Book.price") in users(
         found, symbol("impl.py::Priced.price")
@@ -370,7 +370,7 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
             ),
         )
     )
-    found = edges(data, FrozenOrderedDict({"lib.rs": source}))
+    found = edges(data, FrozenOrderedDict((("lib.rs", source),)))
     assert users(found, symbol("lib.rs::Priced.price")) == FrozenOrderedSet((
         symbol("lib.rs::Item as Priced.price"),
     ))

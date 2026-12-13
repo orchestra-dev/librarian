@@ -45,50 +45,50 @@ def test_only_files_of_a_known_language_are_graphed() -> None:
 
 
 def test_read_files_hash_what_was_read_and_skip_what_was_not() -> None:
-    stale = FrozenOrderedDict({"a.py": NEW, "gone.py": NEW})
-    contents = FrozenOrderedDict({"a.py": b"x"})
+    stale = FrozenOrderedDict[str, FileStat]((("a.py", NEW), ("gone.py", NEW)))
+    contents = FrozenOrderedDict[str, bytes]((("a.py", b"x"),))
     assert read_files(stale, contents=contents) == FrozenList((
         read("a.py", b"x"),
     ))
 
 
 def test_stored_files_missing_from_disk_are_removed() -> None:
-    files = FrozenOrderedDict({
-        "a.py": stored("a.py", "1"),
-        "b.py": stored("b.py", "2"),
-    })
+    files = FrozenOrderedDict[str, StoredFile]((
+        ("a.py", stored("a.py", "1")),
+        ("b.py", stored("b.py", "2")),
+    ))
     assert removed(
-        files, present=FrozenOrderedDict({"a.py": OLD})
+        files, present=FrozenOrderedDict((("a.py", OLD),))
     ) == FrozenList(("b.py",))
 
 
 def test_new_files_and_files_whose_stat_moved_are_read() -> None:
-    files = FrozenOrderedDict({
-        "same.py": stored("same.py", "1"),
-        "moved.py": stored("moved.py", "2"),
-        "grown.py": stored("grown.py", "3"),
-    })
-    present = FrozenOrderedDict({
-        "same.py": OLD,
-        "moved.py": NEW,
-        "grown.py": GROWN,
-        "new.py": OLD,
-    })
-    assert to_read(files, present=present) == FrozenOrderedDict({
-        "moved.py": NEW,
-        "grown.py": GROWN,
-        "new.py": OLD,
-    })
+    files = FrozenOrderedDict[str, StoredFile]((
+        ("same.py", stored("same.py", "1")),
+        ("moved.py", stored("moved.py", "2")),
+        ("grown.py", stored("grown.py", "3")),
+    ))
+    present = FrozenOrderedDict[str, FileStat]((
+        ("same.py", OLD),
+        ("moved.py", NEW),
+        ("grown.py", GROWN),
+        ("new.py", OLD),
+    ))
+    assert to_read(files, present=present) == FrozenOrderedDict((
+        ("moved.py", NEW),
+        ("grown.py", GROWN),
+        ("new.py", OLD),
+    ))
 
 
 def test_read_files_split_into_changed_and_only_touched() -> None:
     same = read("same.py", b"x")
     edited = read("edited.py", b"y")
     new = read("new.py", b"z")
-    files = FrozenOrderedDict({
-        "same.py": stored("same.py", same.hash),
-        "edited.py": stored("edited.py", "stale"),
-    })
+    files = FrozenOrderedDict[str, StoredFile]((
+        ("same.py", stored("same.py", same.hash)),
+        ("edited.py", stored("edited.py", "stale")),
+    ))
     batch = FrozenList((same, edited, new))
     assert changed(files, read=batch) == FrozenList((edited, new))
     assert touched(files, read=batch) == FrozenList((same,))

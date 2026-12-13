@@ -95,16 +95,16 @@ def _environment(
     base: Path, name: str, extra: Mapping[str, str] = PLAIN
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
-    return FrozenOrderedDict({
-        "PATH": environ.get("PATH", ""),
-        "HOME": str(home),
-        "XDG_CACHE_HOME": str(home / "cache"),
-        "XDG_STATE_HOME": str(home / "state"),
-        "LANG": "C.UTF-8",
-        "PYTEST_ADDOPTS": QUIET,
-        INDEXER_ENV: SEPARATOR.join(INDEX.commands),
-        **extra,
-    })
+    return FrozenOrderedDict((
+        ("PATH", environ.get("PATH", "")),
+        ("HOME", str(home)),
+        ("XDG_CACHE_HOME", str(home / "cache")),
+        ("XDG_STATE_HOME", str(home / "state")),
+        ("LANG", "C.UTF-8"),
+        ("PYTEST_ADDOPTS", QUIET),
+        (INDEXER_ENV, SEPARATOR.join(INDEX.commands)),
+        *extra.items(),
+    ))
 
 
 def _committed(repository: Repository, message: str) -> None:
@@ -147,7 +147,7 @@ def _record(clone: Path, *, environment: Mapping[str, str]) -> None:
         Process(
             arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
             cwd=clone,
-            environment=FrozenOrderedDict(environment),
+            environment=FrozenOrderedDict.of(environment),
             captured=False,
         )
     )
@@ -268,7 +268,10 @@ def _used(origin: Path, base: Path) -> Keyed:
     _record(
         used,
         environment=environment
-        | FrozenOrderedDict({"SHOP_MODE": "fast", "PYTEST_ADDOPTS": REVERSED}),
+        | FrozenOrderedDict((
+            ("SHOP_MODE", "fast"),
+            ("PYTEST_ADDOPTS", REVERSED),
+        )),
     )
     _record(used, environment=environment)
     _sync(used, environment)
@@ -303,7 +306,10 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
             _environment(
                 base,
                 "elsewhere",
-                FrozenOrderedDict({"SHOP_MODE": "fast", "TZ": "Asia/Tokyo"}),
+                FrozenOrderedDict((
+                    ("SHOP_MODE", "fast"),
+                    ("TZ", "Asia/Tokyo"),
+                )),
             ),
         ),
         renamed=_noted(

@@ -1,3 +1,4 @@
+import collections.abc
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import field
@@ -240,7 +241,7 @@ def passing(
     failures = FrozenList(failed)
     return FrozenOrderedDict(
         (node, key)
-        for node, key in (FrozenOrderedDict(passed) | rekeyed).items()
+        for node, key in (FrozenOrderedDict.of(passed) | rekeyed).items()
         if not _any_within(node, entries=failures)
     )
 
@@ -356,7 +357,7 @@ def _cell(value: object) -> str:
     match value:
         case float():
             return f"{value:.1f}"
-        case FrozenOrderedSet():
+        case collections.abc.Set():
             return ", ".join(str(each) for each in value) or "-"
         case _:
             return str(value)

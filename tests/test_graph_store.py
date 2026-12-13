@@ -118,12 +118,13 @@ def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
     tmp_path: Path,
 ) -> None:
     graph = _named(tmp_path)
-    edited = FrozenOrderedDict({
-        **repo_sources(REPO),
-        "billing.py": BILLING.replace(
-            "return total(self.items)", "return 0"
-        ).encode(),
-    })
+    edited = FrozenOrderedDict((
+        *repo_sources(REPO).items(),
+        (
+            "billing.py",
+            BILLING.replace("return total(self.items)", "return 0").encode(),
+        ),
+    ))
     _ = stored(graph, edited)
     assert not graph.edges_to(TOTAL)
 
@@ -143,7 +144,9 @@ def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
     more = (CALLER + "\n\ndef more():\n    return 1\n").encode()
     assert stored(graph, sources).parsed == 0
     assert (
-        stored(graph, FrozenOrderedDict({**sources, "caller.py": more})).parsed
+        stored(
+            graph, FrozenOrderedDict((*sources.items(), ("caller.py", more)))
+        ).parsed
         == 1
     )
     gone = FrozenOrderedDict(
@@ -157,7 +160,9 @@ def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
     sources = repo_sources(REPO)
     edited = CALLER.replace("return t(inv.items)", "return 0").encode()
-    _ = stored(graph, FrozenOrderedDict({**sources, "caller.py": edited}))
+    _ = stored(
+        graph, FrozenOrderedDict((*sources.items(), ("caller.py", edited)))
+    )
     assert not graph.is_exact(REPORT)
     _ = stored(graph, sources)
     assert graph.is_exact(REPORT)
@@ -288,10 +293,10 @@ def _fresh_imports(
 def test_import_rows_after_an_edit_match_a_fresh_build(tmp_path: Path) -> None:
     sources = repo_sources(IMPORTS)
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
-    edited = FrozenOrderedDict({
-        **sources,
-        "b.py": b"import os\n\n\ndef b_fn():\n    return os.sep\n",
-    })
+    edited = FrozenOrderedDict((
+        *sources.items(),
+        ("b.py", b"import os\n\n\ndef b_fn():\n    return os.sep\n"),
+    ))
     _ = stored(graph, edited)
     assert graph.file_imports(NO_PACKAGES) == _fresh_imports(
         tmp_path, edited, packages=NO_PACKAGES
@@ -301,15 +306,15 @@ def test_import_rows_after_an_edit_match_a_fresh_build(tmp_path: Path) -> None:
 def test_import_rows_after_a_new_file_match_a_fresh_build(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict({
-        **repo_sources(IMPORTS),
-        "c.py": b"from d import d_fn\n\n\ndef c_fn():\n    return d_fn()\n",
-    })
+    sources = FrozenOrderedDict[str, bytes]((
+        *repo_sources(IMPORTS).items(),
+        ("c.py", b"from d import d_fn\n\n\ndef c_fn():\n    return d_fn()\n"),
+    ))
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
-    added = FrozenOrderedDict({
-        **sources,
-        "d.py": b"def d_fn():\n    return 1\n",
-    })
+    added = FrozenOrderedDict((
+        *sources.items(),
+        ("d.py", b"def d_fn():\n    return 1\n"),
+    ))
     _ = stored(graph, added)
     assert graph.file_imports(NO_PACKAGES) == _fresh_imports(
         tmp_path, added, packages=NO_PACKAGES
@@ -332,14 +337,17 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
 def _core_package(tree: FileTree) -> PackageGraph:
     name = PackageName("@w/core")
     return PackageGraph(
-        packages=FrozenOrderedDict({
-            name: Package(
-                name=name,
-                manifest=tracked_file(tree, "packages/core/package.json"),
-                root=tracked_directory(tree, "packages/core"),
-                entries=NO_ENTRIES,
-            )
-        }),
+        packages=FrozenOrderedDict((
+            (
+                name,
+                Package(
+                    name=name,
+                    manifest=tracked_file(tree, "packages/core/package.json"),
+                    root=tracked_directory(tree, "packages/core"),
+                    entries=NO_ENTRIES,
+                ),
+            ),
+        )),
         depends=FrozenOrderedDict(),
     )
 
@@ -347,11 +355,11 @@ def _core_package(tree: FileTree) -> PackageGraph:
 def test_import_rows_under_new_packages_match_a_fresh_build(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict({
-        "packages/core/package.json": b'{"name": "@w/core"}',
-        "packages/core/src/index.ts": b"export const f = 1;\n",
-        "packages/app/a.ts": b'import { f } from "@w/core";\n',
-    })
+    sources = FrozenOrderedDict[str, bytes]((
+        ("packages/core/package.json", b'{"name": "@w/core"}'),
+        ("packages/core/src/index.ts", b"export const f = 1;\n"),
+        ("packages/app/a.ts", b'import { f } from "@w/core";\n'),
+    ))
     packages = _core_package(file_tree(FrozenList(map(repo_path, sources))))
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
     assert graph.file_imports(packages) == _fresh_imports(

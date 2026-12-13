@@ -56,7 +56,7 @@ lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
 
-SIGNATURES: Final = FrozenOrderedSet((Site.SIGNATURE,))
+SIGNATURES: Final = FrozenOrderedSet[Site]((Site.SIGNATURE,))
 
 
 def _rule_reads(rule: Rule, *, tree: FileTree) -> FrozenList[Read]:

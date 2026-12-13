@@ -100,7 +100,7 @@ def _session(
     return KeySession(
         tree=TREE,
         graph=_graph(symbols),
-        digests=FrozenOrderedDict(digests),
+        digests=FrozenOrderedDict.of(digests),
         provenance=PROVENANCE,
     )
 

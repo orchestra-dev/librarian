@@ -783,7 +783,7 @@ class Librarian:
                     environment=environment,
                 ),
             ),
-            digests=FrozenOrderedDict(digests),
+            digests=FrozenOrderedDict.of(digests),
             provenance=Provenance(
                 key_format=KEY_FORMAT,
                 indexers=INDEXER_PINS,

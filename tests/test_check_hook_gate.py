@@ -22,7 +22,7 @@ from librarian.shell.application import callers_at
 from librarian.shell.interfaces import hook
 from tests.fakes import FakeApplication, FakeOpener, call
 
-AS_A: Final = FrozenOrderedDict({"LIBRARIAN_AGENT": "a"})
+AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
 OLD: Final = "sum(i.price"
 NEW: Final = "math.fsum(i.price"
 REFUSED: Final = Decision(
@@ -36,16 +36,19 @@ REFUSED: Final = Decision(
 def _payload(repo: Path) -> StringIO:
     return StringIO(
         dumps(
-            FrozenOrderedDict({
-                "session_id": "s",
-                "cwd": str(repo),
-                "tool_name": EDIT,
-                "tool_input": FrozenOrderedDict({
-                    "file_path": str(repo / "billing.py"),
-                    "old_string": OLD,
-                    "new_string": NEW,
-                }),
-            }),
+            FrozenOrderedDict((
+                ("session_id", "s"),
+                ("cwd", str(repo)),
+                ("tool_name", EDIT),
+                (
+                    "tool_input",
+                    FrozenOrderedDict((
+                        ("file_path", str(repo / "billing.py")),
+                        ("old_string", OLD),
+                        ("new_string", NEW),
+                    )),
+                ),
+            )),
             default=dict,
         )
     )
@@ -127,10 +130,13 @@ def test_hook_blocks_an_edit_without_an_agent_or_a_session() -> None:
     err = StringIO()
     payload = StringIO(
         dumps(
-            FrozenOrderedDict({
-                "tool_name": WRITE,
-                "tool_input": FrozenOrderedDict({"file_path": "/repo/a.py"}),
-            }),
+            FrozenOrderedDict((
+                ("tool_name", WRITE),
+                (
+                    "tool_input",
+                    FrozenOrderedDict((("file_path", "/repo/a.py"),)),
+                ),
+            )),
             default=dict,
         )
     )
@@ -152,10 +158,10 @@ def test_hook_ignores_other_tools() -> None:
     opener = FakeOpener(application=FakeApplication())
     payload = StringIO(
         dumps(
-            FrozenOrderedDict({
-                "tool_name": "Bash",
-                "tool_input": FrozenOrderedDict({"command": "ls"}),
-            }),
+            FrozenOrderedDict((
+                ("tool_name", "Bash"),
+                ("tool_input", FrozenOrderedDict((("command", "ls"),))),
+            )),
             default=dict,
         )
     )
@@ -194,13 +200,16 @@ def test_hook_judges_relative_paths_from_the_working_directory(
     opener = FakeOpener(application=application)
     payload = StringIO(
         dumps(
-            FrozenOrderedDict({
-                "tool_name": WRITE,
-                "tool_input": FrozenOrderedDict({
-                    "file_path": "billing.py",
-                    "content": "x = 1\n",
-                }),
-            }),
+            FrozenOrderedDict((
+                ("tool_name", WRITE),
+                (
+                    "tool_input",
+                    FrozenOrderedDict((
+                        ("file_path", "billing.py"),
+                        ("content", "x = 1\n"),
+                    )),
+                ),
+            )),
             default=dict,
         )
     )
@@ -241,16 +250,18 @@ def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
 
 
 def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
-    state = FrozenOrderedDict({"XDG_STATE_HOME": str(tmp_path / "state")})
+    state = FrozenOrderedDict[str, str]((
+        ("XDG_STATE_HOME", str(tmp_path / "state")),
+    ))
     opener = FakeOpener(application=FakeApplication())
     payload = StringIO(
         dumps(
-            FrozenOrderedDict({
-                "session_id": "s",
-                "cwd": str(tmp_path),
-                "tool_name": "mcp__librarian__claim",
-                "tool_use_id": "toolu_1",
-            }),
+            FrozenOrderedDict((
+                ("session_id", "s"),
+                ("cwd", str(tmp_path)),
+                ("tool_name", "mcp__librarian__claim"),
+                ("tool_use_id", "toolu_1"),
+            )),
             default=dict,
         )
     )

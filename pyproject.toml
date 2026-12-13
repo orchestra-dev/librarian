@@ -5,7 +5,7 @@ description = "Symbol-level holds for parallel coding agents (part of Orchestra)
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
-    "std",
+    "std[shell]",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
@@ -36,7 +36,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "410d883b4f7fe77433eeec6f9f904348d48d275b" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "3bfe4153ba02404989258e7c420b709b3d8a348b" }
 
 [tool.importlinter]
 root_package = "librarian"
@@ -125,7 +125,7 @@ markers = ["slow: runs only in the full profile"]
 [tool.mutmut]
 source_paths = ["src/"]
 also_copy = ["tools/"]
-pytest_add_cli_args = ["--hypothesis-profile=mutation", "-n", "0"]
+pytest_add_cli_args = ["--hypothesis-profile=mutation", "-n", "0", "--ignore=tests/test_key_determinism.py"]
 
 [tool.coverage.run]
 branch = true

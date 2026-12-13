@@ -82,13 +82,16 @@ def test_a_walk_of_depth_zero_goes_nowhere() -> None:
 
 def test_a_step_reaches_new_users_and_remembers_them() -> None:
     a, b, z = symbols("a.py::a", "b.py::b", "z.py::z")
-    uses = FrozenOrderedDict({
-        a: FrozenList((
-            Edge(src=b, dst=a, kind=EdgeKind.CALL, path=repo_path("b.py")),
-        ))
-    })
+    uses = FrozenOrderedDict((
+        (
+            a,
+            FrozenList((
+                Edge(src=b, dst=a, kind=EdgeKind.CALL, path=repo_path("b.py")),
+            )),
+        ),
+    ))
     walk = step(start_walk((a, z), depth=None), uses=uses, depth=None)
-    assert walk.reached == FrozenOrderedDict({b: 1})
+    assert walk.reached == FrozenOrderedDict(((b, 1),))
     assert walk.seen == FrozenOrderedSet((a, z, b))
     assert walk.frontier == FrozenList((b,))
 

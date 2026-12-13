@@ -66,7 +66,7 @@ PRICING: Final = (
     "def price(amount: int, rate: float) -> float:\n    return amount * rate\n"
 )
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
-PINNED: Final = FrozenOrderedDict({INDEXER_ENV: ""})
+PINNED: Final = FrozenOrderedDict[str, str](((INDEXER_ENV, ""),))
 SESSION: Final = Session(id=SessionId("s"))
 AS_A: Final = Named(name=AgentName("a"))
 type Claimed = Structured[ClaimView]
@@ -214,7 +214,10 @@ class Outcome:
 
 
 def _state(tmp_path: Path) -> Mapping[str, str]:
-    return FrozenOrderedDict({**PINNED, STATE_ENV: str(tmp_path / "state")})
+    return FrozenOrderedDict((
+        *PINNED.items(),
+        (STATE_ENV, str(tmp_path / "state")),
+    ))
 
 
 def _hook(
@@ -241,13 +244,13 @@ def _subagent_claims(
     env = _state(session.parent)
     recorded = _hook(
         launch,
-        FrozenOrderedDict({
-            "session_id": "s",
-            "agent_id": agent,
-            "cwd": str(cwd),
-            "tool_name": "mcp__librarian__claim",
-            "tool_use_id": tool_use,
-        }),
+        FrozenOrderedDict((
+            ("session_id", "s"),
+            ("agent_id", agent),
+            ("cwd", str(cwd)),
+            ("tool_name", "mcp__librarian__claim"),
+            ("tool_use_id", tool_use),
+        )),
         env=env,
     )
     assert recorded.code == ALLOWED
@@ -264,7 +267,7 @@ def _subagent_claims(
                 client,
                 "claim",
                 meta=RequestParamsMeta(
-                    **FrozenOrderedDict({TOOL_USE: tool_use})
+                    **FrozenOrderedDict(((TOOL_USE, tool_use),))
                 ),
                 writes=FrozenList((AspectView(symbol=write, aspect="body"),)),
             )
@@ -286,17 +289,20 @@ def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
     ] == [("s/x", str(wa.resolve())), ("s/y", str(wb.resolve()))]
     refused = _hook(
         launch,
-        FrozenOrderedDict({
-            "session_id": "s",
-            "agent_id": "y",
-            "cwd": str(repo),
-            "tool_name": "Edit",
-            "tool_input": FrozenOrderedDict({
-                "file_path": str(wb / "shop/pricing.py"),
-                "old_string": "amount * rate",
-                "new_string": "amount * rate * 1.0",
-            }),
-        }),
+        FrozenOrderedDict((
+            ("session_id", "s"),
+            ("agent_id", "y"),
+            ("cwd", str(repo)),
+            ("tool_name", "Edit"),
+            (
+                "tool_input",
+                FrozenOrderedDict((
+                    ("file_path", str(wb / "shop/pricing.py")),
+                    ("old_string", "amount * rate"),
+                    ("new_string", "amount * rate * 1.0"),
+                )),
+            ),
+        )),
         env=env,
     )
     assert refused.code == BLOCKED
@@ -342,7 +348,9 @@ class Lane:
         return await call_tool(
             self.client,
             name,
-            meta=RequestParamsMeta(**FrozenOrderedDict({TOOL_USE: tool_use})),
+            meta=RequestParamsMeta(
+                **FrozenOrderedDict(((TOOL_USE, tool_use),))
+            ),
             **arguments,
         )
 

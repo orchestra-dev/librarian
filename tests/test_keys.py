@@ -99,7 +99,7 @@ def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> KeySession:
     return KeySession(
         tree=TREE,
         graph=graph,
-        digests=FrozenOrderedDict(digests),
+        digests=FrozenOrderedDict.of(digests),
         provenance=PROVENANCE,
     )
 
@@ -113,7 +113,7 @@ def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> KeySession:
     return KeySession(
         tree=TRACKED_TREE,
         graph=graph,
-        digests=FrozenOrderedDict(digests),
+        digests=FrozenOrderedDict.of(digests),
         provenance=PROVENANCE,
     )
 
@@ -273,7 +273,7 @@ def _listed(digests: Mapping[RepoPath, FileDigest]) -> KeySession:
     return KeySession(
         tree=tree,
         graph=graph,
-        digests=FrozenOrderedDict(digests),
+        digests=FrozenOrderedDict.of(digests),
         provenance=PROVENANCE,
     )
 
