@@ -12,7 +12,6 @@ from std.record import record
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
 from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.observations import Refused
-from librarian.core.recordings import unrecorded_reason
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
@@ -21,7 +20,6 @@ from librarian.shell.application import (
     worktrees,
 )
 from librarian.shell.interfaces import hook, mcp
-from librarian.shell.interfaces.vitest import SETUP, record_vitest
 lazy from librarian.core.agents import Committer
 
 NO_AGENT: Final = "error: pass --agent, set LIBRARIAN_AGENT or commit from a Claude Code session"
@@ -140,49 +138,14 @@ class NotesSyncCommand:
                 return OK
 
 
-@final
-@record
-class VitestSetupCommand:
-    setup: Path
-
-    def run(self) -> int:
-        _ = sys.stdout.write(f"{self.setup}\n")
-        return OK
-
-
-@final
-@record
-class VitestRecordCommand:
-    repo: str
-    runs: str
-
-    def run(self, *, environment: Mapping[str, str]) -> int:
-        match Librarian.at(Path(self.repo), environment=environment):
-            case None:
-                raise SystemExit(NOT_A_REPOSITORY)
-            case librarian:
-                for each in record_vitest(librarian, runs=Path(self.runs)):
-                    reason = unrecorded_reason(each)
-                    _ = sys.stderr.write(f"librarian: not recorded: {reason}\n")
-                return OK
-
-
 type Command = (
-    HookCommand
-    | GateCommand
-    | McpCommand
-    | MapCommand
-    | NotesSyncCommand
-    | VitestSetupCommand
-    | VitestRecordCommand
+    HookCommand | GateCommand | McpCommand | MapCommand | NotesSyncCommand
 )
 
 
 @final
 class Arguments:
-    command: Literal["hook", "gate", "mcp", "map", "notes", "vitest"] = "mcp"
-    action: str = ""
-    runs: str = ""
+    command: Literal["hook", "gate", "mcp", "map", "notes"] = "mcp"
     repo: str = "."
     agent: str | None = None
     no_notify: bool = False
@@ -202,17 +165,10 @@ class Arguments:
                 return McpCommand(repo=self.repo)
             case "notes":
                 return NotesSyncCommand(repo=self.repo, remote=self.remote)
-            case "vitest":
-                return self._vitest()
             case _:
                 return MapCommand(
                     repo=self.repo, base=self.base, summary=self.summary
                 )
-
-    def _vitest(self) -> VitestSetupCommand | VitestRecordCommand:
-        if self.action == "setup":
-            return VitestSetupCommand(setup=SETUP)
-        return VitestRecordCommand(repo=self.repo, runs=self.runs)
 
 
 def build_parser() -> ArgumentParser:
@@ -254,15 +210,6 @@ def build_parser() -> ArgumentParser:
     _ = synced.add_argument(
         "remote", nargs="?", default="origin", help="default: origin"
     )
-    vitest = sub.add_parser("vitest", help="record what each vitest test ran")
-    steps = vitest.add_subparsers(dest="action", required=True)
-    _ = steps.add_parser("setup", help="print the path of the setup file")
-    recording = steps.add_parser(
-        "record", help="record the runs the setup file wrote"
-    )
-    _ = recording.add_argument(
-        "runs", help="the file LIBRARIAN_VITEST_RUNS named"
-    )
     return parser
 
 
@@ -282,10 +229,6 @@ def main(
             return hook.run(stdin=stdin, env=environment)
         case NotesSyncCommand() as notes:
             return notes.run(environment=environment)
-        case VitestSetupCommand() as setup:
-            return setup.run()
-        case VitestRecordCommand() as recording:
-            return recording.run(environment=environment)
         case McpCommand() as served:
             return served.run(
                 environment=environment, open_application=open_application

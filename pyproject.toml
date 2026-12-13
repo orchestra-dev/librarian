@@ -35,18 +35,6 @@ dev = [
 [tool.uv]
 required-version = ">=0.13"
 
-[tool.uv.build-backend]
-source-exclude = ["node_modules", "reports", ".stryker-tmp"]
-wheel-exclude = [
-    "node_modules",
-    "reports",
-    ".stryker-tmp",
-    "vitest_recorder/.gitignore",
-    "vitest_recorder/package-lock.json",
-    "vitest_recorder/tsconfig.json",
-    "*.test.ts",
-]
-
 [tool.uv.sources]
 std = { git = "https://github.com/orchestra-dev/std.git", rev = "410d883b4f7fe77433eeec6f9f904348d48d275b" }
 
