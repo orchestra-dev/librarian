@@ -4,7 +4,7 @@ from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
 from hashlib import sha256
-from itertools import accumulate, chain, takewhile
+from itertools import accumulate, chain, islice, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
@@ -256,10 +256,12 @@ class Container:
 
     def site(self, at: Position) -> Site:
         bodies = self.snapshot.bodies
-        index = bisect_right(bodies, at, key=_starts) - 1
-        if index >= 0 and at <= bodies[index].end:
-            return Site.BODY
-        return Site.SIGNATURE
+        started = bisect_right(bodies, at, key=_starts)
+        match next(islice(reversed(bodies), len(bodies) - started, None), None):
+            case Span(end=end) if at <= end:
+                return Site.BODY
+            case _:
+                return Site.SIGNATURE
 
     def owners(self, at: Position) -> FrozenList[SymbolId]:
         match innermost(self.symbols, position=at):
