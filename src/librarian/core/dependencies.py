@@ -11,7 +11,11 @@ from librarian.core.packages import PackageName
 from librarian.core.scip import Document, IndexMeta
 from librarian.core.tree import DEPENDENCIES, SEPARATOR, RepoPath, parse_path
 
-PYTHON_SOURCES: Final = FrozenOrderedSet((".py", ".pyi"))
+INSTALLER_WRITTEN: Final = FrozenOrderedSet((
+    ".dist-info",
+    "__pycache__",
+    ".pth",
+))
 
 
 @final
@@ -81,12 +85,19 @@ def _pin(source: Source, *, version: str) -> str | None:
             return None
 
 
+def _shipped(path: str) -> bool:
+    return not any(
+        PurePosixPath(part).suffix in INSTALLER_WRITTEN
+        or part in INSTALLER_WRITTEN
+        for part in PurePosixPath(path).parts
+    )
+
+
 def _sources(files: Sequence[str]) -> FrozenList[str]:
     return FrozenList(
         path
         for path in files
-        if PurePosixPath(path).suffix in PYTHON_SOURCES
-        and isinstance(parse_path(path), RepoPath)
+        if _shipped(path) and isinstance(parse_path(path), RepoPath)
     )
 
 

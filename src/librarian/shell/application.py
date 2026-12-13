@@ -530,16 +530,18 @@ class Librarian:
             | mounted.stats()
         )
         stale = self.graph.stale(present)
-        paths = FrozenList(stale)
         read = read_files(
-            stale,
-            contents=checkout.contents(
-                FrozenList(path for path in paths if path not in mounted.files)
-            )
-            | mounted.contents(paths),
+            stale, contents=self._contents(FrozenList(stale), mounted=mounted)
         )
         return Refresh(
             files=self.graph.store(present, read=read), reindexed=reindexed
+        )
+
+    def _contents(
+        self, paths: Sequence[str], *, mounted: InstalledFiles
+    ) -> FrozenOrderedDict[str, bytes]:
+        return mounted.contents(paths) | self.checkout.contents(
+            FrozenList(path for path in paths if path not in mounted.files)
         )
 
     def _current(self) -> SymbolGraph:
@@ -864,8 +866,9 @@ class Librarian:
         *,
         digests: Mapping[RepoPath, FileDigest],
     ) -> ConfigFiles:
-        contents = self.checkout.contents(
-            FrozenList(str(path) for path in paths)
+        contents = self._contents(
+            FrozenList(str(path) for path in paths),
+            mounted=InstalledFiles(files=self.index.mounts()),
         )
         values = FrozenOrderedDict(
             (path, _config(path, data=contents.get(str(path))))

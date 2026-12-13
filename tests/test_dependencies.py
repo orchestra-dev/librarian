@@ -6,7 +6,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core import agents
+from librarian.core import agents, units
 from librarian.core.dependencies import (
     Dependency,
     Git,
@@ -17,23 +17,28 @@ from librarian.core.dependencies import (
     dependencies,
 )
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
-from librarian.core.keys import KeySession
+from librarian.core.keys import KeySession, Version
 from librarian.core.packages import PackageName
 from librarian.core.selection import (
     Closure,
+    Exactly,
     Named,
     One,
+    Settings,
     Union,
     Uses,
     all_symbols,
     select,
     symbols_of,
 )
+from librarian.core.settings import KeyPath, key_path
 from librarian.core.symbols import QualName, parse_qualname
 from librarian.core.tree import File, RepoPath, Role, classify
+from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.infrastructure.index import CACHE_ENV
+from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock
 from tests.fakes import CallLog
 from tests.program import InProcessLaunch, claim
@@ -45,8 +50,10 @@ from tests.support import (
     repo_path,
     stage,
     symbol,
+    tracked_file,
     write_file,
 )
+lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 
 COMMIT: Final = "1" * 40
@@ -87,6 +94,15 @@ def unused():
     return 0
 """
 BASE_MODULE: Final = "class Base:\n    pass\n"
+RULE_YAML: Final = "std/config/rules/long.yml"
+TOOL_TOML: Final = "std/config/pyproject.toml"
+TOOL_JSON: Final = "std/config/jscpd.json"
+SHIPPED_RULE: Final = "id: long\nlanguage: python\n"
+SHIPPED_TOML: Final = (
+    '[project]\nname = "shipped"\n\n[tool.uv.workspace]\nmembers = []\n\n'
+    "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = true\n"
+)
+SHIPPED_JSON: Final = '{"threshold": 0, "reporters": ["console"]}\n'
 CHANGED_BASE: Final = "class Base:\n    kind = 1\n"
 REPO_INDEX: Final = index(
     doc(
@@ -183,6 +199,9 @@ def _repo(root: Path) -> Path:
             "std/__init__.py": "",
             "std/collections.py": COLLECTIONS,
             "std/base.py": BASE_MODULE,
+            RULE_YAML: SHIPPED_RULE,
+            TOOL_TOML: SHIPPED_TOML,
+            TOOL_JSON: SHIPPED_JSON,
             "../../../bin/std-tool": "",
         }),
     )
@@ -283,7 +302,7 @@ def test_a_lock_keeps_git_and_local_sources_and_drops_the_registry() -> None:
     ))
 
 
-def test_only_installed_sources_of_git_and_local_packages_are_indexed() -> None:
+def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
     locked = FrozenList((
         Locked(name=PackageName("pydantic"), source=Registry()),
         Locked(name=PackageName("std"), source=Git(commit=COMMIT)),
@@ -301,7 +320,14 @@ def test_only_installed_sources_of_git_and_local_packages_are_indexed() -> None:
             name=PackageName("std"),
             version="0.1.0",
             location="/site",
-            files=FrozenList(("std/a.py", "std/py.typed", "../../bin/std")),
+            files=FrozenList((
+                "std/a.py",
+                "std/py.typed",
+                "std/rules/long.yml",
+                "std-0.1.0.dist-info/RECORD",
+                "std/__pycache__/a.cpython-315.pyc",
+                "../../bin/std",
+            )),
         ),
         Installed(
             name=PackageName("tools"),
@@ -322,7 +348,11 @@ def test_only_installed_sources_of_git_and_local_packages_are_indexed() -> None:
             version="0.1.0",
             pin=COMMIT,
             location="/site",
-            files=FrozenList(("std/a.py",)),
+            files=FrozenList((
+                "std/a.py",
+                "std/py.typed",
+                "std/rules/long.yml",
+            )),
         ),
         Dependency(
             name=PackageName("local_lib"),
@@ -482,3 +512,122 @@ def test_a_check_unit_key_follows_the_std_function_its_scope_calls(
     called = _checked(OTHER, session=_session(found))
     assert unrelated == before
     assert called != before
+
+
+def _shipped(root: Path, path: str, *, old: str, new: str) -> None:
+    installed = root / SITE / path
+    _ = installed.write_text(installed.read_text().replace(old, new))
+
+
+def _under(text: str) -> KeyPath:
+    found = key_path(text)
+    assert isinstance(found, KeyPath)
+    return found
+
+
+def _shipped_unit(keys: Keys, *, config: str, under: str) -> Unit:
+    tree = keys.tree
+    return Unit(
+        check=Check(
+            tool=Tool(name=ToolName("ast-grep"), version=Version("0.40.0")),
+            rule=RuleFile(file=tracked_file(tree, f"@deps/std/{RULE_YAML}")),
+            config=FrozenList((
+                Settings(
+                    of=Exactly(file=tracked_file(tree, f"@deps/std/{config}")),
+                    under=_under(under),
+                ),
+            )),
+            reach=units.Local(),
+        ),
+        subject=InFile(file=tracked_file(tree, "app.py")),
+    )
+
+
+def _shipped_key(found: Librarian, *, config: str, under: str) -> UnitKey:
+    keys = Keys.opened(found)
+    assert isinstance(keys, Keys)
+    unit = _shipped_unit(keys, config=config, under=under)
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def _shipped_keys(
+    tmp_path: Path, *, config: str, under: str, old: str, new: str
+) -> tuple[UnitKey, UnitKey]:
+    root = _repo(tmp_path / "repo")
+    found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    before = _shipped_key(found, config=config, under=under)
+    _shipped(root, config, old=old, new=new)
+    return before, _shipped_key(found, config=config, under=under)
+
+
+def test_a_rule_file_a_dependency_ships_keys_by_its_body(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    before = _shipped_key(found, config=TOOL_TOML, under="tool.ruff")
+    _shipped(root, RULE_YAML, old="python", new="rust")
+    assert _shipped_key(found, config=TOOL_TOML, under="tool.ruff") != before
+
+
+def test_a_setting_in_a_dependency_toml_rekeys_the_check_that_reads_it(
+    tmp_path: Path,
+) -> None:
+    before, after = _shipped_keys(
+        tmp_path,
+        config=TOOL_TOML,
+        under="tool.ruff",
+        old="line-length = 80",
+        new="line-length = 100",
+    )
+    assert after != before
+
+
+def test_another_setting_in_a_dependency_toml_keeps_the_key(
+    tmp_path: Path,
+) -> None:
+    before, after = _shipped_keys(
+        tmp_path,
+        config=TOOL_TOML,
+        under="tool.ruff",
+        old="strict = true",
+        new="strict = false",
+    )
+    assert after == before
+
+
+def test_a_setting_in_a_dependency_json_rekeys_the_check_that_reads_it(
+    tmp_path: Path,
+) -> None:
+    before, after = _shipped_keys(
+        tmp_path,
+        config=TOOL_JSON,
+        under="threshold",
+        old='"threshold": 0',
+        new='"threshold": 5',
+    )
+    assert after != before
+
+
+def test_another_setting_in_a_dependency_json_keeps_the_key(
+    tmp_path: Path,
+) -> None:
+    before, after = _shipped_keys(
+        tmp_path,
+        config=TOOL_JSON,
+        under="threshold",
+        old='"console"',
+        new='"json"',
+    )
+    assert after == before
+
+
+def test_a_manifest_a_dependency_ships_adds_no_package(tmp_path: Path) -> None:
+    session = _session(
+        _opened(
+            _repo(tmp_path / "repo"),
+            cache=tmp_path / "cache",
+            indexer=DependencyIndexer(),
+        )
+    )
+    assert PackageName("shipped") not in session.graph.packages.packages
