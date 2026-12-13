@@ -95,9 +95,13 @@ def stage(root: Path, *paths: str) -> None:
 def commit(root: Path, message: str) -> None:
     repository = Repository(root)
     author = Signature("t", "t@example.com")
-    parents = [] if repository.head_is_unborn else [repository.head.target]
     _ = repository.create_commit(
-        "HEAD", author, author, message, repository.index.write_tree(), parents
+        "HEAD",
+        author,
+        author,
+        message,
+        repository.index.write_tree(),
+        [] if repository.head_is_unborn else [repository.head.target],
     )
 
 

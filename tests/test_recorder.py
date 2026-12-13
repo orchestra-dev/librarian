@@ -1,12 +1,13 @@
+from types import SimpleNamespace
 from typing import Final, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 lazy from types import CodeType
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.shell.interfaces.recorder import Recorder
+from librarian.shell.interfaces.recorder import start_recording
 
 SOURCE: Final = """RATE = 2
 
@@ -78,12 +79,20 @@ class Saved:
         )
 
 
+def _recording(saved: Saved) -> Callable[[pytest.Config], None]:
+    def configure(config: pytest.Config) -> None:
+        start_recording(config, save=saved)
+
+    return configure
+
+
 def _run(pytester: pytest.Pytester, test: str) -> Saved:
     _ = pytester.makepyfile(calc=SOURCE, test_calc=test)
     _ = (pytester.path / "data.json").write_text("1", encoding="utf-8")
     saved = Saved(pytester.path)
     found = pytester.runpytest_inprocess(
-        "test_calc.py", plugins=(Recorder(saved),)
+        "test_calc.py",
+        plugins=(SimpleNamespace(pytest_configure=_recording(saved)),),
     )
     found.assert_outcomes(passed=1)
     return saved

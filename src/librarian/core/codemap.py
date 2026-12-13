@@ -1,7 +1,8 @@
+from dataclasses import asdict
 from html import escape
 from json import dumps
 from pathlib import PurePosixPath
-from typing import Final, TypedDict, final, override
+from typing import Final, final, override
 lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -9,9 +10,9 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.diff import BodyChanged, SignatureChanged, change_label
+from librarian.core.edges import Evidence
 from librarian.core.graph import affected_tests, nearest_first
 from librarian.core.symbols import kind_of
-from librarian.core.views import EdgeView, Hop, edge_views
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.graph import Impact
@@ -139,13 +140,17 @@ class NoMergeBase:
         return f"HEAD shares no history with {self.revision!r}"
 
 
-class MapGroup(TypedDict, closed=True):
+@final
+@record
+class MapGroup:
     id: str
     name: str
     parent: str | None
 
 
-class MapSymbol(TypedDict, closed=True):
+@final
+@record
+class MapSymbol:
     id: str
     name: str
     file: str
@@ -153,18 +158,38 @@ class MapSymbol(TypedDict, closed=True):
     test: bool
 
 
-class MapChange(TypedDict, closed=True):
+@final
+@record
+class MapEdge:
+    src: str
+    dst: str
+    kind: str
+    exact: bool
+
+
+@final
+@record
+class MapChange:
     symbol: str
     kind: str
 
 
-class MapData(TypedDict, closed=True):
+@final
+@record
+class MapHop:
+    symbol: str
+    hops: int
+
+
+@final
+@record
+class MapData:
     base: str | None
     groups: FrozenList[MapGroup]
     symbols: FrozenList[MapSymbol]
-    edges: FrozenList[EdgeView]
+    edges: FrozenList[MapEdge]
     changes: FrozenList[MapChange]
-    dependents: FrozenList[Hop]
+    dependents: FrozenList[MapHop]
     tests: FrozenList[str]
 
 
@@ -228,9 +253,21 @@ def _by_distance(impact: Impact) -> FrozenList[tuple[SymbolId, int]]:
     return nearest_first(impact.reach)
 
 
-def _dependents(impact: Impact) -> FrozenList[Hop]:
+def map_edges(edges: Sequence[Edge]) -> FrozenList[MapEdge]:
     return FrozenList(
-        Hop(symbol=str(sid), hops=hops) for sid, hops in _by_distance(impact)
+        MapEdge(
+            src=str(edge.src),
+            dst=str(edge.dst),
+            kind=edge.kind.value,
+            exact=edge.evidence is Evidence.SCIP,
+        )
+        for edge in edges
+    )
+
+
+def _dependents(impact: Impact) -> FrozenList[MapHop]:
+    return FrozenList(
+        MapHop(symbol=str(sid), hops=hops) for sid, hops in _by_distance(impact)
     )
 
 
@@ -243,7 +280,7 @@ def map_data(codemap: CodeMap) -> MapData:
         base=codemap.base,
         groups=groups(files),
         symbols=_symbols(symbols),
-        edges=edge_views(drawn_edges(symbols, edges=codemap.edges)),
+        edges=map_edges(drawn_edges(symbols, edges=codemap.edges)),
         changes=FrozenList(
             MapChange(symbol=str(change.symbol_id), kind=change_label(change))
             for change in codemap.changes
@@ -254,7 +291,7 @@ def map_data(codemap: CodeMap) -> MapData:
 
 
 def embedded(data: MapData) -> str:
-    return dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    return dumps(asdict(data), separators=(",", ":")).replace("<", "\\u003c")
 
 
 def _title(base: str | None) -> str:

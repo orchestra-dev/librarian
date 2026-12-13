@@ -9,10 +9,9 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
-from librarian.shell.interfaces.recorder import Recorder
+from librarian.shell.interfaces.recorder import start_recording
 
 DUMP_ENV: Final = "LIBRARIAN_REPLAY_DUMP"
-NAME: Final = "librarian-replay-recorder"
 
 
 def _code(code: CodeType) -> FrozenOrderedDict[str, str | int]:
@@ -58,5 +57,4 @@ def _setting(name: str) -> Path:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    plugin = Recorder(Dump(into=_setting(DUMP_ENV)))
-    _ = config.pluginmanager.register(plugin, NAME)
+    start_recording(config, save=Dump(into=_setting(DUMP_ENV)))

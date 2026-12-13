@@ -5,6 +5,7 @@ from functools import cache, partial
 from inspect import currentframe
 from os import getpid, sep
 from pathlib import Path
+from shlex import quote, split
 from sys import argv, monitoring, stdout
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -383,15 +384,9 @@ def _repo_path(file: str, *, root: Path) -> RepoPath | None:
 
 
 def _pytest(into: Path) -> int:
-    return pytest.main([
-        "-q",
-        "-p",
-        "no:cacheprovider",
-        "-p",
-        PLUGIN,
-        OPTION,
-        str(into),
-    ])
+    return pytest.main(
+        split(f"-q -p no:cacheprovider -p {PLUGIN} {OPTION} {quote(str(into))}")
+    )
 
 
 def _index(root: Path, *, into: Path) -> Librarian:

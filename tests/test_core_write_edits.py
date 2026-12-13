@@ -6,7 +6,7 @@ from std.collections import FrozenList
 from librarian.core.agents import Session, SessionId
 from librarian.core.writes import (
     EditInput,
-    Payload,
+    ToolCall,
     ToolInput,
     WriteRequest,
     hook_request,
@@ -18,7 +18,7 @@ TEXT: Final = b"x x x\n"
 
 def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
     tool_input = ToolInput(file_path="a.py", content="x")
-    payload = Payload(tool_name="Write", tool_input=tool_input, cwd="/repo")
+    payload = ToolCall(tool_name="Write", tool_input=tool_input, cwd="/repo")
     request = hook_request(payload, named="agent", cwd="/hook")
     assert isinstance(request, WriteRequest)
     assert request.target == PurePath("/repo/a.py")
@@ -26,7 +26,7 @@ def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
 
 
 def test_an_empty_payload_cwd_falls_back_to_the_hook_cwd() -> None:
-    payload = Payload(
+    payload = ToolCall(
         tool_name="MultiEdit",
         tool_input=ToolInput(file_path="a.py"),
         cwd="",

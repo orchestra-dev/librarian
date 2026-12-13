@@ -11,7 +11,7 @@ from librarian.core.writes import (
     BLOCKED,
     Caller,
     EditInput,
-    Payload,
+    ToolCall,
     ToolInput,
     Unnamed,
     WriteRequest,
@@ -29,7 +29,7 @@ def edit(old: str, new: str, *, replace_all: bool = False) -> EditInput:
 
 
 def test_a_write_tool_with_a_path_becomes_a_request() -> None:
-    payload = Payload(
+    payload = ToolCall(
         tool_name="Edit",
         tool_input=ToolInput(file_path="a.py"),
         cwd="/repo",
@@ -43,7 +43,7 @@ def test_a_write_tool_with_a_path_becomes_a_request() -> None:
 
 
 def test_the_agent_name_wins_over_the_session() -> None:
-    payload = Payload(
+    payload = ToolCall(
         tool_name="Write", tool_input=ToolInput(file_path="a"), session_id="s"
     )
     named = hook_request(payload, named="agent", cwd="/cwd")
@@ -53,7 +53,7 @@ def test_the_agent_name_wins_over_the_session() -> None:
 
 
 def test_a_subagent_is_named_by_its_session_and_its_id() -> None:
-    payload = Payload(
+    payload = ToolCall(
         tool_name="Edit",
         tool_input=ToolInput(file_path="a"),
         session_id="s",
@@ -65,7 +65,7 @@ def test_a_subagent_is_named_by_its_session_and_its_id() -> None:
 
 
 def test_a_librarian_tool_call_names_its_caller() -> None:
-    payload = Payload(
+    payload = ToolCall(
         tool_name="mcp__librarian__claim",
         tool_use_id="toolu_1",
         session_id="s",
@@ -80,24 +80,24 @@ def test_a_librarian_tool_call_names_its_caller() -> None:
 
 
 def test_other_tool_calls_and_unnamed_callers_record_nothing() -> None:
-    other = Payload(
+    other = ToolCall(
         tool_name="mcp__other__claim", tool_use_id="t", session_id="s"
     )
-    unnamed = Payload(tool_name="mcp__librarian__claim", tool_use_id="t")
+    unnamed = ToolCall(tool_name="mcp__librarian__claim", tool_use_id="t")
     assert hook_request(other, named=None, cwd="/") is None
     assert hook_request(unnamed, named=None, cwd="/") is None
 
 
 def test_a_write_without_an_agent_or_a_session_is_unnamed() -> None:
-    payload = Payload(tool_name="Write", tool_input=ToolInput(file_path="a"))
+    payload = ToolCall(tool_name="Write", tool_input=ToolInput(file_path="a"))
     assert hook_request(payload, named=None, cwd="/cwd") == Unnamed()
 
 
 def test_other_tools_and_missing_paths_are_not_requests() -> None:
-    assert hook_request(Payload(tool_name="Edit"), named=None, cwd="/") is None
-    read = Payload(tool_name="Read", tool_input=ToolInput(file_path="a"))
+    assert hook_request(ToolCall(tool_name="Edit"), named=None, cwd="/") is None
+    read = ToolCall(tool_name="Read", tool_input=ToolInput(file_path="a"))
     assert hook_request(read, named=None, cwd="/") is None
-    blank = Payload(tool_name="Edit", tool_input=ToolInput(file_path=""))
+    blank = ToolCall(tool_name="Edit", tool_input=ToolInput(file_path=""))
     assert hook_request(blank, named=None, cwd="/") is None
 
 
