@@ -34,7 +34,7 @@ from librarian.core.symbols import (
     scope_of,
     signature_of,
 )
-from librarian.core.tree import File, RepoPath
+from librarian.core.tree import File, RepoPath, is_bytecode
 from librarian.core.units import NamedTest, UnknownTest
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.selection import Graph
@@ -136,6 +136,12 @@ def session_fingerprint(ran: Ran, *, session: KeySession) -> Digest:
     )
 
 
+def _matches(ran: Ran, *, session: KeySession) -> bool:
+    return not any(
+        map(is_bytecode, ran.opened)
+    ) and ran.fingerprint == session_fingerprint(ran, session=session)
+
+
 def _canonical(ran: Ran) -> str:
     return dumps((sorted(map(str, ran.symbols)), sorted(map(str, ran.opened))))
 
@@ -145,17 +151,10 @@ def current_run[T: Ran](found: Sequence[T], *, session: KeySession) -> T | None:
         (
             each
             for each in found
-            if each.fingerprint == session_fingerprint(each, session=session)
+            if _matches(each, session=session)
         ),
         key=_canonical,
         default=None,
-    )
-
-
-def is_current(recording: Recording, *, session: KeySession) -> bool:
-    return all(
-        each.fingerprint == session_fingerprint(each, session=session)
-        for each in (recording.module, *recording.cases)
     )
 
 

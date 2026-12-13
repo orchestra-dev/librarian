@@ -16,14 +16,12 @@ from librarian.core.recordings import (
     CaseRan,
     FileName,
     current_run,
-    is_current,
     listed_names,
     noted_recording,
 )
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.outcomes import Noted, Observed
@@ -44,12 +42,6 @@ lazy from librarian.shell.application import OutcomeStore
 
 
 class Recordings(Protocol):
-    def recording(self, test: RepoPath) -> Recording | None: ...
-
-    def recorded_tests(
-        self, symbol_ids: Iterable[symbols.SymbolId], /
-    ) -> FrozenList[RecordedTest]: ...
-
     def synced(self) -> Synced: ...
 
 
@@ -155,30 +147,13 @@ class Keys:
     def _recordings(
         self, paths: Iterable[RepoPath]
     ) -> FrozenOrderedDict[RepoPath, Recording]:
-        graph = self.librarian.graph
-        contents = FrozenOrderedDict(
-            (path, content)
+        noted = (
+            (path, self._noted(path, content=content))
             for path in paths
             if (content := self.session.content(path)) is not None
         )
-        current = (
-            each.test
-            for each in graph.recorded_tests(())
-            if contents.get(each.test) == each.content
-        )
-        local = FrozenOrderedDict(
-            (path, found)
-            for path in current
-            if (found := graph.recording(path)) is not None
-            and is_current(found, session=self.session)
-        )
-        noted = FrozenOrderedDict(
-            (path, self._noted(path, content=content))
-            for path, content in contents.items()
-            if path not in local
-        )
-        return local | FrozenOrderedDict(
-            (path, found) for path, found in noted.items() if found is not None
+        return FrozenOrderedDict(
+            (path, found) for path, found in noted if found is not None
         )
 
     def recording(self, path: RepoPath) -> Recording | None:
@@ -204,32 +179,11 @@ class Keys:
     def _covering_recordings(
         self, covered: OrderedSet[symbols.SymbolId]
     ) -> FrozenOrderedDict[RepoPath, Recording]:
-        recorded = self.librarian.graph.recorded_tests(covered)
-        local = FrozenOrderedDict(
-            (each.test, found)
-            for each in recorded
-            if (found := self._current_local(each)) is not None
-        )
-        noted = (
-            (path, self._noted(path, content=content))
-            for path in self.session.digests
-            if path not in local
-            and (content := self.session.content(path)) is not None
-        )
         return FrozenOrderedDict(
             (path, found)
-            for path, found in (*local.items(), *noted)
-            if found is not None
-            and any(found.running(symbol) for symbol in covered)
+            for path, found in self._recordings(self.session.digests).items()
+            if any(found.running(symbol) for symbol in covered)
         )
-
-    def _current_local(self, recorded: RecordedTest) -> Recording | None:
-        if self.session.content(recorded.test) != recorded.content:
-            return None
-        found = self.librarian.graph.recording(recorded.test)
-        if found is None or not is_current(found, session=self.session):
-            return None
-        return found
 
     def _ran(self, name: CaseName) -> CaseRan | None:
         notes, session = self.librarian.notes, self.session

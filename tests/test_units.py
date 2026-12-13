@@ -39,7 +39,6 @@ from librarian.core.units import (
     Tool,
     ToolName,
     Unit,
-    UnknownTest,
     Unsupported,
     Whole,
 )
@@ -84,6 +83,7 @@ HELPER_TESTS: Final = """def test_helper():
 def test_plain():
     assert True
 """
+BYTECODE_READ: Final = "__pycache__/c.cpython-315.pyc"
 TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (
         PYPROJECT,
@@ -94,6 +94,7 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     ("a.py", "x = 1\n"),
     ("b.py", "y = 2\n"),
     ("c.py", "z = 3\n"),
+    (BYTECODE_READ, "bytecode"),
     (CODE, RULE.decode()),
     (TEST_HELPER, HELPER_TESTS),
     (TEST_OTHER, "def test_other():\n    assert other() == 2\n"),
@@ -509,8 +510,13 @@ def _mutant(
 def _mutated(
     *edits: tuple[str, str],
     recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+    noted: Iterable[Recording] | None = None,
 ) -> UnitKey:
-    keys = _keys(*edits, recordings=recordings, noted=RECORDINGS.values())
+    keys = _keys(
+        *edits,
+        recordings=recordings,
+        noted=noted if noted is not None else RECORDINGS.values(),
+    )
     unit = _mutant(keys)
     return entry(keys.unit_keys((unit,)), unit)
 
@@ -542,11 +548,39 @@ def test_a_clone_with_only_the_notes_keys_a_mutant_alike() -> None:
     assert _mutated(recordings=NO_RECORDINGS) == _mutated()
 
 
+def test_a_local_recording_the_notes_lack_keys_as_a_fresh_clone() -> None:
+    local = FrozenOrderedDict((
+        (
+            repo_path(TEST_HELPER),
+            _recording(
+                TEST_HELPER,
+                _case(TEST_HELPER, "test_helper", "other", opened="b.py"),
+            ),
+        ),
+    ))
+    assert _mutated(recordings=local) == _mutated(recordings=NO_RECORDINGS)
+
+
 def test_a_test_file_changed_since_its_recording_stops_covering() -> None:
     edited = HELPER_TESTS.replace("assert True", "assert not False")
     assert _mutated((TEST_HELPER, edited)) != _mutated()
     assert _mutated((TEST_HELPER, edited)) == _mutated(
         (TEST_HELPER, edited), recordings=NO_RECORDINGS
+    )
+
+
+def test_a_run_that_read_bytecode_stops_covering() -> None:
+    read = FrozenOrderedDict((
+        (
+            repo_path(TEST_HELPER),
+            _recording(
+                TEST_HELPER,
+                _case(TEST_HELPER, "test_helper", "helper", opened=BYTECODE_READ),
+            ),
+        ),
+    ))
+    assert _mutated(recordings=read, noted=read.values()) == _mutated(
+        recordings=NO_RECORDINGS, noted=()
     )
 
 
@@ -584,36 +618,6 @@ def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
     )
     unit = _composed_by(keys, by)
     assert entry(keys.unit_keys((unit,)), unit) == UnknownName(name=missing)
-
-
-def test_a_mutant_covered_by_a_test_the_graph_lacks_names_it() -> None:
-    gone = replace(
-        _case(TEST_HELPER, "test_helper", "helper", opened="c.py"),
-        test=symbol(f"{TEST_HELPER}::test_gone"),
-    )
-    keys = _keys(
-        recordings=FrozenOrderedDict((
-            (repo_path(TEST_HELPER), _recording(TEST_HELPER, gone)),
-        ))
-    )
-    unit = _mutant(keys)
-    assert entry(keys.unit_keys((unit,)), unit) == UnknownTest(test=gone.test)
-
-
-def test_a_mutant_loads_each_local_recording_of_current_content() -> None:
-    keys = _keys(recordings=RECORDINGS)
-    application = keys.librarian
-    assert isinstance(application, FakeApplication)
-    _ = keys.unit_keys((_mutant(keys),))
-    loaded = FrozenOrderedSet(
-        each.arguments
-        for each in application.log.calls
-        if each.method == "recording"
-    )
-    assert loaded == FrozenOrderedSet((
-        (repo_path(TEST_HELPER),),
-        (repo_path(TEST_OTHER),),
-    ))
 
 
 def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:

@@ -63,7 +63,7 @@ from librarian.core.keys import (
     Opened,
     Provenance,
 )
-from librarian.core.lockfiles import BYTECODE, Configs, third_party_paths
+from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.recordings import (
@@ -103,6 +103,7 @@ from librarian.core.tree import (
     Language,
     RepoPath,
     Segment,
+    is_bytecode,
     language_of,
     parse_path,
     with_files,
@@ -1200,7 +1201,7 @@ def _datum(
     match parse_path(relative):
         case RepoPath() as path if (
             language_of(path) != Language.PYTHON
-            and BYTECODE not in path.parts
+            and not is_bytecode(path)
         ):
             return path
         case _:

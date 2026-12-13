@@ -15,6 +15,7 @@ Segment = NewType("Segment", str)
 
 SEPARATOR: Final = "/"
 DEPENDENCIES: Final = Segment("@deps")
+BYTECODE: Final = Segment("__pycache__")
 
 
 class Fault(StrEnum):
@@ -256,6 +257,10 @@ def parse_paths(texts: Sequence[str]) -> FrozenList[RepoPath] | InvalidPath:
             return FrozenList(
                 found for found in parsed if isinstance(found, RepoPath)
             )
+
+
+def is_bytecode(path: RepoPath) -> bool:
+    return BYTECODE in path.parts
 
 
 def language_of(path: RepoPath) -> Language:

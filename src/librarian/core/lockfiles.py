@@ -25,14 +25,13 @@ from librarian.core.settings import (
     KeyPath,
     Named,
 )
-from librarian.core.tree import RepoPath, parse_path
+from librarian.core.tree import BYTECODE, RepoPath, parse_path
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.settings import Setting, SettingDigests
 lazy from librarian.core.symbols import SymbolId
 
 SEPARATORS: Final = re.compile(r"[-_.]+")
 MODULE_SUFFIXES: Final = FrozenOrderedSet((".py", ".so"))
-BYTECODE: Final = "__pycache__"
 PACKAGE: Final = Named(name=ConfigKey("package"))
 NPM_PACKAGES: Final = Named(name=ConfigKey("packages"))
 ENTRY_DEPTH: Final = 2
