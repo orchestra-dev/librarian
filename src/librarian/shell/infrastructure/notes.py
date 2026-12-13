@@ -13,7 +13,6 @@ from pygit2 import (
     KeypairFromAgent,
     Object,
     Oid,
-    Reference,
     RemoteCallbacks,
     Repository,
     Signature,
@@ -55,6 +54,7 @@ CONTENDED_SECONDS: Final = 60.0
 BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
+MOVED: Final = "the notes ref moved while it was being written"
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RUNS, OUTCOMES)
@@ -297,12 +297,13 @@ def _same_outcome(noted: Sequence[WireObserved], value: WireObserved) -> bool:
 
 
 def _advanced(
-    repository: Repository, *, ref: str, at: Reference | None, to: Oid
+    repository: Repository, *, ref: str, at: Oid | None, to: Oid
 ) -> None:
-    if at is None:
-        _ = repository.references.create(ref, to, force=False)
-    else:
-        at.set_target(to)
+    with repository.transaction() as moving:
+        moving.lock_ref(ref)
+        if _tip(repository, ref=ref) != at:
+            raise GitError(MOVED)
+        moving.set_target(ref, to)
 
 
 def _tried(write: Callable[[], None]) -> bool:
@@ -350,7 +351,7 @@ def _noted_once(
         tree.write(),
         list[Oid]((tip,) if tip is not None else ()),
     )
-    _advanced(repository, ref=ref, at=at, to=commit)
+    _advanced(repository, ref=ref, at=tip, to=commit)
 
 
 def _noted_at_once(
@@ -502,7 +503,7 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     at = repository.references.get(ref)
     ours = at.peel(Commit).id if at is not None else None
     if ours is None or repository.descendant_of(incoming, ours):
-        _advanced(repository, ref=ref, at=at, to=incoming)
+        _advanced(repository, ref=ref, at=ours, to=incoming)
         return
     if ours == incoming or repository.descendant_of(ours, incoming):
         return
@@ -527,7 +528,7 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
         tree.write(),
         list[Oid]((ours, incoming)),
     )
-    _advanced(repository, ref=ref, at=at, to=commit)
+    _advanced(repository, ref=ref, at=ours, to=commit)
 
 
 def _fetched(
