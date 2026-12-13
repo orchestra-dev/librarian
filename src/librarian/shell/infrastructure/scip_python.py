@@ -68,7 +68,8 @@ def _npm(command: str, *, cwd: Path, downloads: Path) -> None:
         split(command),
         cwd=cwd,
         check=True,
-        env=FrozenOrderedDict(environ) | {NPM_CACHE: str(downloads)},
+        env=FrozenOrderedDict(environ)
+        | FrozenOrderedDict(((NPM_CACHE, str(downloads)),)),
     )
 
 
