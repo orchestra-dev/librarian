@@ -1,5 +1,5 @@
 import re
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import field
 from fnmatch import fnmatchcase
 from heapq import nlargest
@@ -11,7 +11,8 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.keys import Key
-from librarian.core.tree import File, FileTree, Language, RepoPath, Role
+from librarian.core.symbols import SymbolId
+from librarian.core.tree import File, FileTree, Language, Role
 lazy from librarian.shell.interfaces.library import Keys
 
 COMMITS: Final = "--commits"
@@ -23,7 +24,19 @@ BUDGET: Final = "--budget"
 COMMIT_LIMIT: Final = "--commit-limit"
 
 
-FLAGS: Final = FrozenOrderedSet((COMMITS, BUDGET, COMMIT_LIMIT))
+RUNS: Final = "--runs"
+
+
+FLAGS: Final = FrozenOrderedSet((COMMITS, BUDGET, COMMIT_LIMIT, RUNS))
+
+
+PASSED: Final = FrozenOrderedSet((0, 5))
+
+
+PARAMETERS: Final = "["
+
+
+LIMIT: Final = 10.0
 
 
 TEST_FILE: Final = "test_*.py"
@@ -57,6 +70,7 @@ HEADER: Final = FrozenList((
     "keying s",
     "failed",
     "missed",
+    "stale passed, suite failed",
 ))
 
 
@@ -66,6 +80,7 @@ class Options:
     commits: int = 50
     budget: float = 2300.0
     commit_limit: float = 120.0
+    runs: int = 5
 
 
 @final
@@ -80,6 +95,8 @@ class Timings:
 @record
 class Replayed:
     commit: str
+    keyed_status: int
+    full_status: int
     tests: int
     ran: FrozenOrderedSet[str]
     keyed_seconds: float
@@ -122,10 +139,17 @@ class Stopped:
 
 @final
 @record
+class Cost:
+    plain: FrozenList[float] = field(default_factory=FrozenList[float])
+    recorded: FrozenList[float] = field(default_factory=FrozenList[float])
+
+
+@final
+@record
 class Replay:
     steps: FrozenList[Step] = field(default_factory=FrozenList[Step])
-    passed: FrozenOrderedDict[RepoPath, Key] = field(
-        default_factory=FrozenOrderedDict[RepoPath, Key]
+    passed: FrozenOrderedDict[str, Key] = field(
+        default_factory=FrozenOrderedDict[str, Key]
     )
     stopped: Stopped | None = None
     longest: float = 0.0
@@ -152,6 +176,7 @@ def options(arguments: Sequence[str]) -> Options | None:
         commits=int(given.get(COMMITS, defaults.commits)),
         budget=float(given.get(BUDGET, defaults.budget)),
         commit_limit=float(given.get(COMMIT_LIMIT, defaults.commit_limit)),
+        runs=int(given.get(RUNS, defaults.runs)),
     )
 
 
@@ -172,41 +197,82 @@ def suite_files(tree: FileTree) -> FrozenList[File]:
     )
 
 
+def node_id(test: SymbolId) -> str:
+    return NODE_SEPARATOR.join((str(test.path), *test.qualname.parts))
+
+
 def chosen(
-    keys: Mapping[RepoPath, Key], *, passed: Mapping[RepoPath, Key]
-) -> FrozenOrderedSet[RepoPath]:
+    keys: Mapping[str, Key | None], *, passed: Mapping[str, Key]
+) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(
-        path for path, key in keys.items() if passed.get(path) != key
+        node
+        for node, key in keys.items()
+        if key is None or passed.get(node) != key
     )
+
+
+def within(node: str, *, entry: str) -> bool:
+    return node == entry or node.startswith(f"{entry}{NODE_SEPARATOR}")
+
+
+def _any_within(node: str, *, entries: Iterable[str]) -> bool:
+    return any(within(node, entry=entry) for entry in entries)
 
 
 def passing(
-    passed: Mapping[RepoPath, Key],
+    passed: Mapping[str, Key],
     *,
-    rekeyed: Mapping[RepoPath, Key],
-    failed: Container[str],
-) -> FrozenOrderedDict[RepoPath, Key]:
+    rekeyed: Mapping[str, Key],
+    failed: Iterable[str],
+) -> FrozenOrderedDict[str, Key]:
+    failures = FrozenList(failed)
     return FrozenOrderedDict(
-        (path, key)
-        for path, key in (FrozenOrderedDict(passed) | rekeyed).items()
-        if str(path) not in failed
+        (node, key)
+        for node, key in (FrozenOrderedDict(passed) | rekeyed).items()
+        if not _any_within(node, entries=failures)
     )
 
 
-def _failed_file(line: str) -> str | None:
+def missed(
+    failed: Iterable[str], *, ran: Iterable[str]
+) -> FrozenOrderedSet[str]:
+    stale = FrozenList(ran)
+    return FrozenOrderedSet(
+        node for node in failed if not _any_within(node, entries=stale)
+    )
+
+
+def unsafe(step: Replayed) -> bool:
+    return step.keyed_status in PASSED and step.full_status not in PASSED
+
+
+def _failed_test(line: str) -> str | None:
     for prefix in FAILED:
         if line.startswith(prefix):
             node, _, _ = line.removeprefix(prefix).partition(REASON_SEPARATOR)
-            path, _, _ = node.partition(NODE_SEPARATOR)
-            return path.strip()
+            test, _, _ = node.partition(PARAMETERS)
+            return test.strip()
     return None
 
 
-def failed_files(output: str) -> FrozenOrderedSet[str]:
+def failed_tests(output: str) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(
-        path
+        test
         for line in output.splitlines()
-        if (path := _failed_file(line)) is not None
+        if (test := _failed_test(line)) is not None
+    )
+
+
+def cost_line(cost: Cost) -> str:
+    pairs = min(len(cost.plain), len(cost.recorded))
+    if not pairs:
+        return "suite wall: no pair of runs finished\n"
+    plain = median(cost.plain[:pairs])
+    recorded = median(cost.recorded[:pairs])
+    return (
+        f"suite wall, median of {pairs} alternating runs each:"
+        f" {plain:.2f}s without the recorder, {recorded:.2f}s with it"
+        f" ({(recorded / plain - 1) * 100:+.1f}%, limit {LIMIT:g}%)\n"
     )
 
 
@@ -241,7 +307,10 @@ def slowest(replayed: Sequence[Replayed]) -> FrozenList[Slow]:
             keyed_seconds=sum(
                 step.keyed_files.get(path, 0.0) for step in replayed
             ),
-            reruns=sum(path in step.ran for step in replayed),
+            reruns=sum(
+                any(within(node, entry=path) for node in step.ran)
+                for step in replayed
+            ),
             full_seconds=sum(
                 step.full_files.get(path, 0.0) for step in replayed
             ),
@@ -284,6 +353,7 @@ def row(step: Step) -> str:
                 step.timings.keying,
                 step.failed,
                 step.missed,
+                "UNSAFE" if unsafe(step) else "-",
             )
             return " | ".join(_cell(each) for each in cells)
         case Skipped():
@@ -312,10 +382,11 @@ def summary(replay: Replay) -> str:
         for step in replayed
         for missed in step.missed
     )
+    flagged = FrozenList(step.commit[:7] for step in replayed if unsafe(step))
     stopped = replay.stopped.reason if replay.stopped else "ran to the end"
     return (
         f"replayed {len(replayed)} commits, skipped {skipped}, {stopped}\n"
-        f"files run by keys: {sum(ran)} of {sum(tests)},"
+        f"tests run by keys: {sum(ran)} of {sum(tests)},"
         f" median {median(ran):g} of {median(tests):g} per commit\n"
         f"pytest time: keyed {keyed:.0f}s, full {full:.0f}s,"
         f" saved {saved:.0f}s\n"
@@ -324,6 +395,8 @@ def summary(replay: Replay) -> str:
         f"saved after refresh and keying {saved - refresh - keying:.0f}s,"
         f" after rebuild too {saved - refresh - keying - rebuild:.0f}s\n"
         f"misses: {', '.join(misses) or 'none'}\n"
+        "stale tests passed but the suite failed:"
+        f" {', '.join(flagged) or 'none'}\n"
         "slowest keyed files:\n"
         f"{''.join(map(_slow_line, slowest(replayed)))}"
     )
