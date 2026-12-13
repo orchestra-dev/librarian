@@ -29,10 +29,10 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import Key
 from librarian.core.symbols import Function, Position, Span, TopLevel
-from librarian.core.views import Hop
 from librarian.shell.interfaces.mcp import (
     AspectView,
     HoldView,
+    Hop,
     claim_view,
     hold_views,
     impact_view,

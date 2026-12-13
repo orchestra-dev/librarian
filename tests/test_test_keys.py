@@ -41,6 +41,7 @@ from librarian.core.tree import file_tree
 from tests.support import (
     PROVENANCE,
     entry,
+    module_ran,
     ran_case,
     regular,
     repo_path,
@@ -160,6 +161,7 @@ def _recording(name: str, ran: Sequence[str], *opened: str) -> Recording:
         test=repo_path(test),
         content=_digest(entry(SOURCES, test)),
         commit=Commit("recorded"),
+        module=module_ran(test),
         cases=ran_case(
             f"{test}::{name}",
             ran=symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}"),
@@ -323,6 +325,7 @@ def _nested_key(sources: Mapping[str, str]) -> Key:
         test=test.path,
         content=_digest(entry(sources, "tests/test_record.py")),
         commit=Commit("recorded"),
+        module=module_ran(str(test.path)),
         cases=ran_case(
             "tests/test_record.py::test_record",
             ran=symbols(

@@ -1,12 +1,15 @@
-from typing import Final, final
-lazy from collections.abc import Sequence
+from types import SimpleNamespace
+from typing import Final, assert_never, final
+lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.shell.interfaces.recorder import Recorder
-lazy from librarian.shell.application import CaseRun, Code
+from librarian.shell.application import CaseRun, ModuleRun
+from librarian.shell.interfaces.recorder import start_recording
+lazy from librarian.core.recordings import Unrecorded
+lazy from librarian.shell.application import Code, SessionRuns
 
 SOURCE: Final = """RATE = 2
 
@@ -75,13 +78,15 @@ class Saved:
             else None
         )
 
-    def __call__(self, ran: Sequence[CaseRun]) -> None:
+    def __call__(self, ran: SessionRuns) -> FrozenList[Unrecorded]:
+        runs = FrozenList((*ran.modules, *ran.cases))
         self.ran = FrozenOrderedDict(
-            (_test(each), self._codes(each.codes)) for each in ran
+            (_test(each), self._codes(each.codes)) for each in runs
         )
         self.opened = FrozenOrderedDict(
-            (_test(each), FrozenList(map(str, each.opened))) for each in ran
+            (_test(each), FrozenList(map(str, each.opened))) for each in runs
         )
+        return FrozenList()
 
     def _codes(self, codes: Sequence[Code]) -> FrozenList[str]:
         return FrozenList(
@@ -91,9 +96,23 @@ class Saved:
         )
 
 
-def _test(run: CaseRun) -> str:
-    named = f"{run.path.name}::{run.test}"
-    return f"{named}[{run.case}]" if run.case is not None else named
+def _test(run: ModuleRun | CaseRun) -> str:
+    match run:
+        case ModuleRun(path=path):
+            return path.name
+        case CaseRun(path=path, test=test, case=None):
+            return f"{path.name}::{test}"
+        case CaseRun(path=path, test=test, case=case):
+            return f"{path.name}::{test}[{case}]"
+        case _:
+            assert_never(run)
+
+
+def _recording(saved: Saved) -> Callable[[pytest.Config], None]:
+    def configure(config: pytest.Config) -> None:
+        start_recording(config, save=saved)
+
+    return configure
 
 
 def _run(pytester: pytest.Pytester, test: str, *, passed: int = 1) -> Saved:
@@ -101,13 +120,14 @@ def _run(pytester: pytest.Pytester, test: str, *, passed: int = 1) -> Saved:
     _ = (pytester.path / "data.json").write_text("1", encoding="utf-8")
     saved = Saved(pytester.path)
     found = pytester.runpytest_inprocess(
-        "test_calc.py", plugins=(Recorder(saved),)
+        "test_calc.py",
+        plugins=(SimpleNamespace(pytest_configure=_recording(saved)),),
     )
     found.assert_outcomes(passed=passed)
     return saved
 
 
-MODULE: Final = "test_calc.py::<toplevel>"
+MODULE: Final = "test_calc.py"
 COLLECTED: Final = (
     MODULE,
     FrozenList(("test_calc.py:<module>", "calc.py:<module>", "calc.py:Box")),

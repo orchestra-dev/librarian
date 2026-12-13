@@ -1,18 +1,21 @@
 import os
 import sys
 from pathlib import Path
-from typing import Final, Protocol
-lazy from collections.abc import Callable, Mapping
+from typing import Final, NotRequired, Protocol, TypedDict
+lazy from collections.abc import Callable, Mapping, Sequence
 lazy from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
+from std.collections import FrozenList
 
 from librarian.core.agents import AGENT_ENV
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
     Caller,
-    Payload,
+    EditInput,
+    ToolCall,
+    ToolInput,
     Unnamed,
     WriteRequest,
     exit_code,
@@ -21,6 +24,31 @@ from librarian.core.writes import (
 )
 from librarian.shell.application import Librarian, callers_at
 lazy from librarian.core.check import Decision
+
+
+class EditPayload(TypedDict, extra_items=object):
+    old_string: NotRequired[str]
+    new_string: NotRequired[str]
+    replace_all: NotRequired[bool]
+
+
+class ToolPayload(TypedDict, extra_items=object):
+    old_string: NotRequired[str]
+    new_string: NotRequired[str]
+    replace_all: NotRequired[bool]
+    file_path: NotRequired[str]
+    content: NotRequired[str]
+    edits: NotRequired[Sequence[EditPayload]]
+
+
+class Payload(TypedDict, extra_items=object):
+    tool_name: NotRequired[str]
+    tool_input: NotRequired[ToolPayload]
+    cwd: NotRequired[str]
+    session_id: NotRequired[str]
+    agent_id: NotRequired[str]
+    tool_use_id: NotRequired[str]
+
 
 PAYLOAD: Final = TypeAdapter(Payload)
 
@@ -35,11 +63,53 @@ class Opener(Protocol):
     ) -> Application | None: ...
 
 
-def _decode(text: str) -> Payload:
+def _edit(edit: EditPayload) -> EditInput:
+    return EditInput(
+        old_string=edit.get("old_string"),
+        new_string=edit.get("new_string"),
+        replace_all=edit.get("replace_all", False),
+    )
+
+
+def _edits(tool_input: ToolPayload) -> FrozenList[EditInput] | None:
+    match tool_input.get("edits"):
+        case None:
+            return None
+        case edits:
+            return FrozenList(map(_edit, edits))
+
+
+def _tool_input(tool_input: ToolPayload | None) -> ToolInput | None:
+    match tool_input:
+        case None:
+            return None
+        case found:
+            return ToolInput(
+                old_string=found.get("old_string"),
+                new_string=found.get("new_string"),
+                replace_all=found.get("replace_all", False),
+                file_path=found.get("file_path"),
+                content=found.get("content"),
+                edits=_edits(found),
+            )
+
+
+def _tool_call(payload: Payload) -> ToolCall:
+    return ToolCall(
+        tool_name=payload.get("tool_name"),
+        tool_input=_tool_input(payload.get("tool_input")),
+        cwd=payload.get("cwd"),
+        session_id=payload.get("session_id"),
+        agent_id=payload.get("agent_id"),
+        tool_use_id=payload.get("tool_use_id"),
+    )
+
+
+def _decode(text: str) -> ToolCall:
     try:
-        return PAYLOAD.validate_json(text)
+        return _tool_call(PAYLOAD.validate_json(text))
     except ValidationError:
-        return Payload()
+        return ToolCall()
 
 
 def _decision(

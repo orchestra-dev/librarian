@@ -38,6 +38,7 @@ from librarian.core.symbols import (
     scope_of,
 )
 from librarian.core.tree import File, RepoPath
+from librarian.core.units import UnknownTest
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
@@ -72,48 +73,120 @@ class CaseRecording:
 
 @final
 @record
+class ModuleRecording:
+    path: RepoPath
+    body: Digest
+    symbols: FrozenOrderedSet[SymbolId]
+    opened: FrozenOrderedSet[RepoPath]
+
+
+@final
+@record
 class Recording:
     test: RepoPath
     content: Digest
     commit: Commit
+    module: ModuleRecording
     cases: FrozenList[CaseRecording]
 
     @property
     def symbols(self) -> FrozenOrderedSet[SymbolId]:
-        return FrozenOrderedSet(
-            symbol for each in self.cases for symbol in each.symbols
-        )
+        return FrozenOrderedSet((
+            *self.module.symbols,
+            *(symbol for each in self.cases for symbol in each.symbols),
+        ))
 
     @property
     def opened(self) -> FrozenOrderedSet[RepoPath]:
-        return FrozenOrderedSet(
-            path for each in self.cases for path in each.opened
-        )
-
-    def case(self, test: SymbolId, *, case: str | None) -> CaseRecording | None:
-        return next(
-            (
-                each
-                for each in self.cases
-                if each.test == test and each.case == case
-            ),
-            None,
-        )
-
-    @property
-    def module(self) -> CaseRecording | None:
-        return self.case(SymbolId(path=self.test, qualname=TOPLEVEL), case=None)
-
-    @property
-    def tests(self) -> FrozenList[CaseRecording]:
-        module = self.module
-        return FrozenList(each for each in self.cases if each != module)
+        return FrozenOrderedSet((
+            *self.module.opened,
+            *(path for each in self.cases for path in each.opened),
+        ))
 
     def running(self, symbol: SymbolId) -> FrozenList[CaseRecording]:
-        module = self.module
-        if module is not None and symbol in module.symbols:
-            return self.tests
-        return FrozenList(each for each in self.tests if symbol in each.symbols)
+        if symbol in self.module.symbols:
+            return self.cases
+        return FrozenList(each for each in self.cases if symbol in each.symbols)
+
+
+@final
+@record
+class ModuleName:
+    path: RepoPath
+    body: Digest
+
+
+@final
+@record
+class CaseName:
+    test: SymbolId
+    case: str | None
+    body: Digest
+    module: Digest
+
+    @property
+    def module_name(self) -> ModuleName:
+        return ModuleName(path=self.test.path, body=self.module)
+
+
+def module_name(module: ModuleRecording) -> ModuleName:
+    return ModuleName(path=module.path, body=module.body)
+
+
+def case_names(
+    recording: Recording,
+) -> FrozenOrderedDict[CaseName, CaseRecording]:
+    return FrozenOrderedDict(
+        (
+            CaseName(
+                test=each.test,
+                case=each.case,
+                body=each.body,
+                module=recording.module.body,
+            ),
+            each,
+        )
+        for each in recording.cases
+    )
+
+
+def case_name(
+    test: Symbol, *, case: str | None, graph: Graph
+) -> CaseName | None:
+    toplevel = SymbolId(path=test.id.path, qualname=TOPLEVEL)
+    match graph.by_id.get(toplevel):
+        case None:
+            return None
+        case module:
+            return CaseName(
+                test=test.id,
+                case=case,
+                body=body_of(test),
+                module=body_of(module),
+            )
+
+
+@final
+@record
+class CaseRan:
+    module: ModuleRecording
+    case: CaseRecording
+
+
+@final
+@record
+class UnparsableTest:
+    path: RepoPath
+    test: str
+
+
+@final
+@record
+class UnknownModule:
+    path: RepoPath
+
+
+type Unrecorded = UnparsableTest | UnknownTest | UnknownModule
 
 
 def _holds(declaration: Declaration, *, line: int) -> bool:
@@ -279,10 +352,7 @@ def reads_for_test(
 
 
 def _own(test: Symbol) -> FrozenList[Read]:
-    return FrozenList((
-        Read(selection=One(symbol=test), aspect=Aspect.SIGNATURE),
-        Read(selection=One(symbol=test), aspect=Aspect.BODY),
-    ))
+    return FrozenList((Read(selection=One(symbol=test), aspect=Aspect.BODY),))
 
 
 def _static_case(test: Symbol, *, tree: FileTree) -> FrozenList[Read]:
@@ -293,41 +363,16 @@ def _static_case(test: Symbol, *, tree: FileTree) -> FrozenList[Read]:
     ))
 
 
-def _fresh(recorded: CaseRecording, *, graph: Graph) -> bool:
-    current = graph.by_id.get(recorded.test)
-    return current is not None and body_of(current) == recorded.body
-
-
-def _ran(
-    recording: Recording | None,
-    *,
-    test: SymbolId,
-    case: str | None,
-    graph: Graph,
-) -> FrozenList[CaseRecording] | None:
-    if recording is None:
-        return None
-    own, module = recording.case(test, case=case), recording.module
-    found = FrozenList(each for each in (module, own) if each is not None)
-    if own is None or not all(_fresh(each, graph=graph) for each in found):
-        return None
-    return found
-
-
 def reads_for_case(
-    test: Symbol,
-    *,
-    case: str | None,
-    recording: Recording | None,
-    session: KeySession,
+    test: Symbol, *, ran: CaseRan | None, session: KeySession
 ) -> FrozenList[Read]:
-    found = _ran(recording, test=test.id, case=case, graph=session.graph)
-    if found is None:
+    if ran is None:
         return _static_case(test, tree=session.tree)
+    module, case = ran.module, ran.case
     return _recorded(
         _own(test),
-        symbols=(symbol for each in found for symbol in each.symbols),
-        opened=(path for each in found for path in each.opened),
+        symbols=chain(module.symbols, case.symbols),
+        opened=chain(module.opened, case.opened),
         session=session,
     )
 

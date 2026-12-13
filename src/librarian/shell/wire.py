@@ -1,7 +1,6 @@
 from functools import lru_cache
 from types import GenericAlias
 from typing import Annotated, Final, Literal, assert_never, final, get_args
-lazy from collections.abc import Iterable, Sequence
 
 from pydantic import (
     AfterValidator,
@@ -14,13 +13,13 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
-from librarian.core.recordings import CaseRecording, Recording
+from librarian.core.recordings import CaseName, CaseRecording, ModuleRecording
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -362,55 +361,69 @@ def wire_intent(intent: Intent) -> WireAuto | WireStated:
             assert_never(intent)
 
 
-type WireIndex = Annotated[int, Field(ge=0)]
+@final
+@record
+class WireCaseRun:
+    test: WireId
+    case: str | None
+    body: Digest
+    module: Digest
+    symbols: Listed[WireId]
+    opened: Listed[WirePath]
+
+    @property
+    def name(self) -> CaseName:
+        return CaseName(
+            test=self.test, case=self.case, body=self.body, module=self.module
+        )
+
+    @property
+    def recording(self) -> CaseRecording:
+        return CaseRecording(
+            test=self.test,
+            case=self.case,
+            body=self.body,
+            symbols=FrozenOrderedSet(self.symbols),
+            opened=FrozenOrderedSet(self.opened),
+        )
 
 
-def _at[T](
-    listed: Sequence[T], *, indices: Iterable[int]
-) -> FrozenOrderedSet[T]:
-    by_index = FrozenOrderedDict(enumerate(listed))
-    return FrozenOrderedSet(
-        found for index in indices if (found := by_index.get(index)) is not None
+def wire_case(name: CaseName, *, ran: CaseRecording) -> WireCaseRun:
+    return WireCaseRun(
+        test=name.test,
+        case=name.case,
+        body=name.body,
+        module=name.module,
+        symbols=FrozenList(ran.symbols),
+        opened=FrozenList(ran.opened),
     )
 
 
 @final
 @record
-class WireCase:
-    test: WireId
-    case: str | None
+class WireModuleRun:
+    path: WirePath
     body: Digest
-    ran: Listed[WireIndex]
-    opened: Listed[WireIndex]
-
-
-@final
-@record
-class WireRecording:
-    test: WirePath
-    content: Digest
-    commit: Commit
     symbols: Listed[WireId]
     opened: Listed[WirePath]
-    cases: Listed[WireCase]
 
     @property
-    def recording(self) -> Recording:
-        return Recording(
-            test=self.test,
-            content=self.content,
-            commit=self.commit,
-            cases=FrozenList(
-                CaseRecording(
-                    test=each.test,
-                    case=each.case,
-                    body=each.body,
-                    symbols=_at(self.symbols, indices=each.ran),
-                    opened=_at(self.opened, indices=each.opened),
-                )
-                for each in self.cases
-            ),
+    def recording(self) -> ModuleRecording:
+        return ModuleRecording(
+            path=self.path,
+            body=self.body,
+            symbols=FrozenOrderedSet(self.symbols),
+            opened=FrozenOrderedSet(self.opened),
         )
+
+
+def wire_module(module: ModuleRecording) -> WireModuleRun:
+    return WireModuleRun(
+        path=module.path,
+        body=module.body,
+        symbols=FrozenList(module.symbols),
+        opened=FrozenList(module.opened),
+    )
 
 
 @final
@@ -446,9 +459,8 @@ class WireFailed:
 
     @property
     def outcome(self) -> Failed:
-        return Failed(
-            findings=FrozenList(each.finding for each in self.findings)
-        )
+        first, *rest = (each.finding for each in self.findings)
+        return Failed(first=first, rest=FrozenList(rest))
 
 
 type WireOutcome = Annotated[

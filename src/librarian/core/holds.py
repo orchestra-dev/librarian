@@ -142,7 +142,7 @@ class CheckRun:
     )
 
 
-type Holder = Agent | CheckRun | Unit
+type Holder = Agent | CheckRun
 
 
 @final
@@ -435,8 +435,13 @@ class _UnitCheckDocument:
     tool: str
     version: str
     rule: FrozenList[str]
-    reach: FrozenList[str]
-    by: _UnitCheckDocument | None
+    reach: str | _ComposedDocument
+
+
+@final
+@record
+class _ComposedDocument:
+    composed: _UnitCheckDocument
 
 
 @final
@@ -444,6 +449,8 @@ class _UnitCheckDocument:
 class _UnitDocument:
     check: _UnitCheckDocument
     subject: FrozenList[str]
+    reads: FrozenList[Key]
+    provenance: Provenance
 
 
 @final
@@ -466,7 +473,7 @@ class _ReadDocument:
 @final
 @record
 class _Document:
-    holder: _AgentDocument | _CheckDocument | _UnitDocument
+    holder: _AgentDocument | _CheckDocument
     reads: FrozenList[Key]
     provenance: Provenance | None
 
@@ -487,26 +494,16 @@ def _rule(rule: Rule) -> FrozenList[str]:
             assert_never(rule)
 
 
-def _reach(reach: Reach) -> FrozenList[str]:
+def _reach(reach: Reach) -> str | _ComposedDocument:
     match reach:
         case Local():
-            return FrozenList(("local",))
+            return "local"
         case Interface():
-            return FrozenList(("interface",))
+            return "interface"
         case Recorded():
-            return FrozenList(("recorded",))
-        case Composed():
-            return FrozenList(("composed",))
-        case _:
-            assert_never(reach)
-
-
-def _by(reach: Reach) -> _UnitCheckDocument | None:
-    match reach:
+            return "recorded"
         case Composed(by=by):
-            return _unit_check(by)
-        case Local() | Interface() | Recorded():
-            return None
+            return _ComposedDocument(composed=_unit_check(by))
         case _:
             assert_never(reach)
 
@@ -517,7 +514,6 @@ def _unit_check(check: Check) -> _UnitCheckDocument:
         version=check.tool.version,
         rule=_rule(check.rule),
         reach=_reach(check.reach),
-        by=_by(check.reach),
     )
 
 
@@ -538,7 +534,7 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
             assert_never(subject)
 
 
-def _holder(holder: Holder) -> _AgentDocument | _CheckDocument | _UnitDocument:
+def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
     match holder:
         case Agent(name=name):
             return _AgentDocument(agent=name)
@@ -549,10 +545,6 @@ def _holder(holder: Holder) -> _AgentDocument | _CheckDocument | _UnitDocument:
                 scope=_ScopeDocument(path=str(scope.path), part=part),
                 pins=FrozenList(sorted(pins.items())),
                 inputs=FrozenList(sorted(inputs.items())),
-            )
-        case Unit(check=check, subject=subject):
-            return _UnitDocument(
-                check=_unit_check(check), subject=_unit_subject(subject)
             )
         case _:
             assert_never(holder)
@@ -601,7 +593,7 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
-def _digest(document: _ReadDocument | _Document) -> Key:
+def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
     encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
 
@@ -655,6 +647,19 @@ def keyed(
     return _digest(document)
 
 
+def unit_key(
+    unit: Unit, *, reads: Sequence[Key], provenance: Provenance
+) -> Key:
+    return _digest(
+        _UnitDocument(
+            check=_unit_check(unit.check),
+            subject=_unit_subject(unit.subject),
+            reads=FrozenList(sorted(FrozenOrderedSet(reads))),
+            provenance=provenance,
+        )
+    )
+
+
 def read_digests(
     reads: Sequence[Read], *, session: KeySession
 ) -> FrozenOrderedDict[Read, Key]:
@@ -696,7 +701,7 @@ def _provenance(holder: Holder, *, session: KeySession) -> Provenance | None:
     match holder:
         case Agent():
             return None
-        case CheckRun() | Unit():
+        case CheckRun():
             return session.provenance
         case _:
             assert_never(holder)

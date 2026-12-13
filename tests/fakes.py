@@ -26,6 +26,7 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
+from librarian.core.recordings import case_names, module_name
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
@@ -56,14 +57,19 @@ lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import Recording
+lazy from librarian.core.recordings import (
+    CaseName,
+    CaseRecording,
+    ModuleName,
+    ModuleRecording,
+    Recording,
+)
 lazy from librarian.core.resync import Since
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import WriteRequest
-lazy from librarian.shell.wire import WireRecording
 
 ALLOWED: Final = Decision(
     allowed=True, changes=FrozenList(), conflicts=FrozenList(), message=""
@@ -161,16 +167,24 @@ class FakeRecordings:
 
 @final
 class FakeNotes:
-    __slots__ = ("_notes",)
+    __slots__ = ("_cases", "_modules")
 
-    def __init__(self) -> None:
-        self._notes = FrozenOrderedDict[Digest, WireRecording]()
+    def __init__(self, recordings: Iterable[Recording] = ()) -> None:
+        self._cases = FrozenOrderedDict[CaseName, CaseRecording]()
+        self._modules = FrozenOrderedDict[ModuleName, ModuleRecording]()
+        for each in recordings:
+            self.put(each)
 
-    def put(self, about: Digest, *, value: WireRecording) -> None:
-        self._notes |= FrozenOrderedDict(((about, value),))
+    def put(self, recording: Recording) -> None:
+        module = recording.module
+        self._modules |= FrozenOrderedDict(((module_name(module), module),))
+        self._cases |= case_names(recording)
 
-    def get(self, about: Digest) -> WireRecording | None:
-        return self._notes.get(about)
+    def case(self, name: CaseName) -> CaseRecording | None:
+        return self._cases.get(name)
+
+    def module(self, name: ModuleName) -> ModuleRecording | None:
+        return self._modules.get(name)
 
 
 @final
@@ -744,9 +758,8 @@ class FakeGraph:
     def recording(self, test: RepoPath) -> Recording | None:
         return self._recordings.get(test)
 
-    @staticmethod
-    def shared_of(_run: str, /) -> FrozenList[WireRecording]:
-        return FrozenList()
+    def shared_of(self, _run: str, /) -> FrozenList[Recording]:
+        return FrozenList(self._recordings.values())
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /

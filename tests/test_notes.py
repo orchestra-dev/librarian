@@ -33,17 +33,24 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
-from librarian.core.recordings import CaseRecording, Recording
+from librarian.core.recordings import (
+    CaseName,
+    CaseRecording,
+    ModuleName,
+    Recording,
+)
 from librarian.core.symbols import Position, Span
 from librarian.shell.infrastructure.notes import (
     ACCESS_USER,
+    CASE_WIRE,
+    MODULE_WIRE,
     OUTCOMES,
-    RECORDING_WIRE,
     RECORDINGS,
     UNSIGNED_HTTPS,
     Connection,
     Log,
     Outcomes,
+    RecordingNotes,
     Rejected,
     Single,
     credentials,
@@ -54,7 +61,7 @@ from librarian.shell.infrastructure.notes import (
 )
 from librarian.shell.interfaces.cli import OK, REFUSED, main
 from tests.fakes import CallLog, FakeOpener, call
-from tests.support import repo_path, symbol, symbols
+from tests.support import module_ran, repo_path, symbol, symbols
 
 WRITER: Final = Signature("t", "t@example.com")
 RECORDINGS_REF: Final = "refs/notes/librarian-recordings"
@@ -62,9 +69,6 @@ RAN: Final = '"symbols":["billing.py::total"],"opened":["rates.json"]'
 CASES: Final = (
     '"cases":[{"test":"tests/test_billing.py::test_total","case":"cents",'
     '"body":"2b","ran":[0],"opened":[0]}]}'
-)
-NOTED_BY_171: Final = (
-    f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN}}}'
 )
 NOTED: Final = (
     f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN},'
@@ -88,15 +92,15 @@ FOUND: Final = Finding(
 )
 FAILED: Final = Observed(
     outcome=Failed(
-        findings=FrozenList((
-            FOUND,
+        first=FOUND,
+        rest=FrozenList((
             Finding(
                 path=repo_path("rates.json"),
                 span=None,
                 rule="schema",
                 message="rates is not an object",
             ),
-        ))
+        )),
     ),
     commit=holds.Commit("c1"),
 )
@@ -143,41 +147,80 @@ def _tip(repository: Repository, kind: Kind) -> Oid | None:
     return found.peel(Commit).id if found is not None else None
 
 
-def test_a_recording_noted_per_test_function_reads_back_unchanged(
+TEST_FILE: Final = "tests/test_billing.py"
+
+
+def _case(test: str, *, case: str | None, body: str) -> CaseRecording:
+    return CaseRecording(
+        test=symbol(f"{TEST_FILE}::{test}"),
+        case=case,
+        body=Digest(body),
+        symbols=FrozenOrderedSet(symbols("billing.py::total")),
+        opened=FrozenOrderedSet((repo_path("rates.json"),)),
+    )
+
+
+CENTS: Final = _case("test_total", case="cents", body="2b")
+PLAIN: Final = _case("test_amount", case=None, body="3c")
+NOTED_RECORDING: Final = Recording(
+    test=repo_path(TEST_FILE),
+    content=Digest("1a"),
+    commit=holds.Commit("abc"),
+    module=module_ran(
+        TEST_FILE, ran=symbols("billing.py::<toplevel>"), body=Digest("4d")
+    ),
+    cases=FrozenList((CENTS, PLAIN)),
+)
+
+
+def _named(case: CaseRecording, *, module: str = "4d") -> CaseName:
+    return CaseName(
+        test=case.test, case=case.case, body=case.body, module=Digest(module)
+    )
+
+
+def test_each_test_case_reads_back_by_its_test_case_and_bodies(
+    clones: Clones,
+) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    store.put(NOTED_RECORDING)
+    assert store.case(_named(CENTS)) == CENTS
+    assert store.case(_named(PLAIN)) == PLAIN
+    assert (
+        store.module(ModuleName(path=repo_path(TEST_FILE), body=Digest("4d")))
+        == NOTED_RECORDING.module
+    )
+
+
+def test_a_test_case_reads_as_absent_once_its_body_or_module_changes(
+    clones: Clones,
+) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    store.put(NOTED_RECORDING)
+    edited = CaseName(
+        test=CENTS.test, case=CENTS.case, body=Digest("5e"), module=Digest("4d")
+    )
+    assert store.case(edited) is None
+    assert store.case(_named(CENTS, module="6f")) is None
+    other = CaseName(
+        test=CENTS.test, case="dollars", body=CENTS.body, module=Digest("4d")
+    )
+    assert store.case(other) is None
+    assert (
+        store.module(ModuleName(path=repo_path(TEST_FILE), body=Digest("6f")))
+        is None
+    )
+
+
+def test_a_recording_noted_per_test_file_reads_as_absent(
     clones: Clones,
 ) -> None:
     about = _about(clones.ours, "test file")
     _ = clones.ours.create_note(NOTED, WRITER, WRITER, about, RECORDINGS_REF)
-    store = Single(repository=clones.ours, kind=RECORDINGS, wire=RECORDING_WIRE)
-    found = store.get(about)
-    assert found is not None
-    assert found.recording == Recording(
-        test=repo_path("tests/test_billing.py"),
-        content=Digest("1a"),
-        commit=holds.Commit("abc"),
-        cases=FrozenList((
-            CaseRecording(
-                test=symbol("tests/test_billing.py::test_total"),
-                case="cents",
-                body=Digest("2b"),
-                symbols=FrozenOrderedSet(symbols("billing.py::total")),
-                opened=FrozenOrderedSet((repo_path("rates.json"),)),
-            ),
-        )),
-    )
-    store.put(about, value=found)
-    assert clones.ours.lookup_note(about, RECORDINGS_REF).message == NOTED
-
-
-def test_a_recording_noted_per_test_file_by_171_reads_as_none(
-    clones: Clones,
-) -> None:
-    about = _about(clones.ours, "test file")
-    _ = clones.ours.create_note(
-        NOTED_BY_171, WRITER, WRITER, about, RECORDINGS_REF
-    )
-    store = Single(repository=clones.ours, kind=RECORDINGS, wire=RECORDING_WIRE)
-    assert store.get(about) is None
+    cases = Single(repository=clones.ours, kind=RECORDINGS, wire=CASE_WIRE)
+    modules = Single(repository=clones.ours, kind=RECORDINGS, wire=MODULE_WIRE)
+    assert cases.get(about) is None
+    assert modules.get(about) is None
 
 
 def test_a_single_keeps_the_last_value_put(clones: Clones) -> None:

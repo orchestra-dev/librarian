@@ -5,7 +5,7 @@ from std.record import record
 
 lazy from librarian.core.keys import Part, Version
 lazy from librarian.core.selection import Settings
-lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import File
 
 ToolName = NewType("ToolName", str)
@@ -122,3 +122,9 @@ class Unit:
 class Unsupported:
     reach: Reach
     subject: Subject
+
+
+@final
+@record
+class UnknownTest:
+    test: SymbolId

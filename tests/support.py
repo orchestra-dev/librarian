@@ -12,7 +12,7 @@ lazy from mcp_types import CallToolResult, RequestParamsMeta
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.keys import KEY_FORMAT, NameMatched, Provenance
 from librarian.core.languages import parser_for
-from librarian.core.recordings import CaseRecording
+from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.symbols import (
     Class,
     Function,
@@ -97,9 +97,13 @@ def stage(root: Path, *paths: str) -> None:
 def commit(root: Path, message: str) -> None:
     repository = Repository(root)
     author = Signature("t", "t@example.com")
-    parents = [] if repository.head_is_unborn else [repository.head.target]
     _ = repository.create_commit(
-        "HEAD", author, author, message, repository.index.write_tree(), parents
+        "HEAD",
+        author,
+        author,
+        message,
+        repository.index.write_tree(),
+        [] if repository.head_is_unborn else [repository.head.target],
     )
 
 
@@ -162,6 +166,21 @@ def ran_case(
             opened=FrozenOrderedSet(opened),
         ),
     ))
+
+
+def module_ran(
+    path: str,
+    *,
+    ran: Iterable[SymbolId] = (),
+    opened: Iterable[RepoPath] = (),
+    body: Digest = UNRECORDED_BODY,
+) -> ModuleRecording:
+    return ModuleRecording(
+        path=repo_path(path),
+        body=body,
+        symbols=FrozenOrderedSet(ran),
+        opened=FrozenOrderedSet(opened),
+    )
 
 
 def function_named(text: str) -> Function:

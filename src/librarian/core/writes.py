@@ -1,9 +1,9 @@
 from functools import reduce
 from pathlib import PurePath
-from typing import Final, NotRequired, TypedDict, final, override
+from typing import Final, final, override
 lazy from collections.abc import Sequence
 
-from std.collections import FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.agents import ToolUseId, identity
@@ -15,28 +15,34 @@ ALLOWED: Final = 0
 BLOCKED: Final = 2
 
 
-class EditInput(TypedDict, extra_items=object):
-    old_string: NotRequired[str]
-    new_string: NotRequired[str]
-    replace_all: NotRequired[bool]
+@final
+@record
+class EditInput:
+    old_string: str | None = None
+    new_string: str | None = None
+    replace_all: bool = False
 
 
-class ToolInput(TypedDict, extra_items=object):
-    old_string: NotRequired[str]
-    new_string: NotRequired[str]
-    replace_all: NotRequired[bool]
-    file_path: NotRequired[str]
-    content: NotRequired[str]
-    edits: NotRequired[Sequence[EditInput]]
+@final
+@record
+class ToolInput:
+    old_string: str | None = None
+    new_string: str | None = None
+    replace_all: bool = False
+    file_path: str | None = None
+    content: str | None = None
+    edits: FrozenList[EditInput] | None = None
 
 
-class Payload(TypedDict, extra_items=object):
-    tool_name: NotRequired[str]
-    tool_input: NotRequired[ToolInput]
-    cwd: NotRequired[str]
-    session_id: NotRequired[str]
-    agent_id: NotRequired[str]
-    tool_use_id: NotRequired[str]
+@final
+@record
+class ToolCall:
+    tool_name: str | None = None
+    tool_input: ToolInput | None = None
+    cwd: str | None = None
+    session_id: str | None = None
+    agent_id: str | None = None
+    tool_use_id: str | None = None
 
 
 WRITE: Final = "Write"
@@ -72,19 +78,15 @@ class Unnamed:
 
 
 def hook_request(
-    payload: Payload, *, named: str | None, cwd: str
+    call: ToolCall, *, named: str | None, cwd: str
 ) -> WriteRequest | Caller | Unnamed | None:
-    where = payload.get("cwd") or cwd
-    agent = identity(
-        named=named,
-        session=payload.get("session_id"),
-        agent=payload.get("agent_id"),
-    )
-    match payload, agent:
-        case {
-            "tool_name": tool,
-            "tool_input": {"file_path": file_path} as tool_input,
-        }, _ if tool in WRITE_TOOLS and file_path:
+    where = call.cwd or cwd
+    agent = identity(named=named, session=call.session_id, agent=call.agent_id)
+    match call, agent:
+        case ToolCall(
+            tool_name=str() as tool,
+            tool_input=ToolInput(file_path=str() as file_path) as tool_input,
+        ), _ if tool in WRITE_TOOLS and file_path:
             if agent is None:
                 return Unnamed()
             return WriteRequest(
@@ -93,9 +95,9 @@ def hook_request(
                 agent=agent,
                 tool_input=tool_input,
             )
-        case {"tool_name": tool, "tool_use_id": tool_use}, found if (
-            tool.startswith(LIBRARIAN_TOOLS) and found is not None
-        ):
+        case ToolCall(
+            tool_name=str() as tool, tool_use_id=str() as tool_use
+        ), found if tool.startswith(LIBRARIAN_TOOLS) and found is not None:
             return Caller(tool_use=ToolUseId(tool_use), cwd=where, agent=found)
         case _:
             return None
@@ -103,37 +105,31 @@ def hook_request(
 
 def _apply(text: str | None, edit: EditInput) -> str | None:
     match text, edit:
-        case str(), {"old_string": old, "new_string": new} if old in text:
-            return text.replace(old, new, -1 if edit.get("replace_all") else 1)
+        case str(), EditInput(
+            old_string=str() as old, new_string=str() as new
+        ) if old in text:
+            return text.replace(old, new, -1 if edit.replace_all else 1)
         case _:
             return None
 
 
 def _edits(tool: str, *, tool_input: ToolInput) -> Sequence[EditInput]:
-    match tool_input:
-        case {"edits": edits} if tool == MULTI_EDIT:
-            return edits
-        case _ if tool == MULTI_EDIT:
-            return ()
-        case _:
-            return (_edit(tool_input),)
-
-
-def _edit(tool_input: ToolInput) -> EditInput:
-    match tool_input:
-        case {"old_string": old, "new_string": new, "replace_all": every}:
-            return EditInput(old_string=old, new_string=new, replace_all=every)
-        case {"old_string": old, "new_string": new}:
-            return EditInput(old_string=old, new_string=new)
-        case _:
-            return EditInput()
+    if tool == MULTI_EDIT:
+        return tool_input.edits or ()
+    return (
+        EditInput(
+            old_string=tool_input.old_string,
+            new_string=tool_input.new_string,
+            replace_all=tool_input.replace_all,
+        ),
+    )
 
 
 def _written(tool_input: ToolInput) -> bytes | None:
-    match tool_input:
-        case {"content": content}:
+    match tool_input.content:
+        case str() as content:
             return content.encode()
-        case _:
+        case None:
             return None
 
 

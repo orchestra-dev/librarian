@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from json import dumps
 from typing import Final
 
@@ -9,7 +10,9 @@ from librarian.core.codemap import (
     CodeMap,
     MapChange,
     MapData,
+    MapEdge,
     MapGroup,
+    MapHop,
     MapSymbol,
     drawn_edges,
     embedded,
@@ -21,7 +24,6 @@ from librarian.core.codemap import (
 from librarian.core.diff import SignatureChanged
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
-from librarian.core.views import Hop, edge_views
 from tests.support import function_named, repo_path, symbol
 
 JSON: Final = TypeAdapter(JsonValue)
@@ -98,11 +100,26 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
                 test=True,
             ),
         )),
-        edges=edge_views((CALL, NAMED)),
+        edges=FrozenList((
+            MapEdge(
+                src="tests/t.py::test_total",
+                dst="a/b.py::total",
+                kind="call",
+                exact=True,
+            ),
+            MapEdge(
+                src="a/b.py::total",
+                dst="tests/t.py::test_total",
+                kind="ref",
+                exact=False,
+            ),
+        )),
         changes=FrozenList((
             MapChange(symbol="a/b.py::total", kind="signature"),
         )),
-        dependents=FrozenList((Hop(symbol="tests/t.py::test_total", hops=1),)),
+        dependents=FrozenList((
+            MapHop(symbol="tests/t.py::test_total", hops=1),
+        )),
         tests=FrozenList(("tests/t.py::test_total",)),
     )
 
@@ -118,7 +135,7 @@ def test_embedded_data_cannot_close_its_script() -> None:
     found = embedded(map_data(hostile))
     assert ("<" in found, JSON.validate_json(found)) == (
         False,
-        JSON.validate_json(dumps(map_data(hostile))),
+        JSON.validate_json(dumps(asdict(map_data(hostile)))),
     )
 
 

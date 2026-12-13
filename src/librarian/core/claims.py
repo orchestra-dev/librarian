@@ -48,7 +48,6 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import RepoPath, Role, classify, parse_path
-from librarian.core.units import Unit
 lazy from librarian.core.agents import Committer, Identity, SessionId
 lazy from librarian.core.holds import (
     Claim,
@@ -563,8 +562,6 @@ def holder_name(holder: Holder) -> str:
             return name
         case CheckRun(check=check):
             return check
-        case Unit(check=check):
-            return check.tool.name
         case _:
             assert_never(holder)
 

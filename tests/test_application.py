@@ -12,6 +12,7 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import BuildSources, FailedBuild
+from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -21,12 +22,15 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.symbols import body_of, extract
+from librarian.core.units import UnknownTest
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import (
     INDEXER_ENV,
     CaseRun,
     Librarian,
-    record_run,
+    ModuleRun,
+    RunRecordings,
+    SessionRuns,
     recorded,
 )
 from librarian.shell.infrastructure.index import unwrapped
@@ -606,18 +610,24 @@ def _calc() -> tuple[FakeWorktree, Librarian]:
     return worktree, _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
 
 
-def _recorded(
-    found: Librarian,
+def _runs(
     codes: Sequence[FakeCode],
     *,
     test: str,
     opened: Sequence[Path] = (),
-) -> CaseRecording:
-    ran = recorded(
-        found,
-        runs=FrozenList((
+    module: bool = True,
+) -> SessionRuns:
+    path = ROOT / "test_calc.py"
+    imported = _codes("test_calc.py", (MODULE_CODE, 1))
+    return SessionRuns(
+        modules=FrozenList(
+            (ModuleRun(path=path, codes=imported, opened=FrozenOrderedSet()),)
+            if module
+            else ()
+        ),
+        cases=FrozenList((
             CaseRun(
-                path=ROOT / "test_calc.py",
+                path=path,
                 test=test,
                 case=None,
                 codes=FrozenList(codes),
@@ -625,12 +635,49 @@ def _recorded(
             ),
         )),
     )
-    record_run(found, run="run", recordings=ran)
+
+
+def _recorded(
+    found: Librarian,
+    codes: Sequence[FakeCode],
+    *,
+    test: str,
+    opened: Sequence[Path] = (),
+) -> CaseRecording:
+    ran = recorded(found, runs=_runs(codes, test=test, opened=opened))
+    assert ran.unrecorded == FrozenList()
+    found.graph.record("run", recordings=ran.recordings)
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
-    case = recording.case(symbol(f"{TEST_FILE}::{test}"), case=None)
-    assert case is not None
+    assert recording.module.symbols == FrozenOrderedSet(
+        symbols("test_calc.py::<toplevel>")
+    )
+    (case,) = (
+        each
+        for each in recording.cases
+        if each.test == symbol(f"{TEST_FILE}::{test}")
+    )
     return case
+
+
+def test_a_run_reports_each_test_it_could_not_record() -> None:
+    _, found = _calc()
+    ran = _codes("test_calc.py", ("test_double", 4))
+    missing = recorded(found, runs=_runs(ran, test="test_missing"))
+    unparsable = recorded(found, runs=_runs(ran, test="a..b"))
+    unimported = recorded(
+        found, runs=_runs(ran, test="test_double", module=False)
+    )
+    assert missing.unrecorded == FrozenList((
+        UnknownTest(test=symbol(f"{TEST_FILE}::test_missing")),
+    ))
+    assert unparsable.unrecorded == FrozenList((
+        UnparsableTest(path=TEST_FILE, test="a..b"),
+    ))
+    assert unimported == RunRecordings(
+        recordings=FrozenList(),
+        unrecorded=FrozenList((UnknownModule(path=TEST_FILE),)),
+    )
 
 
 def _body(source: str, test: str) -> Digest:
