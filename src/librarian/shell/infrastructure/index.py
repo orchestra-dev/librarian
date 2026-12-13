@@ -65,6 +65,7 @@ from librarian.core.scip import (
     index_meta,
     indexable,
     scip_edges,
+    unchanged,
 )
 from librarian.core.symbols import Span
 from librarian.shell.infrastructure.shared.files import (
@@ -849,7 +850,11 @@ class IndexFiles:
         commands: Sequence[str],
         sources: Mapping[str, bytes],
     ) -> IndexMeta:
-        meta = index_meta(commit, commands=commands, sources=sources)
+        return self._recorded_as(
+            index_meta(commit, commands=commands, sources=sources)
+        )
+
+    def _recorded_as(self, meta: IndexMeta) -> IndexMeta:
         _ = self.meta_path.write_bytes(META.dump_json(wire_index_meta(meta)))
         return meta
 
@@ -876,7 +881,58 @@ class IndexFiles:
         )
         return failed
 
+    def _mounted(
+        self, root: Path, *, indexer: Indexer, taken: BuildSources
+    ) -> bytes:
+        return DEPENDENCIES.dump_json(
+            FrozenList(
+                _wire_dependency(dependency)
+                for dependency in taken.dependencies
+                if self.cache.build(
+                    root, dependency=dependency, indexer=indexer
+                )
+            )
+        )
+
+    def _kept(
+        self,
+        root: Path,
+        *,
+        recorded: IndexMeta,
+        indexer: Indexer,
+        taken: BuildSources,
+    ) -> IndexMeta:
+        mounted = self._mounted(root, indexer=indexer, taken=taken)
+        self.failed_path.unlink(missing_ok=True)
+        if (
+            recorded.commit == taken.commit
+            and read_optional(self.dependencies_path) == mounted
+        ):
+            return recorded
+        _ = self.dependencies_path.write_bytes(mounted)
+        return self._recorded_as(replace(recorded, commit=taken.commit))
+
     def _built(
+        self,
+        root: Path,
+        *,
+        plan: IndexPlan,
+        indexer: Indexer,
+        taken: BuildSources,
+    ) -> Build:
+        match self.built():
+            case IndexMeta() as recorded if unchanged(
+                recorded, commands=plan.commands, sources=taken.sources
+            ):
+                return self._kept(
+                    root, recorded=recorded, indexer=indexer, taken=taken
+                )
+            case _:
+                return self._indexed(
+                    root, plan=plan, indexer=indexer, taken=taken
+                )
+
+    def _indexed(
         self,
         root: Path,
         *,
@@ -893,15 +949,7 @@ class IndexFiles:
             )
         _ = staging.replace(self.path)
         _ = self.dependencies_path.write_bytes(
-            DEPENDENCIES.dump_json(
-                FrozenList(
-                    _wire_dependency(dependency)
-                    for dependency in taken.dependencies
-                    if self.cache.build(
-                        root, dependency=dependency, indexer=indexer
-                    )
-                )
-            )
+            self._mounted(root, indexer=indexer, taken=taken)
         )
         indexed = FrozenOrderedSet(self.indexed_paths())
         meta = self.write_meta(

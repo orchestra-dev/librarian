@@ -1,5 +1,6 @@
-from dataclasses import replace
+from dataclasses import field, replace
 from fcntl import LOCK_EX, flock
+from os import utime
 from pathlib import Path
 from shlex import join, split
 from sys import executable
@@ -12,6 +13,7 @@ from std.record import record
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
     PYTHON_ENVIRONMENT,
+    Build,
     BuildSources,
     FailedBuild,
     IndexPlan,
@@ -19,7 +21,7 @@ from librarian.core.indexers import (
     plan,
 )
 from librarian.core.keys import Version
-from librarian.core.scip import NO_CONTENTS, index_meta
+from librarian.core.scip import NO_CONTENTS, IndexMeta, index_meta
 from librarian.shell import version
 from librarian.shell.infrastructure.index import (
     CONFIG,
@@ -38,11 +40,13 @@ from librarian.shell.infrastructure.index import (
     TsconfigFile,
     TsconfigOptions,
 )
+from tests.fakes import CallLog
 from tests.scip_fixtures import CALLER, billing_index, doc, index
 from tests.support import BILLING, entry
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
+REBUILT: Final = 2
 VERSION: Final = Version("1.2.3")
 STORED_META: Final = Path(__file__).with_name("data") / "index-meta.json"
 NO_SOURCES: Final = BuildSources(commit="abc", sources=FrozenOrderedDict())
@@ -465,6 +469,121 @@ def test_a_build_records_the_sources_taken_before_it_ran(
         commands=("index",),
         sources=FrozenOrderedDict({"billing.py": BILLING.encode()}),
     )
+
+
+@final
+@record
+class CountingIndex:
+    log: CallLog = field(default_factory=CallLog)
+
+    def index(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        self.log.add("index")
+        _ = output.write_bytes(billing_index())
+
+    def index_dependency(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        self.log.add("index_dependency")
+        _ = output.write_bytes(b"")
+
+    def starts(self) -> int:
+        return len(self.log.calls)
+
+
+def _rebuilt(
+    files: IndexFiles,
+    root: Path,
+    *,
+    indexer: CountingIndex,
+    chosen: IndexPlan | None = None,
+) -> Build | None:
+    return files.build(
+        root,
+        plan=chosen or _plan("index"),
+        indexer=indexer,
+        snapshot=lambda: _taken(root, "billing.py"),
+    )
+
+
+def _billing_project(tmp_path: Path) -> Path:
+    root = _project(tmp_path)
+    _ = (root / "billing.py").write_text(BILLING, encoding="utf-8")
+    return root
+
+
+def test_a_build_with_no_indexed_source_changed_starts_no_indexer(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    first = _rebuilt(files, root, indexer=indexer)
+    contents = files.contents()
+    repeated = FrozenList(
+        _rebuilt(files, root, indexer=indexer) for _ in range(3)
+    )
+    assert indexer.starts() == 1
+    assert repeated == FrozenList((first, first, first))
+    assert files.contents() == contents
+
+
+def test_a_changed_source_rebuilds_the_index(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    _ = _rebuilt(files, root, indexer=indexer)
+    _ = (root / "billing.py").write_text(f"{BILLING}\nLATE = 1\n")
+    _ = _rebuilt(files, root, indexer=indexer)
+    assert indexer.starts() == REBUILT
+
+
+def test_touching_a_source_without_changing_it_keeps_the_index(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    _ = _rebuilt(files, root, indexer=indexer)
+    utime(root / "billing.py", ns=(1, 1))
+    _ = _rebuilt(files, root, indexer=indexer)
+    assert indexer.starts() == 1
+
+
+def test_changed_index_commands_rebuild_the_index(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    _ = _rebuilt(files, root, indexer=indexer)
+    _ = _rebuilt(files, root, indexer=indexer, chosen=_plan("index@2"))
+    assert indexer.starts() == REBUILT
+
+
+def test_a_missing_index_file_is_rebuilt(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    _ = _rebuilt(files, root, indexer=indexer)
+    files.path.unlink()
+    _ = _rebuilt(files, root, indexer=indexer)
+    assert indexer.starts() == REBUILT
+
+
+def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    first = _rebuilt(files, root, indexer=indexer)
+    kept = files.build(
+        root,
+        plan=_plan("index"),
+        indexer=indexer,
+        snapshot=lambda: replace(_taken(root, "billing.py"), commit="def"),
+    )
+    assert indexer.starts() == 1
+    assert isinstance(first, IndexMeta)
+    assert kept == files.built() == replace(first, commit="def")
 
 
 def _built(

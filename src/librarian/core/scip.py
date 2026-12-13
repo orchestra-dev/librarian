@@ -580,6 +580,18 @@ def index_meta(
     )
 
 
+def unchanged(
+    meta: IndexMeta, *, commands: Sequence[str], sources: Mapping[str, bytes]
+) -> bool:
+    return meta.commands == FrozenList(commands) and FrozenOrderedDict(
+        (path, snap.hash) for path, snap in meta.snapshots().items()
+    ) == FrozenOrderedDict(
+        (text, content_hash(source))
+        for text, source in sources.items()
+        if isinstance(parse_path(text), RepoPath)
+    )
+
+
 def symbol_hashes(symbols: Sequence[Symbol]) -> FrozenList[SymbolHashes]:
     return FrozenList(
         SymbolHashes(

@@ -167,6 +167,9 @@ class DependencyIndexer:
         self.log.add("index")
         _ = output.write_bytes(REPO_INDEX)
 
+    def index_runs(self) -> int:
+        return sum(1 for each in self.log.calls if each.method == "index")
+
     def dependency_runs(self) -> int:
         return sum(
             1 for each in self.log.calls if each.method == "index_dependency"
@@ -188,6 +191,11 @@ def _install(root: Path, name: str, files: Mapping[str, str]) -> None:
 
 
 def _repo(root: Path) -> Path:
+    commit(_staged(root), "init")
+    return root
+
+
+def _staged(root: Path) -> Path:
     init(root)
     write_file(root, ".gitignore", ".venv/\n")
     write_file(root, "app.py", APP)
@@ -214,7 +222,6 @@ def _repo(root: Path) -> Path:
     )
     _install(root, "tools", FrozenOrderedDict({"tools.pth": "/elsewhere\n"}))
     stage(root)
-    commit(root, "init")
     return root
 
 
@@ -426,6 +433,25 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
     assert indexer.dependency_runs() == 1
     assert MOUNTED_LIST in _uses(MAKE, session=second)
     assert _closure(MAKE, session=first) == _closure(MAKE, session=second)
+
+
+def test_refreshing_an_unchanged_repository_indexes_it_once(
+    tmp_path: Path,
+) -> None:
+    root = _staged(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    opened = Keys.opened(
+        _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    )
+    assert isinstance(opened, Keys)
+    first = _closure(MAKE, session=opened.session)
+    refreshed = opened.refreshed()
+    assert isinstance(refreshed, Keys)
+    again = refreshed.refreshed()
+    assert isinstance(again, Keys)
+    assert (indexer.index_runs(), indexer.dependency_runs()) == (1, 1)
+    assert MOUNTED_LIST in _uses(MAKE, session=again.session)
+    assert _closure(MAKE, session=again.session) == first
 
 
 def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
