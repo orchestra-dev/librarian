@@ -2,7 +2,13 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedSet
 
-from librarian.core.recordings import CodeStart, ModuleStart, declared, ran
+from librarian.core.recordings import (
+    CodeStart,
+    ModuleStart,
+    declared,
+    ran_by,
+    started,
+)
 from librarian.core.symbols import SymbolId, extract
 from tests.support import repo_path, symbol
 
@@ -44,10 +50,8 @@ MODULE: Final = "<module>"
 
 
 def _ran(*starts: CodeStart | ModuleStart) -> FrozenOrderedSet[SymbolId]:
-    return ran(
-        declared(FrozenList(extract(CALC, source=SOURCE.encode()).values())),
-        starts=starts,
-    )
+    found = declared(FrozenList(extract(CALC, source=SOURCE.encode()).values()))
+    return ran_by(started(found, starts=starts), starts=starts)
 
 
 def test_code_maps_to_the_innermost_declaration_holding_its_first_line() -> (

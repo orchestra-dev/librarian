@@ -263,21 +263,6 @@ def _module(
     ))
 
 
-def _file_ran(
-    path: RepoPath, *, found: Sequence[Declaration], starts: Sequence[Start]
-) -> FrozenList[SymbolId]:
-    if not starts:
-        return FrozenList()
-    return FrozenList((
-        *(
-            _enclosing(found, start=start)
-            for start in starts
-            if isinstance(start, CodeStart)
-        ),
-        *_module(path, found=found),
-    ))
-
-
 type Declared = FrozenOrderedDict[RepoPath, FrozenList[Declaration]]
 
 
@@ -290,15 +275,54 @@ def declared(symbols: Sequence[Symbol]) -> Declared:
     )
 
 
-def ran(
+@final
+@record
+class Started:
+    enclosing: FrozenOrderedDict[CodeStart, SymbolId]
+    modules: FrozenOrderedDict[RepoPath, FrozenList[SymbolId]]
+
+
+def started(
     found: Mapping[RepoPath, Sequence[Declaration]], *, starts: Sequence[Start]
+) -> Started:
+    return Started(
+        enclosing=FrozenOrderedDict(
+            (start, _enclosing(held, start=start))
+            for start in starts
+            if isinstance(start, CodeStart)
+            and (held := found.get(start.path)) is not None
+        ),
+        modules=FrozenOrderedDict(
+            (path, _module(path, found=held))
+            for path in FrozenOrderedSet(start.path for start in starts)
+            if (held := found.get(path)) is not None
+        ),
+    )
+
+
+def _start_ran(
+    start: Start, *, by: Started, first: bool
+) -> FrozenList[SymbolId]:
+    enclosing = (
+        (by.enclosing.get(start),) if isinstance(start, CodeStart) else ()
+    )
+    return FrozenList((
+        *(each for each in enclosing if each is not None),
+        *(by.modules.get(start.path, ()) if first else ()),
+    ))
+
+
+def ran_by(
+    by: Started, *, starts: Sequence[Start]
 ) -> FrozenOrderedSet[SymbolId]:
-    started = group(FrozenList((start.path, start) for start in starts))
+    firsts = FrozenOrderedDict(
+        (start.path, start) for start in reversed(starts)
+    )
     return FrozenOrderedSet(
         symbol_id
-        for path, held in found.items()
-        for symbol_id in _file_ran(
-            path, found=held, starts=FrozenList(started.get(path, ()))
+        for start in starts
+        for symbol_id in _start_ran(
+            start, by=by, first=firsts.get(start.path) == start
         )
     )
 

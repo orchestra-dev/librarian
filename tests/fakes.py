@@ -172,13 +172,13 @@ class FakeNotes:
     def __init__(self, recordings: Iterable[Recording] = ()) -> None:
         self._cases = FrozenOrderedDict[CaseName, CaseRecording]()
         self._modules = FrozenOrderedDict[ModuleName, ModuleRecording]()
-        for each in recordings:
-            self.put(each)
+        self.put(FrozenList(recordings))
 
-    def put(self, recording: Recording) -> None:
-        module = recording.module
-        self._modules |= FrozenOrderedDict(((module_name(module), module),))
-        self._cases |= case_names(recording)
+    def put(self, recordings: Sequence[Recording]) -> None:
+        for each in recordings:
+            module = each.module
+            self._modules |= FrozenOrderedDict(((module_name(module), module),))
+            self._cases |= case_names(each)
 
     def case(self, name: CaseName) -> CaseRecording | None:
         return self._cases.get(name)

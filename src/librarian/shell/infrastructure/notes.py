@@ -56,6 +56,7 @@ RECORDER: Final = Signature("librarian", "librarian@localhost")
 REPLACE: Final = True
 ATTEMPTS: Final = 3
 MERGED: Final = "Merge notes"
+NOTED: Final = "Note recordings"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RECORDINGS, OUTCOMES)
@@ -208,6 +209,53 @@ def _about_module(name: ModuleName) -> Digest:
     return _about_names("module", str(name.path), name.body)
 
 
+def _recording_notes(recording: Recording) -> FrozenList[tuple[str, str]]:
+    module = recording.module
+    return FrozenList((
+        (
+            _about_module(module_name(module)),
+            MODULE_WIRE.dump_json(wire_module(module)).decode(),
+        ),
+        *(
+            (
+                _about_case(name),
+                CASE_WIRE.dump_json(wire_case(name, ran=ran)).decode(),
+            )
+            for name, ran in case_names(recording).items()
+        ),
+    ))
+
+
+def _noted_before(
+    repository: Repository, *, tip: Oid | None
+) -> Iterator[tuple[str, Object]]:
+    found = repository.get(tip) if tip is not None else None
+    return (
+        _leaves(found.peel(Tree), prefix="") if found is not None else iter(())
+    )
+
+
+def _noted_at_once(
+    repository: Repository, *, kind: Kind, notes: Mapping[str, str]
+) -> None:
+    ref = _ref(kind)
+    tip = _tip(repository, ref=ref)
+    tree = repository.TreeBuilder()
+    for name, entry in _noted_before(repository, tip=tip):
+        if name not in notes:
+            tree.insert(name, entry.id, FileMode.BLOB)
+    for about, text in notes.items():
+        tree.insert(about, repository.create_blob(text), FileMode.BLOB)
+    _ = repository.create_commit(
+        ref,
+        RECORDER,
+        RECORDER,
+        NOTED,
+        tree.write(),
+        list[Oid]((tip,) if tip is not None else ()),
+    )
+
+
 @final
 @record
 class RecordingNotes:
@@ -225,14 +273,16 @@ class RecordingNotes:
             repository=self.repository, kind=RECORDINGS, wire=MODULE_WIRE
         )
 
-    def put(self, recording: Recording) -> None:
-        module = recording.module
-        self._modules.put(
-            _about_module(module_name(module)), value=wire_module(module)
+    def put(self, recordings: Sequence[Recording]) -> None:
+        if not recordings:
+            return
+        _noted_at_once(
+            self.repository,
+            kind=RECORDINGS,
+            notes=FrozenOrderedDict(
+                note for each in recordings for note in _recording_notes(each)
+            ),
         )
-        cases = self._cases
-        for name, ran in case_names(recording).items():
-            cases.put(_about_case(name), value=wire_case(name, ran=ran))
 
     def case(self, name: CaseName) -> CaseRecording | None:
         found = self._cases.get(_about_case(name))

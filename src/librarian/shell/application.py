@@ -75,7 +75,8 @@ from librarian.core.recordings import (
     UnknownModule,
     UnparsableTest,
     declared,
-    ran,
+    ran_by,
+    started,
 )
 from librarian.core.resync import Since, carried, resynced, stale_configs
 from librarian.core.selection import Graph, import_graph, tree_files
@@ -153,6 +154,7 @@ lazy from librarian.core.recordings import (
     CaseName,
     ModuleName,
     Start,
+    Started,
     Unrecorded,
 )
 lazy from librarian.core.resync import ChangedRows
@@ -273,7 +275,7 @@ class Worktree(Protocol):
 
 
 class Notes(Protocol):
-    def put(self, recording: Recording) -> None: ...
+    def put(self, recordings: Sequence[Recording]) -> None: ...
 
     def case(self, name: CaseName) -> CaseRecording | None: ...
 
@@ -289,8 +291,7 @@ class OutcomeStore(Protocol):
 
 
 def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
-    for each in recordings:
-        notes.put(each)
+    notes.put(recordings)
 
 
 type Planner = Callable[[KeySession, FrozenList[Held], int], ClaimPlan]
@@ -445,7 +446,7 @@ class RunRecordings:
 @record
 class Recorded:
     commit: Commit
-    started: FrozenOrderedDict[Start, FrozenOrderedSet[SymbolId]]
+    started: Started
     bodies: FrozenOrderedDict[SymbolId, Digest]
     sources: FrozenOrderedDict[str, RepoPath]
     data: FrozenOrderedDict[Path, RepoPath]
@@ -1202,11 +1203,7 @@ def _data(
 def _ran(
     codes: Iterable[Code], *, found: Recorded
 ) -> FrozenOrderedSet[SymbolId]:
-    return FrozenOrderedSet(
-        symbol_id
-        for start in _starts(codes, sources=found.sources)
-        for symbol_id in found.started.get(start, ())
-    )
+    return ran_by(found.started, starts=_starts(codes, sources=found.sources))
 
 
 def _data_opened(
@@ -1313,10 +1310,7 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
     held = declared(symbols)
     found = Recorded(
         commit=commit,
-        started=FrozenOrderedDict(
-            (start, ran(held, starts=(start,)))
-            for start in _starts(codes, sources=sources)
-        ),
+        started=started(held, starts=_starts(codes, sources=sources)),
         bodies=FrozenOrderedDict(
             (symbol.id, body_of(symbol)) for symbol in symbols
         ),

@@ -44,6 +44,7 @@ from librarian.core.recordings import (
     CaseRecording,
     ModuleName,
     Recording,
+    module_name,
 )
 from librarian.core.symbols import Position, Span
 from librarian.shell.infrastructure.notes import (
@@ -191,7 +192,7 @@ def test_each_test_case_reads_back_by_its_test_case_and_bodies(
     clones: Clones,
 ) -> None:
     store = RecordingNotes(repository=clones.ours)
-    store.put(NOTED_RECORDING)
+    store.put(FrozenList((NOTED_RECORDING,)))
     assert store.case(_named(CENTS)) == CENTS
     assert store.case(_named(PLAIN)) == PLAIN
     assert (
@@ -200,11 +201,34 @@ def test_each_test_case_reads_back_by_its_test_case_and_bodies(
     )
 
 
+def _history(repository: Repository) -> int:
+    tip = _tip(repository, RECORDINGS)
+    return sum(1 for _ in repository.walk(tip)) if tip is not None else 0
+
+
+def test_a_session_notes_all_its_recordings_in_one_notes_commit(
+    clones: Clones,
+) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    other = Recording(
+        test=repo_path("tests/test_rates.py"),
+        content=Digest("5e"),
+        commit=holds.Commit("abc"),
+        module=module_ran("tests/test_rates.py", body=Digest("6f")),
+        cases=FrozenList(),
+    )
+    store.put(FrozenList((NOTED_RECORDING,)))
+    store.put(FrozenList((other, NOTED_RECORDING)))
+    assert _history(clones.ours) == TWO
+    assert store.case(_named(CENTS)) == CENTS
+    assert store.module(module_name(other.module)) == other.module
+
+
 def test_a_test_case_reads_as_absent_once_its_body_or_module_changes(
     clones: Clones,
 ) -> None:
     store = RecordingNotes(repository=clones.ours)
-    store.put(NOTED_RECORDING)
+    store.put(FrozenList((NOTED_RECORDING,)))
     edited = CaseName(
         test=CENTS.test, case=CENTS.case, body=Digest("5e"), module=Digest("4d")
     )
