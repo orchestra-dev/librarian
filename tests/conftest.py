@@ -20,7 +20,7 @@ SPAWNS: Final = FrozenOrderedSet((
 
 def _records(arguments: Sequence[object]) -> bool:
     match arguments:
-        case (_, [_, "-m", "pytest", "-p", support.RECORDER], *_):
+        case (_, [support.PYTHON, "-m", "pytest", "-p", support.RECORDER], *_):
             return True
         case _:
             return False

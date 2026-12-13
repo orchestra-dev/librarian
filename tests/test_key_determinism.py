@@ -1,20 +1,13 @@
 from dataclasses import replace
 from os import environ
 from shutil import copytree
-from subprocess import run
-from sys import executable
-from typing import Final, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Iterator, Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
-from pygit2 import (
-    Commit,
-    Repository,
-    Signature,
-    clone_repository,
-    init_repository,
-)
+from pygit2 import Commit, Repository, Signature, init_repository
+from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
@@ -41,9 +34,10 @@ from librarian.core.units import (
     Whole,
 )
 from librarian.shell.application import INDEXER_ENV, Librarian, sync_notes
+from librarian.shell.infrastructure.index import Process, start_process
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import RecordedIndex
-from tests.support import RECORDER
+from tests.support import PYTHON, RECORDER, entry
 from tools.recordings import REPOS, recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.recordings import CaseName, CaseRecording
@@ -55,6 +49,8 @@ INDEX: Final = recorded(SHOP)
 INDEXED: Final = RecordedIndex(data=INDEX.index)
 WHO: Final = Signature("fixture", "fixture@localhost", 0, 0)
 REMOTE: Final = "origin"
+BRANCH: Final = "main"
+FETCHED: Final = f"+refs/heads/*:refs/remotes/{REMOTE}/*"
 RATES: Final = "shop/rates.json"
 PYTEST_LABEL: Final = "pytest:"
 EVERY_CASE: Final = "*"
@@ -114,37 +110,47 @@ def _environment(
 def _committed(repository: Repository, message: str) -> None:
     repository.index.add_all()
     repository.index.write()
-    parents = [] if repository.head_is_unborn else [repository.head.target]
     _ = repository.create_commit(
-        "HEAD", WHO, WHO, message, repository.index.write_tree(), parents
+        "HEAD",
+        WHO,
+        WHO,
+        message,
+        repository.index.write_tree(),
+        [] if repository.head_is_unborn else [repository.head.target],
     )
 
 
 def _origin(base: Path) -> Path:
     source = base / "source"
     _ = copytree(REPOS / SHOP, source)
-    _committed(init_repository(source, initial_head="main"), "fixture")
-    bare = base / "origin.git"
-    _ = clone_repository(str(source), str(bare), bare=True)
-    return bare
+    repository = init_repository(source, initial_head=BRANCH)
+    _committed(repository, "fixture")
+    origin = base / "origin.git"
+    _ = init_repository(origin, bare=True, initial_head=BRANCH)
+    repository.remotes.create(REMOTE, str(origin)).push([
+        f"refs/heads/{BRANCH}"
+    ])
+    return origin
 
 
 def _cloned(origin: Path, clone: Path) -> Path:
-    _ = clone_repository(str(origin), str(clone))
+    repository = init_repository(clone, initial_head=BRANCH)
+    _ = repository.remotes.create(REMOTE, str(origin)).fetch([FETCHED])
+    tip = repository.references[f"refs/remotes/{REMOTE}/{BRANCH}"].target
+    _ = repository.references.create(f"refs/heads/{BRANCH}", tip)
+    repository.reset(tip, ResetMode.HARD)
     return clone
 
 
 def _record(clone: Path, *, environment: Mapping[str, str]) -> None:
-    finished = run(
-        (executable, "-m", "pytest", "-p", RECORDER),
-        cwd=clone,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
+    _ = start_process(
+        Process(
+            arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
+            cwd=clone,
+            environment=FrozenOrderedDict(environment),
+            captured=True,
+        )
     )
-    assert finished.returncode == 0, finished.stdout + finished.stderr
 
 
 def _sync(clone: Path, environment: Mapping[str, str]) -> None:
@@ -204,7 +210,7 @@ def _units(keys: Keys) -> FrozenList[Unit]:
 
 
 def _case(test: SymbolId, case: str | None) -> str:
-    return str(test) if case is None else f"{test}[{case}]"
+    return f"{test}[{case}]" if case is not None else str(test)
 
 
 def _where(subject: Subject) -> str:
@@ -221,6 +227,8 @@ def _where(subject: Subject) -> str:
             return _case(test.id, case)
         case Mutant(symbol=symbol):
             return str(symbol.id)
+        case _:
+            assert_never(subject)
 
 
 def _keyed(clone: Path, environment: Mapping[str, str]) -> Keyed:
@@ -260,7 +268,7 @@ def _used(origin: Path, base: Path) -> Keyed:
     _record(
         used,
         environment=environment
-        | {"SHOP_MODE": "fast", "PYTEST_ADDOPTS": REVERSED},
+        | FrozenOrderedDict({"SHOP_MODE": "fast", "PYTEST_ADDOPTS": REVERSED}),
     )
     _record(used, environment=environment)
     _sync(used, environment)
@@ -325,7 +333,7 @@ def test_recorded_cases_key_apart_from_a_clone_without_notes(
     alike = FrozenOrderedSet(
         label
         for label in cases
-        if checkouts.used[label] == checkouts.unnoted.get(label)
+        if entry(checkouts.used, label) == checkouts.unnoted.get(label)
     )
     assert cases
     assert not alike
@@ -337,4 +345,4 @@ def test_an_edit_a_recorded_test_opened_rekeys_it(checkouts: Checkouts) -> None:
     before = _noted(checkouts.origin, clone, environment)
     _ = (clone / RATES).write_text('{"vat": 1.5}\n')
     after = _keyed(clone, environment)
-    assert after[TOTAL] != before[TOTAL]
+    assert entry(after, TOTAL) != entry(before, TOTAL)
