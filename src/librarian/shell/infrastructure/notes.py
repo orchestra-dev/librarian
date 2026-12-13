@@ -35,12 +35,19 @@ from librarian.core.observations import (
     merged,
 )
 from librarian.core.outcomes import agreed
-from librarian.core.recordings import case_names, module_name
+from librarian.core.recordings import (
+    case_ids,
+    case_names,
+    file_name,
+    module_name,
+)
 from librarian.shell.wire import (
     WireCaseRun,
+    WireFileCases,
     WireModuleRun,
     WireObserved,
     wire_case,
+    wire_file_cases,
     wire_module,
     wire_observed,
 )
@@ -48,8 +55,10 @@ lazy from librarian.core.digests import Digest
 lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import (
+    CaseId,
     CaseName,
     CaseRecording,
+    FileName,
     ModuleName,
     ModuleRecording,
     Recording,
@@ -66,6 +75,7 @@ OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RECORDINGS, OUTCOMES)
 CASE_WIRE: Final = TypeAdapter(WireCaseRun)
 MODULE_WIRE: Final = TypeAdapter(WireModuleRun)
+FILE_CASES_WIRE: Final = TypeAdapter(WireFileCases)
 OBSERVED_WIRE: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 ACCESS_USER: Final = "x-access-token"
@@ -243,9 +253,23 @@ def _about_module(name: ModuleName) -> Digest:
     return _about_names("module", str(name.path), name.body)
 
 
+def _about_file(name: FileName) -> Digest:
+    return _about_names("file", str(name.path), name.content)
+
+
 def _recording_notes(recording: Recording) -> FrozenList[tuple[str, str]]:
     module = recording.module
     return FrozenList((
+        (
+            _about_file(file_name(recording)),
+            FILE_CASES_WIRE.dump_json(
+                wire_file_cases(
+                    recording.test,
+                    content=recording.content,
+                    cases=case_ids(recording),
+                )
+            ).decode(),
+        ),
         (
             _about_module(module_name(module)),
             MODULE_WIRE.dump_json(wire_module(module)).decode(),
@@ -389,6 +413,17 @@ class RecordingNotes:
         if found is None or found.name != name:
             return None
         return found.recording
+
+    def cases(self, name: FileName) -> FrozenList[CaseId] | None:
+        found = Single(
+            repository=self.repository, kind=RECORDINGS, wire=FILE_CASES_WIRE
+        ).get(_about_file(name))
+        if found is None or (found.path, found.content) != (
+            name.path,
+            name.content,
+        ):
+            return None
+        return found.case_ids
 
     def module(self, name: ModuleName) -> ModuleRecording | None:
         found = self._modules.get(_about_module(name))

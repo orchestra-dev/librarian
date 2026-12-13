@@ -151,7 +151,9 @@ lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import (
+    CaseId,
     CaseName,
+    FileName,
     ModuleName,
     Start,
     Started,
@@ -278,6 +280,8 @@ class Notes(Protocol):
     def put(self, recordings: Sequence[Recording]) -> None: ...
 
     def case(self, name: CaseName) -> CaseRecording | None: ...
+
+    def cases(self, name: FileName) -> FrozenList[CaseId] | None: ...
 
     def module(self, name: ModuleName) -> ModuleRecording | None: ...
 

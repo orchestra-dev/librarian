@@ -20,9 +20,10 @@ from librarian.core.reaches import (
 )
 from librarian.core.recordings import (
     CaseRan,
+    FileName,
     coverages,
     covered_keys,
-    file_cases,
+    listed_names,
     noted_recording,
     reads_for_test,
 )
@@ -35,6 +36,7 @@ lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.recordings import (
+    CaseId,
     CaseName,
     CaseRecording,
     Coverages,
@@ -61,6 +63,8 @@ class Recordings(Protocol):
 
 class Notes(Protocol):
     def case(self, name: CaseName) -> CaseRecording | None: ...
+
+    def cases(self, name: FileName) -> FrozenList[CaseId] | None: ...
 
     def module(self, name: ModuleName) -> ModuleRecording | None: ...
 
@@ -182,8 +186,18 @@ class Keys:
             (path, found) for path, found in noted.items() if found is not None
         )
 
+    def recording(self, path: RepoPath) -> Recording | None:
+        return self._recordings((path,)).get(path)
+
     def _noted(self, path: RepoPath, *, content: Digest) -> Recording | None:
-        names = file_cases(path, graph=self.session.graph)
+        listed = self.librarian.notes.cases(
+            FileName(path=path, content=content)
+        )
+        names = (
+            listed_names(listed, graph=self.session.graph)
+            if listed is not None
+            else None
+        )
         return (
             noted_recording(
                 path, content=content, ran=FrozenList(map(self._ran, names))

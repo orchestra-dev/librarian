@@ -1,6 +1,7 @@
 from functools import lru_cache
 from types import GenericAlias
 from typing import Annotated, Final, Literal, assert_never, final, get_args
+lazy from collections.abc import Sequence
 
 from pydantic import (
     AfterValidator,
@@ -19,7 +20,12 @@ from std.record import record
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
-from librarian.core.recordings import CaseName, CaseRecording, ModuleRecording
+from librarian.core.recordings import (
+    CaseId,
+    CaseName,
+    CaseRecording,
+    ModuleRecording,
+)
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -415,6 +421,41 @@ class WireModuleRun:
             symbols=FrozenOrderedSet(self.symbols),
             opened=FrozenOrderedSet(self.opened),
         )
+
+
+@final
+@record
+class WireCaseId:
+    test: WireId
+    case: str | None
+
+    @property
+    def case_id(self) -> CaseId:
+        return CaseId(test=self.test, case=self.case)
+
+
+@final
+@record
+class WireFileCases:
+    path: WirePath
+    content: Digest
+    cases: Listed[WireCaseId]
+
+    @property
+    def case_ids(self) -> FrozenList[CaseId]:
+        return FrozenList(each.case_id for each in self.cases)
+
+
+def wire_file_cases(
+    path: RepoPath, *, content: Digest, cases: Sequence[CaseId]
+) -> WireFileCases:
+    return WireFileCases(
+        path=path,
+        content=content,
+        cases=FrozenList(
+            WireCaseId(test=each.test, case=each.case) for each in cases
+        ),
+    )
 
 
 def wire_module(module: ModuleRecording) -> WireModuleRun:

@@ -510,15 +510,15 @@ def test_a_test_file_with_an_unrecorded_test_keys_statically() -> None:
     ) == _test_key(added, recordings=UNRECORDED, noted=())
 
 
-def test_a_test_file_with_parametrized_cases_keys_statically_off_notes() -> (
-    None
-):
+def test_a_clone_with_only_the_notes_keys_parametrized_cases_alike() -> None:
     assert _test_key(
         CASE_SOURCES, recordings=UNRECORDED, noted=CASE_RECORDINGS.values()
-    ) == _test_key(CASE_SOURCES, recordings=UNRECORDED, noted=())
+    ) == _test_key(
+        CASE_SOURCES, recordings=CASE_RECORDINGS, noted=CASE_RECORDINGS.values()
+    )
 
 
-def test_a_test_class_with_a_base_keys_statically_off_notes() -> None:
+def test_a_clone_with_only_the_notes_keys_a_based_test_class_alike() -> None:
     source = f"class Base:\n    pass\n\n\n{PAIR_TEST}".replace(
         "class TestTriple:", "class TestTriple(Base):"
     )
@@ -532,9 +532,12 @@ def test_a_test_class_with_a_base_keys_statically_off_notes() -> None:
             path=repo_path(CASES_TEST),
         ),
     ))
+    recording = _pair_recording(source)
     assert _test_key(
+        based, recordings=UNRECORDED, noted=(recording,), edges=edges
+    ) == _test_key(
         based,
-        recordings=UNRECORDED,
-        noted=(_pair_recording(source),),
+        recordings=FrozenOrderedDict(((recording.test, recording),)),
+        noted=(recording,),
         edges=edges,
-    ) == _test_key(based, recordings=UNRECORDED, noted=(), edges=edges)
+    )

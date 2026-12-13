@@ -140,6 +140,43 @@ def module_name(module: ModuleRecording) -> ModuleName:
     return ModuleName(path=module.path, body=module.body)
 
 
+@final
+@record
+class CaseId:
+    test: SymbolId
+    case: str | None
+
+
+@final
+@record
+class FileName:
+    path: RepoPath
+    content: Digest
+
+
+def file_name(recording: Recording) -> FileName:
+    return FileName(path=recording.test, content=recording.content)
+
+
+def case_ids(recording: Recording) -> FrozenList[CaseId]:
+    return FrozenList(
+        CaseId(test=each.test, case=each.case) for each in recording.cases
+    )
+
+
+def listed_names(
+    cases: Sequence[CaseId], *, graph: Graph
+) -> FrozenList[CaseName] | None:
+    named = FrozenList(
+        case_name(test, case=each.case, graph=graph)
+        if (test := graph.by_id.get(each.test)) is not None
+        else None
+        for each in cases
+    )
+    names = FrozenList(each for each in named if each is not None)
+    return names if names and len(names) == len(named) else None
+
+
 def case_names(
     recording: Recording,
 ) -> FrozenOrderedDict[CaseName, CaseRecording]:

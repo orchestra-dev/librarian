@@ -41,8 +41,10 @@ from librarian.core.outcomes import (
     Passed,
 )
 from librarian.core.recordings import (
+    CaseId,
     CaseName,
     CaseRecording,
+    FileName,
     ModuleName,
     Recording,
     module_name,
@@ -200,6 +202,20 @@ def test_each_test_case_reads_back_by_its_test_case_and_bodies(
         store.module(ModuleName(path=repo_path(TEST_FILE), body=Digest("4d")))
         == NOTED_RECORDING.module
     )
+
+
+def test_a_test_file_lists_its_recorded_cases_for_its_content(
+    clones: Clones,
+) -> None:
+    store = RecordingNotes(repository=clones.ours)
+    store.put(FrozenList((NOTED_RECORDING,)))
+    path = repo_path(TEST_FILE)
+    assert store.cases(FileName(path=path, content=Digest("1a"))) == (
+        FrozenList(
+            CaseId(test=each.test, case=each.case) for each in (CENTS, PLAIN)
+        )
+    )
+    assert store.cases(FileName(path=path, content=Digest("9z"))) is None
 
 
 def _history(repository: Repository) -> int:

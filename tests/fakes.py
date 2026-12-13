@@ -26,7 +26,12 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
-from librarian.core.recordings import case_names, module_name
+from librarian.core.recordings import (
+    case_ids,
+    case_names,
+    file_name,
+    module_name,
+)
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
@@ -58,8 +63,10 @@ lazy from librarian.core.notices import Drift
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import (
+    CaseId,
     CaseName,
     CaseRecording,
+    FileName,
     ModuleName,
     ModuleRecording,
     Recording,
@@ -167,10 +174,11 @@ class FakeRecordings:
 
 @final
 class FakeNotes:
-    __slots__ = ("_cases", "_modules")
+    __slots__ = ("_cases", "_files", "_modules")
 
     def __init__(self, recordings: Iterable[Recording] = ()) -> None:
         self._cases = FrozenOrderedDict[CaseName, CaseRecording]()
+        self._files = FrozenOrderedDict[FileName, FrozenList[CaseId]]()
         self._modules = FrozenOrderedDict[ModuleName, ModuleRecording]()
         self.put(FrozenList(recordings))
 
@@ -179,9 +187,15 @@ class FakeNotes:
             module = each.module
             self._modules |= FrozenOrderedDict(((module_name(module), module),))
             self._cases |= case_names(each)
+            self._files |= FrozenOrderedDict((
+                (file_name(each), case_ids(each)),
+            ))
 
     def case(self, name: CaseName) -> CaseRecording | None:
         return self._cases.get(name)
+
+    def cases(self, name: FileName) -> FrozenList[CaseId] | None:
+        return self._files.get(name)
 
     def module(self, name: ModuleName) -> ModuleRecording | None:
         return self._modules.get(name)
