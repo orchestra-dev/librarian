@@ -21,6 +21,7 @@ from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from pygit2.remotes import Remote
+lazy from std.collections import OrderedSet
 
 from librarian.core.observations import (
     Accumulate,
@@ -170,18 +171,16 @@ class Outcomes:
             return
         self._log.add(_about_key(key), value=wire_observed(observed))
 
-    def _texts(
-        self, abouts: FrozenOrderedSet[Digest]
-    ) -> FrozenOrderedDict[str, str]:
-        tip = _tip(self.repository, ref=_ref(OUTCOMES))
-        if tip is None:
-            return FrozenOrderedDict()
-        tree = self.repository[tip].peel(Tree)
-        return FrozenOrderedDict(
-            (path, entry.peel(Blob).data.decode())
-            for path, entry in _leaves(tree, prefix="")
-            if path in abouts
-        )
+    def _texts(self, abouts: OrderedSet[Digest]) -> FrozenOrderedDict[str, str]:
+        match self.repository.references.get(_ref(OUTCOMES)):
+            case None:
+                return FrozenOrderedDict()
+            case found:
+                return FrozenOrderedDict(
+                    (path, entry.peel(Blob).data.decode())
+                    for path, entry in _leaves(found.peel(Tree), prefix="")
+                    if path in abouts
+                )
 
     def noted(
         self, keys: Iterable[Key]

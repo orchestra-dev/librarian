@@ -1,6 +1,7 @@
 from hashlib import sha1
 from time import perf_counter
 from typing import Final, final
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 import pytest
@@ -442,7 +443,7 @@ def _synced(repository: Repository) -> None:
 
 
 def _outcome(repository: Repository) -> Noted | None:
-    return Outcomes(repository=repository).noted((UNIT,))[UNIT]
+    return Outcomes(repository=repository).noted((UNIT,)).get(UNIT)
 
 
 def test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone(
@@ -507,7 +508,7 @@ def _fanned_out(
     repository: Repository,
     *,
     root: TreeBuilder,
-    names: FrozenList[str],
+    names: Sequence[str],
     blob: Oid,
 ) -> None:
     for head in FrozenOrderedSet(name[:SPLIT] for name in names):
@@ -518,7 +519,7 @@ def _fanned_out(
         root.insert(head, sub.write(), FileMode.TREE)
 
 
-def _noted_in_bulk(repository: Repository, keys: FrozenList[Key]) -> None:
+def _noted_in_bulk(repository: Repository, keys: Sequence[Key]) -> None:
     blob = repository.create_blob(
         OBSERVED_WIRE.dump_json(wire_observed(PASSED)) + b"\n"
     )
@@ -549,12 +550,12 @@ def test_the_outcomes_of_many_keys_read_back_in_one_pass(
     found = outcomes.noted(asked)
     assert perf_counter() - started < BATCH_SECONDS
     assert FrozenList(found) == asked
-    assert all(found[key] == PASSED for key in wanted)
-    assert found[failed] == FAILED
-    assert found[flaky] == NonDeterministic(
+    assert all(found.get(key) == PASSED for key in wanted)
+    assert found.get(failed) == FAILED
+    assert found.get(flaky) == NonDeterministic(
         observed=FrozenList((FAILED, PASSED))
     )
-    assert found[unknown] is None
+    assert found.get(unknown) is None
 
 
 def test_no_outcomes_noted_reads_every_key_as_none(clones: Clones) -> None:

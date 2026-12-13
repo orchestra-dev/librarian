@@ -1,4 +1,6 @@
+from dataclasses import replace
 from typing import Final
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
@@ -44,22 +46,20 @@ RUN: Final = CheckRun(
     scope=Scope(path=repo_path("tests"), part=None),
     pins=FrozenOrderedDict(((keys.Tool("pytest"), Version("9")),)),
 )
-IMPORTED: Final = (("billing.py", "<module>", 1), (TEST_FILE, "<module>", 1))
-RAN: Final = (
-    ("billing.py", "total", 6),
-    ("billing.py", "amount", 15),
-    (TEST_FILE, "test_amount", 4),
-)
+IMPORTED: Final = FrozenList((
+    FakeCode(co_filename="billing.py", co_name="<module>", co_firstlineno=1),
+    FakeCode(co_filename=TEST_FILE, co_name="<module>", co_firstlineno=1),
+))
+RAN: Final = FrozenList((
+    FakeCode(co_filename="billing.py", co_name="total", co_firstlineno=6),
+    FakeCode(co_filename="billing.py", co_name="amount", co_firstlineno=15),
+    FakeCode(co_filename=TEST_FILE, co_name="test_amount", co_firstlineno=4),
+))
 
 
-def _codes(
-    repo: Path, ran: tuple[tuple[str, str, int], ...]
-) -> FrozenList[FakeCode]:
+def _codes(repo: Path, ran: Sequence[FakeCode]) -> FrozenList[FakeCode]:
     return FrozenList(
-        FakeCode(
-            co_filename=str(repo / path), co_name=name, co_firstlineno=line
-        )
-        for path, name, line in ran
+        replace(code, co_filename=str(repo / code.co_filename)) for code in ran
     )
 
 

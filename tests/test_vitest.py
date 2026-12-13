@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from shutil import copytree
 from typing import Final
@@ -19,6 +18,7 @@ from librarian.core.units import (
 from librarian.shell.application import INDEXER_ENV
 from librarian.shell.interfaces.cli import OK, main
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.vitest import CASE, WireCase, WireStart
 from tests.program import librarian_at
 from tests.support import commit, entry, init, stage, symbol, tracked_file
 
@@ -50,13 +50,16 @@ def _repo(tmp_path: Path) -> Path:
 
 
 def _case(root: Path, test: str | None, *starts: tuple[str, int | None]) -> str:
-    return json.dumps({
-        "file": str(root / TEST_FILE),
-        "test": test,
-        "starts": [
-            {"file": str(root / path), "line": line} for path, line in starts
-        ],
-    })
+    return CASE.dump_json(
+        WireCase(
+            file=str(root / TEST_FILE),
+            test=test,
+            starts=FrozenList(
+                WireStart(file=str(root / path), line=line)
+                for path, line in starts
+            ),
+        )
+    ).decode()
 
 
 def _recorded_runs(root: Path) -> Path:

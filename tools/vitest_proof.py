@@ -4,17 +4,27 @@ from pathlib import Path
 from shutil import copytree, which
 from subprocess import run
 from tempfile import TemporaryDirectory
-from typing import Final, TypedDict, final
+from typing import Final, final
 
-from pydantic import TypeAdapter
+from pydantic import ConfigDict, TypeAdapter, with_config
+from pydantic.alias_generators import to_camel
 from pygit2 import Signature, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core import units
 from librarian.core.keys import Version
+from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import unrecorded_reason
-from librarian.core.tree import File, RepoPath, parse_path
+from librarian.core.tree import (
+    File,
+    FileTree,
+    InvalidPath,
+    NotAFile,
+    RepoPath,
+    Untracked,
+    parse_path,
+)
 from librarian.core.units import Check, Recorded, RuleTool, ToolName, Unit
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.interfaces.library import Keys
@@ -31,12 +41,17 @@ OK: Final = 0
 FAILED: Final = 1
 
 
-class DevDependencies(TypedDict):
+@final
+@record
+class DevDependencies:
     vitest: str
 
 
-class Package(TypedDict):
-    devDependencies: DevDependencies
+@final
+@with_config(ConfigDict(alias_generator=to_camel))
+@record
+class Package:
+    dev_dependencies: DevDependencies
 
 
 PACKAGE: Final = TypeAdapter(Package)
@@ -50,7 +65,7 @@ class Failed:
 
 def _pinned() -> str:
     package = PACKAGE.validate_json((FIXTURE / "package.json").read_bytes())
-    return package["devDependencies"]["vitest"]
+    return package.dev_dependencies.vitest
 
 
 def _committed(root: Path) -> Path:
@@ -80,18 +95,52 @@ def _run_vitest(root: Path, *, runs: Path) -> Failed | None:
     ran = run(
         (npx, "--yes", f"vitest@{_pinned()}", "run"),
         cwd=root,
-        env=environ | {RUNS_ENV: str(runs), SETUP_ENV: str(SETUP)},
+        env=FrozenOrderedDict({
+            **environ,
+            RUNS_ENV: str(runs),
+            SETUP_ENV: str(SETUP),
+        }),
         check=False,
     )
     return None if ran.returncode == 0 else Failed(reason="vitest failed")
 
 
-def _unit(keys: Keys) -> Unit | Failed:
-    path = parse_path(TEST_FILE)
-    file = keys.tree.file(path) if isinstance(path, RepoPath) else None
-    if not isinstance(file, File):
-        return Failed(reason=f"{TEST_FILE} is not a tracked file")
-    return Unit(check=CHECK, subject=units.NamedTest(file=file, name=DOUBLES))
+def _tracked(tree: FileTree, *, path: RepoPath | InvalidPath) -> Unit | Failed:
+    match path:
+        case RepoPath():
+            return _test_unit(tree.file(path))
+        case invalid:
+            return Failed(reason=f"{TEST_FILE} is no path: {invalid}")
+
+
+def _test_unit(file: File | Untracked | NotAFile) -> Unit | Failed:
+    match file:
+        case File():
+            return Unit(
+                check=CHECK, subject=units.NamedTest(file=file, name=DOUBLES)
+            )
+        case _:
+            return Failed(reason=f"{TEST_FILE} is not a tracked file")
+
+
+def _unit_key(keys: Keys) -> str | Failed:
+    match _tracked(keys.tree, path=parse_path(TEST_FILE)):
+        case Failed() as failed:
+            return failed
+        case unit:
+            match found := keys.unit_keys((unit,)).get(unit):
+                case str():
+                    return found
+                case _:
+                    return Failed(reason=f"no key: {found}")
+
+
+def _opened_key(opened: Keys | InvalidPath | DuplicatePackage) -> str | Failed:
+    match opened:
+        case Keys():
+            return _unit_key(opened)
+        case _:
+            return Failed(reason=f"no keys: {opened}")
 
 
 def _key(root: Path) -> str | Failed:
@@ -99,20 +148,10 @@ def _key(root: Path) -> str | Failed:
         case Failed() as failed:
             return failed
         case librarian:
-            keys = Keys.opened(librarian)
-    if not isinstance(keys, Keys):
-        return Failed(reason=f"no keys: {keys}")
-    match _unit(keys):
-        case Failed() as failed:
-            return failed
-        case unit:
-            found = keys.unit_keys((unit,)).get(unit)
-    return (
-        found if isinstance(found, str) else Failed(reason=f"no key: {found}")
-    )
+            return _opened_key(Keys.opened(librarian))
 
 
-def _edit(root: Path, old: str, new: str) -> Path:
+def _edit(root: Path, *, old: str, new: str) -> Path:
     path = root / SOURCE
     _ = path.write_text(
         path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8"
@@ -144,15 +183,20 @@ def _recorded(root: Path, *, runs: Path) -> Failed | None:
 
 
 def _rekeyed(root: Path, *, recorded: str) -> Failed | None:
-    if _key(_edit(root, "value * 3", "value * 4")) != recorded:
-        return Failed(
-            reason=("an edit to triple, which the test did not run, rekeyed it")
-        )
-    if _key(_edit(root, "value * 2", "value + value")) == recorded:
-        return Failed(
-            reason=("an edit to double, which the test ran, kept its key")
-        )
-    return None
+    match (
+        _key(_edit(root, old="value * 3", new="value * 4")) == recorded,
+        _key(_edit(root, old="value * 2", new="value + value")) == recorded,
+    ):
+        case False, _:
+            return Failed(
+                reason="an edit to triple, which the test did not run, rekeyed it"
+            )
+        case _, True:
+            return Failed(
+                reason="an edit to double, which the test ran, kept its key"
+            )
+        case _:
+            return None
 
 
 def prove(scratch: Path) -> Failed | None:

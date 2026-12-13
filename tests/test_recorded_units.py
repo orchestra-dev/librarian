@@ -153,7 +153,7 @@ def _keys(
     application = FakeApplication(
         session=session,
         recordings=FrozenOrderedDict(recordings.items()),
-        notes=FakeNotes(recordings.values() if noted is None else noted),
+        notes=FakeNotes(noted if noted is not None else recordings.values()),
     )
     opened = Keys.at(ROOT, open_application=FakeOpener(application=application))
     assert isinstance(opened, Keys)

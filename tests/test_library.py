@@ -523,7 +523,7 @@ def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
     assert found == FrozenOrderedDict(
         (each, keys.outcome(each)) for each in (seen, unseen)
     )
-    assert found[unseen] is None
+    assert found.get(unseen) is None
 
 
 MANY: Final = 2_000

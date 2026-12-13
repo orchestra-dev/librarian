@@ -7,7 +7,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.edges import EdgeKind
+from librarian.core.edges import EdgeKind, of_kinds
 from librarian.core.grouping import group
 from librarian.core.holds import (
     Aspect,
@@ -396,9 +396,11 @@ def reads_for_test(
 
 
 def _in_classes(scope: SymbolId | None, *, graph: Graph) -> bool:
-    if scope is None:
-        return True
-    match graph.by_id.get(scope):
+    return scope is None or _in_class(graph.by_id.get(scope), graph=graph)
+
+
+def _in_class(symbol: Symbol | None, *, graph: Graph) -> bool:
+    match symbol:
         case Class(parent=parent):
             return _in_classes(parent, graph=graph)
         case _:
@@ -416,9 +418,11 @@ def _collected(symbol: Symbol, *, graph: Graph) -> bool:
 
 
 def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
-    return isinstance(symbol, Class) and any(
-        edge.kind is EdgeKind.IMPLEMENTS
-        for edge in graph.uses.get(symbol.id, ())
+    return isinstance(symbol, Class) and bool(
+        of_kinds(
+            FrozenList(graph.uses.get(symbol.id, ())),
+            kinds=(EdgeKind.IMPLEMENTS,),
+        )
     )
 
 
@@ -438,8 +442,7 @@ def file_cases(test: RepoPath, *, graph: Graph) -> FrozenList[CaseName] | None:
 def noted_recording(
     test: RepoPath, *, content: Digest, ran: Sequence[CaseRan | None]
 ) -> Recording | None:
-    found = FrozenList(each for each in ran if each is not None)
-    match found:
+    match found := FrozenList(each for each in ran if each is not None):
         case [first, *_] if len(found) == len(ran):
             return Recording(
                 test=test,
@@ -481,10 +484,11 @@ def reads_for_case(
 def reads_for_named(
     file: File, *, ran: CaseRan | None, session: KeySession
 ) -> FrozenList[Read]:
-    toplevel = session.graph.by_id.get(_toplevel(file.path))
-    if ran is None or toplevel is None:
-        return _static(file, tree=session.tree)
-    return reads_for_case(toplevel, ran=ran, session=session)
+    match ran, session.graph.by_id.get(_toplevel(file.path)):
+        case (None, _) | (_, None):
+            return _static(file, tree=session.tree)
+        case found, toplevel:
+            return reads_for_case(toplevel, ran=found, session=session)
 
 
 @final

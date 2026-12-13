@@ -436,13 +436,7 @@ class _UnitCheckDocument:
     tool: str
     version: str
     rule: FrozenList[str]
-    reach: str | _ComposedDocument
-
-
-@final
-@record
-class _ComposedDocument:
-    composed: _UnitCheckDocument
+    reach: str | _UnitCheckDocument
 
 
 @final
@@ -495,7 +489,7 @@ def _rule(rule: Rule) -> FrozenList[str]:
             assert_never(rule)
 
 
-def _reach(reach: Reach) -> str | _ComposedDocument:
+def _reach(reach: Reach) -> str | _UnitCheckDocument:
     match reach:
         case Local():
             return "local"
@@ -504,7 +498,7 @@ def _reach(reach: Reach) -> str | _ComposedDocument:
         case Recorded():
             return "recorded"
         case Composed(by=by):
-            return _ComposedDocument(composed=_unit_check(by))
+            return _unit_check(by)
         case _:
             assert_never(reach)
 

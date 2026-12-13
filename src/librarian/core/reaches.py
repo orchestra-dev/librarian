@@ -300,7 +300,7 @@ def _reads(
 def _keyed(
     unit: Unit,
     *,
-    found: FrozenList[Read] | Unreached | UnknownName,
+    found: Sequence[Read] | Unreached | UnknownName,
     covering: Sequence[UnitKey],
     digests: Mapping[Read, Key],
     session: KeySession,
@@ -338,6 +338,17 @@ def _covered_by(
     return FrozenOrderedDict(
         (unit, _covering(unit, recordings=recordings, session=session))
         for unit in FrozenOrderedSet(units)
+    )
+
+
+def _covering_keys(
+    covering: Sequence[Unit | UnknownTest], *, tested: Mapping[Unit, UnitKey]
+) -> FrozenList[UnitKey]:
+    return FrozenList(
+        key
+        for each in covering
+        if (key := each if isinstance(each, UnknownTest) else tested.get(each))
+        is not None
     )
 
 
@@ -393,28 +404,25 @@ def unit_keys(
         (
             test,
             _keyed(
-                test,
-                found=found[test],
-                covering=(),
-                digests=digests,
-                session=session,
+                test, found=reads, covering=(), digests=digests, session=session
             ),
         )
-        for test in tests
+        for test, reads in found.items()
+        if test in tests
     )
     return FrozenOrderedDict(
         (
             unit,
             _keyed(
                 unit,
-                found=found[unit],
-                covering=FrozenList(
-                    tested[each] if isinstance(each, Unit) else each
-                    for each in covered[unit]
+                found=reads,
+                covering=_covering_keys(
+                    covered.get(unit, FrozenList()), tested=tested
                 ),
                 digests=digests,
                 session=session,
             ),
         )
-        for unit in wanted
+        for unit, reads in found.items()
+        if unit in wanted
     )

@@ -184,10 +184,12 @@ class Keys:
 
     def _noted(self, path: RepoPath, *, content: Digest) -> Recording | None:
         names = file_cases(path, graph=self.session.graph)
-        if names is None:
-            return None
-        return noted_recording(
-            path, content=content, ran=FrozenList(map(self._ran, names))
+        return (
+            noted_recording(
+                path, content=content, ran=FrozenList(map(self._ran, names))
+            )
+            if names is not None
+            else None
         )
 
     def _covering_recordings(
@@ -202,10 +204,11 @@ class Keys:
 
     def _ran(self, name: CaseName) -> CaseRan | None:
         notes = self.librarian.notes
-        case, module = notes.case(name), notes.module(name.module_name)
-        if case is None or module is None:
-            return None
-        return CaseRan(module=module, case=case)
+        match notes.case(name), notes.module(name.module_name):
+            case (None, _) | (_, None):
+                return None
+            case case, module:
+                return CaseRan(module=module, case=case)
 
     def outcomes(
         self, wanted: Iterable[keys.Key]
@@ -213,7 +216,7 @@ class Keys:
         return self.librarian.outcomes.noted(wanted)
 
     def outcome(self, key: keys.Key) -> Noted | None:
-        return self.outcomes((key,))[key]
+        return self.outcomes((key,)).get(key)
 
     def observe(self, key: keys.Key, *, observed: Observed) -> None:
         self.librarian.outcomes.put(key, observed=observed)

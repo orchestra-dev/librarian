@@ -1,7 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
-from typing import Final, TypedDict, final
-lazy from collections.abc import Iterable, Sequence
+from typing import Final, final
+lazy from collections.abc import Iterable
 
 from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedSet
@@ -17,6 +17,7 @@ from librarian.shell.application import (
     recorded,
     share_run,
 )
+from librarian.shell.wire import Listed
 lazy from librarian.core.recordings import Unrecorded
 
 SETUP: Final = Path(__file__).with_name("vitest_setup.mjs")
@@ -24,15 +25,19 @@ RUNS_ENV: Final = "LIBRARIAN_VITEST_RUNS"
 FIRST_LINE: Final = 1
 
 
-class WireStart(TypedDict):
+@final
+@record
+class WireStart:
     file: str
     line: int | None
 
 
-class WireCase(TypedDict):
+@final
+@record
+class WireCase:
     file: str
     test: str | None
-    starts: Sequence[WireStart]
+    starts: Listed[WireStart]
 
 
 CASE: Final = TypeAdapter(WireCase)
@@ -47,32 +52,32 @@ class Started:
 
 
 def _started(start: WireStart) -> Started:
-    match start["line"]:
+    match start.line:
         case None:
             return Started(
-                co_filename=start["file"],
+                co_filename=start.file,
                 co_name=MODULE_CODE,
                 co_firstlineno=FIRST_LINE,
             )
         case line:
             return Started(
-                co_filename=start["file"], co_name="", co_firstlineno=line
+                co_filename=start.file, co_name="", co_firstlineno=line
             )
 
 
 def _codes(case: WireCase) -> FrozenList[Started]:
-    return FrozenList(map(_started, case["starts"]))
+    return FrozenList(map(_started, case.starts))
 
 
 def _module(case: WireCase) -> ModuleRun:
     return ModuleRun(
-        path=Path(case["file"]), codes=_codes(case), opened=FrozenOrderedSet()
+        path=Path(case.file), codes=_codes(case), opened=FrozenOrderedSet()
     )
 
 
 def _case(case: WireCase, *, name: str) -> CaseRun:
     return CaseRun(
-        path=Path(case["file"]),
+        path=Path(case.file),
         test=str(TOPLEVEL),
         case=name,
         codes=_codes(case),
@@ -86,12 +91,12 @@ def _session_runs(lines: Iterable[str]) -> SessionRuns:
     )
     return SessionRuns(
         modules=FrozenList(
-            _module(each) for each in cases if each["test"] is None
+            _module(each) for each in cases if each.test is None
         ),
         cases=FrozenList(
             _case(each, name=name)
             for each in cases
-            if (name := each["test"]) is not None
+            if (name := each.test) is not None
         ),
     )
 

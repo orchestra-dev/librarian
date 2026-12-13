@@ -1238,15 +1238,16 @@ def _case(
 def _module(
     run: ModuleRun | None, *, path: RepoPath, found: Recorded
 ) -> ModuleRecording | UnknownModule:
-    body = found.bodies.get(SymbolId(path=path, qualname=TOPLEVEL))
-    if run is None or body is None:
-        return UnknownModule(path=path)
-    return ModuleRecording(
-        path=path,
-        body=body,
-        symbols=_ran(run.codes, found=found),
-        opened=_data_opened(run.opened, found=found),
-    )
+    match run, found.bodies.get(SymbolId(path=path, qualname=TOPLEVEL)):
+        case (None, _) | (_, None):
+            return UnknownModule(path=path)
+        case ran, body:
+            return ModuleRecording(
+                path=path,
+                body=body,
+                symbols=_ran(ran.codes, found=found),
+                opened=_data_opened(ran.opened, found=found),
+            )
 
 
 def _recording(
