@@ -16,6 +16,7 @@ from librarian.core.symbols import (
     Span,
     SymbolId,
     TopLevel,
+    body_of,
     extract,
     import_lines,
     innermost,
@@ -99,6 +100,25 @@ def function(
     )
 
 
+BOUND: Final = """import json
+import sys
+
+
+def f():
+    return json.dumps(1)
+"""
+
+
+def _bound_body(source: str) -> Digest:
+    found = extract(PY_PATH, source=source.encode())
+    return body_of(entry(found, symbol("a.py::f")))
+
+
+def test_a_body_digest_follows_the_imports_it_uses_and_no_others() -> None:
+    assert _bound_body(BOUND.replace("import sys\n", "")) == _bound_body(BOUND)
+    assert _bound_body(BOUND.replace("import json\n", "")) != _bound_body(BOUND)
+
+
 def test_python_symbols_have_exact_spans_and_hashes() -> None:
     assert FrozenList(
         extract(PY_PATH, source=PY.encode()).values()
@@ -140,13 +160,7 @@ def test_python_symbols_have_exact_spans_and_hashes() -> None:
                 start=Position(line=1, column=0),
                 end=Position(line=20, column=0),
             ),
-            body=joined(
-                b'"""doc"""',
-                b"import os",
-                b"from x import (\n    y,\n)",
-                b"print(f())",
-                b"handlers[0]()",
-            ),
+            body=joined(b'"""doc"""', b"print(f())", b"handlers[0]()"),
         ),
     ))
 

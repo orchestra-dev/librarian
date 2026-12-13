@@ -31,39 +31,23 @@ from librarian.core.observations import (
     Accumulate,
     Kind,
     Refused,
-    Replace,
     Synced,
     merged,
 )
 from librarian.core.outcomes import agreed
-from librarian.core.recordings import (
-    case_ids,
-    case_names,
-    file_name,
-    module_name,
-)
+from librarian.core.recordings import case_names, module_name
 from librarian.shell.wire import (
     WireCaseRun,
-    WireFileCases,
     WireModuleRun,
     WireObserved,
     wire_case,
-    wire_file_cases,
     wire_module,
     wire_observed,
 )
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
-lazy from librarian.core.recordings import (
-    CaseId,
-    CaseName,
-    CaseRecording,
-    FileName,
-    ModuleName,
-    ModuleRecording,
-    Recording,
-)
+lazy from librarian.core.recordings import CaseName, ModuleName, Recording
 
 RECORDER: Final = Signature("librarian", "librarian@localhost")
 ATTEMPTS: Final = 3
@@ -71,13 +55,11 @@ CONTENDED_SECONDS: Final = 60.0
 BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
-RECORDINGS: Final = Kind(name="recordings", merge=Replace())
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
-KINDS: Final = (RECORDINGS, RUNS, OUTCOMES)
+KINDS: Final = (RUNS, OUTCOMES)
 CASE_WIRE: Final = TypeAdapter(WireCaseRun)
 MODULE_WIRE: Final = TypeAdapter(WireModuleRun)
-FILE_CASES_WIRE: Final = TypeAdapter(WireFileCases)
 OBSERVED_WIRE: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 ACCESS_USER: Final = "x-access-token"
@@ -255,23 +237,6 @@ def _about_module(name: ModuleName) -> Digest:
     return _about_names("module", str(name.path), name.body)
 
 
-def _about_file(name: FileName) -> Digest:
-    return _about_names("file", str(name.path), name.content)
-
-
-def _file_note(recording: Recording) -> tuple[str, str]:
-    return (
-        _about_file(file_name(recording)),
-        FILE_CASES_WIRE.dump_json(
-            wire_file_cases(
-                recording.test,
-                content=recording.content,
-                cases=case_ids(recording),
-            )
-        ).decode(),
-    )
-
-
 def _run_lines(recording: Recording) -> FrozenList[tuple[str, str]]:
     module = recording.module
     return FrozenList((
@@ -407,49 +372,16 @@ class RecordingNotes:
     repository: Repository
 
     def put(self, recordings: Sequence[Recording]) -> None:
-        if not recordings:
-            return
-        _noted_at_once(
-            self.repository,
-            kind=RECORDINGS,
-            abouts=FrozenOrderedSet[str](),
-            notes=_replacing(FrozenOrderedDict(map(_file_note, recordings))),
-        )
         lines = group(
             FrozenList(line for each in recordings for line in _run_lines(each))
         )
+        if not lines:
+            return
         _noted_at_once(
             self.repository,
             kind=RUNS,
             abouts=FrozenOrderedSet[str](lines),
             notes=_appending(lines),
-        )
-
-    def _runs[T](self, about: Digest, *, wire: TypeAdapter[T]) -> FrozenList[T]:
-        found = _message(self.repository, about=about, kind=RUNS)
-        return _lines(wire, text=found)
-
-    def case(self, name: CaseName) -> FrozenList[CaseRecording]:
-        found = self._runs(_about_case(name), wire=CASE_WIRE)
-        return FrozenList(each.recording for each in found if each.name == name)
-
-    def cases(self, name: FileName) -> FrozenList[CaseId] | None:
-        found = Single(
-            repository=self.repository, kind=RECORDINGS, wire=FILE_CASES_WIRE
-        ).get(_about_file(name))
-        if found is None or (found.path, found.content) != (
-            name.path,
-            name.content,
-        ):
-            return None
-        return found.case_ids
-
-    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]:
-        found = self._runs(_about_module(name), wire=MODULE_WIRE)
-        return FrozenList(
-            each.recording
-            for each in found
-            if module_name(each.recording) == name
         )
 
 

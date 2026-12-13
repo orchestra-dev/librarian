@@ -96,7 +96,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "19"
+SCHEMA_VERSION: Final = "20"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -203,8 +203,7 @@ CREATE TABLE IF NOT EXISTS graph_recordings (
     run           TEXT NOT NULL,
     module_body   TEXT NOT NULL,
     module_ran    TEXT NOT NULL,
-    module_opened TEXT NOT NULL,
-    module_fingerprint TEXT NOT NULL
+    module_opened TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_cases (
     test   TEXT NOT NULL,
@@ -214,7 +213,6 @@ CREATE TABLE IF NOT EXISTS graph_cases (
     body   TEXT NOT NULL,
     ran    TEXT NOT NULL,
     opened TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
     PRIMARY KEY (test, name)
 ) WITHOUT ROWID;
 """
@@ -270,7 +268,6 @@ class RecordingRow:
     module_body: Digest
     module_ran: Json[Listed[WireId]]
     module_opened: Json[Listed[WirePath]]
-    module_fingerprint: Digest
 
     @property
     def module(self) -> ModuleRecording:
@@ -279,7 +276,6 @@ class RecordingRow:
             body=self.module_body,
             symbols=FrozenOrderedSet(self.module_ran),
             opened=FrozenOrderedSet(self.module_opened),
-            fingerprint=self.module_fingerprint,
         )
 
 
@@ -291,7 +287,6 @@ class CaseRow:
     body: Digest
     ran: Json[Listed[WireId]]
     opened: Json[Listed[WirePath]]
-    fingerprint: Digest
 
     @property
     def case(self) -> CaseRecording:
@@ -301,7 +296,6 @@ class CaseRow:
             body=self.body,
             symbols=FrozenOrderedSet(self.ran),
             opened=FrozenOrderedSet(self.opened),
-            fingerprint=self.fingerprint,
         )
 
 
@@ -1203,9 +1197,9 @@ def _case_name(case: CaseRecording) -> str:
     )
 
 
-RECORDING_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened, module_fingerprint FROM graph_recordings WHERE test = ?"
-RUN_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened, module_fingerprint FROM graph_recordings WHERE run = ? ORDER BY test"
-CASES_SQL: Final = "SELECT symbol, params, body, ran, opened, fingerprint FROM graph_cases WHERE test = ? ORDER BY name"
+RECORDING_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE test = ?"
+RUN_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE run = ? ORDER BY test"
+CASES_SQL: Final = "SELECT symbol, params, body, ran, opened FROM graph_cases WHERE test = ? ORDER BY name"
 PRUNE_CASES: Final = "DELETE FROM graph_cases WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_symbols s WHERE s.id = graph_cases.symbol AND s.body_hash = graph_cases.body)"
 
 
@@ -1465,7 +1459,7 @@ class GraphStore:
         )
         with transaction(self.path) as db:
             _ = db.executemany(
-                "INSERT OR REPLACE INTO graph_recordings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO graph_recordings VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     (
                         str(each.test),
@@ -1475,7 +1469,6 @@ class GraphStore:
                         each.module.body,
                         _ids(each.module.symbols),
                         _paths(map(str, each.module.opened)),
-                        each.module.fingerprint,
                     )
                     for each in recordings
                 ),
@@ -1484,7 +1477,7 @@ class GraphStore:
                 PRUNE_CASES, ((str(each.test),) for each in recordings)
             )
             _ = db.executemany(
-                "INSERT OR REPLACE INTO graph_cases VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO graph_cases VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     (
                         test,
@@ -1494,7 +1487,6 @@ class GraphStore:
                         case.body,
                         _ids(case.symbols),
                         _paths(map(str, case.opened)),
-                        case.fingerprint,
                     )
                     for test, name, case in cases
                 ),

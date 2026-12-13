@@ -104,11 +104,8 @@ def test_a_module_constant_type_is_its_signature() -> None:
     })
 
 
-def test_an_import_is_toplevel_body() -> None:
-    new = BILLING.replace("import math", "import cmath")
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::<toplevel>"): BodyChanged
-    })
+def test_an_import_no_symbol_uses_changes_no_symbol() -> None:
+    assert not kinds(BILLING.replace("import math", "import cmath"))
 
 
 def test_added_and_removed() -> None:

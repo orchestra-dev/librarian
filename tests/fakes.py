@@ -26,12 +26,6 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
-from librarian.core.recordings import (
-    case_ids,
-    case_names,
-    file_name,
-    module_name,
-)
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
@@ -62,15 +56,7 @@ lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import (
-    CaseId,
-    CaseName,
-    CaseRecording,
-    FileName,
-    ModuleName,
-    ModuleRecording,
-    Recording,
-)
+lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Since
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
@@ -181,38 +167,13 @@ class FakeRecordings:
 
 @final
 class FakeNotes:
-    __slots__ = ("_cases", "_files", "_modules")
+    __slots__ = ("shared",)
 
-    def __init__(self, recordings: Iterable[Recording] = ()) -> None:
-        self._cases = FrozenList[tuple[CaseName, CaseRecording]]()
-        self._files = FrozenOrderedDict[FileName, FrozenList[CaseId]]()
-        self._modules = FrozenList[tuple[ModuleName, ModuleRecording]]()
-        self.put(FrozenList(recordings))
+    def __init__(self) -> None:
+        self.shared = FrozenList[Recording]()
 
     def put(self, recordings: Sequence[Recording]) -> None:
-        for each in recordings:
-            module = each.module
-            self._modules = FrozenList(
-                FrozenOrderedSet((
-                    *self._modules,
-                    (module_name(module), module),
-                ))
-            )
-            self._cases = FrozenList(
-                FrozenOrderedSet((*self._cases, *case_names(each).items()))
-            )
-            self._files |= FrozenOrderedDict((
-                (file_name(each), case_ids(each)),
-            ))
-
-    def case(self, name: CaseName) -> FrozenList[CaseRecording]:
-        return FrozenList(ran for found, ran in self._cases if found == name)
-
-    def cases(self, name: FileName) -> FrozenList[CaseId] | None:
-        return self._files.get(name)
-
-    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]:
-        return FrozenList(ran for found, ran in self._modules if found == name)
+        self.shared = FrozenList((*self.shared, *recordings))
 
 
 @final

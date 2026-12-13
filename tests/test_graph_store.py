@@ -17,7 +17,7 @@ from librarian.core.packages import (
     PackageGraph,
     PackageName,
 )
-from librarian.core.recordings import Recording, case_names
+from librarian.core.recordings import Recording
 from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
@@ -232,8 +232,7 @@ def _ran(
     share(graph.shared_of("run"), notes=notes)
     found = graph.recording(TEST_FILE)
     assert found is not None
-    for name, case in case_names(found).items():
-        assert notes.case(name) == FrozenList((case,))
+    assert notes.shared == graph.shared_of("run")
     return FrozenOrderedDict(
         (str(each.test), FrozenOrderedSet(map(str, each.symbols)))
         for each in found.cases

@@ -4,11 +4,12 @@ from functools import total_ordering
 from hashlib import sha256
 from itertools import chain, pairwise
 from typing import Final, NewType, assert_never, final, override
-lazy from collections.abc import Callable, Iterator, Sequence
+lazy from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from tree_sitter import Node
+lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
@@ -18,6 +19,7 @@ from librarian.core.languages import (
     Parsers,
     parse,
     parser_for,
+    preorder,
     spec_for,
     text,
 )
@@ -39,6 +41,8 @@ NAME_PATTERNS: Final = FrozenOrderedSet((
     "list_pattern",
     "list_splat_pattern",
 ))
+WHOLE_MODULE_IMPORTS: Final = FrozenOrderedSet(("future_import_statement",))
+WILDCARD_IMPORTS: Final = FrozenOrderedSet(("wildcard_import", "use_wildcard"))
 RUST_TYPE_WRAPPERS: Final = FrozenOrderedSet((
     "generic_type",
     "scoped_type_identifier",
@@ -512,12 +516,129 @@ def parsed_source(
         span=Span(start=Position(line=1, column=0), end=end),
         body=_hash(b"\n".join(found.loose)),
     )
+    symbols = keyed((*found.symbols, toplevel))
     return ParsedSource(
         path=path,
         spec=spec,
         root=root,
-        symbols=keyed((*found.symbols, toplevel)),
+        symbols=_bound(
+            symbols,
+            binds=_bindings_of(
+                root, symbols=symbols, toplevel=toplevel.id, spec=spec
+            ),
+        ),
     )
+
+
+def _imports(root: Node, *, spec: LanguageSpec) -> FrozenList[Node]:
+    return FrozenList(
+        child for child in root.children if child.type in spec.import_types
+    )
+
+
+def _binds_all(node: Node) -> bool:
+    return node.type in WHOLE_MODULE_IMPORTS or any(
+        each.type in WILDCARD_IMPORTS for each in preorder(node)
+    )
+
+
+def _imported_names(
+    imports: Sequence[Node], *, spec: LanguageSpec
+) -> FrozenOrderedDict[str, FrozenOrderedSet[int]]:
+    return group(
+        FrozenList(
+            (text(each), index)
+            for index, node in enumerate(imports)
+            for each in preorder(node)
+            if each.type in spec.identifier_types
+        )
+    )
+
+
+def _inside(node: Node, *, imports: Sequence[Node]) -> bool:
+    return any(
+        each.start_byte <= node.start_byte < each.end_byte for each in imports
+    )
+
+
+def _owner(
+    node: Node, *, declared: Sequence[Declaration], toplevel: SymbolId
+) -> SymbolId:
+    found = innermost(declared, position=start_of(node))
+    return found.id if found is not None else toplevel
+
+
+def _binds(
+    imports: Sequence[Node], *, used: OrderedSet[int], everywhere: Sequence[int]
+) -> Digest:
+    return _hash(
+        b"\n".join(
+            node.text or b""
+            for index, node in enumerate(imports)
+            if index in used or index in everywhere
+        )
+    )
+
+
+def _bindings_of(
+    root: Node,
+    *,
+    symbols: Mapping[SymbolId, Symbol],
+    toplevel: SymbolId,
+    spec: LanguageSpec,
+) -> FrozenOrderedDict[SymbolId, Digest]:
+    imports = _imports(root, spec=spec)
+    names = _imported_names(imports, spec=spec)
+    declared = declarations(FrozenList(symbols.values()))
+    used = group(
+        FrozenList(
+            (_owner(node, declared=declared, toplevel=toplevel), index)
+            for node in preorder(root)
+            if node.type in spec.identifier_types
+            and text(node) in names
+            and not _inside(node, imports=imports)
+            for index in names.get(text(node), ())
+        )
+    )
+    everywhere = FrozenList(
+        index for index, node in enumerate(imports) if _binds_all(node)
+    )
+    return FrozenOrderedDict(
+        (
+            symbol_id,
+            _binds(imports, used=statements, everywhere=everywhere),
+        )
+        for symbol_id in symbols
+        if (statements := used.get(symbol_id, FrozenOrderedSet()))
+        or everywhere
+    )
+
+
+def _bound(
+    symbols: Mapping[SymbolId, Symbol],
+    *,
+    binds: Mapping[SymbolId, Digest],
+) -> FrozenOrderedDict[SymbolId, Symbol]:
+    return FrozenOrderedDict(
+        (symbol_id, _with_binds(symbol, binds=binds.get(symbol_id)))
+        for symbol_id, symbol in symbols.items()
+    )
+
+
+def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
+    if binds is None:
+        return symbol
+    match symbol:
+        case Function(body=body) | Class(body=body) | Constant(body=body):
+            return replace(symbol, body=_joined((body, binds)))
+        case Contract(signature=signature) | Alias(signature=signature):
+            return replace(symbol, signature=_joined((signature, binds)))
+        case TopLevel(body=body):
+            return replace(symbol, body=_joined((body, binds)))
+        case File():
+            return symbol
+        case _:
+            assert_never(symbol)
 
 
 def extract(
@@ -675,7 +796,10 @@ def _run(scope: Scope, *, run: Run, spec: LanguageSpec, source: bytes) -> Found:
         return Found(
             symbols=FrozenList(),
             loose=FrozenList(
-                _bytes(node, source=source) for node in (*run.lead, run.node)
+                _bytes(node, source=source)
+                for node in (*run.lead, run.node)
+                if scope.parent is not None
+                or node.type not in spec.import_types
             ),
         )
     first = next(iter(run.lead), run.node)
