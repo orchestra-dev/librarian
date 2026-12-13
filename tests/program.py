@@ -9,6 +9,7 @@ from std.record import record
 from librarian.core.agents import Named
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.holds import AgentName, Aspect, Stated
+from librarian.core.scip import indexable
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles
@@ -95,7 +96,7 @@ def write_index(repo: Path, data: bytes) -> None:
     _ = index.write_meta(
         None,
         commands=(),
-        sources=found.checkout.contents(index.indexed_paths()),
+        sources=found.checkout.contents(indexable(index.documents())),
     )
 
 

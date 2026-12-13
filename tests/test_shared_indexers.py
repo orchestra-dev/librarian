@@ -20,8 +20,8 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     SharedInstalls,
     indexer_cache,
+    scip_python_patch,
 )
-from librarian.shell.infrastructure.scip_python import patch
 
 PATCHED: Final = f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
 OTHER_PATCH: Final = "0" * 64
@@ -209,6 +209,6 @@ def test_the_shared_installs_follow_the_user_cache(tmp_path: Path) -> None:
 
 
 def test_the_python_pin_names_the_tag_and_the_patch_it_builds() -> None:
-    assert sha256(patch()).hexdigest() == SCIP_PYTHON_PATCH
-    assert SCIP_PYTHON == f"scip-python@{PATCHED}"
+    assert sha256(scip_python_patch()).hexdigest() == SCIP_PYTHON_PATCH
+    assert f"scip-python@{PATCHED}" == SCIP_PYTHON
     assert SCIP_PYTHON in INDEXER_PINS

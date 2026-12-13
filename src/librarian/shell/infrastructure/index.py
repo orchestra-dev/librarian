@@ -21,11 +21,13 @@ from shutil import rmtree, which
 from subprocess import PIPE, SubprocessError, run
 from sys import executable
 from tempfile import mkdtemp
-from typing import Final, Protocol, assert_never, final
+from typing import Final, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 from pydantic.alias_generators import to_camel
+from pygit2 import Commit, Diff, GitError, init_repository
+from pygit2.enums import ApplyLocation, ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Err, Ok
@@ -49,6 +51,7 @@ from librarian.core.indexers import (
     ENVIRONMENT_FILE,
     PYRIGHT_CONFIG,
     SCIP_PYTHON,
+    SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
     TSCONFIG,
     FailedBuild,
@@ -74,7 +77,6 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.core.symbols import Span
-from librarian.shell.infrastructure.scip_python import build_scip_python
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
     stat_optional,
@@ -382,6 +384,25 @@ NPM_BIN: Final = PurePosixPath("node_modules/.bin")
 NPM_INSTALL: Final = (
     "npm install --no-save --no-audit --no-fund --loglevel=error --prefix"
 )
+SCIP_PYTHON_UPSTREAM: Final = "https://github.com/sourcegraph/scip-python.git"
+SCIP_PYTHON_COMMIT: Final = "3b50a0697bddf623f6d879b53bf66b0656309db3"
+SCIP_PYTHON_REF: Final = f"refs/tags/{SCIP_PYTHON_TAG}"
+PATCHES: Final = "patches"
+SCIP_PYTHON_PATCH_FILE: Final = f"scip-python-{SCIP_PYTHON_TAG}.patch"
+SCIP_PYTHON_SOURCE: Final = "source"
+NPM_DOWNLOADS: Final = ".npm"
+SCIP_PYTHON_WORKSPACES: Final = FrozenList((
+    ".",
+    "packages/pyright-internal",
+    "packages/pyright-scip",
+))
+NPM_CI: Final = "npm ci --ignore-scripts --no-audit --no-fund --loglevel=error"
+WEBPACK: Final = "npx --no-install webpack --mode production"
+SCIP_PYTHON_BUILT: Final = PurePosixPath("packages/pyright-scip")
+SCIP_PYTHON_BUNDLE: Final = FrozenList(("index.js", "dist"))
+SCIP_PYTHON_PACKAGE: Final = PurePosixPath("node_modules/scip-python")
+SCIP_PYTHON_ENTRY: Final = NPM_BIN / "scip-python"
+EXECUTABLE: Final = 0o755
 LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
 LOG_MODE: Final = 0o644
 LAUNCH: Final = (
@@ -503,16 +524,85 @@ class Indexer(Protocol):
 type Install = Callable[[str, Path], None]
 
 
-def npm_install(spec: str, into: Path) -> None:
-    downloads = into / ".npm"
+def _npm(arguments: Sequence[str], *, cwd: Path, downloads: Path) -> None:
     _ = start_process(
         Process(
-            arguments=FrozenList((*split(NPM_INSTALL), str(into), spec)),
-            cwd=into,
+            arguments=FrozenList(arguments),
+            cwd=cwd,
             environment=FrozenOrderedDict(((NPM_CACHE, str(downloads)),)),
             captured=False,
         )
     )
+
+
+def npm_install(spec: str, into: Path) -> None:
+    downloads = into / NPM_DOWNLOADS
+    _npm((*split(NPM_INSTALL), str(into), spec), cwd=into, downloads=downloads)
+    rmtree(downloads, ignore_errors=True)
+
+
+@final
+class UpstreamError(OSError):
+    @override
+    def __str__(self) -> str:
+        return (
+            f"librarian: cannot build scip-python {SCIP_PYTHON_TAG} as commit"
+            f" {SCIP_PYTHON_COMMIT} of {SCIP_PYTHON_UPSTREAM} with its patch"
+        )
+
+
+def scip_python_patch() -> bytes:
+    return (
+        Path(__file__).with_name(PATCHES).joinpath(SCIP_PYTHON_PATCH_FILE)
+    ).read_bytes()
+
+
+def _checked(commit: Commit) -> Commit:
+    if str(commit.id) != SCIP_PYTHON_COMMIT:
+        raise UpstreamError
+    return commit
+
+
+def _patched_source(source: Path) -> None:
+    try:
+        repository = init_repository(str(source))
+        _ = repository.remotes.create_anonymous(SCIP_PYTHON_UPSTREAM).fetch(
+            [f"+{SCIP_PYTHON_REF}:{SCIP_PYTHON_REF}"], depth=1
+        )
+        commit = _checked(
+            repository.revparse_single(SCIP_PYTHON_REF).peel(Commit)
+        )
+        repository.reset(commit.id, ResetMode.HARD)
+        repository.apply(
+            Diff.parse_diff(scip_python_patch()), ApplyLocation.WORKDIR
+        )
+    except GitError as error:
+        raise UpstreamError from error
+
+
+def _bundled(built: Path, *, into: Path) -> None:
+    package = into / SCIP_PYTHON_PACKAGE
+    package.mkdir(parents=True)
+    _ = FrozenList(
+        (built / part).rename(package / part) for part in SCIP_PYTHON_BUNDLE
+    )
+    (package / "index.js").chmod(EXECUTABLE)
+    entry = into / SCIP_PYTHON_ENTRY
+    entry.parent.mkdir(parents=True)
+    entry.symlink_to(Path("..", SCIP_PYTHON_PACKAGE.name, "index.js"))
+
+
+def build_scip_python(_spec: str, into: Path) -> None:
+    source = into / SCIP_PYTHON_SOURCE
+    downloads = into / NPM_DOWNLOADS
+    _patched_source(source)
+    _ = FrozenList(
+        _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
+        for part in SCIP_PYTHON_WORKSPACES
+    )
+    _npm(split(WEBPACK), cwd=source / SCIP_PYTHON_BUILT, downloads=downloads)
+    _bundled(source / SCIP_PYTHON_BUILT, into=into)
+    rmtree(source)
     rmtree(downloads, ignore_errors=True)
 
 
@@ -963,9 +1053,6 @@ class IndexFiles:
 
     def documents(self) -> FrozenList[Document]:
         return unwrapped(decode_index(self.path.read_bytes()))
-
-    def indexed_paths(self) -> FrozenList[str]:
-        return indexable(self.documents())
 
     def write_meta(
         self,

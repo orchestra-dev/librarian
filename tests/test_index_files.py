@@ -261,7 +261,6 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
             "caller.py": CALLER.encode(),
         }),
     )
-    assert files.indexed_paths() == ("billing.py", "caller.py")
     contents = files.contents()
     assert contents.meta == meta
     assert contents.edges
@@ -507,18 +506,21 @@ class CountingIndex:
 @final
 @record
 class ReportingIndex:
+    reporting: str
+    dependencies: bytes = b""
+
     def index(
         self, _root: Path, /, *, output: Path, **_options: object
     ) -> None:
         error = field_bytes(6, field_int(1, 1))
         _ = output.write_bytes(
-            index(doc("billing.py", error), doc("unindexed.py"))
+            index(doc(self.reporting, error), doc("unindexed.py"))
         )
 
     def index_dependency(
         self, _root: Path, /, *, output: Path, **_options: object
     ) -> None:
-        _ = output.write_bytes(b"")
+        _ = output.write_bytes(self.dependencies)
 
 
 def test_a_build_records_the_files_its_index_reports_errors_in(
@@ -530,7 +532,7 @@ def test_a_build_records_the_files_its_index_reports_errors_in(
     built = files.build(
         root,
         plan=_plan("index"),
-        indexer=ReportingIndex(),
+        indexer=ReportingIndex(reporting="billing.py"),
         snapshot=lambda: _taken(root, "billing.py", "unindexed.py"),
     )
     assert isinstance(built, IndexMeta)
