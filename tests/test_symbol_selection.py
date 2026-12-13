@@ -25,6 +25,7 @@ from librarian.core.selection import (
     Under,
     Union,
     UnknownName,
+    Unparsed,
     UsedBy,
     Uses,
     all_symbols,
@@ -33,6 +34,7 @@ from librarian.core.selection import (
     select,
     symbols_of,
     unknown_names,
+    unparsed_in,
 )
 from librarian.core.symbols import (
     Function,
@@ -349,4 +351,42 @@ def test_a_refreshed_repo_selects_what_its_functions_call(
     assert _ids(used) == FrozenList((symbol("b.py::helper"),))
     assert files_of(select(DefinedIn(of=uses), tree=tree, graph=graph)) == (
         FrozenOrderedSet((tracked_file(tree, "b.py"),))
+    )
+
+
+def _unparsed(selection: Selection, *errors: str) -> Unparsed | None:
+    return unparsed_in(
+        selection,
+        errors=FrozenOrderedSet(map(repo_path, errors)),
+        tree=TREE,
+        graph=GRAPH,
+    )
+
+
+def test_a_selection_reaching_a_file_with_a_syntax_error_is_unparsed() -> None:
+    assert _unparsed(One(symbol=LEAF), "lib/c.py") == Unparsed(
+        path=repo_path("lib/c.py")
+    )
+    assert _unparsed(Exactly(file=_file("lib/c.py")), "lib/c.py") == Unparsed(
+        path=repo_path("lib/c.py")
+    )
+
+
+def test_a_selection_away_from_the_syntax_errors_is_parsed() -> None:
+    assert _unparsed(One(symbol=RUN), "lib/c.py") is None
+    assert (
+        _unparsed(Closure(step=Uses(of=One(symbol=RUN), within=EVERYTHING)))
+        is None
+    )
+
+
+def test_a_walk_over_edges_is_unparsed_while_any_file_has_a_syntax_error() -> (
+    None
+):
+    walks = (
+        Uses(of=One(symbol=RUN), within=EVERYTHING),
+        Closure(step=UsedBy(of=One(symbol=LEAF), within=EVERYTHING)),
+    )
+    assert FrozenList(_unparsed(walk, "tests/test_a.py") for walk in walks) == (
+        FrozenList((Unparsed(path=repo_path("tests/test_a.py")),) * 2)
     )

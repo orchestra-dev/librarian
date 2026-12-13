@@ -70,9 +70,11 @@ from librarian.core.scip import (
     index_meta,
     indexable,
     scip_edges,
+    syntax_errors,
     unchanged,
 )
 from librarian.core.symbols import Span
+from librarian.shell.infrastructure.scip_python import build_scip_python
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
     stat_optional,
@@ -86,6 +88,7 @@ lazy from librarian.core.indexers import (
     InferredTsconfig,
 )
 lazy from librarian.core.keys import Version
+lazy from librarian.core.tree import RepoPath
 
 
 @final
@@ -282,6 +285,7 @@ class WireIndexMeta:
     commit: str | None
     files: Listed[WireSnapshot]
     commands: Listed[str]
+    syntax_errors: Listed[WirePath]
 
     @property
     def meta(self) -> IndexMeta:
@@ -289,6 +293,7 @@ class WireIndexMeta:
             commit=self.commit,
             files=FrozenList(each.snapshot for each in self.files),
             commands=self.commands,
+            syntax_errors=self.syntax_errors,
         )
 
 
@@ -297,6 +302,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         commit=meta.commit,
         files=FrozenList(map(_wire_snapshot, meta.files)),
         commands=meta.commands,
+        syntax_errors=meta.syntax_errors,
     )
 
 
@@ -510,6 +516,15 @@ def npm_install(spec: str, into: Path) -> None:
     rmtree(downloads, ignore_errors=True)
 
 
+BUILDS: Final = FrozenOrderedDict[str, Install]((
+    (SCIP_PYTHON, build_scip_python),
+))
+
+
+def pinned_install(spec: str, into: Path) -> None:
+    BUILDS.get(spec, npm_install)(spec, into)
+
+
 @contextmanager
 def _staging(target: Path) -> Generator[Path]:
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -536,7 +551,7 @@ def _published(staging: Path, target: Path) -> None:
 @record
 class SharedInstalls:
     path: Path
-    install: Install = npm_install
+    install: Install = pinned_install
 
     def tool(self, spec: str) -> Path:
         package, _, version = spec.rpartition("@")
@@ -575,7 +590,9 @@ class ProcessIndexer:
 
     def _resolved(self, arguments: Sequence[str]) -> FrozenList[str]:
         match arguments:
-            case ["npx", "--yes", spec, *rest] if spec in SHARED_PINS:
+            case ["npx", "--yes", spec, *rest] | [spec, *rest] if (
+                spec in SHARED_PINS
+            ):
                 return FrozenList((str(self.installs.tool(spec)), *rest))
             case [first, *rest]:
                 return FrozenList((first, *self._resolved(rest)))
@@ -944,8 +961,11 @@ class IndexFiles:
         ))
         return IndexContents(edges=scip_edges(documents, meta=full), meta=full)
 
+    def documents(self) -> FrozenList[Document]:
+        return unwrapped(decode_index(self.path.read_bytes()))
+
     def indexed_paths(self) -> FrozenList[str]:
-        return indexable(unwrapped(decode_index(self.path.read_bytes())))
+        return indexable(self.documents())
 
     def write_meta(
         self,
@@ -953,9 +973,12 @@ class IndexFiles:
         *,
         commands: Sequence[str],
         sources: Mapping[str, bytes],
+        errors: Sequence[RepoPath] = (),
     ) -> IndexMeta:
         return self._recorded_as(
-            index_meta(commit, commands=commands, sources=sources)
+            index_meta(
+                commit, commands=commands, sources=sources, errors=errors
+            )
         )
 
     def _recorded_as(self, meta: IndexMeta) -> IndexMeta:
@@ -1055,7 +1078,8 @@ class IndexFiles:
         _ = self.dependencies_path.write_bytes(
             self._mounted(root, indexer=indexer, taken=taken)
         )
-        indexed = FrozenOrderedSet(self.indexed_paths())
+        documents = self.documents()
+        indexed = FrozenOrderedSet(indexable(documents))
         meta = self.write_meta(
             taken.commit,
             commands=plan.commands,
@@ -1064,6 +1088,7 @@ class IndexFiles:
                 for path, data in taken.sources.items()
                 if path in indexed
             ),
+            errors=syntax_errors(documents),
         )
         self.failed_path.unlink(missing_ok=True)
         return meta

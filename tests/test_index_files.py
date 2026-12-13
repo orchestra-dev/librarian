@@ -13,6 +13,8 @@ from std.record import record
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
     PYTHON_ENVIRONMENT,
+    SCIP_PYTHON_PATCH,
+    SCIP_PYTHON_TAG,
     Build,
     BuildSources,
     FailedBuild,
@@ -43,7 +45,14 @@ from librarian.shell.infrastructure.index import (
     TsconfigOptions,
 )
 from tests.fakes import CallLog
-from tests.scip_fixtures import CALLER, billing_index, doc, index
+from tests.scip_fixtures import (
+    CALLER,
+    billing_index,
+    doc,
+    field_bytes,
+    field_int,
+    index,
+)
 from tests.support import BILLING, entry
 from tools.recordings import recorded
 
@@ -495,6 +504,40 @@ class CountingIndex:
         return len(self.log.calls)
 
 
+@final
+@record
+class ReportingIndex:
+    def index(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        error = field_bytes(6, field_int(1, 1))
+        _ = output.write_bytes(
+            index(doc("billing.py", error), doc("unindexed.py"))
+        )
+
+    def index_dependency(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        _ = output.write_bytes(b"")
+
+
+def test_a_build_records_the_files_its_index_reports_errors_in(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
+    built = files.build(
+        root,
+        plan=_plan("index"),
+        indexer=ReportingIndex(),
+        snapshot=lambda: _taken(root, "billing.py", "unindexed.py"),
+    )
+    assert isinstance(built, IndexMeta)
+    assert [str(path) for path in built.syntax_errors] == ["billing.py"]
+    assert files.built() == built
+
+
 def _rebuilt(
     files: IndexFiles,
     root: Path,
@@ -632,7 +675,11 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
             _process(
                 root,
                 *uv,
-                _tool(tmp_path, "scip-python", "0.6.8"),
+                _tool(
+                    tmp_path,
+                    "scip-python",
+                    f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}",
+                ),
                 "index",
                 "--cwd",
                 work,

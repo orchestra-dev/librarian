@@ -16,6 +16,7 @@ from librarian.core.scip import (
     fields,
     indexable,
     occurrence,
+    syntax_errors,
 )
 from librarian.core.symbols import Position
 from librarian.shell.infrastructure.index import unwrapped
@@ -307,6 +308,32 @@ def test_an_index_reads_only_its_documents() -> None:
         "a.py",
         "b.rs",
     ]
+
+
+def _diagnosed(*severities: int) -> bytes:
+    return b"".join(
+        field_bytes(6, field_int(1, severity) + field_bytes(3, b"Expected"))
+        for severity in severities
+    )
+
+
+def test_an_occurrence_with_an_error_diagnostic_reports_an_error() -> None:
+    assert unwrapped(occurrence(_diagnosed(2, 1))).reports_error
+    assert not unwrapped(occurrence(_diagnosed(2, 3))).reports_error
+    assert not unwrapped(occurrence(field_bytes(2, b"x"))).reports_error
+
+
+def test_syntax_errors_name_the_documents_that_report_an_error() -> None:
+    documents = unwrapped(
+        decode_index(
+            index(
+                doc("clean.py", field_bytes(2, b"x")),
+                doc("broken.py", field_bytes(2, b"x"), _diagnosed(1)),
+                doc("warned.py", _diagnosed(2)),
+            )
+        )
+    )
+    assert [str(path) for path in syntax_errors(documents)] == ["broken.py"]
 
 
 def test_indexable_keeps_documents_in_known_languages() -> None:

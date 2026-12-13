@@ -69,6 +69,9 @@ DOCUMENT_SYMBOLS: Final = 3
 OCCURRENCE_RANGE: Final = 1
 OCCURRENCE_SYMBOL: Final = 2
 OCCURRENCE_ROLES: Final = 3
+OCCURRENCE_DIAGNOSTICS: Final = 6
+DIAGNOSTIC_SEVERITY: Final = 1
+SEVERITY_ERROR: Final = 1
 OCCURRENCE_SINGLE_LINE: Final = 8
 OCCURRENCE_MULTI_LINE: Final = 9
 INFO_SYMBOL: Final = 1
@@ -165,6 +168,7 @@ class Occurrence:
     roles: int
     start: Position
     end: Position
+    reports_error: bool = False
 
     @property
     def is_definition(self) -> bool:
@@ -193,6 +197,10 @@ class Document:
     occurrences: FrozenList[Occurrence]
     implementations: FrozenList[Implementation]
 
+    @property
+    def reports_error(self) -> bool:
+        return any(found.reports_error for found in self.occurrences)
+
 
 @final
 @record
@@ -213,6 +221,7 @@ class IndexMeta:
     commit: str | None
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
+    syntax_errors: FrozenList[RepoPath] = FrozenList()
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
@@ -452,16 +461,37 @@ def _typed_range(found: Sequence[Field]) -> Decoded[FrozenList[int]] | None:
     return None
 
 
+def _severity(diagnostic: bytes) -> Decoded[int]:
+    return _then(
+        fields(diagnostic),
+        step=lambda found: Ok(_int(found, number=DIAGNOSTIC_SEVERITY)),
+    )
+
+
+def _reports_error(found: Sequence[Field]) -> Decoded[bool]:
+    return _then(
+        collected(
+            _severity(diagnostic)
+            for diagnostic in _blobs(found, number=OCCURRENCE_DIAGNOSTICS)
+        ),
+        step=lambda severities: Ok(SEVERITY_ERROR in severities),
+    )
+
+
 def _occurrence(found: Sequence[Field]) -> Decoded[Occurrence]:
     return _then(
         _typed_range(found) or _legacy_range(found),
-        step=lambda values: Ok(
-            Occurrence(
-                symbol=_text(found, number=OCCURRENCE_SYMBOL),
-                roles=_int(found, number=OCCURRENCE_ROLES),
-                start=_span(values).start,
-                end=_span(values).end,
-            )
+        step=lambda values: _then(
+            _reports_error(found),
+            step=lambda error: Ok(
+                Occurrence(
+                    symbol=_text(found, number=OCCURRENCE_SYMBOL),
+                    roles=_int(found, number=OCCURRENCE_ROLES),
+                    start=_span(values).start,
+                    end=_span(values).end,
+                    reports_error=error,
+                )
+            ),
         ),
     )
 
@@ -566,8 +596,21 @@ def indexable(documents: Sequence[Document]) -> FrozenList[str]:
     )
 
 
+def syntax_errors(documents: Sequence[Document]) -> FrozenList[RepoPath]:
+    return FrozenList(
+        path
+        for doc in documents
+        if doc.reports_error
+        and isinstance(path := parse_path(doc.relative_path), RepoPath)
+    )
+
+
 def index_meta(
-    commit: str | None, *, commands: Sequence[str], sources: Mapping[str, bytes]
+    commit: str | None,
+    *,
+    commands: Sequence[str],
+    sources: Mapping[str, bytes],
+    errors: Sequence[RepoPath] = (),
 ) -> IndexMeta:
     return IndexMeta(
         commit=commit,
@@ -577,6 +620,7 @@ def index_meta(
             if isinstance(path := parse_path(text), RepoPath)
         ),
         commands=FrozenList(commands),
+        syntax_errors=FrozenList(errors),
     )
 
 

@@ -1,0 +1,76 @@
+diff --git a/packages/pyright-internal/src/analyzer/sourceFile.ts b/packages/pyright-internal/src/analyzer/sourceFile.ts
+index d14b734..3bbd6cb 100644
+--- a/packages/pyright-internal/src/analyzer/sourceFile.ts
++++ b/packages/pyright-internal/src/analyzer/sourceFile.ts
+@@ -291,6 +291,10 @@ export class SourceFile {
+         return this._isThirdPartyPyTypedPresent;
+     }
+ 
++    getParseDiagnostics(): Diagnostic[] {
++        return this._parseDiagnostics;
++    }
++
+     // Returns a list of cached diagnostics from the latest analysis job.
+     // If the prevVersion is specified, the method returns undefined if
+     // the diagnostics haven't changed.
+diff --git a/packages/pyright-internal/src/parser/parser.ts b/packages/pyright-internal/src/parser/parser.ts
+index 8145efb..9a629f0 100644
+--- a/packages/pyright-internal/src/parser/parser.ts
++++ b/packages/pyright-internal/src/parser/parser.ts
+@@ -1716,7 +1716,9 @@ export class Parser {
+             let typeExpr: ExpressionNode | undefined;
+             let symbolName: IdentifierToken | undefined;
+             if (this._peekTokenType() !== TokenType.Colon) {
+-                typeExpr = this._parseTestExpression(/* allowAssignmentExpression */ true);
++                typeExpr = this._parseTestListAsExpression(ErrorExpressionCategory.MissingExpression, () =>
++                    Localizer.Diagnostic.expectedExpr()
++                );
+ 
+                 if (this._consumeTokenIfKeyword(KeywordType.As)) {
+                     symbolName = this._getTokenIfIdentifier();
+@@ -2829,6 +2831,18 @@ export class Parser {
+     // flow_stmt: break_stmt | continue_stmt | return_stmt | raise_stmt | yield_stmt
+     // import_stmt: import_name | import_from
+     private _parseSmallStatement(): ParseNode {
++        const lazyToken = this._peekToken();
++        const afterLazy = this._peekToken(1);
++        if (
++            lazyToken.type === TokenType.Identifier &&
++            (lazyToken as IdentifierToken).value === 'lazy' &&
++            afterLazy.type === TokenType.Keyword &&
++            ((afterLazy as KeywordToken).keywordType === KeywordType.Import ||
++                (afterLazy as KeywordToken).keywordType === KeywordType.From)
++        ) {
++            this._getNextToken();
++        }
++
+         switch (this._peekKeywordType()) {
+             case KeywordType.Pass:
+                 return this._parsePassStatement();
+diff --git a/packages/pyright-scip/src/indexer.ts b/packages/pyright-scip/src/indexer.ts
+index 09350c6..c143454 100644
+--- a/packages/pyright-scip/src/indexer.ts
++++ b/packages/pyright-scip/src/indexer.ts
+@@ -257,6 +257,22 @@ export class Indexer {
+                     };
+                 }
+ 
++                for (const diagnostic of sourceFile.getParseDiagnostics()) {
++                    const { start, end } = diagnostic.range;
++                    doc.occurrences.push(
++                        new scip.Occurrence({
++                            range: [start.line, start.character, end.line, end.character],
++                            diagnostics: [
++                                new scip.Diagnostic({
++                                    severity: scip.Severity.Error,
++                                    message: diagnostic.message,
++                                    source: 'pyright',
++                                }),
++                            ],
++                        })
++                    );
++                }
++
+                 if (doc.occurrences.length === 0) {
+                     console.log(`file:${filepath} had no occurrences`);
+                     return;

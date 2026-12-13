@@ -1,6 +1,6 @@
 from typing import Final, NewType, final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core import symbols
@@ -53,6 +53,7 @@ class KeySession:
     digests: FrozenOrderedDict[RepoPath, FileDigest]
     provenance: Provenance
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
+    syntax_errors: FrozenOrderedSet[RepoPath] = FrozenOrderedSet()
 
     def content(self, path: RepoPath) -> Digest | None:
         found = self.digests.get(path)

@@ -109,6 +109,16 @@ class UnknownName:
 
 @final
 @record
+class Unparsed:
+    path: RepoPath
+
+    @override
+    def __str__(self) -> str:
+        return f"the index reports a syntax error in {self.path}"
+
+
+@final
+@record
 class Defines:
     of: Selection
 
@@ -718,6 +728,41 @@ def unknown_names(
         for name in _names(selection)
         if not _named(name, graph=graph)
     )
+
+
+def _walks_edges(selection: Selection) -> bool:
+    return isinstance(selection, Uses | UsedBy) or any(
+        map(_walks_edges, _inner(selection))
+    )
+
+
+def _path_of(node: Node) -> RepoPath:
+    match node:
+        case File(path=path):
+            return path
+        case Setting(file=file):
+            return file.path
+        case _:
+            return node.id.path
+
+
+def unparsed_in(
+    selection: Selection,
+    *,
+    errors: OrderedSet[RepoPath],
+    tree: FileTree,
+    graph: Graph,
+) -> Unparsed | None:
+    if not errors:
+        return None
+    if _walks_edges(selection):
+        return Unparsed(path=next(iter(errors)))
+    found = (
+        path
+        for node in select(selection, tree=tree, graph=graph)
+        if (path := _path_of(node)) in errors
+    )
+    return next((Unparsed(path=path) for path in found), None)
 
 
 def _kept(selection: OfLanguage | OfRole, *, file: File) -> bool:

@@ -20,9 +20,11 @@ from librarian.core.selection import (
     Under,
     Union,
     UnknownName,
+    Unparsed,
     Uses,
     all_symbols,
     unknown_names,
+    unparsed_in,
 )
 from librarian.core.tree import Directory, NotADirectory, Untracked
 from librarian.core.units import (
@@ -272,7 +274,7 @@ def _covering(
             return FrozenList()
 
 
-type Unkeyable = Unreached | UnknownName | UnknownTest
+type Unkeyable = Unreached | UnknownName | Unparsed | UnknownTest
 type UnitKey = Key | Unkeyable
 
 
@@ -285,23 +287,38 @@ def _unknown(reads: Sequence[Read], *, graph: Graph) -> UnknownName | None:
     return next(unknown, None)
 
 
+def _unparsed(reads: Sequence[Read], *, session: KeySession) -> Unparsed | None:
+    unparsed = (
+        unparsed_in(
+            read.selection,
+            errors=session.syntax_errors,
+            tree=session.tree,
+            graph=session.graph,
+        )
+        for read in reads
+    )
+    return next((found for found in unparsed if found is not None), None)
+
+
 def _reads(
     unit: Unit, *, ran: Mapping[CaseName, CaseRan], session: KeySession
-) -> FrozenList[Read] | Unreached | UnknownName:
+) -> FrozenList[Read] | Unreached | UnknownName | Unparsed:
     name = recorded_case(unit, graph=session.graph)
     found = ran.get(name) if name is not None else None
     match unit_reads(unit, ran=found, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case reads:
-            missing = _unknown(reads, graph=session.graph)
+            missing = _unknown(reads, graph=session.graph) or _unparsed(
+                reads, session=session
+            )
             return missing if missing is not None else reads
 
 
 def _keyed(
     unit: Unit,
     *,
-    found: Sequence[Read] | Unreached | UnknownName,
+    found: Sequence[Read] | Unreached | UnknownName | Unparsed,
     covering: Sequence[UnitKey],
     digests: Mapping[Read, Key],
     session: KeySession,
@@ -311,7 +328,8 @@ def _keyed(
             Unsupported()
             | Untracked()
             | NotADirectory()
-            | UnknownName() as failed
+            | UnknownName()
+            | Unparsed() as failed
         ):
             return failed
         case reads:

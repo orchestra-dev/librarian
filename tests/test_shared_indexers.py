@@ -1,4 +1,5 @@
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from typing import Final, final
 
@@ -6,15 +7,26 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
-from librarian.core.indexers import SCIP_PYTHON, SCIP_TYPESCRIPT, IndexPlan
+from librarian.core.indexers import (
+    INDEXER_PINS,
+    SCIP_PYTHON,
+    SCIP_PYTHON_PATCH,
+    SCIP_PYTHON_TAG,
+    SCIP_TYPESCRIPT,
+    IndexPlan,
+)
 from librarian.shell.infrastructure.index import (
     Process,
     ProcessIndexer,
     SharedInstalls,
     indexer_cache,
 )
+from librarian.shell.infrastructure.scip_python import patch
 
-BUMPED: Final = "@sourcegraph/scip-python@9.9.9"
+PATCHED: Final = f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
+OTHER_PATCH: Final = "0" * 64
+REPATCHED: Final = f"{SCIP_PYTHON_TAG}-{OTHER_PATCH}"
+BUMPED: Final = f"scip-python@{REPATCHED}"
 
 
 @final
@@ -94,7 +106,7 @@ def test_an_install_is_kept_per_indexer_and_version(tmp_path: Path) -> None:
         tmp_path
         / "shared"
         / "scip-python"
-        / "0.6.8"
+        / PATCHED
         / "node_modules"
         / ".bin"
         / "scip-python"
@@ -107,7 +119,7 @@ def test_an_interrupted_install_is_not_used_and_installs_again(
     shared = tmp_path / "shared"
     with pytest.raises(KeyboardInterrupt):
         _ = SharedInstalls(path=shared, install=Interrupted()).tool(SCIP_PYTHON)
-    assert not (shared / "scip-python" / "0.6.8").exists()
+    assert not (shared / "scip-python" / PATCHED).exists()
     installer = _installer(tmp_path)
     assert (
         SharedInstalls(path=shared, install=installer)
@@ -121,7 +133,7 @@ def test_a_lost_rename_uses_the_winners_install(tmp_path: Path) -> None:
     shared = tmp_path / "shared"
     winner = _installer(tmp_path)
     loser = SharedInstalls(path=shared, install=winner)
-    target = shared / "scip-python" / "0.6.8"
+    target = shared / "scip-python" / PATCHED
 
     def racing(spec: str, into: Path) -> None:
         winner(spec, into)
@@ -130,7 +142,7 @@ def test_a_lost_rename_uses_the_winners_install(tmp_path: Path) -> None:
     tool = SharedInstalls(path=shared, install=racing).tool(SCIP_PYTHON)
     assert tool == loser.tool(SCIP_PYTHON)
     assert FrozenList(path.name for path in target.parent.iterdir()) == (
-        FrozenList(("0.6.8",))
+        FrozenList((PATCHED,))
     )
 
 
@@ -147,7 +159,10 @@ def test_bumping_one_pin_installs_only_that_one(tmp_path: Path) -> None:
         BUMPED,
     ))
     versions = (tmp_path / "shared" / "scip-python").iterdir()
-    assert sorted(path.name for path in versions) == ["0.6.8", "9.9.9"]
+    assert sorted(path.name for path in versions) == sorted((
+        PATCHED,
+        REPATCHED,
+    ))
 
 
 def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
@@ -191,3 +206,9 @@ def test_the_shared_installs_follow_the_user_cache(tmp_path: Path) -> None:
     assert indexer_cache(FrozenOrderedDict()) == (
         Path.home() / ".cache" / "librarian" / "indexers"
     )
+
+
+def test_the_python_pin_names_the_tag_and_the_patch_it_builds() -> None:
+    assert sha256(patch()).hexdigest() == SCIP_PYTHON_PATCH
+    assert SCIP_PYTHON == f"scip-python@{PATCHED}"
+    assert SCIP_PYTHON in INDEXER_PINS

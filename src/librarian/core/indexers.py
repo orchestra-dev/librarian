@@ -20,7 +20,11 @@ TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
 TYPE_ROOTS: Final = "node_modules/@types"
 EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
-SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
+SCIP_PYTHON_TAG: Final = "v0.6.8"
+SCIP_PYTHON_PATCH: Final = (
+    "ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772"
+)
+SCIP_PYTHON: Final = f"scip-python@{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 1"
 RUST_TOOLCHAIN: Final = "stable"
@@ -106,7 +110,7 @@ PYTHON_INDEXER: Final = Indexer(
     language="python",
     tool=Tool.NPX,
     setup=FrozenList(),
-    command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
+    command=f"{SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
     suffixes=PYTHON_SOURCES,
     names=FrozenOrderedSet(),
     needs_tsconfig=False,

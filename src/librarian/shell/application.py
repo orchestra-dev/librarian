@@ -467,6 +467,14 @@ class Recorded:
         )
 
 
+def _indexed(built: IndexMeta | None) -> Indexed | NameMatched:
+    match built:
+        case None:
+            return NameMatched()
+        case _:
+            return Indexed(commands=built.commands)
+
+
 def _start(code: Code, *, path: RepoPath) -> Start:
     if code.co_name == MODULE_CODE:
         return ModuleStart(path=path)
@@ -770,6 +778,7 @@ class Librarian:
         environment: Environment,
     ) -> KeySession:
         rows = self.graph.file_imports(packages)
+        built = self.index.built()
         return KeySession(
             tree=tree,
             graph=Graph.of(
@@ -787,17 +796,13 @@ class Librarian:
             provenance=Provenance(
                 key_format=KEY_FORMAT,
                 indexers=INDEXER_PINS,
-                index=self._indexed(),
+                index=_indexed(built),
             ),
             manifests=configs.manifests,
+            syntax_errors=FrozenOrderedSet(
+                built.syntax_errors if built is not None else ()
+            ),
         )
-
-    def _indexed(self) -> Indexed | NameMatched:
-        match self.index.built():
-            case None:
-                return NameMatched()
-            case built:
-                return Indexed(commands=built.commands)
 
     def keys(
         self, *, since: Since | None = None
@@ -1199,10 +1204,9 @@ def _datum(
     if relative is None or relative not in tracked:
         return None
     match parse_path(relative):
-        case RepoPath() as path if (
-            language_of(path) != Language.PYTHON
-            and not is_bytecode(path)
-        ):
+        case RepoPath() as path if language_of(
+            path
+        ) != Language.PYTHON and not is_bytecode(path):
             return path
         case _:
             return None

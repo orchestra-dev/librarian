@@ -19,6 +19,7 @@ from librarian.core.selection import (
     Named,
     Settings,
     UnknownName,
+    Unparsed,
     import_graph,
 )
 from librarian.core.settings import KeyPath, config_settings, key_path
@@ -159,7 +160,12 @@ def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
     )
 
 
-def _session(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> KeySession:
+def _session(
+    texts: Mapping[str, str],
+    *,
+    edges: Sequence[Edge],
+    syntax_errors: Iterable[str] = (),
+) -> KeySession:
     return KeySession(
         tree=file_tree(FrozenList(map(repo_path, texts))),
         graph=_graph(texts, edges=edges),
@@ -167,6 +173,7 @@ def _session(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> KeySession:
             (repo_path(path), regular(text)) for path, text in texts.items()
         ),
         provenance=PROVENANCE,
+        syntax_errors=FrozenOrderedSet(map(repo_path, syntax_errors)),
     )
 
 
@@ -176,8 +183,13 @@ def _keys(
     recordings: Mapping[RepoPath, Recording] = NO_RECORDINGS,
     outcomes: FakeOutcomes | None = None,
     noted: Iterable[Recording] | None = None,
+    syntax_errors: Iterable[str] = (),
 ) -> Keys:
-    session = _session(FrozenOrderedDict((*TEXTS.items(), *edits)), edges=edges)
+    session = _session(
+        FrozenOrderedDict((*TEXTS.items(), *edits)),
+        edges=edges,
+        syntax_errors=syntax_errors,
+    )
     base = _session(TEXTS, edges=edges)
     stamped = FrozenOrderedDict(
         (path, recorded_on(each, session=base))
@@ -575,7 +587,9 @@ def test_a_run_that_read_bytecode_stops_covering() -> None:
             repo_path(TEST_HELPER),
             _recording(
                 TEST_HELPER,
-                _case(TEST_HELPER, "test_helper", "helper", opened=BYTECODE_READ),
+                _case(
+                    TEST_HELPER, "test_helper", "helper", opened=BYTECODE_READ
+                ),
             ),
         ),
     ))
@@ -641,6 +655,16 @@ def _interfaced(keys: Keys) -> FrozenOrderedDict[str, UnitKey]:
     return FrozenOrderedDict(
         (path, entry(keyed, unit)) for path, unit in wanted.items()
     )
+
+
+def test_units_reading_a_file_with_a_syntax_error_are_unparsed() -> None:
+    keys = _keys(syntax_errors=(LIB,))
+    unparsed = Unparsed(path=repo_path(LIB))
+    assert _interfaced(keys) == FrozenOrderedDict(
+        (path, unparsed) for path in INTERFACED
+    )
+    assert _spanning(keys, _in(keys, LIB)) == unparsed
+    assert isinstance(_spanning(keys, _in(keys, "a.py")), str)
 
 
 def _changed(
