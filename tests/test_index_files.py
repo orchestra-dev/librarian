@@ -26,6 +26,7 @@ from librarian.shell import version
 from librarian.shell.infrastructure.index import (
     CONFIG,
     ENVIRONMENT,
+    NPM_BIN,
     PACKAGES,
     REBUILD,
     TSCONFIG_FILE,
@@ -37,6 +38,7 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     PyrightFile,
     PythonEnvironment,
+    SharedInstalls,
     TsconfigFile,
     TsconfigOptions,
 )
@@ -125,11 +127,19 @@ def _indexer(
     tmp_path: Path, starter: FakeStarter | None = None
 ) -> ProcessIndexer:
     return ProcessIndexer(
-        cache=tmp_path / "cache",
+        installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
         workdir=tmp_path / "work",
         version=VERSION,
         start=starter or _starter(tmp_path),
     )
+
+
+def _installed(spec: str, into: Path) -> None:
+    _ = (spec, into)
+
+
+def _tool(tmp_path: Path, name: str, version: str) -> str:
+    return str(tmp_path / "shared" / name / version / NPM_BIN / name)
 
 
 def _project(tmp_path: Path) -> Path:
@@ -148,15 +158,11 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
     )
 
 
-def _process(
-    tmp_path: Path, root: Path, *arguments: str, captured: bool = False
-) -> Process:
+def _process(root: Path, *arguments: str, captured: bool = False) -> Process:
     return Process(
         arguments=FrozenList(arguments),
         cwd=root,
-        environment=FrozenOrderedDict((
-            ("npm_config_cache", str(tmp_path / "cache")),
-        )),
+        environment=FrozenOrderedDict(),
         captured=captured,
     )
 
@@ -178,8 +184,8 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
         database, override=str(tmp_path / "x.scip"), cache=cache
     )
     assert chosen == IndexFiles(path=tmp_path / "x.scip", cache=shared)
-    assert ProcessIndexer.beside(database) == ProcessIndexer(
-        cache=tmp_path / "db" / "indexers",
+    assert ProcessIndexer.beside(database, installs=cache) == ProcessIndexer(
+        installs=SharedInstalls(path=cache),
         workdir=tmp_path / "db" / "scip-python",
         version=version.VERSION,
     )
@@ -191,9 +197,6 @@ def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     assert files.meta_path == out / "index.scip.json"
     assert files.lock_path == out / "index.scip.lock"
     assert files.log_path == out / "index.scip.log"
-    assert _indexer(tmp_path).environment == FrozenOrderedDict((
-        ("npm_config_cache", str(tmp_path / "cache")),
-    ))
 
 
 def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
@@ -270,13 +273,13 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     starter = _starter(
         tmp_path,
         FrozenOrderedDict({
-            _process(tmp_path, root, "setup", "--fast"): Reply(),
-            _process(
-                tmp_path, root, "first", "proj", OUTPUT, _part(tmp_path, 0)
-            ): Reply(output=ONE),
-            _process(
-                tmp_path, root, "second", OUTPUT, _part(tmp_path, 1)
-            ): Reply(output=TWO),
+            _process(root, "setup", "--fast"): Reply(),
+            _process(root, "first", "proj", OUTPUT, _part(tmp_path, 0)): Reply(
+                output=ONE
+            ),
+            _process(root, "second", OUTPUT, _part(tmp_path, 1)): Reply(
+                output=TWO
+            ),
         }),
     )
     meta = files.build(
@@ -317,11 +320,11 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     starter = _starter(
         tmp_path,
         FrozenOrderedDict({
-            _process(tmp_path, root, "environment", captured=True): Reply(
+            _process(root, "environment", captured=True): Reply(
                 stdout=ENVIRONMENT.dump_json(environment).decode()
             ),
             _process(
-                tmp_path, root, "index", str(work), OUTPUT, _part(tmp_path, 0)
+                root, "index", str(work), OUTPUT, _part(tmp_path, 0)
             ): Reply(output=b"index"),
         }),
     )
@@ -378,7 +381,7 @@ def _failing(process: Process) -> str:
 
 def _failing_indexer(tmp_path: Path) -> ProcessIndexer:
     return ProcessIndexer(
-        cache=tmp_path / "cache",
+        installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
         workdir=tmp_path / "work",
         version=VERSION,
         start=_failing,
@@ -410,7 +413,7 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     starter = _starter(
         tmp_path,
         FrozenOrderedDict({
-            _process(tmp_path, root, "index", OUTPUT, _part(tmp_path, 0)): (
+            _process(root, "index", OUTPUT, _part(tmp_path, 0)): (
                 Reply(output=ONE)
             )
         }),
@@ -617,7 +620,7 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
         tmp_path,
         FrozenOrderedDict({
             _process(
-                tmp_path, root, *uv, *split(PYTHON_ENVIRONMENT), captured=True
+                root, *uv, *split(PYTHON_ENVIRONMENT), captured=True
             ): Reply(
                 stdout=ENVIRONMENT.dump_json(
                     PythonEnvironment(
@@ -627,12 +630,9 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
                 ).decode()
             ),
             _process(
-                tmp_path,
                 root,
                 *uv,
-                "npx",
-                "--yes",
-                "@sourcegraph/scip-python@0.6.8",
+                _tool(tmp_path, "scip-python", "0.6.8"),
                 "index",
                 "--cwd",
                 work,
@@ -668,11 +668,8 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
         tmp_path,
         FrozenOrderedDict({
             _process(
-                tmp_path,
                 root,
-                "npx",
-                "--yes",
-                "@sourcegraph/scip-typescript@0.6.2",
+                _tool(tmp_path, "scip-typescript", "0.6.2"),
                 "index",
                 OUTPUT,
                 _part(tmp_path, 0),
@@ -707,7 +704,6 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
         tmp_path,
         FrozenOrderedDict({
             _process(
-                tmp_path,
                 root,
                 "rustup",
                 "component",
@@ -717,7 +713,6 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                 "rust-analyzer",
             ): Reply(),
             _process(
-                tmp_path,
                 root,
                 "rustup",
                 "run",

@@ -17,9 +17,10 @@ from os import (
 )
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
-from shutil import which
+from shutil import rmtree, which
 from subprocess import PIPE, SubprocessError, run
 from sys import executable
+from tempfile import mkdtemp
 from typing import Final, Protocol, assert_never, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
@@ -47,6 +48,8 @@ from librarian.core.indexers import (
     CHECKOUT_LINK,
     ENVIRONMENT_FILE,
     PYRIGHT_CONFIG,
+    SCIP_PYTHON,
+    SCIP_TYPESCRIPT,
     TSCONFIG,
     FailedBuild,
     Tool,
@@ -366,7 +369,14 @@ LOCK: Final = "index.lock"
 CACHE_ENV: Final = "XDG_CACHE_HOME"
 HOME_CACHE: Final = ".cache"
 DEPENDENCY_CACHE: Final = "librarian/deps"
+INDEXER_CACHE: Final = "librarian/indexers"
 NPM_CACHE: Final = "npm_config_cache"
+NPX_RUN: Final = FrozenList(("npx", "--yes"))
+SHARED_PINS: Final = FrozenOrderedSet((SCIP_PYTHON, SCIP_TYPESCRIPT))
+NPM_BIN: Final = PurePosixPath("node_modules/.bin")
+NPM_INSTALL: Final = (
+    "npm install --no-save --no-audit --no-fund --loglevel=error --prefix"
+)
 LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
 LOG_MODE: Final = 0o644
 LAUNCH: Final = (
@@ -485,6 +495,57 @@ class Indexer(Protocol):
     ) -> None: ...
 
 
+type Install = Callable[[str, Path], None]
+
+
+def npm_install(spec: str, into: Path) -> None:
+    downloads = into / ".npm"
+    _ = start_process(
+        Process(
+            arguments=FrozenList((*split(NPM_INSTALL), str(into), spec)),
+            cwd=into,
+            environment=FrozenOrderedDict(((NPM_CACHE, str(downloads)),)),
+            captured=False,
+        )
+    )
+    rmtree(downloads, ignore_errors=True)
+
+
+@contextmanager
+def _staging(target: Path) -> Generator[Path]:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(mkdtemp(prefix=f".{target.name}-", dir=target.parent))
+    try:
+        yield staging
+    finally:
+        rmtree(staging, ignore_errors=True)
+
+
+def _published(staging: Path, target: Path) -> None:
+    try:
+        _ = staging.rename(target)
+    except OSError:
+        if not target.is_dir():
+            raise
+
+
+@final
+@record
+class SharedInstalls:
+    path: Path
+    install: Install = npm_install
+
+    def tool(self, spec: str) -> Path:
+        package, _, version = spec.rpartition("@")
+        name = PurePosixPath(package).name
+        target = self.path / name / version
+        if not target.is_dir():
+            with _staging(target) as staging:
+                self.install(spec, staging)
+                _published(staging, target)
+        return target / NPM_BIN / name
+
+
 @final
 @record
 class Target:
@@ -496,29 +557,46 @@ class Target:
 @final
 @record
 class ProcessIndexer:
-    cache: Path
+    installs: SharedInstalls
     workdir: Path
     version: Version
     start: Start = start_process
 
     @classmethod
-    def beside(cls, database: Path) -> ProcessIndexer:
+    def beside(cls, database: Path, *, installs: Path) -> ProcessIndexer:
         return cls(
-            cache=database.with_name("indexers"),
+            installs=SharedInstalls(path=installs),
             workdir=database.with_name("scip-python"),
             version=VERSION,
         )
 
-    @property
-    def environment(self) -> FrozenOrderedDict[str, str]:
-        return FrozenOrderedDict(((NPM_CACHE, str(self.cache)),))
+    def _resolved(self, arguments: Sequence[str]) -> FrozenList[str]:
+        found = next(
+            (
+                at
+                for at in range(len(arguments) - len(NPX_RUN))
+                if FrozenList(arguments[at : at + len(NPX_RUN)]) == NPX_RUN
+                and arguments[at + len(NPX_RUN)] in SHARED_PINS
+            ),
+            None,
+        )
+        match found:
+            case None:
+                return FrozenList(arguments)
+            case at:
+                spec = arguments[at + len(NPX_RUN)]
+                return FrozenList((
+                    *arguments[:at],
+                    str(self.installs.tool(spec)),
+                    *arguments[at + len(NPX_RUN) + 1 :],
+                ))
 
     def _started(self, command: str, *, root: Path, captured: bool) -> str:
         return self.start(
             Process(
-                arguments=FrozenList(split(command)),
+                arguments=self._resolved(split(command)),
                 cwd=root,
-                environment=self.environment,
+                environment=FrozenOrderedDict(),
                 captured=captured,
             )
         )
@@ -641,9 +719,16 @@ def _stat_stamp(found: stat_result) -> str:
     return f"{found.st_mtime_ns}:{found.st_size}"
 
 
+def _cache_base(environment: Mapping[str, str]) -> Path:
+    return Path(environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE))
+
+
 def dependency_cache(environment: Mapping[str, str]) -> Path:
-    base = environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE)
-    return Path(base) / DEPENDENCY_CACHE
+    return _cache_base(environment) / DEPENDENCY_CACHE
+
+
+def indexer_cache(environment: Mapping[str, str]) -> Path:
+    return _cache_base(environment) / INDEXER_CACHE
 
 
 @final

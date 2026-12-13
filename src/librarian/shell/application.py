@@ -119,6 +119,7 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
     dependency_cache,
+    indexer_cache,
 )
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.notes import (
@@ -507,7 +508,9 @@ class Librarian:
                         override=environment.get(INDEX_ENV),
                         cache=dependency_cache(environment),
                     ),
-                    indexer=ProcessIndexer.beside(path),
+                    indexer=ProcessIndexer.beside(
+                        path, installs=indexer_cache(environment)
+                    ),
                     indexers=environment.get(INDEXER_ENV),
                 )
 
