@@ -594,10 +594,11 @@ OBSERVE_SECONDS: Final = 10.0
 
 
 def _notes_commits(repository: Repository) -> int:
-    found = repository.references.get(OUTCOMES_REF)
-    if found is None:
-        return 0
-    return sum(1 for _ in repository.walk(found.peel(Commit).id))
+    match repository.references.get(OUTCOMES_REF):
+        case None:
+            return 0
+        case found:
+            return sum(1 for _ in repository.walk(found.peel(Commit).id))
 
 
 def test_many_outcomes_observed_at_once_write_one_notes_commit(

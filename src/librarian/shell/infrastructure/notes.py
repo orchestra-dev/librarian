@@ -158,20 +158,24 @@ def _observed(text: str) -> FrozenList[Observed]:
     return FrozenList(each.observed for each in noted)
 
 
+def _tips(repository: Repository, *, ref: str) -> FrozenList[Commit]:
+    match repository.references.get(ref):
+        case None:
+            return FrozenList()
+        case found:
+            return FrozenList((found.peel(Commit),))
+
+
 def _noted_at_once(
     repository: Repository, *, kind: Kind, notes: Mapping[str, str]
 ) -> None:
     ref = _ref(kind)
-    tip = _tip(repository, ref=ref)
-    kept = (
-        _leaves(repository[tip].peel(Tree), prefix="")
-        if tip is not None
-        else ()
-    )
+    tips = _tips(repository, ref=ref)
     tree = repository.TreeBuilder()
-    for about, entry in kept:
-        if about not in notes:
-            tree.insert(about, entry.id, FileMode.BLOB)
+    for tip in tips:
+        for name, entry in _leaves(tip.peel(Tree), prefix=""):
+            if name not in notes:
+                tree.insert(name, entry.id, FileMode.BLOB)
     for about, text in notes.items():
         tree.insert(about, repository.create_blob(text), FileMode.BLOB)
     _ = repository.create_commit(
@@ -180,7 +184,7 @@ def _noted_at_once(
         RECORDER,
         f"Note {kind.name}",
         tree.write(),
-        list[Oid](() if tip is None else (tip,)),
+        list[Oid](tip.id for tip in tips),
     )
 
 
