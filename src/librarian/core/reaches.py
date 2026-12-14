@@ -27,6 +27,7 @@ from librarian.core.selection import (
     Closure,
     Defines,
     Exactly,
+    Locked,
     One,
     Reached,
     Settings,
@@ -180,6 +181,7 @@ def _interface(
             )
             return FrozenList((
                 Read(selection=own, aspect=Aspect.BODY),
+                Read(selection=Locked(of=own), aspect=Aspect.BODY),
                 *(
                     Read(selection=selection, aspect=aspect)
                     for aspect in (Aspect.SIGNATURE, Aspect.MEMBERS)
