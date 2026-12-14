@@ -244,7 +244,7 @@ class Reach:
 def _covered(target: Target, *, closures: Closures) -> int:
     match target:
         case SymbolId():
-            return own((target,), closures=closures)
+            return own(FrozenList((target,)), closures=closures)
         case _:
             parts = target.parts
             return own(
@@ -329,7 +329,9 @@ def test_reads(
 
 
 def declared_reaching(symbol: SymbolId, *, reach: Reach) -> int:
-    return _reaching(closure((symbol,), closures=reach.backward), reach=reach)
+    return _reaching(
+        closure(FrozenList((symbol,)), closures=reach.backward), reach=reach
+    )
 
 
 def _reaching(found: int, *, reach: Reach) -> int:
@@ -338,7 +340,7 @@ def _reaching(found: int, *, reach: Reach) -> int:
         FrozenList(
             by
             for by, targets in reach.snapshot.declarations.reads.items()
-            if not own((by,), closures=backward) & found
+            if not own(FrozenList((by,)), closures=backward) & found
             and any(covering.get(target, 0) & found for target in targets)
         ),
         closures=backward,

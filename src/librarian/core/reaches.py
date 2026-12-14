@@ -368,7 +368,7 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
         file=file,
         setup=_setup_paths(file, tree=snapshot.tree),
         cases=FrozenOrderedDict(
-            (name.test, own((name.test,), closures=reach.forward))
+            (name.test, own(FrozenList((name.test,)), closures=reach.forward))
             for name in names
         )
         if names is not None

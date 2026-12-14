@@ -3,7 +3,6 @@ from itertools import accumulate, compress, pairwise, repeat
 from typing import final
 lazy from collections.abc import (
     Callable,
-    Collection,
     Iterable,
     Mapping,
     Sequence,
@@ -11,6 +10,7 @@ lazy from collections.abc import (
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+lazy from std.collections import OrderedCollection
 
 from librarian.core.grouping import group
 lazy from librarian.core.symbols import SymbolId
@@ -90,11 +90,11 @@ def _reached(seed: SymbolId, *, closures: Closures) -> int:
     )
 
 
-def closure(seeds: Collection[SymbolId], *, closures: Closures) -> int:
+def closure(seeds: OrderedCollection[SymbolId], *, closures: Closures) -> int:
     return _gathered(seeds, mask=partial(_reached, closures=closures))
 
 
-def own(symbols: Collection[SymbolId], *, closures: Closures) -> int:
+def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
     bits = closures.bits
     return _gathered(symbols, mask=lambda symbol: bits.get(symbol, 0))
 
