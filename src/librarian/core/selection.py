@@ -30,7 +30,6 @@ from librarian.core.settings import Entry, Setting
 from librarian.core.symbols import (
     TOPLEVEL,
     Class,
-    Constant,
     SymbolId,
     TopLevel,
     scope_of,
@@ -1015,25 +1014,24 @@ def _toplevels(
 def _imported(symbol: Symbol | None, *, graph: Graph) -> Iterator[SymbolId]:
     match symbol:
         case TopLevel(path=path):
-            return chain(
-                (
-                    each.id
-                    for each in graph.defines.get(path, ())
-                    if isinstance(each, Constant)
-                ),
-                _toplevels(path, links=graph.files.imports),
-            )
+            return _toplevels(path, links=graph.files.imports)
         case _:
             return iter(())
 
 
-def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
+def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     found = graph.by_id.get(symbol)
     return chain(
         (edge.dst for edge in graph.uses.get(symbol, ())),
         _members_of(symbol, graph=graph) if isinstance(found, Class) else (),
         _module_of(symbol, graph=graph),
-        _imported(found, graph=graph),
+    )
+
+
+def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
+    return chain(
+        _in_module(symbol, graph=graph),
+        _imported(graph.by_id.get(symbol), graph=graph),
     )
 
 
@@ -1047,7 +1045,6 @@ def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
             for each in graph.defines.get(symbol.path, ())
             if isinstance(found, TopLevel) and each.id != symbol
         ),
-        _module_of(symbol, graph=graph) if isinstance(found, Constant) else (),
         _toplevels(symbol.path, links=graph.files.importers)
         if isinstance(found, TopLevel)
         else (),
@@ -1125,6 +1122,20 @@ def relation_links(
                 allowed=allowed,
                 links=_used(kinds=kinds, sites=sites, graph=graph),
             )
+        case _:
+            assert_never(relation)
+
+
+def digest_links(relation: Relation, *, tree: FileTree, graph: Graph) -> Links:
+    match relation:
+        case Followed():
+            return lambda symbol: _step(
+                (symbol,),
+                allowed=lambda found: found in graph.by_id,
+                links=partial(_in_module, graph=graph),
+            )
+        case Over():
+            return relation_links(relation, tree=tree, graph=graph)
         case _:
             assert_never(relation)
 

@@ -66,7 +66,6 @@ EDITED_RATES: Final = '{"vat": 1.25, "service": 2.0}\n'
 REACHING_RATES: Final = FrozenOrderedSet((
     "pytest:tests/test_billing.py::test_total",
     "pytest:tests/test_billing.py::test_quote",
-    "pytest:tests/test_billing.py::test_lazy_first",
 ))
 SAMPLE: Final = FrozenList((
     "tests/test_billing.py::test_total",

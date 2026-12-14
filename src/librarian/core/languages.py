@@ -49,6 +49,7 @@ class LanguageSpec:
     member_fields: FrozenOrderedDict[str, str] = NO_FIELDS
     identifier_types: FrozenOrderedSet[str] = IDENTIFIERS
     import_types: FrozenOrderedSet[str] = NO_TYPES
+    import_modifiers: FrozenOrderedSet[str] = NO_TYPES
     literal_types: FrozenOrderedSet[str] = NO_TYPES
     naming: Naming = Naming.NAME_FIELD
     body_field: str = "body"
@@ -74,6 +75,7 @@ PYTHON: Final = LanguageSpec(
         "import_from_statement",
         "future_import_statement",
     )),
+    import_modifiers=FrozenOrderedSet(("lazy",)),
     literal_types=FrozenOrderedSet(("string",)),
 )
 

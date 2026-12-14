@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -298,7 +298,9 @@ def _fixture_uses(
     )
 
 
-def _snapshot(*edits: tuple[str, str]) -> Snapshot:
+def _snapshot(
+    *edits: tuple[str, str], imports: Sequence[FileImport] = IMPORTS
+) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
     found = FrozenList(
@@ -308,7 +310,7 @@ def _snapshot(*edits: tuple[str, str]) -> Snapshot:
         for each in extract(repo_path(path), source=text.encode()).values()
     )
     graph = Graph.of(
-        import_graph(IMPORTS, tree=tree),
+        import_graph(imports, tree=tree),
         symbols=found,
         edges=(*EDGES, *_fixture_uses(texts, tree=tree)),
         configs=Configs.of(
@@ -425,9 +427,44 @@ def test_a_raise_in_an_imported_package_init_rekeys_its_importers() -> None:
     assert _rekeyed((PACKAGE_INIT, "raise RuntimeError\n")) == TESTED
 
 
-def test_a_constant_no_test_reads_in_an_imported_module_rekeys_it() -> None:
+def test_an_unread_constant_in_an_imported_module_rekeys_nothing() -> None:
     edited = entry(TEXTS, READY).replace("ready()\n", "1 / 0\n")
-    assert _rekeyed((READY, edited)) == TESTED
+    assert _rekeyed((READY, edited)) == ()
+
+
+def test_a_constant_added_to_a_reached_module_rekeys_nothing() -> None:
+    added = 'LIMIT = list("abc")\n\n\ntype Size'
+    assert _rekeyed(_calc("type Size", added)) == ()
+
+
+def test_a_lazy_import_added_to_a_reached_module_rekeys_nothing() -> None:
+    added = "import json\nlazy import sys\n"
+    assert _rekeyed(_calc("import json\n", added)) == ()
+
+
+def _imported(*added: FileImport) -> FrozenList[str]:
+    before = _test_keys(_snapshot())
+    after = _test_keys(_snapshot(imports=(*IMPORTS, *added)))
+    return FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    )
+
+
+def test_importing_a_module_the_tests_already_run_rekeys_nothing() -> None:
+    assert _imported(FileImport(path=TESTS, target=READY)) == ()
+
+
+def test_importing_a_module_no_test_ran_rekeys_its_importers() -> None:
+    assert _imported(FileImport(path=CALC, target="other.py")) == TESTED
+
+
+def test_a_name_added_to_a_used_import_rekeys_nothing() -> None:
+    assert _rekeyed(_calc("import json\n", "import json, sys\n")) == ()
+
+
+def test_a_used_name_bound_to_another_module_rekeys_its_users() -> None:
+    renamed = _calc("import json\n", "import ujson as json\n")
+    assert _rekeyed(renamed) == ("test_double",)
 
 
 def test_a_module_imported_for_its_side_effects_rekeys_its_importers() -> None:
@@ -675,11 +712,10 @@ def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
-def test_what_an_import_runs_has_its_importers_as_candidates() -> None:
+def test_what_only_an_unread_constant_calls_has_no_candidates() -> None:
     snapshot = _snapshot()
     ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
-    found = candidates(ready, keying=keying(snapshot))
-    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
+    assert not candidates(ready, keying=keying(snapshot))
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:

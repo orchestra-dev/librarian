@@ -542,15 +542,42 @@ def _binds_all(node: Node) -> bool:
     )
 
 
+def bound_name(name: Node) -> str:
+    match name.type:
+        case "aliased_import":
+            return text(name.child_by_field_name("alias") or name)
+        case _:
+            head, _, _ = text(name).partition(".")
+            return head
+
+
+def _import_bindings(
+    node: Node, *, spec: LanguageSpec
+) -> FrozenList[tuple[str, bytes]]:
+    module = node.child_by_field_name("module_name")
+    source = (module.text or b"") if module is not None else b""
+    match node.children_by_field_name("name"):
+        case []:
+            return FrozenList(
+                (text(each), node.text or b"")
+                for each in preorder(node)
+                if each.type in spec.identifier_types
+            )
+        case names:
+            return FrozenList(
+                (bound_name(name), b" ".join((source, name.text or b"")))
+                for name in names
+            )
+
+
 def _imported_names(
     imports: Sequence[Node], *, spec: LanguageSpec
-) -> FrozenOrderedDict[str, FrozenOrderedSet[int]]:
+) -> FrozenOrderedDict[str, FrozenOrderedSet[bytes]]:
     return group(
         FrozenList(
-            (text(each), index)
-            for index, node in enumerate(imports)
-            for each in preorder(node)
-            if each.type in spec.identifier_types
+            binding
+            for node in imports
+            for binding in _import_bindings(node, spec=spec)
         )
     )
 
@@ -564,7 +591,7 @@ def _inside(node: Node, *, imports: Sequence[Node]) -> bool:
 def _uses_import(
     node: Node,
     *,
-    names: Mapping[str, OrderedSet[int]],
+    names: Mapping[str, OrderedSet[bytes]],
     imports: Sequence[Node],
     spec: LanguageSpec,
 ) -> bool:
@@ -582,16 +609,8 @@ def _owner(
     return found.id if found is not None else toplevel
 
 
-def _binds(
-    imports: Sequence[Node], *, used: OrderedSet[int], everywhere: Sequence[int]
-) -> Digest:
-    return _hash(
-        b"\n".join(
-            node.text or b""
-            for index, node in enumerate(imports)
-            if index in used or index in everywhere
-        )
-    )
+def _binds(used: OrderedSet[bytes], *, everywhere: Sequence[bytes]) -> Digest:
+    return _hash(b"\n".join((*sorted(used), *everywhere)))
 
 
 def _bindings_of(
@@ -606,22 +625,19 @@ def _bindings_of(
     declared = declarations(FrozenList(symbols.values()))
     used = group(
         FrozenList(
-            (_owner(node, declared=declared, toplevel=toplevel), index)
+            (_owner(node, declared=declared, toplevel=toplevel), binding)
             for node in preorder(root)
             if _uses_import(node, names=names, imports=imports, spec=spec)
-            for index in names.get(text(node), ())
+            for binding in names.get(text(node), ())
         )
     )
     everywhere = FrozenList(
-        index for index, node in enumerate(imports) if _binds_all(node)
+        node.text or b"" for node in imports if _binds_all(node)
     )
     return FrozenOrderedDict(
-        (
-            symbol_id,
-            _binds(imports, used=statements, everywhere=everywhere),
-        )
+        (symbol_id, _binds(bindings, everywhere=everywhere))
         for symbol_id in symbols
-        if (statements := used.get(symbol_id, FrozenOrderedSet())) or everywhere
+        if (bindings := used.get(symbol_id, FrozenOrderedSet())) or everywhere
     )
 
 
@@ -801,6 +817,16 @@ def _scope(
     )
 
 
+def _importing(node: Node, *, spec: LanguageSpec) -> bool:
+    following = node.next_sibling
+    return node.type in spec.import_types or (
+        node.is_error
+        and text(node) in spec.import_modifiers
+        and following is not None
+        and following.type in spec.import_types
+    )
+
+
 def _run(scope: Scope, *, run: Run, spec: LanguageSpec, source: bytes) -> Found:
     found = _declarations(scope, child=run.node, spec=spec, source=source)
     if not found:
@@ -809,8 +835,7 @@ def _run(scope: Scope, *, run: Run, spec: LanguageSpec, source: bytes) -> Found:
             loose=FrozenList(
                 _bytes(node, source=source)
                 for node in (*run.lead, run.node)
-                if scope.parent is not None
-                or node.type not in spec.import_types
+                if scope.parent is not None or not _importing(node, spec=spec)
             ),
         )
     first = next(iter(run.lead), run.node)

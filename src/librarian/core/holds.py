@@ -20,9 +20,9 @@ from librarian.core.selection import (
     Union,
     Uses,
     all_symbols,
+    digest_links,
     files_of,
     locked_settings,
-    relation_links,
     rooted,
     rooted_starts,
     select,
@@ -689,7 +689,7 @@ def _walked(
         if (found := rooted(read.selection)) is not None
     )
     linking = FrozenOrderedDict(
-        (relation, relation_links(relation, tree=tree, graph=graph))
+        (relation, digest_links(relation, tree=tree, graph=graph))
         for relation in FrozenOrderedSet(
             found.relation for found in rooted_reads.values()
         )

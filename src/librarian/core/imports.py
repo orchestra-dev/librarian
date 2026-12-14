@@ -24,6 +24,7 @@ from librarian.core.packages import Package, PackageGraph, PackageName
 from librarian.core.symbols import (
     TOPLEVEL,
     SymbolId,
+    bound_name,
     declarations,
     innermost,
     start_of,
@@ -156,19 +157,11 @@ def _relative(
     return _climb(path, levels=level - 1), parts
 
 
-def _bound(name: Node) -> str:
-    match name.type:
-        case "aliased_import":
-            return text(name.child_by_field_name("alias") or name)
-        case _:
-            return next(iter(_dotted(name)), text(name))
-
-
 def _from_binds(node: Node) -> Binding:
     if any(child.type == "wildcard_import" for child in node.named_children):
         return WHOLE_MODULE
     return FrozenOrderedSet(
-        _bound(name) for name in node.children_by_field_name("name")
+        bound_name(name) for name in node.children_by_field_name("name")
     )
 
 
@@ -217,7 +210,7 @@ def _python(path: str, *, node: Node) -> FrozenList[_Candidate]:
                 _Candidate(
                     target=target,
                     anchor=Anchor.SOURCES,
-                    binds=FrozenOrderedSet((_bound(name),)),
+                    binds=FrozenOrderedSet((bound_name(name),)),
                 )
                 for name in node.children_by_field_name("name")
                 for target in _modules(_dotted(name), forms=PYTHON_MODULE)

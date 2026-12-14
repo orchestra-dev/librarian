@@ -50,7 +50,7 @@ from librarian.core.selection import (
     unparsed_in,
 )
 from librarian.core.settings import ROOT_KEY, ConfigKey, Named
-from librarian.core.symbols import TOPLEVEL, SymbolId
+from librarian.core.symbols import Constant, SymbolId, TopLevel
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -198,11 +198,11 @@ def _interface(
             assert_never(subject)
 
 
-def _toplevel(path: RepoPath, *, graph: Graph) -> FrozenList[One]:
+def _setup_symbols(path: RepoPath, *, graph: Graph) -> FrozenList[Symbol]:
     return FrozenList(
-        One(symbol=found)
-        for found in (graph.by_id.get(SymbolId(path=path, qualname=TOPLEVEL)),)
-        if found is not None
+        each
+        for each in graph.defines.get(path, ())
+        if isinstance(each, TopLevel | Constant)
     )
 
 
@@ -258,7 +258,11 @@ def _test_reads(
     )
     seeds = FrozenList((
         seed,
-        *(each for path in setup for each in _toplevel(path, graph=graph)),
+        *(
+            One(symbol=each)
+            for path in setup
+            for each in _setup_symbols(path, graph=graph)
+        ),
     ))
     return FrozenList((
         *test_reads(seeds, reach=reach),
@@ -402,17 +406,22 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
 def keying(snapshot: Snapshot) -> Keying:
     reach = reach_of(snapshot)
     forward = reach.forward
+    tests = FrozenList(
+        _test_file(node, reach=reach)
+        for node in snapshot.tree.nodes.values()
+        if isinstance(node, File)
+        and collected_file(node, collection=snapshot.collection)
+    )
+    setup = FrozenOrderedSet(path for test in tests for path in test.setup)
     return Keying(
         reach=reach,
-        tests=FrozenList(
-            _test_file(node, reach=reach)
-            for node in snapshot.tree.nodes.values()
-            if isinstance(node, File)
-            and collected_file(node, collection=snapshot.collection)
-        ),
-        toplevels=own(
+        tests=tests,
+        toplevels=reach.modules
+        | own(
             FrozenList(
-                each for each in forward.order if each.qualname == TOPLEVEL
+                each.id
+                for path in setup
+                for each in _setup_symbols(path, graph=snapshot.graph)
             ),
             closures=forward,
         ),
