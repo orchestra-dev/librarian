@@ -1,7 +1,13 @@
 from functools import partial
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Callable, Iterable, Iterator, Sequence
+lazy from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -989,13 +995,27 @@ def _module_of(symbol: SymbolId, *, graph: Graph) -> FrozenList[SymbolId]:
     )
 
 
+def _toplevels(
+    path: RepoPath,
+    *,
+    links: Mapping[RepoPath, FrozenOrderedSet[RepoPath]],
+) -> Iterator[SymbolId]:
+    return (
+        SymbolId(path=linked, qualname=TOPLEVEL)
+        for linked in links.get(path, NO_LINKS)
+    )
+
+
 def _imported(symbol: Symbol | None, *, graph: Graph) -> Iterator[SymbolId]:
     match symbol:
         case TopLevel(path=path):
-            return (
-                each.id
-                for each in graph.defines.get(path, ())
-                if isinstance(each, Constant)
+            return chain(
+                (
+                    each.id
+                    for each in graph.defines.get(path, ())
+                    if isinstance(each, Constant)
+                ),
+                _toplevels(path, links=graph.files.imports),
             )
         case _:
             return iter(())
@@ -1022,6 +1042,9 @@ def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
             if isinstance(found, TopLevel) and each.id != symbol
         ),
         _module_of(symbol, graph=graph) if isinstance(found, Constant) else (),
+        _toplevels(symbol.path, links=graph.files.importers)
+        if isinstance(found, TopLevel)
+        else (),
     )
 
 

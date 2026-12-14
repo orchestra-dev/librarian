@@ -23,7 +23,12 @@ from librarian.core.mutants import (
 from librarian.core.outcomes import Finding
 from librarian.core.packages import PackageName
 from librarian.core.reaches import candidates, keying, unit_keys
-from librarian.core.selection import Graph, Unparsed, import_graph
+from librarian.core.selection import (
+    FileImport,
+    Graph,
+    Unparsed,
+    import_graph,
+)
 from librarian.core.settings import config_settings
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -59,8 +64,13 @@ CALC: Final = "pkg/calc.py"
 CONFTEST: Final = "tests/conftest.py"
 TESTS_INIT: Final = "tests/__init__.py"
 TESTS: Final = "tests/test_calc.py"
+PACKAGE_INIT: Final = "pkg/__init__.py"
+READY: Final = "pkg/ready.py"
+EFFECTS: Final = "pkg/effects.py"
 CALC_TEXT: Final = """import json
+import pkg.effects
 from os import path
+from pkg.ready import N_READY
 
 
 type Size = int
@@ -87,7 +97,10 @@ def double(value):
 def triple(value):
     return value * 3
 """
-TESTS_TEXT: Final = """@pytest.mark.parametrize("value", [1, 2])
+TESTS_TEXT: Final = """from pkg.calc import Box, double
+
+
+@pytest.mark.parametrize("value", [1, 2])
 def test_double(value):
     assert double(value) == str(value * 2)
 
@@ -137,7 +150,9 @@ version = "0.1"
 TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (PYPROJECT, PYPROJECT_TEXT),
     (UV_LOCK, UV_LOCK_TEXT),
-    ("pkg/__init__.py", ""),
+    (PACKAGE_INIT, ""),
+    (READY, "def ready():\n    return 1\n\n\nN_READY = ready()\n"),
+    (EFFECTS, 'print("registered")\n'),
     (CALC, CALC_TEXT),
     ("other.py", "def unrelated():\n    return 0\n"),
     (CONFTEST, "import pytest\n\nSEED = 1\n"),
@@ -168,6 +183,12 @@ EDGES: Final = (
     _edge(f"{CALC}::Box", f"{CALC}::Base", kind=EdgeKind.IMPLEMENTS),
     _edge(f"{CALC}::Box.size", f"{CALC}::Size", kind=EdgeKind.TYPE),
     _edge(f"{CONFTEST}::SEED", f"{CALC}::triple", kind=EdgeKind.CALL),
+    _edge(f"{READY}::N_READY", f"{READY}::ready", kind=EdgeKind.CALL),
+)
+IMPORTS: Final = (
+    FileImport(path=TESTS, target=CALC),
+    FileImport(path=CALC, target=READY),
+    FileImport(path=CALC, target=EFFECTS),
 )
 
 
@@ -181,7 +202,7 @@ def _snapshot(*edits: tuple[str, str]) -> Snapshot:
         for each in extract(repo_path(path), source=text.encode()).values()
     )
     graph = Graph.of(
-        import_graph((), tree=tree),
+        import_graph(IMPORTS, tree=tree),
         symbols=found,
         edges=EDGES,
         configs=Configs.of(
@@ -286,6 +307,25 @@ def test_a_syntax_error_in_a_tests_closure_leaves_it_unparsed() -> None:
 
 def test_a_syntax_error_outside_every_closure_keeps_the_keys() -> None:
     assert _broken("other.py") == _test_keys(_snapshot())
+
+
+def test_a_syntax_error_in_an_imported_module_leaves_it_unparsed() -> None:
+    assert _broken(READY) == FrozenOrderedDict(
+        (name, Unparsed(path=repo_path(READY))) for name in TESTED
+    )
+
+
+def test_a_raise_in_an_imported_package_init_rekeys_its_importers() -> None:
+    assert _rekeyed((PACKAGE_INIT, "raise RuntimeError\n")) == TESTED
+
+
+def test_a_constant_no_test_reads_in_an_imported_module_rekeys_it() -> None:
+    edited = entry(TEXTS, READY).replace("ready()\n", "1 / 0\n")
+    assert _rekeyed((READY, edited)) == TESTED
+
+
+def test_a_module_imported_for_its_side_effects_rekeys_its_importers() -> None:
+    assert _rekeyed((EFFECTS, "raise ImportError\n")) == TESTED
 
 
 def test_a_body_edit_rekeys_the_tests_whose_closure_reaches_it() -> None:
@@ -401,6 +441,13 @@ def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
     found = candidates(triple, keying=keying(snapshot))
+    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
+
+
+def test_what_an_import_runs_has_its_importers_as_candidates() -> None:
+    snapshot = _snapshot()
+    ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
+    found = candidates(ready, keying=keying(snapshot))
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 

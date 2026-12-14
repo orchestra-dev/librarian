@@ -64,9 +64,10 @@ REVERSED: Final = (
 PLAIN: Final = FrozenOrderedDict[str, str]()
 RATES: Final = "shop/rates.json"
 EDITED_RATES: Final = '{"vat": 1.25, "service": 2.0}\n'
-NAMING_RATES: Final = FrozenOrderedSet((
+REACHING_RATES: Final = FrozenOrderedSet((
     "pytest:tests/test_billing.py::test_total",
     "pytest:tests/test_billing.py::test_quote",
+    "pytest:tests/test_billing.py::test_lazy_first",
 ))
 SAMPLE: Final = FrozenList((
     "tests/test_billing.py::test_total",
@@ -406,8 +407,8 @@ def _rerun(origin: Path, base: Path) -> Rerun:
     )
     clone = _cloned(origin, base / "rerun" / SHOP)
     _sync(clone, environment)
-    lazy = clone / "shop/lazy.py"
-    _ = lazy.write_text(lazy.read_text().replace("SCALE = 3", "SCALE = 4"))
+    other = clone / "tests/test_other.py"
+    _ = other.write_text(other.read_text().replace("== 3", "== 4"))
     _untracked(clone)
     return Rerun(
         keyed=_keyed(clone, environment),
@@ -526,11 +527,11 @@ def test_git_config_caches_and_files_outside_the_index_change_no_key(
     assert checkouts.configured == checkouts.used
 
 
-def test_a_data_edit_rekeys_only_the_tests_that_name_it(
+def test_a_data_edit_rekeys_only_the_tests_that_reach_it(
     checkouts: Checkouts,
 ) -> None:
     changed = _changed(checkouts.used, checkouts.edited)
-    assert _tests(changed) == NAMING_RATES
+    assert _tests(changed) == REACHING_RATES
     assert checkouts.edited_elsewhere == checkouts.edited
 
 
