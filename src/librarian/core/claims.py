@@ -1,12 +1,12 @@
 from dataclasses import field, replace
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.agents import Named, Session, Subagent, name_of
+from librarian.core.agents import Named, Session, Subagent, name_of, session_of
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -50,6 +50,7 @@ from librarian.core.tree import RepoPath, Role, classify, parse_path
 lazy from librarian.core.agents import Identity, SessionId
 lazy from librarian.core.holds import (
     Claim,
+    ClaimSubjects,
     Commit,
     Conflict,
     HoldId,
@@ -150,21 +151,11 @@ def owns(owner: Owner, *, held: Held) -> bool:
         case ByName(agent=agent):
             return held.agent == agent
         case InSession(session=session, worktree=worktree):
-            return held.worktree == worktree and _in(
-                session, holder=held.holder
+            return (
+                held.worktree == worktree and session_of(held.holder) == session
             )
         case _:
             assert_never(owner)
-
-
-def _in(session: SessionId, *, holder: Identity) -> bool:
-    match holder:
-        case Session(id=found) | Subagent(session=found):
-            return found == session
-        case Named():
-            return False
-        case _:
-            assert_never(holder)
 
 
 @final
@@ -395,10 +386,52 @@ def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
     )
 
 
-def plan_commit(
+def _subjects(
+    live: Iterable[Held], *, snapshot: Snapshot
+) -> FrozenOrderedDict[Hold, ClaimSubjects]:
+    tree, graph = snapshot.tree, snapshot.graph
+    return FrozenOrderedDict(
+        (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
+        for hold in (hold_of(held, tree=tree) for held in live)
+    )
+
+
+def _against(
+    claim: Claim, *, snapshot: Snapshot, live: Iterable[Held]
+) -> FrozenList[Conflict]:
+    return conflicts(
+        claim,
+        subjects=claim_subjects(
+            claim, tree=snapshot.tree, graph=snapshot.graph
+        ),
+        holds=_subjects(live, snapshot=snapshot),
+    )
+
+
+def check_commit(
     agent: AgentName,
     *,
     owner: Owner,
+    terms: Terms,
+    snapshot: Snapshot,
+    live: Sequence[Held],
+) -> ClaimResult:
+    refused = next(filter(None, map(_refused, terms.edits)), None)
+    if refused is not None:
+        return ClaimResult(
+            granted=FrozenList(), conflicts=FrozenList(), error=str(refused)
+        )
+    found = _against(
+        claim_of(agent, terms=terms, tree=snapshot.tree),
+        snapshot=snapshot,
+        live=(held for held in live if not owns(owner, held=held)),
+    )
+    return ClaimResult(granted=FrozenList(), conflicts=found, error=None)
+
+
+def _granted(
+    agent: AgentName,
+    *,
     terms: Terms,
     snapshot: Snapshot,
     live: Sequence[Held],
@@ -406,22 +439,12 @@ def plan_commit(
     refused = next(filter(None, map(_refused, terms.edits)), None)
     if refused is not None:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(refused))
-    tree, graph = snapshot.tree, snapshot.graph
-    own = FrozenOrderedSet(held.id for held in live if owns(owner, held=held))
-    holds = FrozenOrderedDict(
-        (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
-        for hold in (hold_of(held, tree=tree) for held in live)
-    )
+    holds = _subjects(live, snapshot=snapshot)
     mine = FrozenOrderedSet(
         write
         for hold, subjects in holds.items()
-        if hold.id in own
+        if hold.claim.holder.name == agent
         for write in subjects.writes
-    )
-    others = FrozenOrderedDict(
-        (hold, subjects)
-        for hold, subjects in holds.items()
-        if hold.id not in own
     )
     asked = replace(
         terms,
@@ -433,12 +456,8 @@ def plan_commit(
     )
     if not asked.size:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
-    claim = claim_of(agent, terms=asked, tree=tree)
-    if found := conflicts(
-        claim,
-        subjects=claim_subjects(claim, tree=tree, graph=graph),
-        holds=others,
-    ):
+    claim = claim_of(agent, terms=asked, tree=snapshot.tree)
+    if found := _against(claim, snapshot=snapshot, live=live):
         return ClaimPlan(grant=None, conflicts=found, error=None)
     return ClaimPlan(
         grant=Grant(
@@ -457,13 +476,7 @@ def plan_claim(
     live: Sequence[Held],
     cap: int,
 ) -> ClaimPlan:
-    planned = plan_commit(
-        agent,
-        owner=ByName(agent=agent),
-        terms=terms,
-        snapshot=snapshot,
-        live=live,
-    )
+    planned = _granted(agent, terms=terms, snapshot=snapshot, live=live)
     match planned.grant:
         case None:
             return planned

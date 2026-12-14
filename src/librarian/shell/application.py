@@ -31,10 +31,10 @@ from librarian.core.check import (
 from librarian.core.claims import (
     ClaimResult,
     Terms,
+    check_commit,
     dropped,
     owner_of,
     plan_claim,
-    plan_commit,
     released,
     resolve,
     touching,
@@ -1069,29 +1069,34 @@ class Librarian:
             listing, scan=partial(environment, root, listing=listing)
         )
 
-    def _check(
-        self,
-        agent: Identity,
-        *,
-        change: Proposed,
-        plan: Callable[[Terms], Planner],
-    ) -> Decision:
+    def _check(self, agent: Identity, *, change: Proposed) -> Decision:
         if not change.edits:
-            return decide(
-                change.changes,
-                result=ClaimResult(
-                    granted=FrozenList(), conflicts=FrozenList(), error=None
-                ),
-            )
+            return decide(change.changes, result=_NOTHING)
         return decide(
             change.changes,
             result=self._planned(
                 agent,
-                plan=plan(
-                    Terms(edits=change.edits, reads=FrozenList(), intent=Auto())
-                ),
+                plan=_capped(_auto(change.edits), agent=name_of(agent)),
             ),
         )
+
+    def _committable(
+        self, author: AgentName, *, owner: Owner, change: Proposed
+    ) -> ClaimResult:
+        if not change.edits:
+            return _NOTHING
+        match self._holding():
+            case InvalidPath() as invalid:
+                return replace(_NOTHING, error=str(invalid))
+            case opened:
+                checked = check_commit(
+                    author,
+                    owner=owner,
+                    terms=_auto(change.edits),
+                    snapshot=opened.session,
+                    live=self.holds.active(),
+                )
+                return replace(checked, unlinked=opened.unlinked)
 
     def _check_edit(
         self, request: WriteRequest, *, path: str, current: bytes | None
@@ -1105,7 +1110,6 @@ class Librarian:
                 return self._check(
                     request.agent,
                     change=_proposed(path, old=current, new=content),
-                    plan=partial(_capped, agent=name_of(request.agent)),
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
@@ -1142,10 +1146,9 @@ class Librarian:
         staged = self._staged(paths)
         author = name_of(committer)
         owner = owner_of(committer, worktree=self._worktree())
-        decision = self._check(
-            committer,
-            change=staged,
-            plan=partial(_uncapped, agent=author, owner=owner),
+        decision = decide(
+            staged.changes,
+            result=self._committable(author, owner=owner, change=staged),
         )
         if decision.allowed and notify and staged.changes:
             _ = self._notify(author, owner=owner, edits=staged.edits)
@@ -1306,15 +1309,18 @@ def _within[T](start: Path, *, opened: Callable[[Path], T | None]) -> T | None:
             return opened(checkout.root)
 
 
+_NOTHING: Final = ClaimResult(
+    granted=FrozenList(), conflicts=FrozenList(), error=None
+)
+
+
+def _auto(edits: Sequence[Edit]) -> Terms:
+    return Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto())
+
+
 def _capped(terms: Terms, *, agent: AgentName) -> Planner:
     return lambda snapshot, live, cap: plan_claim(
         agent, terms=terms, snapshot=snapshot, live=live, cap=cap
-    )
-
-
-def _uncapped(terms: Terms, *, agent: AgentName, owner: Owner) -> Planner:
-    return lambda snapshot, live, _: plan_commit(
-        agent, owner=owner, terms=terms, snapshot=snapshot, live=live
     )
 
 

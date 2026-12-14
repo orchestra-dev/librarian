@@ -15,6 +15,7 @@ ToolUseId = NewType("ToolUseId", str)
 @record
 class Named:
     name: AgentName
+    session: SessionId | None = None
 
 
 @final
@@ -50,6 +51,18 @@ def identity(
             return Subagent(session=found, agent=agent)
         case found:
             return found
+
+
+def session_of(agent: Identity) -> SessionId | None:
+    match agent:
+        case (
+            Session(id=session)
+            | Subagent(session=session)
+            | Named(session=session)
+        ):
+            return session
+        case _:
+            assert_never(agent)
 
 
 def name_of(agent: Identity) -> AgentName:

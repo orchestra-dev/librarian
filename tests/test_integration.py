@@ -153,14 +153,13 @@ def test_a_hold_reads_no_same_named_symbol_of_another_file(
     assert claim(found, "a", Aspect.SIGNATURE, symbol("caller.py::total")).ok
 
 
-def test_a_subagents_commit_holds_in_its_own_name(repo: Path) -> None:
+def test_a_subagents_commit_holds_nothing(repo: Path) -> None:
     found = librarian_at(make_repo(repo))
     _ = (repo / "billing.py").write_bytes(SIG_EDIT)
     stage(repo, "billing.py")
     lane = Subagent(session=SessionId("s"), agent="x")
     assert found.gate(lane, notify=True).allowed
-    assert found.held(AgentName("s/x"))
-    assert not found.held(AgentName("s"))
+    assert not found.who_owns(TOTAL)
 
 
 def test_worktrees_keep_their_own_graph_and_hear_no_unread_change(

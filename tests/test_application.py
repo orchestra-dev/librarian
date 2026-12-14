@@ -353,14 +353,12 @@ def test_gate_checks_staged_changes() -> None:
     assert "you change its signature, which reader reads" in decision.message
 
 
-def test_gate_claims_for_the_agent() -> None:
+def test_a_passed_commit_leaves_no_hold_on_what_it_changed() -> None:
     worktree, found = _billing()
     _staged(worktree, BODY_EDIT)
     assert found.gate(Named(name=AGENT_B), notify=True).allowed
-    assert [
-        (held.agent, [edit.aspect for edit in held.terms.edits])
-        for held in found.who_owns(TOTAL)
-    ] == [("b", [Aspect.BODY])]
+    assert not found.who_owns(TOTAL)
+    assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
 
 
 def test_gate_admits_a_commit_over_the_hold_cap() -> None:
@@ -820,6 +818,15 @@ def test_a_subagents_claim_is_its_own_and_its_edits_pass() -> None:
     ]
     assert _edit(worktree, found, LANE_X, P, (SRC, BODY_EDIT)).allowed
     assert not _edit(worktree, found, LANE_Y, P, (SRC, BODY_EDIT)).allowed
+
+
+def test_a_claim_named_by_the_committing_session_admits_its_commit() -> None:
+    worktree, found = _billing()
+    named = Named(name=AgentName("issue-263"), session=SESSION_S)
+    assert _claim(found, named, Aspect.BODY, TOTAL).ok
+    _staged(worktree, BODY_EDIT)
+    assert found.gate(Session(id=SESSION_S), notify=False).allowed
+    assert not found.gate(Session(id=SessionId("t")), notify=False).allowed
 
 
 def test_a_sessions_commit_is_blocked_only_by_holds_outside_its_worktree() -> (

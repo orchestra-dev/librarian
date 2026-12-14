@@ -68,6 +68,10 @@ def test_a_session_owns_its_subagents_holds_in_its_worktree_only(
     assert not owns(
         owner, held=replace(HELD, holder=Named(name=AgentName("s")))
     )
+    assert owns(
+        owner,
+        held=replace(HELD, holder=Named(name=AgentName("issue"), session=S)),
+    )
 
 
 def test_a_named_committer_owns_its_named_holds_anywhere() -> None:
