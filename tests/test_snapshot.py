@@ -21,16 +21,21 @@ from librarian.core.dependencies import (
     reinstalled,
 )
 from librarian.core.digests import FileDigest, blob_id
+from librarian.core.indexers import FailedBuild
 from librarian.core.keys import (
     NO_VERSIONS,
     IndexBehind,
+    Indexed,
+    IndexerMissing,
     Interpreter,
+    NoIndex,
     Unlocked,
     Version,
     index_behind,
     interpreter_of,
     lock_of,
     python_pin,
+    unindexed,
     unlocked,
 )
 from librarian.core.packages import PackageName
@@ -125,6 +130,26 @@ def test_an_index_missing_a_file_or_holding_a_removed_one_is_behind() -> None:
 def test_an_index_no_indexer_built_is_never_behind() -> None:
     built = index_meta(None, commands=(), sources=FrozenOrderedDict())
     assert index_behind(built, files=_files(SOURCES)) is None
+
+
+def test_an_index_built_by_the_pinned_indexers_keys() -> None:
+    built = Indexed(commands=FrozenList(INDEXED))
+    assert unindexed(built, planned=INDEXED, last=None) is None
+
+
+def test_an_index_built_by_other_indexers_refuses_to_key() -> None:
+    built = Indexed(commands=FrozenList(("other index",)))
+    assert unindexed(built, planned=INDEXED, last=None) == IndexerMissing(
+        commands=FrozenList(INDEXED)
+    )
+
+
+def test_a_failed_build_by_the_pinned_indexers_refuses_to_key() -> None:
+    failed = FailedBuild(commit=None, commands=FrozenList(INDEXED))
+    assert unindexed(NoIndex(), planned=INDEXED, last=failed) == (
+        IndexerMissing(commands=FrozenList(INDEXED))
+    )
+    assert unindexed(NoIndex(), planned=("other",), last=failed) == NoIndex()
 
 
 def test_mounted_dependency_files_are_outside_the_index_check() -> None:

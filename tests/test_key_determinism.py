@@ -13,7 +13,6 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core import units
-from librarian.core.indexers import SEPARATOR
 from librarian.core.keys import Version
 from librarian.core.observations import Synced
 from librarian.core.recordings import file_cases
@@ -35,7 +34,7 @@ from librarian.core.units import (
     Unit,
     Whole,
 )
-from librarian.shell.application import INDEXER_ENV, Librarian, sync_notes
+from librarian.shell.application import Librarian, sync_notes
 from librarian.shell.infrastructure.shared.processes import (
     Process,
     start_process,
@@ -136,7 +135,6 @@ def _environment(
         ("XDG_STATE_HOME", str(home / "state")),
         ("LANG", "C.UTF-8"),
         ("PYTEST_ADDOPTS", QUIET),
-        (INDEXER_ENV, SEPARATOR.join(INDEX.commands)),
         *extra.items(),
     ))
 

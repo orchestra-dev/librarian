@@ -11,10 +11,8 @@ from librarian.core.indexers import (
     IndexPlan,
     InferredTsconfig,
     PyrightConfig,
-    Tool,
     TypescriptConfig,
     command_for,
-    configured,
     environment_command,
     plan,
     pyright_config,
@@ -113,16 +111,11 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
 ):
     tree = ("src/a.py", "tests/data/repos/imports-rs/Cargo.toml")
     assert plan(
-        tree,
-        project="app",
-        installed=FrozenOrderedSet((Tool.RUSTUP,)),
-        has_tsconfig=True,
-        has_uv_lock=False,
+        tree, project="app", has_tsconfig=True, has_uv_lock=False
     ) == IndexPlan(
         project="app",
         setup=FrozenList(),
-        commands=FrozenList(),
-        missing=FrozenList((PYTHON,)),
+        commands=FrozenList((PYTHON.command,)),
         environment=None,
         tsconfig=None,
     )
@@ -145,11 +138,7 @@ def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:
 
 def _tsconfig(*files: str, has_tsconfig: bool) -> InferredTsconfig | None:
     return plan(
-        files,
-        project="app",
-        installed=FrozenOrderedSet((Tool.NPX,)),
-        has_tsconfig=has_tsconfig,
-        has_uv_lock=False,
+        files, project="app", has_tsconfig=has_tsconfig, has_uv_lock=False
     ).tsconfig
 
 
@@ -191,33 +180,18 @@ def test_python_runs_in_the_uv_environment_only_beside_a_uv_lock() -> None:
     )
 
 
-def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
+def test_every_language_in_the_checkout_plans_its_pinned_indexer() -> None:
     files = ("src/a.py", "app.ts", "Cargo.toml")
     assert plan(
-        files,
-        project="app",
-        installed=FrozenOrderedSet((Tool.RUSTUP,)),
-        has_tsconfig=True,
-        has_uv_lock=False,
+        files, project="app", has_tsconfig=True, has_uv_lock=False
     ) == IndexPlan(
         project="app",
         setup=RUST.setup,
-        commands=FrozenList((RUST.command,)),
-        missing=FrozenList((PYTHON, TYPESCRIPT)),
-        environment=None,
-        tsconfig=None,
-    )
-    assert plan(
-        files,
-        project="app",
-        installed=FrozenOrderedSet((Tool.NPX,)),
-        has_tsconfig=True,
-        has_uv_lock=False,
-    ) == IndexPlan(
-        project="app",
-        setup=FrozenList(),
-        commands=FrozenList((PYTHON.command, TYPESCRIPT.command)),
-        missing=FrozenList((RUST,)),
+        commands=FrozenList((
+            PYTHON.command,
+            TYPESCRIPT.command,
+            RUST.command,
+        )),
         environment=None,
         tsconfig=None,
     )
@@ -229,16 +203,6 @@ def test_python_reads_its_environment_only_in_the_uv_environment() -> None:
     )
     assert environment_command((PYTHON,), has_uv_lock=False) is None
     assert environment_command((RUST,), has_uv_lock=True) is None
-    assert (
-        plan(
-            ("a.py",),
-            project="app",
-            installed=FrozenOrderedSet(),
-            has_tsconfig=False,
-            has_uv_lock=True,
-        ).environment
-        is None
-    )
 
 
 def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
@@ -256,10 +220,6 @@ def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
         include=FrozenList(("checkout",)),
         extra_paths=FrozenList(("checkout", "checkout/packages/a/src")),
     )
-
-
-def test_configured_commands_split_on_the_separator() -> None:
-    assert configured(" a x ;; ;;b") == FrozenList(("a x", "b"))
 
 
 def test_is_test() -> None:

@@ -44,7 +44,7 @@ from librarian.core.symbols import QualName, parse_qualname
 from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
-from librarian.shell.application import INDEXER_ENV, Librarian
+from librarian.shell.application import Librarian
 from librarian.shell.environment import LockMarkerError, applying
 from librarian.shell.infrastructure.index import (
     DEPENDENCY_CACHE,
@@ -265,13 +265,9 @@ def _staged(root: Path) -> Path:
 def _opened(
     root: Path, *, cache: Path, indexer: DependencyIndexer
 ) -> Librarian:
-    found = InProcessLaunch(indexer=indexer).opened(
-        root,
-        environment=FrozenOrderedDict((
-            (INDEXER_ENV, "index"),
-            (CACHE_ENV, str(cache)),
-        )),
-    )
+    found = InProcessLaunch(
+        indexer=indexer, commands=FrozenList(("index",))
+    ).opened(root, environment=FrozenOrderedDict(((CACHE_ENV, str(cache)),)))
     assert found is not None
     _ = found.build_index()
     return found

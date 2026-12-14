@@ -183,7 +183,6 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
                 commands=FrozenList((
                     f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
                 )),
-                missing=FrozenList(),
                 environment=None,
                 tsconfig=None,
             ),

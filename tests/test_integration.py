@@ -18,7 +18,7 @@ from librarian.core.agents import Named, Session, SessionId, ToolUseId
 from librarian.core.holds import AgentName, Aspect
 from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller
-from librarian.shell.application import INDEXER_ENV, callers_at, worktrees
+from librarian.shell.application import callers_at, worktrees
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
@@ -66,7 +66,7 @@ PRICING: Final = (
     "def price(amount: int, rate: float) -> float:\n    return amount * rate\n"
 )
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
-PINNED: Final = FrozenOrderedDict[str, str](((INDEXER_ENV, ""),))
+PLAIN: Final = FrozenOrderedDict[str, str]()
 SESSION: Final = Session(id=SessionId("s"))
 AS_A: Final = Named(name=AgentName("a"))
 type Claimed = Structured[ClaimView]
@@ -214,10 +214,7 @@ class Outcome:
 
 
 def _state(tmp_path: Path) -> Mapping[str, str]:
-    return FrozenOrderedDict((
-        *PINNED.items(),
-        (STATE_ENV, str(tmp_path / "state")),
-    ))
+    return FrozenOrderedDict(((STATE_ENV, str(tmp_path / "state")),))
 
 
 def _hook(
@@ -258,7 +255,7 @@ def _subagent_claims(
         callers_at(env),
         fallback=SESSION,
         start=session,
-        worktree=worktrees(partial(launch.opened, environment=PINNED)),
+        worktree=worktrees(partial(launch.opened, environment=PLAIN)),
     )
 
     async def scenario() -> None:
@@ -319,7 +316,7 @@ def _served(tmp_path: Path) -> tuple[CallerStore, MCPServer]:
         callers,
         fallback=None,
         start=tmp_path,
-        worktree=worktrees(partial(launch.opened, environment=PINNED)),
+        worktree=worktrees(partial(launch.opened, environment=PLAIN)),
     )
 
 

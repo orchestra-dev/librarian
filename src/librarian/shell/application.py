@@ -57,7 +57,6 @@ from librarian.core.indexers import (
     UV_LOCK,
     BuildSources,
     IndexSource,
-    configured,
     given,
     indexed,
     plan,
@@ -76,6 +75,7 @@ from librarian.core.keys import (
     index_behind,
     lock_of,
     python_pin,
+    unindexed,
     unlocked,
     without_names,
 )
@@ -145,7 +145,6 @@ from librarian.shell.infrastructure.index import (
     Indexer,
     IndexFiles,
     ProcessIndexer,
-    available,
     dependency_cache,
     indexer_cache,
 )
@@ -204,7 +203,6 @@ lazy from librarian.core.tree import FileTree
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
-INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 MODULE_CODE: Final = "<module>"
 LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 PYPROJECT: Final = RepoPath(parts=FrozenList((Segment("pyproject.toml"),)))
@@ -432,9 +430,7 @@ class Index(Protocol):
 
     def contents(self) -> IndexContents: ...
 
-    def rebuild(
-        self, root: Path, /, *, environment: Mapping[str, str]
-    ) -> bool: ...
+    def rebuild(self, root: Path, /) -> bool: ...
 
     def build(
         self,
@@ -536,7 +532,7 @@ class Librarian:
     index: Index
     indexer: Indexer
     tree: Tree
-    indexers: str | None = None
+    index_commands: FrozenList[str] | None = None
 
     @classmethod
     def at(
@@ -568,19 +564,13 @@ class Librarian:
                         venv=tree.venv,
                     ),
                     tree=tree,
-                    indexers=environment.get(INDEXER_ENV),
                 )
 
     def relative(self, path: PurePath) -> str:
         return self.checkout.relative(path) or str(path)
 
     def _rebuild(self) -> bool:
-        match self.indexers:
-            case None:
-                pinned = FrozenOrderedDict[str, str]()
-            case indexers:
-                pinned = FrozenOrderedDict[str, str](((INDEXER_ENV, indexers),))
-        return self.index.rebuild(self.checkout.root, environment=pinned)
+        return self.index.rebuild(self.checkout.root)
 
     def refresh(self) -> Refresh:
         return self._refreshed(self.checkout.status())
@@ -901,11 +891,12 @@ class Librarian:
                 return misdeclared(declared) or declared
 
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
-        match snapshot.pins.index:
-            case NoIndex() as missing:
-                return missing
-            case _:
-                return self._pinned(snapshot)
+        refused = unindexed(
+            snapshot.pins.index,
+            planned=_index_plan(self).commands,
+            last=self.index.last_build(),
+        )
+        return refused or self._pinned(snapshot)
 
     def _pinned(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         locked = self._locked()
@@ -1292,13 +1283,12 @@ def _project(checkout: Worktree) -> str:
 def _index_plan(librarian: Librarian) -> IndexPlan:
     checkout = librarian.checkout
     project = _project(checkout)
-    if librarian.indexers is not None:
-        return given(configured(librarian.indexers), project=project)
+    if librarian.index_commands is not None:
+        return given(librarian.index_commands, project=project)
     present = checkout.stats(FrozenList((TSCONFIG, UV_LOCK)))
     return plan(
         checkout.tracked_files(),
         project=project,
-        installed=available(),
         has_tsconfig=TSCONFIG in present,
         has_uv_lock=UV_LOCK in present,
     )

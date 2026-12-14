@@ -291,7 +291,7 @@ def _librarian(worktree: FakeWorktree) -> Librarian:
         index=FakeIndex(stored=NO_CONTENTS),
         indexer=EMPTY_INDEX,
         tree=FakeTree(root=TREE_ROOT),
-        indexers="",
+        index_commands=FrozenList(),
     )
 
 
@@ -320,6 +320,7 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         _librarian(worktree),
         index=FakeIndex(stored=built),
         tree=FakeTree(root=TREE_ROOT, resolved=resolved),
+        index_commands=commands,
     )
     assert _opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
@@ -499,7 +500,11 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
             sources=FrozenOrderedDict((("a.py", b"old = 1\n"),)),
         ),
     )
-    librarian = replace(_librarian(worktree), index=FakeIndex(stored=built))
+    librarian = replace(
+        _librarian(worktree),
+        index=FakeIndex(stored=built),
+        index_commands=built.meta.commands,
+    )
     assert librarian.keys() == IndexBehind(
         paths=FrozenList((repo_path("a.py"),))
     )
