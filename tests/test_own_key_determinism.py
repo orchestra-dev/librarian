@@ -163,10 +163,11 @@ def _keyed(clone: Path, environment: Mapping[str, str]) -> Keyed:
 def test_librarian_keys_change_only_inside_their_supports(
     tmp_path: Path,
 ) -> None:
-    kept = _keyed(
-        _kept(tmp_path / "kept" / "librarian"),
-        _environment(tmp_path, "kept", extra=KEPT),
-    )
+    clone = _kept(tmp_path / "kept" / "librarian")
+    built = _environment(tmp_path, "kept", extra=KEPT)
+    kept = _keyed(clone, built)
+    reused = _keyed(clone, built)
+    bare = _keyed(clone, _environment(tmp_path, "bare", extra=KEPT))
     moved = _moved(tmp_path / "moved" / "renamed")
     environment = _environment(tmp_path, "moved", extra=MOVED)
     before = _keyed(moved, environment)
@@ -175,6 +176,8 @@ def test_librarian_keys_change_only_inside_their_supports(
     unchanged = FrozenOrderedSet(
         label for label, key in after.items() if kept.get(label) == key
     )
+    assert reused == kept
+    assert bare == kept
     assert before == kept
     assert all(isinstance(key, str) for key in kept.values())
     assert not unchanged

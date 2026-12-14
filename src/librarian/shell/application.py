@@ -42,7 +42,12 @@ from librarian.core.claims import (
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.declarations import Misdeclared
 from librarian.core.declared_reads import misdeclared
-from librarian.core.dependencies import dependencies
+from librarian.core.dependencies import (
+    IndexedDependencies,
+    dependencies,
+    dependency_refused,
+    reinstalled,
+)
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
@@ -415,6 +420,10 @@ class Index(Protocol):
 
     def mounts(self) -> FrozenOrderedDict[str, str]: ...
 
+    def dependency_indexes(
+        self, dependencies: Sequence[Dependency], /
+    ) -> IndexedDependencies: ...
+
     def built(self) -> IndexMeta | None: ...
 
     def last_build(self) -> Build | None: ...
@@ -440,6 +449,8 @@ class Tree(Protocol):
     def synced(self) -> TreeSync | InsideRepository: ...
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
+
+    def installed(self) -> FrozenList[Installed]: ...
 
 
 @final
@@ -862,8 +873,17 @@ class Librarian:
                 return False
             case tree:
                 status = self.checkout.status()
+                _ = self._refreshed(status)
                 files = self._digests(tree, status=status)
-                return self._index_behind(files) is not None
+                wanted = self._dependencies()
+                return (
+                    self._index_behind(files)
+                    or dependency_refused(
+                        wanted,
+                        indexes=self.index.dependency_indexes(wanted),
+                        files=files,
+                    )
+                ) is not None
 
     def _declared(self, snapshot: Snapshot) -> Snapshot | Misdeclared:
         data = self.checkout.read(str(PYPROJECT))
@@ -875,13 +895,27 @@ class Librarian:
                 return misdeclared(declared) or declared
 
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
+        locked = self._locked()
+        wanted = self._dependencies()
+        graph = applying(read_lock_graph(self._lockfile()))
+        tested = self.tree.installed()
+        unpinned = (
+            found
+            for each in (self._installed(), *((tested,) if tested else ()))
+            if (
+                found := unlocked(each, lock=snapshot.lock, applying=graph)
+                or reinstalled(each, locked=locked)
+            )
+            is not None
+        )
         return (
             self._index_behind(snapshot.files)
-            or unlocked(
-                self._installed(),
-                lock=snapshot.lock,
-                applying=applying(read_lock_graph(self._lockfile())),
+            or dependency_refused(
+                wanted,
+                indexes=self.index.dependency_indexes(wanted),
+                files=snapshot.files,
             )
+            or next(unpinned, None)
             or self._declared(snapshot)
         )
 

@@ -1,6 +1,6 @@
 from importlib import metadata
 from pathlib import Path
-from typing import Final, final
+from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
 from packaging.markers import (
@@ -10,8 +10,19 @@ from packaging.markers import (
     UndefinedEnvironmentName,
 )
 from std.collections import FrozenList, FrozenOrderedDict
+from std.decode import decoded_json
+from std.result import Ok
+from std.schema import JsonValue
 
-from librarian.core.dependencies import Installed, LockGraph, Requires
+from librarian.core.dependencies import (
+    Git,
+    Installed,
+    Local,
+    LockGraph,
+    Registry,
+    Requires,
+    Source,
+)
 from librarian.core.lockfiles import (
     Distribution,
     Environment,
@@ -24,6 +35,17 @@ VENV: Final = ".venv"
 DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
 PYTEST_PLUGINS: Final = "pytest11"
 NO_EXTRA: Final = FrozenOrderedDict[str, str]((("extra", ""),))
+DIRECT_URL: Final = "direct_url.json"
+FILE_URL: Final = "file:"
+
+
+class VcsInfo(TypedDict, total=False, extra_items=JsonValue):
+    commit_id: str
+
+
+class DirectUrl(TypedDict, total=False, extra_items=JsonValue):
+    url: str
+    vcs_info: VcsInfo
 
 
 @final
@@ -44,13 +66,14 @@ def _installed(found: metadata.Distribution) -> Distribution:
     )
 
 
-def dist_infos(root: Path) -> FrozenList[str]:
+def venv_listing(venv: Path) -> FrozenList[str]:
     return FrozenList(
-        sorted(
-            str(found.relative_to(root))
-            for found in (root / VENV).glob(DIST_INFO)
-        )
+        sorted(str(found.relative_to(venv)) for found in venv.glob(DIST_INFO))
     )
+
+
+def dist_infos(root: Path) -> FrozenList[str]:
+    return FrozenList(f"{VENV}/{each}" for each in venv_listing(root / VENV))
 
 
 def environment(root: Path, *, listing: Sequence[str]) -> Environment:
@@ -64,12 +87,27 @@ def environment(root: Path, *, listing: Sequence[str]) -> Environment:
     )
 
 
+def _source(found: metadata.PathDistribution) -> Source:
+    match found.read_text(DIRECT_URL):
+        case None:
+            return Registry()
+        case text:
+            match decoded_json(text, DirectUrl):
+                case Ok({"vcs_info": {"commit_id": commit}}):
+                    return Git(commit=commit)
+                case Ok({"url": url}) if url.startswith(FILE_URL):
+                    return Local()
+                case _:
+                    return Registry()
+
+
 def _located(found: metadata.PathDistribution) -> Installed:
     return Installed(
         name=distribution_name(found.name),
         version=found.version,
         location=str(Path(str(found.locate_file(""))).resolve()),
         files=FrozenList(str(path) for path in found.files or ()),
+        source=_source(found),
     )
 
 

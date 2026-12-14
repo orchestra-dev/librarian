@@ -113,6 +113,7 @@ class Checkouts:
     renamed: Keyed
     unnoted: Keyed
     reused: Keyed
+    rehomed: Keyed
     rebuilt: Keyed
     configured: Keyed
     edited: Keyed
@@ -451,6 +452,7 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
         ),
         unnoted=unnoted,
         reused=_keyed(fresh_clone, fresh_environment),
+        rehomed=_keyed(fresh_clone, _environment(base, "rehomed")),
         rebuilt=_rebuilt(used_clone, used_environment),
         configured=_configured(origin, base),
         edited=_edited(
@@ -510,6 +512,12 @@ def test_a_reused_or_rebuilt_index_keys_every_unit_as_a_fresh_one(
 ) -> None:
     assert checkouts.reused == checkouts.fresh
     assert checkouts.rebuilt == checkouts.fresh
+
+
+def test_one_checkout_keys_every_unit_alike_under_another_home(
+    checkouts: Checkouts,
+) -> None:
+    assert checkouts.rehomed == checkouts.fresh
 
 
 def test_git_config_caches_and_files_outside_the_index_change_no_key(

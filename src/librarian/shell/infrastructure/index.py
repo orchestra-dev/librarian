@@ -807,6 +807,15 @@ def indexer_cache(environment: Mapping[str, str]) -> Path:
     return cache_home(environment) / INDEXER_CACHE
 
 
+def _installed(dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
+    location = Path(dependency.location)
+    return FrozenOrderedDict(
+        (path, data)
+        for path in dependency.files
+        if (data := read_optional(location / path)) is not None
+    )
+
+
 @final
 @record
 class Mounted:
@@ -837,6 +846,15 @@ class DependencyIndexes:
             case _:
                 return None
 
+    def indexed(
+        self, dependencies: Sequence[Dependency]
+    ) -> FrozenOrderedDict[PackageName, IndexMeta]:
+        return FrozenOrderedDict(
+            (dependency.name, meta)
+            for dependency in dependencies
+            if (meta := self._current(dependency)) is not None
+        )
+
     def stamp(self, dependency: Dependency) -> str:
         found = stat_optional(self.entry(dependency) / META_FILE)
         return _stat_stamp(found) if found is not None else NO_INDEX
@@ -857,12 +875,7 @@ class DependencyIndexes:
 
     def _staged(self, dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
         source = self.entry(dependency) / SOURCE
-        installed = Path(dependency.location)
-        found = FrozenOrderedDict(
-            (path, data)
-            for path in dependency.files
-            if (data := read_optional(installed / path)) is not None
-        )
+        found = _installed(dependency)
         for path, data in found.items():
             staged = source / path
             staged.parent.mkdir(parents=True, exist_ok=True)
@@ -900,9 +913,23 @@ class DependencyIndexes:
     ) -> bool:
         entry = self.entry(dependency)
         with waiting(entry / LOCK):
-            return self._current(dependency) is not None or self._built(
+            return self._fresh(dependency) or self._built(
                 root, dependency=dependency, indexer=indexer
             )
+
+    def _fresh(self, dependency: Dependency) -> bool:
+        match self._current(dependency):
+            case IndexMeta() as meta:
+                return unchanged(
+                    meta,
+                    commands=meta.commands,
+                    sources=FrozenOrderedDict(
+                        (dependency.mounted(path), data)
+                        for path, data in _installed(dependency).items()
+                    ),
+                )
+            case _:
+                return False
 
 
 @final
@@ -936,6 +963,11 @@ class IndexFiles:
         except ValidationError:
             return FrozenList()
         return FrozenList(each.dependency for each in wire)
+
+    def dependency_indexes(
+        self, dependencies: Sequence[Dependency]
+    ) -> FrozenOrderedDict[PackageName, IndexMeta]:
+        return self.cache.indexed(dependencies)
 
     def mounts(self) -> FrozenOrderedDict[str, str]:
         return FrozenOrderedDict(

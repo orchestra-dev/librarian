@@ -1,4 +1,5 @@
-from dataclasses import field
+from dataclasses import field, replace
+from shutil import rmtree
 from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
@@ -10,18 +11,20 @@ from std.record import record
 from librarian.core import agents, units
 from librarian.core.dependencies import (
     Dependency,
+    DependencyUnindexed,
     Git,
     Installed,
     Local,
     Locked,
     LockGraph,
     Registry,
+    Reinstalled,
     Requires,
     dependencies,
     environment_digest,
 )
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
-from librarian.core.keys import Snapshot, Version
+from librarian.core.keys import NO_VERSIONS, Snapshot, Unlocked, Version
 from librarian.core.packages import PackageName
 from librarian.core.scip import index_meta
 from librarian.core.selection import (
@@ -44,6 +47,7 @@ from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.environment import LockMarkerError, applying
 from librarian.shell.infrastructure.index import (
+    DEPENDENCY_CACHE,
     META,
     META_FILE,
     wire_index_meta,
@@ -51,7 +55,7 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.infrastructure.shared.files import CACHE_ENV
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock, read_lock_graph
-from tests.fakes import CallLog
+from tests.fakes import TREE_ROOT, CallLog, FakeTree
 from tests.program import InProcessLaunch, claim
 from tests.scip_fixtures import Range, doc, index, occ
 from tests.support import (
@@ -70,6 +74,8 @@ lazy from librarian.core.symbols import SymbolId
 COMMIT: Final = "1" * 40
 BUMPED: Final = "2" * 40
 SITE: Final = ".venv/lib/python3.15/site-packages"
+STD_ORIGIN: Final = f"{SITE}/std-0.1.0.dist-info/direct_url.json"
+EDITABLE: Final = '{"url": "file:///tools", "dir_info": {"editable": true}}'
 STD: Final = "scip-python python std 0.1.0 "
 FROZEN_LIST: Final = f"{STD}`std.collections`/FrozenList#"
 SIZE: Final = f"{STD}`std.collections`/size()."
@@ -196,10 +202,21 @@ class DependencyIndexer:
 TWO: Final = 2
 
 
-def _install(root: Path, name: str, files: Mapping[str, str]) -> None:
+def _vcs(commit: str) -> str:
+    return (
+        '{"url": "https://example.com/std.git",'
+        f' "vcs_info": {{"vcs": "git", "commit_id": "{commit}"}}}}'
+    )
+
+
+def _install(
+    root: Path, name: str, files: Mapping[str, str], *, origin: str = ""
+) -> None:
     info = f"{SITE}/{name}-0.1.0.dist-info"
     write_file(root, f"{info}/METADATA", f"Name: {name}\nVersion: 0.1.0\n")
     write_file(root, f"{info}/RECORD", "".join(f"{path},,\n" for path in files))
+    if origin:
+        write_file(root, f"{info}/direct_url.json", origin)
     for path, text in files.items():
         write_file(root, f"{SITE}/{path}", text)
 
@@ -226,6 +243,7 @@ def _staged(root: Path) -> Path:
             (TOOL_JSON, SHIPPED_JSON),
             ("../../../bin/std-tool", ""),
         )),
+        origin=_vcs(COMMIT),
     )
     _install(
         root,
@@ -234,7 +252,12 @@ def _staged(root: Path) -> Path:
             ("pydantic/__init__.py", "class BaseModel:\n    pass\n"),
         )),
     )
-    _install(root, "tools", FrozenOrderedDict((("tools.pth", "/elsewhere\n"),)))
+    _install(
+        root,
+        "tools",
+        FrozenOrderedDict((("tools.pth", "/elsewhere\n"),)),
+        origin=EDITABLE,
+    )
     stage(root)
     return root
 
@@ -255,6 +278,7 @@ def _opened(
 
 
 def _snapshot(found: Librarian) -> Snapshot:
+    _ = found.build_index()
     _ = found.refresh()
     snapshot = found.keys()
     assert isinstance(snapshot, Snapshot)
@@ -309,6 +333,7 @@ def _keys(snapshot: Snapshot) -> FrozenList[str]:
 def _changed_std(root: Path) -> None:
     write_file(root, "uv.lock", _lock(BUMPED))
     write_file(root, f"{SITE}/std/base.py", CHANGED_BASE)
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
     stage(root)
     commit(root, "bump std")
 
@@ -383,6 +408,7 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             version="2.0.0",
             location="/site",
             files=FrozenList(("pydantic/__init__.py",)),
+            source=Registry(),
         ),
         Installed(
             name=PackageName("std"),
@@ -396,18 +422,21 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
                 "std/__pycache__/a.cpython-315.pyc",
                 "../../bin/std",
             )),
+            source=Git(commit=COMMIT),
         ),
         Installed(
             name=PackageName("tools"),
             version="0.2.0",
             location="/site",
             files=FrozenList(("tools.pth",)),
+            source=Local(),
         ),
         Installed(
             name=PackageName("local-lib"),
             version="1.0",
             location="/site",
             files=FrozenList(("local_lib/b.pyi",)),
+            source=Local(),
         ),
     ))
     environment = environment_digest(installed)
@@ -481,6 +510,78 @@ def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
         if (name := _mounted_name(path)) is not None
     )
     assert mounted == FrozenOrderedSet(("std",))
+
+
+def test_one_checkout_keys_alike_under_an_empty_dependency_cache(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    built = _keys(
+        _snapshot(_opened(root, cache=tmp_path / "built", indexer=indexer))
+    )
+    bare = _keys(
+        _snapshot(_opened(root, cache=tmp_path / "bare", indexer=indexer))
+    )
+    reused = _keys(
+        _snapshot(_opened(root, cache=tmp_path / "bare", indexer=indexer))
+    )
+    assert (bare, reused) == (built, built)
+    assert indexer.dependency_runs() == TWO
+
+
+def test_keying_refuses_while_a_locked_dependency_is_unindexed(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    found = _opened(
+        _repo(tmp_path / "repo"), cache=cache, indexer=DependencyIndexer()
+    )
+    rmtree(cache / DEPENDENCY_CACHE)
+    _ = found.refresh()
+    refused = found.keys()
+    assert refused == DependencyUnindexed(
+        package=PackageName("std"), pin=COMMIT
+    )
+    assert str(refused) == f"the index of std at {COMMIT} is missing"
+
+
+def test_keying_refuses_a_dependency_installed_from_another_commit(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
+    found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    refused = Keys.opened(found)
+    assert isinstance(refused, Reinstalled)
+    assert str(refused) == (
+        f"std 0.1.0 is installed from git {BUMPED}"
+        f" but the lock pins it from git {COMMIT}"
+    )
+
+
+def test_keying_refuses_a_package_the_lock_doesnt_list_where_tests_run(
+    tmp_path: Path,
+) -> None:
+    found = _opened(
+        _repo(tmp_path / "repo"),
+        cache=tmp_path / "cache",
+        indexer=DependencyIndexer(),
+    )
+    extra = Installed(
+        name=PackageName("extra"),
+        version="1.0",
+        location=str(tmp_path),
+        files=FrozenList(),
+        source=Registry(),
+    )
+    tested = replace(
+        found, tree=FakeTree(root=TREE_ROOT, tested=FrozenList((extra,)))
+    )
+    refused = Keys.opened(tested)
+    assert refused == Unlocked(
+        package=PackageName("extra"), version="1.0", locked=NO_VERSIONS
+    )
 
 
 def test_a_second_repository_reuses_the_cached_dependency_index(

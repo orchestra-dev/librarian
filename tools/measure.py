@@ -24,10 +24,8 @@ from std.collections import (
 )
 from std.record import record
 
-from librarian.core.declarations import Misdeclared
 from librarian.core.grouping import group
-from librarian.core.keys import IndexBehind, Snapshot, Unlocked
-from librarian.core.packages import DuplicatePackage
+from librarian.core.keys import Snapshot
 from librarian.core.selection import Closure, One, Uses, all_symbols, select
 from librarian.core.symbols import (
     ID_SEPARATOR,
@@ -569,16 +567,10 @@ def _runs(
 
 def _snapshot(librarian: Librarian) -> Snapshot:
     match librarian.keys():
-        case (
-            InvalidPath()
-            | DuplicatePackage()
-            | IndexBehind()
-            | Unlocked()
-            | Misdeclared() as failed
-        ):
-            raise SystemExit(str(failed))
-        case snapshot:
+        case Snapshot() as snapshot:
             return snapshot
+        case failed:
+            raise SystemExit(str(failed))
 
 
 def measure(root: Path) -> Report:

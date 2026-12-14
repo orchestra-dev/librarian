@@ -22,14 +22,12 @@ from std.collections import (
     OrderedSet,
 )
 
-from librarian.core.declarations import Misdeclared
 from librarian.core.holds import Commit
-from librarian.core.keys import IndexBehind, Key, Unlocked, Version
+from librarian.core.keys import Key, Version
 from librarian.core.observations import Refused
 from librarian.core.outcomes import Observed
-from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import file_cases
-from librarian.core.tree import File, InvalidPath, RepoPath, parse_path
+from librarian.core.tree import File, RepoPath, parse_path
 from librarian.core.units import (
     Check,
     Recorded,
@@ -335,16 +333,10 @@ def _rebuilt(librarian: Librarian) -> float:
 
 def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
     match keys.refreshed() if keys is not None else Keys.opened(librarian):
-        case (
-            InvalidPath()
-            | DuplicatePackage()
-            | IndexBehind()
-            | Unlocked()
-            | Misdeclared() as failed
-        ):
+        case Keys() as found:
+            return found
+        case failed:
             raise SystemExit(str(failed))
-        case keys:
-            return keys
 
 
 def _file_units(
@@ -761,16 +753,10 @@ def _project_keys(project: Path) -> Keys:
     match Keys.at(project):
         case None:
             raise SystemExit(USAGE)
-        case (
-            InvalidPath()
-            | DuplicatePackage()
-            | IndexBehind()
-            | Unlocked()
-            | Misdeclared() as failed
-        ):
-            raise SystemExit(str(failed))
-        case keys:
+        case Keys() as keys:
             return keys
+        case failed:
+            raise SystemExit(str(failed))
 
 
 def _observed(

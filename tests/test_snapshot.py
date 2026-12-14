@@ -1,15 +1,24 @@
+from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.dependencies import (
+    Dependency,
+    DependencyBehind,
+    DependencyUnindexed,
+    Git,
+    IndexedDependencies,
     Installed,
     Local,
     Locked,
     LockGraph,
     Registry,
+    Reinstalled,
     Requires,
+    dependency_refused,
+    reinstalled,
 )
 from librarian.core.digests import FileDigest, blob_id
 from librarian.core.keys import (
@@ -24,7 +33,7 @@ from librarian.core.keys import (
 )
 from librarian.core.packages import PackageName
 from librarian.core.scip import index_meta
-from librarian.core.tree import RepoPath
+from librarian.core.tree import RepoPath, Segment
 from tests.support import regular, repo_path
 
 SOURCES: Final = FrozenOrderedDict[str, bytes]((
@@ -51,6 +60,13 @@ def _requires(
     )
 
 
+STD: Final = PackageName("std")
+PINNED: Final = "a" * 40
+STD_FILES: Final = FrozenOrderedDict[str, bytes]((("std/a.py", b"A = 1\n"),))
+STD_LOCK: Final = FrozenList((
+    Locked(name=STD, version="0.1.0", source=Git(commit=PINNED)),
+    Locked(name=PackageName("ruff"), version="0.9.1", source=Registry()),
+))
 LOCK: Final = lock_of(
     FrozenList((
         Locked(name=PackageName("ruff"), version="0.9.0", source=Registry()),
@@ -75,6 +91,7 @@ def _installed(name: str, version: str) -> Installed:
         version=version,
         location="/venv",
         files=FrozenList(),
+        source=Registry(),
     )
 
 
@@ -112,6 +129,101 @@ def test_mounted_dependency_files_are_outside_the_index_check() -> None:
     built = index_meta(None, commands=INDEXED, sources=SOURCES)
     mounted = SOURCES | FrozenOrderedDict((("@deps/std/std/base.py", b""),))
     assert index_behind(built, files=_files(mounted)) is None
+
+
+def _std(files: Mapping[str, bytes]) -> Dependency:
+    return Dependency(
+        name=STD,
+        version="0.1.0",
+        pin=PINNED,
+        location="/venv",
+        files=FrozenList(files),
+        environment="env",
+    )
+
+
+def _std_index(files: Mapping[str, bytes]) -> IndexedDependencies:
+    mounted = FrozenOrderedDict(
+        (f"@deps/std/{path}", data) for path, data in files.items()
+    )
+    return FrozenOrderedDict((
+        (STD, index_meta(None, commands=INDEXED, sources=mounted)),
+    ))
+
+
+def _mounted(files: Mapping[str, bytes]) -> FrozenOrderedDict[str, bytes]:
+    return SOURCES | FrozenOrderedDict(
+        (f"@deps/std/{path}", data) for path, data in files.items()
+    )
+
+
+def test_a_dependency_indexed_from_its_installed_files_is_current() -> None:
+    found = dependency_refused(
+        (_std(STD_FILES),),
+        indexes=_std_index(STD_FILES),
+        files=_files(_mounted(STD_FILES)),
+    )
+    assert found is None
+
+
+def test_a_locked_dependency_without_an_index_is_named() -> None:
+    found = dependency_refused(
+        (_std(STD_FILES),),
+        indexes=FrozenOrderedDict(),
+        files=_files(_mounted(STD_FILES)),
+    )
+    assert found == DependencyUnindexed(package=STD, pin=PINNED)
+
+
+def test_a_dependency_indexed_from_other_contents_is_behind() -> None:
+    edited = FrozenOrderedDict[str, bytes]((("std/a.py", b"A = 2\n"),))
+    found = dependency_refused(
+        (_std(STD_FILES),),
+        indexes=_std_index(STD_FILES),
+        files=_files(_mounted(edited)),
+    )
+    assert found == DependencyBehind(
+        package=Segment("std"),
+        paths=FrozenList((repo_path("@deps/std/std/a.py"),)),
+    )
+    assert str(found) == (
+        "the index of std was built from other contents than @deps/std/std/a.py"
+    )
+
+
+def test_mounted_files_of_a_dependency_the_lock_dropped_are_behind() -> None:
+    found = dependency_refused(
+        (),
+        indexes=FrozenOrderedDict(),
+        files=_files(_mounted(STD_FILES)),
+    )
+    assert found == DependencyBehind(
+        package=Segment("std"),
+        paths=FrozenList((repo_path("@deps/std/std/a.py"),)),
+    )
+
+
+def test_a_package_installed_from_its_locked_source_is_kept() -> None:
+    installed = replace(_installed("std", "0.1.0"), source=Git(commit=PINNED))
+    assert reinstalled((installed,), locked=STD_LOCK) is None
+
+
+def test_a_package_installed_from_another_source_is_named() -> None:
+    elsewhere = replace(_installed("std", "0.1.0"), source=Git(commit="b" * 40))
+    found = reinstalled(
+        (elsewhere, _installed("ruff", "0.9.1")), locked=STD_LOCK
+    )
+    assert found == Reinstalled(
+        package=STD,
+        version="0.1.0",
+        source=Git(commit="b" * 40),
+        locked=FrozenOrderedSet((Git(commit=PINNED),)),
+    )
+    from_index = reinstalled((_installed("std", "0.1.0"),), locked=STD_LOCK)
+    assert str(from_index) == (
+        f"std 0.1.0 is installed from a package index but the lock pins it"
+        f" from git {PINNED}"
+    )
 
 
 def test_a_lock_holds_every_version_of_a_package() -> None:

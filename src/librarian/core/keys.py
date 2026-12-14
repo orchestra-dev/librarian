@@ -16,9 +16,11 @@ from librarian.core.symbols import owner_of
 from librarian.core.tree import DEPENDENCIES, File, RepoPath, Untracked
 lazy from librarian.core.declarations import Declarations, Literals, Misdeclared
 lazy from librarian.core.dependencies import (
+    DependencyRefused,
     Installed,
     Locked,
     LockGraph,
+    Reinstalled,
     Requires,
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
@@ -246,7 +248,13 @@ def python_pin(data: bytes | None) -> Version | None:
 
 
 type KeyingRefused = (
-    InvalidPath | DuplicatePackage | IndexBehind | Unlocked | Misdeclared
+    InvalidPath
+    | DuplicatePackage
+    | IndexBehind
+    | DependencyRefused
+    | Unlocked
+    | Reinstalled
+    | Misdeclared
 )
 
 

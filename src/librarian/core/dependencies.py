@@ -1,16 +1,24 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, final
-lazy from collections.abc import Sequence
+from typing import Final, final, override
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.grouping import group
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import PackageName
 from librarian.core.scip import Document, IndexMeta
-from librarian.core.tree import DEPENDENCIES, SEPARATOR, RepoPath, parse_path
+from librarian.core.tree import (
+    DEPENDENCIES,
+    SEPARATOR,
+    RepoPath,
+    Segment,
+    parse_path,
+)
+lazy from librarian.core.digests import FileDigest
 
 INSTALLER_WRITTEN: Final = FrozenOrderedSet((
     ".dist-info",
@@ -72,6 +80,7 @@ class Installed:
     version: str
     location: str
     files: FrozenList[str]
+    source: Source
 
 
 @final
@@ -169,6 +178,135 @@ def mounted(
     return FrozenList(
         replace(doc, relative_path=dependency.mounted(doc.relative_path))
         for doc in documents
+    )
+
+
+def _from(source: Source) -> str:
+    match source:
+        case Git(commit=commit):
+            return f"git {commit}"
+        case Local():
+            return "a local path"
+        case _:
+            return "a package index"
+
+
+@final
+@record
+class Reinstalled:
+    package: PackageName
+    version: str
+    source: Source
+    locked: FrozenOrderedSet[Source]
+
+    @override
+    def __str__(self) -> str:
+        pinned = ", ".join(map(_from, self.locked))
+        return (
+            f"{self.package} {self.version} is installed from"
+            f" {_from(self.source)} but the lock pins it from {pinned}"
+        )
+
+
+def reinstalled(
+    installed: Sequence[Installed], *, locked: Sequence[Locked]
+) -> Reinstalled | None:
+    sources = group(
+        FrozenList(
+            (distribution_name(each.name), each.source) for each in locked
+        )
+    )
+    found = (
+        Reinstalled(
+            package=name,
+            version=each.version,
+            source=each.source,
+            locked=pinned,
+        )
+        for each in installed
+        if (pinned := sources.get(name := distribution_name(each.name)))
+        and each.source not in pinned
+    )
+    return next(found, None)
+
+
+@final
+@record
+class DependencyUnindexed:
+    package: PackageName
+    pin: str
+
+    @override
+    def __str__(self) -> str:
+        return f"the index of {self.package} at {self.pin} is missing"
+
+
+@final
+@record
+class DependencyBehind:
+    package: Segment
+    paths: FrozenList[RepoPath]
+
+    @override
+    def __str__(self) -> str:
+        listed = ", ".join(map(str, self.paths))
+        return (
+            f"the index of {self.package} was built from other contents"
+            f" than {listed}"
+        )
+
+
+type DependencyRefused = DependencyUnindexed | DependencyBehind
+type IndexedDependencies = FrozenOrderedDict[PackageName, IndexMeta]
+
+
+def _package(path: RepoPath) -> Segment | None:
+    match path.parts:
+        case [first, name, *_] if first == DEPENDENCIES:
+            return name
+        case _:
+            return None
+
+
+def dependency_refused(
+    wanted: Sequence[Dependency],
+    *,
+    indexes: Mapping[PackageName, IndexMeta],
+    files: Mapping[RepoPath, FileDigest],
+) -> DependencyRefused | None:
+    missing = (
+        DependencyUnindexed(package=each.name, pin=each.pin)
+        for each in wanted
+        if each.name not in indexes
+    )
+    hashes = FrozenOrderedDict(
+        (snap.path, snap.hash)
+        for meta in indexes.values()
+        for snap in meta.files
+    )
+    mounted = FrozenOrderedSet(
+        path for path in files if _package(path) is not None
+    )
+    behind = group(
+        FrozenList(
+            (package, path)
+            for path in mounted | FrozenOrderedSet(hashes)
+            if (
+                (digest := files.get(path)) is None
+                or hashes.get(path) != digest.content
+            )
+            and (package := _package(path)) is not None
+        )
+    )
+    return next(
+        missing,
+        next(
+            (
+                DependencyBehind(package=package, paths=FrozenList(paths))
+                for package, paths in behind.items()
+            ),
+            None,
+        ),
     )
 
 

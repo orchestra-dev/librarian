@@ -26,6 +26,7 @@ from librarian.core.hermetic import (
     tree_run,
 )
 from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
+from librarian.shell.environment import installed, venv_listing
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
     lstat_optional,
@@ -38,6 +39,7 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.wire import Listed
+lazy from librarian.core.dependencies import Installed
 
 TREES: Final = "librarian/trees"
 DIGEST_SIZE: Final = 8
@@ -181,6 +183,9 @@ class TrackedTree:
     @property
     def venv(self) -> Path:
         return self.path / "venv"
+
+    def installed(self) -> FrozenList[Installed]:
+        return installed(self.venv, listing=venv_listing(self.venv))
 
     @property
     def _manifest(self) -> Path:

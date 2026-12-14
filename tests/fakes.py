@@ -53,6 +53,11 @@ from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
 lazy from librarian.core.declarations import Literals
+lazy from librarian.core.dependencies import (
+    Dependency,
+    IndexedDependencies,
+    Installed,
+)
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
@@ -210,12 +215,16 @@ TREE_ROOT: Final = PurePosixPath("/trees/tree")
 @record
 class FakeTree:
     root: PurePosixPath
+    tested: FrozenList[Installed] = field(default_factory=FrozenList)
 
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
         return nullcontext(InsideRepository(path=PurePosixPath(self.root)))
+
+    def installed(self) -> FrozenList[Installed]:
+        return self.tested
 
 
 @final
@@ -830,12 +839,22 @@ class FakeIndex:
     mounted: FrozenOrderedDict[str, str] = field(
         default_factory=FrozenOrderedDict
     )
+    indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
 
     def stamp(self) -> str:
         return self.stamped
 
     def mounts(self) -> FrozenOrderedDict[str, str]:
         return self.mounted
+
+    def dependency_indexes(
+        self, dependencies: Sequence[Dependency], /
+    ) -> IndexedDependencies:
+        return FrozenOrderedDict(
+            (each.name, meta)
+            for each in dependencies
+            if (meta := self.indexed.get(each.name)) is not None
+        )
 
     def built(self) -> IndexMeta | None:
         return self.stored.meta if self.present else None
