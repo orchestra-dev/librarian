@@ -3,12 +3,15 @@ lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
 
+from librarian.core.closures import members, own
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.declared_reads import (
     always_runs,
+    closed,
+    closure_paths,
     declared_reaching,
+    reach_of,
     test_reads,
 )
 from librarian.core.edges import Site
@@ -24,6 +27,7 @@ from librarian.core.selection import (
     Defines,
     Exactly,
     One,
+    Reached,
     Settings,
     Under,
     UnknownName,
@@ -65,6 +69,7 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
+lazy from librarian.core.declared_reads import Reach
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
@@ -224,8 +229,9 @@ def _runner(file: File, *, snapshot: Snapshot) -> FrozenList[Read]:
 
 
 def _test_reads(
-    seed: Selection, *, file: File | None, snapshot: Snapshot
+    seed: Selection, *, file: File | None, reach: Reach
 ) -> FrozenList[Read | Lookup]:
+    snapshot = reach.snapshot
     tree, graph = snapshot.tree, snapshot.graph
     setup = (
         _setup_paths(file, tree=tree)
@@ -237,7 +243,7 @@ def _test_reads(
         *(each for path in setup for each in _toplevel(path, graph=graph)),
     ))
     return FrozenList((
-        *test_reads(seeds, snapshot=snapshot),
+        *test_reads(seeds, reach=reach),
         *(
             (
                 *_pytest_setup(file, snapshot=snapshot),
@@ -250,19 +256,19 @@ def _test_reads(
 
 
 def _tested(
-    subject: Subject, *, snapshot: Snapshot
+    subject: Subject, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unsupported:
     match subject:
         case TestCase(test=test):
-            found = snapshot.tree.file(test.id.path)
+            found = reach.snapshot.tree.file(test.id.path)
             return _test_reads(
                 One(symbol=test),
                 file=found if isinstance(found, File) else None,
-                snapshot=snapshot,
+                reach=reach,
             )
         case NamedTest(file=file):
             return _test_reads(
-                Defines(of=Exactly(file=file)), file=file, snapshot=snapshot
+                Defines(of=Exactly(file=file)), file=file, reach=reach
             )
         case Whole() | InPart() | InFile() | Mutant():
             return Unsupported(reach=Recorded(), subject=subject)
@@ -274,19 +280,20 @@ type Unreached = Unsupported | Untracked | NotADirectory
 
 
 def _reached(
-    unit: Unit, *, snapshot: Snapshot
+    unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unreached:
-    match reach := unit.check.reach:
+    snapshot = reach.snapshot
+    match kind := unit.check.reach:
         case Local():
             return _local(unit.subject, tree=snapshot.tree)
         case Interface():
             return _interface(unit.subject, tree=snapshot.tree)
         case Recorded():
-            return _tested(unit.subject, snapshot=snapshot)
+            return _tested(unit.subject, reach=reach)
         case Composed():
-            return _composed(reach, subject=unit.subject)
+            return _composed(kind, subject=unit.subject)
         case _:
-            assert_never(reach)
+            assert_never(kind)
 
 
 def _directory(subject: Subject) -> RepoPath:
@@ -315,9 +322,10 @@ def _declared(tool: Tool, *, subject: Subject) -> FrozenList[Lookup]:
 
 
 def unit_reads(
-    unit: Unit, *, snapshot: Snapshot
+    unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unreached:
-    match _reached(unit, snapshot=snapshot):
+    snapshot = reach.snapshot
+    match _reached(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case reached:
@@ -335,58 +343,112 @@ def _setup_paths(file: File, *, tree: FileTree) -> FrozenOrderedSet[RepoPath]:
     ))
 
 
+@final
+@record
+class _TestFile:
+    file: File
+    setup: FrozenOrderedSet[RepoPath]
+    cases: FrozenOrderedDict[SymbolId, int] | None
+    defined: int
+
+
+@final
+@record
+class Keying:
+    reach: Reach
+    tests: FrozenList[_TestFile]
+    toplevels: int
+
+
+def _test_file(file: File, *, reach: Reach) -> _TestFile:
+    snapshot = reach.snapshot
+    graph = snapshot.graph
+    names = file_cases(file.path, graph=graph)
+    return _TestFile(
+        file=file,
+        setup=_setup_paths(file, tree=snapshot.tree),
+        cases=FrozenOrderedDict(
+            (name.test, own((name.test,), closures=reach.forward))
+            for name in names
+        )
+        if names is not None
+        else None,
+        defined=own(
+            (each.id for each in graph.defines.get(file.path, ())),
+            closures=reach.forward,
+        ),
+    )
+
+
+def keying(snapshot: Snapshot) -> Keying:
+    reach = reach_of(snapshot)
+    forward = reach.forward
+    return Keying(
+        reach=reach,
+        tests=FrozenList(
+            _test_file(node, reach=reach)
+            for node in snapshot.tree.nodes.values()
+            if isinstance(node, File) and pytest_file(node)
+        ),
+        toplevels=own(
+            (each for each in forward.order if each.qualname == TOPLEVEL),
+            closures=forward,
+        ),
+    )
+
+
 def _reached_tests(
-    file: File, *, reached: OrderedSet[SymbolId], everything: bool, graph: Graph
+    test: _TestFile, *, reached: int, everything: bool, reach: Reach
 ) -> FrozenList[TestCase | NamedTest]:
-    match file_cases(file.path, graph=graph):
+    match test.cases:
         case None:
-            defined = graph.defines.get(file.path, ())
-            hit = everything or any(each.id in reached for each in defined)
+            hit = everything or bool(test.defined & reached)
             return FrozenList(
-                (NamedTest(file=file, name=WHOLE_FILE),) if hit else ()
+                (NamedTest(file=test.file, name=WHOLE_FILE),) if hit else ()
             )
-        case names:
+        case cases:
+            by_id = reach.snapshot.graph.by_id
             hits = (
-                name.test
-                for name in names
-                if everything or name.test in reached
+                each
+                for each, bit in cases.items()
+                if everything or bit & reached
             )
             return FrozenList(
-                TestCase(test=test, case=None)
+                TestCase(test=found, case=None)
                 for hit in hits
-                if (test := graph.by_id.get(hit)) is not None
+                if (found := by_id.get(hit)) is not None
             )
 
 
 def candidates(
-    symbol: Symbol, *, snapshot: Snapshot
+    symbol: Symbol, *, keying: Keying
 ) -> FrozenList[TestCase | NamedTest]:
-    tree, graph = snapshot.tree, snapshot.graph
-    reached = declared_reaching(symbol.id, snapshot=snapshot)
+    reach = keying.reach
+    reached = declared_reaching(symbol.id, reach=reach)
     setup = FrozenOrderedSet(
-        each.path for each in reached if each.qualname == TOPLEVEL
+        each.path
+        for each in members(reached & keying.toplevels, closures=reach.backward)
     )
     return FrozenList(
         subject
-        for node in tree.nodes.values()
-        if isinstance(node, File) and pytest_file(node)
+        for test in keying.tests
         for subject in _reached_tests(
-            node,
+            test,
             reached=reached,
-            everything=not setup.isdisjoint(_setup_paths(node, tree=tree)),
-            graph=graph,
+            everything=not setup.isdisjoint(test.setup),
+            reach=reach,
         )
     )
 
 
-def _covering(unit: Unit, *, snapshot: Snapshot) -> FrozenList[Unit]:
+def _covering(unit: Unit, *, keying: Keying) -> FrozenList[Unit]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
         ):
             return FrozenList(
                 Unit(check=by, subject=each)
-                for each in candidates(symbol, snapshot=snapshot)
+                for each in candidates(symbol, keying=keying)
             )
         case _:
             return FrozenList()
@@ -405,32 +467,43 @@ def _unknown(reads: Sequence[Read], *, graph: Graph) -> UnknownName | None:
     return next(unknown, None)
 
 
-def _unparsed(reads: Sequence[Read], *, snapshot: Snapshot) -> Unparsed | None:
-    unparsed = (
-        unparsed_in(
-            read.selection,
-            errors=snapshot.syntax_errors,
-            tree=snapshot.tree,
-            graph=snapshot.graph,
-        )
-        for read in reads
-    )
+def _unparsed_in(read: Read, *, reach: Reach) -> Unparsed | None:
+    snapshot = reach.snapshot
+    errors = snapshot.syntax_errors
+    match read.selection:
+        case Reached(of=of) if errors:
+            paths = closure_paths(closed(of, reach=reach), reach=reach)
+            return next(
+                (Unparsed(path=path) for path in paths if path in errors), None
+            )
+        case _:
+            return unparsed_in(
+                read.selection,
+                errors=errors,
+                tree=snapshot.tree,
+                graph=snapshot.graph,
+            )
+
+
+def _unparsed(reads: Sequence[Read], *, reach: Reach) -> Unparsed | None:
+    unparsed = (_unparsed_in(read, reach=reach) for read in reads)
     return next((found for found in unparsed if found is not None), None)
 
 
 def _reads(
-    unit: Unit, *, snapshot: Snapshot
+    unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
+    snapshot = reach.snapshot
     always = always_runs(unit.subject, declarations=snapshot.declarations)
     if always is not None:
         return always
-    match unit_reads(unit, snapshot=snapshot):
+    match unit_reads(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case found:
             reads = FrozenList(each for each in found if isinstance(each, Read))
             missing = _unknown(reads, graph=snapshot.graph) or _unparsed(
-                reads, snapshot=snapshot
+                reads, reach=reach
             )
             return missing if missing is not None else found
 
@@ -480,12 +553,13 @@ class Keyed:
 
 def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
     wanted = FrozenOrderedSet(units)
+    keyed = keying(snapshot)
     covered = FrozenOrderedDict(
-        (unit, _covering(unit, snapshot=snapshot)) for unit in wanted
+        (unit, _covering(unit, keying=keyed)) for unit in wanted
     )
     tests = FrozenOrderedSet(test for each in covered.values() for test in each)
     found = FrozenOrderedDict(
-        (unit, _reads(unit, snapshot=snapshot))
+        (unit, _reads(unit, reach=keyed.reach))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
     reads = FrozenList(

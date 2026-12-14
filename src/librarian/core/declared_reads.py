@@ -1,9 +1,17 @@
-from typing import assert_never
-lazy from collections.abc import Sequence
+from typing import assert_never, final
+lazy from collections.abc import Iterable, Sequence
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.closures import (
+    by_path,
+    closure,
+    closures,
+    members,
+    own,
+)
 from librarian.core.declarations import AlwaysRuns, Misdeclared
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import (
@@ -15,6 +23,7 @@ from librarian.core.tree import (
     normalized,
     parse_path,
 )
+lazy from librarian.core.closures import Closures
 lazy from librarian.core.declarations import Declarations, Target
 lazy from librarian.core.holds import Aspect, Read
 lazy from librarian.core.keys import Snapshot
@@ -22,16 +31,17 @@ lazy from librarian.core.probes import ImportProbes
 lazy from librarian.core.selection import (
     Defines,
     Exactly,
+    Followed,
     One,
     Reached,
     Selection,
     Under,
     Union,
-    reaching,
-    select,
-    symbols_of,
+    preceding,
+    relation_links,
+    seeded,
+    stored_ids,
 )
-lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.units import NamedTest, Subject, TestCase
 
 
@@ -110,32 +120,34 @@ def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
 
 
 def _declared_targets(
-    reached: OrderedSet[Symbol], *, snapshot: Snapshot
+    reached: Iterable[SymbolId], *, snapshot: Snapshot
 ) -> FrozenOrderedSet[Target]:
     declared = snapshot.declarations.reads
     return FrozenOrderedSet(
-        target for symbol in reached for target in declared.get(symbol.id, ())
+        target for symbol in reached for target in declared.get(symbol, ())
     )
+
+
+def closed(seeds: Selection, *, reach: Reach) -> int:
+    snapshot = reach.snapshot
+    found = seeded(seeds, tree=snapshot.tree, graph=snapshot.graph)
+    return closure(found, closures=reach.forward)
 
 
 def _reached(
-    seeds: OrderedSet[Selection], *, snapshot: Snapshot
-) -> tuple[FrozenOrderedSet[Selection], FrozenOrderedSet[Symbol]]:
-    reached = symbols_of(
-        select(
-            Reached(of=Union(parts=FrozenList(seeds))),
-            tree=snapshot.tree,
-            graph=snapshot.graph,
-        )
-    )
+    seeds: OrderedSet[Selection], *, reach: Reach
+) -> tuple[FrozenOrderedSet[Selection], int]:
+    snapshot = reach.snapshot
+    mask = closed(Union(parts=FrozenList(seeds)), reach=reach)
+    declaring = members(mask & reach.declaring, closures=reach.forward)
     grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
         seed
-        for target in _declared_targets(reached, snapshot=snapshot)
+        for target in _declared_targets(declaring, snapshot=snapshot)
         for seed in _seeds(target, snapshot=snapshot)
     )
     if len(grown) == len(seeds):
-        return grown, reached
-    return _reached(grown, snapshot=snapshot)
+        return grown, mask
+    return _reached(grown, reach=reach)
 
 
 def _under(path: RepoPath, *, roots: OrderedSet[RepoPath]) -> bool:
@@ -200,37 +212,114 @@ def _last_name(literal: str) -> str:
     return name
 
 
+def _quoted(literals: Iterable[str], *, names: OrderedSet[str]) -> bool:
+    return any(_last_name(literal) in names for literal in literals)
+
+
 def _literal_pairs(
-    reached: Sequence[Symbol], *, snapshot: Snapshot
+    reached: Iterable[SymbolId], *, reach: Reach
 ) -> FrozenOrderedSet[tuple[RepoPath, str]]:
-    names = _data_names(snapshot)
+    literals, names = reach.snapshot.literals, reach.names
     return FrozenOrderedSet(
-        (RepoPath(parts=FrozenList(symbol.id.path.parts[:-1])), literal)
+        (RepoPath(parts=FrozenList(symbol.path.parts[:-1])), literal)
         for symbol in reached
-        for literal in snapshot.literals.get(symbol.id, ())
+        for literal in literals.get(symbol, ())
         if _last_name(literal) in names
     )
 
 
+@final
+@record
+class Reach:
+    snapshot: Snapshot
+    forward: Closures
+    backward: Closures
+    paths: FrozenOrderedDict[RepoPath, int]
+    names: FrozenOrderedSet[str]
+    declaring: int
+    quoting: int
+    covering: FrozenOrderedDict[Target, int]
+
+
+def _covered(target: Target, *, closures: Closures) -> int:
+    match target:
+        case SymbolId():
+            return own((target,), closures=closures)
+        case _:
+            parts = target.parts
+            return own(
+                (
+                    symbol
+                    for symbol in closures.order
+                    if symbol.path.parts[: len(parts)] == parts
+                ),
+                closures=closures,
+            )
+
+
+def reach_of(snapshot: Snapshot) -> Reach:
+    tree, graph = snapshot.tree, snapshot.graph
+    order = FrozenList(stored_ids(graph))
+    forward = closures(
+        order, links=relation_links(Followed(), tree=tree, graph=graph)
+    )
+    paths = by_path(forward)
+    names = _data_names(snapshot)
+    declared = snapshot.declarations.reads
+    return Reach(
+        snapshot=snapshot,
+        forward=forward,
+        backward=closures(order, links=preceding(graph)),
+        paths=paths,
+        names=names,
+        declaring=own(declared, closures=forward),
+        quoting=own(
+            (
+                symbol
+                for symbol, literals in snapshot.literals.items()
+                if _quoted(literals, names=names)
+            ),
+            closures=forward,
+        ),
+        covering=FrozenOrderedDict(
+            (target, _covered(target, closures=forward))
+            for targets in declared.values()
+            for target in targets
+        ),
+    )
+
+
+def closure_paths(mask: int, *, reach: Reach) -> FrozenOrderedSet[RepoPath]:
+    return FrozenOrderedSet(
+        path for path, symbols in reach.paths.items() if symbols & mask
+    )
+
+
 def test_reads(
-    seeds: Sequence[Selection], *, snapshot: Snapshot
+    seeds: Sequence[Selection], *, reach: Reach
 ) -> FrozenList[Read | ImportProbes]:
-    grown, reached = _reached(FrozenOrderedSet(seeds), snapshot=snapshot)
+    snapshot = reach.snapshot
+    grown, mask = _reached(FrozenOrderedSet(seeds), reach=reach)
+    declaring = members(mask & reach.declaring, closures=reach.forward)
     declared = (
         path
-        for target in _declared_targets(reached, snapshot=snapshot)
+        for target in _declared_targets(declaring, snapshot=snapshot)
         for path in _paths(target, snapshot=snapshot)
     )
     named = _named(
-        _literal_pairs(FrozenList(reached), snapshot=snapshot),
+        _literal_pairs(
+            members(mask & reach.quoting, closures=reach.forward), reach=reach
+        ),
         found=FrozenOrderedSet(),
         snapshot=snapshot,
     )
     nodes = snapshot.tree.nodes
-    closure = Reached(of=Union(parts=FrozenList(grown)))
     return FrozenList((
-        Read(selection=closure, aspect=Aspect.BODY),
-        ImportProbes(of=closure),
+        Read(
+            selection=Reached(of=Union(parts=FrozenList(grown))),
+            aspect=Aspect.BODY,
+        ),
+        ImportProbes(importers=closure_paths(mask, reach=reach)),
         *(
             _node_read(node)
             for path in FrozenOrderedSet((*named, *declared))
@@ -239,34 +328,21 @@ def test_reads(
     ))
 
 
-def _covers(target: Target, *, found: OrderedSet[SymbolId]) -> bool:
-    match target:
-        case SymbolId():
-            return target in found
-        case _:
-            return any(
-                each.path.parts[: len(target.parts)] == target.parts
-                for each in found
-            )
+def declared_reaching(symbol: SymbolId, *, reach: Reach) -> int:
+    return _reaching(closure((symbol,), closures=reach.backward), reach=reach)
 
 
-def declared_reaching(
-    symbol: SymbolId, *, snapshot: Snapshot
-) -> FrozenOrderedSet[SymbolId]:
-    return _reaching(reaching(symbol, graph=snapshot.graph), snapshot=snapshot)
-
-
-def _reaching(
-    found: OrderedSet[SymbolId], *, snapshot: Snapshot
-) -> FrozenOrderedSet[SymbolId]:
-    graph = snapshot.graph
-    more = FrozenOrderedSet(
-        each
-        for by, targets in snapshot.declarations.reads.items()
-        if by not in found
-        and any(_covers(target, found=found) for target in targets)
-        for each in reaching(by, graph=graph)
+def _reaching(found: int, *, reach: Reach) -> int:
+    backward, covering = reach.backward, reach.covering
+    more = closure(
+        (
+            by
+            for by, targets in reach.snapshot.declarations.reads.items()
+            if not own((by,), closures=backward) & found
+            and any(covering.get(target, 0) & found for target in targets)
+        ),
+        closures=backward,
     )
-    if more <= found:
-        return FrozenOrderedSet(found)
-    return _reaching(FrozenOrderedSet(found) | more, snapshot=snapshot)
+    if not more & ~found:
+        return found
+    return _reaching(found | more, reach=reach)

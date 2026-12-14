@@ -1118,14 +1118,24 @@ def rooted_starts(
             assert_never(rooted.relation)
 
 
-def reaching(symbol: SymbolId, *, graph: Graph) -> FrozenOrderedSet[SymbolId]:
-    seeds = FrozenOrderedSet((symbol,))
-    return _closure(
-        seeds,
-        frontier=seeds,
+def preceding(graph: Graph) -> Links:
+    return lambda symbol: _step(
+        (symbol,),
         allowed=lambda found: found in graph.by_id,
-        links=lambda found: _preceded(found, graph=graph),
+        links=partial(_preceded, graph=graph),
     )
+
+
+def stored_ids(graph: Graph) -> FrozenOrderedSet[SymbolId]:
+    stored = _stored_symbols(FrozenOrderedSet(graph.by_id), graph=graph)
+    return FrozenOrderedSet(symbol.id for symbol in stored)
+
+
+def seeded(
+    selection: Selection, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[SymbolId]:
+    found = symbols_of(_select(selection, tree=tree, graph=graph))
+    return FrozenOrderedSet(symbol.id for symbol in found)
 
 
 def _gathered(

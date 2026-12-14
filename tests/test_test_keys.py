@@ -22,8 +22,8 @@ from librarian.core.mutants import (
 )
 from librarian.core.outcomes import Finding
 from librarian.core.packages import PackageName
-from librarian.core.reaches import candidates, unit_keys
-from librarian.core.selection import Graph, import_graph
+from librarian.core.reaches import candidates, keying, unit_keys
+from librarian.core.selection import Graph, Unparsed, import_graph
 from librarian.core.settings import config_settings
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -273,6 +273,21 @@ def test_test_functions_key_alike_over_unchanged_files() -> None:
     assert keys == _test_keys(_snapshot())
 
 
+def _broken(path: str) -> FrozenOrderedDict[str, UnitKey]:
+    errors = FrozenOrderedSet((repo_path(path),))
+    return _test_keys(replace(_snapshot(), syntax_errors=errors))
+
+
+def test_a_syntax_error_in_a_tests_closure_leaves_it_unparsed() -> None:
+    assert _broken(CALC) == FrozenOrderedDict(
+        (name, Unparsed(path=repo_path(CALC))) for name in TESTED
+    )
+
+
+def test_a_syntax_error_outside_every_closure_keeps_the_keys() -> None:
+    assert _broken("other.py") == _test_keys(_snapshot())
+
+
 def test_a_body_edit_rekeys_the_tests_whose_closure_reaches_it() -> None:
     assert _rekeyed(_calc("value * 2", "value * 4")) == ("test_double",)
 
@@ -378,14 +393,14 @@ def _mutant_key(*edits: tuple[str, str], occurrence: int = 0) -> UnitKey:
 def test_a_mutants_candidates_are_the_tests_whose_closure_reaches_it() -> None:
     snapshot = _snapshot()
     double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
-    found = candidates(double, snapshot=snapshot)
+    found = candidates(double, keying=keying(snapshot))
     assert found == (_test(snapshot, "test_double").subject,)
 
 
 def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
-    found = candidates(triple, snapshot=snapshot)
+    found = candidates(triple, keying=keying(snapshot))
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 

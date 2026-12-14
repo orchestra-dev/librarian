@@ -3,7 +3,7 @@ from hashlib import sha256
 from itertools import accumulate
 from json import dumps
 from typing import Final, assert_never, final
-lazy from collections.abc import Container, Sequence
+lazy from collections.abc import Container, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -11,16 +11,10 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.imports import CURRENT, search_roots
 from librarian.core.keys import Key
-from librarian.core.selection import (
-    PACKAGE_INIT,
-    files_of,
-    select,
-    symbols_of,
-)
+from librarian.core.selection import PACKAGE_INIT
 from librarian.core.tree import ROOT, Directory, RepoPath, Segment
 lazy from librarian.core.imports import ModuleLayout
 lazy from librarian.core.keys import Snapshot
-lazy from librarian.core.selection import Selection
 
 MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
@@ -47,7 +41,7 @@ class Beside:
 @final
 @record
 class ImportProbes:
-    of: Selection
+    importers: FrozenOrderedSet[RepoPath]
 
 
 type Scan = Beside | Listing
@@ -152,22 +146,6 @@ def _shadows(
     ))
 
 
-def _imported(selection: Selection, *, snapshot: Snapshot) -> Probe:
-    graph = snapshot.graph
-    nodes = select(selection, tree=snapshot.tree, graph=graph)
-    importers = FrozenOrderedSet((
-        *(symbol.id.path for symbol in symbols_of(nodes)),
-        *(file.path for file in files_of(nodes)),
-    ))
-    return Probe(
-        paths=FrozenOrderedSet(
-            path
-            for importer in importers
-            for path in _import_shadows(importer, snapshot=snapshot)
-        )
-    )
-
-
 def _import_shadows(
     importer: RepoPath, *, snapshot: Snapshot
 ) -> FrozenList[RepoPath]:
@@ -197,24 +175,39 @@ def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
             return Probe(paths=FrozenOrderedSet((directory,)))
 
 
-def _probe(lookup: Lookup, *, snapshot: Snapshot) -> Probe:
+def _probe(
+    lookup: Lookup,
+    *,
+    shadows: Mapping[RepoPath, FrozenList[RepoPath]],
+    snapshot: Snapshot,
+) -> Probe:
     match lookup:
         case Probe():
             return lookup
         case Listing(directory=directory):
             return _listed(directory, snapshot=snapshot)
-        case ImportProbes(of=of):
-            return _imported(of, snapshot=snapshot)
+        case ImportProbes(importers=importers):
+            return Probe(
+                paths=FrozenOrderedSet(
+                    path
+                    for importer in importers
+                    for path in shadows.get(importer, ())
+                )
+            )
         case _:
             assert_never(lookup)
 
 
 def _lookup_digest(
-    lookup: Lookup, *, trees: Container[RepoPath], snapshot: Snapshot
+    lookup: Lookup,
+    *,
+    shadows: Mapping[RepoPath, FrozenList[RepoPath]],
+    trees: Container[RepoPath],
+    snapshot: Snapshot,
 ) -> Key:
     found = sorted(
         (str(path), _presence(path, files=snapshot.files, trees=trees))
-        for path in _probe(lookup, snapshot=snapshot).paths
+        for path in _probe(lookup, shadows=shadows, snapshot=snapshot).paths
     )
     encoded = dumps(found, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
@@ -223,8 +216,24 @@ def _lookup_digest(
 def lookup_digests(
     lookups: Sequence[Lookup], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Lookup, Key]:
+    unique = FrozenOrderedSet(lookups)
+    importers = FrozenOrderedSet(
+        importer
+        for lookup in unique
+        if isinstance(lookup, ImportProbes)
+        for importer in lookup.importers
+    )
+    shadows = FrozenOrderedDict(
+        (importer, _import_shadows(importer, snapshot=snapshot))
+        for importer in importers
+    )
     trees = snapshot.trees
     return FrozenOrderedDict(
-        (lookup, _lookup_digest(lookup, trees=trees, snapshot=snapshot))
-        for lookup in FrozenOrderedSet(lookups)
+        (
+            lookup,
+            _lookup_digest(
+                lookup, shadows=shadows, trees=trees, snapshot=snapshot
+            ),
+        )
+        for lookup in unique
     )

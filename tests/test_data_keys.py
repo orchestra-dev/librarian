@@ -14,7 +14,7 @@ from librarian.core.declared_reads import misdeclared
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.keys import Snapshot, Version
 from librarian.core.names import literals
-from librarian.core.reaches import candidates, unit_keys
+from librarian.core.reaches import candidates, keying, unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -216,7 +216,7 @@ def test_a_declared_read_rekeys_the_tests_reaching_its_reader() -> None:
 def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
     snapshot = _snapshot()
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
-    found = candidates(work, snapshot=snapshot)
+    found = candidates(work, keying=keying(snapshot))
     assert found == (_test(snapshot, "test_spawn").subject,)
 
 
