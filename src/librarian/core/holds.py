@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -40,11 +40,13 @@ from librarian.core.symbols import (
 )
 from librarian.core.units import (
     Composed,
+    EveryMutation,
     InFile,
     InPart,
     Interface,
     Local,
     Mutant,
+    Mutation,
     NamedTest,
     Recorded,
     RuleCode,
@@ -71,6 +73,8 @@ AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)
+
+EVERY_MUTATION: Final = "*"
 
 
 class Aspect(StrEnum):
@@ -477,8 +481,19 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
             return FrozenList(("test", str(test.id), *cases))
         case NamedTest(file=file, name=name):
             return FrozenList(("named", str(file.path), name))
-        case Mutant(symbol=symbol, mutation=mutation):
-            return FrozenList(("mutant", str(symbol.id), mutation))
+        case Mutant(symbol=symbol, mutation=EveryMutation()):
+            return FrozenList(("mutant", str(symbol.id), EVERY_MUTATION))
+        case Mutant(
+            symbol=symbol,
+            mutation=Mutation(change=change, occurrence=occurrence),
+        ):
+            return FrozenList((
+                "mutant",
+                str(symbol.id),
+                change.replaced,
+                change.replacement,
+                str(occurrence),
+            ))
         case _:
             assert_never(subject)
 
@@ -526,9 +541,13 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
-def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
-    encoded = dumps(asdict(document), separators=(",", ":")).encode()
+def _digest_fields(fields: Mapping[str, object]) -> Key:
+    encoded = dumps(fields, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
+
+
+def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
+    return _digest_fields(asdict(document))
 
 
 def _read_digest(read: Read, *, session: KeySession) -> Key:
@@ -574,16 +593,30 @@ def _read_document(
     )
 
 
+def _unit_document(
+    unit: Unit, *, reads: Sequence[Key], provenance: Provenance
+) -> _UnitDocument:
+    return _UnitDocument(
+        check=_unit_check(unit.check),
+        subject=_unit_subject(unit.subject),
+        reads=FrozenList(sorted(FrozenOrderedSet(reads))),
+        provenance=provenance,
+    )
+
+
 def unit_key(
     unit: Unit, *, reads: Sequence[Key], provenance: Provenance
 ) -> Key:
-    return _digest(
-        _UnitDocument(
-            check=_unit_check(unit.check),
-            subject=_unit_subject(unit.subject),
-            reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-            provenance=provenance,
-        )
+    return _digest(_unit_document(unit, reads=reads, provenance=provenance))
+
+
+def unit_keys_for_tests(
+    unit: Unit, *, reads: Iterable[Key], provenance: Provenance
+) -> FrozenOrderedDict[Key, Key]:
+    fields = asdict(_unit_document(unit, reads=(), provenance=provenance))
+    return FrozenOrderedDict(
+        (read, _digest_fields(dict(fields, reads=FrozenList((read,)))))
+        for read in FrozenOrderedSet(reads)
     )
 
 

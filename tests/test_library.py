@@ -17,8 +17,9 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.keys import KEY_FORMAT, Key, KeySession
+from librarian.core.keys import KEY_FORMAT, Key, KeySession, Version
 from librarian.core.lockfiles import Configs
+from librarian.core.mutants import Killed, MutantKeys
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
@@ -52,6 +53,15 @@ from librarian.core.tree import (
     file_tree,
     parse_path,
     parse_paths,
+)
+from librarian.core.units import (
+    Check,
+    Recorded,
+    RuleTool,
+    Tool,
+    ToolName,
+    Unit,
+    Whole,
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
@@ -453,3 +463,25 @@ def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
         (each, keys.outcome(each)) for each in (seen, unseen)
     )
     assert found.get(unseen) is None
+
+
+def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:
+    keys = _keys()
+    killer = Unit(
+        check=Check(
+            tool=Tool(name=ToolName("pytest"), version=Version("9")),
+            rule=RuleTool(id="pytest"),
+            config=FrozenList(),
+            reach=Recorded(),
+        ),
+        subject=Whole(),
+    )
+    mutant = MutantKeys(
+        full=Key("5e" * 32),
+        kills=FrozenOrderedDict(((killer, Key("6f" * 32)),)),
+    )
+    assert keys.kept({killer: mutant}) == FrozenOrderedDict(((killer, None),))
+    keys.observe_fates({mutant: Killed(by=killer)}, commit=Commit("c1"))
+    assert keys.kept({killer: mutant}) == FrozenOrderedDict((
+        (killer, Killed(by=killer)),
+    ))

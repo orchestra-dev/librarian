@@ -25,6 +25,7 @@ from librarian.core.settings import KeyPath, config_settings, key_path
 from librarian.core.symbols import extract
 from librarian.core.tree import NotADirectory, Untracked, file_tree
 from librarian.core.units import (
+    Change,
     Check,
     Composed,
     InFile,
@@ -32,6 +33,7 @@ from librarian.core.units import (
     Interface,
     Local,
     Mutant,
+    Mutation,
     Recorded,
     RuleCode,
     RuleFile,
@@ -56,6 +58,7 @@ from tests.support import (
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.units import Reach, Rule, Subject
 
+DOUBLED: Final = Change(replaced="1", replacement="2")
 ROOT: Final = Path("/repo")
 PYPROJECT: Final = "pyproject.toml"
 LONG: Final = "rules/long.yml"
@@ -445,7 +448,7 @@ def _pytest(keys: Keys) -> Check:
 
 
 def _mutant(
-    keys: Keys, *, mutated: str = "helper", mutation: str = "x_helper__1"
+    keys: Keys, *, mutated: str = "helper", occurrence: int = 0
 ) -> Unit:
     found = entry(keys.session.graph.by_id, symbol(f"checks.py::{mutated}"))
     return Unit(
@@ -454,7 +457,10 @@ def _mutant(
             tool=Tool(name=ToolName("mutmut"), version=Version("3.0.0")),
             reach=Composed(by=_pytest(keys)),
         ),
-        subject=Mutant(symbol=found, mutation=mutation),
+        subject=Mutant(
+            symbol=found,
+            mutation=Mutation(change=DOUBLED, occurrence=occurrence),
+        ),
     )
 
 
@@ -489,7 +495,7 @@ def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
 
 def test_mutations_of_one_symbol_key_apart() -> None:
     keys = _keys()
-    units = FrozenList((_mutant(keys), _mutant(keys, mutation="x_helper__2")))
+    units = FrozenList((_mutant(keys), _mutant(keys, occurrence=1)))
     found = keys.unit_keys(units)
     assert len(FrozenOrderedSet(found.values())) == len(units)
 

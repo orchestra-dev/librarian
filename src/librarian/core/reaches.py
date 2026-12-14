@@ -1,11 +1,20 @@
-from typing import Final, assert_never
+from typing import Final, assert_never, final
 lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.edges import Site
-from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
+from librarian.core.holds import (
+    Aspect,
+    Read,
+    digested,
+    read_digests,
+    unit_key,
+    unit_keys_for_tests,
+)
+from librarian.core.mutants import MutantKeys
 from librarian.core.recordings import file_cases, pytest_file
 from librarian.core.selection import (
     Closure,
@@ -413,9 +422,16 @@ def _keyed(
             )
 
 
-def unit_keys(
-    units: Sequence[Unit], *, session: KeySession
-) -> FrozenOrderedDict[Unit, UnitKey]:
+@final
+@record
+class _Keyed:
+    found: FrozenOrderedDict[Unit, FrozenList[Read] | Unkeyable]
+    covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
+    tested: FrozenOrderedDict[Unit, UnitKey]
+    keys: FrozenOrderedDict[Unit, UnitKey]
+
+
+def _keyed_units(units: Sequence[Unit], *, session: KeySession) -> _Keyed:
     wanted = FrozenOrderedSet(units)
     covered = FrozenOrderedDict(
         (unit, _covering(unit, session=session)) for unit in wanted
@@ -444,21 +460,65 @@ def unit_keys(
         for test, reads in found.items()
         if test in tests
     )
-    return FrozenOrderedDict(
-        (
-            unit,
-            _keyed(
+    return _Keyed(
+        found=found,
+        covered=covered,
+        tested=tested,
+        keys=FrozenOrderedDict(
+            (
                 unit,
-                found=reads,
-                covering=FrozenList(
-                    key
-                    for each in covered.get(unit, FrozenList())
-                    if (key := tested.get(each)) is not None
+                _keyed(
+                    unit,
+                    found=reads,
+                    covering=FrozenList(
+                        key
+                        for each in covered.get(unit, FrozenList())
+                        if (key := tested.get(each)) is not None
+                    ),
+                    digests=digests,
+                    session=session,
                 ),
-                digests=digests,
-                session=session,
-            ),
-        )
-        for unit, reads in found.items()
-        if unit in wanted
+            )
+            for unit, reads in found.items()
+            if unit in wanted
+        ),
+    )
+
+
+def unit_keys(
+    units: Sequence[Unit], *, session: KeySession
+) -> FrozenOrderedDict[Unit, UnitKey]:
+    return _keyed_units(units, session=session).keys
+
+
+def _mutant_keys(
+    unit: Unit, *, keyed: _Keyed, session: KeySession
+) -> MutantKeys | Unkeyable:
+    match keyed.found[unit]:
+        case FrozenList():
+            tests = FrozenOrderedDict(
+                (test, key)
+                for test in keyed.covered[unit]
+                if isinstance(key := keyed.tested[test], str)
+            )
+            kills = unit_keys_for_tests(
+                unit, reads=tests.values(), provenance=session.provenance
+            )
+            return MutantKeys(
+                full=keyed.keys[unit],
+                kills=FrozenOrderedDict(
+                    (test, kills[key]) for test, key in tests.items()
+                ),
+            )
+        case failed:
+            return failed
+
+
+def mutant_keys(
+    units: Sequence[Unit], *, session: KeySession
+) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
+    keyed = _keyed_units(units, session=session)
+    return FrozenOrderedDict(
+        (unit, _mutant_keys(unit, keyed=keyed, session=session))
+        for unit in keyed.keys
     )

@@ -109,9 +109,29 @@ class NamedTest:
 
 @final
 @record
+class Change:
+    replaced: str
+    replacement: str
+
+
+@final
+@record
+class Mutation:
+    change: Change
+    occurrence: int
+
+
+@final
+@record
+class EveryMutation:
+    pass
+
+
+@final
+@record
 class Mutant:
     symbol: Symbol
-    mutation: str
+    mutation: Mutation | EveryMutation
 
 
 type Subject = Whole | InPart | InFile | TestCase | NamedTest | Mutant
