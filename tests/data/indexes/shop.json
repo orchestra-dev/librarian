@@ -1,7 +1,7 @@
 {
-  "repo": "35291a7c88e6c47011baf5db3567b2ddf3b4c61007dbec3d2029199ea1ac8a3a",
+  "repo": "9445783bd18c0b28c6f275a4ef896a31d04d6f24a9ba3d2436467b5aea5c43df",
   "commands": [
-    "npx --yes @sourcegraph/scip-python@0.6.8 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
+    "scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
   ],
   "indexers": [
     {

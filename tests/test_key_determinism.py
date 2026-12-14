@@ -1,6 +1,6 @@
 from dataclasses import replace
 from os import environ
-from shutil import copytree
+from shutil import copytree, rmtree
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterator, Mapping
 lazy from pathlib import Path
@@ -8,7 +8,7 @@ lazy from pathlib import Path
 import pytest
 from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core import units
@@ -61,7 +61,29 @@ REVERSED: Final = (
     " tests/test_billing.py::test_quote tests/test_billing.py::test_total"
 )
 PLAIN: Final = FrozenOrderedDict[str, str]()
+RATES: Final = "shop/rates.json"
+EDITED_RATES: Final = '{"vat": 1.25, "service": 2.0}\n'
+NAMING_RATES: Final = FrozenOrderedSet((
+    "pytest:tests/test_billing.py::test_total",
+    "pytest:tests/test_billing.py::test_quote",
+))
+SAMPLE: Final = FrozenList((
+    "tests/test_billing.py::test_total",
+    "tests/test_billing.py::test_quote",
+))
+SAMPLED_RUN: Final = f"{QUIET} -rA {' '.join(SAMPLE)}"
+SAMPLED: Final = FrozenOrderedSet(f"pytest:{node}" for node in SAMPLE)
+OUTCOMES: Final = ("PASSED ", "FAILED ", "ERROR ")
+GIT_CONFIG: Final = """[status]
+\tshowUntrackedFiles = no
+[core]
+\tuntrackedCache = true
+\texcludesFile = ~/ignored
+[init]
+\tdefaultBranch = trunk
+"""
 type Keyed = FrozenOrderedDict[str, UnitKey]
+type Outcomes = FrozenOrderedSet[str]
 
 
 def _check(name: str, reach: Reach) -> Check:
@@ -89,6 +111,14 @@ class Checkouts:
     elsewhere: Keyed
     renamed: Keyed
     unnoted: Keyed
+    reused: Keyed
+    rebuilt: Keyed
+    configured: Keyed
+    edited: Keyed
+    edited_elsewhere: Keyed
+    rerun: Keyed
+    outcomes: Outcomes
+    rerun_outcomes: Outcomes
 
 
 def _environment(
@@ -98,6 +128,7 @@ def _environment(
     return FrozenOrderedDict((
         ("PATH", environ.get("PATH", "")),
         ("HOME", str(home)),
+        ("GIT_CONFIG_GLOBAL", str(home / ".gitconfig")),
         ("XDG_CACHE_HOME", str(home / "cache")),
         ("XDG_STATE_HOME", str(home / "state")),
         ("LANG", "C.UTF-8"),
@@ -142,13 +173,15 @@ def _cloned(origin: Path, clone: Path) -> Path:
     return clone
 
 
-def _record(clone: Path, *, environment: Mapping[str, str]) -> None:
-    _ = start_process(
+def _record(
+    clone: Path, *, environment: Mapping[str, str], captured: bool = False
+) -> str:
+    return start_process(
         Process(
             arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
             cwd=clone,
             environment=FrozenOrderedDict.of(environment),
-            captured=False,
+            captured=captured,
         )
     )
 
@@ -256,11 +289,32 @@ def _branched(origin: Path, clone: Path) -> Path:
     return clone
 
 
-def _used(origin: Path, base: Path) -> Keyed:
-    environment = _environment(base, "used")
-    used = _cloned(origin, base / "work" / SHOP)
+def _written(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text(text, encoding="utf-8")
+
+
+def _detoured(clone: Path) -> None:
+    repository = Repository(clone)
+    lazy = clone / "shop/lazy.py"
+    original = lazy.read_text()
+    _ = lazy.write_text(original.replace("SCALE = 3", "SCALE = 4"))
+    _committed(repository, "detour")
+    _ = lazy.write_text(original)
+    _committed(repository, "back")
+
+
+def _used(
+    origin: Path,
+    clone: Path,
+    *,
+    base: Path,
+    environment: FrozenOrderedDict[str, str],
+) -> Keyed:
+    used = _cloned(origin, clone)
+    _detoured(used)
     _ = _keyed(used, environment)
-    _record(
+    _ = _record(
         used,
         environment=environment
         | FrozenOrderedDict((
@@ -268,15 +322,97 @@ def _used(origin: Path, base: Path) -> Keyed:
             ("PYTEST_ADDOPTS", REVERSED),
         )),
     )
-    _record(used, environment=environment)
+    _ = _record(used, environment=environment)
     _sync(used, environment)
     other_environment = _environment(base, "other")
     other = _branched(origin, base / "other" / SHOP)
     _sync(other, other_environment)
-    _record(other, environment=other_environment)
+    _ = _record(other, environment=other_environment)
     _sync(other, other_environment)
     _sync(used, environment)
     return _keyed(used, environment)
+
+
+def _rebuilt(clone: Path, environment: Mapping[str, str]) -> Keyed:
+    rmtree(clone / ".git" / "librarian")
+    return _keyed(clone, environment)
+
+
+def _untracked(clone: Path) -> None:
+    _written(
+        clone / "shop/untracked.py", "def untracked() -> int:\n    return 1\n"
+    )
+    _written(
+        clone / "tests/test_untracked.py",
+        "def test_untracked() -> None:\n    assert True\n",
+    )
+
+
+def _configured(origin: Path, base: Path) -> Keyed:
+    home = base / "homes" / "configured"
+    environment = _environment(
+        base,
+        "configured",
+        FrozenOrderedDict((
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+            ("SHOP_CACHE", "warm"),
+        )),
+    )
+    _written(home / ".gitconfig", GIT_CONFIG)
+    _written(home / "ignored", "*.log\n")
+    _written(home / "cache" / "librarian" / "stale.db", "stale")
+    clone = _cloned(origin, base / "configured" / SHOP)
+    _sync(clone, environment)
+    _written(clone / ".git/info/exclude", "scratch/\n")
+    _written(clone / "scratch/notes.py", "NOTES = 1\n")
+    _written(clone / "build.log", "built\n")
+    _written(clone / "shop/__pycache__/billing.cpython-312.pyc", "stale")
+    _written(clone / ".pytest_cache/v/cache/lastfailed", "{}\n")
+    _untracked(clone)
+    return _keyed(clone, environment)
+
+
+def _edited(origin: Path, clone: Path, environment: Mapping[str, str]) -> Keyed:
+    _ = _cloned(origin, clone)
+    _sync(clone, environment)
+    _ = (clone / RATES).write_text(EDITED_RATES)
+    return _keyed(clone, environment)
+
+
+def _outcomes(
+    clone: Path, environment: FrozenOrderedDict[str, str]
+) -> Outcomes:
+    found = _record(
+        clone,
+        environment=environment
+        | FrozenOrderedDict((("PYTEST_ADDOPTS", SAMPLED_RUN),)),
+        captured=True,
+    )
+    return FrozenOrderedSet(
+        line for line in found.splitlines() if line.startswith(OUTCOMES)
+    )
+
+
+@final
+@record
+class Rerun:
+    keyed: Keyed
+    outcomes: Outcomes
+
+
+def _rerun(origin: Path, base: Path) -> Rerun:
+    environment = _environment(
+        base, "rerun", FrozenOrderedDict((("TZ", "America/Lima"),))
+    )
+    clone = _cloned(origin, base / "rerun" / SHOP)
+    _sync(clone, environment)
+    lazy = clone / "shop/lazy.py"
+    _ = lazy.write_text(lazy.read_text().replace("SCALE = 3", "SCALE = 4"))
+    _untracked(clone)
+    return Rerun(
+        keyed=_keyed(clone, environment),
+        outcomes=_outcomes(clone, environment),
+    )
 
 
 @pytest.fixture(scope="module")
@@ -287,14 +423,18 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
     unnoted = _keyed(
         _cloned(origin, base / "unnoted" / SHOP), unnoted_environment
     )
-    used = _used(origin, base)
+    used_clone = base / "work" / SHOP
+    used_environment = _environment(base, "used")
+    used = _used(origin, used_clone, base=base, environment=used_environment)
+    fresh_clone = base / "fresh" / SHOP
+    fresh_environment = _environment(base, "fresh")
+    fresh = _noted(origin, fresh_clone, fresh_environment)
+    rerun = _rerun(origin, base)
     return Checkouts(
         origin=origin,
         base=base,
         used=used,
-        fresh=_noted(
-            origin, base / "fresh" / SHOP, _environment(base, "fresh")
-        ),
+        fresh=fresh,
         elsewhere=_noted(
             origin,
             base / "elsewhere" / SHOP,
@@ -311,6 +451,44 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
             origin, base / "renamed" / "store", _environment(base, "renamed")
         ),
         unnoted=unnoted,
+        reused=_keyed(fresh_clone, fresh_environment),
+        rebuilt=_rebuilt(used_clone, used_environment),
+        configured=_configured(origin, base),
+        edited=_edited(
+            origin, base / "edited" / SHOP, _environment(base, "edited")
+        ),
+        edited_elsewhere=_edited(
+            origin,
+            base / "edited-elsewhere" / "store",
+            _environment(
+                base,
+                "edited-elsewhere",
+                FrozenOrderedDict((("TZ", "Asia/Tokyo"),)),
+            ),
+        ),
+        rerun=rerun.keyed,
+        outcomes=_outcomes(fresh_clone, fresh_environment),
+        rerun_outcomes=rerun.outcomes,
+    )
+
+
+def _changed(before: Keyed, after: Keyed) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        label for label, key in after.items() if before.get(label) != key
+    )
+
+
+def _tests(labels: FrozenOrderedSet[str]) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        label
+        for label in labels
+        if label.startswith("pytest:") and not label.endswith(EVERY_CASE)
+    )
+
+
+def _sampled(keyed: Keyed) -> Keyed:
+    return FrozenOrderedDict(
+        (label, key) for label, key in keyed.items() if label in SAMPLED
     )
 
 
@@ -326,3 +504,33 @@ def test_a_clone_without_notes_keys_every_unit_as_the_used_checkout(
     checkouts: Checkouts,
 ) -> None:
     assert checkouts.unnoted == checkouts.used
+
+
+def test_a_reused_or_rebuilt_index_keys_every_unit_as_a_fresh_one(
+    checkouts: Checkouts,
+) -> None:
+    assert checkouts.reused == checkouts.fresh
+    assert checkouts.rebuilt == checkouts.fresh
+
+
+def test_git_config_caches_and_files_outside_the_index_change_no_key(
+    checkouts: Checkouts,
+) -> None:
+    assert checkouts.configured == checkouts.used
+
+
+def test_a_data_edit_rekeys_only_the_tests_that_name_it(
+    checkouts: Checkouts,
+) -> None:
+    changed = _changed(checkouts.used, checkouts.edited)
+    assert _tests(changed) == NAMING_RATES
+    assert checkouts.edited_elsewhere == checkouts.edited
+
+
+def test_a_rerun_outside_the_supports_keeps_their_keys_and_outcomes(
+    checkouts: Checkouts,
+) -> None:
+    assert _sampled(checkouts.rerun) == _sampled(checkouts.used)
+    assert checkouts.rerun_outcomes == checkouts.outcomes
+    assert checkouts.outcomes
+    assert FrozenOrderedSet(_sampled(checkouts.used)) == SAMPLED
