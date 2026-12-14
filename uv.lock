@@ -408,6 +408,7 @@ name = "librarian"
 version = "0.3.0"
 source = { editable = "." }
 dependencies = [
+    { name = "packaging" },
     { name = "pydantic" },
     { name = "pygit2" },
     { name = "std", extra = ["shell"] },
@@ -439,6 +440,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
+    { name = "packaging", specifier = ">=26" },
     { name = "pydantic", specifier = ">=2.14" },
     { name = "pygit2", specifier = ">=1.21" },
     { name = "std", extras = ["shell"], git = "https://github.com/orchestra-dev/std.git?rev=3bfe4153ba02404989258e7c420b709b3d8a348b" },

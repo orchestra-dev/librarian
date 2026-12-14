@@ -14,7 +14,12 @@ from librarian.core.packages import NO_MANIFESTS
 from librarian.core.symbols import owner_of
 from librarian.core.tree import DEPENDENCIES, File, Untracked
 lazy from librarian.core.declarations import Declarations, Literals, Misdeclared
-lazy from librarian.core.dependencies import Installed, Locked
+lazy from librarian.core.dependencies import (
+    Installed,
+    Locked,
+    LockGraph,
+    Requires,
+)
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.packages import DuplicatePackage, Manifest, PackageName
 lazy from librarian.core.scip import IndexMeta
@@ -75,11 +80,13 @@ class IndexBehind:
 @record
 class Unlocked:
     package: PackageName
-    version: str
+    version: str | None
     locked: FrozenOrderedSet[Version]
 
     @override
     def __str__(self) -> str:
+        if self.version is None:
+            return f"the lock lists {self.package} but it isn't installed"
         installed = f"{self.package} {self.version} is installed"
         if not self.locked:
             return f"{installed} but the lock doesn't list it"
@@ -179,9 +186,54 @@ def _unlocked(installed: Installed, *, lock: Lock) -> Unlocked | None:
             return None
 
 
-def unlocked(installed: Sequence[Installed], *, lock: Lock) -> Unlocked | None:
+def _activated(
+    active: FrozenOrderedSet[tuple[PackageName, str | None]],
+    *,
+    requires: Sequence[Requires],
+) -> FrozenOrderedSet[tuple[PackageName, str | None]]:
+    grown = active | FrozenOrderedSet(
+        each
+        for edge in requires
+        if (edge.package, edge.extra) in active
+        for each in (
+            (edge.needs, None),
+            *((edge.needs, extra) for extra in edge.extras),
+        )
+    )
+    if len(grown) == len(active):
+        return grown
+    return _activated(grown, requires=requires)
+
+
+def _missing(
+    installed: Sequence[Installed], *, applying: LockGraph
+) -> Unlocked | None:
+    present = FrozenOrderedSet(
+        distribution_name(each.name) for each in installed
+    )
+    roots = FrozenOrderedSet[tuple[PackageName, str | None]](
+        (root, None) for root in applying.roots
+    )
+    wanted = _activated(roots, requires=applying.requires)
+    missing = (
+        name
+        for name, _ in wanted
+        if name not in present and name not in applying.roots
+    )
+    found = next(missing, None)
+    if found is None:
+        return None
+    return Unlocked(package=found, version=None, locked=NO_VERSIONS)
+
+
+def unlocked(
+    installed: Sequence[Installed], *, lock: Lock, applying: LockGraph
+) -> Unlocked | None:
     found = (_unlocked(each, lock=lock) for each in installed)
-    return next((each for each in found if each is not None), None)
+    return next(
+        (each for each in found if each is not None),
+        _missing(installed, applying=applying),
+    )
 
 
 def python_pin(data: bytes | None) -> Version | None:

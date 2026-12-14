@@ -2,7 +2,7 @@ from enum import StrEnum, auto
 from functools import lru_cache
 from hashlib import sha1
 from typing import Final, NewType, final
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record

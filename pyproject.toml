@@ -12,6 +12,7 @@ dependencies = [
     "tree-sitter-rust>=0.23",
     "pygit2>=1.21",
     "pydantic>=2.14",
+    "packaging>=26",
 ]
 
 [project.optional-dependencies]

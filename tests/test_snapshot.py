@@ -2,9 +2,17 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.dependencies import Installed, Local, Locked, Registry
+from librarian.core.dependencies import (
+    Installed,
+    Local,
+    Locked,
+    LockGraph,
+    Registry,
+    Requires,
+)
 from librarian.core.digests import FileDigest, blob_id
 from librarian.core.keys import (
+    NO_VERSIONS,
     IndexBehind,
     Unlocked,
     Version,
@@ -24,6 +32,24 @@ SOURCES: Final = FrozenOrderedDict[str, bytes]((
     ("tests/test_a.py", b"def test_a():\n    pass\n"),
 ))
 INDEXED: Final = ("scip-python index",)
+APP: Final = PackageName("app")
+NOTHING_REQUIRED: Final = LockGraph(
+    roots=FrozenList((APP,)), requires=FrozenList()
+)
+
+
+def _requires(
+    package: str, needs: str, *, extra: str | None = None, extras: str = ""
+) -> Requires:
+    return Requires(
+        package=PackageName(package),
+        extra=extra,
+        needs=PackageName(needs),
+        extras=FrozenList(extras.split()),
+        marker=None,
+    )
+
+
 LOCK: Final = lock_of(
     FrozenList((
         Locked(name=PackageName("ruff"), version="0.9.0", source=Registry()),
@@ -102,11 +128,15 @@ def test_an_environment_the_lock_pins_is_locked() -> None:
         _installed("ruff", "0.9.1"),
         _installed("app", "2.0"),
     ))
-    assert unlocked(installed, lock=LOCK) is None
+    assert unlocked(installed, lock=LOCK, applying=NOTHING_REQUIRED) is None
 
 
 def test_a_package_the_lock_doesnt_list_is_named() -> None:
-    found = unlocked(FrozenList((_installed("Extra_Pkg", "1.0"),)), lock=LOCK)
+    found = unlocked(
+        FrozenList((_installed("Extra_Pkg", "1.0"),)),
+        lock=LOCK,
+        applying=NOTHING_REQUIRED,
+    )
     assert found == Unlocked(
         package=PackageName("extra-pkg"),
         version="1.0",
@@ -116,10 +146,32 @@ def test_a_package_the_lock_doesnt_list_is_named() -> None:
 
 
 def test_a_version_the_lock_doesnt_pin_is_named() -> None:
-    found = unlocked(FrozenList((_installed("ruff", "1.0"),)), lock=LOCK)
+    found = unlocked(
+        FrozenList((_installed("ruff", "1.0"),)),
+        lock=LOCK,
+        applying=NOTHING_REQUIRED,
+    )
     assert str(found) == (
         "ruff 1.0 is installed but the lock pins 0.9.0, 0.9.1"
     )
+
+
+def test_a_package_the_lock_requires_but_isnt_installed_is_named() -> None:
+    applying = LockGraph(
+        roots=FrozenList((APP,)),
+        requires=FrozenList((
+            _requires("app", "ruff", extras="plugins"),
+            _requires("ruff", "pytest-ruff", extra="plugins"),
+            _requires("ruff", "unused", extra="other"),
+        )),
+    )
+    found = unlocked(
+        FrozenList((_installed("ruff", "0.9.1"),)), lock=LOCK, applying=applying
+    )
+    assert found == Unlocked(
+        package=PackageName("pytest-ruff"), version=None, locked=NO_VERSIONS
+    )
+    assert str(found) == "the lock lists pytest-ruff but it isn't installed"
 
 
 def test_the_python_pin_is_the_first_line_of_the_version_file() -> None:

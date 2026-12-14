@@ -50,6 +50,23 @@ class Locked:
 
 @final
 @record
+class Requires:
+    package: PackageName
+    extra: str | None
+    needs: PackageName
+    extras: FrozenList[str]
+    marker: str | None
+
+
+@final
+@record
+class LockGraph:
+    roots: FrozenList[PackageName]
+    requires: FrozenList[Requires]
+
+
+@final
+@record
 class Installed:
     name: PackageName
     version: str

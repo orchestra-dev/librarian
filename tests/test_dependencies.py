@@ -13,7 +13,9 @@ from librarian.core.dependencies import (
     Installed,
     Local,
     Locked,
+    LockGraph,
     Registry,
+    Requires,
     dependencies,
     environment_digest,
 )
@@ -39,6 +41,7 @@ from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
+from librarian.shell.environment import applying
 from librarian.shell.infrastructure.index import (
     META,
     META_FILE,
@@ -46,7 +49,7 @@ from librarian.shell.infrastructure.index import (
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV
 from librarian.shell.interfaces.library import Keys
-from librarian.shell.manifests import read_config, read_lock
+from librarian.shell.manifests import read_config, read_lock, read_lock_graph
 from tests.fakes import CallLog
 from tests.program import InProcessLaunch, claim
 from tests.scip_fixtures import Range, doc, index, occ
@@ -319,6 +322,47 @@ def test_a_lock_keeps_each_version_and_source() -> None:
         ),
         Locked(name=PackageName("tools"), version="0.1.0", source=Local()),
     ))
+
+
+GRAPHED_LOCK: Final = """\
+version = 1
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "std", extra = ["shell"] },
+    { name = "pywin32", marker = "python_version < '3'" },
+]
+
+[package.dev-dependencies]
+dev = [{ name = "pytest" }]
+"""
+
+
+def test_a_lock_graph_keeps_the_edges_whose_markers_apply() -> None:
+    value = read_config(repo_path("uv.lock"), text=GRAPHED_LOCK)
+    app = PackageName("app")
+    assert applying(read_lock_graph(value)) == LockGraph(
+        roots=FrozenList((app,)),
+        requires=FrozenList((
+            Requires(
+                package=app,
+                extra=None,
+                needs=PackageName("std"),
+                extras=FrozenList(("shell",)),
+                marker=None,
+            ),
+            Requires(
+                package=app,
+                extra=None,
+                needs=PackageName("pytest"),
+                extras=FrozenList(),
+                marker=None,
+            ),
+        )),
+    )
 
 
 def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:

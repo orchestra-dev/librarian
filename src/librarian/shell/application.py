@@ -119,7 +119,12 @@ from librarian.core.tree import (
 )
 from librarian.core.units import UnknownTest
 from librarian.core.writes import WriteRequest, new_content
-from librarian.shell.environment import dist_infos, environment, installed
+from librarian.shell.environment import (
+    applying,
+    dist_infos,
+    environment,
+    installed,
+)
 from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
@@ -144,6 +149,7 @@ from librarian.shell.manifests import (
     read_config,
     read_declarations,
     read_lock,
+    read_lock_graph,
     read_manifest,
 )
 lazy from librarian.core import resync
@@ -827,10 +833,11 @@ class Librarian:
             index=_indexed(self.index.built()),
         )
 
+    def _lockfile(self) -> ConfigValue | None:
+        return _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
+
     def _locked(self) -> FrozenList[Locked]:
-        return read_lock(
-            _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
-        )
+        return read_lock(self._lockfile())
 
     def _installed(self) -> FrozenList[Installed]:
         root = self.checkout.root
@@ -863,7 +870,11 @@ class Librarian:
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         return (
             self._index_behind(snapshot.files)
-            or unlocked(self._installed(), lock=snapshot.lock)
+            or unlocked(
+                self._installed(),
+                lock=snapshot.lock,
+                applying=applying(read_lock_graph(self._lockfile())),
+            )
             or self._declared(snapshot)
         )
 

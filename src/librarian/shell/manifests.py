@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
+from itertools import chain
 from typing import Final, Never, TypedDict
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,7 +10,14 @@ from std.result import Err, Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
 from librarian.core.declarations import Declarations, Misdeclared
-from librarian.core.dependencies import Git, Local, Locked, Registry
+from librarian.core.dependencies import (
+    Git,
+    Local,
+    Locked,
+    LockGraph,
+    Registry,
+    Requires,
+)
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -31,6 +39,7 @@ EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
 CURRENT: Final = "."
 COMMIT: Final = "#"
+DEFAULT_GROUP: Final = "dev"
 
 
 class Source(TypedDict, total=False, extra_items=TomlValue):
@@ -274,14 +283,36 @@ class LockSource(TypedDict, total=False, extra_items=TomlValue):
     virtual: str
 
 
-class LockPackage(TypedDict, total=False, extra_items=TomlValue):
+class LockDependency(TypedDict, total=False, extra_items=TomlValue):
     name: str
-    version: str
-    source: LockSource
+    extra: Sequence[str]
+    marker: str
+
+
+type LockDependencies = Sequence[LockDependency]
+
+LockPackage: Final = TypedDict(
+    "LockPackage",
+    {
+        "name": str,
+        "version": str,
+        "source": LockSource,
+        "dependencies": LockDependencies,
+        "optional-dependencies": Mapping[str, LockDependencies],
+        "dev-dependencies": Mapping[str, LockDependencies],
+    },
+    total=False,
+    extra_items=TomlValue,
+)
+
+
+class LockManifest(TypedDict, total=False, extra_items=TomlValue):
+    members: Sequence[str]
 
 
 class UvLock(TypedDict, total=False, extra_items=TomlValue):
     package: Sequence[LockPackage]
+    manifest: LockManifest
 
 
 def _locked_source(source: LockSource) -> Git | Local | Registry:
@@ -310,6 +341,79 @@ def _locked(lock: UvLock) -> FrozenList[Locked]:
         for package in lock.get("package", ())
         if (name := package.get("name")) is not None
     )
+
+
+def _requires(
+    package: PackageName,
+    *,
+    extra: str | None,
+    dependencies: LockDependencies,
+) -> Iterator[Requires]:
+    return (
+        Requires(
+            package=package,
+            extra=extra,
+            needs=distribution_name(name),
+            extras=FrozenList(dependency.get("extra", ())),
+            marker=dependency.get("marker"),
+        )
+        for dependency in dependencies
+        if (name := dependency.get("name")) is not None
+    )
+
+
+def _package_requires(package: LockPackage) -> Iterator[Requires]:
+    name = distribution_name(package.get("name", ""))
+    groups = package.get("dev-dependencies", EMPTY)
+    return chain(
+        _requires(
+            name, extra=None, dependencies=package.get("dependencies", ())
+        ),
+        _requires(name, extra=None, dependencies=groups.get(DEFAULT_GROUP, ())),
+        *(
+            _requires(name, extra=extra, dependencies=dependencies)
+            for extra, dependencies in package.get(
+                "optional-dependencies", EMPTY
+            ).items()
+        ),
+    )
+
+
+def _root(package: LockPackage) -> bool:
+    match package.get("source", LockSource()):
+        case {"editable": "."} | {"virtual": "."}:
+            return True
+        case _:
+            return False
+
+
+def _lock_graph(lock: UvLock) -> LockGraph:
+    packages = lock.get("package", ())
+    members = lock.get("manifest", LockManifest()).get("members", ())
+    return LockGraph(
+        roots=FrozenList(
+            FrozenOrderedSet((
+                *map(distribution_name, members),
+                *(
+                    distribution_name(name)
+                    for package in packages
+                    if _root(package)
+                    and (name := package.get("name")) is not None
+                ),
+            ))
+        ),
+        requires=FrozenList(
+            each for package in packages for each in _package_requires(package)
+        ),
+    )
+
+
+def read_lock_graph(value: ConfigValue | None) -> LockGraph:
+    match validated(value, UvLock):
+        case Ok(lock):
+            return _lock_graph(lock)
+        case _:
+            return LockGraph(roots=FrozenList(), requires=FrozenList())
 
 
 def read_lock(value: ConfigValue | None) -> FrozenList[Locked]:
