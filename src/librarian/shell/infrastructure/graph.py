@@ -1631,7 +1631,10 @@ class GraphStore:
     def recording(self, test: RepoPath) -> Recording | None:
         with connect(self.path) as db:
             found = first(
-                db, adapter=RECORDINGS, sql=RECORDING_SQL, parameters=(str(test),)
+                db,
+                adapter=RECORDINGS,
+                sql=RECORDING_SQL,
+                parameters=(str(test),),
             )
             return _recorded(db, row=found) if found is not None else None
 
