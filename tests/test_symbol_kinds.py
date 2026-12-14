@@ -1,11 +1,22 @@
 from ast import Expr, Module, expr, parse, walk
-from collections import Counter
 from pathlib import Path
+from typing import final
 
-import pytest
 from std.collections import FrozenList, FrozenOrderedSet
 
-from librarian import SymbolKind, symbol_kinds
+from librarian import SymbolFact, SymbolKind, symbol_kinds
+from librarian.core.python_bindings import ModuleSource
+from librarian.core.symbol_kinds import SymbolKinds
+
+
+def _expressions(tree: Module) -> FrozenList[expr]:
+    return FrozenList(
+        statement.value for statement in walk(tree) if isinstance(statement, Expr)
+    )
+
+
+def _kind(fact: SymbolFact | None) -> SymbolKind | None:
+    return fact.kind if fact is not None else None
 
 
 def test_dependency_kinds_come_from_definitions(tmp_path: Path) -> None:
@@ -17,42 +28,27 @@ from datetime import datetime
 import os
 from std.result import Result
 
-Queue
-Future
-datetime
 os.environ
-Result
 """)
     facts = symbol_kinds(tree, file=path, root=tmp_path)
-    assert FrozenList(
-        fact.kind if (fact := facts.resolve(statement.value)) else None
-        for statement in tree.body
-        if isinstance(statement, Expr)
-    ) == (
-        SymbolKind.CLASS,
-        SymbolKind.CLASS,
-        SymbolKind.CLASS,
-        SymbolKind.CONSTANT,
-        SymbolKind.ALIAS,
+    assert FrozenList(map(_kind, map(facts.bound, ("Queue", "Future", "datetime", "Result")))) == (
+        SymbolKind.CLASS, SymbolKind.CLASS, SymbolKind.CLASS, SymbolKind.ALIAS,
     )
+    attribute, = _expressions(tree)
+    kind = _kind(facts.resolve(attribute))
+    assert kind == SymbolKind.CONSTANT
 
 
-def test_reexports_preserve_definition_and_lexical_shadowing(
-    tmp_path: Path,
-) -> None:
+def test_reexports_preserve_definition_and_lexical_shadowing(tmp_path: Path) -> None:
     package = tmp_path / "src" / "widgets"
     package.mkdir(parents=True)
     definition = package / "items.py"
     _ = definition.write_text("class lower: pass\nBIG = {}\n")
-    _ = (package / "__init__.py").write_text(
-        "from .items import BIG as advertised, lower as exported\n"
-    )
+    _ = (package / "__init__.py").write_text("from .items import BIG as advertised, lower as exported\n")
     tree = parse("""\
 from widgets import advertised, exported
 import widgets as catalog
 
-exported
-advertised
 catalog.exported
 
 def shadow(exported):
@@ -62,100 +58,77 @@ def generic[lower]():
     lower
 """)
     kinds = symbol_kinds(tree, file=tmp_path / "consumer.py", root=tmp_path)
-    found = FrozenList(kinds.resolve(value) for value in expressions(tree))
-    exported, advertised, via_module, shadow, parameter = found
+    exported = kinds.bound("exported")
     assert exported is not None
-    assert (exported.kind, exported.file, exported.module, exported.name) == (
-        SymbolKind.CLASS,
-        definition,
-        "widgets.items",
-        "lower",
-    )
-    assert advertised is not None
-    assert advertised.kind is SymbolKind.CONSTANT
+    assert (exported.file, exported.module, exported.name) == (definition, "widgets.items", "lower")
+    advertised_kind = _kind(kinds.bound("advertised"))
+    assert advertised_kind == SymbolKind.CONSTANT
+    via_module, local, parameter = map(kinds.resolve, _expressions(tree))
     assert via_module == exported
-    assert shadow is not None
-    assert shadow.kind is SymbolKind.CONSTANT
-    assert shadow.name == "shadow.exported"
-    assert parameter is not None
-    assert parameter.kind is SymbolKind.TYPE_PARAMETER
+    assert local is not None and local.name == "shadow.exported"
+    assert FrozenList(map(_kind, (via_module, local, parameter))) == (
+        SymbolKind.CLASS, SymbolKind.CONSTANT, SymbolKind.TYPE_PARAMETER,
+    )
 
 
 def test_enum_members_follow_ancestry_through_imports(tmp_path: Path) -> None:
     _ = (tmp_path / "tags.py").write_text("""\
-from enum import StrEnum as Base
+from enum import IntEnum as Base
 
 class Parent(Base):
     pass
 
 class phase(Parent):
-    ready = "ready"
-    _member = "private"
+    ready = 1
+    _member = 2
     annotation: str
 
     def method(self):
         pass
 
 class PhaseKind:
-    READY = "ready"
+    READY = 1
 """)
-    tree = parse("""\
-from tags import PhaseKind, phase
-
-phase
-PhaseKind
-""")
-    kinds = symbol_kinds(tree, file=tmp_path / "consumer.py", root=tmp_path)
-    phase, other = FrozenList(
-        kinds.resolve(value) for value in expressions(tree)
-    )
-    assert phase is not None
-    assert phase.enum_members == FrozenOrderedSet(("ready", "_member"))
-    assert other is not None
-    assert other.enum_members is None
+    consumer = "from tags import PhaseKind, phase\n"
+    facts = symbol_kinds(parse(consumer), file=tmp_path / "consumer.py", root=tmp_path)
+    phase = facts.bound("phase")
+    other = facts.bound("PhaseKind")
+    assert phase is not None and phase.enum_members == FrozenOrderedSet(("ready", "_member"))
+    assert other is not None and other.enum_members is None
 
 
-def test_installed_stub_is_read_once_without_running_source(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_installed_stub_takes_precedence_over_executable_source(tmp_path: Path) -> None:
     site = tmp_path / ".venv" / "Lib" / "site-packages"
     site.mkdir(parents=True)
-    source = site / "widgets.py"
+    _ = (site / "widgets.py").write_text('raise RuntimeError("do not execute this file")\n')
     stub = site / "widgets.pyi"
-    _ = source.write_text(
-        'raise RuntimeError("the checker must not execute this file")\n'
-    )
     _ = stub.write_text("class lower: ...\ntype item = int\n")
-    tree = parse("""\
-from widgets import lower as first, lower as second, item
-
-first
-second
-item
-""")
-    read_bytes = Path.read_bytes
-    reads: Counter[Path] = Counter()
-
-    def count(file: Path) -> bytes:
-        reads[file] += 1
-        return read_bytes(file)
-
-    monkeypatch.setattr(Path, "read_bytes", count)
+    tree = parse("from widgets import item, lower\n")
     kinds = symbol_kinds(tree, file=tmp_path / "consumer.py", root=tmp_path)
-    first, second, item = FrozenList(
-        kinds.resolve(value) for value in expressions(tree)
+    first = kinds.bound("lower")
+    assert first is not None and first.file == stub
+    assert FrozenList(map(_kind, (first, kinds.bound("item")))) == (
+        SymbolKind.CLASS, SymbolKind.ALIAS,
     )
-    assert first is not None
-    assert first.kind is SymbolKind.CLASS
-    assert first == second
-    assert item is not None
-    assert item.kind is SymbolKind.ALIAS
-    assert reads == Counter((stub,))
 
 
-def expressions(tree: Module) -> FrozenList[expr]:
-    return FrozenList(
-        statement.value
-        for statement in walk(tree)
-        if isinstance(statement, Expr)
-    )
+@final
+class _Reader:
+    def __init__(self, root: Path) -> None:
+        self.file = root / "widgets.py"
+        self.reads = FrozenList[str]()
+
+    def read(self, name: str) -> ModuleSource:
+        self.reads += (name,)
+        return ModuleSource(module=name, file=self.file, tree=parse("class lower: pass\ntype item = int\n"))
+
+
+def test_lookup_reads_each_referenced_module_once(tmp_path: Path) -> None:
+    reader = _Reader(tmp_path)
+    tree = parse("from widgets import lower as first, lower as second, item\n")
+    source = ModuleSource(module="consumer", file=tmp_path / "consumer.py", tree=tree)
+    kinds = SymbolKinds(source, read=reader.read)
+    assert kinds.bound("first") == kinds.bound("second")
+    kind = _kind(kinds.bound("item"))
+    assert kind == SymbolKind.ALIAS
+    assert reader.reads == ("widgets",)
