@@ -59,7 +59,7 @@ from tools.recordings import recorded
 OUTPUT: Final = "--output"
 REBUILT: Final = 2
 VERSION: Final = Version("1.2.3")
-STORED_META: Final = Path(__file__).with_name("data") / "index-meta.json"
+STORED_META: Final = Path(__file__).parent / "data/index-meta.json"
 NO_SOURCES: Final = BuildSources(commit="abc", sources=FrozenOrderedDict())
 ONE: Final = index(doc("one.py"))
 TWO: Final = index(doc("two.py"))

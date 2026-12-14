@@ -92,11 +92,12 @@ from librarian.shell.infrastructure.shared.database import (
     transaction,
 )
 from librarian.shell.wire import Listed, WireId, WirePath
+lazy from librarian.core.declarations import Literals
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "20"
+SCHEMA_VERSION: Final = "21"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -149,6 +150,13 @@ CREATE TABLE IF NOT EXISTS graph_names (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_names_name ON graph_names(name);
 CREATE INDEX IF NOT EXISTS graph_names_path ON graph_names(path);
+CREATE TABLE IF NOT EXISTS graph_literals (
+    src     TEXT NOT NULL,
+    literal TEXT NOT NULL,
+    path    TEXT NOT NULL,
+    PRIMARY KEY (src, literal)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS graph_literals_path ON graph_literals(path);
 CREATE TABLE IF NOT EXISTS graph_imports (
     path   TEXT NOT NULL,
     target TEXT NOT NULL,
@@ -238,6 +246,7 @@ DROP TABLE IF EXISTS graph_indexed;
 DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
+DROP TABLE IF EXISTS graph_literals;
 DROP TABLE IF EXISTS graph_imports;
 DROP TABLE IF EXISTS graph_resolved;
 DROP TABLE IF EXISTS graph_file_imports;
@@ -551,6 +560,13 @@ class NameUseRow:
 
 @final
 @record
+class LiteralRow:
+    src: WireId
+    literal: str
+
+
+@final
+@record
 class SymbolImportRow:
     path: WirePath
     target: WireId
@@ -723,6 +739,8 @@ type SymbolRows = Listed[SymbolRow]
 SYMBOL_ROWS: Final = TypeAdapter[SymbolRows](SymbolRows)
 type NamePairRows = Listed[NamePair]
 NAME_PAIRS: Final = TypeAdapter[NamePairRows](NamePairRows)
+type LiteralRows = Listed[LiteralRow]
+LITERALS: Final = TypeAdapter[LiteralRows](LiteralRows)
 type EdgeRows = Listed[EdgeRow]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
 type SymbolImportRows = Listed[SymbolImportRow]
@@ -854,6 +872,10 @@ def _forget(db: Connection, *, paths: Sequence[str]) -> None:
         listed,
     )
     _ = db.execute(
+        "DELETE FROM graph_literals WHERE path IN (SELECT value FROM json_each(?))",
+        listed,
+    )
+    _ = db.execute(
         "DELETE FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
         listed,
     )
@@ -909,6 +931,15 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
             (str(row.src), row.name, str(row.path))
             for _, contents in found
             for row in contents.names
+        ),
+    )
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_literals VALUES (?, ?, ?)",
+        (
+            (str(src), literal, str(path))
+            for path, contents in found
+            for src, literals in contents.literals.items()
+            for literal in literals
         ),
     )
     _ = db.executemany(
@@ -1067,6 +1098,16 @@ def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
         if (target := targets.get(pair.target)) is not None
     )
     return FrozenList(chain(scip, name_edges(named)))
+
+
+def _literals(db: Connection, *, within: str | None) -> Literals:
+    rows = fetch(
+        db,
+        adapter=LITERALS,
+        sql="SELECT src, literal FROM graph_literals WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?)) ORDER BY src, literal",
+        parameters=(within, within),
+    )
+    return group(FrozenList((row.src, row.literal) for row in rows))
 
 
 def _fixture_uses(db: Connection) -> FrozenList[Edge]:
@@ -1422,6 +1463,10 @@ class GraphStore:
         with connect(self.path) as db:
             return _stored_symbols(db, within=None)
 
+    def literals(self) -> Literals:
+        with connect(self.path) as db:
+            return _literals(db, within=None)
+
     def symbol_edges(self) -> FrozenList[Edge]:
         with connect(self.path) as db:
             return FrozenList(
@@ -1463,6 +1508,7 @@ class GraphStore:
                 paths=FrozenOrderedSet(paths),
                 imports=_file_imports(db, within=within, packages=packages),
                 symbols=_stored_symbols(db, within=within),
+                literals=_literals(db, within=within),
                 touching=_touching(db, within=within),
                 fixtures=_fixture_uses(db),
             )

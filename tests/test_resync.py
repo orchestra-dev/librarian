@@ -27,7 +27,7 @@ def discount(items):
 
 
 class Invoice:
-    currency = "SEK"
+    currency = "EUR"
 
     def amount(self):
         return total(self.items)
@@ -62,6 +62,7 @@ def _resyncs_like_a_fresh_graph(
         tree=file_tree(FrozenList(repo_path(path) for path in opening)),
     )
     before, opened = repo.graph_of(), graph.synced()
+    literals = graph.literals()
     _ = stored(
         graph, FrozenOrderedDict((*opening.items(), *edits.items())), mtime_ns=2
     )
@@ -74,6 +75,7 @@ def _resyncs_like_a_fresh_graph(
         graph=before,
         files=FrozenOrderedDict(),
         pins=PINS,
+        literals=literals,
     )
     after = resynced(
         session,
@@ -87,6 +89,7 @@ def _resyncs_like_a_fresh_graph(
         lock=NO_LOCK,
     )
     assert after.graph == repo.graph_of()
+    assert after.literals == graph.literals()
 
 
 def test_an_edited_module_resyncs_to_the_graph_a_fresh_read_gives(

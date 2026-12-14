@@ -10,9 +10,9 @@ from std.record import record
 
 from librarian.shell.wire import Listed
 
-DATA: Final = Path(__file__).resolve().parent.parent / "tests" / "data"
-REPOS: Final = DATA / "repos"
-INDEXES: Final = DATA / "indexes"
+ROOT: Final = Path(__file__).resolve().parent.parent
+REPOS: Final = ROOT / "tests/data/repos"
+INDEXES: Final = ROOT / "tests/data/indexes"
 RERECORD: Final = "uv run python -m tools.record_indexes"
 
 

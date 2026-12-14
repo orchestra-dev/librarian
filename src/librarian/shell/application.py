@@ -40,6 +40,8 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
+from librarian.core.declarations import Misdeclared
+from librarian.core.declared_reads import misdeclared
 from librarian.core.dependencies import dependencies
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
@@ -66,7 +68,6 @@ from librarian.core.keys import (
     Opened,
     Pins,
     Snapshot,
-    Unlocked,
     index_behind,
     lock_of,
     python_pin,
@@ -139,7 +140,12 @@ from librarian.shell.infrastructure.notes import (
     sync,
 )
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
-from librarian.shell.manifests import read_config, read_lock, read_manifest
+from librarian.shell.manifests import (
+    read_config,
+    read_declarations,
+    read_lock,
+    read_manifest,
+)
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.agents import Committer, Identity
@@ -152,6 +158,7 @@ lazy from librarian.core.claims import (
     Target,
     UnknownSymbol,
 )
+lazy from librarian.core.declarations import Literals
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -353,6 +360,8 @@ class SymbolGraph(Protocol):
     def stored_symbols(self) -> FrozenList[Symbol]: ...
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
+
+    def literals(self) -> Literals: ...
 
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
@@ -802,6 +811,7 @@ class Librarian:
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             ),
+            literals=self.graph.literals(),
         )
 
     def _pins(self, digests: Mapping[RepoPath, FileDigest]) -> Pins:
@@ -841,11 +851,20 @@ class Librarian:
                 files = self._digests(tree, status=status)
                 return self._index_behind(files) is not None
 
-    def _refused(self, snapshot: Snapshot) -> Snapshot | IndexBehind | Unlocked:
+    def _declared(self, snapshot: Snapshot) -> Snapshot | Misdeclared:
+        data = self.checkout.read(str(PYPROJECT))
+        match read_declarations(_config(PYPROJECT, data=data)):
+            case Misdeclared() as wrong:
+                return wrong
+            case declarations:
+                declared = replace(snapshot, declarations=declarations)
+                return misdeclared(declared) or declared
+
+    def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         return (
             self._index_behind(snapshot.files)
             or unlocked(self._installed(), lock=snapshot.lock)
-            or snapshot
+            or self._declared(snapshot)
         )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:

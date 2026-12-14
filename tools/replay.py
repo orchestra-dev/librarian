@@ -22,6 +22,7 @@ from std.collections import (
     OrderedSet,
 )
 
+from librarian.core.declarations import Misdeclared
 from librarian.core.holds import Commit
 from librarian.core.keys import IndexBehind, Key, Unlocked, Version
 from librarian.core.observations import Refused
@@ -338,7 +339,8 @@ def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
             InvalidPath()
             | DuplicatePackage()
             | IndexBehind()
-            | Unlocked() as failed
+            | Unlocked()
+            | Misdeclared() as failed
         ):
             raise SystemExit(str(failed))
         case keys:
@@ -763,7 +765,8 @@ def _project_keys(project: Path) -> Keys:
             InvalidPath()
             | DuplicatePackage()
             | IndexBehind()
-            | Unlocked() as failed
+            | Unlocked()
+            | Misdeclared() as failed
         ):
             raise SystemExit(str(failed))
         case keys:

@@ -24,6 +24,7 @@ from std.collections import (
 )
 from std.record import record
 
+from librarian.core.declarations import Misdeclared
 from librarian.core.grouping import group
 from librarian.core.keys import IndexBehind, Snapshot, Unlocked
 from librarian.core.packages import DuplicatePackage
@@ -572,7 +573,8 @@ def _session(librarian: Librarian) -> Snapshot:
             InvalidPath()
             | DuplicatePackage()
             | IndexBehind()
-            | Unlocked() as failed
+            | Unlocked()
+            | Misdeclared() as failed
         ):
             raise SystemExit(str(failed))
         case session:

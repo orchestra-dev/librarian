@@ -5,12 +5,14 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core import symbols
+from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.grouping import group
 from librarian.core.indexers import indexed
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS
 from librarian.core.symbols import owner_of
 from librarian.core.tree import DEPENDENCIES, File, Untracked
+lazy from librarian.core.declarations import Declarations, Literals, Misdeclared
 lazy from librarian.core.dependencies import Installed, Locked
 lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.packages import DuplicatePackage, Manifest, PackageName
@@ -93,6 +95,8 @@ class Snapshot:
     lock: Lock = NO_LOCK
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
     syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS
+    literals: Literals = NO_LITERALS
+    declarations: Declarations = NO_DECLARATIONS
 
     def content(self, path: RepoPath) -> Digest | None:
         found = self.files.get(path)
@@ -180,7 +184,9 @@ def python_pin(data: bytes | None) -> Version | None:
     return next((Version(line.strip()) for line in lines if line.strip()), None)
 
 
-type KeyingRefused = InvalidPath | DuplicatePackage | IndexBehind | Unlocked
+type KeyingRefused = (
+    InvalidPath | DuplicatePackage | IndexBehind | Unlocked | Misdeclared
+)
 
 
 @final

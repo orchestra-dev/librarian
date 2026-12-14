@@ -4,6 +4,12 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSet
 
+from librarian.core.declarations import AlwaysRuns
+from librarian.core.declared_reads import (
+    always_runs,
+    declared_reaching,
+    test_reads,
+)
 from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
 from librarian.core.recordings import file_cases, pytest_file
@@ -12,7 +18,6 @@ from librarian.core.selection import (
     Defines,
     Exactly,
     One,
-    Reached,
     Settings,
     Under,
     Union,
@@ -23,7 +28,6 @@ from librarian.core.selection import (
     conftests,
     enclosing,
     package_inits,
-    reaching,
     unknown_names,
     unparsed_in,
 )
@@ -215,7 +219,7 @@ def _test_reads(
         *(each for path in setup for each in _toplevel(path, graph=graph)),
     ))
     return FrozenList((
-        Read(selection=Reached(of=Union(parts=seeds)), aspect=Aspect.BODY),
+        *test_reads(seeds, snapshot=session),
         *(
             _pytest_setup(file, session=session)
             if file is not None
@@ -309,7 +313,7 @@ def candidates(
     symbol: Symbol, *, session: Snapshot
 ) -> FrozenList[TestCase | NamedTest]:
     tree, graph = session.tree, session.graph
-    reached = reaching(symbol.id, graph=graph)
+    reached = declared_reaching(symbol.id, snapshot=session)
     setup = FrozenOrderedSet(
         each.path for each in reached if each.qualname == TOPLEVEL
     )
@@ -339,7 +343,7 @@ def _covering(unit: Unit, *, session: Snapshot) -> FrozenList[Unit]:
             return FrozenList()
 
 
-type Unkeyable = Unreached | UnknownName | Unparsed
+type Unkeyable = Unreached | UnknownName | Unparsed | AlwaysRuns
 type UnitKey = Key | Unkeyable
 
 
@@ -365,9 +369,10 @@ def _unparsed(reads: Sequence[Read], *, session: Snapshot) -> Unparsed | None:
     return next((found for found in unparsed if found is not None), None)
 
 
-def _reads(
-    unit: Unit, *, session: Snapshot
-) -> FrozenList[Read] | Unreached | UnknownName | Unparsed:
+def _reads(unit: Unit, *, session: Snapshot) -> FrozenList[Read] | Unkeyable:
+    always = always_runs(unit.subject, declarations=session.declarations)
+    if always is not None:
+        return always
     match unit_reads(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
@@ -381,7 +386,7 @@ def _reads(
 def _keyed(
     unit: Unit,
     *,
-    found: Sequence[Read] | Unreached | UnknownName | Unparsed,
+    found: Sequence[Read] | Unkeyable,
     covering: Sequence[UnitKey],
     digests: Mapping[Read, Key],
     session: Snapshot,
@@ -392,7 +397,8 @@ def _keyed(
             | Untracked()
             | NotADirectory()
             | UnknownName()
-            | Unparsed() as failed
+            | Unparsed()
+            | AlwaysRuns() as failed
         ):
             return failed
         case reads:

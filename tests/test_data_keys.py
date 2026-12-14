@@ -1,0 +1,277 @@
+from dataclasses import replace
+from typing import Final
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core import units
+from librarian.core.declarations import (
+    NO_DECLARATIONS,
+    AlwaysRuns,
+    Declarations,
+    Misdeclared,
+)
+from librarian.core.declared_reads import misdeclared
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.keys import Snapshot, Version
+from librarian.core.names import literals
+from librarian.core.reaches import candidates, unit_keys
+from librarian.core.selection import Graph, import_graph
+from librarian.core.symbols import extract
+from librarian.core.tree import file_tree
+from librarian.core.units import (
+    Check,
+    Composed,
+    Mutant,
+    Recorded,
+    RuleTool,
+    Tool,
+    ToolName,
+    Unit,
+)
+from librarian.shell.manifests import read_config, read_declarations
+from tests.support import (
+    PINS,
+    entry,
+    regular,
+    repo_path,
+    source_of,
+    symbol,
+)
+lazy from librarian.core.reaches import UnitKey
+
+LOAD: Final = "pkg/load.py"
+WORKER: Final = "pkg/worker.py"
+TESTS: Final = "tests/test_load.py"
+RATES: Final = "tests/fixtures/rates.json"
+OTHER: Final = "tests/fixtures/other.json"
+LOAD_TEXT: Final = """def rates():
+    return "tests/fixtures/rates.json"
+
+
+def listing():
+    return "tests/fixtures"
+
+
+def spawn():
+    return "worker"
+"""
+TESTS_TEXT: Final = """def test_rates():
+    assert rates()
+
+
+def test_listing():
+    assert listing()
+
+
+def test_other():
+    assert "fixtures/other.json"
+
+
+def test_spawn():
+    assert spawn()
+
+
+def test_plain():
+    assert 1 == 1
+"""
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
+    ("pkg/__init__.py", ""),
+    (LOAD, LOAD_TEXT),
+    (WORKER, "def work():\n    return 1\n"),
+    (TESTS, TESTS_TEXT),
+    (RATES, '{"vat": 1.25}'),
+    (OTHER, "{}"),
+))
+TESTED: Final = (
+    "test_rates",
+    "test_listing",
+    "test_other",
+    "test_spawn",
+    "test_plain",
+)
+DECLARED: Final = Declarations(
+    data=FrozenOrderedSet((repo_path("tests/fixtures"),)),
+    reads=FrozenOrderedDict((
+        (
+            symbol(f"{LOAD}::spawn"),
+            FrozenOrderedSet((repo_path(WORKER),)),
+        ),
+    )),
+    always=FrozenOrderedSet(),
+)
+
+
+def _edge(src: str, dst: str) -> Edge:
+    source = symbol(f"{TESTS}::{src}")
+    return Edge(
+        src=source,
+        dst=symbol(f"{LOAD}::{dst}"),
+        kind=EdgeKind.CALL,
+        path=source.path,
+    )
+
+
+EDGES: Final = (
+    _edge("test_rates", "rates"),
+    _edge("test_listing", "listing"),
+    _edge("test_spawn", "spawn"),
+)
+
+
+def _session(
+    *edits: tuple[str, str], declarations: Declarations = DECLARED
+) -> Snapshot:
+    texts = FrozenOrderedDict((*TEXTS.items(), *edits))
+    tree = file_tree(FrozenList(map(repo_path, texts)))
+    code = FrozenOrderedDict(
+        (path, text.encode())
+        for path, text in texts.items()
+        if path.endswith(".py")
+    )
+    found = FrozenList(
+        each
+        for path, text in code.items()
+        for each in extract(repo_path(path), source=text).values()
+    )
+    return Snapshot(
+        tree=tree,
+        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=EDGES),
+        files=FrozenOrderedDict(
+            (repo_path(path), regular(text)) for path, text in texts.items()
+        ),
+        pins=PINS,
+        literals=FrozenOrderedDict(
+            each
+            for path, text in code.items()
+            for each in literals(source_of(path, source=text)).items()
+        ),
+        declarations=declarations,
+    )
+
+
+PYTEST: Final = Check(
+    tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
+    rule=RuleTool(id="pytest"),
+    config=FrozenList(),
+    reach=Recorded(),
+)
+MUTMUT: Final = replace(
+    PYTEST,
+    tool=Tool(name=ToolName("mutmut"), version=Version("1.0.0")),
+    reach=Composed(by=PYTEST),
+)
+
+
+def _test(session: Snapshot, name: str) -> Unit:
+    test = entry(session.graph.by_id, symbol(f"{TESTS}::{name}"))
+    return Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
+
+
+def _keys(session: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+    wanted = FrozenOrderedDict((name, _test(session, name)) for name in TESTED)
+    found = unit_keys(FrozenList(wanted.values()), session=session)
+    return FrozenOrderedDict(
+        (name, entry(found, unit)) for name, unit in wanted.items()
+    )
+
+
+def _rekeyed(
+    *edits: tuple[str, str], declarations: Declarations = DECLARED
+) -> FrozenList[str]:
+    before = _keys(_session(declarations=declarations))
+    after = _keys(_session(*edits, declarations=declarations))
+    return FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    )
+
+
+def test_literals_belong_to_their_innermost_symbol() -> None:
+    source = b'A = "a/b.json"\n\n\ndef f():\n    return f"{A}.x", "c d", "e"\n'
+    assert literals(source_of("m.py", source=source)) == FrozenOrderedDict((
+        (symbol("m.py::A"), FrozenOrderedSet(("a/b.json",))),
+        (symbol("m.py::f"), FrozenOrderedSet(("e",))),
+    ))
+
+
+def test_a_data_file_edit_rekeys_the_tests_that_name_it() -> None:
+    assert _rekeyed((RATES, '{"vat": 2}')) == ("test_rates", "test_listing")
+
+
+def test_a_path_resolves_from_the_directory_of_its_file() -> None:
+    assert _rekeyed((OTHER, '{"a": 1}')) == ("test_listing", "test_other")
+
+
+def test_a_file_outside_the_data_roots_is_no_test_data() -> None:
+    undeclared = replace(DECLARED, data=FrozenOrderedSet())
+    assert _rekeyed((RATES, '{"vat": 2}'), declarations=undeclared) == ()
+
+
+def test_a_declared_read_rekeys_the_tests_reaching_its_reader() -> None:
+    edited = (WORKER, "def work():\n    return 2\n")
+    assert _rekeyed(edited) == ("test_spawn",)
+    assert _rekeyed(edited, declarations=NO_DECLARATIONS) == ()
+
+
+def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
+    session = _session()
+    work = entry(session.graph.by_id, symbol(f"{WORKER}::work"))
+    found = candidates(work, session=session)
+    assert found == (_test(session, "test_spawn").subject,)
+
+
+def test_a_test_declared_to_always_run_has_no_key() -> None:
+    plain = symbol(f"{TESTS}::test_plain")
+    session = _session(
+        declarations=replace(DECLARED, always=FrozenOrderedSet((plain,)))
+    )
+    assert entry(_keys(session), "test_plain") == AlwaysRuns(test=plain)
+    assert isinstance(entry(_keys(session), "test_rates"), str)
+
+
+def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
+    spawn = symbol(f"{TESTS}::test_spawn")
+    session = _session(
+        declarations=replace(DECLARED, always=FrozenOrderedSet((spawn,)))
+    )
+    work = entry(session.graph.by_id, symbol(f"{WORKER}::work"))
+    unit = Unit(check=MUTMUT, subject=Mutant(symbol=work, mutation="work__1"))
+    found = unit_keys((unit,), session=session)
+    assert entry(found, unit) == AlwaysRuns(test=spawn)
+
+
+def test_a_declaration_naming_nothing_in_the_checkout_is_misdeclared() -> None:
+    gone = symbol(f"{LOAD}::gone")
+    declared = replace(DECLARED, always=FrozenOrderedSet((gone,)))
+    assert misdeclared(_session(declarations=declared)) == Misdeclared(
+        entry=str(gone), reason="not in the checkout"
+    )
+    assert misdeclared(_session()) is None
+
+
+def _declarations(text: str) -> Declarations | Misdeclared:
+    path = repo_path("pyproject.toml")
+    return read_declarations(read_config(path, text=text))
+
+
+def test_the_project_declares_its_data_reads_and_tests_in_its_config() -> None:
+    text = (
+        '[tool.librarian]\ndata = ["tests/fixtures"]\n'
+        'always = ["tests/test_load.py::test_plain"]\n\n'
+        "[tool.librarian.reads]\n"
+        '"pkg/load.py::spawn" = ["pkg/worker.py"]\n'
+    )
+    assert _declarations(text) == replace(
+        DECLARED,
+        always=FrozenOrderedSet((symbol(f"{TESTS}::test_plain"),)),
+    )
+    assert _declarations("[project]\nname = 'x'\n") == NO_DECLARATIONS
+
+
+def test_a_malformed_declaration_names_its_entry() -> None:
+    found = _declarations('[tool.librarian]\nalways = ["tests/test_load.py"]\n')
+    assert found == Misdeclared(
+        entry="tests/test_load.py", reason="not a symbol id"
+    )
+    assert isinstance(
+        _declarations("[tool.librarian]\ndata = 1\n"), Misdeclared
+    )
