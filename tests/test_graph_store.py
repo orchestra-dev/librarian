@@ -389,3 +389,11 @@ def test_an_environment_is_scanned_again_only_for_a_new_listing(
     assert graph.environment(
         second, scan=partial(_scanned, second)
     ) == _scanned(second)
+
+
+def test_a_reparsed_file_keeps_only_its_new_literals(tmp_path: Path) -> None:
+    graph = _store(tmp_path / "graph.db", {"a.py": b'P = "x/y.json"\n'})
+    _ = stored(graph, {"a.py": b'P = "x/longer.json"\n'})
+    assert graph.literals() == FrozenOrderedDict((
+        (symbol("a.py::P"), FrozenOrderedSet(("x/longer.json",))),
+    ))

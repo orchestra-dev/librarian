@@ -1,13 +1,14 @@
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from typing import Final, Never, TypedDict
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.decode import decoded_json, decoded_toml, validated
-from std.result import Ok, Result
+from std.result import Err, Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
+from librarian.core.declarations import Declarations, Misdeclared
 from librarian.core.dependencies import Git, Local, Locked, Registry
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
@@ -22,7 +23,8 @@ from librarian.core.packages import (
     Workspace,
 )
 from librarian.core.settings import ConfigFormat, ConfigValue, config_format
-from librarian.core.tree import RepoPath
+from librarian.core.symbols import ID_SEPARATOR, SymbolId, parse_symbol_id
+from librarian.core.tree import RepoPath, parse_path
 
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
@@ -102,6 +104,22 @@ Pyproject: Final = TypedDict(
     total=False,
     extra_items=TomlValue,
 )
+
+
+class LibrarianTool(TypedDict, total=False, closed=True):
+    data: Sequence[str]
+    reads: Mapping[str, Sequence[str]]
+    always: Sequence[str]
+
+
+class DeclaringTools(TypedDict, total=False, extra_items=TomlValue):
+    librarian: LibrarianTool
+
+
+class Declaring(TypedDict, total=False, extra_items=TomlValue):
+    tool: DeclaringTools
+
+
 PackageJson: Final = TypedDict(
     "PackageJson",
     {
@@ -410,3 +428,68 @@ def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
             return _value(decoded_json(text, Mapping[str, JsonValue]))
         case None:
             return None
+
+
+def _path(text: str) -> RepoPath | Misdeclared:
+    match parse_path(text):
+        case RepoPath() as found:
+            return found
+        case _:
+            return Misdeclared(entry=text, reason="not a repository path")
+
+
+def _symbol(text: str) -> SymbolId | Misdeclared:
+    match parse_symbol_id(text):
+        case SymbolId() as found:
+            return found
+        case _:
+            return Misdeclared(entry=text, reason="not a symbol id")
+
+
+def _target(text: str) -> RepoPath | SymbolId | Misdeclared:
+    return _symbol(text) if ID_SEPARATOR in text else _path(text)
+
+
+def _valid[T](found: Iterable[T | Misdeclared]) -> FrozenList[T] | Misdeclared:
+    listed = FrozenList(found)
+    wrong = (each for each in listed if isinstance(each, Misdeclared))
+    return next(
+        wrong,
+        FrozenList(
+            each for each in listed if not isinstance(each, Misdeclared)
+        ),
+    )
+
+
+def _declarations(tool: LibrarianTool) -> Declarations | Misdeclared:
+    reads = tool.get("reads", EMPTY)
+    match (
+        _valid(map(_path, tool.get("data", ()))),
+        _valid(map(_symbol, reads)),
+        _valid(_valid(map(_target, each)) for each in reads.values()),
+        _valid(map(_symbol, tool.get("always", ()))),
+    ):
+        case (
+            (Misdeclared() as wrong, _, _, _)
+            | (_, Misdeclared() as wrong, _, _)
+            | (_, _, Misdeclared() as wrong, _)
+            | (_, _, _, Misdeclared() as wrong)
+        ):
+            return wrong
+        case (data, by, targets, always):
+            return Declarations(
+                data=FrozenOrderedSet(data),
+                reads=FrozenOrderedDict(
+                    zip(by, map(FrozenOrderedSet, targets), strict=True)
+                ),
+                always=FrozenOrderedSet(always),
+            )
+
+
+def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
+    match validated(value or EMPTY, Declaring):
+        case Ok(declaring):
+            tool = declaring.get("tool", DeclaringTools())
+            return _declarations(tool.get("librarian", LibrarianTool()))
+        case Err(malformed):
+            return Misdeclared(entry="tool.librarian", reason=malformed.message)

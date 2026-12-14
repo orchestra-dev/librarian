@@ -52,6 +52,7 @@ from librarian.core.tree import (
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
+lazy from librarian.core.declarations import Literals
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
@@ -672,6 +673,16 @@ class FakeGraph:
     def symbol_edges(self) -> FrozenList[Edge]:
         return self._edges
 
+    def literals(self) -> Literals:
+        return FrozenOrderedDict(
+            found
+            for file in self._files.values()
+            if isinstance(path := parse_path(file.path), RepoPath)
+            for found in parsed(
+                path, data=file.data, parsers=parser_for
+            ).literals.items()
+        )
+
     def file_imports(self, packages: PackageGraph) -> ImportRows:
         imported = FrozenList(
             found
@@ -726,6 +737,11 @@ class FakeGraph:
             ),
             symbols=FrozenList(
                 symbol for symbol in self.symbols() if symbol.id.path in paths
+            ),
+            literals=FrozenOrderedDict(
+                (src, found)
+                for src, found in self.literals().items()
+                if src.path in paths
             ),
             touching=FrozenList(
                 edge

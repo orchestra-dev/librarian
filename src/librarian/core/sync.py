@@ -8,7 +8,7 @@ from librarian.core.digests import blob_id
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
-from librarian.core.names import references
+from librarian.core.names import Owned, literals, references
 from librarian.core.symbols import (
     ParsedSource,
     Symbol,
@@ -69,6 +69,7 @@ class NameRow:
 class ParsedFile:
     symbols: FrozenList[Symbol]
     names: FrozenList[NameRow]
+    literals: Owned
     imports: FrozenList[ImportedPath]
     fixtures: FrozenList[Fixture]
     requests: FrozenList[FixtureRequest]
@@ -149,6 +150,7 @@ def _parsed(found: ParsedSource) -> ParsedFile:
             for src, names in references(found).items()
             for name in names
         ),
+        literals=literals(found),
         imports=imported_paths(found),
         fixtures=sites.fixtures,
         requests=sites.requests,
@@ -163,6 +165,7 @@ def parsed(path: RepoPath, *, data: bytes, parsers: Parsers) -> ParsedFile:
             return ParsedFile(
                 symbols=FrozenList(extract(path, source=data).values()),
                 names=FrozenList(),
+                literals=FrozenOrderedDict(),
                 imports=FrozenList(),
                 fixtures=FrozenList(),
                 requests=FrozenList(),

@@ -1,3 +1,7 @@
+from functools import partial
+from typing import Final
+lazy from collections.abc import Callable
+
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
 
@@ -11,6 +15,12 @@ from librarian.core.symbols import (
     start_of,
 )
 lazy from librarian.core.symbols import ParsedSource
+
+CONTENTS: Final = FrozenOrderedSet(("string_content", "string_fragment"))
+SUBSTITUTIONS: Final = FrozenOrderedSet((
+    "interpolation",
+    "template_substitution",
+))
 
 
 def _final(node: Node | None, *, spec: LanguageSpec) -> Node | None:
@@ -35,18 +45,45 @@ def callee_name(call: Node, *, spec: LanguageSpec) -> str | None:
     return text(found) if found is not None else None
 
 
-def references(
-    parsed: ParsedSource,
-) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]:
-    spec = parsed.spec
+type Owned = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
+
+
+def _owned(
+    parsed: ParsedSource, *, found: Callable[[Node], str | None]
+) -> Owned:
     symbols = declarations(FrozenList(parsed.symbols.values()))
     toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
     return group(
         FrozenList(
-            (owner.id if owner else toplevel, name)
-            for call in preorder(parsed.root)
-            if call.type in spec.call_fields
-            and (name := callee_name(call, spec=spec))
-            for owner in (innermost(symbols, position=start_of(call)),)
+            (owner.id if owner else toplevel, value)
+            for node in preorder(parsed.root)
+            if (value := found(node))
+            for owner in (innermost(symbols, position=start_of(node)),)
         )
     )
+
+
+def _called(node: Node, *, spec: LanguageSpec) -> str | None:
+    if node.type not in spec.call_fields:
+        return None
+    return callee_name(node, spec=spec)
+
+
+def references(parsed: ParsedSource) -> Owned:
+    return _owned(parsed, found=partial(_called, spec=parsed.spec))
+
+
+def _literal(node: Node, *, spec: LanguageSpec) -> str | None:
+    if node.type not in spec.literal_types:
+        return None
+    kinds = FrozenOrderedSet(child.type for child in node.children)
+    if not kinds.isdisjoint(SUBSTITUTIONS):
+        return None
+    found = "".join(
+        text(child) for child in node.children if child.type in CONTENTS
+    )
+    return found if found.split() == [found] else None
+
+
+def literals(parsed: ParsedSource) -> Owned:
+    return _owned(parsed, found=partial(_literal, spec=parsed.spec))

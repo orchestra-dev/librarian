@@ -116,6 +116,13 @@ interfaces = [
     "librarian.shell.infrastructure.notes",
 ]
 
+[tool.librarian]
+data = ["tests/data"]
+
+[tool.librarian.reads]
+"tests/test_key_determinism.py::_record" = ["src/librarian/shell/interfaces/recorder.py"]
+"src/librarian/shell/interfaces/mcp.py::build_server" = ["src/librarian/shell/interfaces/mcp.py::Tools"]
+
 [tool.pytest]
 strict = true
 testpaths = ["tests"]

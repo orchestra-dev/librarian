@@ -14,6 +14,7 @@ from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.selection import ImportGraph, import_edges, modules_of
 from librarian.core.settings import ConfigFiles, config_paths
 from librarian.core.tree import File, InvalidPath, parse_paths
+lazy from librarian.core.declarations import Literals
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.keys import Lock, Pins
@@ -49,6 +50,7 @@ class ChangedRows:
     paths: FrozenOrderedSet[RepoPath]
     imports: ImportRows
     symbols: FrozenList[Symbol]
+    literals: Literals
     touching: FrozenList[Edge]
     fixtures: FrozenList[Edge]
 
@@ -222,4 +224,12 @@ def resynced(
         lock=lock,
         pins=pins,
         manifests=configs.manifests,
+        literals=FrozenOrderedDict((
+            *(
+                (src, found)
+                for src, found in session.literals.items()
+                if src.path not in rows.paths
+            ),
+            *rows.literals.items(),
+        )),
     )
