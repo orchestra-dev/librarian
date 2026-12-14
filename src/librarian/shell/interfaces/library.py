@@ -8,7 +8,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core import keys, selection, symbols
+from librarian.core import keys, mutants, selection, symbols
 from librarian.core.keys import KeySession
 from librarian.core.mutants import kept, noting
 from librarian.core.packages import DuplicatePackage
@@ -25,8 +25,12 @@ lazy from librarian.core.reaches import UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
-lazy from librarian.core.units import Unit
+lazy from librarian.core.units import Change, Mutation, Unit
 lazy from librarian.shell.application import OutcomeStore
+
+
+def mutations(changes: Iterable[Change]) -> FrozenList[Mutation]:
+    return mutants.mutations(FrozenList(changes))
 
 
 class SyncedGraph(Protocol):
