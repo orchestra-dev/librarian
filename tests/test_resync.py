@@ -122,6 +122,32 @@ def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
     )
 
 
+def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
+    tmp_path: Path,
+) -> None:
+    repo = recorded_repo("billing", tmp_path / "graph.db")
+    broken = FrozenOrderedSet((repo_path("billing.py"),))
+    session = Snapshot(
+        tree=repo.tree,
+        graph=repo.graph_of(),
+        files=FrozenOrderedDict(),
+        pins=PINS,
+        syntax_errors=broken,
+    )
+    after = resynced(
+        session,
+        rows=repo.graph.changed_rows(broken, packages=NO_PACKAGES),
+        digests=FrozenOrderedDict(),
+        configs=ConfigFiles(
+            settings=FrozenOrderedDict(), manifests=FrozenOrderedDict()
+        ),
+        environment=NO_ENVIRONMENT,
+        pins=PINS,
+        lock=NO_LOCK,
+    )
+    assert after.syntax_errors == broken
+
+
 def test_resync_lists_the_files_whose_content_changed() -> None:
     edited = Synced(
         index="stamp", files=FrozenOrderedDict((("a.py", "9z"), ("b.py", "2b")))

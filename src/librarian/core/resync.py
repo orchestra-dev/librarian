@@ -222,6 +222,7 @@ def resynced(
         lock=lock,
         pins=pins,
         manifests=configs.manifests,
+        syntax_errors=session.syntax_errors,
         literals=FrozenOrderedDict((
             *(
                 (src, found)
