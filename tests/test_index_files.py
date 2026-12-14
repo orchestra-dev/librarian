@@ -378,22 +378,21 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     )
 
 
-def test_a_build_without_commands_runs_and_records_nothing(
+def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
     starter = _starter(tmp_path)
-    assert (
-        files.build(
-            _project(tmp_path),
-            plan=_plan(setup=("setup",)),
-            indexer=_indexer(tmp_path, starter),
-            snapshot=lambda: NO_SOURCES,
-        )
-        is None
+    built = files.build(
+        _project(tmp_path),
+        plan=_plan(setup=("setup",)),
+        indexer=_indexer(tmp_path, starter),
+        snapshot=lambda: NO_SOURCES,
     )
+    assert built == files.built()
+    assert built is not None
     assert not starter.journal.exists()
-    assert not files.path.exists()
+    assert files.path.read_bytes() == b""
 
 
 def _failing(process: Process) -> str:

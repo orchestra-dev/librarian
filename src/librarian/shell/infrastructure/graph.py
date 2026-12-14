@@ -5,7 +5,7 @@ from typing import Annotated, Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 lazy from pathlib import Path
 
-from pydantic import Field, Json, TypeAdapter
+from pydantic import Field, Json, TypeAdapter, ValidateAs
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
@@ -591,13 +591,26 @@ class SymbolImportRow:
         return SymbolImport(path=self.path, target=self.target)
 
 
+def _import_users(users: Sequence[SymbolId] | None) -> ImportUsers:
+    return (
+        UsedBy(symbols=FrozenOrderedSet(users))
+        if users is not None
+        else WHOLE_MODULE
+    )
+
+
+type WireImportUsers = Annotated[
+    ImportUsers, ValidateAs(Json[Listed[WireId]] | None, _import_users)
+]
+
+
 @final
 @record
 class ImportedPathRow:
     path: str
     target: str
     anchor: Anchor
-    users: Json[Listed[WireId]] | None
+    users: WireImportUsers
 
     @property
     def imported(self) -> ImportedPath:
@@ -605,7 +618,7 @@ class ImportedPathRow:
             path=self.path,
             target=self.target,
             anchor=self.anchor,
-            users=_import_users(self.users),
+            users=self.users,
         )
 
 
@@ -615,13 +628,13 @@ class ThirdPartyRow:
     path: str
     ecosystem: Ecosystem
     name: str
-    users: Json[Listed[WireId]] | None
+    users: WireImportUsers
 
     @property
     def party(self) -> tuple[str, tuple[ThirdParty, ImportUsers]]:
         return self.path, (
             ThirdParty(ecosystem=self.ecosystem, name=self.name),
-            _import_users(self.users),
+            self.users,
         )
 
 
@@ -630,14 +643,6 @@ class ThirdPartyRow:
 class ModuleRow:
     module: str
     package: PackageName
-
-
-def _import_users(users: Sequence[SymbolId] | None) -> ImportUsers:
-    return (
-        UsedBy(symbols=FrozenOrderedSet(users))
-        if users is not None
-        else WHOLE_MODULE
-    )
 
 
 def _stored_users(users: ImportUsers) -> str | None:
@@ -1319,6 +1324,7 @@ def _case_name(case: CaseRecording) -> str:
     )
 
 
+RECORDING_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE test = ?"
 RUN_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE run = ? ORDER BY test"
 CASES_SQL: Final = "SELECT symbol, params, body, ran, opened FROM graph_cases WHERE test = ? ORDER BY name"
 PRUNE_CASES: Final = "DELETE FROM graph_cases WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_symbols s WHERE s.id = graph_cases.symbol AND s.body_hash = graph_cases.body)"
@@ -1627,10 +1633,11 @@ class GraphStore:
                 ),
             )
 
-    def shared_of(self, run: str) -> FrozenList[Recording]:
+    def shared_of(self, run: str | RepoPath) -> FrozenList[Recording]:
+        query = RECORDING_SQL if isinstance(run, RepoPath) else RUN_SQL
         with connect(self.path) as db:
             recorded = fetch(
-                db, adapter=RECORDINGS, sql=RUN_SQL, parameters=(run,)
+                db, adapter=RECORDINGS, sql=query, parameters=(str(run),)
             )
             return FrozenList(_recorded(db, row=row) for row in recorded)
 

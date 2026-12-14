@@ -1086,7 +1086,7 @@ class IndexFiles:
         with _exclusive(self.lock_path) as free:
             return (
                 self._built(root, plan=plan, indexer=indexer, taken=snapshot())
-                if free and plan.commands
+                if free
                 else None
             )
 
@@ -1159,7 +1159,10 @@ class IndexFiles:
     ) -> Build:
         staging = self.path.with_suffix(".tmp")
         try:
-            indexer.index(root, plan=plan, output=staging)
+            if plan.commands:
+                indexer.index(root, plan=plan, output=staging)
+            else:
+                _ = staging.write_bytes(b"")
         except OSError, SubprocessError:
             return self._failure(
                 FailedBuild(commit=taken.commit, commands=plan.commands)

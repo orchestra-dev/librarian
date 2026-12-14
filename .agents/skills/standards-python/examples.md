@@ -1584,26 +1584,6 @@ class Journal:
         return self._entries
 ```
 
-## `dispatch-on-a-kind-field`
-
-Fails:
-
-```python
-def members(symbol: Symbol) -> bool:
-    return symbol.kind is SymbolKind.CLASS
-```
-
-Passes:
-
-```python
-def render(aspect: Aspect) -> str:
-    match aspect:
-        case Aspect.BODY:
-            return "body"
-        case _:
-            return "head"
-```
-
 ## `function-with-many-type-guards`
 
 Fails:
@@ -1918,32 +1898,6 @@ class A:
         return self.conn
 ```
 
-## `record-tagged-union-discriminator`
-
-Fails:
-
-```python
-from std.record import record
-
-
-@record
-class Shape:
-    kind: str
-    radius: float | None = None
-    side: None | float = None
-```
-
-Passes:
-
-```python
-from std.record import record
-
-
-@record
-class Circle:
-    radius: float
-```
-
 ## `redundant-coerce-to-str`
 
 Fails:
@@ -2046,24 +2000,6 @@ Rate = NewType("Rate", Decimal)
 
 def discounted(total: Money, *, rate: Rate) -> Money:
     return Money(total * (1 - rate))
-```
-
-## `specialise-the-call`
-
-Fails:
-
-```python
-def searched() -> object:
-    nothing: Jump[range] = Jump(found=(), resume=0)
-    return nothing
-```
-
-Passes:
-
-```python
-def searched() -> object:
-    nothing = Jump[range](found=(), resume=0)
-    return nothing
 ```
 
 ## `stream-is-an-iterator`

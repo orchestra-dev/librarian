@@ -421,7 +421,7 @@ class SymbolGraph(Protocol):
         self, run: str, /, *, recordings: Sequence[Recording]
     ) -> None: ...
 
-    def shared_of(self, run: str, /) -> FrozenList[Recording]: ...
+    def shared_of(self, run: str | RepoPath, /) -> FrozenList[Recording]: ...
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
@@ -1241,7 +1241,9 @@ class Librarian:
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
-        if not (index_stale(self, staged=()) or self._behind()):
+        built = self.index.built()
+        empty = not chosen.commands and (built is None or bool(built.commands))
+        if not (empty or index_stale(self, staged=()) or self._behind()):
             return chosen
         _ = self.index.build(
             self.tree.synced().root,

@@ -817,7 +817,10 @@ class FakeGraph:
     def recording(self, test: RepoPath) -> Recording | None:
         return self._recordings.get(test)
 
-    def shared_of(self, _run: str, /) -> FrozenList[Recording]:
+    def shared_of(self, run: str | RepoPath, /) -> FrozenList[Recording]:
+        if isinstance(run, RepoPath):
+            found = self._recordings.get(run)
+            return FrozenList((found,)) if found is not None else FrozenList()
         return FrozenList(self._recordings.values())
 
     def recorded_tests(
