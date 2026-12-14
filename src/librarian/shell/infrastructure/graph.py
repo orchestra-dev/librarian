@@ -1628,20 +1628,11 @@ class GraphStore:
                 ),
             )
 
-    def recording(self, test: RepoPath) -> Recording | None:
-        with connect(self.path) as db:
-            found = first(
-                db,
-                adapter=RECORDINGS,
-                sql=RECORDING_SQL,
-                parameters=(str(test),),
-            )
-            return _recorded(db, row=found) if found is not None else None
-
-    def shared_of(self, run: str) -> FrozenList[Recording]:
+    def shared_of(self, run: str | RepoPath) -> FrozenList[Recording]:
+        query = RECORDING_SQL if isinstance(run, RepoPath) else RUN_SQL
         with connect(self.path) as db:
             recorded = fetch(
-                db, adapter=RECORDINGS, sql=RUN_SQL, parameters=(run,)
+                db, adapter=RECORDINGS, sql=query, parameters=(str(run),)
             )
             return FrozenList(_recorded(db, row=row) for row in recorded)
 
