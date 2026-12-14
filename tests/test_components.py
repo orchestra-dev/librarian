@@ -53,3 +53,28 @@ def test_digests_do_not_depend_on_where_the_walk_starts() -> None:
 def test_a_walk_digests_only_what_its_starts_reach() -> None:
     found = _digested(BODIES, starts=FrozenList(("other",)))
     assert FrozenOrderedSet(found) == FrozenOrderedSet(("other", "leaf"))
+
+
+DEEP: Final = 5000
+
+
+def _symbol(depth: int) -> str:
+    return f"symbol{depth}"
+
+
+def test_a_chain_deeper_than_the_stack_digests_every_symbol() -> None:
+    chain = FrozenOrderedDict(
+        (
+            _symbol(depth),
+            FrozenOrderedSet(
+                _symbol(callee) for callee in range(depth + 1, DEEP)[:1]
+            ),
+        )
+        for depth in range(DEEP)
+    )
+    found = merkle(
+        FrozenList((_symbol(0),)),
+        edges=chain,
+        owns=FrozenOrderedDict((name, name) for name in chain),
+    )
+    assert len(FrozenOrderedSet(found.values())) == DEEP

@@ -3,37 +3,99 @@ from functools import partial, reduce
 from hashlib import sha256
 from json import dumps
 from typing import Final, final
-lazy from collections.abc import Hashable, Mapping, Sequence
+lazy from collections.abc import Hashable, Iterable, Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    grouped,
+)
 from std.record import record
 
 from librarian.core.keys import Key
 
 NO_SUCCESSORS: Final = FrozenList[int]()
+BUCKET: Final = 64
+
+type _Table[V] = FrozenOrderedDict[int, FrozenOrderedDict[int, V]]
+
+
+def _bucket[V](entry: tuple[int, V]) -> int:
+    node, _ = entry
+    return node // BUCKET
+
+
+def _holding[V](table: _Table[V], bucket: int) -> FrozenOrderedDict[int, V]:
+    return table.get(bucket, FrozenOrderedDict[int, V]())
+
+
+def _get[V](table: _Table[V], node: int) -> V | None:
+    found = _holding(table, node // BUCKET)
+    return found.get(node)
+
+
+def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
+    buckets = grouped(entries, by=_bucket)
+    return table | FrozenOrderedDict(
+        (
+            bucket,
+            _holding(table, bucket) | FrozenOrderedDict(items),
+        )
+        for bucket, items in buckets.items()
+    )
 
 
 @final
 @record
 class _Graph:
+    starts: FrozenList[int]
     successors: FrozenOrderedDict[int, FrozenList[int]]
     owns: FrozenOrderedDict[int, str]
 
 
 @final
 @record
-class _State:
-    entered: int
-    stack: FrozenList[int]
-    opened: FrozenOrderedDict[int, int]
-    closed: FrozenOrderedDict[int, Key]
+class _Frame:
+    successors: FrozenList[int]
+    index: int
+    low: int
+    at: int
+    depth: int
+    below: _Frame | None
 
 
 @final
 @record
-class _Visited:
-    state: _State
-    low: int
+class _State:
+    entered: int
+    started: int
+    frames: _Frame | None
+    stack: FrozenList[int]
+    opened: _Table[int]
+    closed: _Table[Key]
+
+
+def _framed(state: _State, frames: _Frame | None) -> _State:
+    return _State(
+        entered=state.entered,
+        started=state.started,
+        frames=frames,
+        stack=state.stack,
+        opened=state.opened,
+        closed=state.closed,
+    )
+
+
+def _lowered(frame: _Frame, *, low: int, at: int) -> _Frame:
+    return _Frame(
+        successors=frame.successors,
+        index=frame.index,
+        low=min(frame.low, low),
+        at=at,
+        depth=frame.depth,
+        below=frame.below,
+    )
 
 
 def _after(
@@ -43,14 +105,13 @@ def _after(
         digest
         for member in members
         for target in graph.successors.get(member, NO_SUCCESSORS)
-        if (digest := state.closed.get(target)) is not None
+        if (digest := _get(state.closed, target)) is not None
     )
     return FrozenList(sorted(found))
 
 
 def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
     members = state.stack[depth:]
-    leaving = FrozenOrderedSet(members)
     document = dumps(
         (
             sorted(graph.owns.get(member, "") for member in members),
@@ -59,55 +120,85 @@ def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
         separators=(",", ":"),
     )
     digest = Key(sha256(document.encode()).hexdigest())
-    return _State(
-        entered=state.entered,
-        stack=state.stack[:depth],
-        opened=FrozenOrderedDict(
-            (node, index)
-            for node, index in state.opened.items()
-            if node not in leaving
-        ),
-        closed=state.closed
-        | FrozenOrderedDict((member, digest) for member in members),
-    )
-
-
-def _edge(visited: _Visited, target: int, *, graph: _Graph) -> _Visited:
-    state = visited.state
-    match state.opened.get(target):
-        case int() as index:
-            return replace(visited, low=min(visited.low, index))
-        case _ if target in state.closed:
-            return visited
-        case _:
-            inner = _visit(target, state=state, graph=graph)
-            return replace(inner, low=min(visited.low, inner.low))
-
-
-def _visit(node: int, *, state: _State, graph: _Graph) -> _Visited:
-    index, depth = state.entered, len(state.stack)
-    entered = _State(
-        entered=index + 1,
-        stack=FrozenList((*state.stack, node)),
-        opened=state.opened | FrozenOrderedDict(((node, index),)),
-        closed=state.closed,
-    )
-    visited = reduce(
-        partial(_edge, graph=graph),
-        graph.successors.get(node, NO_SUCCESSORS),
-        _Visited(state=entered, low=index),
-    )
-    if visited.low < index:
-        return visited
     return replace(
-        visited, state=_closed(visited.state, depth=depth, graph=graph)
+        state,
+        stack=state.stack[:depth],
+        closed=_put(state.closed, ((member, digest) for member in members)),
     )
 
 
-def _started(state: _State, start: int, *, graph: _Graph) -> _State:
-    if start in state.opened or start in state.closed:
-        return state
-    return _visit(start, state=state, graph=graph).state
+def _entered(
+    state: _State, *, node: int, below: _Frame | None, graph: _Graph
+) -> _State:
+    index = state.entered
+    return replace(
+        state,
+        entered=index + 1,
+        frames=_Frame(
+            successors=graph.successors.get(node, NO_SUCCESSORS),
+            index=index,
+            low=index,
+            at=0,
+            depth=len(state.stack),
+            below=below,
+        ),
+        stack=FrozenList((*state.stack, node)),
+        opened=_put(state.opened, ((node, index),)),
+    )
+
+
+def _finished(state: _State, *, frame: _Frame, graph: _Graph) -> _State:
+    left = (
+        state
+        if frame.low < frame.index
+        else _closed(state, depth=frame.depth, graph=graph)
+    )
+    match frame.below:
+        case _Frame() as below:
+            return _framed(left, _lowered(below, low=frame.low, at=below.at))
+        case _:
+            return _framed(left, None)
+
+
+def _followed(state: _State, *, frame: _Frame, graph: _Graph) -> _State:
+    ahead = frame.at + 1
+    match frame.successors[frame.at : ahead]:
+        case (target,) if _get(state.closed, target) is not None:
+            return _framed(state, _lowered(frame, low=frame.low, at=ahead))
+        case (target,):
+            match _get(state.opened, target):
+                case int() as index:
+                    return _framed(state, _lowered(frame, low=index, at=ahead))
+                case _:
+                    moved = _lowered(frame, low=frame.low, at=ahead)
+                    return _entered(
+                        state, node=target, below=moved, graph=graph
+                    )
+        case _:
+            return _finished(state, frame=frame, graph=graph)
+
+
+def _started(state: _State, *, graph: _Graph) -> _State:
+    match graph.starts[state.started : state.started + 1]:
+        case (start,) if _get(state.opened, start) is not None:
+            return replace(state, started=state.started + 1)
+        case (start,):
+            return _entered(
+                replace(state, started=state.started + 1),
+                node=start,
+                below=None,
+                graph=graph,
+            )
+        case _:
+            return state
+
+
+def _step(state: _State, _: int, *, graph: _Graph) -> _State:
+    match state.frames:
+        case _Frame() as frame:
+            return _followed(state, frame=frame, graph=graph)
+        case _:
+            return _started(state, graph=graph)
 
 
 def merkle[K: Hashable](
@@ -123,6 +214,9 @@ def merkle[K: Hashable](
     ))
     ids = FrozenOrderedDict((node, at) for at, node in enumerate(nodes))
     graph = _Graph(
+        starts=FrozenList(
+            at for start in starts if (at := ids.get(start)) is not None
+        ),
         successors=FrozenOrderedDict(
             (
                 at,
@@ -141,11 +235,16 @@ def merkle[K: Hashable](
             if (at := ids.get(node)) is not None
         ),
     )
+    steps = (
+        len(graph.starts) + len(ids) + sum(map(len, graph.successors.values()))
+    )
     state = reduce(
-        partial(_started, graph=graph),
-        (at for start in starts if (at := ids.get(start)) is not None),
+        partial(_step, graph=graph),
+        range(steps),
         _State(
             entered=0,
+            started=0,
+            frames=None,
             stack=FrozenList(),
             opened=FrozenOrderedDict(),
             closed=FrozenOrderedDict(),
@@ -154,5 +253,5 @@ def merkle[K: Hashable](
     return FrozenOrderedDict(
         (node, digest)
         for node, at in ids.items()
-        if (digest := state.closed.get(at)) is not None
+        if (digest := _get(state.closed, at)) is not None
     )
