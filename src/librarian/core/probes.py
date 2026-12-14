@@ -7,6 +7,7 @@ lazy from collections.abc import Container, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.imports import CURRENT, search_roots
 from librarian.core.keys import Key
@@ -68,9 +69,7 @@ def _upward(directory: RepoPath) -> FrozenList[RepoPath]:
     )
 
 
-def config_probe(
-    directory: RepoPath, *, names: FrozenOrderedSet[Segment]
-) -> Probe:
+def config_probe(directory: RepoPath, *, names: OrderedSet[Segment]) -> Probe:
     return Probe(
         paths=FrozenOrderedSet(
             each.child(name) for each in _upward(directory) for name in names
@@ -100,20 +99,19 @@ def _under(path: RepoPath, *, root: RepoPath) -> bool:
 
 def _module(path: RepoPath, *, root: RepoPath) -> FrozenList[Segment]:
     *packages, name = path.parts[len(root.parts) :]
-    stem = next(
+    match next(
         (
             name.removesuffix(suffix)
             for suffix in MODULE_SUFFIXES
             if name.endswith(suffix)
         ),
         None,
-    )
-    match stem:
+    ):
         case None:
             return FrozenList()
         case "__init__":
             return FrozenList(packages)
-        case _:
+        case str() as stem:
             return FrozenList((*packages, Segment(stem)))
 
 
@@ -141,9 +139,10 @@ def _shadows(
     module = _module(target, root=root)
     if not module:
         return FrozenList()
+    top, *_ = module
     earlier = roots[: roots.index(root)]
     return FrozenList((
-        *(path for each in earlier for path in _forms(each.child(module[0]))),
+        *(path for each in earlier for path in _forms(each.child(top))),
         *(
             path
             for prefix in accumulate(module, RepoPath.child, initial=root)
@@ -160,14 +159,23 @@ def _imported(selection: Selection, *, snapshot: Snapshot) -> Probe:
         *(symbol.id.path for symbol in symbols_of(nodes)),
         *(file.path for file in files_of(nodes)),
     ))
-    files = graph.files
     return Probe(
         paths=FrozenOrderedSet(
             path
             for importer in importers
-            for target in files.imports.get(importer, ())
-            for path in _shadows(importer, target=target, layout=files.modules)
+            for path in _import_shadows(importer, snapshot=snapshot)
         )
+    )
+
+
+def _import_shadows(
+    importer: RepoPath, *, snapshot: Snapshot
+) -> FrozenList[RepoPath]:
+    files = snapshot.graph.files
+    return FrozenList(
+        path
+        for target in files.imports.get(importer, ())
+        for path in _shadows(importer, target=target, layout=files.modules)
     )
 
 
@@ -176,7 +184,7 @@ def _presence(
 ) -> Presence:
     if path in files:
         return Presence.FILE
-    if path in trees:
+    elif path in trees:
         return Presence.TREE
     return Presence.ABSENT
 

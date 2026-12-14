@@ -1,3 +1,4 @@
+from typing import assert_never
 lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -65,11 +66,14 @@ def misdeclared(snapshot: Snapshot) -> Misdeclared | None:
         *(target for each in declared.reads.values() for target in each),
         *declared.always,
     )
-    missing = (each for each in entries if not _found(each, snapshot=snapshot))
-    found = next(missing, None)
-    if found is None:
-        return None
-    return Misdeclared(entry=str(found), reason="not in the checkout")
+    return next(
+        (
+            Misdeclared(entry=str(each), reason="not in the checkout")
+            for each in entries
+            if not _found(each, snapshot=snapshot)
+        ),
+        None,
+    )
 
 
 def _node_read(node: Directory | File) -> Read:
@@ -78,6 +82,8 @@ def _node_read(node: Directory | File) -> Read:
             return Read(selection=Under(directory=node), aspect=Aspect.BODY)
         case File():
             return Read(selection=Exactly(file=node), aspect=Aspect.BODY)
+        case _:
+            assert_never(node)
 
 
 def _seeds(target: Target, *, snapshot: Snapshot) -> FrozenList[Selection]:
@@ -103,6 +109,15 @@ def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
             return FrozenList((target,))
 
 
+def _declared_targets(
+    reached: OrderedSet[Symbol], *, snapshot: Snapshot
+) -> FrozenOrderedSet[Target]:
+    declared = snapshot.declarations.reads
+    return FrozenOrderedSet(
+        target for symbol in reached for target in declared.get(symbol.id, ())
+    )
+
+
 def _reached(
     seeds: OrderedSet[Selection], *, snapshot: Snapshot
 ) -> tuple[FrozenOrderedSet[Selection], FrozenOrderedSet[Symbol]]:
@@ -113,11 +128,9 @@ def _reached(
             graph=snapshot.graph,
         )
     )
-    declared = snapshot.declarations.reads
     grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
         seed
-        for symbol in reached
-        for target in declared.get(symbol.id, ())
+        for target in _declared_targets(reached, snapshot=snapshot)
         for seed in _seeds(target, snapshot=snapshot)
     )
     if len(grown) == len(seeds):
@@ -134,21 +147,24 @@ def _resolved(anchor: RepoPath, *, literal: str) -> RepoPath | None:
     return found if isinstance(found, RepoPath) else None
 
 
+def _is_data(path: RepoPath, *, snapshot: Snapshot) -> bool:
+    return path in snapshot.tree.nodes and _under(
+        path, roots=snapshot.declarations.data
+    )
+
+
 def _named(
     pairs: OrderedSet[tuple[RepoPath, str]],
     *,
     found: OrderedSet[RepoPath],
     snapshot: Snapshot,
 ) -> FrozenOrderedSet[RepoPath]:
-    roots = snapshot.declarations.data
-    nodes = snapshot.tree.nodes
     grown = FrozenOrderedSet(found) | FrozenOrderedSet(
         path
         for directory, literal in pairs
         for anchor in (ROOT, directory, *found)
         if (path := _resolved(anchor, literal=literal)) is not None
-        and path in nodes
-        and _under(path, roots=roots)
+        and _is_data(path, snapshot=snapshot)
     )
     if len(grown) == len(found):
         return grown
@@ -164,6 +180,8 @@ def _below(node: Directory | File) -> FrozenList[Directory | File]:
             ))
         case File():
             return FrozenList((node,))
+        case _:
+            assert_never(node)
 
 
 def _data_names(snapshot: Snapshot) -> FrozenOrderedSet[str]:
@@ -177,6 +195,11 @@ def _data_names(snapshot: Snapshot) -> FrozenOrderedSet[str]:
     )
 
 
+def _last_name(literal: str) -> str:
+    _, _, name = literal.rstrip(SEPARATOR).rpartition(SEPARATOR)
+    return name
+
+
 def _literal_pairs(
     reached: Sequence[Symbol], *, snapshot: Snapshot
 ) -> FrozenOrderedSet[tuple[RepoPath, str]]:
@@ -185,7 +208,7 @@ def _literal_pairs(
         (RepoPath(parts=FrozenList(symbol.id.path.parts[:-1])), literal)
         for symbol in reached
         for literal in snapshot.literals.get(symbol.id, ())
-        if literal.rstrip(SEPARATOR).rpartition(SEPARATOR)[2] in names
+        if _last_name(literal) in names
     )
 
 
@@ -195,8 +218,7 @@ def test_reads(
     grown, reached = _reached(FrozenOrderedSet(seeds), snapshot=snapshot)
     declared = (
         path
-        for symbol in reached
-        for target in snapshot.declarations.reads.get(symbol.id, ())
+        for target in _declared_targets(reached, snapshot=snapshot)
         for path in _paths(target, snapshot=snapshot)
     )
     named = _named(

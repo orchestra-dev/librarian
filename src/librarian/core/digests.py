@@ -1,8 +1,8 @@
 from enum import StrEnum, auto
 from functools import lru_cache
 from hashlib import sha1
-from typing import Final, NewType, final
-lazy from collections.abc import Iterable
+from typing import Final, NewType, assert_never, final
+lazy from collections.abc import Iterable, Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -21,6 +21,18 @@ class Mode(StrEnum):
     EXECUTABLE = auto()
     SYMLINK = auto()
 
+    @property
+    def git(self) -> str:
+        match self:
+            case Mode.REGULAR:
+                return "100644"
+            case Mode.EXECUTABLE:
+                return "100755"
+            case Mode.SYMLINK:
+                return "120000"
+            case _:
+                assert_never(self)
+
 
 @final
 @record
@@ -35,11 +47,6 @@ def blob_id(data: bytes) -> Digest:
 
 
 TREE_MODE: Final = "40000"
-MODES: Final = FrozenOrderedDict((
-    (Mode.REGULAR, "100644"),
-    (Mode.EXECUTABLE, "100755"),
-    (Mode.SYMLINK, "120000"),
-))
 
 
 @final
@@ -77,9 +84,10 @@ def _trees(
         for found in _trees(child, listing=listing).items()
     )
     subtrees = FrozenList(
-        _Entry(order=f"{name}/", mode=TREE_MODE, name=name, id=below[child])
+        _Entry(order=f"{name}/", mode=TREE_MODE, name=name, id=tree)
         for child in children
         if (name := child.name) is not None
+        and (tree := below.get(child)) is not None
     )
     own = _tree_id((*listing.files.get(directory, ()), *subtrees))
     return below | FrozenOrderedDict(((directory, own),))
@@ -87,7 +95,7 @@ def _trees(
 
 @lru_cache(maxsize=SNAPSHOTS)
 def tree_ids(
-    files: FrozenOrderedDict[RepoPath, FileDigest],
+    files: Mapping[RepoPath, FileDigest],
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
     entries = group(
         FrozenList(
@@ -95,7 +103,7 @@ def tree_ids(
                 path.parent,
                 _Entry(
                     order=name,
-                    mode=MODES[file.mode],
+                    mode=file.mode.git,
                     name=name,
                     id=file.content,
                 ),

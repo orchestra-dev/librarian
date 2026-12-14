@@ -560,7 +560,12 @@ def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
 
 
 def _pins_digest(pins: Pins) -> Key:
-    return _sha((pins.key_format, pins.python, pins.indexers, asdict(pins.index)))
+    return _sha((
+        pins.key_format,
+        pins.python,
+        pins.indexers,
+        asdict(pins.index),
+    ))
 
 
 def _flat_digest(read: Read, *, snapshot: Snapshot) -> Key:
@@ -681,13 +686,13 @@ def _walked(
 
 
 def _reached(
-    reached: FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]],
+    reached: Mapping[SymbolId, FrozenOrderedSet[SymbolId]],
     *,
     frontier: OrderedSet[SymbolId],
     links: Links,
 ) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]]:
     fresh = FrozenOrderedDict((node, links(node)) for node in frontier)
-    found = reached | fresh
+    found = FrozenOrderedDict((*reached.items(), *fresh.items()))
     new = FrozenOrderedSet(
         target
         for targets in fresh.values()
@@ -716,6 +721,7 @@ def _merkle(
             if (symbol := by_id.get(node)) is not None
         ),
     )
+
 
 def _merkles(
     walked: Iterable[_Walked], *, snapshot: Snapshot

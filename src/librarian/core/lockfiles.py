@@ -6,6 +6,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.imports import (
@@ -265,8 +266,7 @@ class _Lock:
         return FrozenList(
             key
             for under in _locked_under(party, environment=environment)
-            for reached in self._required(under)
-            for key in self._overlapping(reached)
+            for key in self._reached(under)
         )
 
     def runner(self, environment: Environment) -> FrozenOrderedSet[KeyPath]:
@@ -279,6 +279,13 @@ class _Lock:
 
     def _required(self, under: KeyPath) -> FrozenOrderedSet[KeyPath]:
         return FrozenOrderedSet((under,)) | self.requires.get(under, NO_PATHS)
+
+    def _reached(self, under: KeyPath) -> FrozenList[KeyPath]:
+        return FrozenList(
+            key
+            for reached in self._required(under)
+            for key in self._overlapping(reached)
+        )
 
     def _overlapping(self, under: KeyPath) -> FrozenList[KeyPath]:
         above = (
@@ -334,9 +341,9 @@ def _requires(
 
 
 def _reach(
-    seen: FrozenOrderedSet[KeyPath],
+    seen: OrderedSet[KeyPath],
     *,
-    frontier: FrozenOrderedSet[KeyPath],
+    frontier: OrderedSet[KeyPath],
     direct: Mapping[KeyPath, FrozenOrderedSet[KeyPath]],
 ) -> FrozenOrderedSet[KeyPath]:
     new = FrozenOrderedSet(
@@ -346,8 +353,8 @@ def _reach(
         if required not in seen
     )
     if not new:
-        return seen
-    return _reach(seen | new, frontier=new, direct=direct)
+        return FrozenOrderedSet(seen)
+    return _reach(FrozenOrderedSet(seen) | new, frontier=new, direct=direct)
 
 
 def _transitive(
