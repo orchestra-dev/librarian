@@ -1,0 +1,610 @@
+from ast import (
+    AST,
+    AnnAssign,
+    Assign,
+    AsyncFunctionDef,
+    Attribute,
+    ClassDef,
+    Constant,
+    DictComp,
+    ExceptHandler,
+    FunctionDef,
+    GeneratorExp,
+    Global,
+    If,
+    Import,
+    ImportFrom,
+    Lambda,
+    List,
+    ListComp,
+    Load,
+    MatchAs,
+    MatchMapping,
+    MatchStar,
+    Module,
+    Name,
+    Nonlocal,
+    ParamSpec,
+    SetComp,
+    Starred,
+    Store,
+    Subscript,
+    Tuple,
+    TypeAlias,
+    TypeVar,
+    TypeVarTuple,
+    arg,
+    arguments,
+    expr,
+    iter_child_nodes,
+    pattern,
+    stmt,
+    type_param,
+)
+from itertools import chain
+from typing import final
+lazy from collections.abc import Iterable, Iterator
+lazy from pathlib import Path
+
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    grouped,
+)
+from std.record import record
+
+from librarian.core.symbols import SymbolKind
+
+type Point = tuple[int, int]
+type Located = stmt | expr | pattern | type_param | arg | ExceptHandler
+type Function = FunctionDef | AsyncFunctionDef
+type Comprehension = ListComp | SetComp | GeneratorExp | DictComp
+
+
+@final
+@record
+class Site:
+    start: Point
+    end_line: int | None
+    end_column: int | None
+
+
+def point(node: Located) -> Point:
+    return node.lineno, node.col_offset
+
+
+def site(node: expr) -> Site:
+    return Site(
+        start=point(node),
+        end_line=node.end_lineno,
+        end_column=node.end_col_offset,
+    )
+
+
+@final
+@record
+class EnumMembers:
+    names: FrozenOrderedSet[str]
+
+
+@final
+@record
+class NoEnum:
+    pass
+
+
+@final
+@record
+class SymbolFact:
+    kind: SymbolKind
+    file: Path
+    module: str
+    name: str
+    line: int
+    column: int
+    enumeration: EnumMembers | NoEnum = NoEnum()
+
+    @property
+    def enum_members(self) -> FrozenOrderedSet[str] | None:
+        return (
+            self.enumeration.names
+            if isinstance(self.enumeration, EnumMembers)
+            else None
+        )
+
+
+@final
+@record
+class ModuleSource:
+    module: str
+    file: Path
+    tree: Module
+    standard: bool = False
+    branches: FrozenOrderedDict[Point, bool] = FrozenOrderedDict()
+
+
+@final
+@record
+class Frame:
+    owner: AST
+    prefix: str = ""
+    parent: Frame | None = None
+
+    def child(self, owner: AST, *, name: str) -> Frame:
+        enclosing = self.parent if isinstance(self.owner, ClassDef) else self
+        return Frame(
+            owner=owner, prefix=f"{self.prefix}{name}.", parent=enclosing
+        )
+
+
+@final
+@record
+class Imported:
+    module: str
+    name: str = ""
+
+
+@final
+@record
+class Assignment:
+    end: Point
+    value: expr | None
+    annotation: expr | None
+
+
+@final
+@record
+class Defined:
+    fact: SymbolFact
+    node: Located
+    value: expr | None = None
+    annotation: expr | None = None
+
+
+type Binding = Defined | Imported
+
+
+@final
+@record
+class Declaration:
+    frame: Frame
+    name: str
+    at: Point
+    binding: Binding
+
+
+@final
+@record
+class Use:
+    frame: Frame
+    node: Name | Attribute
+
+
+@final
+@record
+class ClassBody:
+    frame: Frame
+    node: ClassDef
+
+
+@final
+@record
+class Directive:
+    frame: Frame
+    node: Global | Nonlocal
+
+
+type Entry = Declaration | Use | ClassBody | Directive
+
+
+def _relative(level: int, name: str, *, source: ModuleSource) -> str | None:
+    if not level:
+        return name
+    package = source.module.split(".")
+    levels = level - int(source.file.stem == "__init__")
+    if levels >= len(package):
+        return None
+    prefix = ".".join(package[: len(package) - levels])
+    return f"{prefix}.{name}" if name else prefix
+
+
+def _targets(node: expr) -> Iterator[Name]:
+    match node:
+        case Name():
+            yield node
+        case Tuple(elts=elements) | List(elts=elements):
+            yield from chain.from_iterable(map(_targets, elements))
+        case Starred(value=value):
+            yield from _targets(value)
+        case _:
+            return
+
+
+def _capture(node: pattern) -> str | None:
+    match node:
+        case (
+            MatchAs(name=name) | MatchStar(name=name) | MatchMapping(rest=name)
+        ):
+            return name
+        case _:
+            return None
+
+
+def _arguments(args: arguments) -> Iterator[arg]:
+    return (
+        argument
+        for argument in (
+            *args.posonlyargs,
+            *args.args,
+            *args.kwonlyargs,
+            args.vararg,
+            args.kwarg,
+        )
+        if argument is not None
+    )
+
+
+def _import(node: Import, *, frame: Frame) -> Iterator[Entry]:
+    for imported in node.names:
+        root, _, _ = imported.name.partition(".")
+        yield Declaration(
+            frame=frame,
+            name=imported.asname or root,
+            at=point(node),
+            binding=Imported(module=imported.name if imported.asname else root),
+        )
+
+
+@final
+@record
+class _Collect:
+    source: ModuleSource
+
+    def _define(
+        self,
+        name: str,
+        node: Located,
+        *,
+        frame: Frame,
+        kind: SymbolKind,
+        assignment: Assignment | None = None,
+    ) -> Declaration:
+        line, column = point(node)
+        at = (0, 0) if isinstance(node, (arg, type_param)) else (line, column)
+        return Declaration(
+            frame=frame,
+            name=name,
+            at=assignment.end if assignment is not None else at,
+            binding=Defined(
+                fact=SymbolFact(
+                    kind=kind,
+                    file=self.source.file,
+                    module=self.source.module,
+                    name=f"{frame.prefix}{name}",
+                    line=line,
+                    column=column,
+                ),
+                node=node,
+                value=assignment.value if assignment is not None else None,
+                annotation=assignment.annotation
+                if assignment is not None
+                else None,
+            ),
+        )
+
+    def _parameters(
+        self, nodes: Iterable[type_param], *, frame: Frame
+    ) -> Iterator[Entry]:
+        for node in nodes:
+            if not isinstance(node, (TypeVar, ParamSpec, TypeVarTuple)):
+                continue
+            yield self._define(
+                node.name,
+                node,
+                frame=frame,
+                kind=SymbolKind.TYPE_PARAMETER,
+            )
+            yield from self._children(node, frame=frame)
+
+    def _arguments(self, args: arguments, *, frame: Frame) -> Iterator[Entry]:
+        for argument in _arguments(args):
+            yield self._define(
+                argument.arg,
+                argument,
+                frame=frame,
+                kind=SymbolKind.CONSTANT,
+            )
+            yield from self._children(argument, frame=frame)
+
+    def _function(self, node: Function, *, frame: Frame) -> Iterator[Entry]:
+        yield self._define(
+            node.name, node, frame=frame, kind=SymbolKind.FUNCTION
+        )
+        yield from self._defaults(node.args, frame=frame)
+        yield from self._nodes(node.decorator_list, frame=frame)
+        enclosed = frame.child(node, name=node.name)
+        yield from self._parameters(node.type_params, frame=enclosed)
+        yield from self._arguments(node.args, frame=enclosed)
+        if node.returns is not None:
+            yield from self.entries(node.returns, frame=enclosed)
+        yield from self._nodes(node.body, frame=enclosed)
+
+    def _class(self, node: ClassDef, *, frame: Frame) -> Iterator[Entry]:
+        yield self._define(node.name, node, frame=frame, kind=SymbolKind.CLASS)
+        yield from self._nodes(node.decorator_list, frame=frame)
+        enclosed = frame.child(node, name=node.name)
+        yield ClassBody(frame=enclosed, node=node)
+        yield from self._parameters(node.type_params, frame=enclosed)
+        yield from self._nodes(
+            (*node.bases, *node.keywords, *node.body), frame=enclosed
+        )
+
+    def _alias(self, node: TypeAlias, *, frame: Frame) -> Iterator[Entry]:
+        yield self._define(
+            node.name.id, node.name, frame=frame, kind=SymbolKind.ALIAS
+        )
+        enclosed = frame.child(node, name=node.name.id)
+        yield from self._parameters(node.type_params, frame=enclosed)
+        yield from self.entries(node.value, frame=enclosed)
+
+    def _import_from(
+        self, node: ImportFrom, *, frame: Frame
+    ) -> Iterator[Entry]:
+        module = _relative(node.level, node.module or "", source=self.source)
+        if module is None:
+            return
+        yield from (
+            Declaration(
+                frame=frame,
+                name=imported.asname or imported.name,
+                at=point(node),
+                binding=Imported(module=module, name=imported.name),
+            )
+            for imported in node.names
+        )
+
+    def _assign(
+        self, node: Assign | AnnAssign, *, frame: Frame
+    ) -> Iterator[Entry]:
+        targets = node.targets if isinstance(node, Assign) else (node.target,)
+        annotation = node.annotation if isinstance(node, AnnAssign) else None
+        yield from self._nodes((node.value, annotation), frame=frame)
+        for target in targets:
+            yield from self._target(
+                target, node, frame=frame, annotation=annotation
+            )
+
+    def _target(
+        self,
+        target: expr,
+        node: Assign | AnnAssign,
+        *,
+        frame: Frame,
+        annotation: expr | None,
+    ) -> Iterator[Entry]:
+        if isinstance(target, (Attribute, Subscript)):
+            yield from self.entries(target, frame=frame)
+        end = (
+            node.end_lineno or node.lineno,
+            node.end_col_offset or node.col_offset,
+        )
+        for name in _targets(target):
+            yield self._define(
+                name.id,
+                name,
+                frame=frame,
+                kind=SymbolKind.CONSTANT,
+                assignment=Assignment(
+                    end=end,
+                    value=node.value if isinstance(target, Name) else None,
+                    annotation=annotation,
+                ),
+            )
+
+    def _defaults(self, args: arguments, *, frame: Frame) -> Iterator[Entry]:
+        return self._nodes((*args.defaults, *args.kw_defaults), frame=frame)
+
+    def _lambda(self, node: Lambda, *, frame: Frame) -> Iterator[Entry]:
+        yield from self._defaults(node.args, frame=frame)
+        enclosed = frame.child(node, name="<lambda>")
+        yield from self._arguments(node.args, frame=enclosed)
+        yield from self.entries(node.body, frame=enclosed)
+
+    def _comprehension(
+        self,
+        node: Comprehension,
+        elements: Iterable[expr | None],
+        *,
+        frame: Frame,
+    ) -> Iterator[Entry]:
+        enclosed = frame.child(node, name="<comprehension>")
+        for index, generator in enumerate(node.generators):
+            yield from self.entries(
+                generator.iter, frame=enclosed if index else frame
+            )
+            for name in _targets(generator.target):
+                yield self._define(
+                    name.id,
+                    name,
+                    frame=enclosed,
+                    kind=SymbolKind.CONSTANT,
+                    assignment=Assignment(
+                        end=(0, 0), value=None, annotation=None
+                    ),
+                )
+            yield from self._nodes(generator.ifs, frame=enclosed)
+        yield from self._nodes(elements, frame=enclosed)
+
+    def _branch(self, node: If, *, frame: Frame) -> Iterator[Entry]:
+        match self.source.branches.get(point(node)):
+            case True:
+                return self._nodes(node.body, frame=frame)
+            case False:
+                return self._nodes(node.orelse, frame=frame)
+            case None:
+                return self._children(node, frame=frame)
+
+    def _statement(self, node: stmt, *, frame: Frame) -> Iterator[Entry]:
+        match node:
+            case FunctionDef() | AsyncFunctionDef():
+                yield from self._function(node, frame=frame)
+            case ClassDef():
+                yield from self._class(node, frame=frame)
+            case TypeAlias():
+                yield from self._alias(node, frame=frame)
+            case Import():
+                yield from _import(node, frame=frame)
+            case ImportFrom():
+                yield from self._import_from(node, frame=frame)
+            case Assign() | AnnAssign():
+                yield from self._assign(node, frame=frame)
+            case If():
+                yield from self._branch(node, frame=frame)
+            case _:
+                yield from self._children(node, frame=frame)
+
+    def _expression(self, node: expr, *, frame: Frame) -> Iterator[Entry]:
+        match node:
+            case Name(ctx=Load()) | Attribute(ctx=Load()):
+                yield Use(frame=frame, node=node)
+                yield from self._children(node, frame=frame)
+            case Name(id=name, ctx=Store()):
+                yield self._define(
+                    name, node, frame=frame, kind=SymbolKind.CONSTANT
+                )
+            case Lambda():
+                yield from self._lambda(node, frame=frame)
+            case (
+                ListComp(elt=element)
+                | SetComp(elt=element)
+                | GeneratorExp(elt=element)
+            ):
+                yield from self._comprehension(node, (element,), frame=frame)
+            case DictComp(key=key, value=value):
+                yield from self._comprehension(node, (key, value), frame=frame)
+            case _:
+                yield from self._children(node, frame=frame)
+
+    def _captured(
+        self, node: pattern | ExceptHandler, name: str | None, *, frame: Frame
+    ) -> Iterator[Entry]:
+        if name:
+            yield self._define(
+                name, node, frame=frame, kind=SymbolKind.CONSTANT
+            )
+        yield from self._children(node, frame=frame)
+
+    def entries(self, node: AST, *, frame: Frame) -> Iterator[Entry]:
+        match node:
+            case Global() | Nonlocal():
+                yield Directive(frame=frame, node=node)
+            case stmt():
+                yield from self._statement(node, frame=frame)
+            case expr():
+                yield from self._expression(node, frame=frame)
+            case pattern():
+                yield from self._captured(node, _capture(node), frame=frame)
+            case ExceptHandler(name=name):
+                yield from self._captured(node, name, frame=frame)
+            case _:
+                yield from self._children(node, frame=frame)
+
+    def _nodes(
+        self, nodes: Iterable[AST | None], *, frame: Frame
+    ) -> Iterator[Entry]:
+        return chain.from_iterable(
+            self.entries(node, frame=frame)
+            for node in nodes
+            if node is not None
+        )
+
+    def _children(self, node: AST, *, frame: Frame) -> Iterator[Entry]:
+        return self._nodes(iter_child_nodes(node), frame=frame)
+
+
+def _exports(entries: Iterable[Declaration]) -> FrozenOrderedSet[str] | None:
+    for entry in entries:
+        match entry.binding:
+            case Defined(value=List(elts=values) | Tuple(elts=values)):
+                return FrozenOrderedSet(
+                    value.value
+                    for value in values
+                    if isinstance(value, Constant)
+                    and isinstance(value.value, str)
+                )
+            case _:
+                pass
+    return None
+
+
+@final
+@record
+class ModuleBindings:
+    source: ModuleSource
+    root: Frame
+    declarations: FrozenOrderedDict[
+        Frame, FrozenOrderedDict[str, FrozenList[Declaration]]
+    ]
+    uses: FrozenOrderedDict[Site, Use]
+    classes: FrozenOrderedDict[Point, ClassBody]
+    directives: FrozenOrderedDict[Frame, FrozenList[Directive]]
+
+    def names(
+        self, frame: Frame
+    ) -> FrozenOrderedDict[str, FrozenList[Declaration]]:
+        return self.declarations.get(frame, FrozenOrderedDict())
+
+    def exports(self, name: str) -> bool:
+        names = self.names(self.root)
+        exported = _exports(reversed(names.get("__all__", FrozenList())))
+        return (
+            name in exported
+            if exported is not None
+            else not name.startswith("_")
+        )
+
+
+def _frame(entry: Declaration | Directive) -> Frame:
+    return entry.frame
+
+
+def _name(entry: Declaration) -> str:
+    return entry.name
+
+
+def _group_names(
+    entries: Iterable[Declaration],
+) -> FrozenOrderedDict[Frame, FrozenOrderedDict[str, FrozenList[Declaration]]]:
+    return FrozenOrderedDict(
+        (frame, grouped(declarations, by=_name))
+        for frame, declarations in grouped(entries, by=_frame).items()
+    )
+
+
+def indexed(source: ModuleSource) -> ModuleBindings:
+    root = Frame(owner=source.tree)
+    entries = FrozenList(
+        _Collect(source=source).entries(source.tree, frame=root)
+    )
+    return ModuleBindings(
+        source=source,
+        root=root,
+        declarations=_group_names(
+            entry for entry in entries if isinstance(entry, Declaration)
+        ),
+        uses=FrozenOrderedDict(
+            (site(entry.node), entry)
+            for entry in entries
+            if isinstance(entry, Use)
+        ),
+        classes=FrozenOrderedDict(
+            (point(entry.node), entry)
+            for entry in entries
+            if isinstance(entry, ClassBody)
+        ),
+        directives=grouped(
+            (entry for entry in entries if isinstance(entry, Directive)),
+            by=_frame,
+        ),
+    )

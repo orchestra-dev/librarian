@@ -13,6 +13,7 @@ dependencies = [
     "pygit2>=1.21",
     "pydantic>=2.14",
     "packaging>=26",
+    "typeshed-client>=2.15.0",
 ]
 
 [project.optional-dependencies]
@@ -113,6 +114,7 @@ ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastru
 [tool.standards]
 interfaces = [
     "librarian.shell.interfaces.library",
+    "librarian.shell.python_symbols",
     "librarian.core.observations",
     "librarian.shell.infrastructure.notes",
 ]
