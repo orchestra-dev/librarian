@@ -1,14 +1,14 @@
 from functools import partial, reduce
 from itertools import accumulate, compress, pairwise, repeat
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedCollection, OrderedSet
 
 lazy from librarian.core.symbols import SymbolId
 
 
-def combined[K](nodes: Iterable[K], *, masks: Mapping[K, int]) -> int:
+def combined[K](nodes: OrderedCollection[K], *, masks: Mapping[K, int]) -> int:
     return reduce(lambda found, node: found | masks.get(node, 0), nodes, 0)
 
 
