@@ -5,7 +5,7 @@ from typing import Annotated, Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 lazy from pathlib import Path
 
-from pydantic import Field, Json, TypeAdapter
+from pydantic import Field, Json, TypeAdapter, ValidateAs
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
@@ -591,13 +591,26 @@ class SymbolImportRow:
         return SymbolImport(path=self.path, target=self.target)
 
 
+def _import_users(users: Sequence[SymbolId] | None) -> ImportUsers:
+    return (
+        UsedBy(symbols=FrozenOrderedSet(users))
+        if users is not None
+        else WHOLE_MODULE
+    )
+
+
+type WireImportUsers = Annotated[
+    ImportUsers, ValidateAs(Json[Listed[WireId]] | None, _import_users)
+]
+
+
 @final
 @record
 class ImportedPathRow:
     path: str
     target: str
     anchor: Anchor
-    users: Json[Listed[WireId]] | None
+    users: WireImportUsers
 
     @property
     def imported(self) -> ImportedPath:
@@ -605,7 +618,7 @@ class ImportedPathRow:
             path=self.path,
             target=self.target,
             anchor=self.anchor,
-            users=_import_users(self.users),
+            users=self.users,
         )
 
 
@@ -615,13 +628,13 @@ class ThirdPartyRow:
     path: str
     ecosystem: Ecosystem
     name: str
-    users: Json[Listed[WireId]] | None
+    users: WireImportUsers
 
     @property
     def party(self) -> tuple[str, tuple[ThirdParty, ImportUsers]]:
         return self.path, (
             ThirdParty(ecosystem=self.ecosystem, name=self.name),
-            _import_users(self.users),
+            self.users,
         )
 
 
@@ -630,14 +643,6 @@ class ThirdPartyRow:
 class ModuleRow:
     module: str
     package: PackageName
-
-
-def _import_users(users: Sequence[SymbolId] | None) -> ImportUsers:
-    return (
-        UsedBy(symbols=FrozenOrderedSet(users))
-        if users is not None
-        else WHOLE_MODULE
-    )
 
 
 def _stored_users(users: ImportUsers) -> str | None:
