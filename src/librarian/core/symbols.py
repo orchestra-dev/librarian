@@ -402,6 +402,9 @@ def _hash(data: bytes) -> Digest:
     return Digest(sha256(data).hexdigest()[:16])
 
 
+NO_CODE: Final = _hash(b"")
+
+
 def _bytes(node: Node, *, source: bytes) -> bytes:
     return source[node.start_byte : node.end_byte]
 

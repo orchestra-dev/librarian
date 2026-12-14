@@ -18,6 +18,7 @@ lazy from librarian.core.keys import Snapshot
 
 MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
+NO_SHADOWS: Final = FrozenOrderedDict[RepoPath, FrozenList[RepoPath]]()
 
 
 @final
@@ -42,6 +43,7 @@ class Beside:
 @record
 class ImportProbes:
     importers: FrozenOrderedSet[RepoPath]
+    observed: FrozenOrderedSet[RepoPath]
 
 
 type Scan = Beside | Listing
@@ -148,12 +150,24 @@ def _shadows(
 
 def _import_shadows(
     importer: RepoPath, *, snapshot: Snapshot
-) -> FrozenList[RepoPath]:
+) -> FrozenOrderedDict[RepoPath, FrozenList[RepoPath]]:
     files = snapshot.graph.files
+    return FrozenOrderedDict(
+        (target, _shadows(importer, target=target, layout=files.modules))
+        for target in files.imports.get(importer, ())
+    )
+
+
+def _observed(
+    shadows: Mapping[RepoPath, FrozenList[RepoPath]],
+    *,
+    observed: Container[RepoPath],
+) -> FrozenList[RepoPath]:
     return FrozenList(
         path
-        for target in files.imports.get(importer, ())
-        for path in _shadows(importer, target=target, layout=files.modules)
+        for target, paths in shadows.items()
+        if target in observed
+        for path in paths
     )
 
 
@@ -178,7 +192,7 @@ def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
 def _probe(
     lookup: Lookup,
     *,
-    shadows: Mapping[RepoPath, FrozenList[RepoPath]],
+    shadows: Mapping[RepoPath, Mapping[RepoPath, FrozenList[RepoPath]]],
     snapshot: Snapshot,
 ) -> Probe:
     match lookup:
@@ -186,12 +200,14 @@ def _probe(
             return lookup
         case Listing(directory=directory):
             return _listed(directory, snapshot=snapshot)
-        case ImportProbes(importers=importers):
+        case ImportProbes(importers=importers, observed=observed):
             return Probe(
                 paths=FrozenOrderedSet(
                     path
                     for importer in importers
-                    for path in shadows.get(importer, ())
+                    for path in _observed(
+                        shadows.get(importer, NO_SHADOWS), observed=observed
+                    )
                 )
             )
         case _:
@@ -201,7 +217,7 @@ def _probe(
 def _lookup_digest(
     lookup: Lookup,
     *,
-    shadows: Mapping[RepoPath, FrozenList[RepoPath]],
+    shadows: Mapping[RepoPath, Mapping[RepoPath, FrozenList[RepoPath]]],
     trees: Container[RepoPath],
     snapshot: Snapshot,
 ) -> Key:

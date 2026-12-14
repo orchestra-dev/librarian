@@ -13,7 +13,7 @@ from librarian.core.closures import (
     own,
 )
 from librarian.core.declarations import AlwaysRuns, Misdeclared
-from librarian.core.symbols import TOPLEVEL, SymbolId
+from librarian.core.symbols import NO_CODE, TOPLEVEL, SymbolId, TopLevel
 from librarian.core.tree import (
     SEPARATOR,
     Directory,
@@ -256,6 +256,7 @@ class Reach:
     quoting: int
     covering: FrozenOrderedDict[Target, int]
     modules: int
+    running: int
 
 
 def _covered(target: Target, *, closures: Closures) -> int:
@@ -307,6 +308,14 @@ def reach_of(snapshot: Snapshot) -> Reach:
             FrozenList(each for each in order if each.qualname == TOPLEVEL),
             closures=forward,
         ),
+        running=own(
+            FrozenList(
+                each.id
+                for each in graph.by_id.values()
+                if isinstance(each, TopLevel) and each.body != NO_CODE
+            ),
+            closures=forward,
+        ),
     )
 
 
@@ -335,15 +344,19 @@ def test_reads(
     by_id = snapshot.graph.by_id
     modules = FrozenList(
         One(symbol=found)
-        for each in members(mask & reach.modules, closures=reach.forward)
+        for each in members(mask & reach.running, closures=reach.forward)
         if (found := by_id.get(each)) is not None
     )
+    silent = reach.modules & ~reach.running
     return FrozenList((
         Read(
             selection=Reached(of=Union(parts=FrozenList((*grown, *modules)))),
             aspect=Aspect.BODY,
         ),
-        ImportProbes(importers=closure_paths(mask, reach=reach)),
+        ImportProbes(
+            importers=closure_paths(mask, reach=reach),
+            observed=closure_paths(mask & ~silent, reach=reach),
+        ),
         _data_probe(pairs, found=named, snapshot=snapshot),
         *(
             _node_read(node)

@@ -442,9 +442,11 @@ def test_a_lazy_import_added_to_a_reached_module_rekeys_nothing() -> None:
     assert _rekeyed(_calc("import json\n", added)) == ()
 
 
-def _imported(*added: FileImport) -> FrozenList[str]:
-    before = _test_keys(_snapshot())
-    after = _test_keys(_snapshot(imports=(*IMPORTS, *added)))
+def _imported(
+    *added: FileImport, edits: Sequence[tuple[str, str]] = ()
+) -> FrozenList[str]:
+    before = _test_keys(_snapshot(*edits))
+    after = _test_keys(_snapshot(*edits, imports=(*IMPORTS, *added)))
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
@@ -454,8 +456,18 @@ def test_importing_a_module_the_tests_already_run_rekeys_nothing() -> None:
     assert _imported(FileImport(path=TESTS, target=READY)) == ()
 
 
-def test_importing_a_module_no_test_ran_rekeys_its_importers() -> None:
-    assert _imported(FileImport(path=CALC, target="other.py")) == TESTED
+def test_importing_a_module_with_an_empty_top_level_rekeys_nothing() -> None:
+    assert _imported(FileImport(path=CALC, target="other.py")) == ()
+
+
+def test_importing_a_module_with_loose_code_rekeys_its_importers() -> None:
+    loose = ("other.py", 'def unrelated():\n    return 0\n\n\nprint("on")\n')
+    imported = FileImport(path=CALC, target="other.py")
+    assert _imported(imported, edits=(loose,)) == TESTED
+
+
+def test_a_file_shadowing_an_import_of_reached_code_rekeys_its_tests() -> None:
+    assert _rekeyed(("pkg/calc/__init__.py", "")) == TESTED
 
 
 def test_a_name_added_to_a_used_import_rekeys_nothing() -> None:
