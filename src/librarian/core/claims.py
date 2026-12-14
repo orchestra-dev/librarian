@@ -47,7 +47,7 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import RepoPath, Role, classify, parse_path
-lazy from librarian.core.agents import Committer, Identity, SessionId
+lazy from librarian.core.agents import Identity, SessionId
 lazy from librarian.core.holds import (
     Claim,
     Commit,
@@ -135,11 +135,11 @@ class InSession:
 type Owner = ByName | InSession
 
 
-def owner_of(committer: Committer, *, worktree: WorktreeRoot) -> Owner:
+def owner_of(committer: Identity, *, worktree: WorktreeRoot) -> Owner:
     match committer:
         case Named(name=name):
             return ByName(agent=name)
-        case Session(id=session):
+        case Session(id=session) | Subagent(session=session):
             return InSession(session=session, worktree=worktree)
         case _:
             assert_never(committer)

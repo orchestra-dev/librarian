@@ -18,7 +18,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
-from librarian.core.agents import name_of
+from librarian.core.agents import Session, name_of
 from librarian.core.check import (
     Decision,
     Proposed,
@@ -168,7 +168,7 @@ from librarian.shell.manifests import (
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
-lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import (
     ClaimPlan,
     Edit,
@@ -1137,7 +1137,7 @@ class Librarian:
             )
         )
 
-    def gate(self, committer: Committer, *, notify: bool) -> Decision:
+    def gate(self, committer: Identity, *, notify: bool) -> Decision:
         paths = self.checkout.staged_paths()
         staged = self._staged(paths)
         author = name_of(committer)
@@ -1268,6 +1268,28 @@ def sync_notes(
 
 def callers_at(environment: Mapping[str, str]) -> CallerStore:
     return CallerStore(path=callers_path(environment))
+
+
+def _root(start: Path) -> Path | None:
+    found = Checkout.at(start)
+    return found.root if found is not None else None
+
+
+def committed_by(
+    session: Session, *, callers: CallerStore, start: Path
+) -> Identity:
+    match _root(start):
+        case None:
+            return session
+        case root:
+            return next(
+                (
+                    caller.agent
+                    for caller in callers.recent(session.id)
+                    if _root(Path(caller.cwd)) == root
+                ),
+                session,
+            )
 
 
 def worktrees[T](

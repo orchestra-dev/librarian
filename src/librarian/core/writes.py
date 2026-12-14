@@ -50,6 +50,7 @@ EDIT: Final = "Edit"
 MULTI_EDIT: Final = "MultiEdit"
 WRITE_TOOLS: Final = FrozenOrderedSet((WRITE, EDIT, MULTI_EDIT))
 LIBRARIAN_TOOLS: Final = "mcp__librarian__"
+BASH: Final = "Bash"
 
 
 @final
@@ -97,7 +98,9 @@ def hook_request(
             )
         case ToolCall(
             tool_name=str() as tool, tool_use_id=str() as tool_use
-        ), found if tool.startswith(LIBRARIAN_TOOLS) and found is not None:
+        ), found if (
+            tool.startswith(LIBRARIAN_TOOLS) or tool == BASH
+        ) and found is not None:
             return Caller(tool_use=ToolUseId(tool_use), cwd=where, agent=found)
         case _:
             return None

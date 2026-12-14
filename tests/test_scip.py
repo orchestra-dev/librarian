@@ -196,24 +196,33 @@ def test_a_current_index_serves_indexed_files_without_names(
     assert not named(graph, "billing.py", "caller.py")
 
 
-def test_a_caller_added_after_the_build_is_served_by_names(
+def test_a_caller_added_after_the_build_links_by_no_name(
     tmp_path: Path,
 ) -> None:
     graph = edited_graph(tmp_path, "late.py", LATE)
-    found = FrozenOrderedDict(
-        (e.src, e.evidence) for e in graph.edges_to(symbol("billing.py::total"))
-    )
-    assert entry(found, symbol("late.py::late")) is Evidence.NAME
-    assert entry(found, symbol("caller.py::report")) is Evidence.SCIP
-    assert symbol("late.py::late") in graph.impact((
-        symbol("billing.py::total"),
+    assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet((
+        symbol("billing.py::Invoice.amount"),
+        symbol("caller.py::report"),
     ))
-    assert dependents(graph, symbol("caller.py::total")) == FrozenOrderedSet((
-        symbol("late.py::late"),
-    ))
+    assert not graph.edges_to(symbol("caller.py::total"))
+    assert not graph.edges_from(symbol("late.py::late"))
     assert named(graph, "billing.py", "caller.py", "late.py") == (
         FrozenOrderedSet(("late.py",))
     )
+
+
+def test_a_file_of_a_language_the_index_missed_links_by_name(
+    tmp_path: Path,
+) -> None:
+    graph = edited_graph(
+        tmp_path,
+        "late.ts",
+        "export function late(items: number[]): number {\n  return total(items);\n}\n",
+    )
+    found = FrozenOrderedDict(
+        (e.src, e.evidence) for e in graph.edges_to(symbol("billing.py::total"))
+    )
+    assert entry(found, symbol("late.ts::late")) is Evidence.NAME
 
 
 def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
@@ -234,7 +243,7 @@ def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
     ))
 
 
-def test_an_edited_file_serves_names_only_from_its_changed_symbols(
+def test_an_edited_symbol_links_to_no_same_named_symbol_elsewhere(
     tmp_path: Path,
 ) -> None:
     graph = edited_graph(
@@ -242,12 +251,7 @@ def test_an_edited_file_serves_names_only_from_its_changed_symbols(
         "billing.py",
         BILLING.replace("self.amount() * RATE", "total(self.items) * RATE"),
     )
-    found = FrozenOrderedDict(
-        (e.src, e.evidence) for e in graph.edges_to(symbol("caller.py::total"))
-    )
-    assert found == FrozenOrderedDict((
-        (symbol("billing.py::Invoice.vat"), Evidence.NAME),
-    ))
+    assert not graph.edges_to(symbol("caller.py::total"))
     assert named(graph, "billing.py", "caller.py") == FrozenOrderedSet((
         "billing.py",
     ))
@@ -263,11 +267,12 @@ def test_edited_file_keeps_exact_edges_for_untouched_symbols(
     )
     assert graph.is_exact(symbol("caller.py::report"))
     assert not graph.is_exact(symbol("caller.py::again"))
-    found = FrozenOrderedDict(
+    assert FrozenOrderedDict(
         (e.src, e.evidence) for e in graph.edges_to(symbol("billing.py::total"))
-    )
-    assert entry(found, symbol("caller.py::report")) == "scip"
-    assert entry(found, symbol("caller.py::again")) == "name"
+    ) == FrozenOrderedDict((
+        (symbol("billing.py::Invoice.amount"), Evidence.SCIP),
+        (symbol("caller.py::report"), Evidence.SCIP),
+    ))
 
 
 def test_edited_body_drops_its_scip_edges(tmp_path: Path) -> None:
