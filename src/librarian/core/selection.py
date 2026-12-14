@@ -461,7 +461,7 @@ def _settings(
 
 
 def _matched(glob: str, *, setting: Setting, files: Sequence[File]) -> bool:
-    base = str(RepoPath(parts=FrozenList(setting.file.path.parts[:-1])))
+    base = str(setting.file.path.parent)
     return any(
         globbed(file.path.parts, base=base, globs=(glob,), reading=Reading.WIDE)
         for file in files

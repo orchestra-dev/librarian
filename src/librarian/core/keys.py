@@ -12,7 +12,7 @@ from librarian.core.packages import NO_MANIFESTS
 from librarian.core.symbols import owner_of
 from librarian.core.tree import DEPENDENCIES, File, Untracked
 lazy from librarian.core.dependencies import Installed, Locked
-lazy from librarian.core.digests import Digest, FileDigest
+lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.packages import DuplicatePackage, Manifest, PackageName
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.selection import Graph
@@ -28,6 +28,7 @@ KEY_FORMAT: Final = "4"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_LOCK: Final = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]()
+NO_TREES: Final = FrozenOrderedDict[RepoPath, TreeId]()
 
 
 @final
@@ -90,6 +91,7 @@ class Snapshot:
     files: FrozenOrderedDict[RepoPath, FileDigest]
     pins: Pins
     graph: Graph
+    trees: FrozenOrderedDict[RepoPath, TreeId] = NO_TREES
     lock: Lock = NO_LOCK
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
     syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS

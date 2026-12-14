@@ -1,0 +1,247 @@
+from typing import Final
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core import units
+from librarian.core.digests import (
+    FileDigest,
+    Mode,
+    TreeId,
+    blob_id,
+    tree_ids,
+)
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import Aspect, Read, read_digests
+from librarian.core.keys import Snapshot, Version
+from librarian.core.probes import NO_NAMES, NO_SCANS, Beside, Listing
+from librarian.core.reaches import unit_keys
+from librarian.core.selection import (
+    Exactly,
+    FileImport,
+    Graph,
+    Under,
+    import_graph,
+)
+from librarian.core.symbols import extract
+from librarian.core.tree import ROOT, Segment, file_tree
+from librarian.core.units import (
+    Check,
+    InFile,
+    Local,
+    Recorded,
+    RuleTool,
+    Tool,
+    ToolName,
+    Unit,
+)
+from tests.support import (
+    PINS,
+    entry,
+    repo_path,
+    symbol,
+    tracked_directory,
+    tracked_file,
+)
+lazy from librarian.core.probes import Scan
+lazy from librarian.core.reaches import UnitKey
+
+APP: Final = "pkg/app.py"
+NESTED: Final = "pkg/sub/deep.py"
+OTHER: Final = "other/tool.py"
+TESTS: Final = "tests/test_app.py"
+TEXTS: Final = FrozenOrderedDict((
+    ("pyproject.toml", "[project]\nname = 'app'\n"),
+    ("pkg/__init__.py", ""),
+    (APP, "def run():\n    return 1\n"),
+    (NESTED, "VALUE = 2\n"),
+    (OTHER, "VALUE = 3\n"),
+    (TESTS, "from pkg.app import run\n\n\ndef test_run():\n    run()\n"),
+))
+LINTED: Final = (APP, NESTED, OTHER)
+LOCAL: Final = Local()
+RUFF_CONFIGS: Final = FrozenOrderedSet((
+    Segment("ruff.toml"),
+    Segment(".ruff.toml"),
+    Segment("pyproject.toml"),
+))
+
+
+def _check(
+    name: str,
+    *,
+    configs: FrozenOrderedSet[Segment] = NO_NAMES,
+    scans: FrozenList[Scan] = NO_SCANS,
+    reach: units.Reach = LOCAL,
+) -> Check:
+    return Check(
+        tool=Tool(
+            name=ToolName(name),
+            version=Version("1"),
+            configs=configs,
+            scans=scans,
+        ),
+        rule=RuleTool(id=name),
+        config=FrozenList(),
+        reach=reach,
+    )
+
+
+RUFF: Final = _check("ruff", configs=RUFF_CONFIGS)
+NAMESPACES: Final = _check(
+    "namespaces", scans=FrozenList((Beside(name=Segment("__init__.py")),))
+)
+ISORT: Final = _check("isort", scans=FrozenList((Listing(directory=ROOT),)))
+PLAIN: Final = _check("plain")
+PYTEST: Final = _check("pytest", reach=Recorded())
+
+
+def _session(
+    *added: tuple[str, str], removed: tuple[str, ...] = ()
+) -> Snapshot:
+    texts = FrozenOrderedDict(
+        (path, text)
+        for path, text in (*TEXTS.items(), *added)
+        if path not in removed
+    )
+    paths = FrozenList(map(repo_path, texts))
+    tree = file_tree(paths)
+    files = FrozenOrderedDict(
+        (
+            repo_path(path),
+            FileDigest(content=blob_id(text.encode()), mode=Mode.REGULAR),
+        )
+        for path, text in texts.items()
+    )
+    test, run = symbol(f"{TESTS}::test_run"), symbol(f"{APP}::run")
+    graph = Graph.of(
+        import_graph(
+            FrozenList(
+                (FileImport(path=TESTS, target=APP),) if APP in texts else ()
+            ),
+            tree=tree,
+        ),
+        symbols=FrozenList(
+            each
+            for path, text in texts.items()
+            if path.endswith(".py")
+            for each in extract(repo_path(path), source=text.encode()).values()
+        ),
+        edges=(Edge(src=test, dst=run, kind=EdgeKind.CALL, path=test.path),),
+    )
+    return Snapshot(
+        tree=tree, graph=graph, files=files, trees=tree_ids(files), pins=PINS
+    )
+
+
+def _lint_keys(
+    session: Snapshot, check: Check
+) -> FrozenOrderedDict[str, UnitKey]:
+    wanted = FrozenOrderedDict(
+        (
+            path,
+            Unit(
+                check=check,
+                subject=InFile(file=tracked_file(session.tree, path)),
+            ),
+        )
+        for path in LINTED
+        if repo_path(path) in session.files
+    )
+    found = unit_keys(FrozenList(wanted.values()), session=session)
+    return FrozenOrderedDict(
+        (path, entry(found, unit)) for path, unit in wanted.items()
+    )
+
+
+def _relinted(
+    check: Check, after: Snapshot, before: Snapshot | None = None
+) -> FrozenList[str]:
+    old = _lint_keys(before or _session(), check)
+    new = _lint_keys(after, check)
+    return FrozenList(path for path in old if old[path] != new.get(path))
+
+
+def _test_key(session: Snapshot) -> UnitKey:
+    test = entry(session.graph.by_id, symbol(f"{TESTS}::test_run"))
+    unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
+    return entry(unit_keys((unit,), session=session), unit)
+
+
+def test_tree_ids_are_gits_tree_ids() -> None:
+    files = FrozenOrderedDict((
+        (
+            repo_path("a.txt"),
+            FileDigest(content=blob_id(b"a\n"), mode=Mode.REGULAR),
+        ),
+        (
+            repo_path("bin/run"),
+            FileDigest(content=blob_id(b"#!/bin/sh\n"), mode=Mode.EXECUTABLE),
+        ),
+    ))
+    assert tree_ids(files) == FrozenOrderedDict((
+        (repo_path("bin"), TreeId("6f2c44ec570e49318e3d2f293795575fcf8c1f01")),
+        (ROOT, TreeId("aa336a488fb94916b63fe2f2b71b8c199babd05a")),
+    ))
+
+
+def test_a_directory_holding_one_file_keys_as_that_file() -> None:
+    session = _session()
+    read = Read(
+        selection=Under(directory=tracked_directory(session.tree, "pkg/sub")),
+        aspect=Aspect.BODY,
+    )
+    alone = Read(
+        selection=Exactly(file=tracked_file(session.tree, NESTED)),
+        aspect=Aspect.BODY,
+    )
+    digests = read_digests((read, alone), session=session)
+    assert entry(digests, read) == entry(digests, alone)
+
+
+def test_a_config_file_above_a_file_relints_only_the_files_below_it() -> None:
+    added = _session(("pkg/ruff.toml", "line-length = 100\n"))
+    assert _relinted(RUFF, added) == (APP, NESTED)
+    assert _relinted(PLAIN, added) == ()
+
+
+def test_a_config_probe_reads_presence_not_content() -> None:
+    before = _session(("pkg/ruff.toml", "line-length = 100\n"))
+    after = _session(("pkg/ruff.toml", "line-length = 90\n"))
+    assert _relinted(RUFF, after, before) == ()
+
+
+def test_a_module_shadowing_an_import_rekeys_the_test() -> None:
+    before = _test_key(_session())
+    assert isinstance(before, str)
+    assert _test_key(_session(("tests/pkg.py", ""))) != before
+    assert _test_key(_session(("tests/pkg/__init__.py", ""))) != before
+
+
+def test_a_new_file_elsewhere_keeps_the_test_key() -> None:
+    before = _test_key(_session())
+    assert _test_key(_session(("tests/helpers.py", ""))) == before
+    assert _test_key(_session(("other/pkg.py", ""))) == before
+
+
+def test_a_package_init_beside_a_file_rekeys_the_checks_scanning_for_it() -> (
+    None
+):
+    removed = _session(removed=("pkg/__init__.py",))
+    assert _relinted(NAMESPACES, removed) == (APP,)
+    assert _relinted(PLAIN, removed) == ()
+    added = _session(("other/__init__.py", ""))
+    assert _relinted(NAMESPACES, added) == (OTHER,)
+    assert _relinted(PLAIN, added) == ()
+
+
+def test_a_listing_scan_reads_names_not_content() -> None:
+    assert _relinted(ISORT, _session(("lib/x.py", ""))) == LINTED
+    edited = _session((OTHER, "VALUE = 4\n"))
+    assert _relinted(ISORT, edited) == (OTHER,)
+
+
+def test_a_namespace_portion_before_the_import_rekeys_the_test() -> None:
+    namespace = ("pkg/__init__.py",)
+    before = _test_key(_session(removed=namespace))
+    portion = _session(("tests/pkg/data.txt", ""), removed=namespace)
+    assert _test_key(portion) != before

@@ -41,7 +41,7 @@ from librarian.core.claims import (
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.dependencies import dependencies
-from librarian.core.digests import Digest, FileDigest, Mode
+from librarian.core.digests import Digest, FileDigest, Mode, tree_ids
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
@@ -796,6 +796,7 @@ class Librarian:
                 ),
             ),
             files=FrozenOrderedDict.of(digests),
+            trees=tree_ids(digests),
             pins=self._pins(digests),
             lock=lock_of(self._locked()),
             manifests=configs.manifests,

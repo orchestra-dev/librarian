@@ -132,6 +132,10 @@ class RepoPath:
         return RepoPath(parts=FrozenList((*self.parts, name)))
 
     @property
+    def parent(self) -> RepoPath:
+        return RepoPath(parts=FrozenList(self.parts[:-1]))
+
+    @property
     def name(self) -> Segment | None:
         match self.parts:
             case [*_, last]:

@@ -584,8 +584,8 @@ def read_digests(
     )
 
 
-def digested(
-    reads: Sequence[Read], *, digests: Mapping[Read, Key]
+def digested[R](
+    reads: Sequence[R], *, digests: Mapping[R, Key]
 ) -> FrozenList[Key]:
     return FrozenList(
         digest for read in reads if (digest := digests.get(read)) is not None

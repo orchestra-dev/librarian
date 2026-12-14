@@ -104,13 +104,9 @@ class DuplicatePackage:
         return f"package {self.name} is declared by {declared}"
 
 
-def _directory_of(path: RepoPath) -> RepoPath:
-    return RepoPath(parts=FrozenList(path.parts[:-1]))
-
-
 def _declares(root: Manifest, *, member: Manifest) -> bool:
-    base = str(_directory_of(root.path))
-    parts = _directory_of(member.path).parts
+    base = str(root.path.parent)
+    parts = member.path.parent.parts
     match root.workspace:
         case Workspace(members=members, exclude=exclude) if (
             member.path.name == root.path.name
@@ -145,7 +141,7 @@ def _resolve(
     manifest, root = member
     match (requirement, root.workspace):
         case (ByPath(path=path), _):
-            target = _joined(_directory_of(manifest.path), relative=path)
+            target = _joined(manifest.path.parent, relative=path)
             found = (p for p in packages.values() if p.root.path == target)
             return next(found, None)
         case (ByName(name=name), _):
@@ -166,7 +162,7 @@ def _package(manifest: Manifest, *, tree: FileTree) -> Package | None:
     match (
         manifest.name,
         tree.file(manifest.path),
-        tree.directory(_directory_of(manifest.path)),
+        tree.directory(manifest.path.parent),
     ):
         case (str() as name, File() as file, Directory() as root) if (
             file.role is not Role.DEPENDENCY

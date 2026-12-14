@@ -568,19 +568,6 @@ def _import_nodes(node: Node, *, types: OrderedSet[str]) -> FrozenList[Node]:
     )
 
 
-def _source_roots(
-    path: str, *, packages: OrderedSet[str], sources: Sequence[str]
-) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet((
-        *(
-            str(parent)
-            for parent in PurePosixPath(path).parents
-            if str(parent) not in packages
-        ),
-        *sources,
-    ))
-
-
 def _named(specifier: str) -> tuple[PackageName, str]:
     parts = specifier.split("/")
     size = 2 if specifier.startswith(SCOPE) else 1
@@ -687,6 +674,19 @@ def module_layout(files: Sequence[str]) -> ModuleLayout:
     )
 
 
+def search_roots(path: str, *, layout: ModuleLayout) -> FrozenList[str]:
+    return FrozenList(
+        FrozenOrderedSet((
+            *(
+                str(parent)
+                for parent in PurePosixPath(path).parents
+                if str(parent) not in layout.python_packages
+            ),
+            *layout.sources,
+        ))
+    )
+
+
 def _resolutions(
     imports: Sequence[ImportedPath],
     *,
@@ -695,16 +695,7 @@ def _resolutions(
 ) -> FrozenList[tuple[ImportedPath, FrozenList[str]]]:
     layout = module_layout(files)
     roots = FrozenOrderedDict(
-        (
-            path,
-            FrozenList(
-                _source_roots(
-                    path,
-                    packages=layout.python_packages,
-                    sources=layout.sources,
-                )
-            ),
-        )
+        (path, search_roots(path, layout=layout))
         for path in FrozenOrderedSet(found.path for found in imports)
     )
     return FrozenList(

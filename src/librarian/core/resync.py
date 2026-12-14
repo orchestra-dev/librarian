@@ -6,6 +6,7 @@ lazy from collections.abc import Container, Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.digests import tree_ids
 from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
 from librarian.core.keys import Snapshot
@@ -217,6 +218,7 @@ def resynced(
             ),
         ),
         files=FrozenOrderedDict.of(digests),
+        trees=tree_ids(digests),
         lock=lock,
         pins=pins,
         manifests=configs.manifests,

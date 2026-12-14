@@ -1,12 +1,14 @@
 from typing import NewType, final
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.probes import NO_NAMES, NO_SCANS
 lazy from librarian.core.keys import Part, Version
+lazy from librarian.core.probes import Scan
 lazy from librarian.core.selection import Settings
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.tree import File
+lazy from librarian.core.tree import File, Segment
 
 ToolName = NewType("ToolName", str)
 
@@ -16,6 +18,8 @@ ToolName = NewType("ToolName", str)
 class Tool:
     name: ToolName
     version: Version
+    configs: FrozenOrderedSet[Segment] = NO_NAMES
+    scans: FrozenList[Scan] = NO_SCANS
 
 
 @final

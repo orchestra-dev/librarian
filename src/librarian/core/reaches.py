@@ -6,6 +6,12 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
+from librarian.core.probes import (
+    ImportProbes,
+    config_probe,
+    lookup_digests,
+    scanned,
+)
 from librarian.core.recordings import file_cases, pytest_file
 from librarian.core.selection import (
     Closure,
@@ -30,9 +36,11 @@ from librarian.core.selection import (
 from librarian.core.settings import ROOT_KEY, ConfigKey, Named
 from librarian.core.symbols import TOPLEVEL, SymbolId
 from librarian.core.tree import (
+    ROOT,
     Directory,
     File,
     NotADirectory,
+    RepoPath,
     Segment,
     Untracked,
 )
@@ -55,10 +63,11 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import FileTree, RepoPath
-lazy from librarian.core.units import Rule, Subject
+lazy from librarian.core.tree import FileTree
+lazy from librarian.core.units import Rule, Subject, Tool
 
 SIGNATURES: Final = FrozenOrderedSet[Site]((Site.SIGNATURE,))
 PYTEST_SECTION: Final = ROOT_KEY.child(Named(name=ConfigKey("tool"))).child(
@@ -203,7 +212,7 @@ def _pytest_setup(file: File, *, session: Snapshot) -> FrozenList[Read]:
 
 def _test_reads(
     seed: Selection, *, file: File | None, session: Snapshot
-) -> FrozenList[Read]:
+) -> FrozenList[Read | Lookup]:
     tree, graph = session.tree, session.graph
     setup = (
         _setup_paths(file, tree=tree)
@@ -214,8 +223,10 @@ def _test_reads(
         seed,
         *(each for path in setup for each in _toplevel(path, graph=graph)),
     ))
+    reached = Reached(of=Union(parts=seeds))
     return FrozenList((
-        Read(selection=Reached(of=Union(parts=seeds)), aspect=Aspect.BODY),
+        Read(selection=reached, aspect=Aspect.BODY),
+        ImportProbes(of=reached),
         *(
             _pytest_setup(file, session=session)
             if file is not None
@@ -226,7 +237,7 @@ def _test_reads(
 
 def _tested(
     subject: Subject, *, session: Snapshot
-) -> FrozenList[Read] | Unsupported:
+) -> FrozenList[Read | Lookup] | Unsupported:
     match subject:
         case TestCase(test=test):
             found = session.tree.file(test.id.path)
@@ -248,7 +259,9 @@ def _tested(
 type Unreached = Unsupported | Untracked | NotADirectory
 
 
-def _reached(unit: Unit, *, session: Snapshot) -> FrozenList[Read] | Unreached:
+def _reached(
+    unit: Unit, *, session: Snapshot
+) -> FrozenList[Read | Lookup] | Unreached:
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject, tree=session.tree)
@@ -262,9 +275,34 @@ def _reached(unit: Unit, *, session: Snapshot) -> FrozenList[Read] | Unreached:
             assert_never(reach)
 
 
+def _directory(subject: Subject) -> RepoPath:
+    match subject:
+        case Whole():
+            return ROOT
+        case InPart(part=part):
+            return part.path
+        case InFile(file=file) | NamedTest(file=file):
+            return file.path.parent
+        case TestCase(test=symbol) | Mutant(symbol=symbol):
+            return symbol.id.path.parent
+        case _:
+            assert_never(subject)
+
+
+def _declared(tool: Tool, *, subject: Subject) -> FrozenList[Lookup]:
+    directory = _directory(subject)
+    configs = (
+        (config_probe(directory, names=tool.configs),) if tool.configs else ()
+    )
+    return FrozenList((
+        *configs,
+        *(scanned(scan, directory=directory) for scan in tool.scans),
+    ))
+
+
 def unit_reads(
     unit: Unit, *, session: Snapshot
-) -> FrozenList[Read] | Unreached:
+) -> FrozenList[Read | Lookup] | Unreached:
     match _reached(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
@@ -272,6 +310,7 @@ def unit_reads(
             return FrozenList((
                 *_check_reads(unit.check, tree=session.tree),
                 *reached,
+                *_declared(unit.check.tool, subject=unit.subject),
             ))
 
 
@@ -367,23 +406,24 @@ def _unparsed(reads: Sequence[Read], *, session: Snapshot) -> Unparsed | None:
 
 def _reads(
     unit: Unit, *, session: Snapshot
-) -> FrozenList[Read] | Unreached | UnknownName | Unparsed:
+) -> FrozenList[Read | Lookup] | Unreached | UnknownName | Unparsed:
     match unit_reads(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
-        case reads:
+        case found:
+            reads = FrozenList(each for each in found if isinstance(each, Read))
             missing = _unknown(reads, graph=session.graph) or _unparsed(
                 reads, session=session
             )
-            return missing if missing is not None else reads
+            return missing if missing is not None else found
 
 
 def _keyed(
     unit: Unit,
     *,
-    found: Sequence[Read] | Unreached | UnknownName | Unparsed,
+    found: Sequence[Read | Lookup] | Unreached | UnknownName | Unparsed,
     covering: Sequence[UnitKey],
-    digests: Mapping[Read, Key],
+    digests: Mapping[Read | Lookup, Key],
     session: Snapshot,
 ) -> UnitKey:
     match found:
@@ -423,15 +463,22 @@ def unit_keys(
         (unit, _reads(unit, session=session))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
-    digests = read_digests(
-        FrozenList(
-            read
-            for each in found.values()
-            if isinstance(each, FrozenList)
-            for read in each
-        ),
-        session=session,
+    reads = FrozenList(
+        read
+        for each in found.values()
+        if isinstance(each, FrozenList)
+        for read in each
     )
+    digests = FrozenOrderedDict[Read | Lookup, Key]((
+        *read_digests(
+            FrozenList(read for read in reads if isinstance(read, Read)),
+            session=session,
+        ).items(),
+        *lookup_digests(
+            FrozenList(read for read in reads if not isinstance(read, Read)),
+            session=session,
+        ).items(),
+    ))
     tested = FrozenOrderedDict(
         (
             test,
