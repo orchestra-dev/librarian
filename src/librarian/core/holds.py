@@ -408,7 +408,7 @@ class _UnitDocument:
     check: _UnitCheckDocument
     subject: FrozenList[str]
     reads: FrozenList[Key]
-    pins: Pins
+    pins: Key
 
 
 @final
@@ -433,7 +433,6 @@ class _ReadDocument:
 class _Document:
     holder: _AgentDocument
     reads: FrozenList[Key]
-    provenance: None
 
 
 def _setting_order(document: _SettingDocument) -> tuple[str, str]:
@@ -551,11 +550,17 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
-def _digest(
-    document: _ReadDocument | _Document | _UnitDocument | _ClosureDocument,
-) -> Key:
-    encoded = dumps(asdict(document), separators=(",", ":")).encode()
+def _sha(document: object) -> Key:
+    encoded = dumps(document, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
+
+
+def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
+    return _sha(asdict(document))
+
+
+def _pins_digest(pins: Pins) -> Key:
+    return _sha((pins.key_format, pins.python, pins.indexers, asdict(pins.index)))
 
 
 def _flat_digest(read: Read, *, snapshot: Snapshot) -> Key:
@@ -609,12 +614,6 @@ class _Walked:
     over: _Over
     starts: FrozenOrderedSet[SymbolId]
     links: Links
-
-
-@final
-@record
-class _ClosureDocument:
-    components: FrozenList[Key]
 
 
 def _lock_document(
@@ -739,7 +738,7 @@ def _closure_digest(
         for each in walked.starts
         if (digest := digests.get(each)) is not None
     )
-    return _digest(_ClosureDocument(components=FrozenList(sorted(found))))
+    return _sha(FrozenList(sorted(found)))
 
 
 def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
@@ -748,7 +747,7 @@ def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
             check=_unit_check(unit.check),
             subject=_unit_subject(unit.subject),
             reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-            pins=pins,
+            pins=_pins_digest(pins),
         )
     )
 
@@ -789,7 +788,6 @@ def fingerprint(claim: Claim, *, snapshot: Snapshot) -> Key:
                     )
                 )
             ),
-            provenance=None,
         )
     )
 

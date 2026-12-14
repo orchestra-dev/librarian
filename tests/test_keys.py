@@ -230,6 +230,10 @@ def test_key_format_and_indexer_versions_change_every_unit_key() -> None:
     assert _made_by(pinned) != _made_by(PINS)
 
 
+def test_the_pinned_python_changes_every_unit_key() -> None:
+    assert _made_by(replace(PINS, python=Version("3.15"))) != _made_by(PINS)
+
+
 def test_equal_selections_over_equal_content_key_equally() -> None:
     assert _key(_snapshot()) == _key(_snapshot())
 
@@ -328,13 +332,15 @@ def _read_document() -> str:
 
 
 def test_a_hold_key_hashes_one_canonical_document() -> None:
-    document = f'{{"holder":{{"agent":"lint"}},"reads":["{_read_document()}"],"provenance":null}}'
+    document = f'{{"holder":{{"agent":"lint"}},"reads":["{_read_document()}"]}}'
     expected = sha256(document.encode()).hexdigest()
     assert _fingerprint(_pure()) == expected
 
 
 def test_a_unit_key_hashes_one_canonical_document() -> None:
     read = _read_document()
-    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local"}},"subject":["whole"],"reads":["{read}"],"pins":{{"key_format":"{KEY_FORMAT}","python":null,"indexers":["indexer@1"],"index":{{}}}}}}'
+    pinned = f'["{KEY_FORMAT}",null,["indexer@1"],{{}}]'
+    pins = sha256(pinned.encode()).hexdigest()
+    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local"}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()
     assert unit_key(UNIT, reads=(Key(read),), pins=PINS) == expected

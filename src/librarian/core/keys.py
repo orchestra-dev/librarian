@@ -3,6 +3,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core import symbols
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
@@ -10,9 +11,9 @@ from librarian.core.digests import tree_ids
 from librarian.core.grouping import group
 from librarian.core.indexers import indexed
 from librarian.core.lockfiles import distribution_name
-from librarian.core.packages import NO_MANIFESTS
+from librarian.core.packages import NO_MANIFESTS, PackageName
 from librarian.core.symbols import owner_of
-from librarian.core.tree import DEPENDENCIES, File, Untracked
+from librarian.core.tree import DEPENDENCIES, File, RepoPath, Untracked
 lazy from librarian.core.declarations import Declarations, Literals, Misdeclared
 lazy from librarian.core.dependencies import (
     Installed,
@@ -21,11 +22,11 @@ lazy from librarian.core.dependencies import (
     Requires,
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
-lazy from librarian.core.packages import DuplicatePackage, Manifest, PackageName
+lazy from librarian.core.packages import DuplicatePackage, Manifest
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import FileTree, InvalidPath, RepoPath
+lazy from librarian.core.tree import FileTree, InvalidPath
 
 Version = NewType("Version", str)
 Key = NewType("Key", str)
@@ -187,11 +188,11 @@ def _unlocked(installed: Installed, *, lock: Lock) -> Unlocked | None:
 
 
 def _activated(
-    active: FrozenOrderedSet[tuple[PackageName, str | None]],
+    active: OrderedSet[tuple[PackageName, str | None]],
     *,
     requires: Sequence[Requires],
 ) -> FrozenOrderedSet[tuple[PackageName, str | None]]:
-    grown = active | FrozenOrderedSet(
+    grown = FrozenOrderedSet(active) | FrozenOrderedSet(
         each
         for edge in requires
         if (edge.package, edge.extra) in active
@@ -220,10 +221,13 @@ def _missing(
         for name, _ in wanted
         if name not in present and name not in applying.roots
     )
-    found = next(missing, None)
-    if found is None:
-        return None
-    return Unlocked(package=found, version=None, locked=NO_VERSIONS)
+    return next(
+        (
+            Unlocked(package=found, version=None, locked=NO_VERSIONS)
+            for found in missing
+        ),
+        None,
+    )
 
 
 def unlocked(
