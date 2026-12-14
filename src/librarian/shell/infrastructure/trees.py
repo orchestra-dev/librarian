@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from hashlib import blake2b
 from importlib.resources import as_file, files
 from os import fspath
 from pathlib import Path, PurePosixPath
@@ -13,13 +12,12 @@ lazy from collections.abc import Generator, Iterable, Mapping
 lazy from os import stat_result
 
 from pydantic import TypeAdapter, ValidationError
-from pygit2 import GitError, IndexEntry, Repository, discover_repository
+from pygit2 import IndexEntry, Repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
-    InsideRepository,
     Scratch,
     TreeRun,
     Unrunnable,
@@ -28,8 +26,8 @@ from librarian.core.hermetic import (
 from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.environment import installed, venv_listing
+from librarian.shell.infrastructure.checkout import STATE_DIR
 from librarian.shell.infrastructure.shared.files import (
-    cache_home,
     lstat_optional,
     read_optional,
     waiting,
@@ -43,8 +41,7 @@ from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.keys import Interpreter
 
-TREES: Final = "librarian/trees"
-DIGEST_SIZE: Final = 8
+TREE: Final = "tree"
 GITLINK: Final = 0o160000
 EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
@@ -94,16 +91,6 @@ def _tracked(repository: Repository) -> FrozenOrderedSet[str]:
     index = repository.index
     index.read(force=False)
     return _files(index)
-
-
-def _within_repository(path: Path) -> bool:
-    existing = next(
-        (folder for folder in (path, *path.parents) if folder.is_dir()), path
-    )
-    try:
-        return discover_repository(str(existing)) is not None
-    except GitError:
-        return True
 
 
 def _written(source: Path, *, staging: Path, found: stat_result) -> None:
@@ -168,14 +155,10 @@ class TrackedTree:
     start: Start = start_process
 
     @classmethod
-    def of(
-        cls, repository: Repository, *, environment: Mapping[str, str]
-    ) -> TrackedTree:
-        git_dir = Path(repository.path).resolve().as_posix()
-        digest = blake2b(git_dir.encode(), digest_size=DIGEST_SIZE).hexdigest()
+    def of(cls, repository: Repository) -> TrackedTree:
         return cls(
             repository=repository,
-            path=cache_home(environment) / TREES / digest,
+            path=Path(repository.path).resolve() / STATE_DIR / TREE,
         )
 
     @property
@@ -280,9 +263,7 @@ class TrackedTree:
             )
         return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
 
-    def synced(self) -> TreeSync | InsideRepository:
-        if _within_repository(self.path):
-            return InsideRepository(path=PurePosixPath(self.path))
+    def synced(self) -> TreeSync:
         self.root.mkdir(parents=True, exist_ok=True)
         with waiting(self.path / "tree.lock"):
             return self._synced()
@@ -304,16 +285,10 @@ class TrackedTree:
             return EnvironmentFailed(command=arguments)
         return self.venv
 
-    def _ready(self) -> Path | Unrunnable:
-        match self.synced():
-            case InsideRepository() as inside:
-                return inside
-            case _:
-                return self._environment()
-
     @contextmanager
     def run(self) -> Generator[TreeRun | Unrunnable]:
-        match ready := self._ready():
+        _ = self.synced()
+        match ready := self._environment():
             case Path() as venv:
                 with (
                     _scratch(self.path / "runs") as scratch,
@@ -327,7 +302,7 @@ class TrackedTree:
                         if _has_hypothesis(venv)
                         else None,
                     )
-            case InsideRepository() | EnvironmentFailed() as failed:
+            case EnvironmentFailed() as failed:
                 yield failed
             case _:
                 assert_never(ready)

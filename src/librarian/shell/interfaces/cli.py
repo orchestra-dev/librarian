@@ -88,7 +88,8 @@ class McpCommand:
             fallback=_fallback(environment),
             start=Path(self.repo).absolute(),
             worktree=worktrees(
-                partial(open_application, environment=environment)
+                partial(open_application, environment=environment),
+                environment=environment,
             ),
         ).run()
         return OK

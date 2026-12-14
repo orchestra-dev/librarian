@@ -42,17 +42,11 @@ class TreeRun:
 
 @final
 @record
-class InsideRepository:
-    path: PurePosixPath
-
-
-@final
-@record
 class EnvironmentFailed:
     command: FrozenList[str]
 
 
-type Unrunnable = InsideRepository | EnvironmentFailed
+type Unrunnable = EnvironmentFailed
 
 
 def _plugin(plugins: PurePosixPath | None) -> FrozenOrderedDict[str, str]:
@@ -87,6 +81,7 @@ def tree_run(
             ("PYTHONNOUSERSITE", "1"),
             ("PYTHONSAFEPATH", "1"),
             ("PYTHONPYCACHEPREFIX", str(scratch.pycache)),
+            ("GIT_CEILING_DIRECTORIES", str(root.parent)),
             ("HYPOTHESIS_STORAGE_DIRECTORY", str(scratch.hypothesis)),
             *_plugin(plugins).items(),
         )),

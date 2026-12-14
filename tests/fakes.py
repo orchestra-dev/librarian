@@ -23,7 +23,7 @@ from librarian.core.claims import (
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
-from librarian.core.hermetic import InsideRepository
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
 from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
@@ -208,6 +208,7 @@ class FakeOutcomes:
 
 
 TREE_ROOT: Final = PurePosixPath("/trees/tree")
+UNSYNCED: Final = EnvironmentFailed(command=FrozenList())
 
 
 @final
@@ -216,12 +217,13 @@ class FakeTree:
     root: PurePosixPath
     tested: FrozenList[Installed] = field(default_factory=FrozenList)
     resolved: Interpreter | None = None
+    failed: EnvironmentFailed = UNSYNCED
 
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
-        return nullcontext(InsideRepository(path=PurePosixPath(self.root)))
+        return nullcontext(self.failed)
 
     def installed(self) -> FrozenList[Installed]:
         return self.tested

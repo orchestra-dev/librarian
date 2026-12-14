@@ -2,7 +2,7 @@ from os import fspath
 from pathlib import Path
 from stat import S_ISLNK, S_IXUSR
 from typing import Final, final
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import PurePath
 
 from pygit2 import (
@@ -44,6 +44,8 @@ from librarian.shell.infrastructure.shared.files import (
 )
 
 STATE_DIR: Final = "librarian"
+CEILING_ENV: Final = "GIT_CEILING_DIRECTORIES"
+ACROSS_FILESYSTEMS: Final = False
 DATABASE: Final = "librarian.db"
 WORKTREE_CHANGES: Final = (
     GIT_STATUS_WT_MODIFIED
@@ -75,9 +77,11 @@ def _existing(start: Path) -> Path:
     )
 
 
-def _repository(start: Path) -> Repository | None:
+def _repository(start: Path, *, ceilings: str) -> Repository | None:
     try:
-        found = discover_repository(str(_existing(start)))
+        found = discover_repository(
+            str(_existing(start)), ACROSS_FILESYSTEMS, ceilings
+        )
         repository = Repository(found) if found is not None else None
     except GitError as error:
         raise UnreadableRepositoryError(start) from error
@@ -101,8 +105,10 @@ class Checkout:
     root: Path
 
     @classmethod
-    def at(cls, start: Path) -> Checkout | None:
-        match _repository(start):
+    def at(
+        cls, start: Path, *, environment: Mapping[str, str]
+    ) -> Checkout | None:
+        match _repository(start, ceilings=environment.get(CEILING_ENV, "")):
             case None:
                 return None
             case repository:

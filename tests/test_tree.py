@@ -4,7 +4,7 @@ lazy from pathlib import Path
 
 import pytest
 from hypothesis import given, strategies
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.tree import (
     ROOT,
@@ -200,6 +200,6 @@ def test_a_checkout_builds_the_tree_of_its_tracked_files(
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = target.write_text(text, encoding="utf-8")
     stage(tmp_path, *TRACKED)
-    checkout = Checkout.at(tmp_path)
+    checkout = Checkout.at(tmp_path, environment=FrozenOrderedDict())
     assert checkout is not None
     assert checkout.tree() == _tree()

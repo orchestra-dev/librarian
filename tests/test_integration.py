@@ -255,7 +255,9 @@ def _subagent_claims(
         callers_at(env),
         fallback=SESSION,
         start=session,
-        worktree=worktrees(partial(launch.opened, environment=PLAIN)),
+        worktree=worktrees(
+            partial(launch.opened, environment=PLAIN), environment=PLAIN
+        ),
     )
 
     async def scenario() -> None:
@@ -316,7 +318,9 @@ def _served(tmp_path: Path) -> tuple[CallerStore, MCPServer]:
         callers,
         fallback=None,
         start=tmp_path,
-        worktree=worktrees(partial(launch.opened, environment=PLAIN)),
+        worktree=worktrees(
+            partial(launch.opened, environment=PLAIN), environment=PLAIN
+        ),
     )
 
 

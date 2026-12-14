@@ -183,7 +183,7 @@ lazy from librarian.core.declarations import Literals
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.hermetic import InsideRepository, TreeRun, Unrunnable
+lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
@@ -457,7 +457,7 @@ class Index(Protocol):
 
 
 class Tree(Protocol):
-    def synced(self) -> TreeSync | InsideRepository: ...
+    def synced(self) -> TreeSync: ...
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
@@ -551,15 +551,13 @@ class Librarian:
     def at(
         cls, start: Path, *, environment: Mapping[str, str]
     ) -> Librarian | None:
-        match Checkout.at(start):
+        match Checkout.at(start, environment=environment):
             case None:
                 return None
             case checkout:
                 override = environment.get(DB_ENV)
                 path = checkout.graph_database(override)
-                tree = TrackedTree.of(
-                    checkout.repository, environment=environment
-                )
+                tree = TrackedTree.of(checkout.repository)
                 return cls(
                     checkout=checkout,
                     holds=HoldStore(path=checkout.holds_database(override)),
@@ -1240,23 +1238,19 @@ class Librarian:
         chosen = _index_plan(self)
         if not (index_stale(self, staged=()) or self._behind()):
             return chosen
-        match self.tree.synced():
-            case TreeSync() as synced:
-                _ = self.index.build(
-                    synced.root,
-                    plan=chosen,
-                    indexer=self.indexer,
-                    snapshot=self._build_sources,
-                )
-            case _:
-                pass
+        _ = self.index.build(
+            self.tree.synced().root,
+            plan=chosen,
+            indexer=self.indexer,
+            snapshot=self._build_sources,
+        )
         return chosen
 
 
 def sync_notes(
     start: Path, *, remote: str, environment: Mapping[str, str]
 ) -> Synced | Refused | None:
-    match Checkout.at(start):
+    match Checkout.at(start, environment=environment):
         case None:
             return None
         case checkout:
@@ -1274,12 +1268,21 @@ def callers_at(environment: Mapping[str, str]) -> CallerStore:
 
 def worktrees[T](
     open_application: Callable[[Path], T | None],
+    *,
+    environment: Mapping[str, str],
 ) -> Callable[[Path], T | None]:
-    return partial(_within, opened=cache(open_application))
+    return partial(
+        _within, opened=cache(open_application), environment=environment
+    )
 
 
-def _within[T](start: Path, *, opened: Callable[[Path], T | None]) -> T | None:
-    match Checkout.at(start):
+def _within[T](
+    start: Path,
+    *,
+    opened: Callable[[Path], T | None],
+    environment: Mapping[str, str],
+) -> T | None:
+    match Checkout.at(start, environment=environment):
         case None:
             return None
         case checkout:

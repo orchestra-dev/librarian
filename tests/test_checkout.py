@@ -1,16 +1,19 @@
-lazy from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+from pygit2 import Repository
 from std.collections import FrozenOrderedDict
 
 from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import blob_id
+from librarian.core.hermetic import Scratch, tree_run
 from librarian.core.tree import FileTree
 from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.trees import TrackedTree
 from tests.support import commit, init, stage, unrelated_branch, write_file
 
 
 def _checkout(repo: Path) -> Checkout:
-    found = Checkout.at(repo)
+    found = Checkout.at(repo, environment=FrozenOrderedDict())
     assert found is not None
     return found
 
@@ -64,3 +67,18 @@ def test_edited_and_clean_files_read_as_the_same_kind_of_blob_id(
         ("edited.py", blob_id(b"y = 2\n")),
         ("kept.py", blob_id(b"x = 1\n")),
     ))
+
+
+def test_a_tree_run_inside_the_git_dir_discovers_no_repository(
+    repo: Path,
+) -> None:
+    tree = TrackedTree.of(Repository(repo))
+    tree.root.mkdir(parents=True)
+    found = tree_run(
+        PurePosixPath(tree.root),
+        venv=PurePosixPath(tree.venv),
+        scratch=Scratch.within(PurePosixPath(tree.path / "runs/run")),
+        plugins=None,
+    )
+    assert Checkout.at(tree.root, environment=found.environment) is None
+    assert Checkout.at(repo, environment=found.environment) is not None
