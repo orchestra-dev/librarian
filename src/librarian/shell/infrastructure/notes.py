@@ -176,7 +176,7 @@ def _noted_tree(repository: Repository, *, tip: Oid | None) -> Tree | None:
 
 
 def _subtree(tree: Tree | None, *, head: str) -> Tree | None:
-    match tree[head] if tree is not None and head in tree else None:
+    match tree / head if tree is not None and head in tree else None:
         case Tree() as found:
             return found
         case _:
@@ -185,12 +185,12 @@ def _subtree(tree: Tree | None, *, head: str) -> Tree | None:
 
 def _found(
     tree: Tree | None, *, abouts: Sequence[str]
-) -> Iterator[tuple[str, str, Object]]:
+) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return
     flat = FrozenOrderedSet(about for about in abouts if about in tree)
     for about in flat:
-        yield about, about, tree[about]
+        yield about, tree / about
     heads = group(
         FrozenList(
             (about[:FANOUT], about[FANOUT:])
@@ -200,15 +200,15 @@ def _found(
     )
     for head, rests in heads.items():
         below = _found(_subtree(tree, head=head), abouts=FrozenList(rests))
-        for rest, path, entry in below:
-            yield f"{head}{rest}", f"{head}/{path}", entry
+        for rest, entry in below:
+            yield f"{head}{rest}", entry
 
 
 def _texts(
-    found: Iterable[tuple[str, str, Object]],
+    found: Iterable[tuple[str, Object]],
 ) -> FrozenOrderedDict[str, str]:
     return FrozenOrderedDict(
-        (about, entry.peel(Blob).data.decode()) for about, _, entry in found
+        (about, entry.peel(Blob).data.decode()) for about, entry in found
     )
 
 
@@ -605,12 +605,15 @@ def _squashed_once(
             return
         if onto is not None and not repository.descendant_of(tip, onto):
             return
+        noted = _noted_tree(repository, tip=tip)
+        if noted is None:
+            return
         commit = repository.create_commit(
             None,
             RECORDER,
             RECORDER,
             SQUASHED,
-            repository[tip].peel(Tree).id,
+            noted.id,
             list[Oid]((onto,) if onto is not None else ()),
         )
         moving.set_target(ref, commit)
