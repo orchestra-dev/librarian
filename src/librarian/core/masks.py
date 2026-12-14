@@ -1,6 +1,5 @@
 from functools import partial, reduce
 from itertools import accumulate, compress, pairwise, repeat
-from operator import or_
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -10,11 +9,11 @@ lazy from librarian.core.symbols import SymbolId
 
 
 def combined[K](nodes: Iterable[K], *, masks: Mapping[K, int]) -> int:
-    return reduce(or_, (masks.get(node, 0) for node in nodes), 0)
+    return reduce(lambda found, node: found | masks.get(node, 0), nodes, 0)
 
 
 def _round(
-    masks: FrozenOrderedDict[SymbolId, int],
+    masks: Mapping[SymbolId, int],
     *,
     links: Mapping[SymbolId, OrderedSet[SymbolId]],
 ) -> FrozenOrderedDict[SymbolId, int]:
@@ -25,13 +24,15 @@ def _round(
 
 
 def propagated(
-    own: FrozenOrderedDict[SymbolId, int],
+    own: Mapping[SymbolId, int],
     *,
     links: Mapping[SymbolId, OrderedSet[SymbolId]],
 ) -> FrozenOrderedDict[SymbolId, int]:
     step = partial(_round, links=links)
     rounds = accumulate(
-        repeat(step), lambda masks, apply: apply(masks), initial=own
+        repeat(step),
+        lambda masks, apply: apply(masks),
+        initial=FrozenOrderedDict(own),
     )
     return next(after for before, after in pairwise(rounds) if before == after)
 

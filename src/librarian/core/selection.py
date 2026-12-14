@@ -1043,7 +1043,10 @@ def following(
         )
 
     found = _closure(
-        seeds, frontier=seeds, allowed=graph.by_id.__contains__, links=links
+        seeds,
+        frontier=seeds,
+        allowed=lambda node: node in graph.by_id,
+        links=links,
     )
     return FrozenOrderedDict((symbol, links(symbol)) for symbol in found)
 
