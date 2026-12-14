@@ -14,7 +14,8 @@ from librarian.core.declared_reads import misdeclared
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.keys import Snapshot, Version
 from librarian.core.names import literals
-from librarian.core.reaches import candidates, keying, unit_keys
+from librarian.core.probes import Probe
+from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -214,6 +215,24 @@ def test_a_path_resolves_from_a_parent_of_its_file() -> None:
         return entry(unit_keys((unit,), snapshot=snapshot), unit)
 
     assert key() != key((RATES, '{"vat": 2}'))
+
+
+def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
+    added = "tests/fixtures/new/rates.json"
+    quoting = (TESTS, TESTS_TEXT.replace("1 == 1", f'"{added}"'))
+    snapshot = _snapshot(quoting)
+    before, after = _keys(snapshot), _keys(_snapshot(quoting, (added, "{}")))
+    rekeyed = FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    )
+    assert rekeyed == ("test_listing", "test_plain")
+    unit = _test(snapshot, "test_plain")
+    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    assert isinstance(reads, FrozenList)
+    assert any(
+        isinstance(read, Probe) and repo_path(added) in read.paths
+        for read in reads
+    )
 
 
 def test_a_file_outside_the_data_roots_is_no_test_data() -> None:

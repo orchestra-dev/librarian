@@ -21,6 +21,7 @@ from librarian.core.selection import (
     files_of,
     import_graph,
     package_inits,
+    probed_inits,
     select,
 )
 from librarian.core.tree import (
@@ -370,6 +371,25 @@ def test_the_package_inits_stop_at_the_first_directory_without_one() -> None:
         "src/pkg/plain/inner/__init__.py",
     ))
     assert _inits("src/pkg/plain/mod.py") == FrozenList()
+
+
+def _probed(text: str) -> FrozenList[str]:
+    return FrozenList(
+        str(path) for path in probed_inits(repo_path(text), tree=PACKAGE_TREE)
+    )
+
+
+def test_the_package_init_walk_probes_up_to_the_first_missing_init() -> None:
+    assert _probed("src/pkg/sub/mod.py") == FrozenList((
+        "src/pkg/sub/__init__.py",
+        "src/pkg/__init__.py",
+        "src/__init__.py",
+    ))
+    assert _probed("src/pkg/plain/inner/mod.py") == FrozenList((
+        "src/pkg/plain/inner/__init__.py",
+        "src/pkg/plain/__init__.py",
+    ))
+    assert _probed("top.py") == FrozenList()
 
 
 def test_only_python_modules_bring_package_inits() -> None:

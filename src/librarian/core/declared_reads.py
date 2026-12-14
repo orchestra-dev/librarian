@@ -26,7 +26,7 @@ lazy from librarian.core.closures import Closures
 lazy from librarian.core.declarations import Declarations, Target
 lazy from librarian.core.holds import Aspect, Read
 lazy from librarian.core.keys import Snapshot
-lazy from librarian.core.probes import ImportProbes
+lazy from librarian.core.probes import ImportProbes, Probe
 lazy from librarian.core.selection import (
     Defines,
     Exactly,
@@ -158,9 +158,21 @@ def _resolved(anchor: RepoPath, *, literal: str) -> RepoPath | None:
     return found if isinstance(found, RepoPath) else None
 
 
-def _is_data(path: RepoPath, *, snapshot: Snapshot) -> bool:
-    return path in snapshot.tree.nodes and _under(
-        path, roots=snapshot.declarations.data
+def _data_probe(
+    pairs: OrderedSet[tuple[RepoPath, str]],
+    *,
+    found: OrderedSet[RepoPath],
+    snapshot: Snapshot,
+) -> Probe:
+    roots = snapshot.declarations.data
+    return Probe(
+        paths=FrozenOrderedSet(
+            path
+            for directory, literal in pairs
+            for anchor in (*_anchors(directory), *found)
+            if (path := _resolved(anchor, literal=literal)) is not None
+            and _under(path, roots=roots)
+        )
     )
 
 
@@ -177,12 +189,10 @@ def _named(
     found: OrderedSet[RepoPath],
     snapshot: Snapshot,
 ) -> FrozenOrderedSet[RepoPath]:
+    nodes = snapshot.tree.nodes
+    probed = _data_probe(pairs, found=found, snapshot=snapshot)
     grown = FrozenOrderedSet(found) | FrozenOrderedSet(
-        path
-        for directory, literal in pairs
-        for anchor in (*_anchors(directory), *found)
-        if (path := _resolved(anchor, literal=literal)) is not None
-        and _is_data(path, snapshot=snapshot)
+        path for path in probed.paths if path in nodes
     )
     if len(grown) == len(found):
         return grown
@@ -303,7 +313,7 @@ def closure_paths(mask: int, *, reach: Reach) -> FrozenOrderedSet[RepoPath]:
 
 def test_reads(
     seeds: Sequence[Selection], *, reach: Reach
-) -> FrozenList[Read | ImportProbes]:
+) -> FrozenList[Read | ImportProbes | Probe]:
     snapshot = reach.snapshot
     grown, mask = _reached(FrozenOrderedSet(seeds), reach=reach)
     declaring = members(mask & reach.declaring, closures=reach.forward)
@@ -312,13 +322,10 @@ def test_reads(
         for target in _declared_targets(declaring, snapshot=snapshot)
         for path in _paths(target, snapshot=snapshot)
     )
-    named = _named(
-        _literal_pairs(
-            members(mask & reach.quoting, closures=reach.forward), reach=reach
-        ),
-        found=FrozenOrderedSet(),
-        snapshot=snapshot,
+    pairs = _literal_pairs(
+        members(mask & reach.quoting, closures=reach.forward), reach=reach
     )
+    named = _named(pairs, found=FrozenOrderedSet(), snapshot=snapshot)
     nodes = snapshot.tree.nodes
     return FrozenList((
         Read(
@@ -326,6 +333,7 @@ def test_reads(
             aspect=Aspect.BODY,
         ),
         ImportProbes(importers=closure_paths(mask, reach=reach)),
+        _data_probe(pairs, found=named, snapshot=snapshot),
         *(
             _node_read(node)
             for path in FrozenOrderedSet((*named, *declared))

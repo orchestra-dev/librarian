@@ -18,12 +18,14 @@ from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
 from librarian.core.indexers import indexed
 from librarian.core.probes import (
+    Probe,
     config_probe,
     lookup_digests,
     scanned,
 )
 from librarian.core.recordings import file_cases, pytest_file
 from librarian.core.selection import (
+    CONFTESTS,
     Closure,
     Defines,
     Exactly,
@@ -40,6 +42,7 @@ from librarian.core.selection import (
     conftests,
     enclosing,
     package_inits,
+    probed_inits,
     select,
     symbols_of,
     unknown_names,
@@ -234,6 +237,14 @@ def _runner(file: File, *, snapshot: Snapshot) -> FrozenList[Read]:
     )
 
 
+def _setup_probe(file: File, *, tree: FileTree) -> Probe:
+    configs = config_probe(file.path.parent, names=PYTEST_CONFIGS | CONFTESTS)
+    return Probe(
+        paths=configs.paths
+        | FrozenOrderedSet(probed_inits(file.path, tree=tree))
+    )
+
+
 def _test_reads(
     seed: Selection, *, file: File | None, reach: Reach
 ) -> FrozenList[Read | Lookup]:
@@ -254,6 +265,7 @@ def _test_reads(
             (
                 *_pytest_setup(file, snapshot=snapshot),
                 *_runner(file, snapshot=snapshot),
+                _setup_probe(file, tree=tree),
             )
             if file is not None
             else ()

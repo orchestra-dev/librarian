@@ -23,7 +23,8 @@ from librarian.core.mutants import (
 )
 from librarian.core.outcomes import Finding
 from librarian.core.packages import PackageName
-from librarian.core.reaches import candidates, keying, unit_keys
+from librarian.core.probes import Probe
+from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import (
     FileImport,
     Graph,
@@ -549,6 +550,54 @@ def test_a_usefixtures_mark_rekeys_the_tests_it_marks() -> None:
 def test_a_conftest_hook_rekeys_every_test_under_it() -> None:
     edited = _setup_rekeyed(SETUP_CONFTEST, "return None", "raise ValueError")
     assert edited == UNDER_SETUP
+
+
+def _setup_added(path: str) -> FrozenList[str]:
+    assert path not in TEXTS
+    before = _setup_keys(_snapshot())
+    after = _setup_keys(_snapshot((path, "")))
+    return FrozenList(
+        name
+        for name in SETUP_TESTED
+        if entry(before, name) != entry(after, name)
+    )
+
+
+def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
+    snapshot = _snapshot()
+    unit = Unit(
+        check=PYTEST,
+        subject=units.TestCase(
+            test=entry(snapshot.graph.by_id, symbol(LEDGER)), case=None
+        ),
+    )
+    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    assert isinstance(reads, FrozenList)
+    probed = FrozenOrderedSet(
+        str(path)
+        for read in reads
+        if isinstance(read, Probe)
+        for path in read.paths
+    )
+    assert "test/conftest.py" in probed
+    assert "test/pytest.ini" in probed
+    assert "test/sub/__init__.py" in probed
+    assert "test/__init__.py" not in probed
+
+
+def test_an_added_conftest_rekeys_the_tests_whose_reads_probed_it() -> None:
+    assert _setup_added("test/conftest.py") == SETUP_TESTED
+    assert _setup_added("test/sub/deeper/conftest.py") == ()
+
+
+def test_an_added_pytest_config_rekeys_the_tests_that_probed_it() -> None:
+    assert _setup_added("test/sub/pytest.ini") == UNDER_SETUP
+    assert _setup_added("test/sub/deeper/pytest.ini") == ()
+
+
+def test_an_added_package_init_rekeys_the_tests_whose_walk_probed_it() -> None:
+    assert _setup_added("test/sub/__init__.py") == UNDER_SETUP
+    assert _setup_added("test/__init__.py") == (f"{OUTSIDE}::test_outside",)
 
 
 def _bumped(name: str, *, version: str) -> tuple[str, str]:

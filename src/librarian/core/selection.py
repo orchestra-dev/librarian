@@ -334,21 +334,27 @@ def _tracked(tree: FileTree, *, path: RepoPath) -> bool:
     return isinstance(tree.file(path), File)
 
 
-def package_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
+def _inits(target: RepoPath) -> FrozenList[RepoPath]:
     match target.parts:
         case [*directories, _] if language_of(target) is Language.PYTHON:
             enclosing = islice(
                 accumulate(directories, RepoPath.child, initial=ROOT), 1, None
             )
             inits = (directory.child(PACKAGE_INIT) for directory in enclosing)
-            return FrozenList(
-                takewhile(
-                    lambda path: _tracked(tree, path=path),
-                    reversed(FrozenList(inits)),
-                )
-            )
+            return FrozenList(reversed(FrozenList(inits)))
         case _:
             return FrozenList()
+
+
+def package_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
+    return FrozenList(
+        takewhile(lambda path: _tracked(tree, path=path), _inits(target))
+    )
+
+
+def probed_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
+    found = package_inits(target, tree=tree)
+    return FrozenList(_inits(target)[: len(found) + 1])
 
 
 def _with_packages(
