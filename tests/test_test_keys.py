@@ -579,7 +579,8 @@ def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
         if isinstance(read, Probe)
         for path in read.paths
     )
-    assert {"test/conftest.py", "test/pytest.ini"} <= probed
+    assert "test/conftest.py" in probed
+    assert "test/pytest.ini" in probed
     assert "test/sub/__init__.py" in probed
     assert "test/__init__.py" not in probed
 
@@ -589,7 +590,7 @@ def test_an_added_conftest_rekeys_the_tests_whose_reads_probed_it() -> None:
     assert _setup_added("test/sub/deeper/conftest.py") == ()
 
 
-def test_an_added_pytest_config_rekeys_the_tests_whose_reads_probed_it() -> None:
+def test_an_added_pytest_config_rekeys_the_tests_that_probed_it() -> None:
     assert _setup_added("test/sub/pytest.ini") == UNDER_SETUP
     assert _setup_added("test/sub/deeper/pytest.ini") == ()
 
