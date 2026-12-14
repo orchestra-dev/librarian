@@ -3,11 +3,11 @@ from ast import If, Module, parse, walk
 from functools import cache, reduce
 from pathlib import Path
 from sysconfig import get_path
-from typing import final
+from typing import final, override
 lazy from collections.abc import Callable, Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import error, record
 from typeshed_client import (
     InvalidStub,
     SearchContext,
@@ -19,9 +19,20 @@ from librarian.core.imports import SOURCE_ROOT
 from librarian.core.python_bindings import ModuleSource, Point, point
 
 
+@final
+@error
+class MissingTypeStubsError(RuntimeError):
+    @override
+    def __str__(self) -> str:
+        return "Cannot locate Python's bundled type stubs"
+
+
 @cache
 def _stubs() -> SearchContext:
-    return get_search_context(search_path=())
+    try:
+        return get_search_context(search_path=())
+    except (OSError, AssertionError, TypeError) as error:
+        raise MissingTypeStubsError from error
 
 
 def _project_sites(root: Path) -> FrozenOrderedSet[Path]:

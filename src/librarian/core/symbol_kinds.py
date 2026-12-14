@@ -43,6 +43,7 @@ TYPE_FACTORIES: Final = FrozenOrderedSet((
     "ParamSpec",
     "TypeVarTuple",
 ))
+TYPE_ALIAS_FORMS: Final = FrozenOrderedSet(("TypeAlias", "_SpecialForm"))
 TYPE_MODULES: Final = FrozenOrderedSet(("typing", "typing_extensions"))
 DEFERRED: Final = (FunctionDef, AsyncFunctionDef, Lambda)
 type ReadModule = Callable[[str], ModuleSource | None]
@@ -220,7 +221,7 @@ class SymbolKinds:
             annotation = self._expression(
                 binding.annotation, frame, index=index, seen=visited
             )
-            if _contains(annotation, ("TypeAlias",)):
+            if _contains(annotation, TYPE_ALIAS_FORMS):
                 return replace(fact, kind=SymbolKind.ALIAS)
         return fact
 
