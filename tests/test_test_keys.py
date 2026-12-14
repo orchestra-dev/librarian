@@ -37,6 +37,7 @@ from librarian.core.units import (
     Check,
     Composed,
     InFile,
+    Interface,
     Mutant,
     Mutation,
     NamedTest,
@@ -416,6 +417,24 @@ def test_a_pytest_plugin_rekeys_every_test() -> None:
 
 def test_a_package_no_test_reaches_rekeys_no_test() -> None:
     assert _rekeyed(_bumped("ruff", version="0.1")) == ()
+
+
+def _interface_key(*edits: tuple[str, str]) -> UnitKey:
+    snapshot = _snapshot(*edits)
+    check = replace(_tool("basedpyright"), reach=Interface())
+    unit = Unit(
+        check=check, subject=InFile(file=tracked_file(snapshot.tree, CALC))
+    )
+    return entry(unit_keys((unit,), snapshot=snapshot), unit)
+
+
+def test_a_package_its_file_imports_rekeys_an_interface() -> None:
+    assert _interface_key(_bumped("pyyaml", version="6.0")) != _interface_key()
+    assert _interface_key(_bumped("libyaml", version="0.2")) != _interface_key()
+
+
+def test_a_package_its_file_does_not_import_keeps_an_interface() -> None:
+    assert _interface_key(_bumped("ruff", version="0.1")) == _interface_key()
 
 
 def _mutant(snapshot: Snapshot, *, occurrence: int = 0) -> Unit:
