@@ -236,7 +236,8 @@ def _ran(
         )),
     )
     share(graph.shared_of("run"), notes=notes)
-    (found,) = graph.shared_of("run")
+    found = graph.recording(TEST_FILE)
+    assert found is not None
     assert notes.shared == graph.shared_of("run")
     return FrozenOrderedDict(
         (str(each.test), FrozenOrderedSet(map(str, each.symbols)))

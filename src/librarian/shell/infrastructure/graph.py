@@ -1319,6 +1319,7 @@ def _case_name(case: CaseRecording) -> str:
     )
 
 
+RECORDING_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE test = ?"
 RUN_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE run = ? ORDER BY test"
 CASES_SQL: Final = "SELECT symbol, params, body, ran, opened FROM graph_cases WHERE test = ? ORDER BY name"
 PRUNE_CASES: Final = "DELETE FROM graph_cases WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_symbols s WHERE s.id = graph_cases.symbol AND s.body_hash = graph_cases.body)"
@@ -1626,6 +1627,13 @@ class GraphStore:
                     for test, name, case in cases
                 ),
             )
+
+    def recording(self, test: RepoPath) -> Recording | None:
+        with connect(self.path) as db:
+            found = first(
+                db, adapter=RECORDINGS, sql=RECORDING_SQL, parameters=(str(test),)
+            )
+            return _recorded(db, row=found) if found is not None else None
 
     def shared_of(self, run: str) -> FrozenList[Recording]:
         with connect(self.path) as db:

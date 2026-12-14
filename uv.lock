@@ -444,7 +444,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=26" },
     { name = "pydantic", specifier = ">=2.14" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "std", extras = ["shell"], git = "https://github.com/orchestra-dev/std.git?rev=9c0c65746396e35603868047c64f54444388bf88" },
+    { name = "std", extras = ["shell"], git = "https://github.com/orchestra-dev/std.git?rev=05b8fc3015d2fab9dbb62ad378e6aaf646a56021" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -970,7 +970,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=9c0c65746396e35603868047c64f54444388bf88#9c0c65746396e35603868047c64f54444388bf88" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=05b8fc3015d2fab9dbb62ad378e6aaf646a56021#05b8fc3015d2fab9dbb62ad378e6aaf646a56021" }
 dependencies = [
     { name = "anyio" },
 ]
