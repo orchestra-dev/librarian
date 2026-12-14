@@ -30,16 +30,34 @@ from concurrent.futures import Future
 from datetime import datetime
 import os
 from std.result import Result
+from typing import Final, Literal, NotRequired
 
 os.environ
 """)
     facts = symbol_kinds(tree, file=path, root=tmp_path)
     assert FrozenList(
-        map(_kind, map(facts.bound, ("Queue", "Future", "datetime", "Result")))
+        map(
+            _kind,
+            map(
+                facts.bound,
+                (
+                    "Queue",
+                    "Future",
+                    "datetime",
+                    "Result",
+                    "Final",
+                    "Literal",
+                    "NotRequired",
+                ),
+            ),
+        )
     ) == (
         SymbolKind.CLASS,
         SymbolKind.CLASS,
         SymbolKind.CLASS,
+        SymbolKind.ALIAS,
+        SymbolKind.ALIAS,
+        SymbolKind.ALIAS,
         SymbolKind.ALIAS,
     )
     (attribute,) = _expressions(tree)

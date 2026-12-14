@@ -44,7 +44,7 @@ from ast import (
 from itertools import chain
 from typing import final
 lazy from collections.abc import Iterable, Iterator
-lazy from pathlib import Path
+lazy from pathlib import PurePath
 
 from std.collections import (
     FrozenList,
@@ -98,7 +98,7 @@ class NoEnum:
 @record
 class SymbolFact:
     kind: SymbolKind
-    file: Path
+    file: PurePath
     module: str
     name: str
     line: int
@@ -118,7 +118,7 @@ class SymbolFact:
 @record
 class ModuleSource:
     module: str
-    file: Path
+    file: PurePath
     tree: Module
     standard: bool = False
     branches: FrozenOrderedDict[Point, bool] = FrozenOrderedDict()
