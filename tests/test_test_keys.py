@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Final
 
@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.fixtures import fixture_edges, fixture_sites
 from librarian.core.holds import Commit
 from librarian.core.imports import Ecosystem, ThirdParty, UsedBy
 from librarian.core.keys import Snapshot, Version
@@ -31,7 +32,7 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import config_settings
 from librarian.core.symbols import extract
-from librarian.core.tree import file_tree
+from librarian.core.tree import FileTree, file_tree
 from librarian.core.units import (
     Change,
     Check,
@@ -52,6 +53,7 @@ from tests.support import (
     PINS,
     entry,
     repo_path,
+    source_of,
     symbol,
     tracked_file,
     written,
@@ -147,6 +149,87 @@ version = "6.0"
 name = "ruff"
 version = "0.1"
 """
+SETUP_CONFTEST: Final = "test/sub/conftest.py"
+SETUP_TESTS: Final = "test/sub/test_setup.py"
+SETUP_MODULE: Final = "test/sub/test_module.py"
+OUTSIDE: Final = "test/test_outside.py"
+SETUP_CONFTEST_TEXT: Final = """import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolated():
+    return 1
+
+
+@pytest.fixture(name="ledger")
+def ledger_fixture():
+    return []
+
+
+@pytest.fixture
+def audited():
+    return 2
+
+
+def pytest_collection_modifyitems(items):
+    return None
+"""
+SETUP_TESTS_TEXT: Final = """import pytest
+
+
+def test_plain():
+    assert True
+
+
+def test_ledger(ledger):
+    assert ledger == []
+
+
+@pytest.mark.usefixtures("audited")
+def test_audited():
+    assert True
+
+
+class TestGrouped:
+    @pytest.fixture(autouse=True)
+    def grouped(self):
+        return 3
+
+    def test_member(self):
+        assert True
+
+
+@pytest.mark.usefixtures("audited")
+class TestMarked:
+    def test_marked(self):
+        assert True
+"""
+SETUP_MODULE_TEXT: Final = """import pytest
+
+pytestmark = [pytest.mark.usefixtures("audited")]
+
+@pytest.fixture(autouse=True)
+def local():
+    return 4
+
+
+def test_local():
+    assert True
+"""
+LEDGER: Final = f"{SETUP_TESTS}::test_ledger"
+AUDITED: Final = f"{SETUP_TESTS}::test_audited"
+MEMBER: Final = f"{SETUP_TESTS}::TestGrouped.test_member"
+MARKED: Final = f"{SETUP_TESTS}::TestMarked.test_marked"
+LOCAL: Final = f"{SETUP_MODULE}::test_local"
+UNDER_SETUP: Final = (
+    f"{SETUP_TESTS}::test_plain",
+    LEDGER,
+    AUDITED,
+    MEMBER,
+    MARKED,
+    LOCAL,
+)
+SETUP_TESTED: Final = (*UNDER_SETUP, f"{OUTSIDE}::test_outside")
 TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (PYPROJECT, PYPROJECT_TEXT),
     (UV_LOCK, UV_LOCK_TEXT),
@@ -158,6 +241,10 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (CONFTEST, "import pytest\n\nSEED = 1\n"),
     (TESTS_INIT, "MARK = 1\n"),
     (TESTS, TESTS_TEXT),
+    (SETUP_CONFTEST, SETUP_CONFTEST_TEXT),
+    (SETUP_TESTS, SETUP_TESTS_TEXT),
+    (SETUP_MODULE, SETUP_MODULE_TEXT),
+    (OUTSIDE, "def test_outside():\n    assert True\n"),
 ))
 TESTED: Final = ("test_double", "test_box")
 DOUBLED: Final = Change(replaced="value * 2", replacement="value / 2")
@@ -192,6 +279,23 @@ IMPORTS: Final = (
 )
 
 
+def _fixture_uses(
+    texts: Mapping[str, str], *, tree: FileTree
+) -> FrozenList[Edge]:
+    sites = FrozenList(
+        fixture_sites(source_of(path, source=text.encode()))
+        for path, text in texts.items()
+        if path.endswith(".py")
+    )
+    return fixture_edges(
+        FrozenList(request for site in sites for request in site.requests),
+        fixtures=FrozenList(
+            fixture for site in sites for fixture in site.fixtures
+        ),
+        tree=tree,
+    )
+
+
 def _snapshot(*edits: tuple[str, str]) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
@@ -204,7 +308,7 @@ def _snapshot(*edits: tuple[str, str]) -> Snapshot:
     graph = Graph.of(
         import_graph(IMPORTS, tree=tree),
         symbols=found,
-        edges=EDGES,
+        edges=(*EDGES, *_fixture_uses(texts, tree=tree)),
         configs=Configs.of(
             FrozenOrderedDict(
                 (
@@ -385,6 +489,65 @@ def test_the_pytest_config_rekeys_every_test() -> None:
 def test_a_setting_pytest_does_not_read_rekeys_no_test() -> None:
     edited = entry(TEXTS, PYPROJECT).replace("80", "100")
     assert _rekeyed((PYPROJECT, edited)) == ()
+
+
+def _setup_keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+    wanted = FrozenOrderedDict(
+        (
+            name,
+            Unit(
+                check=PYTEST,
+                subject=units.TestCase(
+                    test=entry(snapshot.graph.by_id, symbol(name)), case=None
+                ),
+            ),
+        )
+        for name in SETUP_TESTED
+    )
+    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    return FrozenOrderedDict(
+        (name, entry(found, unit)) for name, unit in wanted.items()
+    )
+
+
+def _setup_rekeyed(path: str, old: str, new: str) -> FrozenList[str]:
+    text = entry(TEXTS, path)
+    assert old in text
+    before = _setup_keys(_snapshot())
+    after = _setup_keys(_snapshot((path, text.replace(old, new))))
+    return FrozenList(
+        name
+        for name in SETUP_TESTED
+        if entry(before, name) != entry(after, name)
+    )
+
+
+def test_an_autouse_conftest_fixture_rekeys_every_test_under_it() -> None:
+    edited = _setup_rekeyed(SETUP_CONFTEST, "return 1", "return 5")
+    assert edited == UNDER_SETUP
+
+
+def test_an_autouse_module_fixture_rekeys_the_tests_of_its_module() -> None:
+    assert _setup_rekeyed(SETUP_MODULE, "return 4", "return 5") == (LOCAL,)
+
+
+def test_an_autouse_class_fixture_rekeys_the_tests_of_its_class() -> None:
+    assert _setup_rekeyed(SETUP_TESTS, "return 3", "return 5") == (MEMBER,)
+
+
+def test_a_fixture_is_requested_by_its_declared_name() -> None:
+    edited = _setup_rekeyed(SETUP_CONFTEST, "return []", "return [1]")
+    assert edited == (LEDGER,)
+
+
+def test_a_usefixtures_mark_rekeys_the_tests_it_marks() -> None:
+    edited = _setup_rekeyed(SETUP_CONFTEST, "return 2", "return 5")
+    assert edited == (AUDITED, MARKED, LOCAL)
+
+
+def test_a_conftest_hook_rekeys_every_test_under_it() -> None:
+    edited = _setup_rekeyed(SETUP_CONFTEST, "return None", "raise ValueError")
+    assert edited == UNDER_SETUP
 
 
 def _bumped(name: str, *, version: str) -> tuple[str, str]:
