@@ -85,8 +85,8 @@ class Keys:
         _ = librarian.refresh()
         synced = librarian.graph.synced()
         match librarian.keys():
-            case Snapshot() as session:
-                return cls(session=session, synced=synced, librarian=librarian)
+            case Snapshot() as snapshot:
+                return cls(session=snapshot, synced=synced, librarian=librarian)
             case failed:
                 return failed
 
@@ -101,8 +101,8 @@ class Keys:
             case _:
                 since = None
         match librarian.keys(since=since):
-            case Snapshot() as session:
-                return replace(self, session=session, synced=synced)
+            case Snapshot() as snapshot:
+                return replace(self, session=snapshot, synced=synced)
             case failed:
                 return failed
 
@@ -144,12 +144,12 @@ class Keys:
     def unit_keys(
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[Unit, UnitKey]:
-        return unit_keys(FrozenList(units), session=self.session)
+        return unit_keys(FrozenList(units), snapshot=self.session)
 
     def mutant_keys(
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
-        return mutant_keys(FrozenList(units), session=self.session)
+        return mutant_keys(FrozenList(units), snapshot=self.session)
 
     def kept(
         self, keyed: Mapping[Unit, MutantKeys]

@@ -70,11 +70,11 @@ def _message(cause: str, *, held: Held) -> Message:
     )
 
 
-def _rebased(held: Held, *, session: Snapshot, base: Commit | None) -> Rebased:
+def _rebased(held: Held, *, snapshot: Snapshot, base: Commit | None) -> Rebased:
     return Rebased(
         hold=held.id,
         fingerprint=fingerprint(
-            hold_of(held, tree=session.tree).claim, session=session
+            hold_of(held, tree=snapshot.tree).claim, snapshot=snapshot
         ),
         base=base,
     )
@@ -104,14 +104,14 @@ def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
 
 
 def _touched_by(
-    held: Held, *, writes: OrderedSet[Written], session: Snapshot
+    held: Held, *, writes: OrderedSet[Written], snapshot: Snapshot
 ) -> FrozenOrderedSet[Written]:
-    tree = session.tree
+    tree = snapshot.tree
     return touched(
         hold_of(held, tree=tree).claim,
         writes=writes,
         tree=tree,
-        graph=session.graph,
+        graph=snapshot.graph,
     )
 
 
@@ -120,25 +120,25 @@ def by_others(
     *,
     author: Author,
     edits: Sequence[Edit],
-    session: Snapshot,
+    snapshot: Snapshot,
     base: Commit | None,
 ) -> Drift:
-    tree = session.tree
+    tree = snapshot.tree
     commit = claim_of(
         author.agent,
         terms=Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto()),
         tree=tree,
     )
-    writes = written(commit, tree=tree, graph=session.graph)
+    writes = written(commit, tree=tree, graph=snapshot.graph)
     return Drift(
         messages=FrozenList(
             _message(committed(author.agent, touched=found), held=held)
             for held in live
             if not owns(author.owner, held=held)
-            and (found := _touched_by(held, writes=writes, session=session))
+            and (found := _touched_by(held, writes=writes, snapshot=snapshot))
         ),
         rebased=FrozenList(
-            _rebased(held, session=session, base=base)
+            _rebased(held, snapshot=snapshot, base=base)
             for held in live
             if held.worktree == author.worktree
         ),
@@ -149,7 +149,7 @@ def since_base(
     live: Sequence[Held],
     *,
     holder: AgentAt,
-    session: Snapshot,
+    snapshot: Snapshot,
     head: Commit | None,
 ) -> Drift:
     considered = FrozenList(
@@ -159,9 +159,9 @@ def since_base(
         messages=FrozenList(
             _message(moved(head), held=held)
             for held in considered
-            if drifted(hold_of(held, tree=session.tree), session=session)
+            if drifted(hold_of(held, tree=snapshot.tree), snapshot=snapshot)
         ),
         rebased=FrozenList(
-            _rebased(held, session=session, base=head) for held in considered
+            _rebased(held, snapshot=snapshot, base=head) for held in considered
         ),
     )

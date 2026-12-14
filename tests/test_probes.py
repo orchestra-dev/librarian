@@ -95,7 +95,7 @@ PLAIN: Final = _check("plain")
 PYTEST: Final = _check("pytest", reach=Recorded())
 
 
-def _session(
+def _snapshot(
     *added: tuple[str, str], removed: tuple[str, ...] = ()
 ) -> Snapshot:
     texts = FrozenOrderedDict(
@@ -132,20 +132,20 @@ def _session(
 
 
 def _lint_keys(
-    session: Snapshot, check: Check
+    snapshot: Snapshot, check: Check
 ) -> FrozenOrderedDict[str, UnitKey]:
     wanted = FrozenOrderedDict(
         (
             path,
             Unit(
                 check=check,
-                subject=InFile(file=tracked_file(session.tree, path)),
+                subject=InFile(file=tracked_file(snapshot.tree, path)),
             ),
         )
         for path in LINTED
-        if repo_path(path) in session.files
+        if repo_path(path) in snapshot.files
     )
-    found = unit_keys(FrozenList(wanted.values()), session=session)
+    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
     return FrozenOrderedDict(
         (path, entry(found, unit)) for path, unit in wanted.items()
     )
@@ -154,15 +154,15 @@ def _lint_keys(
 def _relinted(
     check: Check, after: Snapshot, before: Snapshot | None = None
 ) -> FrozenList[str]:
-    old = _lint_keys(before or _session(), check)
+    old = _lint_keys(before or _snapshot(), check)
     new = _lint_keys(after, check)
     return FrozenList(path for path in old if old[path] != new.get(path))
 
 
-def _test_key(session: Snapshot) -> UnitKey:
-    test = entry(session.graph.by_id, symbol(f"{TESTS}::test_run"))
+def _test_key(snapshot: Snapshot) -> UnitKey:
+    test = entry(snapshot.graph.by_id, symbol(f"{TESTS}::test_run"))
     unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
-    return entry(unit_keys((unit,), session=session), unit)
+    return entry(unit_keys((unit,), snapshot=snapshot), unit)
 
 
 def test_tree_ids_are_gits_tree_ids() -> None:
@@ -183,69 +183,69 @@ def test_tree_ids_are_gits_tree_ids() -> None:
 
 
 def test_a_directory_holding_one_file_keys_as_that_file() -> None:
-    session = _session()
+    snapshot = _snapshot()
     read = Read(
-        selection=Under(directory=tracked_directory(session.tree, "pkg/sub")),
+        selection=Under(directory=tracked_directory(snapshot.tree, "pkg/sub")),
         aspect=Aspect.BODY,
     )
     alone = Read(
-        selection=Exactly(file=tracked_file(session.tree, NESTED)),
+        selection=Exactly(file=tracked_file(snapshot.tree, NESTED)),
         aspect=Aspect.BODY,
     )
-    digests = read_digests((read, alone), session=session)
+    digests = read_digests((read, alone), snapshot=snapshot)
     assert entry(digests, read) == entry(digests, alone)
 
 
 def test_a_config_file_above_a_file_relints_only_the_files_below_it() -> None:
-    added = _session(("pkg/ruff.toml", "line-length = 100\n"))
+    added = _snapshot(("pkg/ruff.toml", "line-length = 100\n"))
     assert _relinted(RUFF, added) == (APP, NESTED)
     assert _relinted(PLAIN, added) == ()
 
 
 def test_a_config_probe_reads_presence_not_content() -> None:
-    before = _session(("pkg/ruff.toml", "line-length = 100\n"))
-    after = _session(("pkg/ruff.toml", "line-length = 90\n"))
+    before = _snapshot(("pkg/ruff.toml", "line-length = 100\n"))
+    after = _snapshot(("pkg/ruff.toml", "line-length = 90\n"))
     assert _relinted(RUFF, after, before) == ()
 
 
 def test_a_module_shadowing_an_import_rekeys_the_test() -> None:
-    before = _test_key(_session())
+    before = _test_key(_snapshot())
     assert isinstance(before, str)
-    assert _test_key(_session(("tests/pkg.py", ""))) != before
-    assert _test_key(_session(("tests/pkg/__init__.py", ""))) != before
+    assert _test_key(_snapshot(("tests/pkg.py", ""))) != before
+    assert _test_key(_snapshot(("tests/pkg/__init__.py", ""))) != before
 
 
 def test_a_new_file_elsewhere_keeps_the_test_key() -> None:
-    before = _test_key(_session())
-    assert _test_key(_session(("tests/helpers.py", ""))) == before
-    assert _test_key(_session(("other/pkg.py", ""))) == before
+    before = _test_key(_snapshot())
+    assert _test_key(_snapshot(("tests/helpers.py", ""))) == before
+    assert _test_key(_snapshot(("other/pkg.py", ""))) == before
 
 
 def test_a_package_init_beside_a_file_rekeys_the_checks_scanning_for_it() -> (
     None
 ):
-    removed = _session(removed=("pkg/__init__.py",))
+    removed = _snapshot(removed=("pkg/__init__.py",))
     assert _relinted(NAMESPACES, removed) == (APP,)
     assert _relinted(PLAIN, removed) == ()
-    added = _session(("other/__init__.py", ""))
+    added = _snapshot(("other/__init__.py", ""))
     assert _relinted(NAMESPACES, added) == (OTHER,)
     assert _relinted(PLAIN, added) == ()
 
 
 def test_a_listing_scan_reads_names_not_content() -> None:
-    assert _relinted(ISORT, _session(("lib/x.py", ""))) == LINTED
-    edited = _session((OTHER, "VALUE = 4\n"))
+    assert _relinted(ISORT, _snapshot(("lib/x.py", ""))) == LINTED
+    edited = _snapshot((OTHER, "VALUE = 4\n"))
     assert _relinted(ISORT, edited) == (OTHER,)
 
 
 def test_a_namespace_portion_before_the_import_rekeys_the_test() -> None:
     namespace = ("pkg/__init__.py",)
-    before = _test_key(_session(removed=namespace))
-    portion = _session(("tests/pkg/data.txt", ""), removed=namespace)
+    before = _test_key(_snapshot(removed=namespace))
+    portion = _snapshot(("tests/pkg/data.txt", ""), removed=namespace)
     assert _test_key(portion) != before
 
 
 def test_a_snapshot_derives_its_directories_from_its_files() -> None:
-    session = _session()
-    assert repo_path("pkg/sub") in session.trees
-    assert session.trees == tree_ids(session.files)
+    snapshot = _snapshot()
+    assert repo_path("pkg/sub") in snapshot.trees
+    assert snapshot.trees == tree_ids(snapshot.files)

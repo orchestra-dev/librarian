@@ -512,13 +512,13 @@ def _callers(
     )
 
 
-def _reached(seed: Symbol, *, session: Snapshot) -> FrozenOrderedSet[SymbolId]:
+def _reached(seed: Symbol, *, snapshot: Snapshot) -> FrozenOrderedSet[SymbolId]:
     walk = Closure(
-        step=Uses(of=One(symbol=seed), within=all_symbols(session.tree))
+        step=Uses(of=One(symbol=seed), within=all_symbols(snapshot.tree))
     )
     return FrozenOrderedSet(
         found.id
-        for found in select(walk, tree=session.tree, graph=session.graph)
+        for found in select(walk, tree=snapshot.tree, graph=snapshot.graph)
         if isinstance(found, Function) and found.id != seed.id
     )
 
@@ -526,7 +526,7 @@ def _reached(seed: Symbol, *, session: Snapshot) -> FrozenOrderedSet[SymbolId]:
 def _run(
     seed: Symbol,
     *,
-    session: Snapshot,
+    snapshot: Snapshot,
     contexts: Iterable[str],
     executed: Mapping[str, OrderedSet[SymbolId]],
     callers: Mapping[str, Callers],
@@ -534,7 +534,7 @@ def _run(
     ran = FrozenList(contexts)
     return Run(
         test=seed.id,
-        reached=_reached(seed, session=session),
+        reached=_reached(seed, snapshot=snapshot),
         executed=_union(executed.get(context, NO_IDS) for context in ran)
         - FrozenOrderedSet((seed.id,)),
         callers=_merged(callers.get(context, NO_CALLERS) for context in ran),
@@ -542,7 +542,7 @@ def _run(
 
 
 def _runs(
-    session: Snapshot,
+    snapshot: Snapshot,
     *,
     executed: Mapping[str, OrderedSet[SymbolId]],
     callers: Mapping[str, Callers],
@@ -557,17 +557,17 @@ def _runs(
     return FrozenList(
         _run(
             seed,
-            session=session,
+            snapshot=snapshot,
             contexts=contexts,
             executed=executed,
             callers=callers,
         )
         for test, contexts in tests.items()
-        if (seed := session.graph.by_id.get(test)) is not None
+        if (seed := snapshot.graph.by_id.get(test)) is not None
     )
 
 
-def _session(librarian: Librarian) -> Snapshot:
+def _snapshot(librarian: Librarian) -> Snapshot:
     match librarian.keys():
         case (
             InvalidPath()
@@ -577,8 +577,8 @@ def _session(librarian: Librarian) -> Snapshot:
             | Misdeclared() as failed
         ):
             raise SystemExit(str(failed))
-        case session:
-            return session
+        case snapshot:
+            return snapshot
 
 
 def measure(root: Path) -> Report:
@@ -594,7 +594,7 @@ def measure(root: Path) -> Report:
             raise SystemExit(status)
         functions = _functions(librarian.graph.stored_symbols())
         runs = _runs(
-            _session(librarian),
+            _snapshot(librarian),
             executed=_executed(into, root=root, functions=functions),
             callers=_callers(into, root=root, functions=functions),
         )

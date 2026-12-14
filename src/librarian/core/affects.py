@@ -26,9 +26,9 @@ class RecordedTest:
 
 
 def granted_writes(
-    granted: Sequence[Held], *, session: Snapshot
+    granted: Sequence[Held], *, snapshot: Snapshot
 ) -> FrozenOrderedSet[SymbolId]:
-    tree, graph = session.tree, session.graph
+    tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedSet(
         write.subject
         for held in granted
@@ -44,19 +44,19 @@ def _static_test(
     *,
     recorded: Mapping[RepoPath, RecordedTest],
     writes: OrderedSet[SymbolId],
-    session: Snapshot,
+    snapshot: Snapshot,
 ) -> bool:
     match node:
         case File(path=path) if path not in recorded and pytest_file(node):
-            return _reaches(node, writes=writes, session=session)
+            return _reaches(node, writes=writes, snapshot=snapshot)
         case _:
             return False
 
 
 def _reaches(
-    test: File, *, writes: OrderedSet[SymbolId], session: Snapshot
+    test: File, *, writes: OrderedSet[SymbolId], snapshot: Snapshot
 ) -> bool:
-    tree, graph = session.tree, session.graph
+    tree, graph = snapshot.tree, snapshot.graph
     return any(
         symbol.id in writes
         for read in static_reads(test, tree=tree)
@@ -68,17 +68,19 @@ def hold_tests(
     writes: OrderedSet[SymbolId],
     *,
     recorded: Sequence[RecordedTest],
-    session: Snapshot,
+    snapshot: Snapshot,
 ) -> FrozenList[RepoPath]:
     current = FrozenOrderedDict(
         (each.test, each)
         for each in recorded
-        if session.content(each.test) == each.content
+        if snapshot.content(each.test) == each.content
     )
     ran = (each.test for each in current.values() if each.ran)
     static = (
         node.path
-        for node in session.tree.nodes.values()
-        if _static_test(node, recorded=current, writes=writes, session=session)
+        for node in snapshot.tree.nodes.values()
+        if _static_test(
+            node, recorded=current, writes=writes, snapshot=snapshot
+        )
     )
     return FrozenList(sorted(FrozenOrderedSet((*ran, *static))))

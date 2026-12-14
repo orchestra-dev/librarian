@@ -253,37 +253,39 @@ def _opened(
     return found
 
 
-def _session(found: Librarian) -> Snapshot:
+def _snapshot(found: Librarian) -> Snapshot:
     _ = found.refresh()
-    session = found.keys()
-    assert isinstance(session, Snapshot)
-    return session
+    snapshot = found.keys()
+    assert isinstance(snapshot, Snapshot)
+    return snapshot
 
 
-def _reach(start: SymbolId, *, session: Snapshot) -> Closure:
+def _reach(start: SymbolId, *, snapshot: Snapshot) -> Closure:
     return Closure(
         step=Uses(
-            of=One(symbol=entry(session.graph.by_id, start)),
-            within=all_symbols(session.tree),
+            of=One(symbol=entry(snapshot.graph.by_id, start)),
+            within=all_symbols(snapshot.tree),
         )
     )
 
 
-def _closure(start: SymbolId, *, session: Snapshot) -> FrozenOrderedSet[str]:
+def _closure(start: SymbolId, *, snapshot: Snapshot) -> FrozenOrderedSet[str]:
     found = select(
-        _reach(start, session=session), tree=session.tree, graph=session.graph
+        _reach(start, snapshot=snapshot),
+        tree=snapshot.tree,
+        graph=snapshot.graph,
     )
     return FrozenOrderedSet(str(each.id) for each in symbols_of(found))
 
 
-def _uses(start: SymbolId, *, session: Snapshot) -> FrozenOrderedSet[SymbolId]:
+def _uses(start: SymbolId, *, snapshot: Snapshot) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
-        edge.dst for edge in entry(session.graph.uses, start)
+        edge.dst for edge in entry(snapshot.graph.uses, start)
     )
 
 
-def _imported(path: str, *, session: Snapshot) -> FrozenOrderedSet[str]:
-    found = entry(session.graph.files.imports, repo_path(path))
+def _imported(path: str, *, snapshot: Snapshot) -> FrozenOrderedSet[str]:
+    found = entry(snapshot.graph.files.imports, repo_path(path))
     return FrozenOrderedSet(str(each) for each in found)
 
 
@@ -295,12 +297,12 @@ def _mounted_name(path: RepoPath) -> str | None:
             return None
 
 
-def _keys(session: Snapshot) -> FrozenList[str]:
+def _keys(snapshot: Snapshot) -> FrozenList[str]:
     reads = FrozenList(
-        Read(selection=_reach(start, session=session), aspect=Aspect.BODY)
+        Read(selection=_reach(start, snapshot=snapshot), aspect=Aspect.BODY)
         for start in (MAKE, OTHER)
     )
-    return FrozenList(read_digests(reads, session=session).values())
+    return FrozenList(read_digests(reads, snapshot=snapshot).values())
 
 
 def _changed_std(root: Path) -> None:
@@ -444,20 +446,20 @@ def test_repository_code_has_edges_into_a_git_dependency(
         cache=tmp_path / "cache",
         indexer=DependencyIndexer(),
     )
-    session = _session(found)
-    assert MOUNTED_LIST in _uses(MAKE, session=session)
-    assert MOUNTED_SIZE in _uses(OTHER, session=session)
-    assert _closure(MAKE, session=session) >= FrozenOrderedSet((
+    snapshot = _snapshot(found)
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=snapshot)
+    assert MOUNTED_SIZE in _uses(OTHER, snapshot=snapshot)
+    assert _closure(MAKE, snapshot=snapshot) >= FrozenOrderedSet((
         str(MOUNTED_LIST),
         str(MOUNTED_BASE),
     ))
     assert "@deps/std/std/collections.py" in _imported(
-        "app.py", session=session
+        "app.py", snapshot=snapshot
     )
     assert "@deps/std/std/base.py" in _imported(
-        "@deps/std/std/collections.py", session=session
+        "@deps/std/std/collections.py", snapshot=snapshot
     )
-    assert session.tree.file(repo_path("@deps/std/std/base.py")) == File(
+    assert snapshot.tree.file(repo_path("@deps/std/std/base.py")) == File(
         path=repo_path("@deps/std/std/base.py"),
         language=classify(repo_path("x.py")).language,
         role=Role.DEPENDENCY,
@@ -465,7 +467,7 @@ def test_repository_code_has_edges_into_a_git_dependency(
 
 
 def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
-    session = _session(
+    snapshot = _snapshot(
         _opened(
             _repo(tmp_path / "repo"),
             cache=tmp_path / "cache",
@@ -474,7 +476,7 @@ def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
     )
     mounted = FrozenOrderedSet(
         name
-        for path in session.tree.nodes
+        for path in snapshot.tree.nodes
         if (name := _mounted_name(path)) is not None
     )
     assert mounted == FrozenOrderedSet(("std",))
@@ -485,15 +487,15 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
 ) -> None:
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
-    first = _session(
+    first = _snapshot(
         _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
     )
-    second = _session(
+    second = _snapshot(
         _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
     )
     assert indexer.dependency_runs() == 1
-    assert MOUNTED_LIST in _uses(MAKE, session=second)
-    assert _closure(MAKE, session=first) == _closure(MAKE, session=second)
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=second)
+    assert _closure(MAKE, snapshot=first) == _closure(MAKE, snapshot=second)
 
 
 def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
@@ -503,11 +505,11 @@ def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
     cache = tmp_path / "cache"
     _ = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
     _outdated(cache)
-    second = _session(
+    second = _snapshot(
         _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
     )
     assert indexer.dependency_runs() == TWO
-    assert MOUNTED_LIST in _uses(MAKE, session=second)
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=second)
     _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
     assert indexer.dependency_runs() == TWO
 
@@ -559,14 +561,14 @@ def test_refreshing_an_unchanged_repository_indexes_it_once(
         _opened(root, cache=tmp_path / "cache", indexer=indexer)
     )
     assert isinstance(opened, Keys)
-    first = _closure(MAKE, session=opened.session)
+    first = _closure(MAKE, snapshot=opened.session)
     refreshed = opened.refreshed()
     assert isinstance(refreshed, Keys)
     again = refreshed.refreshed()
     assert isinstance(again, Keys)
     assert (indexer.index_runs(), indexer.dependency_runs()) == (1, 1)
-    assert MOUNTED_LIST in _uses(MAKE, session=again.session)
-    assert _closure(MAKE, session=again.session) == first
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=again.session)
+    assert _closure(MAKE, snapshot=again.session) == first
 
 
 def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
@@ -575,9 +577,9 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     root = _repo(tmp_path / "repo")
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
-    make, other = _keys(_session(_opened(root, cache=cache, indexer=indexer)))
+    make, other = _keys(_snapshot(_opened(root, cache=cache, indexer=indexer)))
     _changed_std(root)
-    changed = _session(_opened(root, cache=cache, indexer=indexer))
+    changed = _snapshot(_opened(root, cache=cache, indexer=indexer))
     after_make, after_other = _keys(changed)
     assert indexer.dependency_runs() == TWO
     assert after_make != make
@@ -617,10 +619,10 @@ def test_writing_an_installed_dependency_file_is_refused(
     assert "read-only" in decision.message
 
 
-def _checked(start: SymbolId, *, session: Snapshot) -> str:
+def _checked(start: SymbolId, *, snapshot: Snapshot) -> str:
     qualname = parse_qualname("check")
     assert isinstance(qualname, QualName)
-    scope = One(symbol=entry(session.graph.by_id, start))
+    scope = One(symbol=entry(snapshot.graph.by_id, start))
     unit = Closure(
         step=Uses(
             of=Union(
@@ -629,11 +631,11 @@ def _checked(start: SymbolId, *, session: Snapshot) -> str:
                     Named(module="app", qualname=qualname),
                 ))
             ),
-            within=all_symbols(session.tree),
+            within=all_symbols(snapshot.tree),
         )
     )
     read = Read(selection=unit, aspect=Aspect.BODY)
-    return entry(read_digests((read,), session=session), read)
+    return entry(read_digests((read,), snapshot=snapshot), read)
 
 
 def _edited(root: Path, *, old: str, new: str) -> None:
@@ -646,11 +648,11 @@ def test_a_check_unit_key_follows_the_std_function_its_scope_calls(
 ) -> None:
     root = _repo(tmp_path / "repo")
     found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
-    before = _checked(OTHER, session=_session(found))
+    before = _checked(OTHER, snapshot=_snapshot(found))
     _edited(root, old="return 0", new="return 1")
-    unrelated = _checked(OTHER, session=_session(found))
+    unrelated = _checked(OTHER, snapshot=_snapshot(found))
     _edited(root, old="len(items)", new="len(items) + 0")
-    called = _checked(OTHER, session=_session(found))
+    called = _checked(OTHER, snapshot=_snapshot(found))
     assert unrelated == before
     assert called != before
 
@@ -764,11 +766,11 @@ def test_another_setting_in_a_dependency_json_keeps_the_key(
 
 
 def test_a_manifest_a_dependency_ships_adds_no_package(tmp_path: Path) -> None:
-    session = _session(
+    snapshot = _snapshot(
         _opened(
             _repo(tmp_path / "repo"),
             cache=tmp_path / "cache",
             indexer=DependencyIndexer(),
         )
     )
-    assert PackageName("shipped") not in session.graph.packages.packages
+    assert PackageName("shipped") not in snapshot.graph.packages.packages

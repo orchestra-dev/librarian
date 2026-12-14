@@ -400,13 +400,13 @@ def plan_commit(
     *,
     owner: Owner,
     terms: Terms,
-    session: Snapshot,
+    snapshot: Snapshot,
     live: Sequence[Held],
 ) -> ClaimPlan:
     refused = next(filter(None, map(_refused, terms.edits)), None)
     if refused is not None:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(refused))
-    tree, graph = session.tree, session.graph
+    tree, graph = snapshot.tree, snapshot.graph
     own = FrozenOrderedSet(held.id for held in live if owns(owner, held=held))
     holds = FrozenOrderedDict(
         (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
@@ -442,7 +442,7 @@ def plan_commit(
         return ClaimPlan(grant=None, conflicts=found, error=None)
     return ClaimPlan(
         grant=Grant(
-            terms=asked, fingerprint=fingerprint(claim, session=session)
+            terms=asked, fingerprint=fingerprint(claim, snapshot=snapshot)
         ),
         conflicts=FrozenList(),
         error=None,
@@ -453,7 +453,7 @@ def plan_claim(
     agent: AgentName,
     *,
     terms: Terms,
-    session: Snapshot,
+    snapshot: Snapshot,
     live: Sequence[Held],
     cap: int,
 ) -> ClaimPlan:
@@ -461,7 +461,7 @@ def plan_claim(
         agent,
         owner=ByName(agent=agent),
         terms=terms,
-        session=session,
+        snapshot=snapshot,
         live=live,
     )
     match planned.grant:
@@ -476,7 +476,7 @@ def plan_claim(
 
 
 def released(
-    held: Held, *, symbols: OrderedSet[SymbolId], session: Snapshot
+    held: Held, *, symbols: OrderedSet[SymbolId], snapshot: Snapshot
 ) -> Held | None:
     subjects = FrozenOrderedSet(map(subject_of, symbols))
     terms = replace(
@@ -496,9 +496,9 @@ def released(
         return None
     if terms == held.terms:
         return held
-    claim = claim_of(held.agent, terms=terms, tree=session.tree)
+    claim = claim_of(held.agent, terms=terms, tree=snapshot.tree)
     return replace(
-        held, terms=terms, fingerprint=fingerprint(claim, session=session)
+        held, terms=terms, fingerprint=fingerprint(claim, snapshot=snapshot)
     )
 
 
@@ -531,8 +531,8 @@ def _concerns(owned: Owned, *, subject: Subject) -> bool:
             return overlaps(subject_of(owned), other=subject)
 
 
-def _touches(owned: Owned, *, claim: Claim, session: Snapshot) -> bool:
-    found = claim_subjects(claim, tree=session.tree, graph=session.graph)
+def _touches(owned: Owned, *, claim: Claim, snapshot: Snapshot) -> bool:
+    found = claim_subjects(claim, tree=snapshot.tree, graph=snapshot.graph)
     return any(
         _concerns(owned, subject=subject)
         for subject in (
@@ -543,13 +543,15 @@ def _touches(owned: Owned, *, claim: Claim, session: Snapshot) -> bool:
 
 
 def touching(
-    owned: Owned, *, live: Sequence[Held], session: Snapshot
+    owned: Owned, *, live: Sequence[Held], snapshot: Snapshot
 ) -> FrozenList[Held]:
     return FrozenList(
         held
         for held in live
         if _touches(
-            owned, claim=hold_of(held, tree=session.tree).claim, session=session
+            owned,
+            claim=hold_of(held, tree=snapshot.tree).claim,
+            snapshot=snapshot,
         )
     )
 

@@ -237,7 +237,7 @@ class FakeApplication:
     reached: Impact = NO_IMPACT
     changes: FrozenList[Change] = field(default_factory=FrozenList["Change"])
     plan: IndexPlan = NO_PLAN
-    session: Snapshot | InvalidPath = UNTRACKED
+    snapshot: Snapshot | InvalidPath = UNTRACKED
     stored: Synced = NOTHING_SYNCED
     recordings: FrozenOrderedDict[RepoPath, Recording] = field(
         default_factory=FrozenOrderedDict["RepoPath", "Recording"]
@@ -261,7 +261,7 @@ class FakeApplication:
 
     def keys(self, *, since: Since | None = None) -> Snapshot | InvalidPath:
         self._called("keys", since)
-        return self.session
+        return self.snapshot
 
     def build_index(self) -> IndexPlan:
         self._called("build_index")

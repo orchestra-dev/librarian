@@ -104,11 +104,11 @@ def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> Snapshot:
     )
 
 
-def _fingerprint(session: Snapshot) -> Key:
-    return fingerprint(_claim(Under(directory=TREE.root)), session=session)
+def _fingerprint(snapshot: Snapshot) -> Key:
+    return fingerprint(_claim(Under(directory=TREE.root)), snapshot=snapshot)
 
 
-def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> Snapshot:
+def _snapshot(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> Snapshot:
     graph = Graph.of(import_graph((), tree=TRACKED_TREE), symbols=(), edges=())
     return Snapshot(
         tree=TRACKED_TREE,
@@ -119,7 +119,7 @@ def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> Snapshot:
 
 
 def _edited(path: str, digest: FileDigest = CHANGED) -> Snapshot:
-    return _session(
+    return _snapshot(
         FrozenOrderedDict(
             (file_path, digest if str(file_path) == path else found)
             for file_path, found in TRACKED.items()
@@ -127,8 +127,8 @@ def _edited(path: str, digest: FileDigest = CHANGED) -> Snapshot:
     )
 
 
-def _reads(session: Snapshot) -> Claim:
-    tree = session.tree
+def _reads(snapshot: Snapshot) -> Claim:
+    tree = snapshot.tree
     return _claim(
         Union(
             parts=FrozenList((
@@ -142,8 +142,8 @@ def _reads(session: Snapshot) -> Claim:
     )
 
 
-def _key(session: Snapshot) -> Key:
-    return fingerprint(_reads(session), session=session)
+def _key(snapshot: Snapshot) -> Key:
+    return fingerprint(_reads(snapshot), snapshot=snapshot)
 
 
 def _checkout(root: Path) -> Checkout:
@@ -192,7 +192,7 @@ def test_checkout_digests_read_each_edited_file_once_and_keying_reads_none(
     write_file(tmp_path, "src/app.py", "edited")
     write_file(tmp_path, "lib/helper.py", "edited")
     opened = _watched(tmp_path)
-    _ = _key(_session(_digests(checkout)))
+    _ = _key(_snapshot(_digests(checkout)))
     assert sorted(
         str(path) for each in opened.calls for path in each.arguments
     ) == ["lib/helper.py", "src/app.py"]
@@ -231,15 +231,15 @@ def test_key_format_and_indexer_versions_change_every_unit_key() -> None:
 
 
 def test_equal_selections_over_equal_content_key_equally() -> None:
-    assert _key(_session()) == _key(_session())
+    assert _key(_snapshot()) == _key(_snapshot())
 
 
 def test_changing_a_selected_nested_file_changes_the_key() -> None:
-    assert _key(_edited("src/deep/inner.py")) != _key(_session())
+    assert _key(_edited("src/deep/inner.py")) != _key(_snapshot())
 
 
 def test_changing_a_listed_file_changes_the_key() -> None:
-    assert _key(_edited("lib/helper.py")) != _key(_session())
+    assert _key(_edited("lib/helper.py")) != _key(_snapshot())
 
 
 def test_content_equal_files_of_different_modes_key_differently() -> None:
@@ -258,13 +258,13 @@ def test_making_a_tracked_file_executable_changes_the_key(
     tmp_path: Path,
 ) -> None:
     checkout = _checkout(tmp_path)
-    before = _key(_session(_digests(checkout)))
+    before = _key(_snapshot(_digests(checkout)))
     (tmp_path / "lib/helper.py").chmod(0o755)
-    assert _key(_session(_digests(checkout))) != before
+    assert _key(_snapshot(_digests(checkout))) != before
 
 
 def test_changing_an_unselected_file_keeps_the_key() -> None:
-    assert _key(_edited("lib/other.py")) == _key(_session())
+    assert _key(_edited("lib/other.py")) == _key(_snapshot())
 
 
 def _listed(digests: Mapping[RepoPath, FileDigest]) -> Snapshot:
@@ -278,19 +278,19 @@ def _listed(digests: Mapping[RepoPath, FileDigest]) -> Snapshot:
     )
 
 
-def _present(session: Snapshot) -> Key:
+def _present(snapshot: Snapshot) -> Key:
     claim = Claim(
         holder=AGENT,
         writes=FrozenList(),
         reads=FrozenList((
             Read(
-                selection=Under(directory=session.tree.root),
+                selection=Under(directory=snapshot.tree.root),
                 aspect=Aspect.PRESENCE,
             ),
         )),
         intent=INTENT,
     )
-    return fingerprint(claim, session=session)
+    return fingerprint(claim, snapshot=snapshot)
 
 
 def test_a_presence_read_keys_which_files_exist_and_not_their_content() -> None:
@@ -314,7 +314,7 @@ def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
         *TRACKED.items(),
         (repo_path("src/new.py"), regular("e5")),
     ))
-    assert _key(_session(untracked)) == _key(_session())
+    assert _key(_snapshot(untracked)) == _key(_snapshot())
 
 
 def test_file_order_does_not_change_the_key() -> None:

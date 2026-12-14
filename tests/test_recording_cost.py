@@ -76,7 +76,7 @@ def _keys(
         edges=FrozenList(starmap(_edge, CALLS)),
         configs=Configs.of(FrozenOrderedDict()),
     )
-    session = Snapshot(
+    snapshot = Snapshot(
         tree=tree,
         graph=graph,
         files=FrozenOrderedDict(
@@ -88,7 +88,7 @@ def _keys(
         Path("/repo"),
         open_application=FakeOpener(
             application=FakeApplication(
-                session=session,
+                snapshot=snapshot,
                 outcomes=outcomes if outcomes is not None else FakeOutcomes(),
             )
         ),

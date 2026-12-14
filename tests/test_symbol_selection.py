@@ -150,7 +150,7 @@ def test_named_finds_a_method_in_a_package_module() -> None:
 
 
 def _closure_keys(seed: Selection) -> FrozenList[Key]:
-    session = Snapshot(
+    snapshot = Snapshot(
         tree=TREE,
         graph=GRAPH,
         files=FrozenOrderedDict(),
@@ -163,7 +163,7 @@ def _closure_keys(seed: Selection) -> FrozenList[Key]:
             Uses(of=seed, within=EVERYTHING, kinds=CALLS),
         )
     )
-    return FrozenList(read_digests(reads, session=session).values())
+    return FrozenList(read_digests(reads, snapshot=snapshot).values())
 
 
 def test_a_closure_from_a_name_keys_like_the_closure_from_its_symbol() -> None:

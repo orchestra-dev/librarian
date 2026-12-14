@@ -653,7 +653,7 @@ class Librarian:
             case tree:
                 return self._linked(tree, status=status)
 
-    def _session(self) -> Snapshot | InvalidPath:
+    def _snapshot(self) -> Snapshot | InvalidPath:
         match self._holding():
             case InvalidPath() as invalid:
                 return invalid
@@ -663,11 +663,11 @@ class Librarian:
     def resolve(
         self, symbols: Sequence[SymbolId]
     ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
-        match self._session():
+        match self._snapshot():
             case InvalidPath() as invalid:
                 return invalid
-            case session:
-                return resolve(symbols, graph=session.graph)
+            case snapshot:
+                return resolve(symbols, graph=snapshot.graph)
 
     def _held(
         self, agent: Identity, *, plan: Planner, opened: Opened
@@ -680,13 +680,16 @@ class Librarian:
         )
         return replace(result, unlinked=opened.unlinked)
 
-    def _tested(self, result: ClaimResult, *, session: Snapshot) -> ClaimResult:
-        writes = granted_writes(result.granted, session=session)
+    def _tested(
+        self, result: ClaimResult, *, snapshot: Snapshot
+    ) -> ClaimResult:
+        writes = granted_writes(result.granted, snapshot=snapshot)
         if not writes:
             return result
         recorded = self.graph.recorded_tests(writes)
         return replace(
-            result, tests=hold_tests(writes, recorded=recorded, session=session)
+            result,
+            tests=hold_tests(writes, recorded=recorded, snapshot=snapshot),
         )
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
@@ -704,7 +707,7 @@ class Librarian:
                         plan=_capped(terms, agent=name_of(agent)),
                         opened=opened,
                     ),
-                    session=opened.session,
+                    snapshot=opened.session,
                 )
 
     def _planned(self, agent: Identity, *, plan: Planner) -> ClaimResult:
@@ -726,16 +729,16 @@ class Librarian:
     ) -> int:
         if not symbols:
             return self.holds.release(agent, revise=dropped)
-        match self._session():
+        match self._snapshot():
             case InvalidPath():
                 return 0
-            case session:
+            case snapshot:
                 return self.holds.release(
                     agent,
                     revise=partial(
                         released,
                         symbols=FrozenOrderedSet(symbols),
-                        session=session,
+                        snapshot=snapshot,
                     ),
                 )
 
@@ -743,24 +746,24 @@ class Librarian:
         return self.holds.holds_for(agent)
 
     def who_owns(self, owned: Owned) -> FrozenList[Held]:
-        match self._session():
+        match self._snapshot():
             case InvalidPath():
                 return FrozenList()
-            case session:
+            case snapshot:
                 return touching(
-                    owned, live=self.holds.active(), session=session
+                    owned, live=self.holds.active(), snapshot=snapshot
                 )
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:
-        match self._session():
+        match self._snapshot():
             case InvalidPath():
                 pass
-            case session:
+            case snapshot:
                 _ = self.holds.drift(
                     partial(
                         since_base,
                         holder=AgentAt(agent=agent, worktree=self._worktree()),
-                        session=session,
+                        snapshot=snapshot,
                         head=self._base(),
                     )
                 )
@@ -880,10 +883,10 @@ class Librarian:
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
         match since:
-            case Since(session=session, changed=changed) if self._same_files(
-                session.tree
+            case Since(session=snapshot, changed=changed) if self._same_files(
+                snapshot.tree
             ):
-                found = self._resynced(session, changed=changed)
+                found = self._resynced(snapshot, changed=changed)
             case _:
                 found = self._opened()
         match found:
@@ -893,18 +896,18 @@ class Librarian:
                 return failed
 
     def _resynced(
-        self, session: Snapshot, *, changed: OrderedSet[RepoPath]
+        self, snapshot: Snapshot, *, changed: OrderedSet[RepoPath]
     ) -> Snapshot | DuplicatePackage:
-        tree = session.tree
+        tree = snapshot.tree
         checkout = self.checkout
         digests = self._digests(tree, status=checkout.status())
-        stale = stale_configs(session, digests=digests)
-        configs = carried(session, fresh=self._decoded(stale, digests=digests))
+        stale = stale_configs(snapshot, digests=digests)
+        configs = carried(snapshot, fresh=self._decoded(stale, digests=digests))
         environment = self._environment()
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
-            case packages if packages != session.graph.packages:
+            case packages if packages != snapshot.graph.packages:
                 return self._keyed(
                     tree,
                     packages=packages,
@@ -914,7 +917,7 @@ class Librarian:
                 )
             case packages:
                 return resynced(
-                    session,
+                    snapshot,
                     rows=self.graph.changed_rows(changed, packages=packages),
                     digests=digests,
                     configs=configs,
@@ -1082,10 +1085,10 @@ class Librarian:
     def _notify(
         self, author: AgentName, *, owner: Owner, edits: Sequence[Edit]
     ) -> int:
-        match self._session():
+        match self._snapshot():
             case InvalidPath():
                 return 0
-            case session:
+            case snapshot:
                 return self.holds.drift(
                     partial(
                         by_others,
@@ -1093,7 +1096,7 @@ class Librarian:
                             agent=author, owner=owner, worktree=self._worktree()
                         ),
                         edits=edits,
-                        session=session,
+                        snapshot=snapshot,
                         base=self._base(),
                     )
                 )
@@ -1212,14 +1215,14 @@ def _within[T](start: Path, *, opened: Callable[[Path], T | None]) -> T | None:
 
 
 def _capped(terms: Terms, *, agent: AgentName) -> Planner:
-    return lambda session, live, cap: plan_claim(
-        agent, terms=terms, session=session, live=live, cap=cap
+    return lambda snapshot, live, cap: plan_claim(
+        agent, terms=terms, snapshot=snapshot, live=live, cap=cap
     )
 
 
 def _uncapped(terms: Terms, *, agent: AgentName, owner: Owner) -> Planner:
-    return lambda session, live, _: plan_commit(
-        agent, owner=owner, terms=terms, session=session, live=live
+    return lambda snapshot, live, _: plan_commit(
+        agent, owner=owner, terms=terms, snapshot=snapshot, live=live
     )
 
 

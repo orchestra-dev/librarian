@@ -53,7 +53,7 @@ STATED: Final = Stated(text="")
 STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"target":{"path":"billing.py"},"aspect":"signature"}],"intent":{"kind":"stated","text":""}}'
 
 
-def _session() -> Snapshot:
+def _snapshot() -> Snapshot:
     tree = file_tree(FrozenList((BILLING_PY,)))
     found = FrozenList(extract(BILLING_PY, source=BILLING.encode()).values())
     return Snapshot(
@@ -64,7 +64,7 @@ def _session() -> Snapshot:
     )
 
 
-SESSION: Final = _session()
+SNAPSHOT: Final = _snapshot()
 
 
 @pytest.fixture
@@ -80,8 +80,8 @@ def _claim(
     reads: Sequence[SymbolId] = (),
     intent: Intent = STATED,
 ) -> ClaimResult:
-    targets = resolve(FrozenList(symbol_ids), graph=SESSION.graph)
-    widening = resolve(FrozenList(reads), graph=SESSION.graph)
+    targets = resolve(FrozenList(symbol_ids), graph=SNAPSHOT.graph)
+    widening = resolve(FrozenList(reads), graph=SNAPSHOT.graph)
     assert isinstance(targets, FrozenOrderedDict)
     assert isinstance(widening, FrozenOrderedDict)
     edits = FrozenList(
@@ -100,7 +100,7 @@ def _claim(
     return store.claim(
         who,
         plan=lambda live, cap: plan_claim(
-            name, terms=terms, session=SESSION, live=live, cap=cap
+            name, terms=terms, snapshot=SNAPSHOT, live=live, cap=cap
         ),
         base=None,
         worktree=WorktreeRoot("repo"),
@@ -108,7 +108,7 @@ def _claim(
 
 
 def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
-    return touching(symbol_id, live=store.active(), session=SESSION)
+    return touching(symbol_id, live=store.active(), snapshot=SNAPSHOT)
 
 
 def _every(_held: Held) -> bool:
@@ -250,7 +250,7 @@ def test_release_drops_the_named_symbols_then_the_rest(
     assert _claim(store, "a", Aspect.BODY, TOTAL, VAT).ok
     assert _claim(store, "a", Aspect.BODY, reads=(INVOICE,)).ok
     named = partial(
-        released, symbols=FrozenOrderedSet((TOTAL,)), session=SESSION
+        released, symbols=FrozenOrderedSet((TOTAL,)), snapshot=SNAPSHOT
     )
     assert store.release(A, revise=named) == 1
     assert [

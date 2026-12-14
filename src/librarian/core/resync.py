@@ -120,13 +120,13 @@ def _stale_edges(
 
 
 def stale_configs(
-    session: Snapshot, *, digests: Mapping[RepoPath, FileDigest]
+    snapshot: Snapshot, *, digests: Mapping[RepoPath, FileDigest]
 ) -> FrozenList[RepoPath]:
     return FrozenList(
         path
-        for path in config_paths(session.tree)
+        for path in config_paths(snapshot.tree)
         if (digest := digests.get(path)) is not None
-        and session.files.get(path) != digest
+        and snapshot.files.get(path) != digest
     )
 
 
@@ -144,27 +144,27 @@ def _carried[T](
     )
 
 
-def carried(session: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
-    paths = config_paths(session.tree)
+def carried(snapshot: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
+    paths = config_paths(snapshot.tree)
     decoded = FrozenOrderedSet(fresh.settings)
     return ConfigFiles(
         settings=_carried(
             paths,
             fresh=fresh.settings,
             decoded=decoded,
-            kept=session.graph.configs.settings,
+            kept=snapshot.graph.configs.settings,
         ),
         manifests=_carried(
             paths,
             fresh=fresh.manifests,
             decoded=decoded,
-            kept=session.manifests,
+            kept=snapshot.manifests,
         ),
     )
 
 
 def resynced(
-    session: Snapshot,
+    snapshot: Snapshot,
     *,
     rows: ChangedRows,
     digests: Mapping[RepoPath, FileDigest],
@@ -173,7 +173,7 @@ def resynced(
     pins: Pins,
     lock: Lock,
 ) -> Snapshot:
-    graph, tree = session.graph, session.tree
+    graph, tree = snapshot.graph, snapshot.tree
     stale = _stale_edges(graph, paths=rows.paths)
     edges = FrozenList(chain(rows.touching, rows.fixtures))
     defines = regrouped(
@@ -222,11 +222,11 @@ def resynced(
         lock=lock,
         pins=pins,
         manifests=configs.manifests,
-        syntax_errors=session.syntax_errors,
+        syntax_errors=snapshot.syntax_errors,
         literals=FrozenOrderedDict((
             *(
                 (src, found)
-                for src, found in session.literals.items()
+                for src, found in snapshot.literals.items()
                 if src.path not in rows.paths
             ),
             *rows.literals.items(),

@@ -118,7 +118,7 @@ EDGES: Final = (
 )
 
 
-def _session(
+def _snapshot(
     *edits: tuple[str, str], declarations: Declarations = DECLARED
 ) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
@@ -162,14 +162,14 @@ MUTMUT: Final = replace(
 )
 
 
-def _test(session: Snapshot, name: str) -> Unit:
-    test = entry(session.graph.by_id, symbol(f"{TESTS}::{name}"))
+def _test(snapshot: Snapshot, name: str) -> Unit:
+    test = entry(snapshot.graph.by_id, symbol(f"{TESTS}::{name}"))
     return Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
 
 
-def _keys(session: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
-    wanted = FrozenOrderedDict((name, _test(session, name)) for name in TESTED)
-    found = unit_keys(FrozenList(wanted.values()), session=session)
+def _keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+    wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
+    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
     return FrozenOrderedDict(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
@@ -178,8 +178,8 @@ def _keys(session: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
 def _rekeyed(
     *edits: tuple[str, str], declarations: Declarations = DECLARED
 ) -> FrozenList[str]:
-    before = _keys(_session(declarations=declarations))
-    after = _keys(_session(*edits, declarations=declarations))
+    before = _keys(_snapshot(declarations=declarations))
+    after = _keys(_snapshot(*edits, declarations=declarations))
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
@@ -213,39 +213,39 @@ def test_a_declared_read_rekeys_the_tests_reaching_its_reader() -> None:
 
 
 def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
-    session = _session()
-    work = entry(session.graph.by_id, symbol(f"{WORKER}::work"))
-    found = candidates(work, session=session)
-    assert found == (_test(session, "test_spawn").subject,)
+    snapshot = _snapshot()
+    work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
+    found = candidates(work, snapshot=snapshot)
+    assert found == (_test(snapshot, "test_spawn").subject,)
 
 
 def test_a_test_declared_to_always_run_has_no_key() -> None:
     plain = symbol(f"{TESTS}::test_plain")
-    session = _session(
+    snapshot = _snapshot(
         declarations=replace(DECLARED, always=FrozenOrderedSet((plain,)))
     )
-    assert entry(_keys(session), "test_plain") == AlwaysRuns(test=plain)
-    assert isinstance(entry(_keys(session), "test_rates"), str)
+    assert entry(_keys(snapshot), "test_plain") == AlwaysRuns(test=plain)
+    assert isinstance(entry(_keys(snapshot), "test_rates"), str)
 
 
 def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
     spawn = symbol(f"{TESTS}::test_spawn")
-    session = _session(
+    snapshot = _snapshot(
         declarations=replace(DECLARED, always=FrozenOrderedSet((spawn,)))
     )
-    work = entry(session.graph.by_id, symbol(f"{WORKER}::work"))
+    work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
     unit = Unit(check=MUTMUT, subject=Mutant(symbol=work, mutation="work__1"))
-    found = unit_keys((unit,), session=session)
+    found = unit_keys((unit,), snapshot=snapshot)
     assert entry(found, unit) == AlwaysRuns(test=spawn)
 
 
 def test_a_declaration_naming_nothing_in_the_checkout_is_misdeclared() -> None:
     gone = symbol(f"{LOAD}::gone")
     declared = replace(DECLARED, always=FrozenOrderedSet((gone,)))
-    assert misdeclared(_session(declarations=declared)) == Misdeclared(
+    assert misdeclared(_snapshot(declarations=declared)) == Misdeclared(
         entry=str(gone), reason="not in the checkout"
     )
-    assert misdeclared(_session()) is None
+    assert misdeclared(_snapshot()) is None
 
 
 def _declarations(text: str) -> Declarations | Misdeclared:

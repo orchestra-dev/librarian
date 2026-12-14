@@ -233,13 +233,13 @@ def test_a_reformatting_config_edit_claims_nothing() -> None:
 
 
 def _keyed(aspect: Aspect, text: str) -> Key:
-    session = Snapshot(
+    snapshot = Snapshot(
         tree=TREE,
         graph=_graph(text),
         files=FrozenOrderedDict(),
         pins=PINS,
     )
-    return fingerprint(_ruff(aspect), session=session)
+    return fingerprint(_ruff(aspect), snapshot=snapshot)
 
 
 def test_a_presence_read_of_settings_keys_which_exist_and_not_their_values() -> (

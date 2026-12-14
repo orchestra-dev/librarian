@@ -132,7 +132,7 @@ def _configs(settings: Iterable[tuple[RepoPath, SettingDigests]]) -> Configs:
     return Configs.of(FrozenOrderedDict(settings))
 
 
-def _session(text: str) -> Snapshot:
+def _snapshot(text: str) -> Snapshot:
     return Snapshot(
         tree=TREE,
         graph=Graph.of(
@@ -162,8 +162,8 @@ def _reading(under: str) -> Claim:
     )
 
 
-def _key(under: str, *, session: Snapshot) -> Key:
-    return fingerprint(_reading(under), session=session)
+def _key(under: str, *, snapshot: Snapshot) -> Key:
+    return fingerprint(_reading(under), snapshot=snapshot)
 
 
 def test_a_key_path_names_tables_items_and_quoted_keys() -> None:
@@ -234,9 +234,9 @@ def test_an_unreadable_config_is_one_setting_of_its_content() -> None:
 
 
 def test_settings_select_what_lies_at_or_below_the_path() -> None:
-    session = _session(CONFIG)
+    snapshot = _snapshot(CONFIG)
     found = select(
-        _under("tool.importlinter"), tree=session.tree, graph=session.graph
+        _under("tool.importlinter"), tree=snapshot.tree, graph=snapshot.graph
     )
     assert found == FrozenOrderedSet((
         Setting(
@@ -247,9 +247,9 @@ def test_settings_select_what_lies_at_or_below_the_path() -> None:
 
 
 def test_a_path_inside_a_value_selects_the_value() -> None:
-    session = _session(CONFIG)
+    snapshot = _snapshot(CONFIG)
     found = select(
-        _under("project.name.deeper"), tree=session.tree, graph=session.graph
+        _under("project.name.deeper"), tree=snapshot.tree, graph=snapshot.graph
     )
     assert FrozenList(found) == FrozenList((
         Setting(file=tracked_file(TREE, PYPROJECT), path=_path("project.name")),
@@ -257,23 +257,25 @@ def test_a_path_inside_a_value_selects_the_value() -> None:
 
 
 def test_an_edit_changes_only_keys_that_read_the_changed_setting() -> None:
-    before, after = _session(CONFIG), _session(LINTER_EDITED)
-    assert _key("tool.importlinter", session=before) != _key(
-        "tool.importlinter", session=after
+    before, after = _snapshot(CONFIG), _snapshot(LINTER_EDITED)
+    assert _key("tool.importlinter", snapshot=before) != _key(
+        "tool.importlinter", snapshot=after
     )
-    assert _key("tool.ruff", session=before) == _key("tool.ruff", session=after)
+    assert _key("tool.ruff", snapshot=before) == _key(
+        "tool.ruff", snapshot=after
+    )
 
 
 def test_reformatting_changes_no_key() -> None:
-    assert _key("tool", session=_session(CONFIG)) == _key(
-        "tool", session=_session(REFORMATTED)
+    assert _key("tool", snapshot=_snapshot(CONFIG)) == _key(
+        "tool", snapshot=_snapshot(REFORMATTED)
     )
 
 
 def test_adding_a_setting_under_the_path_changes_the_key() -> None:
     grown = CONFIG + "\n[tool.importlinter.extra]\nkey = 1\n"
-    assert _key("tool.importlinter", session=_session(CONFIG)) != _key(
-        "tool.importlinter", session=_session(grown)
+    assert _key("tool.importlinter", snapshot=_snapshot(CONFIG)) != _key(
+        "tool.importlinter", snapshot=_snapshot(grown)
     )
 
 
@@ -333,8 +335,8 @@ def test_refreshed_keys_read_the_edited_config() -> None:
             session=before, changed=FrozenOrderedSet((repo_path(PYPROJECT),))
         ),
     )
-    assert after.graph.configs == _session(LINTER_EDITED).graph.configs
-    assert before.graph.configs == _session(CONFIG).graph.configs
+    assert after.graph.configs == _snapshot(LINTER_EDITED).graph.configs
+    assert before.graph.configs == _snapshot(CONFIG).graph.configs
 
 
 def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
@@ -555,22 +557,22 @@ def _by_path(file: str, *, config: str = PYPROJECT) -> ByPath:
     )
 
 
-def _entries(selection: Selection, *, session: Snapshot) -> FrozenList[str]:
+def _entries(selection: Selection, *, snapshot: Snapshot) -> FrozenList[str]:
     return FrozenList(
         str(node.path)
-        for node in select(selection, tree=session.tree, graph=session.graph)
+        for node in select(selection, tree=snapshot.tree, graph=snapshot.graph)
         if isinstance(node, Setting)
     )
 
 
-def _ignores_key(file: str, *, session: Snapshot) -> Key:
+def _ignores_key(file: str, *, snapshot: Snapshot) -> Key:
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=_by_path(file), aspect=Aspect.BODY),)),
         intent=Stated(text="check"),
     )
-    return fingerprint(claim, session=session)
+    return fingerprint(claim, snapshot=snapshot)
 
 
 @pytest.mark.parametrize(
@@ -589,7 +591,7 @@ def test_path_keyed_entries_apply_to_the_files_their_globs_match(
     file: str, config: str, entries: Sequence[str]
 ) -> None:
     found = _entries(
-        _by_path(file, config=config), session=_ignores_session(IGNORES)
+        _by_path(file, config=config), snapshot=_ignores_session(IGNORES)
     )
     table = "tool.ruff.lint.per-file-ignores"
     assert found == FrozenList(f"{table}.{entry}" for entry in entries)
@@ -597,33 +599,33 @@ def test_path_keyed_entries_apply_to_the_files_their_globs_match(
 
 def test_by_path_keeps_a_table_without_entries() -> None:
     empty = "[tool.ruff.lint.per-file-ignores]\n"
-    found = _entries(_by_path("src/a.py"), session=_ignores_session(empty))
+    found = _entries(_by_path("src/a.py"), snapshot=_ignores_session(empty))
     assert found == FrozenList(("tool.ruff.lint.per-file-ignores",))
 
 
 def test_editing_a_path_entry_changes_only_keys_of_files_it_matches() -> None:
     before, after = _ignores_session(IGNORES), _ignores_session(TESTS_EDITED)
-    assert _ignores_key("tests/test_a.py", session=before) != _ignores_key(
-        "tests/test_a.py", session=after
+    assert _ignores_key("tests/test_a.py", snapshot=before) != _ignores_key(
+        "tests/test_a.py", snapshot=after
     )
-    assert _ignores_key("src/a.py", session=before) == _ignores_key(
-        "src/a.py", session=after
+    assert _ignores_key("src/a.py", snapshot=before) == _ignores_key(
+        "src/a.py", snapshot=after
     )
 
 
 def test_editing_a_star_entry_changes_keys_of_files_in_nested_folders() -> None:
     before, after = _ignores_session(WIDE), _ignores_session(WIDE_EDITED)
-    assert _ignores_key("tests/a/b.py", session=before) != _ignores_key(
-        "tests/a/b.py", session=after
+    assert _ignores_key("tests/a/b.py", snapshot=before) != _ignores_key(
+        "tests/a/b.py", snapshot=after
     )
-    assert _ignores_key("src/a.py", session=before) == _ignores_key(
-        "src/a.py", session=after
+    assert _ignores_key("src/a.py", snapshot=before) == _ignores_key(
+        "src/a.py", snapshot=after
     )
 
 
 @pytest.mark.parametrize("file", FILES)
 def test_a_negated_entry_applies_to_every_file(file: str) -> None:
-    found = _entries(_by_path(file), session=_ignores_session(WIDE))
+    found = _entries(_by_path(file), snapshot=_ignores_session(WIDE))
     assert 'tool.ruff.lint.per-file-ignores."!src/**"' in found
 
 
@@ -679,11 +681,11 @@ def _by_field(file: str) -> ByField:
 
 
 def _field_paths(file: str, *, text: str) -> FrozenList[str | None]:
-    session = _exceptions_session(text)
+    snapshot = _exceptions_session(text)
     return FrozenList(
         part.fields.get(ConfigKey("path"))
         for node in select(
-            _by_field(file), tree=session.tree, graph=session.graph
+            _by_field(file), tree=snapshot.tree, graph=snapshot.graph
         )
         if isinstance(node, Setting)
         for part in node.path.parts
@@ -700,7 +702,7 @@ def _exception_key(file: str, *, text: str) -> Key:
         )),
         intent=Stated(text="check"),
     )
-    return fingerprint(claim, session=_exceptions_session(text))
+    return fingerprint(claim, snapshot=_exceptions_session(text))
 
 
 @pytest.mark.parametrize(

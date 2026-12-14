@@ -85,7 +85,7 @@ FILES: Final = (("a.py", "1a"), ("b.py", "2b"), ("tests/test_a.py", "3c"))
 AGENT: Final = Agent(name=AgentName("lint"))
 
 
-def _session() -> Snapshot:
+def _snapshot() -> Snapshot:
     paths = parse_paths(FrozenList(path for path, _ in FILES))
     assert not isinstance(paths, InvalidPath)
     tree = file_tree(paths)
@@ -114,7 +114,7 @@ def _opened(application: FakeApplication) -> Keys:
 
 
 def _keys() -> Keys:
-    return _opened(FakeApplication(session=_session()))
+    return _opened(FakeApplication(snapshot=_snapshot()))
 
 
 def _exactly(keys: Keys, *texts: str) -> Union:
@@ -159,7 +159,7 @@ def _read_key(keys: Keys, reads: Sequence[Read]) -> Key:
         reads=FrozenList(reads),
         intent=Stated(text="check"),
     )
-    return fingerprint(claim, session=keys.session)
+    return fingerprint(claim, snapshot=keys.session)
 
 
 def _key(keys: Keys, selection: Selection) -> Key:
@@ -234,7 +234,7 @@ OPENING: Final = FrozenList((
 
 
 def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
-    application = FakeApplication(session=_session())
+    application = FakeApplication(snapshot=_snapshot())
     opener = FakeOpener(application=application)
     _ = Keys.at(ROOT, open_application=opener)
     (opened,) = opener.opened
@@ -244,7 +244,7 @@ def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
 
 
 def test_many_keys_refresh_the_graph_once() -> None:
-    application = FakeApplication(session=_session())
+    application = FakeApplication(snapshot=_snapshot())
     keys = _opened(application)
     selection = _reaching(keys)
     for _ in range(3):
@@ -259,7 +259,7 @@ def _synced(digest: str) -> Synced:
 
 
 def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
-    application = FakeApplication(session=_session(), stored=_synced("1a"))
+    application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
     edited = replace(application, stored=_synced("9z"))
     refreshed = replace(keys, librarian=edited).refreshed()
@@ -280,7 +280,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
 
 
 def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
-    application = FakeApplication(session=_session(), stored=_synced("1a"))
+    application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
     grown = Synced(
         index=None,
@@ -294,54 +294,56 @@ SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
 
 
 def _defined() -> Snapshot:
-    session = _session()
+    snapshot = _snapshot()
     found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
     graph = replace(
-        session.graph,
+        snapshot.graph,
         defines=FrozenOrderedDict((
             (repo_path("a.py"), FrozenOrderedSet(found)),
         )),
     )
-    return replace(session, graph=graph)
+    return replace(snapshot, graph=graph)
 
 
-def _subjects(session: Snapshot, file: File) -> FrozenList[Symbol]:
-    found = session.symbols_in(file)
+def _subjects(snapshot: Snapshot, file: File) -> FrozenList[Symbol]:
+    found = snapshot.symbols_in(file)
     assert not isinstance(found, Untracked)
     return found
 
 
 def test_the_symbols_in_a_file_include_its_module_body() -> None:
-    session = _defined()
+    snapshot = _defined()
     assert FrozenList(
         str(found.id)
-        for found in _subjects(session, tracked_file(session.tree, "a.py"))
+        for found in _subjects(snapshot, tracked_file(snapshot.tree, "a.py"))
     ) == FrozenList(("a.py::f", "a.py::<toplevel>"))
 
 
 def test_a_file_without_symbols_is_one_whole_file_subject() -> None:
-    session = _defined()
-    assert session.symbols_in(tracked_file(session.tree, "b.py")) == FrozenList((
+    snapshot = _defined()
+    assert snapshot.symbols_in(
+        tracked_file(snapshot.tree, "b.py")
+    ) == FrozenList((
         symbols.File(path=repo_path("b.py"), content=Digest("2b")),
     ))
 
 
 def test_the_owner_of_a_line_is_the_innermost_subject_holding_it() -> None:
-    session = _defined()
-    file = tracked_file(session.tree, "a.py")
+    snapshot = _defined()
+    file = tracked_file(snapshot.tree, "a.py")
     subjects = FrozenOrderedDict(
-        (found.id, found) for found in _subjects(session, file)
+        (found.id, found) for found in _subjects(snapshot, file)
     )
-    assert session.owner(file, line=5) == entry(subjects, symbol("a.py::f"))
-    assert session.owner(file, line=1) == entry(
+    assert snapshot.owner(file, line=5) == entry(subjects, symbol("a.py::f"))
+    assert snapshot.owner(file, line=1) == entry(
         subjects, symbol("a.py::<toplevel>")
     )
 
 
 def test_a_file_the_session_has_no_content_for_is_untracked() -> None:
-    session = _defined()
-    file = tracked_file(session.tree, "b.py")
-    gone = replace(session, files=FrozenOrderedDict())
+    snapshot = _defined()
+    file = tracked_file(snapshot.tree, "b.py")
+    gone = replace(snapshot, files=FrozenOrderedDict())
     assert gone.symbols_in(file) == Untracked(path=file.path)
     assert gone.owner(file, line=1) == Untracked(path=file.path)
 
@@ -355,10 +357,10 @@ def _configured(ignored: str) -> Keys:
         ("uv.lock", '[[package]]\nname = "b"\nversion = "1"\n'),
     ))
     tree = file_tree(FrozenList(map(repo_path, (*texts, "a.py", "b.py"))))
-    session = _defined()
+    snapshot = _defined()
     graph = Graph.of(
         import_graph((), tree=tree),
-        symbols=FrozenList(session.graph.symbols),
+        symbols=FrozenList(snapshot.graph.symbols),
         edges=(),
         configs=Configs.of(
             FrozenOrderedDict(
@@ -374,12 +376,12 @@ def _configured(ignored: str) -> Keys:
         ),
     )
     digests = FrozenOrderedDict((
-        *session.files.items(),
+        *snapshot.files.items(),
         *((repo_path(path), regular(text)) for path, text in texts.items()),
     ))
     return _opened(
         FakeApplication(
-            session=Snapshot(tree=tree, graph=graph, files=digests, pins=PINS)
+            snapshot=Snapshot(tree=tree, graph=graph, files=digests, pins=PINS)
         )
     )
 

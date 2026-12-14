@@ -556,9 +556,9 @@ def _digest(
     return Key(sha256(encoded).hexdigest())
 
 
-def _flat_digest(read: Read, *, session: Snapshot) -> Key:
-    graph = session.graph
-    nodes = select(read.selection, tree=session.tree, graph=graph)
+def _flat_digest(read: Read, *, snapshot: Snapshot) -> Key:
+    graph = snapshot.graph
+    nodes = select(read.selection, tree=snapshot.tree, graph=graph)
     presence = read.aspect is Aspect.PRESENCE
     symbols = FrozenOrderedSet(
         _hashed(symbol, aspect=read.aspect, graph=graph)
@@ -567,7 +567,7 @@ def _flat_digest(read: Read, *, session: Snapshot) -> Key:
     files = FrozenOrderedDict(
         (str(file.path), digest)
         for file in (() if presence else files_of(nodes))
-        if (digest := session.files.get(file.path)) is not None
+        if (digest := snapshot.files.get(file.path)) is not None
     )
     present = FrozenOrderedSet(
         str(node)
@@ -626,11 +626,11 @@ def _lock_document(
     return str(setting.file.path), str(setting.path), digest
 
 
-def _own(symbol_id: SymbolId, *, aspect: Aspect, session: Snapshot) -> str:
-    graph = session.graph
+def _own(symbol_id: SymbolId, *, aspect: Aspect, snapshot: Snapshot) -> str:
+    graph = snapshot.graph
     symbol = graph.by_id[symbol_id]
     locks = locked_settings(
-        FrozenOrderedSet((symbol,)), tree=session.tree, graph=graph
+        FrozenOrderedSet((symbol,)), tree=snapshot.tree, graph=graph
     )
     return dumps(
         (
@@ -645,9 +645,9 @@ def _own(symbol_id: SymbolId, *, aspect: Aspect, session: Snapshot) -> str:
 
 
 def _walked(
-    reads: Iterable[Read], *, session: Snapshot
+    reads: Iterable[Read], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Read, _Walked]:
-    tree, graph = session.tree, session.graph
+    tree, graph = snapshot.tree, snapshot.graph
     rooted_reads = FrozenOrderedDict(
         (read, found)
         for read in reads
@@ -678,7 +678,7 @@ def _walked(
 
 
 def _merkles(
-    walked: Iterable[_Walked], *, session: Snapshot
+    walked: Iterable[_Walked], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[_Over, Merkle[SymbolId]]:
     by_over = group(FrozenList((each.over, each) for each in walked))
     return FrozenOrderedDict(
@@ -687,7 +687,7 @@ def _merkles(
             merkle(
                 (start for each in walks for start in each.starts),
                 links=next(iter(walks)).links,
-                own=partial(_own, aspect=over.aspect, session=session),
+                own=partial(_own, aspect=over.aspect, snapshot=snapshot),
             ),
         )
         for over, walks in by_over.items()
@@ -721,17 +721,17 @@ def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
 
 
 def read_digests(
-    reads: Sequence[Read], *, session: Snapshot
+    reads: Sequence[Read], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Read, Key]:
     unique = FrozenOrderedSet(reads)
-    walked = _walked(unique, session=session)
-    merkles = _merkles(walked.values(), session=session)
+    walked = _walked(unique, snapshot=snapshot)
+    merkles = _merkles(walked.values(), snapshot=snapshot)
     return FrozenOrderedDict(
         (
             read,
             _closure_digest(found, merkles=merkles)
             if (found := walked.get(read)) is not None
-            else _flat_digest(read, session=session),
+            else _flat_digest(read, snapshot=snapshot),
         )
         for read in unique
     )
@@ -745,14 +745,14 @@ def digested[R](
     )
 
 
-def fingerprint(claim: Claim, *, session: Snapshot) -> Key:
+def fingerprint(claim: Claim, *, snapshot: Snapshot) -> Key:
     return _digest(
         _Document(
             holder=_AgentDocument(agent=claim.holder.name),
             reads=FrozenList(
                 sorted(
                     FrozenOrderedSet(
-                        read_digests(claim.reads, session=session).values()
+                        read_digests(claim.reads, snapshot=snapshot).values()
                     )
                 )
             ),
@@ -761,5 +761,5 @@ def fingerprint(claim: Claim, *, session: Snapshot) -> Key:
     )
 
 
-def drifted(hold: Hold, *, session: Snapshot) -> bool:
-    return fingerprint(hold.claim, session=session) != hold.fingerprint
+def drifted(hold: Hold, *, snapshot: Snapshot) -> bool:
+    return fingerprint(hold.claim, snapshot=snapshot) != hold.fingerprint

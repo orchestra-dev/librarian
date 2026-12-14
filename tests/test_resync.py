@@ -70,7 +70,7 @@ def _resyncs_like_a_fresh_graph(
     assert changed == FrozenOrderedSet(repo_path(path) for path in edits)
     assert isinstance(changed, FrozenOrderedSet)
     rows = graph.changed_rows(changed, packages=NO_PACKAGES)
-    session = Snapshot(
+    snapshot = Snapshot(
         tree=repo.tree,
         graph=before,
         files=FrozenOrderedDict(),
@@ -78,7 +78,7 @@ def _resyncs_like_a_fresh_graph(
         literals=literals,
     )
     after = resynced(
-        session,
+        snapshot,
         rows=rows,
         digests=FrozenOrderedDict(),
         configs=ConfigFiles(
@@ -127,7 +127,7 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
 ) -> None:
     repo = recorded_repo("billing", tmp_path / "graph.db")
     broken = FrozenOrderedSet((repo_path("billing.py"),))
-    session = Snapshot(
+    snapshot = Snapshot(
         tree=repo.tree,
         graph=repo.graph_of(),
         files=FrozenOrderedDict(),
@@ -135,7 +135,7 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
         syntax_errors=broken,
     )
     after = resynced(
-        session,
+        snapshot,
         rows=repo.graph.changed_rows(broken, packages=NO_PACKAGES),
         digests=FrozenOrderedDict(),
         configs=ConfigFiles(

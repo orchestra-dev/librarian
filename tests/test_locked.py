@@ -185,7 +185,7 @@ def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
     ).third_party
 
 
-def _session(
+def _snapshot(
     locks: Mapping[str, str], *, environment: Environment = INSTALLED
 ) -> Snapshot:
     return Snapshot(
@@ -231,8 +231,8 @@ def _symbol_locked(text: str) -> Locked:
 def _selected(
     path: str, *, environment: Environment = INSTALLED
 ) -> FrozenOrderedSet[str]:
-    session = _session(LOCKFILES, environment=environment)
-    found = select(_locked(path), tree=session.tree, graph=session.graph)
+    snapshot = _snapshot(LOCKFILES, environment=environment)
+    found = select(_locked(path), tree=snapshot.tree, graph=snapshot.graph)
     return FrozenOrderedSet(
         f"{setting.file.path}:{setting.path}"
         for setting in found
@@ -258,7 +258,9 @@ def _keyed(
         reads=FrozenList((Read(selection=locked, aspect=Aspect.BODY),)),
         intent=Stated(text="check"),
     )
-    return fingerprint(claim, session=_session(locks, environment=environment))
+    return fingerprint(
+        claim, snapshot=_snapshot(locks, environment=environment)
+    )
 
 
 def _party(ecosystem: Ecosystem, *names: str) -> FrozenOrderedSet[ThirdParty]:
@@ -378,7 +380,7 @@ def test_a_closure_reads_the_lock_entries_of_the_packages_it_reaches() -> None:
     ))
     models = _closure("pkg/src/pkg/models.py")
     assert _keyed(models, locks=LOCKFILES) != _keyed(models, locks=bumped)
-    graph = _session(LOCKFILES).graph
+    graph = _snapshot(LOCKFILES).graph
     assert settings_of(select(models, tree=TREE, graph=graph)) == select(
         Locked(of=models), tree=TREE, graph=graph
     )

@@ -163,7 +163,7 @@ def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
     )
 
 
-def _session(
+def _snapshot(
     texts: Mapping[str, str],
     *,
     edges: Sequence[Edge],
@@ -186,7 +186,7 @@ def _keys(
     outcomes: FakeOutcomes | None = None,
     syntax_errors: Iterable[str] = (),
 ) -> Keys:
-    session = _session(
+    snapshot = _snapshot(
         FrozenOrderedDict((*TEXTS.items(), *edits)),
         edges=edges,
         syntax_errors=syntax_errors,
@@ -195,7 +195,7 @@ def _keys(
         ROOT,
         open_application=FakeOpener(
             application=FakeApplication(
-                session=session,
+                snapshot=snapshot,
                 outcomes=outcomes if outcomes is not None else FakeOutcomes(),
             )
         ),

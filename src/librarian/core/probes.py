@@ -153,9 +153,9 @@ def _shadows(
     ))
 
 
-def _imported(selection: Selection, *, session: Snapshot) -> Probe:
-    graph = session.graph
-    nodes = select(selection, tree=session.tree, graph=graph)
+def _imported(selection: Selection, *, snapshot: Snapshot) -> Probe:
+    graph = snapshot.graph
+    nodes = select(selection, tree=snapshot.tree, graph=graph)
     importers = FrozenOrderedSet((
         *(symbol.id.path for symbol in symbols_of(nodes)),
         *(file.path for file in files_of(nodes)),
@@ -181,8 +181,8 @@ def _presence(
     return Presence.ABSENT
 
 
-def _listed(directory: RepoPath, *, session: Snapshot) -> Probe:
-    match session.tree.directory(directory):
+def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
+    match snapshot.tree.directory(directory):
         case Directory(children=children):
             return Probe(
                 paths=FrozenOrderedSet(child.path for child in children)
@@ -191,34 +191,34 @@ def _listed(directory: RepoPath, *, session: Snapshot) -> Probe:
             return Probe(paths=FrozenOrderedSet((directory,)))
 
 
-def _probe(lookup: Lookup, *, session: Snapshot) -> Probe:
+def _probe(lookup: Lookup, *, snapshot: Snapshot) -> Probe:
     match lookup:
         case Probe():
             return lookup
         case Listing(directory=directory):
-            return _listed(directory, session=session)
+            return _listed(directory, snapshot=snapshot)
         case ImportProbes(of=of):
-            return _imported(of, session=session)
+            return _imported(of, snapshot=snapshot)
         case _:
             assert_never(lookup)
 
 
 def _lookup_digest(
-    lookup: Lookup, *, trees: Container[RepoPath], session: Snapshot
+    lookup: Lookup, *, trees: Container[RepoPath], snapshot: Snapshot
 ) -> Key:
     found = sorted(
-        (str(path), _presence(path, files=session.files, trees=trees))
-        for path in _probe(lookup, session=session).paths
+        (str(path), _presence(path, files=snapshot.files, trees=trees))
+        for path in _probe(lookup, snapshot=snapshot).paths
     )
     encoded = dumps(found, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
 
 
 def lookup_digests(
-    lookups: Sequence[Lookup], *, session: Snapshot
+    lookups: Sequence[Lookup], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Lookup, Key]:
-    trees = session.trees
+    trees = snapshot.trees
     return FrozenOrderedDict(
-        (lookup, _lookup_digest(lookup, trees=trees, session=session))
+        (lookup, _lookup_digest(lookup, trees=trees, snapshot=snapshot))
         for lookup in FrozenOrderedSet(lookups)
     )

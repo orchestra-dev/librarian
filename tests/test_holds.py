@@ -93,7 +93,7 @@ def _graph(symbols: Sequence[Symbol]) -> Graph:
     return Graph.of(import_graph((), tree=TREE), symbols=symbols, edges=EDGES)
 
 
-def _session(
+def _snapshot(
     symbols: Sequence[Symbol] = SYMBOLS,
     digests: Mapping[RepoPath, FileDigest] = DIGESTS,
 ) -> Snapshot:
@@ -105,11 +105,11 @@ def _session(
     )
 
 
-SESSION: Final = _session()
+SNAPSHOT: Final = _snapshot()
 USES_OF_RUN: Final = Uses(
     of=Union(parts=FrozenList((One(symbol=RUN),))), within=all_symbols(TREE)
 )
-GRAPH: Final = SESSION.graph
+GRAPH: Final = SNAPSHOT.graph
 
 
 def _claim(agent: Agent, target: Symbol, aspect: Aspect) -> Claim:
@@ -131,7 +131,7 @@ def _hold(claim: Claim) -> Hold:
     return Hold(
         id=HoldId(1),
         claim=claim,
-        fingerprint=fingerprint(claim, session=SESSION),
+        fingerprint=fingerprint(claim, snapshot=SNAPSHOT),
         base=Commit("base"),
     )
 
@@ -151,7 +151,7 @@ def _subjects(claim: Claim) -> ClaimSubjects:
 
 
 def _changed(target: Symbol, changed: Symbol) -> Snapshot:
-    return _session(
+    return _snapshot(
         FrozenList(changed if found == target else found for found in SYMBOLS)
     )
 
@@ -332,7 +332,7 @@ def test_a_hold_drifts_when_a_read_symbol_changes_signature(
 ) -> None:
     changed = replace(HELPER, signature=Digest(f"{HELPER.signature}{digest}"))
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
-    assert drifted(hold, session=_changed(HELPER, changed))
+    assert drifted(hold, snapshot=_changed(HELPER, changed))
 
 
 @given(strategies.text(min_size=1))
@@ -341,7 +341,7 @@ def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
 ) -> None:
     changed = replace(LEAF, signature=Digest(f"{LEAF.signature}{digest}"))
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
-    assert not drifted(hold, session=_changed(LEAF, changed))
+    assert not drifted(hold, snapshot=_changed(LEAF, changed))
 
 
 @given(strategies.sampled_from(SYMBOLS), strategies.text(min_size=1))
@@ -354,7 +354,7 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
             _claim(ALICE, RUN, Aspect.BODY), wider=(_read(One(symbol=target)),)
         )
     )
-    assert not drifted(hold, session=_changed(target, changed))
+    assert not drifted(hold, snapshot=_changed(target, changed))
 
 
 def test_a_hold_drifts_when_a_read_file_changes() -> None:
@@ -368,8 +368,8 @@ def test_a_hold_drifts_when_a_read_file_changes() -> None:
         *DIGESTS.items(),
         (file.path, regular("edited")),
     ))
-    assert not drifted(hold, session=SESSION)
-    assert drifted(hold, session=_session(digests=edited))
+    assert not drifted(hold, snapshot=SNAPSHOT)
+    assert drifted(hold, snapshot=_snapshot(digests=edited))
 
 
 def test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature() -> (
@@ -377,26 +377,26 @@ def test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature() -> (
 ):
     changed = replace(MODEL, signature=Digest("changed"))
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
-    assert not drifted(hold, session=_changed(MODEL, changed))
+    assert not drifted(hold, snapshot=_changed(MODEL, changed))
 
 
-def _keyed(aspect: Aspect, target: Symbol, session: Snapshot) -> Key:
+def _keyed(aspect: Aspect, target: Symbol, snapshot: Snapshot) -> Key:
     claim = Claim(
         holder=ALICE,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=One(symbol=target), aspect=aspect),)),
         intent=INTENT,
     )
-    return fingerprint(claim, session=session)
+    return fingerprint(claim, snapshot=snapshot)
 
 
 def test_a_body_change_changes_a_body_read_and_not_a_signature_read() -> None:
     changed = _changed(HELPER, replace(HELPER, body=Digest("edited")))
     assert _keyed(Aspect.BODY, HELPER, changed) != _keyed(
-        Aspect.BODY, HELPER, SESSION
+        Aspect.BODY, HELPER, SNAPSHOT
     )
     assert _keyed(Aspect.SIGNATURE, HELPER, changed) == _keyed(
-        Aspect.SIGNATURE, HELPER, SESSION
+        Aspect.SIGNATURE, HELPER, SNAPSHOT
     )
 
 
@@ -406,22 +406,22 @@ def test_a_presence_read_of_a_symbol_ignores_its_signature_and_body() -> None:
         replace(HELPER, signature=Digest("edited"), body=Digest("edited")),
     )
     assert _keyed(Aspect.PRESENCE, HELPER, changed) == _keyed(
-        Aspect.PRESENCE, HELPER, SESSION
+        Aspect.PRESENCE, HELPER, SNAPSHOT
     )
 
 
 def test_adding_a_method_changes_a_members_read() -> None:
     method = replace(_symbol("src/b.py::Model.save"), parent=MODEL.id)
-    added = _session(FrozenList((*SYMBOLS, method)))
+    added = _snapshot(FrozenList((*SYMBOLS, method)))
     assert _keyed(Aspect.MEMBERS, MODEL, added) != _keyed(
-        Aspect.MEMBERS, MODEL, SESSION
+        Aspect.MEMBERS, MODEL, SNAPSHOT
     )
 
 
 def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
     indexed = replace(PINS, index=Indexed(commands=FrozenList()))
-    assert not drifted(hold, session=replace(SESSION, pins=indexed))
+    assert not drifted(hold, snapshot=replace(SNAPSHOT, pins=indexed))
 
 
 def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:

@@ -69,7 +69,7 @@ def _digest(text: str) -> Digest:
     return Digest(sha256(text.encode()).hexdigest())
 
 
-def _session() -> Snapshot:
+def _snapshot() -> Snapshot:
     parsed = FrozenOrderedDict(
         (repo_path(text), source) for text, source in SOURCES.items()
     )
@@ -110,14 +110,14 @@ def _named(written: SymbolId, *recorded: RecordedTest) -> FrozenList[str]:
     found = hold_tests(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
-        session=_session(),
+        snapshot=_snapshot(),
     )
     return FrozenList(map(str, found))
 
 
 def test_a_body_hold_writes_its_symbol() -> None:
-    session = _session()
-    triple = entry(session.graph.by_id, symbol("calc.py::triple"))
+    snapshot = _snapshot()
+    triple = entry(snapshot.graph.by_id, symbol("calc.py::triple"))
     terms = Terms(
         edits=FrozenList((Edit(target=triple, aspect=Aspect.BODY),)),
         reads=FrozenList(),
@@ -133,7 +133,7 @@ def test_a_body_hold_writes_its_symbol() -> None:
         expires_at=0.0,
     )
     assert granted_writes(
-        FrozenList((held,)), session=session
+        FrozenList((held,)), snapshot=snapshot
     ) == FrozenOrderedSet((triple.id,))
 
 

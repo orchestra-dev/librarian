@@ -171,7 +171,7 @@ EDGES: Final = (
 )
 
 
-def _session(*edits: tuple[str, str]) -> Snapshot:
+def _snapshot(*edits: tuple[str, str]) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
     found = FrozenList(
@@ -242,21 +242,21 @@ PYTEST: Final = _tool("pytest")
 MUTMUT: Final = replace(_tool("mutmut"), reach=Composed(by=PYTEST))
 
 
-def _test(session: Snapshot, name: str) -> Unit:
-    test = entry(session.graph.by_id, symbol(f"{TESTS}::{name}"))
+def _test(snapshot: Snapshot, name: str) -> Unit:
+    test = entry(snapshot.graph.by_id, symbol(f"{TESTS}::{name}"))
     return Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
 
 
-def _test_keys(session: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
-    wanted = FrozenOrderedDict((name, _test(session, name)) for name in TESTED)
-    found = unit_keys(FrozenList(wanted.values()), session=session)
+def _test_keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+    wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
+    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
     return FrozenOrderedDict(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
 
 
 def _rekeyed(*edits: tuple[str, str]) -> FrozenList[str]:
-    before, after = _test_keys(_session()), _test_keys(_session(*edits))
+    before, after = _test_keys(_snapshot()), _test_keys(_snapshot(*edits))
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
@@ -268,9 +268,9 @@ def _calc(old: str, new: str) -> tuple[str, str]:
 
 
 def test_test_functions_key_alike_over_unchanged_files() -> None:
-    keys = _test_keys(_session())
+    keys = _test_keys(_snapshot())
     assert all(isinstance(key, str) for key in keys.values())
-    assert keys == _test_keys(_session())
+    assert keys == _test_keys(_snapshot())
 
 
 def test_a_body_edit_rekeys_the_tests_whose_closure_reaches_it() -> None:
@@ -363,30 +363,30 @@ def test_a_package_no_test_reaches_rekeys_no_test() -> None:
     assert _rekeyed(_bumped("ruff", version="0.1")) == ()
 
 
-def _mutant(session: Snapshot, *, occurrence: int = 0) -> Unit:
-    found = entry(session.graph.by_id, symbol(f"{CALC}::double"))
+def _mutant(snapshot: Snapshot, *, occurrence: int = 0) -> Unit:
+    found = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
     mutation = Mutation(change=DOUBLED, occurrence=occurrence)
     return Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
 
 
 def _mutant_key(*edits: tuple[str, str], occurrence: int = 0) -> UnitKey:
-    session = _session(*edits)
-    unit = _mutant(session, occurrence=occurrence)
-    return entry(unit_keys((unit,), session=session), unit)
+    snapshot = _snapshot(*edits)
+    unit = _mutant(snapshot, occurrence=occurrence)
+    return entry(unit_keys((unit,), snapshot=snapshot), unit)
 
 
 def test_a_mutants_candidates_are_the_tests_whose_closure_reaches_it() -> None:
-    session = _session()
-    double = entry(session.graph.by_id, symbol(f"{CALC}::double"))
-    found = candidates(double, session=session)
-    assert found == (_test(session, "test_double").subject,)
+    snapshot = _snapshot()
+    double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
+    found = candidates(double, snapshot=snapshot)
+    assert found == (_test(snapshot, "test_double").subject,)
 
 
 def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
-    session = _session()
-    triple = entry(session.graph.by_id, symbol(f"{CALC}::triple"))
-    found = candidates(triple, session=session)
-    assert found == FrozenList(_test(session, name).subject for name in TESTED)
+    snapshot = _snapshot()
+    triple = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
+    found = candidates(triple, snapshot=snapshot)
+    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:
@@ -424,11 +424,11 @@ def test_a_repeated_change_is_named_by_its_occurrence() -> None:
     )
 
 
-def _tripled(session: Snapshot) -> MutantKeys:
-    found = entry(session.graph.by_id, symbol(f"{CALC}::triple"))
+def _tripled(snapshot: Snapshot) -> MutantKeys:
+    found = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
     mutation = Mutation(change=TRIPLED, occurrence=0)
     unit = Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
-    keys = entry(mutant_keys((unit,), session=session), unit)
+    keys = entry(mutant_keys((unit,), snapshot=snapshot), unit)
     assert isinstance(keys, MutantKeys)
     return keys
 
@@ -436,13 +436,13 @@ def _tripled(session: Snapshot) -> MutantKeys:
 def _kept(
     fate: Callable[[Snapshot], Fate], *edits: tuple[str, str]
 ) -> Kept | None:
-    before = _session()
+    before = _snapshot()
     noted = noting({_tripled(before): fate(before)}, commit=Commit("c1"))
-    return kept(_tripled(_session(*edits)), noted=noted)
+    return kept(_tripled(_snapshot(*edits)), noted=noted)
 
 
-def _killed(session: Snapshot) -> Fate:
-    return Killed(by=_test(session, "test_double"))
+def _killed(snapshot: Snapshot) -> Fate:
+    return Killed(by=_test(snapshot, "test_double"))
 
 
 def _survived(_: Snapshot) -> Fate:
@@ -455,7 +455,7 @@ def _timed_out(_: Snapshot) -> Fate:
 
 def test_a_kill_is_kept_while_another_candidate_changes() -> None:
     kept_kill = _kept(_killed, (TESTS, BOX_EDITED))
-    assert kept_kill == Killed(by=_test(_session(), "test_double"))
+    assert kept_kill == Killed(by=_test(_snapshot(), "test_double"))
 
 
 def test_a_changed_killing_test_reruns_the_mutant() -> None:
@@ -475,19 +475,19 @@ def test_a_timeout_is_never_kept() -> None:
 
 
 def test_a_test_reach_on_a_file_comes_back_unsupported() -> None:
-    session = _session()
-    subject = InFile(file=tracked_file(session.tree, TESTS))
+    snapshot = _snapshot()
+    subject = InFile(file=tracked_file(snapshot.tree, TESTS))
     unit = Unit(check=PYTEST, subject=subject)
-    assert unit_keys((unit,), session=session) == FrozenOrderedDict((
+    assert unit_keys((unit,), snapshot=snapshot) == FrozenOrderedDict((
         (unit, Unsupported(reach=Recorded(), subject=subject)),
     ))
 
 
 def _named(*edits: tuple[str, str]) -> UnitKey:
-    session = _session(*edits)
-    file = tracked_file(session.tree, TESTS)
+    snapshot = _snapshot(*edits)
+    file = tracked_file(snapshot.tree, TESTS)
     unit = Unit(check=PYTEST, subject=NamedTest(file=file, name=""))
-    return entry(unit_keys((unit,), session=session), unit)
+    return entry(unit_keys((unit,), snapshot=snapshot), unit)
 
 
 def test_a_named_test_file_keys_by_what_its_definitions_reach() -> None:
