@@ -1269,15 +1269,19 @@ def callers_at(environment: Mapping[str, str]) -> CallerStore:
     return CallerStore(path=callers_path(environment))
 
 
-def _root(start: Path) -> Path | None:
-    found = Checkout.at(start)
+def _root(start: Path, *, environment: Mapping[str, str]) -> Path | None:
+    found = Checkout.at(start, environment=environment)
     return found.root if found is not None else None
 
 
 def committed_by(
-    session: Session, *, callers: CallerStore, start: Path
+    session: Session,
+    *,
+    callers: CallerStore,
+    start: Path,
+    environment: Mapping[str, str],
 ) -> Identity:
-    match _root(start):
+    match _root(start, environment=environment):
         case None:
             return session
         case root:
@@ -1285,7 +1289,7 @@ def committed_by(
                 (
                     caller.agent
                     for caller in callers.recent(session.id)
-                    if _root(Path(caller.cwd)) == root
+                    if _root(Path(caller.cwd), environment=environment) == root
                 ),
                 session,
             )

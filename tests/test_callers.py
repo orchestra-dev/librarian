@@ -80,11 +80,31 @@ def test_a_session_commits_as_its_subagent_last_seen_in_the_worktree(
     later.record_caller(
         Caller(tool_use=ToolUseId("toolu_2"), cwd=str(lane / "sub"), agent=LANE)
     )
-    assert committed_by(session, callers=later, start=lane) == LANE
-    assert committed_by(session, callers=later, start=repo) == main
-    assert committed_by(session, callers=later, start=other) == session
+    assert (
+        committed_by(
+            session, callers=later, start=lane, environment=FrozenOrderedDict()
+        )
+        == LANE
+    )
+    assert (
+        committed_by(
+            session, callers=later, start=repo, environment=FrozenOrderedDict()
+        )
+        == main
+    )
+    assert (
+        committed_by(
+            session, callers=later, start=other, environment=FrozenOrderedDict()
+        )
+        == session
+    )
     stranger = Session(id=SessionId("t"))
-    assert committed_by(stranger, callers=later, start=lane) == stranger
+    assert (
+        committed_by(
+            stranger, callers=later, start=lane, environment=FrozenOrderedDict()
+        )
+        == stranger
+    )
 
 
 def test_the_latest_caller_in_the_worktree_commits(
@@ -96,4 +116,9 @@ def test_the_latest_caller_in_the_worktree_commits(
     later.record_caller(
         Caller(tool_use=ToolUseId("toolu_2"), cwd=str(repo), agent=session)
     )
-    assert committed_by(session, callers=later, start=repo) == session
+    assert (
+        committed_by(
+            session, callers=later, start=repo, environment=FrozenOrderedDict()
+        )
+        == session
+    )

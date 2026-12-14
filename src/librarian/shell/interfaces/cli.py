@@ -267,7 +267,10 @@ def _committing(
     match command, _fallback(environment):
         case GateCommand(repo=repo), Session() as session:
             return committed_by(
-                session, callers=callers_at(environment), start=Path(repo)
+                session,
+                callers=callers_at(environment),
+                start=Path(repo),
+                environment=environment,
             )
         case _, found:
             return found
