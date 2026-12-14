@@ -20,6 +20,7 @@ from librarian.core.tree import File, Role
 from librarian.core.units import (
     Check,
     Composed,
+    EveryMutation,
     InFile,
     InPart,
     Interface,
@@ -186,7 +187,8 @@ def _file_units(keys: Keys, file: File) -> Iterator[Unit]:
     if file.role is Role.SOURCE and isinstance(symbols, FrozenList):
         for symbol in symbols:
             yield Unit(
-                check=MUTMUT, subject=Mutant(symbol=symbol, mutation="*")
+                check=MUTMUT,
+                subject=Mutant(symbol=symbol, mutation=EveryMutation()),
             )
 
 

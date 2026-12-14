@@ -110,7 +110,8 @@ def _keys(repo: Path) -> tuple[UnitKey, UnitKey]:
     amount = entry(graph.by_id, symbol("billing.py::Invoice.amount"))
     case = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
     mutant = Unit(
-        check=MUTMUT, subject=units.Mutant(symbol=amount, mutation="0")
+        check=MUTMUT,
+        subject=units.Mutant(symbol=amount, mutation=units.EveryMutation()),
     )
     found = opened.unit_keys((case, mutant))
     return entry(found, case), entry(found, mutant)
