@@ -1,8 +1,9 @@
 from contextlib import contextmanager
-from fcntl import LOCK_EX, flock
+from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from typing import Final
 lazy from collections.abc import Generator, Mapping
+lazy from io import BufferedReader
 lazy from os import stat_result
 
 CACHE_ENV: Final = "XDG_CACHE_HOME"
@@ -40,3 +41,22 @@ def waiting(lock: Path) -> Generator[None]:
     with lock.open("ab") as held:
         flock(held, LOCK_EX)
         yield
+
+
+def _free(held: BufferedReader) -> bool:
+    try:
+        flock(held, LOCK_EX | LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+@contextmanager
+def claimed(lock: Path) -> Generator[bool]:
+    try:
+        held = lock.open("rb")
+    except OSError:
+        yield False
+        return
+    with held:
+        yield _free(held)

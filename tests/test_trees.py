@@ -1,11 +1,13 @@
 from dataclasses import field
+from fcntl import LOCK_EX, flock
 from hashlib import blake2b
 from pathlib import Path, PurePosixPath
+from shutil import rmtree
 from typing import Final, final
 
 from hypothesis import settings
 from pygit2 import Repository
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.hermetic import (
@@ -13,6 +15,7 @@ from librarian.core.hermetic import (
     InsideRepository,
     Scratch,
     TreeRun,
+    stale_copies,
     tree_run,
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
@@ -160,6 +163,63 @@ def test_a_lost_manifest_rebuilds_the_tree_from_scratch(tmp_path: Path) -> None:
     _ = (tree.path / "tree.json").write_text("not json")
     assert _synced(tree).copied == len(TRACKED) + 1
     assert not (tree.root / "stray.py").exists()
+
+
+def test_a_sync_names_the_checkout_its_copy_belongs_to(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    tree = _tree(root, cache=tmp_path / "cache")
+    _ = _synced(tree)
+    named = (tree.path / "checkout").read_text()
+    assert named == (root / ".git").resolve().as_posix()
+
+
+def test_only_copies_whose_named_checkout_is_gone_are_stale() -> None:
+    owners = FrozenOrderedDict[str, PurePosixPath | None]((
+        ("gone", PurePosixPath("/gone/.git")),
+        ("kept", PurePosixPath("/kept/.git")),
+        ("unnamed", None),
+    ))
+    existing = FrozenOrderedSet((PurePosixPath("/kept/.git"),))
+    assert stale_copies(owners, existing=existing) == FrozenOrderedSet((
+        "gone",
+    ))
+
+
+def _deleted_checkout(tmp_path: Path, *, cache: Path) -> TrackedTree:
+    tree = _tree(_repo(tmp_path / "deleted"), cache=cache)
+    _ = _synced(tree)
+    rmtree(tmp_path / "deleted")
+    return tree
+
+
+def test_a_sync_removes_the_copies_of_checkouts_that_are_gone(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    gone = _deleted_checkout(tmp_path, cache=cache)
+    kept = _tree(_repo(tmp_path / "kept"), cache=cache)
+    _ = _synced(kept)
+    unnamed = gone.path.with_name("unnamed")
+    (unnamed / "tree").mkdir(parents=True)
+    current = _tree(_repo(tmp_path / "current"), cache=cache)
+    _ = _synced(current)
+    assert FrozenOrderedSet(
+        path.name for path in gone.path.parent.iterdir()
+    ) == (FrozenOrderedSet((kept.path.name, current.path.name, "unnamed")))
+
+
+def test_a_sync_leaves_a_gone_checkouts_copy_another_process_holds(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    gone = _deleted_checkout(tmp_path, cache=cache)
+    current = _tree(_repo(tmp_path / "current"), cache=cache)
+    with (gone.path / "tree.lock").open("rb") as held:
+        flock(held, LOCK_EX)
+        _ = _synced(current)
+    assert (gone.path / "tree.json").is_file()
 
 
 def test_a_tree_inside_a_repository_is_refused(tmp_path: Path) -> None:

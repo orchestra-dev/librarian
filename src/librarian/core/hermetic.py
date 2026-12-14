@@ -1,7 +1,8 @@
 from pathlib import PurePosixPath
 from typing import Final, final
+lazy from collections.abc import Container, Mapping
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 HERMETIC_PLUGIN: Final = "librarian_hermetic"
@@ -90,4 +91,16 @@ def tree_run(
             ("HYPOTHESIS_STORAGE_DIRECTORY", str(scratch.hypothesis)),
             *_plugin(plugins).items(),
         )),
+    )
+
+
+def stale_copies(
+    owners: Mapping[str, PurePosixPath | None],
+    *,
+    existing: Container[PurePosixPath],
+) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        name
+        for name, checkout in owners.items()
+        if checkout is not None and checkout not in existing
     )

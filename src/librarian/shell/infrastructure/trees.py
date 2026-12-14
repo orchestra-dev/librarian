@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from hashlib import blake2b
 from importlib.resources import as_file, files
-from os import fspath
+from os import fsdecode, fspath
 from pathlib import Path, PurePosixPath
 from shlex import split
 from shutil import copyfile, rmtree
@@ -23,6 +23,7 @@ from librarian.core.hermetic import (
     Scratch,
     TreeRun,
     Unrunnable,
+    stale_copies,
     tree_run,
 )
 from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
@@ -30,6 +31,7 @@ from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.environment import installed, venv_listing
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
+    claimed,
     lstat_optional,
     read_optional,
     waiting,
@@ -50,6 +52,8 @@ EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
+CHECKOUT: Final = "checkout"
+LOCK: Final = "tree.lock"
 
 
 @final
@@ -147,6 +151,34 @@ def _has_hypothesis(venv: Path) -> bool:
     return any(venv.glob(HYPOTHESIS))
 
 
+def _owner(copy: Path) -> PurePosixPath | None:
+    data = read_optional(copy / CHECKOUT)
+    return PurePosixPath(fsdecode(data)) if data else None
+
+
+def _present(checkout: PurePosixPath | None) -> bool:
+    return checkout is None or Path(checkout).is_dir()
+
+
+def _removed_copy(copy: Path) -> None:
+    with claimed(copy / LOCK) as free:
+        if free and not _present(_owner(copy)):
+            rmtree(copy, ignore_errors=True)
+
+
+def _swept(trees: Path) -> None:
+    owners = FrozenOrderedDict(
+        (copy.name, _owner(copy)) for copy in trees.iterdir() if copy.is_dir()
+    )
+    existing = FrozenOrderedSet(
+        checkout
+        for checkout in owners.values()
+        if checkout is not None and _present(checkout)
+    )
+    for name in stale_copies(owners, existing=existing):
+        _removed_copy(trees / name)
+
+
 @contextmanager
 def _scratch(runs: Path) -> Generator[Scratch]:
     runs.mkdir(parents=True, exist_ok=True)
@@ -160,6 +192,10 @@ def _scratch(runs: Path) -> Generator[Scratch]:
         rmtree(folder, ignore_errors=True)
 
 
+def _git_dir(repository: Repository) -> Path:
+    return Path(repository.path).resolve()
+
+
 @final
 @record
 class TrackedTree:
@@ -171,7 +207,7 @@ class TrackedTree:
     def of(
         cls, repository: Repository, *, environment: Mapping[str, str]
     ) -> TrackedTree:
-        git_dir = Path(repository.path).resolve().as_posix()
+        git_dir = _git_dir(repository).as_posix()
         digest = blake2b(git_dir.encode(), digest_size=DIGEST_SIZE).hexdigest()
         return cls(
             repository=repository,
@@ -238,6 +274,11 @@ class TrackedTree:
         )
         _ = staging.replace(self._manifest)
 
+    def _named(self) -> None:
+        staging = self.path / "checkout.tmp"
+        _ = staging.write_bytes(fspath(_git_dir(self.repository)).encode())
+        _ = staging.replace(self.path / CHECKOUT)
+
     def _current(self) -> FrozenOrderedDict[str, stat_result]:
         workdir = Path(self.repository.workdir)
         return FrozenOrderedDict(
@@ -257,6 +298,7 @@ class TrackedTree:
         return Placed(path=path, stamp=_stamp(found)) if placed else None
 
     def _synced(self) -> TreeSync:
+        self._named()
         known = self._known()
         if not known:
             rmtree(self.root, ignore_errors=True)
@@ -284,8 +326,10 @@ class TrackedTree:
         if _within_repository(self.path):
             return InsideRepository(path=PurePosixPath(self.path))
         self.root.mkdir(parents=True, exist_ok=True)
-        with waiting(self.path / "tree.lock"):
-            return self._synced()
+        with waiting(self.path / LOCK):
+            synced = self._synced()
+        _swept(self.path.parent)
+        return synced
 
     def _environment(self) -> Path | EnvironmentFailed:
         arguments = FrozenList(split(UV_SYNC))
