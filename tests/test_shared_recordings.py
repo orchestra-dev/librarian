@@ -28,7 +28,8 @@ from librarian.shell.application import (
 )
 from librarian.shell.infrastructure.notes import KINDS, sync
 from librarian.shell.interfaces.library import Keys
-from tests.program import billing_index, librarian_at, make_repo, write_index
+from tests.program import librarian_at, make_repo, write_index
+from tests.scip_fixtures import billing_index
 from tests.support import FakeCode, commit, entry, symbol
 lazy from librarian.core.reaches import UnitKey
 
