@@ -40,11 +40,13 @@ from librarian.core.symbols import (
 )
 from librarian.core.units import (
     Composed,
+    EveryMutation,
     InFile,
     InPart,
     Interface,
     Local,
     Mutant,
+    Mutation,
     NamedTest,
     Recorded,
     RuleCode,
@@ -71,6 +73,8 @@ AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)
+
+EVERY_MUTATION: Final = "*"
 
 
 class Aspect(StrEnum):
@@ -477,8 +481,19 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
             return FrozenList(("test", str(test.id), *cases))
         case NamedTest(file=file, name=name):
             return FrozenList(("named", str(file.path), name))
-        case Mutant(symbol=symbol, mutation=mutation):
-            return FrozenList(("mutant", str(symbol.id), mutation))
+        case Mutant(symbol=symbol, mutation=EveryMutation()):
+            return FrozenList(("mutant", str(symbol.id), EVERY_MUTATION))
+        case Mutant(
+            symbol=symbol,
+            mutation=Mutation(change=change, occurrence=occurrence),
+        ):
+            return FrozenList((
+                "mutant",
+                str(symbol.id),
+                change.replaced,
+                change.replacement,
+                str(occurrence),
+            ))
         case _:
             assert_never(subject)
 

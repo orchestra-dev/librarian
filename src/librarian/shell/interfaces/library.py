@@ -10,15 +10,18 @@ from std.record import record
 
 from librarian.core import keys, selection, symbols
 from librarian.core.keys import KeySession
+from librarian.core.mutants import kept, noting
 from librarian.core.packages import DuplicatePackage
-from librarian.core.reaches import unit_keys
+from librarian.core.reaches import mutant_keys, unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
+lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted, Observed
-lazy from librarian.core.reaches import UnitKey
+lazy from librarian.core.reaches import UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
@@ -144,3 +147,23 @@ class Keys:
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[Unit, UnitKey]:
         return unit_keys(FrozenList(units), session=self.session)
+
+    def mutant_keys(
+        self, units: Iterable[Unit]
+    ) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
+        return mutant_keys(FrozenList(units), session=self.session)
+
+    def kept(
+        self, keyed: Mapping[Unit, MutantKeys]
+    ) -> FrozenOrderedDict[Unit, Kept | None]:
+        noted = self.outcomes(
+            key for keys in keyed.values() for key in keys.noted
+        )
+        return FrozenOrderedDict(
+            (unit, kept(keys, noted=noted)) for unit, keys in keyed.items()
+        )
+
+    def observe_fates(
+        self, fates: Mapping[MutantKeys, Fate], *, commit: Commit
+    ) -> None:
+        self.observe_all(noting(fates, commit=commit))
