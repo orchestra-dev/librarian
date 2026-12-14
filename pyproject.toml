@@ -12,6 +12,7 @@ dependencies = [
     "tree-sitter-rust>=0.23",
     "pygit2>=1.21",
     "pydantic>=2.14",
+    "typeshed-client>=2.15.0",
 ]
 
 [project.optional-dependencies]

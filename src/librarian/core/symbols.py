@@ -56,6 +56,7 @@ class SymbolKind(StrEnum):
     CONTRACT = auto()
     CONSTANT = auto()
     ALIAS = auto()
+    TYPE_PARAMETER = auto()
     TOPLEVEL = auto()
     FILE = auto()
 
