@@ -115,11 +115,16 @@ def _arguments(expression: Node) -> FrozenList[Node]:
 
 
 def _keyword(argument: Node) -> tuple[str, Node] | None:
-    name = argument.child_by_field_name("name")
-    value = argument.child_by_field_name("value")
-    if argument.type != "keyword_argument" or name is None or value is None:
+    if argument.type != "keyword_argument":
         return None
-    return text(name), value
+    match (
+        argument.child_by_field_name("name"),
+        argument.child_by_field_name("value"),
+    ):
+        case (Node() as name, Node() as value):
+            return text(name), value
+        case _:
+            return None
 
 
 def _keywords(expression: Node) -> FrozenOrderedDict[str, Node]:
