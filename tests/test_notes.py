@@ -1,5 +1,4 @@
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
 from hashlib import sha1
 from time import perf_counter
 from typing import Final, final
@@ -41,23 +40,12 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
-from librarian.core.recordings import (
-    CaseId,
-    CaseName,
-    CaseRecording,
-    FileName,
-    ModuleName,
-    Recording,
-    module_name,
-)
+from librarian.core.recordings import CaseRecording, Recording
 from librarian.core.symbols import Position, Span
 from librarian.shell.infrastructure.notes import (
     ACCESS_USER,
-    CASE_WIRE,
-    MODULE_WIRE,
     OBSERVED_WIRE,
     OUTCOMES,
-    RECORDINGS,
     UNSIGNED_HTTPS,
     Connection,
     Log,
@@ -77,16 +65,6 @@ from tests.fakes import CallLog, FakeOpener, call
 from tests.support import module_ran, repo_path, symbol, symbols
 
 WRITER: Final = Signature("t", "t@example.com")
-RECORDINGS_REF: Final = "refs/notes/librarian-recordings"
-RAN: Final = '"symbols":["billing.py::total"],"opened":["rates.json"]'
-CASES: Final = (
-    '"cases":[{"test":"tests/test_billing.py::test_total","case":"cents",'
-    '"body":"2b","ran":[0],"opened":[0]}]}'
-)
-NOTED: Final = (
-    f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN},'
-    f"{CASES}"
-)
 LATEST: Final = Kind(name="latest", merge=Replace())
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 NUMBERS: Final = TypeAdapter(int)
@@ -170,7 +148,6 @@ def _case(test: str, *, case: str | None, body: str) -> CaseRecording:
         body=Digest(body),
         symbols=FrozenOrderedSet(symbols("billing.py::total")),
         opened=FrozenOrderedSet((repo_path("rates.json"),)),
-        fingerprint=Digest(""),
     )
 
 
@@ -187,40 +164,8 @@ NOTED_RECORDING: Final = Recording(
 )
 
 
-def _named(case: CaseRecording, *, module: str = "4d") -> CaseName:
-    return CaseName(
-        test=case.test, case=case.case, body=case.body, module=Digest(module)
-    )
-
-
-def test_each_test_case_reads_back_by_its_test_case_and_bodies(
-    clones: Clones,
-) -> None:
-    store = RecordingNotes(repository=clones.ours)
-    store.put(FrozenList((NOTED_RECORDING,)))
-    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
-    assert store.case(_named(PLAIN)) == FrozenList((PLAIN,))
-    assert store.module(
-        ModuleName(path=repo_path(TEST_FILE), body=Digest("4d"))
-    ) == FrozenList((NOTED_RECORDING.module,))
-
-
-def test_a_test_file_lists_its_recorded_cases_for_its_content(
-    clones: Clones,
-) -> None:
-    store = RecordingNotes(repository=clones.ours)
-    store.put(FrozenList((NOTED_RECORDING,)))
-    path = repo_path(TEST_FILE)
-    assert store.cases(FileName(path=path, content=Digest("1a"))) == (
-        FrozenList(
-            CaseId(test=each.test, case=each.case) for each in (CENTS, PLAIN)
-        )
-    )
-    assert store.cases(FileName(path=path, content=Digest("9z"))) is None
-
-
 def _history(repository: Repository) -> int:
-    tip = _tip(repository, RECORDINGS)
+    tip = _tip(repository, RUNS)
     return sum(1 for _ in repository.walk(tip)) if tip is not None else 0
 
 
@@ -238,22 +183,6 @@ def test_a_session_notes_all_its_recordings_in_one_notes_commit(
     store.put(FrozenList((NOTED_RECORDING,)))
     store.put(FrozenList((other, NOTED_RECORDING)))
     assert _history(clones.ours) == TWO
-    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
-    assert store.module(module_name(other.module)) == FrozenList((
-        other.module,
-    ))
-
-
-def test_recordings_of_a_case_from_two_trees_are_both_kept(
-    clones: Clones,
-) -> None:
-    store = RecordingNotes(repository=clones.ours)
-    other = replace(CENTS, fingerprint=Digest("other tree"))
-    store.put(FrozenList((NOTED_RECORDING,)))
-    store.put(
-        FrozenList((replace(NOTED_RECORDING, cases=FrozenList((other,))),))
-    )
-    assert store.case(_named(CENTS)) == FrozenList((CENTS, other))
 
 
 def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
@@ -262,38 +191,6 @@ def test_writing_the_same_recording_twice_adds_nothing(clones: Clones) -> None:
     tip = _tip(clones.ours, RUNS)
     store.put(FrozenList((NOTED_RECORDING,)))
     assert _tip(clones.ours, RUNS) == tip
-    assert store.case(_named(CENTS)) == FrozenList((CENTS,))
-
-
-def test_a_test_case_reads_as_absent_once_its_body_or_module_changes(
-    clones: Clones,
-) -> None:
-    store = RecordingNotes(repository=clones.ours)
-    store.put(FrozenList((NOTED_RECORDING,)))
-    edited = CaseName(
-        test=CENTS.test, case=CENTS.case, body=Digest("5e"), module=Digest("4d")
-    )
-    assert store.case(edited) == FrozenList()
-    assert store.case(_named(CENTS, module="6f")) == FrozenList()
-    other = CaseName(
-        test=CENTS.test, case="dollars", body=CENTS.body, module=Digest("4d")
-    )
-    assert store.case(other) == FrozenList()
-    assert (
-        store.module(ModuleName(path=repo_path(TEST_FILE), body=Digest("6f")))
-        == FrozenList()
-    )
-
-
-def test_a_recording_noted_per_test_file_reads_as_absent(
-    clones: Clones,
-) -> None:
-    about = _about(clones.ours, "test file")
-    _ = clones.ours.create_note(NOTED, WRITER, WRITER, about, RECORDINGS_REF)
-    cases = Single(repository=clones.ours, kind=RECORDINGS, wire=CASE_WIRE)
-    modules = Single(repository=clones.ours, kind=RECORDINGS, wire=MODULE_WIRE)
-    assert cases.get(about) is None
-    assert modules.get(about) is None
 
 
 def test_a_single_keeps_the_last_value_put(clones: Clones) -> None:
@@ -389,8 +286,7 @@ def test_an_unreachable_remote_is_refused(
 
 
 def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
-    about = _about(clones.ours, "test file")
-    _ = clones.ours.create_note(NOTED, WRITER, WRITER, about, RECORDINGS_REF)
+    RecordingNotes(repository=clones.ours).put(FrozenList((NOTED_RECORDING,)))
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync"),
@@ -399,7 +295,7 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
         )
         == OK
     )
-    assert _tip(clones.remote, RECORDINGS) == _tip(clones.ours, RECORDINGS)
+    assert _tip(clones.remote, RUNS) == _tip(clones.ours, RUNS)
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync", "nowhere"),
@@ -478,7 +374,10 @@ def test_a_fetch_takes_synced_notes_and_leaves_the_remote(
     assert _latest(clones.ours).get(theirs) == 1
     assert _latest(clones.ours).get(ours) == TWO
     assert _runs(clones.ours).get(theirs) == FrozenList((3,))
-    assert clones.ours.references.get(f"{RECORDINGS_REF}-incoming") is None
+    assert (
+        clones.ours.references.get("refs/notes/librarian-latest-incoming")
+        is None
+    )
 
 
 def test_a_fetch_from_a_remote_without_notes_changes_nothing(

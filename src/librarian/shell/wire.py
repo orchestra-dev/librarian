@@ -1,7 +1,6 @@
 from functools import lru_cache
 from types import GenericAlias
 from typing import Annotated, Final, Literal, assert_never, final, get_args
-lazy from collections.abc import Sequence
 
 from pydantic import (
     AfterValidator,
@@ -14,14 +13,13 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
 from librarian.core.recordings import (
-    CaseId,
     CaseName,
     CaseRecording,
     ModuleRecording,
@@ -376,24 +374,6 @@ class WireCaseRun:
     module: Digest
     symbols: Listed[WireId]
     opened: Listed[WirePath]
-    fingerprint: Digest
-
-    @property
-    def name(self) -> CaseName:
-        return CaseName(
-            test=self.test, case=self.case, body=self.body, module=self.module
-        )
-
-    @property
-    def recording(self) -> CaseRecording:
-        return CaseRecording(
-            test=self.test,
-            case=self.case,
-            body=self.body,
-            symbols=FrozenOrderedSet(self.symbols),
-            opened=FrozenOrderedSet(self.opened),
-            fingerprint=self.fingerprint,
-        )
 
 
 def wire_case(name: CaseName, *, ran: CaseRecording) -> WireCaseRun:
@@ -404,7 +384,6 @@ def wire_case(name: CaseName, *, ran: CaseRecording) -> WireCaseRun:
         module=name.module,
         symbols=FrozenList(ran.symbols),
         opened=FrozenList(ran.opened),
-        fingerprint=ran.fingerprint,
     )
 
 
@@ -415,52 +394,6 @@ class WireModuleRun:
     body: Digest
     symbols: Listed[WireId]
     opened: Listed[WirePath]
-    fingerprint: Digest
-
-    @property
-    def recording(self) -> ModuleRecording:
-        return ModuleRecording(
-            path=self.path,
-            body=self.body,
-            symbols=FrozenOrderedSet(self.symbols),
-            opened=FrozenOrderedSet(self.opened),
-            fingerprint=self.fingerprint,
-        )
-
-
-@final
-@record
-class WireCaseId:
-    test: WireId
-    case: str | None
-
-    @property
-    def case_id(self) -> CaseId:
-        return CaseId(test=self.test, case=self.case)
-
-
-@final
-@record
-class WireFileCases:
-    path: WirePath
-    content: Digest
-    cases: Listed[WireCaseId]
-
-    @property
-    def case_ids(self) -> FrozenList[CaseId]:
-        return FrozenList(each.case_id for each in self.cases)
-
-
-def wire_file_cases(
-    path: RepoPath, *, content: Digest, cases: Sequence[CaseId]
-) -> WireFileCases:
-    return WireFileCases(
-        path=path,
-        content=content,
-        cases=FrozenList(
-            WireCaseId(test=each.test, case=each.case) for each in cases
-        ),
-    )
 
 
 def wire_module(module: ModuleRecording) -> WireModuleRun:
@@ -469,7 +402,6 @@ def wire_module(module: ModuleRecording) -> WireModuleRun:
         body=module.body,
         symbols=FrozenList(module.symbols),
         opened=FrozenList(module.opened),
-        fingerprint=module.fingerprint,
     )
 
 

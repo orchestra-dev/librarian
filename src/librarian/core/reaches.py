@@ -1,32 +1,41 @@
 from typing import Final, assert_never
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 
 from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
-from librarian.core.recordings import (
-    case_name,
-    named_case,
-    named_test,
-    reads_for_case,
-    reads_for_named,
-)
+from librarian.core.recordings import file_cases, pytest_file
 from librarian.core.selection import (
     Closure,
     Defines,
     Exactly,
     One,
+    Reached,
+    Settings,
     Under,
     Union,
     UnknownName,
     Unparsed,
     Uses,
     all_symbols,
+    conftests,
+    enclosing,
+    package_inits,
+    reaching,
     unknown_names,
     unparsed_in,
 )
-from librarian.core.tree import Directory, NotADirectory, Untracked
+from librarian.core.settings import ROOT_KEY, ConfigKey, Named
+from librarian.core.symbols import TOPLEVEL, SymbolId
+from librarian.core.tree import (
+    Directory,
+    File,
+    NotADirectory,
+    Segment,
+    Untracked,
+)
 from librarian.core.units import (
     Check,
     Composed,
@@ -42,23 +51,26 @@ from librarian.core.units import (
     RuleTool,
     TestCase,
     Unit,
-    UnknownTest,
     Unsupported,
     Whole,
 )
 lazy from librarian.core.keys import Key, KeySession
-lazy from librarian.core.recordings import (
-    CaseName,
-    CaseRan,
-    CaseRecording,
-    Recording,
-)
-lazy from librarian.core.selection import Graph
-lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.selection import Graph, Selection
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
 
 SIGNATURES: Final = FrozenOrderedSet((Site.SIGNATURE,))
+PYTEST_SECTION: Final = ROOT_KEY.child(Named(name=ConfigKey("tool"))).child(
+    Named(name=ConfigKey("pytest"))
+)
+PYTEST_CONFIGS: Final = FrozenOrderedSet((
+    Segment("pyproject.toml"),
+    Segment("pytest.ini"),
+    Segment("tox.ini"),
+    Segment("setup.cfg"),
+))
+WHOLE_FILE: Final = ""
 
 
 def _rule_reads(rule: Rule, *, tree: FileTree) -> FrozenList[Read]:
@@ -161,14 +173,72 @@ def _interface(
             assert_never(subject)
 
 
-def _recorded(
-    subject: Subject, *, ran: CaseRan | None, session: KeySession
+def _toplevel(path: RepoPath, *, graph: Graph) -> FrozenList[One]:
+    return FrozenList(
+        One(symbol=found)
+        for found in (graph.by_id.get(SymbolId(path=path, qualname=TOPLEVEL)),)
+        if found is not None
+    )
+
+
+def _config_read(file: File) -> Read:
+    match file.path.parts:
+        case [*_, "pyproject.toml"]:
+            return Read(
+                selection=Settings(of=Exactly(file=file), under=PYTEST_SECTION),
+                aspect=Aspect.BODY,
+            )
+        case _:
+            return Read(selection=Exactly(file=file), aspect=Aspect.BODY)
+
+
+def _pytest_setup(file: File, *, session: KeySession) -> FrozenList[Read]:
+    tree = session.tree
+    return FrozenList(
+        _config_read(found)
+        for path in enclosing(file.path, names=PYTEST_CONFIGS, tree=tree)
+        if isinstance(found := tree.file(path), File)
+    )
+
+
+def _test_reads(
+    seed: Selection, *, file: File | None, session: KeySession
+) -> FrozenList[Read]:
+    tree, graph = session.tree, session.graph
+    setup = (
+        _setup_paths(file, tree=tree)
+        if file is not None
+        else FrozenOrderedSet[RepoPath]()
+    )
+    seeds = FrozenList((
+        seed,
+        *(each for path in setup for each in _toplevel(path, graph=graph)),
+    ))
+    return FrozenList((
+        Read(selection=Reached(of=Union(parts=seeds)), aspect=Aspect.BODY),
+        *(
+            _pytest_setup(file, session=session)
+            if file is not None
+            else FrozenList[Read]()
+        ),
+    ))
+
+
+def _tested(
+    subject: Subject, *, session: KeySession
 ) -> FrozenList[Read] | Unsupported:
     match subject:
         case TestCase(test=test):
-            return reads_for_case(test, ran=ran, session=session)
+            found = session.tree.file(test.id.path)
+            return _test_reads(
+                One(symbol=test),
+                file=found if isinstance(found, File) else None,
+                session=session,
+            )
         case NamedTest(file=file):
-            return reads_for_named(file, ran=ran, session=session)
+            return _test_reads(
+                Defines(of=Exactly(file=file)), file=file, session=session
+            )
         case Whole() | InPart() | InFile() | Mutant():
             return Unsupported(reach=Recorded(), subject=subject)
         case _:
@@ -179,7 +249,7 @@ type Unreached = Unsupported | Untracked | NotADirectory
 
 
 def _reached(
-    unit: Unit, *, ran: CaseRan | None, session: KeySession
+    unit: Unit, *, session: KeySession
 ) -> FrozenList[Read] | Unreached:
     match reach := unit.check.reach:
         case Local():
@@ -187,33 +257,17 @@ def _reached(
         case Interface():
             return _interface(unit.subject, tree=session.tree)
         case Recorded():
-            return _recorded(unit.subject, ran=ran, session=session)
+            return _tested(unit.subject, session=session)
         case Composed():
             return _composed(reach, subject=unit.subject)
         case _:
             assert_never(reach)
 
 
-def recorded_case(unit: Unit, *, graph: Graph) -> CaseName | None:
-    match unit:
-        case Unit(
-            check=Check(reach=Recorded()),
-            subject=TestCase(test=test, case=case),
-        ):
-            return case_name(test, case=case, graph=graph)
-        case Unit(
-            check=Check(reach=Recorded()),
-            subject=NamedTest(file=file, name=name),
-        ):
-            return named_case(file, name=name, graph=graph)
-        case _:
-            return None
-
-
 def unit_reads(
-    unit: Unit, *, ran: CaseRan | None, session: KeySession
+    unit: Unit, *, session: KeySession
 ) -> FrozenList[Read] | Unreached:
-    match _reached(unit, ran=ran, session=session):
+    match _reached(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case reached:
@@ -223,58 +277,71 @@ def unit_reads(
             ))
 
 
-def _covered(unit: Unit) -> SymbolId | None:
-    match unit.check.reach, unit.subject:
-        case Composed(), Mutant(symbol=symbol):
-            return symbol.id
-        case _:
-            return None
+def _setup_paths(file: File, *, tree: FileTree) -> FrozenOrderedSet[RepoPath]:
+    return FrozenOrderedSet((
+        *conftests(file, tree=tree),
+        *package_inits(file.path, tree=tree),
+    ))
 
 
-def covered_symbols(units: Sequence[Unit]) -> FrozenOrderedSet[SymbolId]:
-    return FrozenOrderedSet(
-        symbol for unit in units if (symbol := _covered(unit)) is not None
+def _reached_tests(
+    file: File, *, reached: OrderedSet[SymbolId], everything: bool, graph: Graph
+) -> FrozenList[TestCase | NamedTest]:
+    match file_cases(file.path, graph=graph):
+        case None:
+            defined = graph.defines.get(file.path, ())
+            hit = everything or any(each.id in reached for each in defined)
+            return FrozenList(
+                (NamedTest(file=file, name=WHOLE_FILE),) if hit else ()
+            )
+        case names:
+            hits = (
+                name.test
+                for name in names
+                if everything or name.test in reached
+            )
+            return FrozenList(
+                TestCase(test=test, case=None)
+                for hit in hits
+                if (test := graph.by_id.get(hit)) is not None
+            )
+
+
+def candidates(
+    symbol: Symbol, *, session: KeySession
+) -> FrozenList[TestCase | NamedTest]:
+    tree, graph = session.tree, session.graph
+    reached = reaching(symbol.id, graph=graph)
+    setup = FrozenOrderedSet(
+        each.path for each in reached if each.qualname == TOPLEVEL
+    )
+    return FrozenList(
+        subject
+        for node in tree.nodes.values()
+        if isinstance(node, File) and pytest_file(node)
+        for subject in _reached_tests(
+            node,
+            reached=reached,
+            everything=not setup.isdisjoint(_setup_paths(node, tree=tree)),
+            graph=graph,
+        )
     )
 
 
-def _tested(
-    case: CaseRecording, *, session: KeySession
-) -> TestCase | NamedTest | UnknownTest:
-    match named_test(case, tree=session.tree):
-        case None:
-            pass
-        case named:
-            return named
-    match session.graph.by_id.get(case.test):
-        case None:
-            return UnknownTest(test=case.test)
-        case test:
-            return TestCase(test=test, case=case.case)
-
-
-def _covering(
-    unit: Unit, *, recordings: Mapping[RepoPath, Recording], session: KeySession
-) -> FrozenList[Unit | UnknownTest]:
+def _covering(unit: Unit, *, session: KeySession) -> FrozenList[Unit]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
         ):
-            tested = (
-                _tested(case, session=session)
-                for recording in recordings.values()
-                for case in recording.running(symbol.id)
-            )
             return FrozenList(
-                each
-                if isinstance(each, UnknownTest)
-                else Unit(check=by, subject=each)
-                for each in tested
+                Unit(check=by, subject=each)
+                for each in candidates(symbol, session=session)
             )
         case _:
             return FrozenList()
 
 
-type Unkeyable = Unreached | UnknownName | Unparsed | UnknownTest
+type Unkeyable = Unreached | UnknownName | Unparsed
 type UnitKey = Key | Unkeyable
 
 
@@ -301,11 +368,9 @@ def _unparsed(reads: Sequence[Read], *, session: KeySession) -> Unparsed | None:
 
 
 def _reads(
-    unit: Unit, *, ran: Mapping[CaseName, CaseRan], session: KeySession
+    unit: Unit, *, session: KeySession
 ) -> FrozenList[Read] | Unreached | UnknownName | Unparsed:
-    name = recorded_case(unit, graph=session.graph)
-    found = ran.get(name) if name is not None else None
-    match unit_reads(unit, ran=found, session=session):
+    match unit_reads(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case reads:
@@ -348,66 +413,16 @@ def _keyed(
             )
 
 
-def _covered_by(
-    units: Iterable[Unit],
-    *,
-    recordings: Mapping[RepoPath, Recording],
-    session: KeySession,
-) -> FrozenOrderedDict[Unit, FrozenList[Unit | UnknownTest]]:
-    return FrozenOrderedDict(
-        (unit, _covering(unit, recordings=recordings, session=session))
-        for unit in FrozenOrderedSet(units)
-    )
-
-
-def _covering_keys(
-    covering: Sequence[Unit | UnknownTest], *, tested: Mapping[Unit, UnitKey]
-) -> FrozenList[UnitKey]:
-    return FrozenList(
-        key
-        for each in covering
-        if (key := each if isinstance(each, UnknownTest) else tested.get(each))
-        is not None
-    )
-
-
-def _tests(
-    covered: Mapping[Unit, Sequence[Unit | UnknownTest]],
-) -> FrozenOrderedSet[Unit]:
-    return FrozenOrderedSet(
-        test
-        for each in covered.values()
-        for test in each
-        if isinstance(test, Unit)
-    )
-
-
-def wanted_recordings(
-    units: Sequence[Unit],
-    *,
-    recordings: Mapping[RepoPath, Recording],
-    session: KeySession,
-) -> FrozenOrderedSet[CaseName]:
-    covered = _covered_by(units, recordings=recordings, session=session)
-    return FrozenOrderedSet(
-        name
-        for unit in FrozenOrderedSet((*units, *_tests(covered)))
-        if (name := recorded_case(unit, graph=session.graph)) is not None
-    )
-
-
 def unit_keys(
-    units: Sequence[Unit],
-    *,
-    recordings: Mapping[RepoPath, Recording],
-    ran: Mapping[CaseName, CaseRan],
-    session: KeySession,
+    units: Sequence[Unit], *, session: KeySession
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     wanted = FrozenOrderedSet(units)
-    covered = _covered_by(wanted, recordings=recordings, session=session)
-    tests = _tests(covered)
+    covered = FrozenOrderedDict(
+        (unit, _covering(unit, session=session)) for unit in wanted
+    )
+    tests = FrozenOrderedSet(test for each in covered.values() for test in each)
     found = FrozenOrderedDict(
-        (unit, _reads(unit, ran=ran, session=session))
+        (unit, _reads(unit, session=session))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
     digests = read_digests(
@@ -435,8 +450,10 @@ def unit_keys(
             _keyed(
                 unit,
                 found=reads,
-                covering=_covering_keys(
-                    covered.get(unit, FrozenList()), tested=tested
+                covering=FrozenList(
+                    key
+                    for each in covered.get(unit, FrozenList())
+                    if (key := tested.get(each)) is not None
                 ),
                 digests=digests,
                 session=session,

@@ -75,7 +75,6 @@ from librarian.core.recordings import (
     UnknownModule,
     UnparsableTest,
     declared,
-    fingerprint,
     ran_by,
     started,
 )
@@ -153,15 +152,7 @@ lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import (
-    CaseId,
-    CaseName,
-    FileName,
-    ModuleName,
-    Start,
-    Started,
-    Unrecorded,
-)
+lazy from librarian.core.recordings import Start, Started, Unrecorded
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
@@ -281,12 +272,6 @@ class Worktree(Protocol):
 
 class Notes(Protocol):
     def put(self, recordings: Sequence[Recording]) -> None: ...
-
-    def case(self, name: CaseName) -> FrozenList[CaseRecording]: ...
-
-    def cases(self, name: FileName) -> FrozenList[CaseId] | None: ...
-
-    def module(self, name: ModuleName) -> FrozenList[ModuleRecording]: ...
 
 
 class OutcomeStore(Protocol):
@@ -457,14 +442,6 @@ class Recorded:
     symbols: FrozenOrderedDict[SymbolId, Symbol]
     sources: FrozenOrderedDict[str, RepoPath]
     data: FrozenOrderedDict[Path, RepoPath]
-    contents: FrozenOrderedDict[RepoPath, Digest]
-
-    def fingerprinted(
-        self, symbols: OrderedSet[SymbolId], *, opened: OrderedSet[RepoPath]
-    ) -> Digest:
-        return fingerprint(
-            symbols, opened=opened, by_id=self.symbols, contents=self.contents
-        )
 
 
 def _indexed(built: IndexMeta | None) -> Indexed | NameMatched:
@@ -1258,7 +1235,6 @@ def _case(
                 body=body_of(symbol),
                 symbols=ran,
                 opened=opened,
-                fingerprint=found.fingerprinted(ran, opened=opened),
             )
 
 
@@ -1276,7 +1252,6 @@ def _module(
                 body=body_of(symbol),
                 symbols=ran,
                 opened=opened,
-                fingerprint=found.fingerprinted(ran, opened=opened),
             )
 
 
@@ -1351,11 +1326,6 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
         symbols=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
         sources=sources,
         data=data,
-        contents=FrozenOrderedDict(
-            (path, content)
-            for path in FrozenOrderedSet(data.values())
-            if (content := checkout.digest(str(path))) is not None
-        ),
     )
     results = FrozenList(
         each

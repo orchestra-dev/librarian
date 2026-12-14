@@ -1,5 +1,5 @@
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, final, override
+from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -20,6 +20,14 @@ from librarian.core.packages import (
     owners,
 )
 from librarian.core.settings import Entry, Setting
+from librarian.core.symbols import (
+    TOPLEVEL,
+    Class,
+    Constant,
+    SymbolId,
+    TopLevel,
+    scope_of,
+)
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -36,11 +44,11 @@ lazy from librarian.core.edges import Edge, EdgeKind, Site
 lazy from librarian.core.imports import ModuleLayout, PartyUsers, module_files
 lazy from librarian.core.lockfiles import Configs
 lazy from librarian.core.settings import ConfigKey, KeyPath
-lazy from librarian.core.symbols import QualName, Symbol, SymbolId
+lazy from librarian.core.symbols import QualName, Symbol
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
 PACKAGE_INIT: Final = Segment("__init__.py")
-CONFTEST: Final = Segment("conftest.py")
+CONFTESTS: Final = FrozenOrderedSet((Segment("conftest.py"),))
 
 
 @final
@@ -176,6 +184,12 @@ type Walk = Step | Closure
 
 @final
 @record
+class Reached:
+    of: Selection
+
+
+@final
+@record
 class Settings:
     of: Selection
     under: KeyPath
@@ -229,6 +243,7 @@ type Selection = (
     | Dependencies
     | Dependents
     | Closure
+    | Reached
     | One
     | Named
     | Settings
@@ -337,19 +352,29 @@ def _with_packages(
     return FrozenList((path, imported) for imported in (target, *inits))
 
 
+def enclosing(
+    path: RepoPath, *, names: OrderedSet[Segment], tree: FileTree
+) -> FrozenList[RepoPath]:
+    match path.parts:
+        case [*directories, _]:
+            within = accumulate(directories, RepoPath.child, initial=ROOT)
+            return FrozenList(
+                found
+                for directory in within
+                for name in names
+                if _tracked(tree, path=(found := directory.child(name)))
+            )
+        case _:
+            return FrozenList()
+
+
 def conftests(file: File, *, tree: FileTree) -> FrozenList[RepoPath]:
     match file:
-        case File(
-            path=RepoPath(parts=[*directories, _]),
-            language=Language.PYTHON,
-            role=Role.TEST,
-        ):
-            enclosing = accumulate(directories, RepoPath.child, initial=ROOT)
-            found = (directory.child(CONFTEST) for directory in enclosing)
+        case File(language=Language.PYTHON, role=Role.TEST):
             return FrozenList(
                 path
-                for path in found
-                if path != file.path and _tracked(tree, path=path)
+                for path in enclosing(file.path, names=CONFTESTS, tree=tree)
+                if path != file.path
             )
         case _:
             return FrozenList()
@@ -936,6 +961,112 @@ def _traced(
             )
 
 
+def _members_of(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
+    return (
+        member.id
+        for member in graph.defines.get(symbol.path, ())
+        if member.id != symbol and scope_of(member) == symbol
+    )
+
+
+def _class_of(symbol: Symbol | None, *, graph: Graph) -> FrozenList[SymbolId]:
+    scope = scope_of(symbol) if symbol is not None else None
+    return FrozenList(
+        found
+        for found in (scope,)
+        if found is not None and isinstance(graph.by_id.get(found), Class)
+    )
+
+
+def _module_of(symbol: SymbolId, *, graph: Graph) -> FrozenList[SymbolId]:
+    toplevel = SymbolId(path=symbol.path, qualname=TOPLEVEL)
+    return FrozenList(
+        found
+        for found in (toplevel,)
+        if found != symbol and found in graph.by_id
+    )
+
+
+def _imported(symbol: Symbol | None, *, graph: Graph) -> Iterator[SymbolId]:
+    match symbol:
+        case TopLevel(path=path):
+            return (
+                each.id
+                for each in graph.defines.get(path, ())
+                if isinstance(each, Constant)
+            )
+        case _:
+            return iter(())
+
+
+def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
+    found = graph.by_id.get(symbol)
+    return chain(
+        (edge.dst for edge in graph.uses.get(symbol, ())),
+        _members_of(symbol, graph=graph) if isinstance(found, Class) else (),
+        _module_of(symbol, graph=graph),
+        _imported(found, graph=graph),
+    )
+
+
+def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
+    found = graph.by_id.get(symbol)
+    return chain(
+        (edge.src for edge in graph.users.get(symbol, ())),
+        _class_of(found, graph=graph),
+        (
+            each.id
+            for each in graph.defines.get(symbol.path, ())
+            if isinstance(found, TopLevel) and each.id != symbol
+        ),
+        _module_of(symbol, graph=graph) if isinstance(found, Constant) else (),
+    )
+
+
+def _reached_from(
+    seeds: OrderedSet[Symbol], *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    ids = FrozenOrderedSet(seed.id for seed in seeds)
+    reached = _closure(
+        ids,
+        frontier=ids,
+        allowed=lambda symbol: symbol in graph.by_id,
+        links=lambda symbol: _follows(symbol, graph=graph),
+    )
+    found = FrozenOrderedSet[Node](_stored_symbols(reached, graph=graph))
+    return found | _locks(found, tree=tree, graph=graph)
+
+
+def reaching(symbol: SymbolId, *, graph: Graph) -> FrozenOrderedSet[SymbolId]:
+    seeds = FrozenOrderedSet((symbol,))
+    return _closure(
+        seeds,
+        frontier=seeds,
+        allowed=lambda found: found in graph.by_id,
+        links=lambda found: _preceded(found, graph=graph),
+    )
+
+
+def _gathered(
+    selection: Union | Reached, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    match selection:
+        case Union(parts=parts):
+            return FrozenOrderedSet(
+                node
+                for part in parts
+                for node in _select(part, tree=tree, graph=graph)
+            )
+        case Reached(of=of):
+            return _reached_from(
+                symbols_of(_select(of, tree=tree, graph=graph)),
+                tree=tree,
+                graph=graph,
+            )
+        case _:
+            assert_never(selection)
+
+
 def _select(
     selection: Selection, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
@@ -969,12 +1100,8 @@ def _select(
             | Locked()
         ):
             return _attached(selection, tree=tree, graph=graph)
-        case Union(parts=parts):
-            return FrozenOrderedSet(
-                node
-                for part in parts
-                for node in _select(part, tree=tree, graph=graph)
-            )
+        case Union() | Reached():
+            return _gathered(selection, tree=tree, graph=graph)
         case _:
             return _select(selection.base, tree=tree, graph=graph) - _select(
                 selection.without, tree=tree, graph=graph

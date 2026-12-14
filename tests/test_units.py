@@ -12,7 +12,6 @@ from librarian.core.holds import Commit
 from librarian.core.keys import KeySession, Part, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
-from librarian.core.recordings import CaseRecording, Recording
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -23,8 +22,8 @@ from librarian.core.selection import (
     import_graph,
 )
 from librarian.core.settings import KeyPath, config_settings, key_path
-from librarian.core.symbols import body_of, extract
-from librarian.core.tree import NotADirectory, RepoPath, Untracked, file_tree
+from librarian.core.symbols import extract
+from librarian.core.tree import NotADirectory, Untracked, file_tree
 from librarian.core.units import (
     Check,
     Composed,
@@ -45,12 +44,10 @@ from librarian.core.units import (
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
-from tests.fakes import FakeApplication, FakeNotes, FakeOpener, FakeOutcomes
+from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
 from tests.support import (
     PROVENANCE,
     entry,
-    module_ran,
-    recorded_on,
     regular,
     repo_path,
     symbol,
@@ -84,7 +81,6 @@ HELPER_TESTS: Final = """def test_helper():
 def test_plain():
     assert True
 """
-BYTECODE_READ: Final = "__pycache__/c.cpython-315.pyc"
 TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (
         PYPROJECT,
@@ -95,7 +91,6 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     ("a.py", "x = 1\n"),
     ("b.py", "y = 2\n"),
     ("c.py", "z = 3\n"),
-    (BYTECODE_READ, "bytecode"),
     (CODE, RULE.decode()),
     (TEST_HELPER, HELPER_TESTS),
     (TEST_OTHER, "def test_other():\n    assert other() == 2\n"),
@@ -105,7 +100,6 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
 ))
 VERSION: Final = Version("0.40.0")
 LOCAL: Final = Local()
-NO_RECORDINGS: Final = FrozenOrderedDict[RepoPath, Recording]()
 
 
 def _edge(src: str, dst: str, *, kind: EdgeKind, site: Site) -> Edge:
@@ -124,6 +118,12 @@ EDGES: Final = (
     ),
     _edge("mid.py::wrap", "lib.py::f", kind=EdgeKind.CALL, site=Site.SIGNATURE),
     _edge("app.py::main", "mid.py::wrap", kind=EdgeKind.CALL, site=Site.BODY),
+    _edge(
+        f"{TEST_HELPER}::test_helper",
+        "checks.py::helper",
+        kind=EdgeKind.CALL,
+        site=Site.BODY,
+    ),
     _edge(
         "app.py::main", "lib.py::Shape", kind=EdgeKind.TYPE, site=Site.SIGNATURE
     ),
@@ -180,9 +180,7 @@ def _session(
 def _keys(
     *edits: tuple[str, str],
     edges: Sequence[Edge] = NO_EDGES,
-    recordings: Mapping[RepoPath, Recording] = NO_RECORDINGS,
     outcomes: FakeOutcomes | None = None,
-    noted: Iterable[Recording] | None = None,
     syntax_errors: Iterable[str] = (),
 ) -> Keys:
     session = _session(
@@ -190,27 +188,11 @@ def _keys(
         edges=edges,
         syntax_errors=syntax_errors,
     )
-    base = _session(TEXTS, edges=edges)
-    stamped = FrozenOrderedDict(
-        (path, recorded_on(each, session=base))
-        for path, each in recordings.items()
-    )
-    stamped_noted = (
-        FrozenList(recorded_on(each, session=base) for each in noted)
-        if noted is not None
-        else None
-    )
     found = Keys.at(
         ROOT,
         open_application=FakeOpener(
             application=FakeApplication(
                 session=session,
-                recordings=stamped,
-                notes=FakeNotes(
-                    stamped_noted
-                    if stamped_noted is not None
-                    else stamped.values()
-                ),
                 outcomes=outcomes if outcomes is not None else FakeOutcomes(),
             )
         ),
@@ -454,49 +436,6 @@ def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
     assert entry(found, unit) == UnknownName(name=missing)
 
 
-def _case(path: str, test: str, *ran: str, opened: str) -> CaseRecording:
-    found = extract(repo_path(path), source=entry(TEXTS, path).encode())
-    test_id = symbol(f"{path}::{test}")
-    return CaseRecording(
-        test=test_id,
-        case=None,
-        body=body_of(entry(found, test_id)),
-        symbols=FrozenOrderedSet(symbol(f"checks.py::{each}") for each in ran),
-        opened=FrozenOrderedSet((repo_path(opened),)),
-        fingerprint=Digest(""),
-    )
-
-
-def _recording(test: str, *cases: CaseRecording) -> Recording:
-    found = extract(repo_path(test), source=entry(TEXTS, test).encode())
-    module = body_of(entry(found, symbol(f"{test}::<toplevel>")))
-    return Recording(
-        test=repo_path(test),
-        content=Digest(entry(TEXTS, test)),
-        commit=Commit("recorded"),
-        module=module_ran(test, body=module),
-        cases=FrozenList(cases),
-    )
-
-
-RECORDINGS: Final = FrozenOrderedDict((
-    (
-        repo_path(TEST_HELPER),
-        _recording(
-            TEST_HELPER,
-            _case(TEST_HELPER, "test_helper", "helper", opened="c.py"),
-            _case(TEST_HELPER, "test_plain", opened="d.py"),
-        ),
-    ),
-    (
-        repo_path(TEST_OTHER),
-        _recording(
-            TEST_OTHER, _case(TEST_OTHER, "test_other", "other", opened="b.py")
-        ),
-    ),
-))
-
-
 def _pytest(keys: Keys) -> Check:
     return replace(
         _check(keys, RuleTool(id="pytest")),
@@ -519,16 +458,8 @@ def _mutant(
     )
 
 
-def _mutated(
-    *edits: tuple[str, str],
-    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
-    noted: Iterable[Recording] | None = None,
-) -> UnitKey:
-    keys = _keys(
-        *edits,
-        recordings=recordings,
-        noted=noted if noted is not None else RECORDINGS.values(),
-    )
+def _mutated(*edits: tuple[str, str]) -> UnitKey:
+    keys = _keys(*edits)
     unit = _mutant(keys)
     return entry(keys.unit_keys((unit,)), unit)
 
@@ -543,63 +474,21 @@ def test_a_mutant_key_follows_its_symbols_body() -> None:
     assert _mutated((CODE, _code("return 9", "return 2"))) != _mutated()
 
 
-def test_a_mutant_key_follows_a_test_that_ran_its_symbol() -> None:
-    assert _mutated(("c.py", "z = 4\n")) != _mutated()
+def test_a_mutant_key_follows_a_test_whose_closure_reaches_its_symbol() -> None:
+    edited = HELPER_TESTS.replace("== 1", "!= 2")
+    assert _mutated((TEST_HELPER, edited)) != _mutated()
 
 
-def test_a_mutant_key_stays_when_a_test_that_never_ran_it_changes() -> None:
+def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
     edited = _mutated(
-        ("b.py", "y = 3\n"),
         (TEST_OTHER, "def test_other():\n    assert other() == 3\n"),
         (CODE, _code("return 1", "return 9")),
     )
     assert edited == _mutated()
 
 
-def test_a_clone_with_only_the_notes_keys_a_mutant_alike() -> None:
-    assert _mutated(recordings=NO_RECORDINGS) == _mutated()
-
-
-def test_a_local_recording_the_notes_lack_keys_as_a_fresh_clone() -> None:
-    local = FrozenOrderedDict((
-        (
-            repo_path(TEST_HELPER),
-            _recording(
-                TEST_HELPER,
-                _case(TEST_HELPER, "test_helper", "other", opened="b.py"),
-            ),
-        ),
-    ))
-    assert _mutated(recordings=local) == _mutated(recordings=NO_RECORDINGS)
-
-
-def test_a_test_file_changed_since_its_recording_stops_covering() -> None:
-    edited = HELPER_TESTS.replace("assert True", "assert not False")
-    assert _mutated((TEST_HELPER, edited)) != _mutated()
-    assert _mutated((TEST_HELPER, edited)) == _mutated(
-        (TEST_HELPER, edited), recordings=NO_RECORDINGS
-    )
-
-
-def test_a_run_that_read_bytecode_stops_covering() -> None:
-    read = FrozenOrderedDict((
-        (
-            repo_path(TEST_HELPER),
-            _recording(
-                TEST_HELPER,
-                _case(
-                    TEST_HELPER, "test_helper", "helper", opened=BYTECODE_READ
-                ),
-            ),
-        ),
-    ))
-    assert _mutated(recordings=read, noted=read.values()) == _mutated(
-        recordings=NO_RECORDINGS, noted=()
-    )
-
-
 def test_mutations_of_one_symbol_key_apart() -> None:
-    keys = _keys(recordings=RECORDINGS)
+    keys = _keys()
     units = FrozenList((_mutant(keys), _mutant(keys, mutation="x_helper__2")))
     found = keys.unit_keys(units)
     assert len(FrozenOrderedSet(found.values())) == len(units)
@@ -611,7 +500,7 @@ def _composed_by(keys: Keys, by: Check) -> Unit:
 
 
 def test_a_mutant_whose_covering_test_is_unsupported_comes_back_so() -> None:
-    keys = _keys(recordings=RECORDINGS)
+    keys = _keys()
     by = replace(_pytest(keys), reach=LOCAL)
     unit = _composed_by(keys, by)
     test = entry(
@@ -623,7 +512,7 @@ def test_a_mutant_whose_covering_test_is_unsupported_comes_back_so() -> None:
 
 
 def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
-    keys = _keys(recordings=RECORDINGS)
+    keys = _keys()
     missing = Named(module="nowhere", qualname=symbol("a.py::f").qualname)
     under = key_path("tool.ruff")
     assert isinstance(under, KeyPath)

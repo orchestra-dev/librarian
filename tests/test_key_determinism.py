@@ -2,13 +2,13 @@ from dataclasses import replace
 from os import environ
 from shutil import copytree
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterator, Mapping, Sequence
+lazy from collections.abc import Iterator, Mapping
 lazy from pathlib import Path
 
 import pytest
 from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core import units
@@ -37,10 +37,9 @@ from librarian.shell.application import INDEXER_ENV, Librarian, sync_notes
 from librarian.shell.infrastructure.index import Process, start_process
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import RecordedIndex
-from tests.support import PYTHON, RECORDER, entry
+from tests.support import PYTHON, RECORDER
 from tools.recordings import REPOS, recorded
 lazy from librarian.core.reaches import UnitKey
-lazy from librarian.core.recordings import CaseName, CaseRecording
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.units import Reach, Subject
 
@@ -51,10 +50,7 @@ WHO: Final = Signature("fixture", "fixture@localhost", 0, 0)
 REMOTE: Final = "origin"
 BRANCH: Final = "main"
 FETCHED: Final = f"+refs/heads/*:refs/remotes/{REMOTE}/*"
-RATES: Final = "shop/rates.json"
-PYTEST_LABEL: Final = "pytest:"
 EVERY_CASE: Final = "*"
-TOTAL: Final = f"{PYTEST_LABEL}tests/test_billing.py::test_total"
 QUIET: Final = "-q -p no:cacheprovider"
 REVERSED: Final = (
     f"{QUIET} tests/test_other.py tests/test_billing.py::test_lazy_first"
@@ -169,15 +165,9 @@ def _keys(clone: Path, environment: Mapping[str, str]) -> Keys:
 
 def _cases(keys: Keys, file: File) -> FrozenList[units.TestCase]:
     graph = keys.session.graph
-    found = keys.recording(file.path)
-    listed: Sequence[CaseRecording] | Sequence[CaseName] = (
-        found.cases
-        if found is not None
-        else file_cases(file.path, graph=graph) or ()
-    )
     return FrozenList(
-        units.TestCase(test=test, case=each.case)
-        for each in listed
+        units.TestCase(test=test, case=None)
+        for each in file_cases(file.path, graph=graph) or ()
         if (test := graph.by_id.get(each.test)) is not None
     )
 
@@ -321,28 +311,7 @@ def test_fresh_clones_key_every_unit_as_the_long_used_checkout(
     assert checkouts.renamed == checkouts.used
 
 
-def test_recorded_cases_key_apart_from_a_clone_without_notes(
+def test_a_clone_without_notes_keys_every_unit_as_the_used_checkout(
     checkouts: Checkouts,
 ) -> None:
-    cases = FrozenOrderedSet(
-        label
-        for label in checkouts.used
-        if label.startswith(PYTEST_LABEL)
-        and not label.endswith(f"::{EVERY_CASE}")
-    )
-    alike = FrozenOrderedSet(
-        label
-        for label in cases
-        if entry(checkouts.used, label) == checkouts.unnoted.get(label)
-    )
-    assert cases
-    assert not alike
-
-
-def test_an_edit_a_recorded_test_opened_rekeys_it(checkouts: Checkouts) -> None:
-    environment = _environment(checkouts.base, "edited")
-    clone = checkouts.base / "edited" / SHOP
-    before = _noted(checkouts.origin, clone, environment)
-    _ = (clone / RATES).write_text('{"vat": 1.5}\n')
-    after = _keyed(clone, environment)
-    assert entry(after, TOTAL) != entry(before, TOTAL)
+    assert checkouts.unnoted == checkouts.used
