@@ -32,10 +32,10 @@ from librarian.shell.manifests import read_config, read_declarations
 from tests.support import (
     PINS,
     entry,
-    regular,
     repo_path,
     source_of,
     symbol,
+    written,
 )
 lazy from librarian.core.reaches import UnitKey
 
@@ -137,7 +137,7 @@ def _session(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=EDGES),
         files=FrozenOrderedDict(
-            (repo_path(path), regular(text)) for path, text in texts.items()
+            (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
         literals=FrozenOrderedDict(

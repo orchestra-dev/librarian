@@ -1,4 +1,5 @@
 from enum import StrEnum, auto
+from functools import lru_cache
 from hashlib import sha1
 from typing import Final, NewType, final
 lazy from collections.abc import Iterable, Mapping
@@ -11,6 +12,8 @@ from librarian.core.tree import ROOT, RepoPath, Segment
 
 Digest = NewType("Digest", str)
 TreeId = NewType("TreeId", str)
+
+SNAPSHOTS: Final = 2
 
 
 class Mode(StrEnum):
@@ -82,8 +85,9 @@ def _trees(
     return below | FrozenOrderedDict(((directory, own),))
 
 
+@lru_cache(maxsize=SNAPSHOTS)
 def tree_ids(
-    files: Mapping[RepoPath, FileDigest],
+    files: FrozenOrderedDict[RepoPath, FileDigest],
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
     entries = group(
         FrozenList(

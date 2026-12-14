@@ -10,7 +10,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
-from librarian.core.digests import Digest, FileDigest, Mode
+from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.keys import KEY_FORMAT, NameMatched, Pins
 from librarian.core.languages import parser_for
 from librarian.core.recordings import CaseRecording, ModuleRecording
@@ -260,6 +260,10 @@ IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
 
 def regular(text: str) -> FileDigest:
     return FileDigest(content=Digest(text), mode=Mode.REGULAR)
+
+
+def written(text: str) -> FileDigest:
+    return FileDigest(content=blob_id(text.encode()), mode=Mode.REGULAR)
 
 
 @final

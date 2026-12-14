@@ -14,7 +14,7 @@ from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
-from tests.support import PINS, entry, regular, repo_path, symbol
+from tests.support import PINS, entry, repo_path, symbol, written
 from tools.recording_cost import judged, known, recording_keys
 from tools.replay_report import Cost
 
@@ -80,7 +80,7 @@ def _keys(
         tree=tree,
         graph=graph,
         files=FrozenOrderedDict(
-            (repo_path(path), regular(text)) for path, text in texts.items()
+            (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
     )

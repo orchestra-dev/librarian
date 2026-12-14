@@ -128,9 +128,7 @@ def _session(
         ),
         edges=(Edge(src=test, dst=run, kind=EdgeKind.CALL, path=test.path),),
     )
-    return Snapshot(
-        tree=tree, graph=graph, files=files, trees=tree_ids(files), pins=PINS
-    )
+    return Snapshot(tree=tree, graph=graph, files=files, pins=PINS)
 
 
 def _lint_keys(
@@ -245,3 +243,9 @@ def test_a_namespace_portion_before_the_import_rekeys_the_test() -> None:
     before = _test_key(_session(removed=namespace))
     portion = _session(("tests/pkg/data.txt", ""), removed=namespace)
     assert _test_key(portion) != before
+
+
+def test_a_snapshot_derives_its_directories_from_its_files() -> None:
+    session = _session()
+    assert repo_path("pkg/sub") in session.trees
+    assert session.trees == tree_ids(session.files)

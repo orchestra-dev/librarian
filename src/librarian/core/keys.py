@@ -6,6 +6,7 @@ from std.record import record
 
 from librarian.core import symbols
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
+from librarian.core.digests import tree_ids
 from librarian.core.grouping import group
 from librarian.core.indexers import indexed
 from librarian.core.lockfiles import distribution_name
@@ -30,7 +31,6 @@ KEY_FORMAT: Final = "4"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_LOCK: Final = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]()
-NO_TREES: Final = FrozenOrderedDict[RepoPath, TreeId]()
 
 
 @final
@@ -93,12 +93,15 @@ class Snapshot:
     files: FrozenOrderedDict[RepoPath, FileDigest]
     pins: Pins
     graph: Graph
-    trees: FrozenOrderedDict[RepoPath, TreeId] = NO_TREES
     lock: Lock = NO_LOCK
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
     syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS
     literals: Literals = NO_LITERALS
     declarations: Declarations = NO_DECLARATIONS
+
+    @property
+    def trees(self) -> FrozenOrderedDict[RepoPath, TreeId]:
+        return tree_ids(self.files)
 
     def content(self, path: RepoPath) -> Digest | None:
         found = self.files.get(path)

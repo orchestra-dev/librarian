@@ -50,10 +50,10 @@ from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
 from tests.support import (
     PINS,
     entry,
-    regular,
     repo_path,
     symbol,
     tracked_file,
+    written,
 )
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.units import Reach, Rule, Subject
@@ -173,7 +173,7 @@ def _session(
         tree=file_tree(FrozenList(map(repo_path, texts))),
         graph=_graph(texts, edges=edges),
         files=FrozenOrderedDict(
-            (repo_path(path), regular(text)) for path, text in texts.items()
+            (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
         syntax_errors=FrozenOrderedSet(map(repo_path, syntax_errors)),

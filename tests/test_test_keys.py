@@ -46,10 +46,10 @@ from librarian.shell.manifests import read_config
 from tests.support import (
     PINS,
     entry,
-    regular,
     repo_path,
     symbol,
     tracked_file,
+    written,
 )
 lazy from librarian.core.mutants import Fate, Kept
 lazy from librarian.core.reaches import UnitKey
@@ -223,7 +223,7 @@ def _session(*edits: tuple[str, str]) -> Snapshot:
         tree=tree,
         graph=graph,
         files=FrozenOrderedDict(
-            (repo_path(path), regular(text)) for path, text in texts.items()
+            (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
     )

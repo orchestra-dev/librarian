@@ -3,7 +3,7 @@ from hashlib import sha256
 from itertools import accumulate
 from json import dumps
 from typing import Final, assert_never, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Container, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -171,10 +171,12 @@ def _imported(selection: Selection, *, session: Snapshot) -> Probe:
     )
 
 
-def _presence(path: RepoPath, *, session: Snapshot) -> Presence:
-    if path in session.files:
+def _presence(
+    path: RepoPath, *, files: Container[RepoPath], trees: Container[RepoPath]
+) -> Presence:
+    if path in files:
         return Presence.FILE
-    if path in session.trees:
+    if path in trees:
         return Presence.TREE
     return Presence.ABSENT
 
@@ -201,9 +203,11 @@ def _probe(lookup: Lookup, *, session: Snapshot) -> Probe:
             assert_never(lookup)
 
 
-def _lookup_digest(lookup: Lookup, *, session: Snapshot) -> Key:
+def _lookup_digest(
+    lookup: Lookup, *, trees: Container[RepoPath], session: Snapshot
+) -> Key:
     found = sorted(
-        (str(path), _presence(path, session=session))
+        (str(path), _presence(path, files=session.files, trees=trees))
         for path in _probe(lookup, session=session).paths
     )
     encoded = dumps(found, separators=(",", ":")).encode()
@@ -213,7 +217,8 @@ def _lookup_digest(lookup: Lookup, *, session: Snapshot) -> Key:
 def lookup_digests(
     lookups: Sequence[Lookup], *, session: Snapshot
 ) -> FrozenOrderedDict[Lookup, Key]:
+    trees = session.trees
     return FrozenOrderedDict(
-        (lookup, _lookup_digest(lookup, session=session))
+        (lookup, _lookup_digest(lookup, trees=trees, session=session))
         for lookup in FrozenOrderedSet(lookups)
     )
