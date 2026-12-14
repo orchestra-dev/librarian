@@ -31,6 +31,7 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import Setting
 from librarian.core.symbols import (
+    TOPLEVEL,
     Alias,
     Class,
     Constant,
@@ -646,7 +647,17 @@ def _lock_document(
     )
 
 
-def _own(symbol: Symbol, *, aspect: Aspect, snapshot: Snapshot) -> str:
+def _start_line(symbol: Symbol) -> FrozenList[int]:
+    match symbol:
+        case File():
+            return FrozenList()
+        case _:
+            return FrozenList((symbol.span.start.line,))
+
+
+def _own(
+    symbol: Symbol, *, aspect: Aspect, lined: bool, snapshot: Snapshot
+) -> str:
     graph = snapshot.graph
     locks = locked_settings(
         FrozenOrderedSet((symbol,)), tree=snapshot.tree, graph=graph
@@ -662,6 +673,7 @@ def _own(symbol: Symbol, *, aspect: Aspect, snapshot: Snapshot) -> str:
                 asdict(document)
                 for document in sorted(documents, key=_setting_order)
             ),
+            *(_start_line(symbol) if lined else ()),
         ),
         separators=(",", ":"),
     )
@@ -717,6 +729,39 @@ def _reached(
     return _reached(found, frontier=new, links=links)
 
 
+def _reading_positions(
+    edges: Mapping[SymbolId, FrozenOrderedSet[SymbolId]],
+    *,
+    aspect: Aspect,
+    readers: OrderedSet[SymbolId],
+) -> FrozenOrderedSet[SymbolId]:
+    reading = FrozenOrderedSet(reader for reader in readers if reader in edges)
+    if aspect is not Aspect.BODY or not reading:
+        return FrozenOrderedSet()
+    callers = group(
+        FrozenList(
+            (target, node)
+            for node, targets in edges.items()
+            for target in targets
+        )
+    )
+    return FrozenOrderedSet(
+        _reached(
+            FrozenOrderedDict(),
+            frontier=reading,
+            links=lambda node: _callers(node, callers=callers),
+        )
+    )
+
+
+def _callers(
+    node: SymbolId, *, callers: Mapping[SymbolId, FrozenOrderedSet[SymbolId]]
+) -> FrozenOrderedSet[SymbolId]:
+    if node.qualname == TOPLEVEL:
+        return FrozenOrderedSet()
+    return callers.get(node, FrozenOrderedSet())
+
+
 def _merkle(
     walks: OrderedSet[_Walked], *, over: _Over, snapshot: Snapshot
 ) -> FrozenOrderedDict[SymbolId, Key]:
@@ -724,12 +769,23 @@ def _merkle(
     edges = _reached(
         FrozenOrderedDict(), frontier=starts, links=next(iter(walks)).links
     )
+    lined = _reading_positions(
+        edges, aspect=over.aspect, readers=snapshot.position_readers
+    )
     by_id = snapshot.graph.by_id
     return merkle(
         FrozenList(starts),
         edges=edges,
         owns=FrozenOrderedDict(
-            (node, _own(symbol, aspect=over.aspect, snapshot=snapshot))
+            (
+                node,
+                _own(
+                    symbol,
+                    aspect=over.aspect,
+                    lined=node in lined,
+                    snapshot=snapshot,
+                ),
+            )
             for node in edges
             if (symbol := by_id.get(node)) is not None
         ),

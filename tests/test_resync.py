@@ -21,6 +21,7 @@ from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
 from tests.support import PINS, repo_path
 
 BILLING_EDIT: Final = b"""import math
+import warnings
 
 RATE = 0.5
 
@@ -30,6 +31,7 @@ def total(items):
 
 
 def discount(items):
+    warnings.warn("discounted")
     return total(items) * RATE
 
 
@@ -69,7 +71,7 @@ def _resyncs_like_a_fresh_graph(
         tree=file_tree(FrozenList(repo_path(path) for path in opening)),
     )
     before, opened = repo.graph_of(), graph.synced()
-    literals = graph.literals()
+    mentions = graph.mentions()
     _ = stored(
         graph, FrozenOrderedDict((*opening.items(), *edits.items())), mtime_ns=2
     )
@@ -83,7 +85,8 @@ def _resyncs_like_a_fresh_graph(
             graph=before,
             files=FrozenOrderedDict(),
             pins=PINS,
-            literals=literals,
+            literals=mentions.literals,
+            position_readers=mentions.position_readers,
         )
     )
     after = resynced(
@@ -98,7 +101,9 @@ def _resyncs_like_a_fresh_graph(
     assert after.graph == (
         without_names(replace(snapshot, graph=repo.graph_of())).graph
     )
-    assert after.literals == graph.literals()
+    fresh = graph.mentions()
+    assert after.literals == fresh.literals
+    assert sorted(after.position_readers) == sorted(fresh.position_readers)
 
 
 def test_an_edited_module_resyncs_to_the_graph_a_fresh_read_gives(

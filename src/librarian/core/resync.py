@@ -19,7 +19,7 @@ lazy from librarian.core.edges import Edge
 lazy from librarian.core.keys import Lock, Pins
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.selection import Graph, ImportRows
-lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree, RepoPath
 
 
@@ -45,11 +45,18 @@ class Since:
 
 @final
 @record
+class Mentions:
+    literals: Literals
+    position_readers: FrozenOrderedSet[SymbolId]
+
+
+@final
+@record
 class ChangedRows:
     paths: FrozenOrderedSet[RepoPath]
     imports: ImportRows
     symbols: FrozenList[Symbol]
-    literals: Literals
+    mentions: Mentions
     touching: FrozenList[Edge]
     fixtures: FrozenList[Edge]
 
@@ -235,6 +242,14 @@ def resynced(
                 for src, found in snapshot.literals.items()
                 if src.path not in rows.paths
             ),
-            *rows.literals.items(),
+            *rows.mentions.literals.items(),
+        )),
+        position_readers=FrozenOrderedSet((
+            *(
+                reader
+                for reader in snapshot.position_readers
+                if reader.path not in rows.paths
+            ),
+            *rows.mentions.position_readers,
         )),
     )

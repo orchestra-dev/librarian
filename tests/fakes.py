@@ -29,7 +29,7 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
-from librarian.core.resync import ChangedRows, Synced
+from librarian.core.resync import ChangedRows, Mentions, Synced
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
@@ -52,7 +52,6 @@ from librarian.core.tree import (
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
-lazy from librarian.core.declarations import Literals
 lazy from librarian.core.dependencies import (
     Dependency,
     IndexedDependencies,
@@ -685,14 +684,19 @@ class FakeGraph:
     def symbol_edges(self) -> FrozenList[Edge]:
         return self._edges
 
-    def literals(self) -> Literals:
-        return FrozenOrderedDict(
-            found
+    def mentions(self) -> Mentions:
+        files = FrozenList(
+            parsed(path, data=file.data, parsers=parser_for)
             for file in self._files.values()
             if isinstance(path := parse_path(file.path), RepoPath)
-            for found in parsed(
-                path, data=file.data, parsers=parser_for
-            ).literals.items()
+        )
+        return Mentions(
+            literals=FrozenOrderedDict(
+                found for each in files for found in each.literals.items()
+            ),
+            position_readers=FrozenOrderedSet(
+                reader for each in files for reader in each.position_readers
+            ),
         )
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:
@@ -735,6 +739,7 @@ class FakeGraph:
     ) -> ChangedRows:
         named = FrozenOrderedSet(str(path) for path in paths)
         rows = self.file_imports(packages)
+        mentions = self.mentions()
         return ChangedRows(
             paths=FrozenOrderedSet(paths),
             imports=ImportRows(
@@ -750,10 +755,17 @@ class FakeGraph:
             symbols=FrozenList(
                 symbol for symbol in self.symbols() if symbol.id.path in paths
             ),
-            literals=FrozenOrderedDict(
-                (src, found)
-                for src, found in self.literals().items()
-                if src.path in paths
+            mentions=Mentions(
+                literals=FrozenOrderedDict(
+                    (src, found)
+                    for src, found in mentions.literals.items()
+                    if src.path in paths
+                ),
+                position_readers=FrozenOrderedSet(
+                    reader
+                    for reader in mentions.position_readers
+                    if reader.path in paths
+                ),
             ),
             touching=FrozenList(
                 edge

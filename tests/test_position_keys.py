@@ -1,0 +1,158 @@
+from typing import Final
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core import units
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.keys import Snapshot, Version
+from librarian.core.names import position_readers
+from librarian.core.reaches import unit_keys
+from librarian.core.selection import Graph, import_graph
+from librarian.core.symbols import extract
+from librarian.core.tree import file_tree
+from librarian.core.units import Check, Recorded, RuleTool, Tool, ToolName, Unit
+from tests.support import PINS, entry, repo_path, source_of, symbol, written
+lazy from librarian.core.reaches import UnitKey
+
+WHERE: Final = "pkg/where.py"
+TESTS: Final = "tests/test_where.py"
+WHERE_TEXT: Final = """import inspect
+import logging
+
+LOG = logging.getLogger(__name__)
+
+
+def here():
+    return inspect.currentframe().f_lineno
+
+
+def caller():
+    return here()
+
+
+def plain():
+    return 1
+"""
+TESTS_TEXT: Final = """def test_here():
+    assert here()
+
+
+def test_caller():
+    assert caller()
+
+
+def test_plain():
+    assert plain()
+"""
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
+    ("pkg/__init__.py", ""),
+    (WHERE, WHERE_TEXT),
+    (TESTS, TESTS_TEXT),
+))
+TESTED: Final = ("test_here", "test_caller", "test_plain")
+PYTEST: Final = Check(
+    tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
+    rule=RuleTool(id="pytest"),
+    config=FrozenList(),
+    reach=Recorded(),
+)
+
+
+def _edge(src: str, dst: str) -> Edge:
+    source = symbol(src)
+    return Edge(
+        src=source, dst=symbol(dst), kind=EdgeKind.CALL, path=source.path
+    )
+
+
+EDGES: Final = (
+    _edge(f"{TESTS}::test_here", f"{WHERE}::here"),
+    _edge(f"{TESTS}::test_caller", f"{WHERE}::caller"),
+    _edge(f"{TESTS}::test_plain", f"{WHERE}::plain"),
+    _edge(f"{WHERE}::caller", f"{WHERE}::here"),
+)
+
+
+def _snapshot(where: str) -> Snapshot:
+    texts = FrozenOrderedDict((*TEXTS.items(), (WHERE, where)))
+    tree = file_tree(FrozenList(map(repo_path, texts)))
+    code = FrozenOrderedDict(
+        (path, text.encode())
+        for path, text in texts.items()
+        if path.endswith(".py")
+    )
+    return Snapshot(
+        tree=tree,
+        graph=Graph.of(
+            import_graph((), tree=tree),
+            symbols=FrozenList(
+                each
+                for path, text in code.items()
+                for each in extract(repo_path(path), source=text).values()
+            ),
+            edges=EDGES,
+        ),
+        files=FrozenOrderedDict(
+            (repo_path(path), written(text)) for path, text in texts.items()
+        ),
+        pins=PINS,
+        position_readers=FrozenOrderedSet(
+            reader
+            for path, text in code.items()
+            for reader in position_readers(source_of(path, source=text))
+        ),
+    )
+
+
+def _keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+    wanted = FrozenOrderedDict(
+        (
+            name,
+            Unit(
+                check=PYTEST,
+                subject=units.TestCase(
+                    test=entry(
+                        snapshot.graph.by_id, symbol(f"{TESTS}::{name}")
+                    ),
+                    case=None,
+                ),
+            ),
+        )
+        for name in TESTED
+    )
+    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    return FrozenOrderedDict(
+        (name, entry(found, unit)) for name, unit in wanted.items()
+    )
+
+
+def _rekeyed_by_blank_line_above(name: str) -> FrozenList[str]:
+    declared = f"def {name}():"
+    assert declared in WHERE_TEXT
+    before = _keys(_snapshot(WHERE_TEXT))
+    after = _keys(_snapshot(WHERE_TEXT.replace(declared, f"\n{declared}")))
+    return FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    )
+
+
+def test_symbols_that_name_a_position_source_read_positions() -> None:
+    found = position_readers(source_of(WHERE, source=WHERE_TEXT.encode()))
+    assert found == FrozenOrderedSet((
+        symbol(f"{WHERE}::LOG"),
+        symbol(f"{WHERE}::here"),
+    ))
+
+
+def test_a_blank_line_above_a_line_reader_rekeys_the_tests_reaching_it() -> (
+    None
+):
+    assert _rekeyed_by_blank_line_above("here") == ("test_here", "test_caller")
+
+
+def test_a_blank_line_above_a_line_readers_caller_rekeys_its_tests() -> None:
+    assert _rekeyed_by_blank_line_above("caller") == ("test_caller",)
+
+
+def test_a_blank_line_above_code_that_reaches_no_reader_keeps_keys() -> None:
+    assert _rekeyed_by_blank_line_above("plain") == ()
