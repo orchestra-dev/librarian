@@ -21,6 +21,7 @@ from librarian.core.keys import (
     KEY_FORMAT,
     IndexBehind,
     Indexed,
+    Interpreter,
     NoIndex,
     Pins,
     Snapshot,
@@ -56,6 +57,7 @@ from librarian.core.tree import RepoPath, file_tree
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
+from librarian.shell.version import VERSION
 from tests.fakes import (
     EMPTY_INDEX,
     TREE_ROOT,
@@ -308,10 +310,22 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
     built = replace(
         NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
     )
-    indexed = replace(_librarian(worktree), index=FakeIndex(stored=built))
+    resolved = Interpreter(
+        implementation="cpython",
+        version=Version("3.15.2"),
+        build="3.15.2 (main) [Clang]",
+        machine="x86_64",
+    )
+    indexed = replace(
+        _librarian(worktree),
+        index=FakeIndex(stored=built),
+        tree=FakeTree(root=TREE_ROOT, resolved=resolved),
+    )
     assert _opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
+        librarian=VERSION,
         python=Version("3.15.2"),
+        interpreter=resolved,
         indexers=INDEXER_PINS,
         index=Indexed(commands=commands),
     )

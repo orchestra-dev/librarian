@@ -15,6 +15,7 @@ from librarian.core.hermetic import (
     TreeRun,
     tree_run,
 )
+from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.infrastructure.shared.processes import Process
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.plugins.librarian_hermetic import hermetic
@@ -42,12 +43,13 @@ TRACKED: Final = FrozenOrderedDict((
 class Starts:
     log: CallLog = field(default_factory=CallLog)
     fails: bool = False
+    printed: str = ""
 
     def __call__(self, process: Process) -> str:
         self.log.add("start", process)
         if self.fails:
             raise ChildProcessError(process.arguments)
-        return ""
+        return self.printed
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -164,6 +166,44 @@ def test_a_tree_inside_a_repository_is_refused(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     tree = _tree(root, cache=root / "cache")
     assert tree.synced() == InsideRepository(path=PurePosixPath(tree.path))
+
+
+def test_a_tree_without_an_environment_resolves_no_interpreter(
+    tmp_path: Path,
+) -> None:
+    starts = Starts()
+    tree = _tree(_repo(tmp_path), cache=tmp_path / "cache", starts=starts)
+    assert tree.interpreter() is None
+    assert not starts.log.calls
+
+
+def test_the_interpreter_is_the_one_the_trees_environment_resolves(
+    tmp_path: Path,
+) -> None:
+    printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n"
+    starts = Starts(printed=printed)
+    tree = _tree(_repo(tmp_path), cache=tmp_path / "cache", starts=starts)
+    python = tree.venv / "bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    assert tree.interpreter() == interpreter_of(printed)
+    assert starts.log.calls == FrozenList((
+        call(
+            "start",
+            Process(
+                arguments=FrozenList((
+                    str(python),
+                    "-I",
+                    "-S",
+                    "-c",
+                    INTERPRETER_PROBE,
+                )),
+                cwd=tree.path,
+                environment=FrozenOrderedDict(),
+                captured=True,
+            ),
+        ),
+    ))
 
 
 def _run(tree: TrackedTree) -> TreeRun:

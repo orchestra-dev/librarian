@@ -26,6 +26,7 @@ from librarian.core.hermetic import (
     tree_run,
 )
 from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
+from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.environment import installed, venv_listing
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
@@ -40,6 +41,7 @@ from librarian.shell.infrastructure.shared.processes import (
 )
 from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
+lazy from librarian.core.keys import Interpreter
 
 TREES: Final = "librarian/trees"
 DIGEST_SIZE: Final = 8
@@ -186,6 +188,29 @@ class TrackedTree:
 
     def installed(self) -> FrozenList[Installed]:
         return installed(self.venv, listing=venv_listing(self.venv))
+
+    def interpreter(self) -> Interpreter | None:
+        python = self.venv / "bin" / "python"
+        if not python.exists():
+            return None
+        try:
+            printed = self.start(
+                Process(
+                    arguments=FrozenList((
+                        str(python),
+                        "-I",
+                        "-S",
+                        "-c",
+                        INTERPRETER_PROBE,
+                    )),
+                    cwd=self.path,
+                    environment=FrozenOrderedDict(),
+                    captured=True,
+                )
+            )
+        except OSError, SubprocessError:
+            return None
+        return interpreter_of(printed)
 
     @property
     def _manifest(self) -> Path:

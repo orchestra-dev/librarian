@@ -24,9 +24,11 @@ from librarian.core.digests import FileDigest, blob_id
 from librarian.core.keys import (
     NO_VERSIONS,
     IndexBehind,
+    Interpreter,
     Unlocked,
     Version,
     index_behind,
+    interpreter_of,
     lock_of,
     python_pin,
     unlocked,
@@ -291,3 +293,14 @@ def test_a_package_the_lock_requires_but_isnt_installed_is_named() -> None:
 def test_the_python_pin_is_the_first_line_of_the_version_file() -> None:
     assert python_pin(b"\n3.15.2\n3.14\n") == Version("3.15.2")
     assert python_pin(None) is None
+
+
+def test_an_interpreter_reads_its_four_probed_lines_or_none() -> None:
+    printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n"
+    assert interpreter_of(printed) == Interpreter(
+        implementation="cpython",
+        version=Version("3.15.2"),
+        build="3.15.2 (main) [Clang]",
+        machine="x86_64",
+    )
+    assert interpreter_of("cpython\n3.15.2\n") is None

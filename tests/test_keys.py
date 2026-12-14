@@ -22,6 +22,7 @@ from librarian.core.holds import (
 from librarian.core.keys import (
     KEY_FORMAT,
     Indexed,
+    Interpreter,
     Key,
     Pins,
     Snapshot,
@@ -37,12 +38,16 @@ from librarian.core.selection import (
 )
 from librarian.core.tree import InvalidPath, Language, RepoPath, file_tree
 from librarian.core.units import (
+    UNSTATED,
     Check,
+    Composed,
+    Invocation,
     Local,
     RuleTool,
     Tool,
     ToolName,
     Unit,
+    Unstated,
     Whole,
 )
 from librarian.shell.infrastructure.checkout import Checkout
@@ -234,6 +239,58 @@ def test_the_pinned_python_changes_every_unit_key() -> None:
     assert _made_by(replace(PINS, python=Version("3.15"))) != _made_by(PINS)
 
 
+def test_a_librarian_release_changes_every_unit_key() -> None:
+    bumped = replace(PINS, librarian=Version("0.2.0"))
+    assert _made_by(bumped) != _made_by(PINS)
+
+
+def test_interpreters_of_one_python_pin_key_apart_by_their_build() -> None:
+    built = Interpreter(
+        implementation="cpython",
+        version=Version("3.15.2"),
+        build="3.15.2 (main, Nov 11 2026, 00:19:20) [Clang 23.1.3 ]",
+        machine="x86_64",
+    )
+    rebuilt = replace(built, build="3.15.2 (main, Dec 1 2026) [GCC 15.1]")
+    keys = FrozenList(
+        _made_by(replace(PINS, interpreter=each))
+        for each in (None, built, rebuilt, replace(built, machine="aarch64"))
+    )
+    assert len(FrozenOrderedSet(keys)) == len(keys)
+
+
+def _invoked(invocation: Invocation | Unstated) -> Key:
+    check = replace(UNIT.check, invocation=invocation)
+    return unit_key(replace(UNIT, check=check), reads=(), pins=PINS)
+
+
+def test_a_checks_arguments_and_profile_change_its_unit_keys() -> None:
+    plain = Invocation(arguments=FrozenList(("-m", "")))
+    keys = FrozenList(
+        _invoked(each)
+        for each in (
+            UNSTATED,
+            Invocation(arguments=FrozenList()),
+            plain,
+            Invocation(arguments=FrozenList(("-m", "not slow"))),
+            replace(plain, profile="full"),
+        )
+    )
+    assert len(FrozenOrderedSet(keys)) == len(keys)
+
+
+def test_a_composing_checks_invocation_changes_the_composed_key() -> None:
+    by = replace(UNIT.check, invocation=Invocation(arguments=FrozenList()))
+    composed = replace(UNIT.check, reach=Composed(by=by))
+    assert unit_key(
+        replace(UNIT, check=composed), reads=(), pins=PINS
+    ) != unit_key(
+        replace(UNIT, check=replace(composed, reach=Composed(by=UNIT.check))),
+        reads=(),
+        pins=PINS,
+    )
+
+
 def test_equal_selections_over_equal_content_key_equally() -> None:
     assert _key(_snapshot()) == _key(_snapshot())
 
@@ -339,8 +396,8 @@ def test_a_hold_key_hashes_one_canonical_document() -> None:
 
 def test_a_unit_key_hashes_one_canonical_document() -> None:
     read = _read_document()
-    pinned = f'["{KEY_FORMAT}",null,["indexer@1"],{{}}]'
+    pinned = f'["{KEY_FORMAT}","0.1.0",null,null,["indexer@1"],{{}}]'
     pins = sha256(pinned.encode()).hexdigest()
-    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local"}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
+    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()
     assert unit_key(UNIT, reads=(Key(read),), pins=PINS) == expected

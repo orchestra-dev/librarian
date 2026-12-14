@@ -38,10 +38,15 @@ Key = NewType("Key", str)
 
 type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
 
-KEY_FORMAT: Final = "4"
+KEY_FORMAT: Final = "5"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_LOCK: Final = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]()
+INTERPRETER_PROBE: Final = (
+    "import os, platform, sys; print(sys.implementation.name,"
+    " platform.python_version(), sys.version.replace(chr(10), ' '),"
+    " os.uname().machine, sep=chr(10))"
+)
 
 
 @final
@@ -66,9 +71,20 @@ class NoIndex:
 
 @final
 @record
+class Interpreter:
+    implementation: str
+    version: Version
+    build: str
+    machine: str
+
+
+@final
+@record
 class Pins:
     key_format: str
+    librarian: Version
     python: Version | None
+    interpreter: Interpreter | None
     indexers: FrozenList[str]
     index: Indexed | NoIndex
 
@@ -277,6 +293,19 @@ def unlocked(
 def python_pin(data: bytes | None) -> Version | None:
     lines = (data or b"").decode(errors="replace").splitlines()
     return next((Version(line.strip()) for line in lines if line.strip()), None)
+
+
+def interpreter_of(printed: str) -> Interpreter | None:
+    match printed.splitlines():
+        case [implementation, version, build, machine]:
+            return Interpreter(
+                implementation=implementation,
+                version=Version(version),
+                build=build,
+                machine=machine,
+            )
+        case _:
+            return None
 
 
 type KeyingRefused = (
