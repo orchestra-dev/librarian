@@ -46,6 +46,10 @@ CALC_TEXT: Final = """import json
 from os import path
 
 
+type Size = int
+type Label = str
+
+
 class Base:
     kind = "base"
 
@@ -54,7 +58,7 @@ class Base:
 
 
 class Box(Base):
-    def size(self):
+    def size(self) -> Size:
         return 1
 
 
@@ -98,6 +102,7 @@ EDGES: Final = (
     _edge(f"{TESTS}::test_box", f"{CALC}::Box", kind=EdgeKind.CALL),
     _edge(f"{TESTS}::test_box", f"{CALC}::Box.size", kind=EdgeKind.CALL),
     _edge(f"{CALC}::Box", f"{CALC}::Base", kind=EdgeKind.IMPLEMENTS),
+    _edge(f"{CALC}::Box.size", f"{CALC}::Size", kind=EdgeKind.TYPE),
     _edge(f"{CONFTEST}::SEED", f"{CALC}::triple", kind=EdgeKind.CALL),
 )
 
@@ -196,6 +201,14 @@ def test_a_binding_a_reached_function_uses_rekeys_its_tests() -> None:
 
 def test_an_unrelated_import_in_a_reached_module_rekeys_nothing() -> None:
     assert _rekeyed(_calc("import json\n", "import json\nimport sys\n")) == ()
+
+
+def test_a_type_alias_rekeys_the_tests_that_use_it() -> None:
+    assert _rekeyed(_calc("Size = int", "Size = float")) == ("test_box",)
+
+
+def test_another_alias_in_the_same_module_rekeys_nothing() -> None:
+    assert _rekeyed(_calc("Label = str", "Label = bytes")) == ()
 
 
 def test_a_module_no_test_reaches_rekeys_nothing() -> None:
