@@ -374,6 +374,7 @@ def _scanned(listing: Sequence[str]) -> Environment:
             (name, FrozenOrderedSet((PackageName(name), PackageName("shared"))))
             for name in listing
         ),
+        plugins=FrozenOrderedSet(PackageName(name) for name in listing),
     )
 
 

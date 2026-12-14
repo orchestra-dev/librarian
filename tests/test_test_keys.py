@@ -1,13 +1,15 @@
 from dataclasses import replace
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.imports import Ecosystem, ThirdParty, UsedBy
 from librarian.core.keys import Snapshot, Version
-from librarian.core.lockfiles import Configs
+from librarian.core.lockfiles import Configs, Environment
+from librarian.core.packages import PackageName
 from librarian.core.reaches import candidates, unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.settings import config_settings
@@ -76,8 +78,44 @@ PYPROJECT_TEXT: Final = (
     '[tool.pytest.ini_options]\naddopts = "-q"\n\n'
     "[tool.ruff]\nline-length = 80\n"
 )
+UV_LOCK: Final = "uv.lock"
+UV_LOCK_TEXT: Final = """\
+[[package]]
+name = "pyyaml"
+version = "6.0"
+dependencies = [{ name = "libyaml" }]
+
+[package.optional-dependencies]
+fast = [{ name = "cffi" }]
+
+[[package]]
+name = "libyaml"
+version = "0.2"
+
+[[package]]
+name = "cffi"
+version = "2.0"
+
+[[package]]
+name = "pytest"
+version = "9.0"
+dependencies = [{ name = "pluggy" }]
+
+[[package]]
+name = "pluggy"
+version = "1.0"
+
+[[package]]
+name = "hypothesis"
+version = "6.0"
+
+[[package]]
+name = "ruff"
+version = "0.1"
+"""
 TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (PYPROJECT, PYPROJECT_TEXT),
+    (UV_LOCK, UV_LOCK_TEXT),
     ("pkg/__init__.py", ""),
     (CALC, CALC_TEXT),
     ("other.py", "def unrelated():\n    return 0\n"),
@@ -105,7 +143,6 @@ EDGES: Final = (
 def _session(*edits: tuple[str, str]) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
-    pyproject = repo_path(PYPROJECT)
     found = FrozenList(
         each
         for path, text in texts.items()
@@ -117,15 +154,38 @@ def _session(*edits: tuple[str, str]) -> Snapshot:
         symbols=found,
         edges=EDGES,
         configs=Configs.of(
-            FrozenOrderedDict((
+            FrozenOrderedDict(
                 (
-                    pyproject,
+                    repo_path(path),
                     config_settings(
-                        read_config(pyproject, text=entry(texts, PYPROJECT)),
-                        content=Digest(entry(texts, PYPROJECT)),
+                        read_config(repo_path(path), text=entry(texts, path)),
+                        content=Digest(entry(texts, path)),
                     ),
+                )
+                for path in (PYPROJECT, UV_LOCK)
+            ),
+            imports=FrozenOrderedDict((
+                (
+                    repo_path(CALC),
+                    FrozenOrderedDict((
+                        (
+                            ThirdParty(ecosystem=Ecosystem.PYTHON, name="yaml"),
+                            UsedBy(
+                                symbols=FrozenOrderedSet((
+                                    symbol(f"{CALC}::double"),
+                                ))
+                            ),
+                        ),
+                    )),
                 ),
-            ))
+            )),
+            environment=Environment(
+                listing=FrozenList(("site-packages",)),
+                modules=FrozenOrderedDict((
+                    ("yaml", FrozenOrderedSet((PackageName("pyyaml"),))),
+                )),
+                plugins=FrozenOrderedSet((PackageName("hypothesis"),)),
+            ),
         ),
     )
     return Snapshot(
@@ -222,6 +282,37 @@ def test_the_pytest_config_rekeys_every_test() -> None:
 def test_a_setting_pytest_does_not_read_rekeys_no_test() -> None:
     edited = entry(TEXTS, PYPROJECT).replace("80", "100")
     assert _rekeyed((PYPROJECT, edited)) == ()
+
+
+def _bumped(name: str, *, version: str) -> tuple[str, str]:
+    old = f'name = "{name}"\nversion = "{version}"'
+    assert old in UV_LOCK_TEXT
+    return UV_LOCK, UV_LOCK_TEXT.replace(old, f'{old[:-1]}.1"')
+
+
+def test_a_package_reached_through_a_dependency_rekeys_its_tests() -> None:
+    assert _rekeyed(_bumped("libyaml", version="0.2")) == ("test_double",)
+
+
+def test_a_package_reached_through_an_extra_rekeys_its_tests() -> None:
+    assert _rekeyed(_bumped("cffi", version="2.0")) == ("test_double",)
+
+
+def test_a_package_the_closure_imports_rekeys_its_tests() -> None:
+    assert _rekeyed(_bumped("pyyaml", version="6.0")) == ("test_double",)
+
+
+def test_the_runner_and_its_dependencies_rekey_every_test() -> None:
+    assert _rekeyed(_bumped("pytest", version="9.0")) == TESTED
+    assert _rekeyed(_bumped("pluggy", version="1.0")) == TESTED
+
+
+def test_a_pytest_plugin_rekeys_every_test() -> None:
+    assert _rekeyed(_bumped("hypothesis", version="6.0")) == TESTED
+
+
+def test_a_package_no_test_reaches_rekeys_no_test() -> None:
+    assert _rekeyed(_bumped("ruff", version="0.1")) == ()
 
 
 def _mutant(session: Snapshot, *, mutation: str = "double__1") -> Unit:

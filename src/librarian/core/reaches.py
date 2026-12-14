@@ -210,6 +210,18 @@ def _pytest_setup(file: File, *, session: Snapshot) -> FrozenList[Read]:
     )
 
 
+def _runner(file: File, *, session: Snapshot) -> FrozenList[Read]:
+    tree = session.tree
+    return FrozenList(
+        Read(
+            selection=Settings(of=Exactly(file=lock), under=key),
+            aspect=Aspect.BODY,
+        )
+        for path, key in session.graph.configs.runner_of(file.path)
+        if isinstance(lock := tree.file(path), File)
+    )
+
+
 def _test_reads(
     seed: Selection, *, file: File | None, session: Snapshot
 ) -> FrozenList[Read | Lookup]:
@@ -228,9 +240,12 @@ def _test_reads(
         Read(selection=reached, aspect=Aspect.BODY),
         ImportProbes(of=reached),
         *(
-            _pytest_setup(file, session=session)
+            (
+                *_pytest_setup(file, session=session),
+                *_runner(file, session=session),
+            )
             if file is not None
-            else FrozenList[Read]()
+            else ()
         ),
     ))
 

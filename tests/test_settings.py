@@ -441,6 +441,20 @@ def test_the_environment_is_reread_only_when_its_listing_changes(
     ))
 
 
+def test_pytest_plugins_are_the_packages_registering_pytest11(
+    tmp_path: Path,
+) -> None:
+    six = _installed(tmp_path, "six", top_level="six\n")
+    _ = _installed(tmp_path, "ruff", top_level="ruff\n")
+    _ = (six / "entry_points.txt").write_text("[pytest11]\nsix = six.plugin\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
+    )
+    plugins = _keys(worktree).session.graph.configs.environment.plugins
+    assert plugins == FrozenOrderedSet(("six",))
+
+
 def test_keying_refuses_an_installed_package_the_lock_doesnt_list(
     tmp_path: Path,
 ) -> None:
