@@ -325,7 +325,13 @@ def test_a_hold_on_a_setting_reads_back_as_that_setting(
 LANE: Final = Subagent(session=SessionId("s"), agent="x")
 
 
-def test_a_hold_keeps_its_agents_session(store: HoldStore) -> None:
-    assert _claim(store, LANE, Aspect.BODY, TOTAL).ok
+@pytest.mark.parametrize(
+    "holder",
+    FrozenList((LANE, Named(name=AgentName("s/x"), session=SessionId("s")))),
+)
+def test_a_hold_keeps_its_agents_session(
+    store: HoldStore, holder: Subagent | Named
+) -> None:
+    assert _claim(store, holder, Aspect.BODY, TOTAL).ok
     (held,) = store.active()
-    assert (held.agent, held.holder) == ("s/x", LANE)
+    assert (held.agent, held.holder) == ("s/x", holder)

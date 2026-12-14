@@ -9,18 +9,19 @@ lazy from typing import IO
 
 from std.record import record
 
-from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
+from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
 from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.observations import Refused
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
     callers_at,
+    committed_by,
     sync_notes,
     worktrees,
 )
 from librarian.shell.interfaces import hook, mcp
-lazy from librarian.core.agents import Committer
+lazy from librarian.core.agents import Committer, Identity
 
 NO_AGENT: Final = "error: pass --agent, set LIBRARIAN_AGENT or commit from a Claude Code session"
 OK: Final = 0
@@ -33,7 +34,7 @@ class Opener(Protocol):
     ) -> mcp.Application | None: ...
 
 
-def _committer(value: str | None, *, fallback: Committer | None) -> Committer:
+def _committer(value: str | None, *, fallback: Identity | None) -> Identity:
     found = committer(named=value, session=None) or fallback
     if found is None:
         raise SystemExit(NO_AGENT)
@@ -50,7 +51,7 @@ def _fallback(environment: Mapping[str, str]) -> Committer | None:
 @record
 class Invocation:
     librarian: mcp.Application
-    fallback: Committer | None
+    fallback: Identity | None
 
 
 @final
@@ -253,5 +254,20 @@ def _in_repository(
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
             return command.run(
-                Invocation(librarian=librarian, fallback=_fallback(environment))
+                Invocation(
+                    librarian=librarian,
+                    fallback=_committing(command, environment=environment),
+                )
             )
+
+
+def _committing(
+    command: GateCommand | MapCommand, *, environment: Mapping[str, str]
+) -> Identity | None:
+    match command, _fallback(environment):
+        case GateCommand(repo=repo), Session() as session:
+            return committed_by(
+                session, callers=callers_at(environment), start=Path(repo)
+            )
+        case _, found:
+            return found

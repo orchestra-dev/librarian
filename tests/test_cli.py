@@ -1,15 +1,17 @@
 from io import StringIO
+from pathlib import Path
 from typing import Final
 lazy from collections.abc import Mapping
-lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.agents import Named, Session, SessionId
+from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
 from librarian.core.check import Decision
 from librarian.core.codemap import CodeMap, NoMergeBase, page, summary
 from librarian.core.holds import AgentName
+from librarian.core.writes import Caller
+from librarian.shell.application import callers_at
 from librarian.shell.interfaces.cli import (
     NO_AGENT,
     NOT_A_REPOSITORY,
@@ -162,13 +164,41 @@ def test_gate_takes_the_agent_from_the_environment() -> None:
     ))
 
 
-def test_gate_names_the_claude_code_session_without_an_agent() -> None:
+def _in_session(tmp_path: Path) -> Mapping[str, str]:
+    return FrozenOrderedDict((
+        ("CLAUDE_CODE_SESSION_ID", "s"),
+        ("XDG_STATE_HOME", str(tmp_path / "state")),
+    ))
+
+
+def test_gate_names_the_claude_code_session_without_an_agent(
+    tmp_path: Path,
+) -> None:
     application = FakeApplication()
-    in_session = FrozenOrderedDict[str, str]((("CLAUDE_CODE_SESSION_ID", "s"),))
-    assert _run(application, in_session, "gate") == OK
+    assert _run(application, _in_session(tmp_path), "gate") == OK
     assert application.log.calls == FrozenList((
         call("gate", Session(id=SessionId("s")), NOTIFY),
     ))
+
+
+def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
+    repo: Path, tmp_path: Path
+) -> None:
+    environment = _in_session(tmp_path)
+    lane = Subagent(session=SessionId("s"), agent="x")
+    callers_at(environment).record_caller(
+        Caller(tool_use=ToolUseId("toolu_1"), cwd=str(repo), agent=lane)
+    )
+    application = FakeApplication()
+    assert (
+        main(
+            FrozenList(("--repo", str(repo), "gate")),
+            environment=environment,
+            open_application=FakeOpener(application=application),
+        )
+        == OK
+    )
+    assert application.log.calls == FrozenList((call("gate", lane, NOTIFY),))
 
 
 def test_gate_reports_a_refusal(capsys: pytest.CaptureFixture[str]) -> None:

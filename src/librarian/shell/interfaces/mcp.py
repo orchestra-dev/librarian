@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from mcp.server.mcpserver import Context, MCPServer
 
-from librarian.core.agents import Named, ToolUseId, name_of
+from librarian.core.agents import Named, ToolUseId, name_of, session_of
 from librarian.core.claims import (
     ClaimResult,
     Edit,
@@ -32,7 +32,7 @@ from librarian.core.symbols import (
 from librarian.core.tree import InvalidPath
 from librarian.core.writes import Caller
 from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
-lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.agents import Committer, Identity, SessionId
 lazy from librarian.core.check import Decision
 lazy from librarian.core.claims import Held, Owned, Target
 lazy from librarian.core.codemap import CodeMap, NoMergeBase
@@ -240,7 +240,7 @@ class Application(Protocol):
 
     def diff(self, path: str) -> FrozenList[Change]: ...
 
-    def gate(self, committer: Committer, *, notify: bool) -> Decision: ...
+    def gate(self, committer: Identity, *, notify: bool) -> Decision: ...
 
     def codemap(self, base: str | None) -> CodeMap | NoMergeBase: ...
 
@@ -338,9 +338,13 @@ class Tools:
             case found:
                 return found
 
+    def _session(self, caller: Caller | None) -> SessionId | None:
+        found = caller.agent if caller is not None else self.fallback
+        return session_of(found) if found is not None else None
+
     def _agent(self, agent: str | None, *, caller: Caller | None) -> Identity:
         if agent:
-            return Named(name=AgentName(agent))
+            return Named(name=AgentName(agent), session=self._session(caller))
         match caller:
             case Caller(agent=found):
                 return found

@@ -50,7 +50,7 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.shell.infrastructure.trees import TreeSync
-lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
 lazy from librarian.core.declarations import Literals
 lazy from librarian.core.dependencies import (
@@ -285,7 +285,7 @@ class FakeApplication:
         self._called("check_write", request)
         return self.checked
 
-    def gate(self, committer: Committer, *, notify: bool) -> Decision:
+    def gate(self, committer: Identity, *, notify: bool) -> Decision:
         self._called("gate", committer, notify)
         return self.decision
 

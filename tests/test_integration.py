@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
-from librarian.core.agents import Named, Session, SessionId, ToolUseId
+from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
 from librarian.core.holds import AgentName, Aspect
 from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller
@@ -42,7 +42,7 @@ from tests.program import (
     make_repo,
     write_index,
 )
-from tests.scip_fixtures import billing_index
+from tests.scip_fixtures import Range, doc, index, occ
 from tests.support import (
     BILLING,
     Structured,
@@ -66,6 +66,23 @@ PRICING: Final = (
     "def price(amount: int, rate: float) -> float:\n    return amount * rate\n"
 )
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
+SCIP_PRICE: Final = "py . shop shop.pricing/price()."
+SHOP_INDEX: Final = index(
+    doc(
+        "shop/pricing.py",
+        occ(SCIP_PRICE, Range(line=0, start=4, end=9), definition=True),
+    ),
+    doc(
+        "shop/report.py",
+        occ(SCIP_PRICE, Range(line=0, start=25, end=30)),
+        occ(
+            "py . shop shop.report/line().",
+            Range(line=3, start=4, end=8),
+            definition=True,
+        ),
+        occ(SCIP_PRICE, Range(line=4, start=15, end=20)),
+    ),
+)
 PLAIN: Final = FrozenOrderedDict[str, str]()
 SESSION: Final = Session(id=SessionId("s"))
 AS_A: Final = Named(name=AgentName("a"))
@@ -113,7 +130,7 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
 def test_a_signature_change_under_a_dependent_hold_is_refused(
     repo: Path,
 ) -> None:
-    found = librarian_at(repo)
+    found = librarian_at(make_repo(repo))
     assert AMOUNT in dependents(found, TOTAL)
     assert claim(found, "b", Aspect.BODY, AMOUNT).ok
     _ = (repo / "billing.py").write_bytes(SIG_EDIT)
@@ -123,6 +140,26 @@ def test_a_signature_change_under_a_dependent_hold_is_refused(
     assert "billing.py::total: you change its signature, which b reads" in (
         decision.message
     )
+
+
+def test_a_hold_reads_no_same_named_symbol_of_another_file(
+    repo: Path,
+) -> None:
+    found = librarian_at(make_repo(repo))
+    _ = (repo / "billing.py").write_text(
+        BILLING.replace("total(self.items)", "total(self.items) + 0")
+    )
+    assert claim(found, "b", Aspect.BODY, AMOUNT).ok
+    assert claim(found, "a", Aspect.SIGNATURE, symbol("caller.py::total")).ok
+
+
+def test_a_subagents_commit_holds_nothing(repo: Path) -> None:
+    found = librarian_at(make_repo(repo))
+    _ = (repo / "billing.py").write_bytes(SIG_EDIT)
+    stage(repo, "billing.py")
+    lane = Subagent(session=SessionId("s"), agent="x")
+    assert found.gate(lane, notify=True).allowed
+    assert not found.who_owns(TOTAL)
 
 
 def test_worktrees_keep_their_own_graph_and_hear_no_unread_change(
@@ -202,8 +239,9 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     stage(wb)
     assert b.gate(Named(name=AgentName("b")), notify=True).allowed
     commit(wb, "b")
-    write_index(wb, billing_index())
+    write_index(wb, SHOP_INDEX)
     assert b.notices(AgentName("b")) == ()
+    assert LINE in dependents(b, PRICE)
 
 
 @final

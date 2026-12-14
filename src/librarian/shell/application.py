@@ -18,7 +18,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
-from librarian.core.agents import name_of
+from librarian.core.agents import Session, name_of
 from librarian.core.check import (
     Decision,
     Proposed,
@@ -31,10 +31,10 @@ from librarian.core.check import (
 from librarian.core.claims import (
     ClaimResult,
     Terms,
+    check_commit,
     dropped,
     owner_of,
     plan_claim,
-    plan_commit,
     released,
     resolve,
     touching,
@@ -169,7 +169,7 @@ from librarian.shell.manifests import (
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
-lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import (
     ClaimPlan,
     Edit,
@@ -1069,29 +1069,34 @@ class Librarian:
             listing, scan=partial(environment, root, listing=listing)
         )
 
-    def _check(
-        self,
-        agent: Identity,
-        *,
-        change: Proposed,
-        plan: Callable[[Terms], Planner],
-    ) -> Decision:
+    def _check(self, agent: Identity, *, change: Proposed) -> Decision:
         if not change.edits:
-            return decide(
-                change.changes,
-                result=ClaimResult(
-                    granted=FrozenList(), conflicts=FrozenList(), error=None
-                ),
-            )
+            return decide(change.changes, result=_NOTHING)
         return decide(
             change.changes,
             result=self._planned(
                 agent,
-                plan=plan(
-                    Terms(edits=change.edits, reads=FrozenList(), intent=Auto())
-                ),
+                plan=_capped(_auto(change.edits), agent=name_of(agent)),
             ),
         )
+
+    def _committable(
+        self, author: AgentName, *, owner: Owner, change: Proposed
+    ) -> ClaimResult:
+        if not change.edits:
+            return _NOTHING
+        match self._holding():
+            case InvalidPath() as invalid:
+                return replace(_NOTHING, error=str(invalid))
+            case opened:
+                checked = check_commit(
+                    author,
+                    owner=owner,
+                    terms=_auto(change.edits),
+                    snapshot=opened.session,
+                    live=self.holds.active(),
+                )
+                return replace(checked, unlinked=opened.unlinked)
 
     def _check_edit(
         self, request: WriteRequest, *, path: str, current: bytes | None
@@ -1105,7 +1110,6 @@ class Librarian:
                 return self._check(
                     request.agent,
                     change=_proposed(path, old=current, new=content),
-                    plan=partial(_capped, agent=name_of(request.agent)),
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
@@ -1137,15 +1141,14 @@ class Librarian:
             )
         )
 
-    def gate(self, committer: Committer, *, notify: bool) -> Decision:
+    def gate(self, committer: Identity, *, notify: bool) -> Decision:
         paths = self.checkout.staged_paths()
         staged = self._staged(paths)
         author = name_of(committer)
         owner = owner_of(committer, worktree=self._worktree())
-        decision = self._check(
-            committer,
-            change=staged,
-            plan=partial(_uncapped, agent=author, owner=owner),
+        decision = decide(
+            staged.changes,
+            result=self._committable(author, owner=owner, change=staged),
         )
         if decision.allowed and notify and staged.changes:
             _ = self._notify(author, owner=owner, edits=staged.edits)
@@ -1266,6 +1269,28 @@ def callers_at(environment: Mapping[str, str]) -> CallerStore:
     return CallerStore(path=callers_path(environment))
 
 
+def _root(start: Path) -> Path | None:
+    found = Checkout.at(start)
+    return found.root if found is not None else None
+
+
+def committed_by(
+    session: Session, *, callers: CallerStore, start: Path
+) -> Identity:
+    match _root(start):
+        case None:
+            return session
+        case root:
+            return next(
+                (
+                    caller.agent
+                    for caller in callers.recent(session.id)
+                    if _root(Path(caller.cwd)) == root
+                ),
+                session,
+            )
+
+
 def worktrees[T](
     open_application: Callable[[Path], T | None],
     *,
@@ -1289,15 +1314,18 @@ def _within[T](
             return opened(checkout.root)
 
 
+_NOTHING: Final = ClaimResult(
+    granted=FrozenList(), conflicts=FrozenList(), error=None
+)
+
+
+def _auto(edits: Sequence[Edit]) -> Terms:
+    return Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto())
+
+
 def _capped(terms: Terms, *, agent: AgentName) -> Planner:
     return lambda snapshot, live, cap: plan_claim(
         agent, terms=terms, snapshot=snapshot, live=live, cap=cap
-    )
-
-
-def _uncapped(terms: Terms, *, agent: AgentName, owner: Owner) -> Planner:
-    return lambda snapshot, live, _: plan_commit(
-        agent, owner=owner, terms=terms, snapshot=snapshot, live=live
     )
 
 

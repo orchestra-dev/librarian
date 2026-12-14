@@ -174,10 +174,11 @@ def _wire_terms(terms: Terms) -> WireTerms:
 class WireNamed:
     kind: Literal["named"]
     name: AgentName
+    session: SessionId | None = None
 
     @property
     def identity(self) -> Named:
-        return Named(name=self.name)
+        return Named(name=self.name, session=self.session)
 
 
 @final
@@ -210,8 +211,8 @@ type WireIdentity = Annotated[
 
 def wire_identity(agent: Identity) -> WireNamed | WireSession | WireSubagent:
     match agent:
-        case Named(name=name):
-            return WireNamed(kind="named", name=name)
+        case Named(name=name, session=session):
+            return WireNamed(kind="named", name=name, session=session)
         case Session(id=session):
             return WireSession(kind="session", id=session)
         case Subagent(session=session, agent=subagent):

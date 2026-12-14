@@ -5,7 +5,7 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.agents import Named
+from librarian.core.agents import Named, Session, SessionId
 from librarian.core.claims import Edit, Module, Reading, Terms, UnknownSymbol
 from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
@@ -170,6 +170,17 @@ def test_explicit_agent_overrides_the_default(callers: CallerStore) -> None:
         call("held", A),
     ))
     assert call("claim", Named(name=B), NO_TERMS) in application.log.calls
+
+
+def test_a_named_claim_records_the_callers_session(
+    callers: CallerStore,
+) -> None:
+    application = FakeApplication()
+    tools = _tools(application, callers, fallback=Session(id=SessionId("s")))
+    assert _answered(tools.claim(intent="fsum", agent="b")).get("ok")
+    assert call("claim", Named(name=B, session=SessionId("s")), NO_TERMS) in (
+        application.log.calls
+    )
 
 
 def test_who_owns_asks_for_the_symbol(callers: CallerStore) -> None:

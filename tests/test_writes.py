@@ -1,6 +1,7 @@
 from pathlib import PurePath
 from typing import Final
 
+import pytest
 from std.collections import FrozenList
 
 from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
@@ -64,9 +65,10 @@ def test_a_subagent_is_named_by_its_session_and_its_id() -> None:
     assert request.agent == Subagent(session=SessionId("s"), agent="x")
 
 
-def test_a_librarian_tool_call_names_its_caller() -> None:
+@pytest.mark.parametrize("tool", FrozenList(("mcp__librarian__claim", "Bash")))
+def test_a_librarian_tool_or_bash_call_names_its_caller(tool: str) -> None:
     payload = ToolCall(
-        tool_name="mcp__librarian__claim",
+        tool_name=tool,
         tool_use_id="toolu_1",
         session_id="s",
         agent_id="x",

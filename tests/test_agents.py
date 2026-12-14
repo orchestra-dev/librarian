@@ -54,8 +54,11 @@ def test_a_name_joins_the_session_and_the_subagent(
     assert name_of(agent) == name
 
 
-def test_a_session_owns_its_subagents_holds_in_its_worktree_only() -> None:
-    owner = owner_of(Session(id=S), worktree=HERE)
+@pytest.mark.parametrize("committer", FrozenList((Session(id=S), LANE)))
+def test_a_session_owns_its_subagents_holds_in_its_worktree_only(
+    committer: Session | Subagent,
+) -> None:
+    owner = owner_of(committer, worktree=HERE)
     assert owns(owner, held=HELD)
     assert not owns(owner, held=replace(HELD, worktree=THERE))
     assert not owns(
@@ -64,6 +67,10 @@ def test_a_session_owns_its_subagents_holds_in_its_worktree_only() -> None:
     )
     assert not owns(
         owner, held=replace(HELD, holder=Named(name=AgentName("s")))
+    )
+    assert owns(
+        owner,
+        held=replace(HELD, holder=Named(name=AgentName("issue"), session=S)),
     )
 
 

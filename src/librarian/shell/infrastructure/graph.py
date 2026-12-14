@@ -37,7 +37,7 @@ from librarian.core.imports import (
     UsedBy,
     WholeModule,
 )
-from librarian.core.languages import parser_for
+from librarian.core.languages import Grammar, parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.recordings import CaseRecording, ModuleRecording, Recording
@@ -46,7 +46,9 @@ from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
     exact_symbols,
+    indexed_grammars,
     indexed_hashes,
+    links_by_name,
     symbol_hashes,
 )
 from librarian.core.selection import FileImport, ImportRows
@@ -1072,6 +1074,7 @@ SCIP_EDGES: Final = "SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edge
 SCIP_EDGES_TOUCHING: Final = "SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1 AND s.path IN (SELECT value FROM json_each(?)) UNION SELECT e.src, e.dst, e.kind, e.path, e.site FROM json_each(?) c CROSS JOIN graph_edges e ON e.dst >= c.value || ? AND e.dst < c.value || ? JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
 NAMED: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))"
 AFTER_SEPARATOR: Final = ":;"
+GRAMMARS: Final = "grammars"
 
 
 def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
@@ -1086,8 +1089,20 @@ def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
             )
 
 
+def _grammars(db: Connection) -> FrozenOrderedSet[Grammar]:
+    found = _meta(db, key=GRAMMARS) or ""
+    return FrozenOrderedSet(Grammar(each) for each in found.split())
+
+
 def _named(db: Connection) -> FrozenList[Edge]:
-    pairs = fetch(db, adapter=NAME_PAIRS, sql=NAMED, parameters=(DECLARATIONS,))
+    indexed = _grammars(db)
+    pairs = FrozenList(
+        pair
+        for pair in fetch(
+            db, adapter=NAME_PAIRS, sql=NAMED, parameters=(DECLARATIONS,)
+        )
+        if links_by_name(pair.src.path, indexed=indexed)
+    )
     targets = _by_id(
         db,
         symbol_ids=FrozenList(FrozenOrderedSet(pair.target for pair in pairs)),
@@ -1318,6 +1333,11 @@ class GraphStore:
                 "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)",
                 (stamp,),
             )
+            _set_meta(
+                db,
+                key=GRAMMARS,
+                value=" ".join(indexed_grammars(loaded.meta)),
+            )
             _unresolve(db)
             _mark_exact(
                 db,
@@ -1396,13 +1416,18 @@ class GraphStore:
                 sql="SELECT n.src, n.path FROM graph_names n JOIN graph_symbols s ON s.id = n.src WHERE n.name = ? AND s.exact = 0",
                 parameters=(symbol_id.name,),
             )
+            indexed = _grammars(db)
         return edges_to(
             symbol_id,
             scip=(
                 *scip,
                 *self._fixture_uses(FIXTURE_USES_TO, symbol_id=symbol_id),
             ),
-            names=FrozenList(row.use for row in names),
+            names=FrozenList(
+                row.use
+                for row in names
+                if links_by_name(row.use.path, indexed=indexed)
+            ),
             target=self.symbols_by_id((symbol_id,)).get(symbol_id),
             kinds=kinds,
         )
@@ -1437,19 +1462,25 @@ class GraphStore:
                 parameters=(str(symbol_id), DECLARATIONS),
             )
 
+    def _links_by_name(self, symbol_id: SymbolId) -> bool:
+        with connect(self.path) as db:
+            return links_by_name(symbol_id.path, indexed=_grammars(db))
+
+    def _resolved_from(self, symbol_id: SymbolId) -> FrozenList[Edge]:
+        if self.is_exact(symbol_id):
+            return self._scip_from(symbol_id)
+        if self._links_by_name(symbol_id):
+            return edges_from_names(
+                symbol_id, targets=self._named_targets(symbol_id), kinds=None
+            )
+        return FrozenList()
+
     def edges_from(
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
-        found = (
-            self._scip_from(symbol_id)
-            if self.is_exact(symbol_id)
-            else edges_from_names(
-                symbol_id, targets=self._named_targets(symbol_id), kinds=None
-            )
-        )
         return of_kinds(
             (
-                *found,
+                *self._resolved_from(symbol_id),
                 *self._fixture_uses(FIXTURE_USES_FROM, symbol_id=symbol_id),
             ),
             kinds=kinds,

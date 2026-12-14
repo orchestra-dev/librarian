@@ -5,7 +5,14 @@ from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+lazy from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 
 from std.collections import (
     FrozenList,
@@ -39,7 +46,7 @@ from librarian.core.implicit import (
     implicit_calls,
     module_names,
 )
-from librarian.core.languages import spec_for
+from librarian.core.languages import Grammar, spec_for
 from librarian.core.symbols import (
     Alias,
     Class,
@@ -644,6 +651,19 @@ def indexed_hashes(meta: IndexMeta) -> FrozenList[SymbolHashes]:
     return symbol_hashes(
         FrozenList(chain.from_iterable(snap.symbols for snap in meta.files))
     )
+
+
+def indexed_grammars(meta: IndexMeta) -> FrozenOrderedSet[Grammar]:
+    return FrozenOrderedSet(
+        spec.grammar
+        for snap in meta.files
+        if (spec := spec_for(str(snap.path))) is not None
+    )
+
+
+def links_by_name(path: RepoPath, *, indexed: Collection[Grammar]) -> bool:
+    spec = spec_for(str(path))
+    return spec is not None and spec.grammar not in indexed
 
 
 def exact_symbols(

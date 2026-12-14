@@ -5,6 +5,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Mapping
 
 from pydantic import TypeAdapter
+from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.agents import Named, Session, Subagent
@@ -12,6 +13,7 @@ from librarian.core.holds import AgentName
 from librarian.core.writes import Caller
 from librarian.shell.infrastructure.shared.database import (
     connect,
+    fetch,
     first,
     transaction,
 )
@@ -39,14 +41,21 @@ def callers_path(environment: Mapping[str, str]) -> Path:
     return root / CALLERS_DATABASE
 
 
-def _columns(agent: Identity) -> tuple[str | None, str | None]:
+@final
+@record
+class Columns:
+    session: str | None
+    agent: str | None
+
+
+def _columns(agent: Identity) -> Columns:
     match agent:
         case Named(name=name):
-            return None, name
+            return Columns(session=None, agent=name)
         case Session(id=session):
-            return session, None
+            return Columns(session=session, agent=None)
         case Subagent(session=session, agent=subagent):
-            return session, subagent
+            return Columns(session=session, agent=subagent)
         case _:
             assert_never(agent)
 
@@ -90,7 +99,7 @@ class CallerStore:
 
     def record_caller(self, caller: Caller) -> None:
         now = self.clock()
-        session, agent = _columns(caller.agent)
+        columns = _columns(caller.agent)
         with transaction(self.path) as db:
             _ = db.execute(
                 "DELETE FROM callers WHERE recorded_at <= ?",
@@ -98,7 +107,13 @@ class CallerStore:
             )
             _ = db.execute(
                 "INSERT OR REPLACE INTO callers VALUES (?, ?, ?, ?, ?)",
-                (caller.tool_use, session, agent, caller.cwd, now),
+                (
+                    caller.tool_use,
+                    columns.session,
+                    columns.agent,
+                    caller.cwd,
+                    now,
+                ),
             )
 
     def caller(self, tool_use: ToolUseId) -> Caller | None:
@@ -110,3 +125,15 @@ class CallerStore:
                 parameters=(tool_use, self.clock() - CALLER_TTL),
             )
             return found.recorded if found is not None else None
+
+    def recent(self, session: SessionId) -> FrozenList[Caller]:
+        with connect(self.path) as db:
+            found = fetch(
+                db,
+                adapter=CALLERS,
+                sql="SELECT tool_use_id, session, agent, cwd FROM callers WHERE session = ? AND recorded_at > ? ORDER BY recorded_at DESC",
+                parameters=(session, self.clock() - CALLER_TTL),
+            )
+        return FrozenList(
+            caller for row in found if (caller := row.recorded) is not None
+        )
