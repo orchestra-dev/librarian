@@ -18,7 +18,6 @@ from librarian.core.mutants import (
     TimedOut,
     kept,
     mutant_keys,
-    mutations,
     noting,
 )
 from librarian.core.outcomes import Finding
@@ -412,19 +411,6 @@ def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
     assert _mutant_key((TESTS, BOX_EDITED)) == _mutant_key()
 
 
-def test_adding_a_mutation_leaves_the_other_mutations_named_alike() -> None:
-    changes = (DOUBLED, Change(replaced="2", replacement="3"), DOUBLED)
-    added = Change(replaced="json", replacement="None")
-    assert mutations((added, *changes))[1:] == mutations(changes)
-
-
-def test_a_repeated_change_is_named_by_its_occurrence() -> None:
-    assert mutations((DOUBLED, DOUBLED)) == (
-        Mutation(change=DOUBLED, occurrence=0),
-        Mutation(change=DOUBLED, occurrence=1),
-    )
-
-
 def _tripled(snapshot: Snapshot) -> MutantKeys:
     found = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
     mutation = Mutation(change=TRIPLED, occurrence=0)
@@ -438,7 +424,10 @@ def _kept(
     fate: Callable[[Snapshot], Fate], *edits: tuple[str, str]
 ) -> Kept | None:
     before = _snapshot()
-    noted = noting({_tripled(before): fate(before)}, commit=Commit("c1"))
+    noted = noting(
+        FrozenOrderedDict(((_tripled(before), fate(before)),)),
+        commit=Commit("c1"),
+    )
     return kept(_tripled(_snapshot(*edits)), noted=noted)
 
 

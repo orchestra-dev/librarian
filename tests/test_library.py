@@ -55,7 +55,9 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.core.units import (
+    Change,
     Check,
+    Mutation,
     Recorded,
     RuleTool,
     Tool,
@@ -63,7 +65,7 @@ from librarian.core.units import (
     Unit,
     Whole,
 )
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import Keys, mutations
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
@@ -480,8 +482,27 @@ def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:
         full=Key("5e" * 32),
         kills=FrozenOrderedDict(((killer, Key("6f" * 32)),)),
     )
-    assert keys.kept({killer: mutant}) == FrozenOrderedDict(((killer, None),))
-    keys.observe_fates({mutant: Killed(by=killer)}, commit=Commit("c1"))
-    assert keys.kept({killer: mutant}) == FrozenOrderedDict((
+    kept = FrozenOrderedDict(((killer, mutant),))
+    assert keys.kept(kept) == FrozenOrderedDict(((killer, None),))
+    keys.observe_fates(
+        FrozenOrderedDict(((mutant, Killed(by=killer)),)), commit=Commit("c1")
+    )
+    assert keys.kept(kept) == FrozenOrderedDict((
         (killer, Killed(by=killer)),
     ))
+
+
+DOUBLED: Final = Change(replaced="value * 2", replacement="value / 2")
+
+
+def test_adding_a_mutation_leaves_the_other_mutations_named_alike() -> None:
+    changes = (DOUBLED, Change(replaced="2", replacement="3"), DOUBLED)
+    added = Change(replaced="json", replacement="None")
+    assert mutations((added, *changes))[1:] == mutations(changes)
+
+
+def test_a_repeated_change_is_named_by_its_occurrence() -> None:
+    assert mutations((DOUBLED, DOUBLED)) == (
+        Mutation(change=DOUBLED, occurrence=0),
+        Mutation(change=DOUBLED, occurrence=1),
+    )

@@ -119,12 +119,12 @@ def noting(
 
 
 def _mutant_keys(
-    unit: Unit, *, keyed: Keyed, snapshot: Snapshot
+    unit: Unit, *, full: UnitKey, keyed: Keyed, snapshot: Snapshot
 ) -> MutantKeys | Unkeyable:
-    match keyed.found[unit]:
-        case FrozenList():
+    match keyed.found.get(unit):
+        case FrozenList() | None:
             return MutantKeys(
-                full=keyed.keys[unit],
+                full=full,
                 kills=FrozenOrderedDict(
                     (
                         test,
@@ -134,8 +134,8 @@ def _mutant_keys(
                             pins=snapshot.pins,
                         ),
                     )
-                    for test in keyed.covered[unit]
-                    if isinstance(key := keyed.tested[test], str)
+                    for test in keyed.covered.get(unit, FrozenList[Unit]())
+                    if isinstance(key := keyed.tested.get(test), str)
                 ),
             )
         case failed:
@@ -147,6 +147,6 @@ def mutant_keys(
 ) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
     keyed = keyed_units(units, snapshot=snapshot)
     return FrozenOrderedDict(
-        (unit, _mutant_keys(unit, keyed=keyed, snapshot=snapshot))
-        for unit in keyed.keys
+        (unit, _mutant_keys(unit, full=full, keyed=keyed, snapshot=snapshot))
+        for unit, full in keyed.keys.items()
     )
