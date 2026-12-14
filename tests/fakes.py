@@ -63,7 +63,7 @@ lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
-lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.keys import Interpreter, Key, Snapshot
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
@@ -216,6 +216,7 @@ TREE_ROOT: Final = PurePosixPath("/trees/tree")
 class FakeTree:
     root: PurePosixPath
     tested: FrozenList[Installed] = field(default_factory=FrozenList)
+    resolved: Interpreter | None = None
 
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
@@ -225,6 +226,9 @@ class FakeTree:
 
     def installed(self) -> FrozenList[Installed]:
         return self.tested
+
+    def interpreter(self) -> Interpreter | None:
+        return self.resolved
 
 
 @final

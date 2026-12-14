@@ -164,6 +164,7 @@ from librarian.shell.manifests import (
     read_lock_graph,
     read_manifest,
 )
+from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.agents import Committer, Identity
@@ -182,7 +183,7 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import InsideRepository, TreeRun, Unrunnable
 lazy from librarian.core.indexers import Build, IndexPlan
-lazy from librarian.core.keys import Key
+lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
@@ -452,6 +453,8 @@ class Tree(Protocol):
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
     def installed(self) -> FrozenList[Installed]: ...
+
+    def interpreter(self) -> Interpreter | None: ...
 
 
 @final
@@ -847,7 +850,9 @@ class Librarian:
         )
         return Pins(
             key_format=KEY_FORMAT,
+            librarian=VERSION,
             python=python_pin(version),
+            interpreter=self.tree.interpreter(),
             indexers=INDEXER_PINS,
             index=_indexed(self.index.built()),
         )

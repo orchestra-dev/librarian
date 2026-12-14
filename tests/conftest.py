@@ -10,6 +10,7 @@ from hypothesis import settings
 from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.indexers import UV_RUN, UV_SYNC
+from librarian.core.keys import INTERPRETER_PROBE
 from librarian.shell.infrastructure.callers import CallerStore
 from librarian.shell.infrastructure.index import indexer_cache
 from tests import support
@@ -37,7 +38,11 @@ def _launches(command: Iterable[object]) -> bool:
     words = FrozenList(map(str, command))
     program = Path(next(iter(words), "")).resolve()
     pinned = program.is_relative_to(indexer_cache(environ).resolve())
-    return pinned or " ".join(words).startswith(INDEXER_COMMANDS)
+    return (
+        pinned
+        or " ".join(words).startswith(INDEXER_COMMANDS)
+        or INTERPRETER_PROBE in words
+    )
 
 
 def _indexes(arguments: Sequence[object]) -> bool:

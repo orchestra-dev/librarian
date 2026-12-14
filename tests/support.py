@@ -11,7 +11,7 @@ from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
-from librarian.core.keys import KEY_FORMAT, NoIndex, Pins
+from librarian.core.keys import KEY_FORMAT, NoIndex, Pins, Version
 from librarian.core.languages import parser_for
 from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.symbols import (
@@ -34,7 +34,9 @@ RECORDER: Final = "librarian.shell.interfaces.recorder"
 PYTHON: Final = executable
 PINS: Final = Pins(
     key_format=KEY_FORMAT,
+    librarian=Version("0.1.0"),
     python=None,
+    interpreter=None,
     indexers=FrozenList(("indexer@1",)),
     index=NoIndex(),
 )

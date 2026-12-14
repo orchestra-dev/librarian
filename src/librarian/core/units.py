@@ -1,4 +1,4 @@
-from typing import NewType, final
+from typing import Final, NewType, final
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
@@ -72,11 +72,28 @@ type Reach = Local | Interface | Recorded | Composed
 
 @final
 @record
+class Invocation:
+    arguments: FrozenList[str]
+    profile: str | None = None
+
+
+@final
+@record
+class Unstated:
+    pass
+
+
+UNSTATED: Final = Unstated()
+
+
+@final
+@record
 class Check:
     tool: Tool
     rule: Rule
     config: FrozenList[Settings]
     reach: Reach
+    invocation: Invocation | Unstated = UNSTATED
 
 
 @final

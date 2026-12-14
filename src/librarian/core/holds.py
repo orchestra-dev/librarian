@@ -45,6 +45,7 @@ from librarian.core.units import (
     InFile,
     InPart,
     Interface,
+    Invocation,
     Local,
     Mutant,
     Mutation,
@@ -74,7 +75,7 @@ lazy from librarian.core.symbols import (
     signature_of,
 )
 lazy from librarian.core.tree import FileTree, RepoPath
-lazy from librarian.core.units import Check, Reach, Rule
+lazy from librarian.core.units import Check, Reach, Rule, Unstated
 
 AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
@@ -400,6 +401,7 @@ class _UnitCheckDocument:
     version: str
     rule: FrozenList[str]
     reach: str | _UnitCheckDocument
+    invocation: Invocation | None
 
 
 @final
@@ -465,12 +467,21 @@ def _reach(reach: Reach) -> str | _UnitCheckDocument:
             assert_never(reach)
 
 
+def _invocation(invocation: Invocation | Unstated) -> Invocation | None:
+    match invocation:
+        case Invocation():
+            return invocation
+        case _:
+            return None
+
+
 def _unit_check(check: Check) -> _UnitCheckDocument:
     return _UnitCheckDocument(
         tool=check.tool.name,
         version=check.tool.version,
         rule=_rule(check.rule),
         reach=_reach(check.reach),
+        invocation=_invocation(check.invocation),
     )
 
 
@@ -562,7 +573,9 @@ def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
 def _pins_digest(pins: Pins) -> Key:
     return _sha((
         pins.key_format,
+        pins.librarian,
         pins.python,
+        asdict(pins.interpreter) if pins.interpreter is not None else None,
         pins.indexers,
         asdict(pins.index),
     ))
