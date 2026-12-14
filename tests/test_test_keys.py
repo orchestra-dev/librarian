@@ -394,6 +394,18 @@ def _calc(old: str, new: str) -> tuple[str, str]:
     return CALC, CALC_TEXT.replace(old, new)
 
 
+def test_overlapping_test_closures_have_the_same_keys_together_and_alone() -> (
+    None
+):
+    snapshot = _snapshot()
+    tests = FrozenList(_test(snapshot, name) for name in TESTED)
+    assert unit_keys(tests, snapshot=snapshot) == FrozenOrderedDict(
+        pair
+        for test in tests
+        for pair in unit_keys((test,), snapshot=snapshot).items()
+    )
+
+
 def test_test_functions_key_alike_over_unchanged_files() -> None:
     keys = _test_keys(_snapshot())
     assert all(isinstance(key, str) for key in keys.values())
