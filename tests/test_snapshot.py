@@ -23,18 +23,23 @@ from librarian.core.dependencies import (
 from librarian.core.digests import FileDigest, blob_id
 from librarian.core.indexers import FailedBuild
 from librarian.core.keys import (
+    KEY_FORMAT,
     NO_VERSIONS,
     IndexBehind,
     Indexed,
     IndexerMissing,
     Interpreter,
+    InterpreterLags,
     NoIndex,
+    Pins,
     Unlocked,
     Version,
     index_behind,
+    interpreter_lags,
     interpreter_of,
     lock_of,
     python_pin,
+    satisfies,
     unindexed,
     unlocked,
 )
@@ -329,3 +334,45 @@ def test_an_interpreter_reads_its_four_probed_lines_or_none() -> None:
         machine="x86_64",
     )
     assert interpreter_of("cpython\n3.15.2\n") is None
+
+
+CPYTHON: Final = Interpreter(
+    implementation="cpython",
+    version=Version("3.15.2"),
+    build="3.15.2 (main) [Clang]",
+    machine="x86_64",
+)
+
+
+def test_a_python_pin_matches_the_releases_it_names() -> None:
+    matching = ("3", "3.15", "3.15.2", "cpython-3.15", "cpython@3.15.2")
+    lagging = ("3.14", "3.15.1", "3.15.20", "pypy-3.15", "cpython-3.16")
+    assert all(satisfies(Version(pin), CPYTHON) for pin in matching)
+    assert not any(satisfies(Version(pin), CPYTHON) for pin in lagging)
+
+
+def test_a_full_uv_key_matches_by_its_implementation_and_version() -> None:
+    assert satisfies(Version("cpython-3.15.2-linux-x86_64-gnu"), CPYTHON)
+
+
+def _pins(python: str | None, interpreter: Interpreter | None) -> Pins:
+    return Pins(
+        key_format=KEY_FORMAT,
+        librarian=Version("1"),
+        python=Version(python) if python is not None else None,
+        interpreter=interpreter,
+        indexers=FrozenList(),
+        index=NoIndex(),
+    )
+
+
+def test_an_interpreter_that_lags_the_python_pin_refuses_keying() -> None:
+    assert interpreter_lags(_pins("3.16", CPYTHON)) == InterpreterLags(
+        requested=Version("3.16"), resolved=CPYTHON
+    )
+    assert interpreter_lags(_pins("3.15", CPYTHON)) is None
+
+
+def test_without_a_pin_or_an_interpreter_keying_goes_on() -> None:
+    assert interpreter_lags(_pins(None, CPYTHON)) is None
+    assert interpreter_lags(_pins("3.16", None)) is None

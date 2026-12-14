@@ -74,6 +74,7 @@ from librarian.core.keys import (
     Pins,
     Snapshot,
     index_behind,
+    interpreter_lags,
     lock_of,
     python_pin,
     unindexed,
@@ -938,6 +939,7 @@ class Librarian:
         )
         return (
             self._index_behind(snapshot.files)
+            or interpreter_lags(snapshot.pins)
             or dependency_refused(
                 wanted,
                 indexes=self.index.dependency_indexes(wanted),

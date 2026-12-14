@@ -344,12 +344,65 @@ def interpreter_of(printed: str) -> Interpreter | None:
             return None
 
 
+@final
+@record
+class InterpreterLags:
+    requested: Version
+    resolved: Interpreter
+
+    @override
+    def __str__(self) -> str:
+        return (
+            f"the tree's interpreter {self.resolved.implementation}"
+            f" {self.resolved.version} does not satisfy .python-version"
+            f" {self.requested}; sync the tree's venv"
+        )
+
+
+@final
+@record
+class PythonRequest:
+    implementation: str | None
+    version: FrozenList[str]
+
+
+def _parts(version: str) -> FrozenList[str]:
+    return FrozenList(version.split("."))
+
+
+def _request_of(pin: Version) -> PythonRequest:
+    implementation, separator, rest = pin.replace("@", "-", 1).partition("-")
+    if not separator:
+        return PythonRequest(implementation=None, version=_parts(pin))
+    version, _, _platform = rest.partition("-")
+    return PythonRequest(implementation=implementation, version=_parts(version))
+
+
+def satisfies(pin: Version, interpreter: Interpreter) -> bool:
+    request = _request_of(pin)
+    resolved = _parts(interpreter.version)
+    return request.implementation in {None, interpreter.implementation} and (
+        resolved[: len(request.version)] == request.version
+    )
+
+
+def interpreter_lags(pins: Pins) -> InterpreterLags | None:
+    match pins:
+        case Pins(
+            python=str() as requested, interpreter=Interpreter() as resolved
+        ) if not satisfies(requested, resolved):
+            return InterpreterLags(requested=requested, resolved=resolved)
+        case _:
+            return None
+
+
 type KeyingRefused = (
     InvalidPath
     | DuplicatePackage
     | NoIndex
     | IndexerMissing
     | IndexBehind
+    | InterpreterLags
     | DependencyRefused
     | Unlocked
     | Reinstalled

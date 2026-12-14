@@ -22,6 +22,7 @@ from librarian.core.keys import (
     IndexBehind,
     Indexed,
     Interpreter,
+    InterpreterLags,
     NoIndex,
     Pins,
     Snapshot,
@@ -329,6 +330,32 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         interpreter=resolved,
         indexers=INDEXER_PINS,
         index=Indexed(commands=commands),
+    )
+
+
+def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict(((".python-version", "3.15\n"), ("a.md", ""))),
+    )
+    commands = FrozenList(("scip-python index",))
+    built = replace(
+        NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
+    )
+    resolved = Interpreter(
+        implementation="cpython",
+        version=Version("3.14.1"),
+        build="3.14.1 (main) [Clang]",
+        machine="x86_64",
+    )
+    lagging = replace(
+        _librarian(worktree),
+        index=FakeIndex(stored=built),
+        tree=FakeTree(root=TREE_ROOT, resolved=resolved),
+        index_commands=commands,
+    )
+    assert lagging.keys() == InterpreterLags(
+        requested=Version("3.15"), resolved=resolved
     )
 
 
