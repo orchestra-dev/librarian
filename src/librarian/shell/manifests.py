@@ -1,7 +1,7 @@
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
-from itertools import chain
+from itertools import chain, starmap
 from typing import Final, Never, TypedDict, assert_never
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -583,10 +583,7 @@ def _read(
 
 def _declarations(tool: LibrarianTool) -> Declarations | Misdeclared:
     data = _valid(map(_path, tool.get("data", ())))
-    reads = _valid(
-        _read(text, targets)
-        for text, targets in tool.get("reads", EMPTY).items()
-    )
+    reads = _valid(starmap(_read, tool.get("reads", EMPTY).items()))
     always = _valid(map(_symbol, tool.get("always", ())))
     if isinstance(data, Misdeclared):
         return data

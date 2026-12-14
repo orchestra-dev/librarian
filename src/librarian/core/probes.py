@@ -184,9 +184,7 @@ def _presence(
 ) -> Presence:
     if path in files:
         return Presence.FILE
-    elif path in trees:
-        return Presence.TREE
-    return Presence.ABSENT
+    return Presence.TREE if path in trees else Presence.ABSENT
 
 
 def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
