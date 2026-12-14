@@ -1023,6 +1023,42 @@ def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     )
 
 
+def starting(
+    selection: Reached, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[SymbolId]:
+    return FrozenOrderedSet(
+        symbol.id
+        for symbol in symbols_of(_select(selection.of, tree=tree, graph=graph))
+    )
+
+
+def following(
+    seeds: OrderedSet[SymbolId], *, graph: Graph
+) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]]:
+    def links(symbol: SymbolId) -> FrozenOrderedSet[SymbolId]:
+        return FrozenOrderedSet(
+            target
+            for target in _follows(symbol, graph=graph)
+            if target in graph.by_id
+        )
+
+    found = _closure(
+        seeds, frontier=seeds, allowed=graph.by_id.__contains__, links=links
+    )
+    return FrozenOrderedDict((symbol, links(symbol)) for symbol in found)
+
+
+def stored_with_locks(
+    symbol: SymbolId, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    found = FrozenOrderedSet[Node](
+        member
+        for member in graph.defines.get(symbol.path, ())
+        if member.id == symbol
+    )
+    return found | _locks(found, tree=tree, graph=graph)
+
+
 def _reached_from(
     seeds: OrderedSet[Symbol], *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:

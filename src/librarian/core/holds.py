@@ -9,18 +9,23 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core import masks
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.keys import Key
 from librarian.core.selection import (
     Exactly,
     One,
+    Reached,
     Settings,
     Union,
     Uses,
     all_symbols,
     files_of,
+    following,
     select,
     settings_of,
+    starting,
+    stored_with_locks,
     symbols_of,
 )
 from librarian.core.settings import Setting
@@ -529,9 +534,16 @@ def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
 def _read_digest(read: Read, *, session: KeySession) -> Key:
     graph = session.graph
     nodes = select(read.selection, tree=session.tree, graph=graph)
-    presence = read.aspect is Aspect.PRESENCE
+    return _digest(_read_document(nodes, aspect=read.aspect, session=session))
+
+
+def _read_document(
+    nodes: OrderedSet[Node], *, aspect: Aspect, session: KeySession
+) -> _ReadDocument:
+    graph = session.graph
+    presence = aspect is Aspect.PRESENCE
     symbols = FrozenOrderedSet(
-        _hashed(symbol, aspect=read.aspect, graph=graph)
+        _hashed(symbol, aspect=aspect, graph=graph)
         for symbol in symbols_of(nodes)
     )
     files = FrozenOrderedDict(
@@ -554,13 +566,11 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
         for setting in (() if presence else settings_of(nodes))
         if (digest := graph.configs.digest_of(setting)) is not None
     )
-    return _digest(
-        _ReadDocument(
-            symbols=FrozenList(sorted(symbols)),
-            files=FrozenList(sorted(files.items())),
-            present=FrozenList(sorted(present)),
-            settings=FrozenList(sorted(settings, key=_setting_order)),
-        )
+    return _ReadDocument(
+        symbols=FrozenList(sorted(symbols)),
+        files=FrozenList(sorted(files.items())),
+        present=FrozenList(sorted(present)),
+        settings=FrozenList(sorted(settings, key=_setting_order)),
     )
 
 
@@ -577,12 +587,85 @@ def unit_key(
     )
 
 
+def _body_digests(
+    starts: Mapping[Read, OrderedSet[SymbolId]], *, session: KeySession
+) -> FrozenOrderedDict[Read, Key]:
+    links = following(
+        FrozenOrderedSet(node for seeds in starts.values() for node in seeds),
+        graph=session.graph,
+    )
+    documents = FrozenOrderedDict(
+        (
+            node,
+            _read_document(
+                stored_with_locks(node, tree=session.tree, graph=session.graph),
+                aspect=Aspect.BODY,
+                session=session,
+            ),
+        )
+        for node in links
+    )
+    symbols = FrozenList(
+        sorted(
+            FrozenOrderedSet(
+                row for doc in documents.values() for row in doc.symbols
+            )
+        )
+    )
+    settings = FrozenList(
+        sorted(
+            FrozenOrderedSet(
+                row for doc in documents.values() for row in doc.settings
+            ),
+            key=_setting_order,
+        )
+    )
+    symbol_bits = masks.positions(symbols)
+    setting_bits = masks.positions(settings)
+    width = len(symbols)
+    own = FrozenOrderedDict(
+        (
+            node,
+            masks.combined(doc.symbols, masks=symbol_bits)
+            | (masks.combined(doc.settings, masks=setting_bits) << width),
+        )
+        for node, doc in documents.items()
+    )
+    reached = masks.propagated(own, links=links)
+    return FrozenOrderedDict(
+        (
+            read,
+            _digest(
+                _ReadDocument(
+                    symbols=masks.selected(symbols, mask=mask),
+                    files=FrozenList(),
+                    present=FrozenList(),
+                    settings=masks.selected(settings, mask=mask >> width),
+                )
+            ),
+        )
+        for read, seeds in starts.items()
+        for mask in (masks.combined(seeds, masks=reached),)
+    )
+
+
 def read_digests(
     reads: Sequence[Read], *, session: KeySession
 ) -> FrozenOrderedDict[Read, Key]:
+    unique = FrozenOrderedSet(reads)
+    starts = FrozenOrderedDict(
+        (read, starting(read.selection, tree=session.tree, graph=session.graph))
+        for read in unique
+        if isinstance(read.selection, Reached) and read.aspect is Aspect.BODY
+    )
+    shared = (
+        _body_digests(starts, session=session)
+        if len(starts) > 1
+        else FrozenOrderedDict[Read, Key]()
+    )
     return FrozenOrderedDict(
-        (read, _read_digest(read, session=session))
-        for read in FrozenOrderedSet(reads)
+        (read, shared.get(read) or _read_digest(read, session=session))
+        for read in unique
     )
 
 
