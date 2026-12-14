@@ -2,7 +2,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
 from itertools import chain
-from typing import Final, Never, TypedDict
+from typing import Final, Never, TypedDict, assert_never
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.decode import decoded_json, decoded_toml, validated
@@ -387,9 +387,13 @@ def _root(package: LockPackage) -> bool:
             return False
 
 
+def _members(manifest: LockManifest) -> Sequence[str]:
+    return manifest.get("members", ())
+
+
 def _lock_graph(lock: UvLock) -> LockGraph:
     packages = lock.get("package", ())
-    members = lock.get("manifest", LockManifest()).get("members", ())
+    members = _members(lock.get("manifest", LockManifest()))
     return LockGraph(
         roots=FrozenList(
             FrozenOrderedSet((
@@ -565,35 +569,44 @@ def _valid[T](found: Iterable[T | Misdeclared]) -> FrozenList[T] | Misdeclared:
     )
 
 
+def _read(
+    text: str, targets: Sequence[str]
+) -> tuple[SymbolId, FrozenOrderedSet[RepoPath | SymbolId]] | Misdeclared:
+    symbol = _symbol(text)
+    found = _valid(map(_target, targets))
+    if isinstance(symbol, Misdeclared):
+        return symbol
+    if isinstance(found, Misdeclared):
+        return found
+    return symbol, FrozenOrderedSet(found)
+
+
 def _declarations(tool: LibrarianTool) -> Declarations | Misdeclared:
-    reads = tool.get("reads", EMPTY)
-    match (
-        _valid(map(_path, tool.get("data", ()))),
-        _valid(map(_symbol, reads)),
-        _valid(_valid(map(_target, each)) for each in reads.values()),
-        _valid(map(_symbol, tool.get("always", ()))),
-    ):
-        case (
-            (Misdeclared() as wrong, _, _, _)
-            | (_, Misdeclared() as wrong, _, _)
-            | (_, _, Misdeclared() as wrong, _)
-            | (_, _, _, Misdeclared() as wrong)
-        ):
-            return wrong
-        case (data, by, targets, always):
-            return Declarations(
-                data=FrozenOrderedSet(data),
-                reads=FrozenOrderedDict(
-                    zip(by, map(FrozenOrderedSet, targets), strict=True)
-                ),
-                always=FrozenOrderedSet(always),
-            )
+    data = _valid(map(_path, tool.get("data", ())))
+    reads = _valid(
+        _read(text, targets)
+        for text, targets in tool.get("reads", EMPTY).items()
+    )
+    always = _valid(map(_symbol, tool.get("always", ())))
+    if isinstance(data, Misdeclared):
+        return data
+    if isinstance(reads, Misdeclared):
+        return reads
+    if isinstance(always, Misdeclared):
+        return always
+    return Declarations(
+        data=FrozenOrderedSet(data),
+        reads=FrozenOrderedDict(reads),
+        always=FrozenOrderedSet(always),
+    )
 
 
 def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
-    match validated(value or EMPTY, Declaring):
+    match checked := validated(value or EMPTY, Declaring):
         case Ok(declaring):
             tool = declaring.get("tool", DeclaringTools())
             return _declarations(tool.get("librarian", LibrarianTool()))
         case Err(malformed):
             return Misdeclared(entry="tool.librarian", reason=malformed.message)
+        case _:
+            assert_never(checked)

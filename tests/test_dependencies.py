@@ -3,6 +3,7 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
+import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
@@ -41,7 +42,7 @@ from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
-from librarian.shell.environment import applying
+from librarian.shell.environment import LockMarkerError, applying
 from librarian.shell.infrastructure.index import (
     META,
     META_FILE,
@@ -774,3 +775,18 @@ def test_a_manifest_a_dependency_ships_adds_no_package(tmp_path: Path) -> None:
         )
     )
     assert PackageName("shipped") not in snapshot.graph.packages.packages
+
+
+def test_a_lock_marker_that_does_not_parse_is_a_lock_marker_error() -> None:
+    app = PackageName("app")
+    broken = Requires(
+        package=app,
+        extra=None,
+        needs=PackageName("std"),
+        extras=FrozenList(),
+        marker="python_version <",
+    )
+    with pytest.raises(LockMarkerError):
+        _ = applying(
+            LockGraph(roots=FrozenList((app,)), requires=FrozenList((broken,)))
+        )

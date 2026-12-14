@@ -1,10 +1,15 @@
 from importlib import metadata
 from pathlib import Path
-from typing import Final
+from typing import Final, final
 lazy from collections.abc import Sequence
 
-from packaging.markers import Marker
-from std.collections import FrozenList
+from packaging.markers import (
+    InvalidMarker,
+    Marker,
+    UndefinedComparison,
+    UndefinedEnvironmentName,
+)
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.dependencies import Installed, LockGraph, Requires
 from librarian.core.lockfiles import (
@@ -18,7 +23,15 @@ from librarian.core.lockfiles import (
 VENV: Final = ".venv"
 DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
 PYTEST_PLUGINS: Final = "pytest11"
-NO_EXTRA: Final = {"extra": ""}
+NO_EXTRA: Final = FrozenOrderedDict[str, str]((("extra", ""),))
+
+
+@final
+class LockMarkerError(ValueError):
+    def __init__(self, marker: str) -> None:
+        super().__init__(
+            f"the lock holds a marker that does not evaluate: {marker}"
+        )
 
 
 def _installed(found: metadata.Distribution) -> Distribution:
@@ -67,7 +80,16 @@ def installed(root: Path, *, listing: Sequence[str]) -> FrozenList[Installed]:
 
 
 def _applies(edge: Requires) -> bool:
-    return edge.marker is None or Marker(edge.marker).evaluate(NO_EXTRA)
+    if edge.marker is None:
+        return True
+    try:
+        return Marker(edge.marker).evaluate(NO_EXTRA)
+    except (
+        InvalidMarker,
+        UndefinedComparison,
+        UndefinedEnvironmentName,
+    ) as failed:
+        raise LockMarkerError(edge.marker) from failed
 
 
 def applying(graph: LockGraph) -> LockGraph:
