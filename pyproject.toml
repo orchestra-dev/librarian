@@ -122,6 +122,8 @@ data = ["tests/data"]
 
 [tool.librarian.reads]
 "tests/test_key_determinism.py::_record" = ["src/librarian/shell/interfaces/recorder.py"]
+"tests/test_own_key_determinism.py::_sample" = ["src/librarian/core/indexers.py::command_for", "tests/test_graph_core.py::test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"]
+"tests/test_own_key_determinism.py::_widened" = ["src/librarian/core/indexers.py::command_for"]
 "src/librarian/shell/interfaces/mcp.py::build_server" = ["src/librarian/shell/interfaces/mcp.py::Tools"]
 
 [tool.pytest]
@@ -138,6 +140,7 @@ pytest_add_cli_args = [
     "-n",
     "0",
     "--ignore=tests/test_key_determinism.py",
+    "--ignore=tests/test_own_key_determinism.py",
     "--ignore=tests/test_notes_creation.py",
 ]
 

@@ -1,13 +1,17 @@
+from collections.abc import Iterable
+from os import environ
+from pathlib import Path
 from sys import addaudithook
 from typing import Final
 lazy from collections.abc import Sequence
-lazy from pathlib import Path
 
 import pytest
 from hypothesis import settings
-from std.collections import FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 
+from librarian.core.indexers import UV_RUN, UV_SYNC
 from librarian.shell.infrastructure.callers import CallerStore
+from librarian.shell.infrastructure.index import indexer_cache
 from tests import support
 from tests.support import BILLING, FakeClock, commit, init, stage
 
@@ -16,6 +20,9 @@ SPAWNS: Final = FrozenOrderedSet((
     "os.posix_spawn",
     "os.exec",
 ))
+CURRENT: Final = "PYTEST_CURRENT_TEST"
+INDEXING: Final = "tests/test_own_key_determinism.py::"
+INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
 
 def _records(arguments: Sequence[object]) -> bool:
@@ -26,8 +33,24 @@ def _records(arguments: Sequence[object]) -> bool:
             return False
 
 
+def _launches(command: Iterable[object]) -> bool:
+    words = FrozenList(map(str, command))
+    program = Path(next(iter(words), "")).resolve()
+    pinned = program.is_relative_to(indexer_cache(environ).resolve())
+    return pinned or " ".join(words).startswith(INDEXER_COMMANDS)
+
+
+def _indexes(arguments: Sequence[object]) -> bool:
+    current = environ.get(CURRENT, "")
+    match arguments:
+        case (_, command, *_) if isinstance(command, Iterable):
+            return current.startswith(INDEXING) and _launches(command)
+        case _:
+            return False
+
+
 def _refuse(event: str, arguments: Sequence[object]) -> None:
-    if event in SPAWNS and not _records(arguments):
+    if event in SPAWNS and not (_records(arguments) or _indexes(arguments)):
         pytest.fail(f"a test started a process: {event}")
 
 
