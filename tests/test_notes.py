@@ -316,6 +316,37 @@ def test_a_first_sync_pushes_to_a_remote_without_notes(clones: Clones) -> None:
     assert _tip(clones.remote, LATEST) == _tip(clones.ours, LATEST)
 
 
+def _pushed_commits(repository: Repository, *, since: Oid | None) -> int:
+    walk = repository.walk(_tip(repository, RUNS))
+    if since is not None:
+        walk.hide(since)
+    return sum(1 for _ in walk)
+
+
+def test_a_sync_pushes_one_commit_however_many_notes_commits_it_carries(
+    clones: Clones,
+) -> None:
+    log = _runs(clones.ours)
+    kinds = FrozenList((RUNS,))
+    for value in range(THREE):
+        log.add(FrozenOrderedDict(((_about(clones.ours, "a"), value),)))
+    _ = sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    )
+    first = _tip(clones.remote, RUNS)
+    assert _pushed_commits(clones.remote, since=None) == 1
+    for value in range(THREE):
+        log.add(FrozenOrderedDict(((_about(clones.ours, "b"), value),)))
+    _ = sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    )
+    assert _pushed_commits(clones.remote, since=first) == 1
+    assert log.get(_about(clones.ours, "b")) == FrozenList(range(THREE))
+    assert _runs(clones.remote).get(_about(clones.ours, "a")) == FrozenList(
+        range(THREE)
+    )
+
+
 def test_https_without_a_token_is_refused(clones: Clones) -> None:
     _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
     assert sync(
