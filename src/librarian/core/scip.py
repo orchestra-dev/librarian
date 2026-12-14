@@ -7,7 +7,6 @@ from itertools import accumulate, chain, islice, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
-    Collection,
     Iterable,
     Iterator,
     Mapping,
@@ -661,7 +660,7 @@ def indexed_grammars(meta: IndexMeta) -> FrozenOrderedSet[Grammar]:
     )
 
 
-def links_by_name(path: RepoPath, *, indexed: Collection[Grammar]) -> bool:
+def links_by_name(path: RepoPath, *, indexed: OrderedSet[Grammar]) -> bool:
     spec = spec_for(str(path))
     return spec is not None and spec.grammar not in indexed
 

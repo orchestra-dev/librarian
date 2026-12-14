@@ -376,7 +376,7 @@ def _request_of(pin: Version) -> PythonRequest:
     implementation, separator, rest = pin.replace("@", "-", 1).partition("-")
     if not separator:
         return PythonRequest(implementation=None, version=_parts(pin))
-    version, _, _platform = rest.partition("-")
+    version, _, _ = rest.partition("-")
     return PythonRequest(implementation=implementation, version=_parts(version))
 
 

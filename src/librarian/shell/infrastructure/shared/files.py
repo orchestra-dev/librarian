@@ -7,6 +7,7 @@ lazy from os import stat_result
 
 CACHE_ENV: Final = "XDG_CACHE_HOME"
 HOME_CACHE: Final = ".cache"
+STATE_DIR: Final = "librarian"
 
 
 def read_optional(path: Path) -> bytes | None:

@@ -38,12 +38,12 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.shell.infrastructure.shared.files import (
+    STATE_DIR,
     lstat_optional,
     read_optional,
     stat_optional,
 )
 
-STATE_DIR: Final = "librarian"
 CEILING_ENV: Final = "GIT_CEILING_DIRECTORIES"
 ACROSS_FILESYSTEMS: Final = False
 DATABASE: Final = "librarian.db"

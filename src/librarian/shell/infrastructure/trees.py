@@ -26,8 +26,8 @@ from librarian.core.hermetic import (
 from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.environment import installed, venv_listing
-from librarian.shell.infrastructure.checkout import STATE_DIR
 from librarian.shell.infrastructure.shared.files import (
+    STATE_DIR,
     lstat_optional,
     read_optional,
     waiting,
