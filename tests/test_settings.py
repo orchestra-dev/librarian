@@ -19,14 +19,17 @@ from librarian.core.holds import (
 from librarian.core.indexers import INDEXER_PINS
 from librarian.core.keys import (
     KEY_FORMAT,
+    IndexBehind,
     Indexed,
-    KeySession,
     NameMatched,
-    Provenance,
+    Pins,
+    Snapshot,
+    Unlocked,
+    Version,
 )
 from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since
-from librarian.core.scip import NO_CONTENTS
+from librarian.core.scip import NO_CONTENTS, index_meta
 from librarian.core.selection import (
     ByField,
     ByPath,
@@ -64,7 +67,7 @@ from tests.fakes import (
     FakeTree,
     FakeWorktree,
 )
-from tests.support import PROVENANCE, regular, repo_path, tracked_file
+from tests.support import PINS, regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Modules
 lazy from librarian.core.settings import SettingDigests
@@ -129,8 +132,8 @@ def _configs(settings: Iterable[tuple[RepoPath, SettingDigests]]) -> Configs:
     return Configs.of(FrozenOrderedDict(settings))
 
 
-def _session(text: str) -> KeySession:
-    return KeySession(
+def _session(text: str) -> Snapshot:
+    return Snapshot(
         tree=TREE,
         graph=Graph.of(
             import_graph((), tree=TREE),
@@ -138,8 +141,8 @@ def _session(text: str) -> KeySession:
             edges=(),
             configs=_configs(((repo_path(PYPROJECT), _settings(text)),)),
         ),
-        digests=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
+        pins=PINS,
     )
 
 
@@ -159,7 +162,7 @@ def _reading(under: str) -> Claim:
     )
 
 
-def _key(under: str, *, session: KeySession) -> Key:
+def _key(under: str, *, session: Snapshot) -> Key:
     return fingerprint(_reading(under), session=session)
 
 
@@ -288,14 +291,17 @@ def _librarian(worktree: FakeWorktree) -> Librarian:
     )
 
 
-def _opened(librarian: Librarian, *, since: Since | None = None) -> KeySession:
+def _opened(librarian: Librarian, *, since: Since | None = None) -> Snapshot:
     found = librarian.keys(since=since)
-    assert isinstance(found, KeySession)
+    assert isinstance(found, Snapshot)
     return found
 
 
-def test_a_session_names_the_index_its_graph_holds() -> None:
-    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.py", ""),)))
+def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict(((".python-version", "3.15.2\n"), ("a.md", ""))),
+    )
     commands = FrozenList(("scip-python index",))
     built = replace(
         NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
@@ -304,12 +310,13 @@ def test_a_session_names_the_index_its_graph_holds() -> None:
     unindexed = replace(
         _librarian(worktree), index=FakeIndex(stored=built, present=False)
     )
-    assert _opened(indexed).provenance == Provenance(
+    assert _opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
+        python=Version("3.15.2"),
         indexers=INDEXER_PINS,
         index=Indexed(commands=commands),
     )
-    assert _opened(unindexed).provenance.index == NameMatched()
+    assert _opened(unindexed).pins.index == NameMatched()
 
 
 def test_refreshed_keys_read_the_edited_config() -> None:
@@ -387,10 +394,21 @@ def test_a_workspace_edit_refreshes_to_the_keys_a_fresh_open_gives() -> None:
     assert refreshed.session.graph.packages != keys.session.graph.packages
 
 
+LOCKED: Final = """\
+[[package]]
+name = "ruff"
+version = "1.0"
+
+[[package]]
+name = "six"
+version = "1.0"
+"""
+
+
 def _installed(root: Path, name: str, *, top_level: str) -> Path:
     found = root / f".venv/lib/python3.15/site-packages/{name}-1.0.dist-info"
     found.mkdir(parents=True)
-    _ = (found / "METADATA").write_text(f"Name: {name}\n")
+    _ = (found / "METADATA").write_text(f"Name: {name}\nVersion: 1.0\n")
     _ = (found / "top_level.txt").write_text(top_level)
     return found
 
@@ -404,7 +422,8 @@ def test_the_environment_is_reread_only_when_its_listing_changes(
 ) -> None:
     ruff = _installed(tmp_path, "ruff", top_level="ruff\n")
     worktree = FakeWorktree(
-        tmp_path, FrozenOrderedDict((("a.py", "import ruff\n"),))
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
     )
     keys = _keys(worktree)
     _ = (ruff / "top_level.txt").write_text("other\n")
@@ -420,6 +439,47 @@ def test_the_environment_is_reread_only_when_its_listing_changes(
         ("other", FrozenOrderedSet(("ruff",))),
         ("six", FrozenOrderedSet(("six",))),
     ))
+
+
+def test_keying_refuses_an_installed_package_the_lock_doesnt_list(
+    tmp_path: Path,
+) -> None:
+    _ = _installed(tmp_path, "ruff", top_level="ruff\n")
+    _ = _installed(tmp_path, "extra", top_level="extra\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
+    )
+    refused = _librarian(worktree).keys()
+    assert isinstance(refused, Unlocked)
+    assert str(refused) == "extra 1.0 is installed but the lock doesn't list it"
+
+
+def test_keying_refuses_an_index_built_from_older_files() -> None:
+    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.py", ""),)))
+    built = replace(
+        NO_CONTENTS,
+        meta=index_meta(
+            None,
+            commands=("scip-python index",),
+            sources=FrozenOrderedDict((("a.py", b"old = 1\n"),)),
+        ),
+    )
+    librarian = replace(_librarian(worktree), index=FakeIndex(stored=built))
+    assert librarian.keys() == IndexBehind(
+        paths=FrozenList((repo_path("a.py"),))
+    )
+    current = replace(
+        built,
+        meta=index_meta(
+            None,
+            commands=("scip-python index",),
+            sources=FrozenOrderedDict((("a.py", b""),)),
+        ),
+    )
+    assert isinstance(
+        replace(librarian, index=FakeIndex(stored=current)).keys(), Snapshot
+    )
 
 
 IGNORES: Final = """\
@@ -452,8 +512,8 @@ IGNORED_TREE: Final = file_tree(
 )
 
 
-def _ignores_session(text: str) -> KeySession:
-    return KeySession(
+def _ignores_session(text: str) -> Snapshot:
+    return Snapshot(
         tree=IGNORED_TREE,
         graph=Graph.of(
             import_graph((), tree=IGNORED_TREE),
@@ -464,10 +524,10 @@ def _ignores_session(text: str) -> KeySession:
                 for path in (PYPROJECT, NESTED)
             ),
         ),
-        digests=FrozenOrderedDict(
+        files=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path in (PYPROJECT, NESTED)
         ),
-        provenance=PROVENANCE,
+        pins=PINS,
     )
 
 
@@ -481,7 +541,7 @@ def _by_path(file: str, *, config: str = PYPROJECT) -> ByPath:
     )
 
 
-def _entries(selection: Selection, *, session: KeySession) -> FrozenList[str]:
+def _entries(selection: Selection, *, session: Snapshot) -> FrozenList[str]:
     return FrozenList(
         str(node.path)
         for node in select(selection, tree=session.tree, graph=session.graph)
@@ -489,7 +549,7 @@ def _entries(selection: Selection, *, session: KeySession) -> FrozenList[str]:
     )
 
 
-def _ignores_key(file: str, *, session: KeySession) -> Key:
+def _ignores_key(file: str, *, session: Snapshot) -> Key:
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
@@ -577,8 +637,8 @@ EXCEPTION_TREE: Final = file_tree(
 )
 
 
-def _exceptions_session(text: str) -> KeySession:
-    return KeySession(
+def _exceptions_session(text: str) -> Snapshot:
+    return Snapshot(
         tree=EXCEPTION_TREE,
         graph=Graph.of(
             import_graph((), tree=EXCEPTION_TREE),
@@ -588,10 +648,8 @@ def _exceptions_session(text: str) -> KeySession:
                 (repo_path(EXCEPTIONS_FILE), _settings(text, EXCEPTIONS_FILE)),
             )),
         ),
-        digests=FrozenOrderedDict((
-            (repo_path(EXCEPTIONS_FILE), regular(text)),
-        )),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict(((repo_path(EXCEPTIONS_FILE), regular(text)),)),
+        pins=PINS,
     )
 
 

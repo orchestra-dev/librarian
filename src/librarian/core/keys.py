@@ -1,22 +1,33 @@
-from typing import Final, NewType, final
+from typing import Final, NewType, final, override
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core import symbols
+from librarian.core.grouping import group
+from librarian.core.indexers import indexed
+from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS
 from librarian.core.symbols import owner_of
-from librarian.core.tree import Untracked
+from librarian.core.tree import DEPENDENCIES, File, Untracked
+lazy from librarian.core.dependencies import Installed, Locked
 lazy from librarian.core.digests import Digest, FileDigest
-lazy from librarian.core.packages import DuplicatePackage, Manifest
+lazy from librarian.core.packages import DuplicatePackage, Manifest, PackageName
+lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import File, FileTree, RepoPath
+lazy from librarian.core.tree import FileTree, InvalidPath, RepoPath
 
 Version = NewType("Version", str)
 Key = NewType("Key", str)
 
-KEY_FORMAT: Final = "3"
+type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
+
+KEY_FORMAT: Final = "4"
+NO_VERSIONS: Final = FrozenOrderedSet[Version]()
+NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
+NO_LOCK: Final = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]()
 
 
 @final
@@ -39,24 +50,52 @@ class NameMatched:
 
 @final
 @record
-class Provenance:
+class Pins:
     key_format: str
+    python: Version | None
     indexers: FrozenList[str]
     index: Indexed | NameMatched
 
 
 @final
 @record
-class KeySession:
+class IndexBehind:
+    paths: FrozenList[RepoPath]
+
+    @override
+    def __str__(self) -> str:
+        listed = ", ".join(str(path) for path in self.paths)
+        return f"the index is behind the checkout at {listed}"
+
+
+@final
+@record
+class Unlocked:
+    package: PackageName
+    version: str
+    locked: FrozenOrderedSet[Version]
+
+    @override
+    def __str__(self) -> str:
+        installed = f"{self.package} {self.version} is installed"
+        if not self.locked:
+            return f"{installed} but the lock doesn't list it"
+        return f"{installed} but the lock pins {', '.join(self.locked)}"
+
+
+@final
+@record
+class Snapshot:
     tree: FileTree
+    files: FrozenOrderedDict[RepoPath, FileDigest]
+    pins: Pins
     graph: Graph
-    digests: FrozenOrderedDict[RepoPath, FileDigest]
-    provenance: Provenance
+    lock: Lock = NO_LOCK
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
-    syntax_errors: FrozenOrderedSet[RepoPath] = FrozenOrderedSet()
+    syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS
 
     def content(self, path: RepoPath) -> Digest | None:
-        found = self.digests.get(path)
+        found = self.files.get(path)
         return found.content if found is not None else None
 
     def symbols_in(self, file: File) -> FrozenList[Symbol] | Untracked:
@@ -80,8 +119,72 @@ class KeySession:
                 return held if held is not None else Untracked(path=file.path)
 
 
+def _indexed(path: RepoPath) -> bool:
+    return indexed(str(path)) and DEPENDENCIES not in path.parts[:1]
+
+
+def index_behind(
+    built: IndexMeta, *, files: Mapping[RepoPath, FileDigest]
+) -> IndexBehind | None:
+    if not built.commands:
+        return None
+    hashes = FrozenOrderedDict((snap.path, snap.hash) for snap in built.files)
+    wanted = FrozenOrderedSet(
+        path for path in files if _indexed(path)
+    ) | FrozenOrderedSet(hashes)
+    behind = FrozenList(
+        path
+        for path in wanted
+        if (digest := files.get(path)) is None
+        or hashes.get(path) != digest.content
+    )
+    return IndexBehind(paths=behind) if behind else None
+
+
+def lock_of(locked: Sequence[Locked]) -> Lock:
+    versions = group(
+        FrozenList(
+            (each.name, Version(each.version))
+            for each in locked
+            if each.version is not None
+        )
+    )
+    return FrozenOrderedDict(
+        (name, versions.get(name, NO_VERSIONS))
+        for name in FrozenOrderedSet(each.name for each in locked)
+    )
+
+
+def _unlocked(installed: Installed, *, lock: Lock) -> Unlocked | None:
+    name = distribution_name(installed.name)
+    match lock.get(name):
+        case None:
+            return Unlocked(
+                package=name, version=installed.version, locked=NO_VERSIONS
+            )
+        case locked if locked and Version(installed.version) not in locked:
+            return Unlocked(
+                package=name, version=installed.version, locked=locked
+            )
+        case _:
+            return None
+
+
+def unlocked(installed: Sequence[Installed], *, lock: Lock) -> Unlocked | None:
+    found = (_unlocked(each, lock=lock) for each in installed)
+    return next((each for each in found if each is not None), None)
+
+
+def python_pin(data: bytes | None) -> Version | None:
+    lines = (data or b"").decode(errors="replace").splitlines()
+    return next((Version(line.strip()) for line in lines if line.strip()), None)
+
+
+type KeyingRefused = InvalidPath | DuplicatePackage | IndexBehind | Unlocked
+
+
 @final
 @record
 class Opened:
-    session: KeySession
+    session: Snapshot
     unlinked: DuplicatePackage | None

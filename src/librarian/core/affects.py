@@ -13,7 +13,7 @@ from librarian.core.selection import select, symbols_of
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import File
 lazy from librarian.core.claims import Held
-lazy from librarian.core.keys import KeySession
+lazy from librarian.core.keys import Snapshot
 lazy from librarian.core.tree import Directory, RepoPath
 
 
@@ -26,7 +26,7 @@ class RecordedTest:
 
 
 def granted_writes(
-    granted: Sequence[Held], *, session: KeySession
+    granted: Sequence[Held], *, session: Snapshot
 ) -> FrozenOrderedSet[SymbolId]:
     tree, graph = session.tree, session.graph
     return FrozenOrderedSet(
@@ -44,7 +44,7 @@ def _static_test(
     *,
     recorded: Mapping[RepoPath, RecordedTest],
     writes: OrderedSet[SymbolId],
-    session: KeySession,
+    session: Snapshot,
 ) -> bool:
     match node:
         case File(path=path) if path not in recorded and pytest_file(node):
@@ -54,7 +54,7 @@ def _static_test(
 
 
 def _reaches(
-    test: File, *, writes: OrderedSet[SymbolId], session: KeySession
+    test: File, *, writes: OrderedSet[SymbolId], session: Snapshot
 ) -> bool:
     tree, graph = session.tree, session.graph
     return any(
@@ -68,7 +68,7 @@ def hold_tests(
     writes: OrderedSet[SymbolId],
     *,
     recorded: Sequence[RecordedTest],
-    session: KeySession,
+    session: Snapshot,
 ) -> FrozenList[RepoPath]:
     current = FrozenOrderedDict(
         (each.test, each)

@@ -18,7 +18,7 @@ from librarian.core.dependencies import (
     environment_digest,
 )
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
-from librarian.core.keys import KeySession, Version
+from librarian.core.keys import Snapshot, Version
 from librarian.core.packages import PackageName
 from librarian.core.scip import index_meta
 from librarian.core.selection import (
@@ -148,7 +148,7 @@ source = {{ virtual = "." }}
 
 [[package]]
 name = "pydantic"
-version = "2.0.0"
+version = "0.1.0"
 source = {{ registry = "https://pypi.org/simple" }}
 
 [[package]]
@@ -158,7 +158,7 @@ source = {{ git = "https://example.com/std.git?rev=main#{commit}" }}
 
 [[package]]
 name = "tools"
-version = "0.2.0"
+version = "0.1.0"
 source = {{ editable = "tools" }}
 """
 
@@ -250,14 +250,14 @@ def _opened(
     return found
 
 
-def _session(found: Librarian) -> KeySession:
+def _session(found: Librarian) -> Snapshot:
     _ = found.refresh()
     session = found.keys()
-    assert isinstance(session, KeySession)
+    assert isinstance(session, Snapshot)
     return session
 
 
-def _reach(start: SymbolId, *, session: KeySession) -> Closure:
+def _reach(start: SymbolId, *, session: Snapshot) -> Closure:
     return Closure(
         step=Uses(
             of=One(symbol=entry(session.graph.by_id, start)),
@@ -266,22 +266,20 @@ def _reach(start: SymbolId, *, session: KeySession) -> Closure:
     )
 
 
-def _closure(start: SymbolId, *, session: KeySession) -> FrozenOrderedSet[str]:
+def _closure(start: SymbolId, *, session: Snapshot) -> FrozenOrderedSet[str]:
     found = select(
         _reach(start, session=session), tree=session.tree, graph=session.graph
     )
     return FrozenOrderedSet(str(each.id) for each in symbols_of(found))
 
 
-def _uses(
-    start: SymbolId, *, session: KeySession
-) -> FrozenOrderedSet[SymbolId]:
+def _uses(start: SymbolId, *, session: Snapshot) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
         edge.dst for edge in entry(session.graph.uses, start)
     )
 
 
-def _imported(path: str, *, session: KeySession) -> FrozenOrderedSet[str]:
+def _imported(path: str, *, session: Snapshot) -> FrozenOrderedSet[str]:
     found = entry(session.graph.files.imports, repo_path(path))
     return FrozenOrderedSet(str(each) for each in found)
 
@@ -294,7 +292,7 @@ def _mounted_name(path: RepoPath) -> str | None:
             return None
 
 
-def _keys(session: KeySession) -> FrozenList[str]:
+def _keys(session: Snapshot) -> FrozenList[str]:
     reads = FrozenList(
         Read(selection=_reach(start, session=session), aspect=Aspect.BODY)
         for start in (MAKE, OTHER)
@@ -309,22 +307,28 @@ def _changed_std(root: Path) -> None:
     commit(root, "bump std")
 
 
-def test_a_lock_keeps_git_and_local_sources_and_drops_the_registry() -> None:
+def test_a_lock_keeps_each_version_and_source() -> None:
     value = read_config(repo_path("uv.lock"), text=_lock(COMMIT))
     assert read_lock(value) == FrozenList((
-        Locked(name=PackageName("app"), source=Local()),
-        Locked(name=PackageName("pydantic"), source=Registry()),
-        Locked(name=PackageName("std"), source=Git(commit=COMMIT)),
-        Locked(name=PackageName("tools"), source=Local()),
+        Locked(name=PackageName("app"), version="0.1.0", source=Local()),
+        Locked(
+            name=PackageName("pydantic"), version="0.1.0", source=Registry()
+        ),
+        Locked(
+            name=PackageName("std"), version="0.1.0", source=Git(commit=COMMIT)
+        ),
+        Locked(name=PackageName("tools"), version="0.1.0", source=Local()),
     ))
 
 
 def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
     locked = FrozenList((
-        Locked(name=PackageName("pydantic"), source=Registry()),
-        Locked(name=PackageName("std"), source=Git(commit=COMMIT)),
-        Locked(name=PackageName("tools"), source=Local()),
-        Locked(name=PackageName("local_lib"), source=Local()),
+        Locked(name=PackageName("pydantic"), version=None, source=Registry()),
+        Locked(
+            name=PackageName("std"), version=None, source=Git(commit=COMMIT)
+        ),
+        Locked(name=PackageName("tools"), version=None, source=Local()),
+        Locked(name=PackageName("local_lib"), version=None, source=Local()),
     ))
     installed = FrozenList((
         Installed(
@@ -569,7 +573,7 @@ def test_writing_an_installed_dependency_file_is_refused(
     assert "read-only" in decision.message
 
 
-def _checked(start: SymbolId, *, session: KeySession) -> str:
+def _checked(start: SymbolId, *, session: Snapshot) -> str:
     qualname = parse_qualname("check")
     assert isinstance(qualname, QualName)
     scope = One(symbol=entry(session.graph.by_id, start))

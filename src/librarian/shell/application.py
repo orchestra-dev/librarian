@@ -59,11 +59,18 @@ from librarian.core.indexers import (
 )
 from librarian.core.keys import (
     KEY_FORMAT,
+    IndexBehind,
     Indexed,
-    KeySession,
+    KeyingRefused,
     NameMatched,
     Opened,
-    Provenance,
+    Pins,
+    Snapshot,
+    Unlocked,
+    index_behind,
+    lock_of,
+    python_pin,
+    unlocked,
 )
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
@@ -145,7 +152,7 @@ lazy from librarian.core.claims import (
     Target,
     UnknownSymbol,
 )
-lazy from librarian.core.dependencies import Dependency
+lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import InsideRepository, TreeRun, Unrunnable
@@ -175,6 +182,9 @@ INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 MODULE_CODE: Final = "<module>"
 LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 PYPROJECT: Final = RepoPath(parts=FrozenList((Segment("pyproject.toml"),)))
+PYTHON_VERSION: Final = RepoPath(
+    parts=FrozenList((Segment(".python-version"),))
+)
 
 
 def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
@@ -291,7 +301,7 @@ def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
     notes.put(recordings)
 
 
-type Planner = Callable[[KeySession, FrozenList[Held], int], ClaimPlan]
+type Planner = Callable[[Snapshot, FrozenList[Held], int], ClaimPlan]
 
 
 class Holds(Protocol):
@@ -628,7 +638,7 @@ class Librarian:
             case tree:
                 return self._linked(tree, status=status)
 
-    def _session(self) -> KeySession | InvalidPath:
+    def _session(self) -> Snapshot | InvalidPath:
         match self._holding():
             case InvalidPath() as invalid:
                 return invalid
@@ -655,9 +665,7 @@ class Librarian:
         )
         return replace(result, unlinked=opened.unlinked)
 
-    def _tested(
-        self, result: ClaimResult, *, session: KeySession
-    ) -> ClaimResult:
+    def _tested(self, result: ClaimResult, *, session: Snapshot) -> ClaimResult:
         writes = granted_writes(result.granted, session=session)
         if not writes:
             return result
@@ -771,10 +779,10 @@ class Librarian:
         digests: Mapping[RepoPath, FileDigest],
         configs: ConfigFiles,
         environment: Environment,
-    ) -> KeySession:
+    ) -> Snapshot:
         rows = self.graph.file_imports(packages)
         built = self.index.built()
-        return KeySession(
+        return Snapshot(
             tree=tree,
             graph=Graph.of(
                 import_graph(rows.files, tree=tree),
@@ -787,32 +795,76 @@ class Librarian:
                     environment=environment,
                 ),
             ),
-            digests=FrozenOrderedDict.of(digests),
-            provenance=Provenance(
-                key_format=KEY_FORMAT,
-                indexers=INDEXER_PINS,
-                index=_indexed(built),
-            ),
+            files=FrozenOrderedDict.of(digests),
+            pins=self._pins(digests),
+            lock=lock_of(self._locked()),
             manifests=configs.manifests,
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             ),
         )
 
-    def keys(
-        self, *, since: Since | None = None
-    ) -> KeySession | InvalidPath | DuplicatePackage:
+    def _pins(self, digests: Mapping[RepoPath, FileDigest]) -> Pins:
+        version = (
+            self.checkout.read(str(PYTHON_VERSION))
+            if PYTHON_VERSION in digests
+            else None
+        )
+        return Pins(
+            key_format=KEY_FORMAT,
+            python=python_pin(version),
+            indexers=INDEXER_PINS,
+            index=_indexed(self.index.built()),
+        )
+
+    def _locked(self) -> FrozenList[Locked]:
+        return read_lock(
+            _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
+        )
+
+    def _installed(self) -> FrozenList[Installed]:
+        root = self.checkout.root
+        return installed(root, listing=dist_infos(root))
+
+    def _index_behind(
+        self, files: Mapping[RepoPath, FileDigest]
+    ) -> IndexBehind | None:
+        built = self.index.built()
+        return index_behind(built, files=files) if built is not None else None
+
+    def _behind(self) -> bool:
+        match self._tree():
+            case InvalidPath():
+                return False
+            case tree:
+                status = self.checkout.status()
+                files = self._digests(tree, status=status)
+                return self._index_behind(files) is not None
+
+    def _refused(self, snapshot: Snapshot) -> Snapshot | IndexBehind | Unlocked:
+        return (
+            self._index_behind(snapshot.files)
+            or unlocked(self._installed(), lock=snapshot.lock)
+            or snapshot
+        )
+
+    def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
         match since:
             case Since(session=session, changed=changed) if self._same_files(
                 session.tree
             ):
-                return self._resynced(session, changed=changed)
+                found = self._resynced(session, changed=changed)
             case _:
-                return self._opened()
+                found = self._opened()
+        match found:
+            case Snapshot() as snapshot:
+                return self._refused(snapshot)
+            case failed:
+                return failed
 
     def _resynced(
-        self, session: KeySession, *, changed: OrderedSet[RepoPath]
-    ) -> KeySession | DuplicatePackage:
+        self, session: Snapshot, *, changed: OrderedSet[RepoPath]
+    ) -> Snapshot | DuplicatePackage:
         tree = session.tree
         checkout = self.checkout
         digests = self._digests(tree, status=checkout.status())
@@ -837,6 +889,8 @@ class Librarian:
                     digests=digests,
                     configs=configs,
                     environment=environment,
+                    pins=self._pins(digests),
+                    lock=lock_of(self._locked()),
                 )
 
     def _same_files(self, tree: FileTree) -> bool:
@@ -867,7 +921,7 @@ class Librarian:
             unlinked=unlinked,
         )
 
-    def _opened(self) -> KeySession | InvalidPath | DuplicatePackage:
+    def _opened(self) -> Snapshot | InvalidPath | DuplicatePackage:
         match self._tree():
             case InvalidPath() as invalid:
                 return invalid
@@ -1018,25 +1072,14 @@ class Librarian:
         return index_stale(self, staged=staged) and self._rebuild()
 
     def _dependencies(self) -> FrozenList[Dependency]:
-        root = self.checkout.root
-        return dependencies(
-            read_lock(
-                _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
-            ),
-            installed=installed(root, listing=dist_infos(root)),
-        )
+        return dependencies(self._locked(), installed=self._installed())
 
     def _build_sources(self) -> BuildSources:
         checkout = self.checkout
         return BuildSources(
             commit=checkout.head_commit(),
             sources=checkout.contents(
-                FrozenList(
-                    filter(
-                        indexed,
-                        checkout.tracked_files(status=checkout.status()),
-                    )
-                )
+                FrozenList(filter(indexed, checkout.tracked_files()))
             ),
             dependencies=self._dependencies(),
         )
@@ -1090,7 +1133,7 @@ class Librarian:
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
-        if not index_stale(self, staged=()):
+        if not (index_stale(self, staged=()) or self._behind()):
             return chosen
         match self.tree.synced():
             case TreeSync() as synced:

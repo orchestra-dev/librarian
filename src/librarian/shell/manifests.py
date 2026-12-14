@@ -258,6 +258,7 @@ class LockSource(TypedDict, total=False, extra_items=TomlValue):
 
 class LockPackage(TypedDict, total=False, extra_items=TomlValue):
     name: str
+    version: str
     source: LockSource
 
 
@@ -285,6 +286,7 @@ def _locked(lock: UvLock) -> FrozenList[Locked]:
     return FrozenList(
         Locked(
             name=distribution_name(name),
+            version=package.get("version"),
             source=_locked_source(package.get("source", LockSource())),
         )
         for package in lock.get("package", ())

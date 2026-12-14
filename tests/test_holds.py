@@ -32,7 +32,7 @@ from librarian.core.holds import (
     widened,
     written,
 )
-from librarian.core.keys import Indexed, Key, KeySession
+from librarian.core.keys import Indexed, Key, Snapshot
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -45,7 +45,7 @@ from librarian.core.selection import (
 )
 from librarian.core.symbols import Class, Function, Position, Span, Symbol
 from librarian.core.tree import RepoPath, file_tree
-from tests.support import PROVENANCE, regular, repo_path, symbol, tracked_file
+from tests.support import PINS, regular, repo_path, symbol, tracked_file
 lazy from librarian.core.selection import Selection
 
 PATHS: Final = FrozenList(repo_path(text) for text in ("src/a.py", "src/b.py"))
@@ -96,12 +96,12 @@ def _graph(symbols: Sequence[Symbol]) -> Graph:
 def _session(
     symbols: Sequence[Symbol] = SYMBOLS,
     digests: Mapping[RepoPath, FileDigest] = DIGESTS,
-) -> KeySession:
-    return KeySession(
+) -> Snapshot:
+    return Snapshot(
         tree=TREE,
         graph=_graph(symbols),
-        digests=FrozenOrderedDict.of(digests),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict.of(digests),
+        pins=PINS,
     )
 
 
@@ -150,7 +150,7 @@ def _subjects(claim: Claim) -> ClaimSubjects:
     return claim_subjects(claim, tree=TREE, graph=GRAPH)
 
 
-def _changed(target: Symbol, changed: Symbol) -> KeySession:
+def _changed(target: Symbol, changed: Symbol) -> Snapshot:
     return _session(
         FrozenList(changed if found == target else found for found in SYMBOLS)
     )
@@ -380,7 +380,7 @@ def test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature() -> (
     assert not drifted(hold, session=_changed(MODEL, changed))
 
 
-def _keyed(aspect: Aspect, target: Symbol, session: KeySession) -> Key:
+def _keyed(aspect: Aspect, target: Symbol, session: Snapshot) -> Key:
     claim = Claim(
         holder=ALICE,
         writes=FrozenList(),
@@ -420,8 +420,8 @@ def test_adding_a_method_changes_a_members_read() -> None:
 
 def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
-    indexed = replace(PROVENANCE, index=Indexed(commands=FrozenList()))
-    assert not drifted(hold, session=replace(SESSION, provenance=indexed))
+    indexed = replace(PINS, index=Indexed(commands=FrozenList()))
+    assert not drifted(hold, session=replace(SESSION, pins=indexed))
 
 
 def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:

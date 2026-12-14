@@ -15,7 +15,7 @@ lazy from librarian.core.holds import (
     WorktreeRoot,
     Written,
 )
-lazy from librarian.core.keys import Key, KeySession
+lazy from librarian.core.keys import Key, Snapshot
 
 
 @final
@@ -70,9 +70,7 @@ def _message(cause: str, *, held: Held) -> Message:
     )
 
 
-def _rebased(
-    held: Held, *, session: KeySession, base: Commit | None
-) -> Rebased:
+def _rebased(held: Held, *, session: Snapshot, base: Commit | None) -> Rebased:
     return Rebased(
         hold=held.id,
         fingerprint=fingerprint(
@@ -106,7 +104,7 @@ def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
 
 
 def _touched_by(
-    held: Held, *, writes: OrderedSet[Written], session: KeySession
+    held: Held, *, writes: OrderedSet[Written], session: Snapshot
 ) -> FrozenOrderedSet[Written]:
     tree = session.tree
     return touched(
@@ -122,7 +120,7 @@ def by_others(
     *,
     author: Author,
     edits: Sequence[Edit],
-    session: KeySession,
+    session: Snapshot,
     base: Commit | None,
 ) -> Drift:
     tree = session.tree
@@ -151,7 +149,7 @@ def since_base(
     live: Sequence[Held],
     *,
     holder: AgentAt,
-    session: KeySession,
+    session: Snapshot,
     head: Commit | None,
 ) -> Drift:
     considered = FrozenList(

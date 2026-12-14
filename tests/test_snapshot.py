@@ -1,0 +1,127 @@
+from typing import Final
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core.dependencies import Installed, Local, Locked, Registry
+from librarian.core.digests import FileDigest, blob_id
+from librarian.core.keys import (
+    IndexBehind,
+    Unlocked,
+    Version,
+    index_behind,
+    lock_of,
+    python_pin,
+    unlocked,
+)
+from librarian.core.packages import PackageName
+from librarian.core.scip import index_meta
+from librarian.core.tree import RepoPath
+from tests.support import regular, repo_path
+
+SOURCES: Final = FrozenOrderedDict[str, bytes]((
+    ("src/a.py", b"A = 1\n"),
+    ("src/b.py", b"B = 1\n"),
+    ("tests/test_a.py", b"def test_a():\n    pass\n"),
+))
+INDEXED: Final = ("scip-python index",)
+LOCK: Final = lock_of(
+    FrozenList((
+        Locked(name=PackageName("ruff"), version="0.9.0", source=Registry()),
+        Locked(name=PackageName("ruff"), version="0.9.1", source=Registry()),
+        Locked(name=PackageName("app"), version=None, source=Local()),
+    ))
+)
+
+
+def _files(
+    sources: FrozenOrderedDict[str, bytes],
+) -> FrozenOrderedDict[RepoPath, FileDigest]:
+    return FrozenOrderedDict(
+        (repo_path(path), regular(blob_id(data)))
+        for path, data in sources.items()
+    )
+
+
+def _installed(name: str, version: str) -> Installed:
+    return Installed(
+        name=PackageName(name),
+        version=version,
+        location="/venv",
+        files=FrozenList(),
+    )
+
+
+def test_an_index_of_the_same_files_is_current() -> None:
+    built = index_meta(None, commands=INDEXED, sources=SOURCES)
+    assert index_behind(built, files=_files(SOURCES)) is None
+
+
+def test_an_index_of_an_older_file_is_behind_at_that_file() -> None:
+    built = index_meta(None, commands=INDEXED, sources=SOURCES)
+    edited = SOURCES | FrozenOrderedDict((("src/b.py", b"B = 2\n"),))
+    assert index_behind(built, files=_files(edited)) == IndexBehind(
+        paths=FrozenList((repo_path("src/b.py"),))
+    )
+
+
+def test_an_index_missing_a_file_or_holding_a_removed_one_is_behind() -> None:
+    built = index_meta(
+        None,
+        commands=INDEXED,
+        sources=FrozenOrderedDict(list(SOURCES.items())[:2]),
+    )
+    removed = FrozenOrderedDict(list(SOURCES.items())[1:])
+    assert index_behind(built, files=_files(removed)) == IndexBehind(
+        paths=FrozenList((repo_path("tests/test_a.py"), repo_path("src/a.py")))
+    )
+
+
+def test_an_index_no_indexer_built_is_never_behind() -> None:
+    built = index_meta(None, commands=(), sources=FrozenOrderedDict())
+    assert index_behind(built, files=_files(SOURCES)) is None
+
+
+def test_mounted_dependency_files_are_outside_the_index_check() -> None:
+    built = index_meta(None, commands=INDEXED, sources=SOURCES)
+    mounted = SOURCES | FrozenOrderedDict((("@deps/std/std/base.py", b""),))
+    assert index_behind(built, files=_files(mounted)) is None
+
+
+def test_a_lock_holds_every_version_of_a_package() -> None:
+    assert LOCK == FrozenOrderedDict((
+        (
+            PackageName("ruff"),
+            FrozenOrderedSet((Version("0.9.0"), Version("0.9.1"))),
+        ),
+        (PackageName("app"), FrozenOrderedSet[Version]()),
+    ))
+
+
+def test_an_environment_the_lock_pins_is_locked() -> None:
+    installed = FrozenList((
+        _installed("ruff", "0.9.1"),
+        _installed("app", "2.0"),
+    ))
+    assert unlocked(installed, lock=LOCK) is None
+
+
+def test_a_package_the_lock_doesnt_list_is_named() -> None:
+    found = unlocked(FrozenList((_installed("Extra_Pkg", "1.0"),)), lock=LOCK)
+    assert found == Unlocked(
+        package=PackageName("extra-pkg"),
+        version="1.0",
+        locked=FrozenOrderedSet(),
+    )
+    assert "extra-pkg 1.0" in str(found)
+
+
+def test_a_version_the_lock_doesnt_pin_is_named() -> None:
+    found = unlocked(FrozenList((_installed("ruff", "1.0"),)), lock=LOCK)
+    assert str(found) == (
+        "ruff 1.0 is installed but the lock pins 0.9.0, 0.9.1"
+    )
+
+
+def test_the_python_pin_is_the_first_line_of_the_version_file() -> None:
+    assert python_pin(b"\n3.15.2\n3.14\n") == Version("3.15.2")
+    assert python_pin(None) is None

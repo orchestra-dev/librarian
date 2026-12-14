@@ -4,11 +4,11 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.digests import blob_id
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
 from librarian.core.names import references
-from librarian.core.scip import content_hash
 from librarian.core.symbols import (
     ParsedSource,
     Symbol,
@@ -97,7 +97,7 @@ def read_files(
     stale: Mapping[str, FileStat], *, contents: Mapping[str, bytes]
 ) -> FrozenList[ReadFile]:
     return FrozenList(
-        ReadFile(path=path, hash=content_hash(data), stat=stat, data=data)
+        ReadFile(path=path, hash=blob_id(data), stat=stat, data=data)
         for path, stat in stale.items()
         if (data := contents.get(path)) is not None
     )

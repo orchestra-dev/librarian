@@ -6,7 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
-from librarian.core.keys import KeySession, Version
+from librarian.core.keys import Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.reaches import candidates, unit_keys
 from librarian.core.selection import Graph, import_graph
@@ -28,7 +28,7 @@ from librarian.core.units import (
 )
 from librarian.shell.manifests import read_config
 from tests.support import (
-    PROVENANCE,
+    PINS,
     entry,
     regular,
     repo_path,
@@ -102,7 +102,7 @@ EDGES: Final = (
 )
 
 
-def _session(*edits: tuple[str, str]) -> KeySession:
+def _session(*edits: tuple[str, str]) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
     pyproject = repo_path(PYPROJECT)
@@ -128,13 +128,13 @@ def _session(*edits: tuple[str, str]) -> KeySession:
             ))
         ),
     )
-    return KeySession(
+    return Snapshot(
         tree=tree,
         graph=graph,
-        digests=FrozenOrderedDict(
+        files=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in texts.items()
         ),
-        provenance=PROVENANCE,
+        pins=PINS,
     )
 
 
@@ -151,12 +151,12 @@ PYTEST: Final = _tool("pytest")
 MUTMUT: Final = replace(_tool("mutmut"), reach=Composed(by=PYTEST))
 
 
-def _test(session: KeySession, name: str) -> Unit:
+def _test(session: Snapshot, name: str) -> Unit:
     test = entry(session.graph.by_id, symbol(f"{TESTS}::{name}"))
     return Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
 
 
-def _test_keys(session: KeySession) -> FrozenOrderedDict[str, UnitKey]:
+def _test_keys(session: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
     wanted = FrozenOrderedDict((name, _test(session, name)) for name in TESTED)
     found = unit_keys(FrozenList(wanted.values()), session=session)
     return FrozenOrderedDict(
@@ -224,7 +224,7 @@ def test_a_setting_pytest_does_not_read_rekeys_no_test() -> None:
     assert _rekeyed((PYPROJECT, edited)) == ()
 
 
-def _mutant(session: KeySession, *, mutation: str = "double__1") -> Unit:
+def _mutant(session: Snapshot, *, mutation: str = "double__1") -> Unit:
     found = entry(session.graph.by_id, symbol(f"{CALC}::double"))
     return Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
 

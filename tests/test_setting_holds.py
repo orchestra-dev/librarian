@@ -28,7 +28,7 @@ from librarian.core.holds import (
     conflicts,
     fingerprint,
 )
-from librarian.core.keys import Key, KeySession
+from librarian.core.keys import Key, Snapshot
 from librarian.core.lockfiles import Configs
 from librarian.core.selection import Exactly, Graph, Settings, import_graph
 from librarian.core.settings import (
@@ -40,7 +40,7 @@ from librarian.core.settings import (
 )
 from librarian.core.tree import file_tree
 from librarian.shell.manifests import read_config
-from tests.support import PROVENANCE, repo_path, symbol, tracked_file
+from tests.support import PINS, repo_path, symbol, tracked_file
 lazy from librarian.core.settings import SettingDigests
 
 PYPROJECT: Final = "pyproject.toml"
@@ -233,11 +233,11 @@ def test_a_reformatting_config_edit_claims_nothing() -> None:
 
 
 def _keyed(aspect: Aspect, text: str) -> Key:
-    session = KeySession(
+    session = Snapshot(
         tree=TREE,
         graph=_graph(text),
-        digests=FrozenOrderedDict(),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict(),
+        pins=PINS,
     )
     return fingerprint(_ruff(aspect), session=session)
 

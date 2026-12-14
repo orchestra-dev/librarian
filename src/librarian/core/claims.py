@@ -58,7 +58,7 @@ lazy from librarian.core.holds import (
     WorktreeRoot,
     Written,
 )
-lazy from librarian.core.keys import Key, KeySession
+lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.packages import DuplicatePackage
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import InvalidSymbolId, Symbol, SymbolId
@@ -400,7 +400,7 @@ def plan_commit(
     *,
     owner: Owner,
     terms: Terms,
-    session: KeySession,
+    session: Snapshot,
     live: Sequence[Held],
 ) -> ClaimPlan:
     refused = next(filter(None, map(_refused, terms.edits)), None)
@@ -453,7 +453,7 @@ def plan_claim(
     agent: AgentName,
     *,
     terms: Terms,
-    session: KeySession,
+    session: Snapshot,
     live: Sequence[Held],
     cap: int,
 ) -> ClaimPlan:
@@ -476,7 +476,7 @@ def plan_claim(
 
 
 def released(
-    held: Held, *, symbols: OrderedSet[SymbolId], session: KeySession
+    held: Held, *, symbols: OrderedSet[SymbolId], session: Snapshot
 ) -> Held | None:
     subjects = FrozenOrderedSet(map(subject_of, symbols))
     terms = replace(
@@ -531,7 +531,7 @@ def _concerns(owned: Owned, *, subject: Subject) -> bool:
             return overlaps(subject_of(owned), other=subject)
 
 
-def _touches(owned: Owned, *, claim: Claim, session: KeySession) -> bool:
+def _touches(owned: Owned, *, claim: Claim, session: Snapshot) -> bool:
     found = claim_subjects(claim, tree=session.tree, graph=session.graph)
     return any(
         _concerns(owned, subject=subject)
@@ -543,7 +543,7 @@ def _touches(owned: Owned, *, claim: Claim, session: KeySession) -> bool:
 
 
 def touching(
-    owned: Owned, *, live: Sequence[Held], session: KeySession
+    owned: Owned, *, live: Sequence[Held], session: Snapshot
 ) -> FrozenList[Held]:
     return FrozenList(
         held

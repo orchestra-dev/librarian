@@ -3,7 +3,6 @@ from bisect import bisect_right
 from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
-from hashlib import sha256
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -17,7 +16,7 @@ from std.collections import (
 from std.record import error, record
 from std.result import Err, Ok, Result, collected
 
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, blob_id
 from librarian.core.edges import Edge, EdgeKind, Site, kind_for_target
 from librarian.core.grouping import group
 from librarian.core.implicit import (
@@ -571,14 +570,10 @@ def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
     )
 
 
-def content_hash(data: bytes) -> str:
-    return sha256(data).hexdigest()
-
-
 def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
     return Snapshot(
         path=path,
-        hash=content_hash(source),
+        hash=blob_id(source),
         symbols=FrozenList(extract(path, source=source).values()),
         imports=FrozenList(import_lines(path, source=source)),
         module_names=FrozenList(module_names(path, source=source)),
@@ -630,7 +625,7 @@ def unchanged(
     return meta.commands == FrozenList(commands) and FrozenOrderedDict(
         (path, snap.hash) for path, snap in meta.snapshots().items()
     ) == FrozenOrderedDict(
-        (text, content_hash(source))
+        (text, blob_id(source))
         for text, source in sources.items()
         if isinstance(parse_path(text), RepoPath)
     )

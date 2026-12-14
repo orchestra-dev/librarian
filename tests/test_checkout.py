@@ -1,8 +1,10 @@
 lazy from pathlib import Path
 
 from librarian.core.codemap import NoMergeBase
+from librarian.core.digests import blob_id
+from librarian.core.tree import FileTree
 from librarian.shell.infrastructure.checkout import Checkout
-from tests.support import commit, stage, unrelated_branch
+from tests.support import commit, init, stage, unrelated_branch, write_file
 
 
 def _checkout(repo: Path) -> Checkout:
@@ -36,3 +38,24 @@ def test_unrelated_histories_have_no_merge_base(repo: Path) -> None:
     checkout = _checkout(repo)
     assert checkout.merge_base("other") == NoMergeBase(revision="other")
     assert checkout.merge_base("HEAD") == checkout.head_commit()
+
+
+def test_edited_and_clean_files_read_as_the_same_kind_of_blob_id(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    init(root)
+    write_file(root, "kept.py", "x = 1\n")
+    write_file(root, "edited.py", "y = 1\n")
+    stage(root)
+    commit(root, "init")
+    write_file(root, "edited.py", "y = 2\n")
+    checkout = _checkout(root)
+    tree = checkout.tree()
+    assert isinstance(tree, FileTree)
+    digests = checkout.digests(tree, status=checkout.status())
+    assert {str(path): found.content for path, found in digests.items()} == {
+        "edited.py": blob_id(b"y = 2\n"),
+        "kept.py": blob_id(b"x = 1\n"),
+    }

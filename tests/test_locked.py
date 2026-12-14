@@ -14,7 +14,7 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.imports import Ecosystem, PartyUsers, ThirdParty, resolved
-from librarian.core.keys import KeySession
+from librarian.core.keys import Snapshot
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import (
     NO_ENVIRONMENT,
@@ -45,7 +45,7 @@ from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
 from librarian.shell.manifests import read_config
 from tests.support import (
-    PROVENANCE,
+    PINS,
     manifest_of,
     regular,
     repo_path,
@@ -187,8 +187,8 @@ def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
 
 def _session(
     locks: Mapping[str, str], *, environment: Environment = INSTALLED
-) -> KeySession:
-    return KeySession(
+) -> Snapshot:
+    return Snapshot(
         tree=TREE,
         graph=Graph.of(
             import_graph(LOCAL, tree=TREE),
@@ -209,10 +209,10 @@ def _session(
                 environment=environment,
             ),
         ),
-        digests=FrozenOrderedDict(
+        files=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in locks.items()
         ),
-        provenance=PROVENANCE,
+        pins=PINS,
     )
 
 

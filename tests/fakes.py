@@ -21,7 +21,7 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.digests import Digest, FileDigest, Mode
+from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.hermetic import InsideRepository
 from librarian.core.holds import HoldId
@@ -57,7 +57,7 @@ lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
-lazy from librarian.core.keys import Key, KeySession
+lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
@@ -236,7 +236,7 @@ class FakeApplication:
     reached: Impact = NO_IMPACT
     changes: FrozenList[Change] = field(default_factory=FrozenList["Change"])
     plan: IndexPlan = NO_PLAN
-    session: KeySession | InvalidPath = UNTRACKED
+    session: Snapshot | InvalidPath = UNTRACKED
     stored: Synced = NOTHING_SYNCED
     recordings: FrozenOrderedDict[RepoPath, Recording] = field(
         default_factory=FrozenOrderedDict["RepoPath", "Recording"]
@@ -258,7 +258,7 @@ class FakeApplication:
         self._called("refresh")
         return REFRESHED
 
-    def keys(self, *, since: Since | None = None) -> KeySession | InvalidPath:
+    def keys(self, *, since: Since | None = None) -> Snapshot | InvalidPath:
         self._called("keys", since)
         return self.session
 
@@ -374,7 +374,7 @@ def _stamp(data: bytes) -> int:
 
 
 def _digest(data: bytes | None) -> Digest | None:
-    return Digest(sha256(data).hexdigest()) if data is not None else None
+    return blob_id(data) if data is not None else None
 
 
 @final

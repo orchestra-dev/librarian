@@ -24,7 +24,7 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.holds import AgentName, Aspect, Auto, Stated, WorktreeRoot
-from librarian.core.keys import KeySession
+from librarian.core.keys import Snapshot
 from librarian.core.notices import Drift, Message
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
@@ -32,7 +32,7 @@ from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
 from tests.support import (
     BILLING,
-    PROVENANCE,
+    PINS,
     FakeClock,
     regular,
     repo_path,
@@ -53,14 +53,14 @@ STATED: Final = Stated(text="")
 STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"target":{"path":"billing.py"},"aspect":"signature"}],"intent":{"kind":"stated","text":""}}'
 
 
-def _session() -> KeySession:
+def _session() -> Snapshot:
     tree = file_tree(FrozenList((BILLING_PY,)))
     found = FrozenList(extract(BILLING_PY, source=BILLING.encode()).values())
-    return KeySession(
+    return Snapshot(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=()),
-        digests=FrozenOrderedDict(((BILLING_PY, regular("billing")),)),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict(((BILLING_PY, regular("billing")),)),
+        pins=PINS,
     )
 
 

@@ -4,14 +4,14 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.keys import KeySession
+from librarian.core.keys import NO_LOCK, Snapshot
 from librarian.core.lockfiles import NO_ENVIRONMENT
 from librarian.core.packages import NO_PACKAGES
 from librarian.core.resync import Rebuild, Synced, resync_paths, resynced
 from librarian.core.settings import ConfigFiles
 from librarian.core.tree import file_tree
 from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
-from tests.support import PROVENANCE, repo_path
+from tests.support import PINS, repo_path
 
 BILLING_EDIT: Final = b"""import math
 
@@ -69,11 +69,11 @@ def _resyncs_like_a_fresh_graph(
     assert changed == FrozenOrderedSet(repo_path(path) for path in edits)
     assert isinstance(changed, FrozenOrderedSet)
     rows = graph.changed_rows(changed, packages=NO_PACKAGES)
-    session = KeySession(
+    session = Snapshot(
         tree=repo.tree,
         graph=before,
-        digests=FrozenOrderedDict(),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict(),
+        pins=PINS,
     )
     after = resynced(
         session,
@@ -83,6 +83,8 @@ def _resyncs_like_a_fresh_graph(
             settings=FrozenOrderedDict(), manifests=FrozenOrderedDict()
         ),
         environment=NO_ENVIRONMENT,
+        pins=PINS,
+        lock=NO_LOCK,
     )
     assert after.graph == repo.graph_of()
 

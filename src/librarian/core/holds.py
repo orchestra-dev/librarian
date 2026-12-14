@@ -50,7 +50,7 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core import units
-lazy from librarian.core.keys import KeySession, Provenance
+lazy from librarian.core.keys import Pins, Snapshot
 lazy from librarian.core.selection import Graph, Node, Selection
 lazy from librarian.core.symbols import (
     Symbol,
@@ -392,7 +392,7 @@ class _UnitDocument:
     check: _UnitCheckDocument
     subject: FrozenList[str]
     reads: FrozenList[Key]
-    provenance: Provenance
+    pins: Pins
 
 
 @final
@@ -526,7 +526,7 @@ def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
     return Key(sha256(encoded).hexdigest())
 
 
-def _read_digest(read: Read, *, session: KeySession) -> Key:
+def _read_digest(read: Read, *, session: Snapshot) -> Key:
     graph = session.graph
     nodes = select(read.selection, tree=session.tree, graph=graph)
     presence = read.aspect is Aspect.PRESENCE
@@ -537,7 +537,7 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
     files = FrozenOrderedDict(
         (str(file.path), digest)
         for file in (() if presence else files_of(nodes))
-        if (digest := session.digests.get(file.path)) is not None
+        if (digest := session.files.get(file.path)) is not None
     )
     present = FrozenOrderedSet(
         str(node)
@@ -564,21 +564,19 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
     )
 
 
-def unit_key(
-    unit: Unit, *, reads: Sequence[Key], provenance: Provenance
-) -> Key:
+def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
     return _digest(
         _UnitDocument(
             check=_unit_check(unit.check),
             subject=_unit_subject(unit.subject),
             reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-            provenance=provenance,
+            pins=pins,
         )
     )
 
 
 def read_digests(
-    reads: Sequence[Read], *, session: KeySession
+    reads: Sequence[Read], *, session: Snapshot
 ) -> FrozenOrderedDict[Read, Key]:
     return FrozenOrderedDict(
         (read, _read_digest(read, session=session))
@@ -594,7 +592,7 @@ def digested(
     )
 
 
-def fingerprint(claim: Claim, *, session: KeySession) -> Key:
+def fingerprint(claim: Claim, *, session: Snapshot) -> Key:
     return _digest(
         _Document(
             holder=_AgentDocument(agent=claim.holder.name),
@@ -611,5 +609,5 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     )
 
 
-def drifted(hold: Hold, *, session: KeySession) -> bool:
+def drifted(hold: Hold, *, session: Snapshot) -> bool:
     return fingerprint(hold.claim, session=session) != hold.fingerprint

@@ -9,7 +9,7 @@ from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.holds import Commit
-from librarian.core.keys import KeySession, Part, Version
+from librarian.core.keys import Part, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
 from librarian.core.selection import (
@@ -46,7 +46,7 @@ from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
 from tests.support import (
-    PROVENANCE,
+    PINS,
     entry,
     regular,
     repo_path,
@@ -165,14 +165,14 @@ def _session(
     *,
     edges: Sequence[Edge],
     syntax_errors: Iterable[str] = (),
-) -> KeySession:
-    return KeySession(
+) -> Snapshot:
+    return Snapshot(
         tree=file_tree(FrozenList(map(repo_path, texts))),
         graph=_graph(texts, edges=edges),
-        digests=FrozenOrderedDict(
+        files=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in texts.items()
         ),
-        provenance=PROVENANCE,
+        pins=PINS,
         syntax_errors=FrozenOrderedSet(map(repo_path, syntax_errors)),
     )
 

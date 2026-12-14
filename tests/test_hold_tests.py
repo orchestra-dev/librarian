@@ -9,11 +9,11 @@ from librarian.core.claims import Edit, Held, Terms
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
-from librarian.core.keys import Key, KeySession
+from librarian.core.keys import Key, Snapshot
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
-from tests.support import PROVENANCE, entry, regular, repo_path, symbol
+from tests.support import PINS, entry, regular, repo_path, symbol
 lazy from librarian.core.symbols import SymbolId
 
 CALC: Final = """def double(value):
@@ -69,7 +69,7 @@ def _digest(text: str) -> Digest:
     return Digest(sha256(text.encode()).hexdigest())
 
 
-def _session() -> KeySession:
+def _session() -> Snapshot:
     parsed = FrozenOrderedDict(
         (repo_path(text), source) for text, source in SOURCES.items()
     )
@@ -88,13 +88,13 @@ def _session() -> KeySession:
         )
         for src, dst in CALLS
     )
-    return KeySession(
+    return Snapshot(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=edges),
-        digests=FrozenOrderedDict(
+        files=FrozenOrderedDict(
             (path, regular(_digest(source))) for path, source in parsed.items()
         ),
-        provenance=PROVENANCE,
+        pins=PINS,
     )
 
 

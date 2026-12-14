@@ -54,7 +54,7 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-lazy from librarian.core.keys import Key, KeySession
+lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree, RepoPath
@@ -192,7 +192,7 @@ def _config_read(file: File) -> Read:
             return Read(selection=Exactly(file=file), aspect=Aspect.BODY)
 
 
-def _pytest_setup(file: File, *, session: KeySession) -> FrozenList[Read]:
+def _pytest_setup(file: File, *, session: Snapshot) -> FrozenList[Read]:
     tree = session.tree
     return FrozenList(
         _config_read(found)
@@ -202,7 +202,7 @@ def _pytest_setup(file: File, *, session: KeySession) -> FrozenList[Read]:
 
 
 def _test_reads(
-    seed: Selection, *, file: File | None, session: KeySession
+    seed: Selection, *, file: File | None, session: Snapshot
 ) -> FrozenList[Read]:
     tree, graph = session.tree, session.graph
     setup = (
@@ -225,7 +225,7 @@ def _test_reads(
 
 
 def _tested(
-    subject: Subject, *, session: KeySession
+    subject: Subject, *, session: Snapshot
 ) -> FrozenList[Read] | Unsupported:
     match subject:
         case TestCase(test=test):
@@ -248,9 +248,7 @@ def _tested(
 type Unreached = Unsupported | Untracked | NotADirectory
 
 
-def _reached(
-    unit: Unit, *, session: KeySession
-) -> FrozenList[Read] | Unreached:
+def _reached(unit: Unit, *, session: Snapshot) -> FrozenList[Read] | Unreached:
     match reach := unit.check.reach:
         case Local():
             return _local(unit.subject, tree=session.tree)
@@ -265,7 +263,7 @@ def _reached(
 
 
 def unit_reads(
-    unit: Unit, *, session: KeySession
+    unit: Unit, *, session: Snapshot
 ) -> FrozenList[Read] | Unreached:
     match _reached(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
@@ -308,7 +306,7 @@ def _reached_tests(
 
 
 def candidates(
-    symbol: Symbol, *, session: KeySession
+    symbol: Symbol, *, session: Snapshot
 ) -> FrozenList[TestCase | NamedTest]:
     tree, graph = session.tree, session.graph
     reached = reaching(symbol.id, graph=graph)
@@ -328,7 +326,7 @@ def candidates(
     )
 
 
-def _covering(unit: Unit, *, session: KeySession) -> FrozenList[Unit]:
+def _covering(unit: Unit, *, session: Snapshot) -> FrozenList[Unit]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
@@ -354,7 +352,7 @@ def _unknown(reads: Sequence[Read], *, graph: Graph) -> UnknownName | None:
     return next(unknown, None)
 
 
-def _unparsed(reads: Sequence[Read], *, session: KeySession) -> Unparsed | None:
+def _unparsed(reads: Sequence[Read], *, session: Snapshot) -> Unparsed | None:
     unparsed = (
         unparsed_in(
             read.selection,
@@ -368,7 +366,7 @@ def _unparsed(reads: Sequence[Read], *, session: KeySession) -> Unparsed | None:
 
 
 def _reads(
-    unit: Unit, *, session: KeySession
+    unit: Unit, *, session: Snapshot
 ) -> FrozenList[Read] | Unreached | UnknownName | Unparsed:
     match unit_reads(unit, session=session):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
@@ -386,7 +384,7 @@ def _keyed(
     found: Sequence[Read] | Unreached | UnknownName | Unparsed,
     covering: Sequence[UnitKey],
     digests: Mapping[Read, Key],
-    session: KeySession,
+    session: Snapshot,
 ) -> UnitKey:
     match found:
         case (
@@ -409,12 +407,12 @@ def _keyed(
                     *digested(reads, digests=digests),
                     *(each for each in covering if isinstance(each, str)),
                 )),
-                provenance=session.provenance,
+                pins=session.pins,
             )
 
 
 def unit_keys(
-    units: Sequence[Unit], *, session: KeySession
+    units: Sequence[Unit], *, session: Snapshot
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     wanted = FrozenOrderedSet(units)
     covered = FrozenOrderedDict(

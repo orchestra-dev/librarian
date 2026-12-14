@@ -8,13 +8,14 @@ from std.record import record
 
 from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
-from librarian.core.keys import KeySession
+from librarian.core.keys import Snapshot
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.selection import ImportGraph, import_edges, modules_of
 from librarian.core.settings import ConfigFiles, config_paths
 from librarian.core.tree import File, InvalidPath, parse_paths
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
+lazy from librarian.core.keys import Lock, Pins
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.selection import Graph, ImportRows
 lazy from librarian.core.symbols import Symbol
@@ -37,7 +38,7 @@ class Rebuild:
 @final
 @record
 class Since:
-    session: KeySession
+    session: Snapshot
     changed: FrozenOrderedSet[RepoPath]
 
 
@@ -117,13 +118,13 @@ def _stale_edges(
 
 
 def stale_configs(
-    session: KeySession, *, digests: Mapping[RepoPath, FileDigest]
+    session: Snapshot, *, digests: Mapping[RepoPath, FileDigest]
 ) -> FrozenList[RepoPath]:
     return FrozenList(
         path
         for path in config_paths(session.tree)
         if (digest := digests.get(path)) is not None
-        and session.digests.get(path) != digest
+        and session.files.get(path) != digest
     )
 
 
@@ -141,7 +142,7 @@ def _carried[T](
     )
 
 
-def carried(session: KeySession, *, fresh: ConfigFiles) -> ConfigFiles:
+def carried(session: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
     paths = config_paths(session.tree)
     decoded = FrozenOrderedSet(fresh.settings)
     return ConfigFiles(
@@ -161,13 +162,15 @@ def carried(session: KeySession, *, fresh: ConfigFiles) -> ConfigFiles:
 
 
 def resynced(
-    session: KeySession,
+    session: Snapshot,
     *,
     rows: ChangedRows,
     digests: Mapping[RepoPath, FileDigest],
     configs: ConfigFiles,
     environment: Environment,
-) -> KeySession:
+    pins: Pins,
+    lock: Lock,
+) -> Snapshot:
     graph, tree = session.graph, session.tree
     stale = _stale_edges(graph, paths=rows.paths)
     edges = FrozenList(chain(rows.touching, rows.fixtures))
@@ -191,7 +194,7 @@ def resynced(
             third_party_paths(rows.imports.third_party).items(),
         )
     )
-    return KeySession(
+    return Snapshot(
         tree=tree,
         graph=replace(
             graph,
@@ -213,7 +216,8 @@ def resynced(
                 added=FrozenList((edge.dst, edge) for edge in edges),
             ),
         ),
-        digests=FrozenOrderedDict.of(digests),
-        provenance=session.provenance,
+        files=FrozenOrderedDict.of(digests),
+        lock=lock,
+        pins=pins,
         manifests=configs.manifests,
     )

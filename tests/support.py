@@ -11,7 +11,7 @@ from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode
-from librarian.core.keys import KEY_FORMAT, NameMatched, Provenance
+from librarian.core.keys import KEY_FORMAT, NameMatched, Pins
 from librarian.core.languages import parser_for
 from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.symbols import (
@@ -32,8 +32,9 @@ lazy from librarian.core.tree import FileTree
 UNRECORDED_BODY: Final = Digest("")
 RECORDER: Final = "librarian.shell.interfaces.recorder"
 PYTHON: Final = executable
-PROVENANCE: Final = Provenance(
+PINS: Final = Pins(
     key_format=KEY_FORMAT,
+    python=None,
     indexers=FrozenList(("indexer@1",)),
     index=NameMatched(),
 )

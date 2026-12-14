@@ -1,4 +1,3 @@
-from hashlib import sha1
 from os import fspath
 from pathlib import Path
 from stat import S_ISLNK, S_IXUSR
@@ -28,7 +27,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.codemap import NoMergeBase
-from librarian.core.digests import Digest, FileDigest, Mode
+from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.sync import FileStat, WorktreeStatus
 from librarian.core.tree import (
     File,
@@ -62,11 +61,6 @@ def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
         for entry in entries
         if isinstance(entry, IndexEntry)
     )
-
-
-def _blob_digest(data: bytes) -> Digest:
-    header = f"blob {len(data)}\0".encode()
-    return Digest(sha1(header + data, usedforsecurity=False).hexdigest())
 
 
 @final
@@ -188,13 +182,12 @@ class Checkout:
             FrozenList(path for _, path in files if path in changed)
         )
         clean = (
-            (repo_path, Digest(str(blob_id)), path)
+            (repo_path, Digest(str(entry)), path)
             for repo_path, path in files
-            if path not in changed
-            and (blob_id := blob_ids.get(path)) is not None
+            if path not in changed and (entry := blob_ids.get(path)) is not None
         )
         hashed = (
-            (repo_path, _blob_digest(data), path)
+            (repo_path, blob_id(data), path)
             for repo_path, path in files
             if (data := edited.get(path)) is not None
         )
@@ -208,7 +201,7 @@ class Checkout:
 
     def digest(self, path: str) -> Digest | None:
         data = self.read(path)
-        return _blob_digest(data) if data is not None else None
+        return blob_id(data) if data is not None else None
 
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(

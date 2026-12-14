@@ -23,8 +23,8 @@ from librarian.core.keys import (
     KEY_FORMAT,
     Indexed,
     Key,
-    KeySession,
-    Provenance,
+    Pins,
+    Snapshot,
     Version,
 )
 from librarian.core.selection import (
@@ -48,7 +48,7 @@ from librarian.core.units import (
 from librarian.shell.infrastructure.checkout import Checkout
 from tests.fakes import CallLog
 from tests.support import (
-    PROVENANCE,
+    PINS,
     init,
     regular,
     repo_path,
@@ -94,31 +94,31 @@ def _claim(reads: Selection) -> Claim:
     )
 
 
-def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> KeySession:
+def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> Snapshot:
     graph = Graph.of(import_graph((), tree=TREE), symbols=(), edges=())
-    return KeySession(
+    return Snapshot(
         tree=TREE,
         graph=graph,
-        digests=FrozenOrderedDict.of(digests),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict.of(digests),
+        pins=PINS,
     )
 
 
-def _fingerprint(session: KeySession) -> Key:
+def _fingerprint(session: Snapshot) -> Key:
     return fingerprint(_claim(Under(directory=TREE.root)), session=session)
 
 
-def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> KeySession:
+def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> Snapshot:
     graph = Graph.of(import_graph((), tree=TRACKED_TREE), symbols=(), edges=())
-    return KeySession(
+    return Snapshot(
         tree=TRACKED_TREE,
         graph=graph,
-        digests=FrozenOrderedDict.of(digests),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict.of(digests),
+        pins=PINS,
     )
 
 
-def _edited(path: str, digest: FileDigest = CHANGED) -> KeySession:
+def _edited(path: str, digest: FileDigest = CHANGED) -> Snapshot:
     return _session(
         FrozenOrderedDict(
             (file_path, digest if str(file_path) == path else found)
@@ -127,7 +127,7 @@ def _edited(path: str, digest: FileDigest = CHANGED) -> KeySession:
     )
 
 
-def _reads(session: KeySession) -> Claim:
+def _reads(session: Snapshot) -> Claim:
     tree = session.tree
     return _claim(
         Union(
@@ -142,7 +142,7 @@ def _reads(session: KeySession) -> Claim:
     )
 
 
-def _key(session: KeySession) -> Key:
+def _key(session: Snapshot) -> Key:
     return fingerprint(_reads(session), session=session)
 
 
@@ -208,8 +208,8 @@ def test_checkout_digests_of_equal_contents_match_whatever_is_staged(
     assert _digests(checkout) == edited
 
 
-def _made_by(provenance: Provenance) -> Key:
-    return unit_key(UNIT, reads=(), provenance=provenance)
+def _made_by(pins: Pins) -> Key:
+    return unit_key(UNIT, reads=(), pins=pins)
 
 
 def test_stores_differing_only_in_a_loaded_index_key_units_differently() -> (
@@ -217,17 +217,17 @@ def test_stores_differing_only_in_a_loaded_index_key_units_differently() -> (
 ):
     python = Indexed(commands=FrozenList(("scip-python index",)))
     typescript = Indexed(commands=FrozenList(("scip-typescript index",)))
-    assert _made_by(replace(PROVENANCE, index=python)) != _made_by(PROVENANCE)
-    assert _made_by(replace(PROVENANCE, index=python)) != _made_by(
-        replace(PROVENANCE, index=typescript)
+    assert _made_by(replace(PINS, index=python)) != _made_by(PINS)
+    assert _made_by(replace(PINS, index=python)) != _made_by(
+        replace(PINS, index=typescript)
     )
 
 
 def test_key_format_and_indexer_versions_change_every_unit_key() -> None:
-    bumped = replace(PROVENANCE, key_format="0")
-    pinned = replace(PROVENANCE, indexers=FrozenList(("indexer@2",)))
-    assert _made_by(bumped) != _made_by(PROVENANCE)
-    assert _made_by(pinned) != _made_by(PROVENANCE)
+    bumped = replace(PINS, key_format="0")
+    pinned = replace(PINS, indexers=FrozenList(("indexer@2",)))
+    assert _made_by(bumped) != _made_by(PINS)
+    assert _made_by(pinned) != _made_by(PINS)
 
 
 def test_equal_selections_over_equal_content_key_equally() -> None:
@@ -267,18 +267,18 @@ def test_changing_an_unselected_file_keeps_the_key() -> None:
     assert _key(_edited("lib/other.py")) == _key(_session())
 
 
-def _listed(digests: Mapping[RepoPath, FileDigest]) -> KeySession:
+def _listed(digests: Mapping[RepoPath, FileDigest]) -> Snapshot:
     tree = file_tree(FrozenList(digests))
     graph = Graph.of(import_graph((), tree=tree), symbols=(), edges=())
-    return KeySession(
+    return Snapshot(
         tree=tree,
         graph=graph,
-        digests=FrozenOrderedDict.of(digests),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict.of(digests),
+        pins=PINS,
     )
 
 
-def _present(session: KeySession) -> Key:
+def _present(session: Snapshot) -> Key:
     claim = Claim(
         holder=AGENT,
         writes=FrozenList(),
@@ -335,6 +335,6 @@ def test_a_hold_key_hashes_one_canonical_document() -> None:
 
 def test_a_unit_key_hashes_one_canonical_document() -> None:
     read = _read_document()
-    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local"}},"subject":["whole"],"reads":["{read}"],"provenance":{{"key_format":"{KEY_FORMAT}","indexers":["indexer@1"],"index":{{}}}}}}'
+    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local"}},"subject":["whole"],"reads":["{read}"],"pins":{{"key_format":"{KEY_FORMAT}","python":null,"indexers":["indexer@1"],"index":{{}}}}}}'
     expected = sha256(document.encode()).hexdigest()
-    assert unit_key(UNIT, reads=(Key(read),), provenance=PROVENANCE) == expected
+    assert unit_key(UNIT, reads=(Key(read),), pins=PINS) == expected

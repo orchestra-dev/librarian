@@ -10,7 +10,7 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import Aspect, Read, read_digests
-from librarian.core.keys import KeySession
+from librarian.core.keys import Snapshot
 from librarian.core.selection import (
     Closure,
     DefinedIn,
@@ -49,7 +49,7 @@ from librarian.core.symbols import (
 from librarian.core.tree import File, file_tree
 from tests.recorded import recorded_repo
 from tests.support import (
-    PROVENANCE,
+    PINS,
     repo_path,
     symbol,
     tracked_directory,
@@ -150,11 +150,11 @@ def test_named_finds_a_method_in_a_package_module() -> None:
 
 
 def _closure_keys(seed: Selection) -> FrozenList[Key]:
-    session = KeySession(
+    session = Snapshot(
         tree=TREE,
         graph=GRAPH,
-        digests=FrozenOrderedDict(),
-        provenance=PROVENANCE,
+        files=FrozenOrderedDict(),
+        pins=PINS,
     )
     reads = FrozenList(
         Read(selection=Closure(step=step), aspect=Aspect.BODY)

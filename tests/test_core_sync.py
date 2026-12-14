@@ -1,9 +1,9 @@
-from hashlib import sha256
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Parser
 
+from librarian.core.digests import blob_id
 from librarian.core.fixtures import FixtureRequest
 from librarian.core.imports import UsedBy
 from librarian.core.languages import Grammar, parser_for
@@ -34,9 +34,7 @@ def stored(path: str, digest: str) -> StoredFile:
 
 
 def read(path: str, data: bytes) -> ReadFile:
-    return ReadFile(
-        path=path, hash=sha256(data).hexdigest(), stat=NEW, data=data
-    )
+    return ReadFile(path=path, hash=blob_id(data), stat=NEW, data=data)
 
 
 def test_only_files_of_a_known_language_are_graphed() -> None:

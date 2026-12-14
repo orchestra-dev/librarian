@@ -9,14 +9,14 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core import keys, selection, symbols
-from librarian.core.keys import KeySession
-from librarian.core.packages import DuplicatePackage
+from librarian.core.keys import Snapshot
 from librarian.core.reaches import unit_keys
 from librarian.core.resync import Since, resync_paths
-from librarian.core.tree import FileTree, InvalidPath
+from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.resync import Synced
@@ -47,7 +47,7 @@ class Application(Protocol):
 
     def keys(
         self, *, since: Since | None = None
-    ) -> KeySession | InvalidPath | DuplicatePackage: ...
+    ) -> Snapshot | KeyingRefused: ...
 
     @property
     def tree(self) -> Tree: ...
@@ -62,14 +62,14 @@ class Opener(Protocol):
 @final
 @record
 class Keys:
-    session: KeySession
+    session: Snapshot
     synced: Synced
     librarian: Application
 
     @classmethod
     def at(
         cls, repo: Path, *, open_application: Opener = Librarian.at
-    ) -> Keys | InvalidPath | DuplicatePackage | None:
+    ) -> Keys | KeyingRefused | None:
         match open_application(repo, environment=os.environ):
             case None:
                 return None
@@ -77,19 +77,17 @@ class Keys:
                 return cls.opened(librarian)
 
     @classmethod
-    def opened(
-        cls, librarian: Application
-    ) -> Keys | InvalidPath | DuplicatePackage:
+    def opened(cls, librarian: Application) -> Keys | KeyingRefused:
         _ = librarian.build_index()
         _ = librarian.refresh()
         synced = librarian.graph.synced()
         match librarian.keys():
-            case InvalidPath() | DuplicatePackage() as failed:
-                return failed
-            case session:
+            case Snapshot() as session:
                 return cls(session=session, synced=synced, librarian=librarian)
+            case failed:
+                return failed
 
-    def refreshed(self) -> Keys | InvalidPath | DuplicatePackage:
+    def refreshed(self) -> Keys | KeyingRefused:
         librarian = self.librarian
         _ = librarian.build_index()
         _ = librarian.refresh()
@@ -100,17 +98,17 @@ class Keys:
             case _:
                 since = None
         match librarian.keys(since=since):
-            case InvalidPath() | DuplicatePackage() as failed:
-                return failed
-            case session:
+            case Snapshot() as session:
                 return replace(self, session=session, synced=synced)
+            case failed:
+                return failed
 
     def tree_run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
         return self.librarian.tree.run()
 
     @property
     def key_format(self) -> str:
-        return self.session.provenance.key_format
+        return self.session.pins.key_format
 
     @property
     def tree(self) -> FileTree:

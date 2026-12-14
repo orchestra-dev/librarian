@@ -17,7 +17,7 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.keys import KEY_FORMAT, Key, KeySession
+from librarian.core.keys import KEY_FORMAT, Key, Snapshot
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.resync import Since, Synced
@@ -57,7 +57,7 @@ from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
-    PROVENANCE,
+    PINS,
     entry,
     regular,
     repo_path,
@@ -75,7 +75,7 @@ FILES: Final = (("a.py", "1a"), ("b.py", "2b"), ("tests/test_a.py", "3c"))
 AGENT: Final = Agent(name=AgentName("lint"))
 
 
-def _session() -> KeySession:
+def _session() -> Snapshot:
     paths = parse_paths(FrozenList(path for path, _ in FILES))
     assert not isinstance(paths, InvalidPath)
     tree = file_tree(paths)
@@ -89,11 +89,11 @@ def _session() -> KeySession:
     digests = FrozenOrderedDict(
         (repo_path(path), regular(digest)) for path, digest in FILES
     )
-    return KeySession(
+    return Snapshot(
         tree=tree,
         graph=Graph.of(imports, symbols=(), edges=()),
-        digests=digests,
-        provenance=PROVENANCE,
+        files=digests,
+        pins=PINS,
     )
 
 
@@ -283,7 +283,7 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
 SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
 
 
-def _defined() -> KeySession:
+def _defined() -> Snapshot:
     session = _session()
     found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
     graph = replace(
@@ -295,7 +295,7 @@ def _defined() -> KeySession:
     return replace(session, graph=graph)
 
 
-def _subjects(session: KeySession, file: File) -> FrozenList[Symbol]:
+def _subjects(session: Snapshot, file: File) -> FrozenList[Symbol]:
     found = session.symbols_in(file)
     assert not isinstance(found, Untracked)
     return found
@@ -331,7 +331,7 @@ def test_the_owner_of_a_line_is_the_innermost_subject_holding_it() -> None:
 def test_a_file_the_session_has_no_content_for_is_untracked() -> None:
     session = _defined()
     file = tracked_file(session.tree, "b.py")
-    gone = replace(session, digests=FrozenOrderedDict())
+    gone = replace(session, files=FrozenOrderedDict())
     assert gone.symbols_in(file) == Untracked(path=file.path)
     assert gone.owner(file, line=1) == Untracked(path=file.path)
 
@@ -364,14 +364,12 @@ def _configured(ignored: str) -> Keys:
         ),
     )
     digests = FrozenOrderedDict((
-        *session.digests.items(),
+        *session.files.items(),
         *((repo_path(path), regular(text)) for path, text in texts.items()),
     ))
     return _opened(
         FakeApplication(
-            session=KeySession(
-                tree=tree, graph=graph, digests=digests, provenance=PROVENANCE
-            )
+            session=Snapshot(tree=tree, graph=graph, files=digests, pins=PINS)
         )
     )
 

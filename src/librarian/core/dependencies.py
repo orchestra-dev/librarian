@@ -44,6 +44,7 @@ type Source = Registry | Git | Local
 @record
 class Locked:
     name: PackageName
+    version: str | None
     source: Source
 
 

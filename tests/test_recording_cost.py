@@ -6,7 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.holds import Commit
-from librarian.core.keys import Key, KeySession
+from librarian.core.keys import Key, Snapshot
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
 from librarian.core.selection import Graph, import_graph
@@ -14,7 +14,7 @@ from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
-from tests.support import PROVENANCE, entry, regular, repo_path, symbol
+from tests.support import PINS, entry, regular, repo_path, symbol
 from tools.recording_cost import judged, known, recording_keys
 from tools.replay_report import Cost
 
@@ -76,13 +76,13 @@ def _keys(
         edges=FrozenList(starmap(_edge, CALLS)),
         configs=Configs.of(FrozenOrderedDict()),
     )
-    session = KeySession(
+    session = Snapshot(
         tree=tree,
         graph=graph,
-        digests=FrozenOrderedDict(
+        files=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in texts.items()
         ),
-        provenance=PROVENANCE,
+        pins=PINS,
     )
     found = Keys.at(
         Path("/repo"),

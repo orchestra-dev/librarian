@@ -579,12 +579,31 @@ def test_the_index_names_the_project_from_its_pyproject() -> None:
 
 
 def test_an_index_build_leaves_a_current_index_alone() -> None:
-    current = IndexMeta(
-        commit="0", files=FrozenList(), commands=FrozenList(("index",))
+    current = index_meta(
+        "0",
+        commands=("index",),
+        sources=FrozenOrderedDict(
+            (path, text.encode()) for path, text in FILES.items()
+        ),
     )
     index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=current))
     _ = _librarian(FakeWorktree(ROOT, FILES), index, "index").build_index()
     assert index.log.calls == FrozenList()
+
+
+def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
+    current = index_meta(
+        "0",
+        commands=("index",),
+        sources=FrozenOrderedDict(
+            (path, text.encode()) for path, text in FILES.items()
+        ),
+    )
+    index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=current))
+    worktree = FakeWorktree(ROOT, FILES)
+    worktree.write(P, b"RATE = 2\n")
+    _ = _librarian(worktree, index, "index").build_index()
+    assert FrozenList(call.method for call in index.log.calls) == ("build",)
 
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:

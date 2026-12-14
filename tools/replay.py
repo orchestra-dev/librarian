@@ -23,7 +23,7 @@ from std.collections import (
 )
 
 from librarian.core.holds import Commit
-from librarian.core.keys import Key, Version
+from librarian.core.keys import IndexBehind, Key, Unlocked, Version
 from librarian.core.observations import Refused
 from librarian.core.outcomes import Observed
 from librarian.core.packages import DuplicatePackage
@@ -334,7 +334,12 @@ def _rebuilt(librarian: Librarian) -> float:
 
 def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
     match keys.refreshed() if keys is not None else Keys.opened(librarian):
-        case InvalidPath() | DuplicatePackage() as failed:
+        case (
+            InvalidPath()
+            | DuplicatePackage()
+            | IndexBehind()
+            | Unlocked() as failed
+        ):
             raise SystemExit(str(failed))
         case keys:
             return keys
@@ -754,7 +759,12 @@ def _project_keys(project: Path) -> Keys:
     match Keys.at(project):
         case None:
             raise SystemExit(USAGE)
-        case InvalidPath() | DuplicatePackage() as failed:
+        case (
+            InvalidPath()
+            | DuplicatePackage()
+            | IndexBehind()
+            | Unlocked() as failed
+        ):
             raise SystemExit(str(failed))
         case keys:
             return keys

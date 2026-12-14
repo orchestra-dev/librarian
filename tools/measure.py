@@ -25,7 +25,7 @@ from std.collections import (
 from std.record import record
 
 from librarian.core.grouping import group
-from librarian.core.keys import KeySession
+from librarian.core.keys import IndexBehind, Snapshot, Unlocked
 from librarian.core.packages import DuplicatePackage
 from librarian.core.selection import Closure, One, Uses, all_symbols, select
 from librarian.core.symbols import (
@@ -511,9 +511,7 @@ def _callers(
     )
 
 
-def _reached(
-    seed: Symbol, *, session: KeySession
-) -> FrozenOrderedSet[SymbolId]:
+def _reached(seed: Symbol, *, session: Snapshot) -> FrozenOrderedSet[SymbolId]:
     walk = Closure(
         step=Uses(of=One(symbol=seed), within=all_symbols(session.tree))
     )
@@ -527,7 +525,7 @@ def _reached(
 def _run(
     seed: Symbol,
     *,
-    session: KeySession,
+    session: Snapshot,
     contexts: Iterable[str],
     executed: Mapping[str, OrderedSet[SymbolId]],
     callers: Mapping[str, Callers],
@@ -543,7 +541,7 @@ def _run(
 
 
 def _runs(
-    session: KeySession,
+    session: Snapshot,
     *,
     executed: Mapping[str, OrderedSet[SymbolId]],
     callers: Mapping[str, Callers],
@@ -568,9 +566,14 @@ def _runs(
     )
 
 
-def _session(librarian: Librarian) -> KeySession:
+def _session(librarian: Librarian) -> Snapshot:
     match librarian.keys():
-        case InvalidPath() | DuplicatePackage() as failed:
+        case (
+            InvalidPath()
+            | DuplicatePackage()
+            | IndexBehind()
+            | Unlocked() as failed
+        ):
             raise SystemExit(str(failed))
         case session:
             return session
