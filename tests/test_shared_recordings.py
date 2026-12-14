@@ -28,7 +28,7 @@ from librarian.shell.application import (
 )
 from librarian.shell.infrastructure.notes import KINDS, sync
 from librarian.shell.interfaces.library import Keys
-from tests.program import librarian_at, make_repo
+from tests.program import billing_index, librarian_at, make_repo, write_index
 from tests.support import FakeCode, commit, entry, symbol
 lazy from librarian.core.reaches import UnitKey
 
@@ -139,6 +139,7 @@ def test_recording_and_sharing_runs_changes_no_key(
     shared = tmp_path / "shared.git"
     _ = init_repository(shared, bare=True)
     ours = _sharing(_clone(repo, tmp_path / "ours"), shared=shared)
+    write_index(ours, billing_index())
     unrecorded = _keys(ours)
     _record(ours)
     assert Repository(ours).references.get(RUNS) is not None
@@ -146,5 +147,6 @@ def test_recording_and_sharing_runs_changes_no_key(
     _synced(ours)
     theirs = _sharing(_clone(repo, tmp_path / "theirs"), shared=shared)
     _synced(theirs)
+    write_index(theirs, billing_index())
     assert Repository(theirs).references.get(RUNS) is not None
     assert _keys(theirs) == unrecorded

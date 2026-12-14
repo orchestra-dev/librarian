@@ -69,7 +69,7 @@ from librarian.core.keys import (
     IndexBehind,
     Indexed,
     KeyingRefused,
-    NameMatched,
+    NoIndex,
     Opened,
     Pins,
     Snapshot,
@@ -77,6 +77,7 @@ from librarian.core.keys import (
     lock_of,
     python_pin,
     unlocked,
+    without_names,
 )
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
@@ -495,10 +496,10 @@ class Recorded:
     data: FrozenOrderedDict[Path, RepoPath]
 
 
-def _indexed(built: IndexMeta | None) -> Indexed | NameMatched:
+def _indexed(built: IndexMeta | None) -> Indexed | NoIndex:
     match built:
         case None:
-            return NameMatched()
+            return NoIndex()
         case _:
             return Indexed(commands=built.commands)
 
@@ -895,6 +896,13 @@ class Librarian:
                 return misdeclared(declared) or declared
 
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
+        match snapshot.pins.index:
+            case NoIndex() as missing:
+                return missing
+            case _:
+                return self._pinned(snapshot)
+
+    def _pinned(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         locked = self._locked()
         wanted = self._dependencies()
         graph = applying(read_lock_graph(self._lockfile()))
@@ -946,12 +954,14 @@ class Librarian:
             case DuplicatePackage() as duplicate:
                 return duplicate
             case packages if packages != snapshot.graph.packages:
-                return self._keyed(
-                    tree,
-                    packages=packages,
-                    digests=digests,
-                    configs=configs,
-                    environment=environment,
+                return without_names(
+                    self._keyed(
+                        tree,
+                        packages=packages,
+                        digests=digests,
+                        configs=configs,
+                        environment=environment,
+                    )
                 )
             case packages:
                 return resynced(
@@ -1003,7 +1013,7 @@ class Librarian:
                     case Opened(unlinked=DuplicatePackage() as duplicate):
                         return duplicate
                     case opened:
-                        return opened.session
+                        return without_names(opened.session)
 
     def _decoded(
         self,

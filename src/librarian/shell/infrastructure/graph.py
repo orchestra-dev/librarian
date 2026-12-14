@@ -1071,39 +1071,34 @@ def _stored_symbols(
 SCIP_EDGES: Final = "SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
 SCIP_EDGES_TOUCHING: Final = "SELECT e.src, e.dst, e.kind, e.path, e.site FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1 AND s.path IN (SELECT value FROM json_each(?)) UNION SELECT e.src, e.dst, e.kind, e.path, e.site FROM json_each(?) c CROSS JOIN graph_edges e ON e.dst >= c.value || ? AND e.dst < c.value || ? JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
 NAMED: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))"
-NAMED_TOUCHING: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND f.path IN (SELECT value FROM json_each(?)) UNION SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND s.path IN (SELECT value FROM json_each(?))"
 AFTER_SEPARATOR: Final = ":;"
 
 
 def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
     match within:
         case None:
-            scip = _edges(db, sql=SCIP_EDGES)
-            pairs = fetch(
-                db, adapter=NAME_PAIRS, sql=NAMED, parameters=(DECLARATIONS,)
-            )
+            return _edges(db, sql=SCIP_EDGES)
         case paths:
-            scip = _edges(
+            return _edges(
                 db,
                 sql=SCIP_EDGES_TOUCHING,
                 parameters=(paths, paths, ID_SEPARATOR, AFTER_SEPARATOR),
             )
-            pairs = fetch(
-                db,
-                adapter=NAME_PAIRS,
-                sql=NAMED_TOUCHING,
-                parameters=(DECLARATIONS, paths, DECLARATIONS, paths),
-            )
+
+
+def _named(db: Connection) -> FrozenList[Edge]:
+    pairs = fetch(db, adapter=NAME_PAIRS, sql=NAMED, parameters=(DECLARATIONS,))
     targets = _by_id(
         db,
         symbol_ids=FrozenList(FrozenOrderedSet(pair.target for pair in pairs)),
     )
-    named = FrozenList(
-        NameLink(src=pair.src, target=target)
-        for pair in pairs
-        if (target := targets.get(pair.target)) is not None
+    return name_edges(
+        FrozenList(
+            NameLink(src=pair.src, target=target)
+            for pair in pairs
+            if (target := targets.get(pair.target)) is not None
+        )
     )
-    return FrozenList(chain(scip, name_edges(named)))
 
 
 def _literals(db: Connection, *, within: str | None) -> Literals:
@@ -1471,7 +1466,7 @@ class GraphStore:
     def symbol_edges(self) -> FrozenList[Edge]:
         with connect(self.path) as db:
             return FrozenList(
-                chain(_touching(db, within=None), _fixture_uses(db))
+                chain(_touching(db, within=None), _named(db), _fixture_uses(db))
             )
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:

@@ -1,4 +1,4 @@
-from typing import Final, assert_never, final
+from typing import Final, assert_never, final, override
 lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -16,6 +16,7 @@ from librarian.core.declared_reads import (
 )
 from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
+from librarian.core.indexers import indexed
 from librarian.core.probes import (
     config_probe,
     lookup_digests,
@@ -30,6 +31,7 @@ from librarian.core.selection import (
     Reached,
     Settings,
     Under,
+    Union,
     UnknownName,
     Unparsed,
     Uses,
@@ -37,6 +39,8 @@ from librarian.core.selection import (
     conftests,
     enclosing,
     package_inits,
+    select,
+    symbols_of,
     unknown_names,
     unparsed_in,
 )
@@ -456,7 +460,17 @@ def _covering(unit: Unit, *, keying: Keying) -> FrozenList[Unit]:
             return FrozenList()
 
 
-type Unkeyable = Unreached | UnknownName | Unparsed | AlwaysRuns
+@final
+@record
+class Unindexed:
+    path: RepoPath
+
+    @override
+    def __str__(self) -> str:
+        return f"no index resolves the symbols of {self.path}"
+
+
+type Unkeyable = Unreached | UnknownName | Unparsed | Unindexed | AlwaysRuns
 type UnitKey = Key | Unkeyable
 
 
@@ -492,6 +506,45 @@ def _unparsed(reads: Sequence[Read], *, reach: Reach) -> Unparsed | None:
     return next((found for found in unparsed if found is not None), None)
 
 
+def _stepped(selection: Selection) -> FrozenList[Selection]:
+    match selection:
+        case Uses(of=of):
+            return FrozenList((of, *_stepped(of)))
+        case Closure(step=Uses() as step):
+            return _stepped(step)
+        case Union(parts=parts):
+            return FrozenList(each for part in parts for each in _stepped(part))
+        case _:
+            return FrozenList()
+
+
+def _stepped_paths(
+    selection: Selection, *, reach: Reach
+) -> FrozenOrderedSet[RepoPath]:
+    snapshot = reach.snapshot
+    match selection:
+        case Reached(of=of):
+            return closure_paths(closed(of, reach=reach), reach=reach)
+        case _:
+            return FrozenOrderedSet(
+                symbol.id.path
+                for each in _stepped(selection)
+                for symbol in symbols_of(
+                    select(each, tree=snapshot.tree, graph=snapshot.graph)
+                )
+            )
+
+
+def _unindexed(reads: Sequence[Read], *, reach: Reach) -> Unindexed | None:
+    found = (
+        Unindexed(path=path)
+        for read in reads
+        for path in _stepped_paths(read.selection, reach=reach)
+        if not indexed(str(path))
+    )
+    return next(found, None)
+
+
 def _reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
@@ -504,8 +557,10 @@ def _reads(
             return unreached
         case found:
             reads = FrozenList(each for each in found if isinstance(each, Read))
-            missing = _unknown(reads, graph=snapshot.graph) or _unparsed(
-                reads, reach=reach
+            missing = (
+                _unknown(reads, graph=snapshot.graph)
+                or _unparsed(reads, reach=reach)
+                or _unindexed(reads, reach=reach)
             )
             return missing if missing is not None else found
 
@@ -525,6 +580,7 @@ def _keyed(
             | NotADirectory()
             | UnknownName()
             | Unparsed()
+            | Unindexed()
             | AlwaysRuns() as failed
         ):
             return failed

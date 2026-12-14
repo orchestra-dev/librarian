@@ -21,7 +21,7 @@ from librarian.core.keys import (
     KEY_FORMAT,
     IndexBehind,
     Indexed,
-    NameMatched,
+    NoIndex,
     Pins,
     Snapshot,
     Unlocked,
@@ -309,16 +309,20 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
     )
     indexed = replace(_librarian(worktree), index=FakeIndex(stored=built))
-    unindexed = replace(
-        _librarian(worktree), index=FakeIndex(stored=built, present=False)
-    )
     assert _opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
         python=Version("3.15.2"),
         indexers=INDEXER_PINS,
         index=Indexed(commands=commands),
     )
-    assert _opened(unindexed).pins.index == NameMatched()
+
+
+def test_a_checkout_without_an_index_refuses_to_key() -> None:
+    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.md", ""),)))
+    unindexed = replace(
+        _librarian(worktree), index=FakeIndex(stored=NO_CONTENTS, present=False)
+    )
+    assert unindexed.keys() == NoIndex()
 
 
 def test_refreshed_keys_read_the_edited_config() -> None:
