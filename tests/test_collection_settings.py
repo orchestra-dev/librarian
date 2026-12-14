@@ -5,7 +5,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core import units
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
-    Collection,
+    CollectionSettings,
     Miscollected,
     collected_file,
 )
@@ -104,7 +104,7 @@ def _call(source: str) -> Edge:
     )
 
 
-def _collection(text: str) -> Collection | Miscollected:
+def _collection(text: str) -> CollectionSettings | Miscollected:
     return read_collection(read_config(repo_path(PYPROJECT), text=text))
 
 
@@ -118,7 +118,7 @@ def _snapshot(pyproject: str) -> Snapshot:
         for each in extract(repo_path(path), source=text.encode()).values()
     )
     collection = _collection(pyproject)
-    assert isinstance(collection, Collection)
+    assert isinstance(collection, CollectionSettings)
     return Snapshot(
         tree=tree,
         graph=Graph.of(
@@ -181,7 +181,7 @@ def test_a_pattern_with_a_directory_matches_the_path() -> None:
     collection = _collection(
         '[tool.pytest]\npython_files = ["unit/check_*.py"]\n'
     )
-    assert isinstance(collection, Collection)
+    assert isinstance(collection, CollectionSettings)
     tree = file_tree(
         FrozenList(map(repo_path, ("tests/unit/check_a.py", "check_b.py")))
     )

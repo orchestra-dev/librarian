@@ -15,7 +15,7 @@ UNCOLLECTED: Final = FrozenOrderedSet((Role.DATA, Role.DEPENDENCY))
 
 @final
 @record
-class Collection:
+class CollectionSettings:
     files: FrozenList[str]
     classes: FrozenList[str]
     functions: FrozenList[str]
@@ -25,7 +25,7 @@ class Collection:
     ignored_globs: FrozenList[str]
 
 
-DEFAULT_COLLECTION: Final = Collection(
+DEFAULT_COLLECTION: Final = CollectionSettings(
     files=FrozenList(("test_*.py", "*_test.py")),
     classes=FrozenList(("Test",)),
     functions=FrozenList(("test",)),
@@ -70,7 +70,7 @@ def _matches(pattern: str, *, path: RepoPath) -> bool:
     )
 
 
-def _under_paths(path: RepoPath, *, collection: Collection) -> bool:
+def _under_paths(path: RepoPath, *, collection: CollectionSettings) -> bool:
     return not collection.paths or any(
         fnmatchcase(str(each), pattern)
         for each in _within(path)
@@ -78,7 +78,7 @@ def _under_paths(path: RepoPath, *, collection: Collection) -> bool:
     )
 
 
-def _ignored(path: RepoPath, *, collection: Collection) -> bool:
+def _ignored(path: RepoPath, *, collection: CollectionSettings) -> bool:
     return any(
         each in collection.ignored
         or any(
@@ -88,7 +88,7 @@ def _ignored(path: RepoPath, *, collection: Collection) -> bool:
     )
 
 
-def _skipped(path: RepoPath, *, collection: Collection) -> bool:
+def _skipped(path: RepoPath, *, collection: CollectionSettings) -> bool:
     return any(
         _matches(pattern, path=directory)
         for directory in _within(path.parent)
@@ -96,7 +96,7 @@ def _skipped(path: RepoPath, *, collection: Collection) -> bool:
     )
 
 
-def collected_file(file: File, *, collection: Collection) -> bool:
+def collected_file(file: File, *, collection: CollectionSettings) -> bool:
     path = file.path
     return (
         file.role not in UNCOLLECTED

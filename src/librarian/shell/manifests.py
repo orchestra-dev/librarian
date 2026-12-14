@@ -12,7 +12,7 @@ from std.schema import JsonValue, Malformed, TomlValue
 
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
-    Collection,
+    CollectionSettings,
     Miscollected,
 )
 from librarian.core.declarations import Declarations, Misdeclared
@@ -669,11 +669,11 @@ def _option(tokens: Sequence[str], *, flag: str) -> FrozenList[str]:
     ))
 
 
-def _collection(tool: PytestTool) -> Collection:
+def _collection(tool: PytestTool) -> CollectionSettings:
     ini = tool.get("ini_options", PytestOptions())
     default = DEFAULT_COLLECTION
     options = _words(tool.get("addopts", ini.get("addopts")), default=())
-    return Collection(
+    return CollectionSettings(
         files=_words(
             tool.get("python_files", ini.get("python_files")),
             default=default.files,
@@ -707,7 +707,9 @@ def _collection(tool: PytestTool) -> Collection:
     )
 
 
-def read_collection(value: ConfigValue | None) -> Collection | Miscollected:
+def read_collection(
+    value: ConfigValue | None,
+) -> CollectionSettings | Miscollected:
     match checked := validated(value or EMPTY, Collecting):
         case Ok(collecting):
             tools = collecting.get("tool", CollectingTools())

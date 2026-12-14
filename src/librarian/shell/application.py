@@ -40,7 +40,7 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.collection import Collection, Miscollected
+from librarian.core.collection import CollectionSettings, Miscollected
 from librarian.core.declarations import Misdeclared
 from librarian.core.declared_reads import misdeclared
 from librarian.core.dependencies import (
@@ -251,7 +251,7 @@ def _collected(
     snapshot: Snapshot, *, value: ConfigValue | None
 ) -> Snapshot | Miscollected:
     match read_collection(value):
-        case Collection() as collection:
+        case CollectionSettings() as collection:
             return replace(snapshot, collection=collection)
         case wrong:
             return wrong

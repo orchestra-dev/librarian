@@ -7,7 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.agents import Named
 from librarian.core.claims import Edit, Held, Terms
-from librarian.core.collection import DEFAULT_COLLECTION, Collection
+from librarian.core.collection import DEFAULT_COLLECTION, CollectionSettings
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
@@ -114,7 +114,7 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
 def _named(
     written: SymbolId,
     *recorded: RecordedTest,
-    collection: Collection = DEFAULT_COLLECTION,
+    collection: CollectionSettings = DEFAULT_COLLECTION,
 ) -> FrozenList[str]:
     found = hold_tests(
         FrozenOrderedSet((written,)),
@@ -133,7 +133,7 @@ def test_a_hold_names_the_static_tests_the_collection_settings_collect() -> (
             text='[tool.pytest]\npython_files = ["check_*.py"]\n',
         )
     )
-    assert isinstance(collection, Collection)
+    assert isinstance(collection, CollectionSettings)
     assert _named(
         symbol("calc.py::triple"), collection=collection
     ) == FrozenList(("check_static.py",))

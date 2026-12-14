@@ -29,7 +29,7 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import File, RepoPath
 from librarian.core.units import UnknownTest
-lazy from librarian.core.collection import Collection
+lazy from librarian.core.collection import CollectionSettings
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
@@ -270,7 +270,7 @@ def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
 
 
 def _in_classes(
-    scope: SymbolId | None, *, graph: Graph, collection: Collection
+    scope: SymbolId | None, *, graph: Graph, collection: CollectionSettings
 ) -> bool:
     return scope is None or _in_class(
         graph.by_id.get(scope), graph=graph, collection=collection
@@ -278,7 +278,7 @@ def _in_classes(
 
 
 def _in_class(
-    symbol: Symbol | None, *, graph: Graph, collection: Collection
+    symbol: Symbol | None, *, graph: Graph, collection: CollectionSettings
 ) -> bool:
     match symbol:
         case Class(id=symbol_id, parent=parent) if (
@@ -294,7 +294,9 @@ def _constructor(owner: SymbolId) -> SymbolId:
     return SymbolId(path=owner.path, qualname=owner.qualname.child(CONSTRUCTOR))
 
 
-def _collected(symbol: Symbol, *, graph: Graph, collection: Collection) -> bool:
+def _collected(
+    symbol: Symbol, *, graph: Graph, collection: CollectionSettings
+) -> bool:
     match symbol:
         case Function(id=symbol_id, parent=parent):
             return collected_name(
@@ -314,7 +316,7 @@ def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
 
 
 def file_cases(
-    test: RepoPath, *, graph: Graph, collection: Collection
+    test: RepoPath, *, graph: Graph, collection: CollectionSettings
 ) -> FrozenList[CaseName] | None:
     defined = graph.defines.get(test, FrozenOrderedSet())
     if any(_inherits(each, graph=graph) for each in defined):
