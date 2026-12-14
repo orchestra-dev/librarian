@@ -550,7 +550,7 @@ class Librarian:
     def at(
         cls, start: Path, *, environment: Mapping[str, str]
     ) -> Librarian | None:
-        match Checkout.at(start):
+        match Checkout.at(start, environment=environment):
             case None:
                 return None
             case checkout:
@@ -1248,7 +1248,7 @@ class Librarian:
 def sync_notes(
     start: Path, *, remote: str, environment: Mapping[str, str]
 ) -> Synced | Refused | None:
-    match Checkout.at(start):
+    match Checkout.at(start, environment=environment):
         case None:
             return None
         case checkout:
@@ -1266,12 +1266,21 @@ def callers_at(environment: Mapping[str, str]) -> CallerStore:
 
 def worktrees[T](
     open_application: Callable[[Path], T | None],
+    *,
+    environment: Mapping[str, str],
 ) -> Callable[[Path], T | None]:
-    return partial(_within, opened=cache(open_application))
+    return partial(
+        _within, opened=cache(open_application), environment=environment
+    )
 
 
-def _within[T](start: Path, *, opened: Callable[[Path], T | None]) -> T | None:
-    match Checkout.at(start):
+def _within[T](
+    start: Path,
+    *,
+    opened: Callable[[Path], T | None],
+    environment: Mapping[str, str],
+) -> T | None:
+    match Checkout.at(start, environment=environment):
         case None:
             return None
         case checkout:

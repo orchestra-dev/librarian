@@ -156,7 +156,7 @@ def _checkout(root: Path) -> Checkout:
     for path in TRACKED:
         write_file(root, str(path), str(path))
     stage(root)
-    found = Checkout.at(root)
+    found = Checkout.at(root, environment=FrozenOrderedDict())
     assert found is not None
     return found
 
