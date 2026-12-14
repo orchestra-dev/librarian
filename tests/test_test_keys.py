@@ -7,8 +7,8 @@ from std.collections import FrozenList, FrozenOrderedDict
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
-from librarian.core.holds import Commit
-from librarian.core.keys import KeySession, Version
+from librarian.core.holds import Commit, unit_key, unit_keys_for_tests
+from librarian.core.keys import Indexed, Key, KeySession, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.mutants import (
     Killed,
@@ -318,6 +318,24 @@ def test_a_repeated_change_is_named_by_its_occurrence() -> None:
     assert mutations((DOUBLED, DOUBLED)) == (
         Mutation(change=DOUBLED, occurrence=0),
         Mutation(change=DOUBLED, occurrence=1),
+    )
+
+
+def test_batched_kill_keys_match_individual_keys() -> None:
+    session = _session()
+    found = entry(session.graph.by_id, symbol(f"{CALC}::triple"))
+    change = Change(replaced='"café"', replacement="'\\n'")
+    mutation = Mutation(change=change, occurrence=1)
+    unit = Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
+    reads = (Key("b"), Key("a"), Key("b"))
+    provenance = replace(
+        session.provenance, index=Indexed(commands=FrozenList(("python -m example",)))
+    )
+    assert unit_keys_for_tests(unit, reads=reads, provenance=provenance) == (
+        FrozenOrderedDict(
+            (read, unit_key(unit, reads=(read,), provenance=provenance))
+            for read in reads
+        )
     )
 
 

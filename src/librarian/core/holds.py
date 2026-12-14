@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -541,9 +541,13 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
-def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
-    encoded = dumps(asdict(document), separators=(",", ":")).encode()
+def _digest_fields(fields: Mapping[str, object]) -> Key:
+    encoded = dumps(fields, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
+
+
+def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
+    return _digest_fields(asdict(document))
 
 
 def _read_digest(read: Read, *, session: KeySession) -> Key:
@@ -589,16 +593,30 @@ def _read_document(
     )
 
 
+def _unit_document(
+    unit: Unit, *, reads: Sequence[Key], provenance: Provenance
+) -> _UnitDocument:
+    return _UnitDocument(
+        check=_unit_check(unit.check),
+        subject=_unit_subject(unit.subject),
+        reads=FrozenList(sorted(FrozenOrderedSet(reads))),
+        provenance=provenance,
+    )
+
+
 def unit_key(
     unit: Unit, *, reads: Sequence[Key], provenance: Provenance
 ) -> Key:
-    return _digest(
-        _UnitDocument(
-            check=_unit_check(unit.check),
-            subject=_unit_subject(unit.subject),
-            reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-            provenance=provenance,
-        )
+    return _digest(_unit_document(unit, reads=reads, provenance=provenance))
+
+
+def unit_keys_for_tests(
+    unit: Unit, *, reads: Iterable[Key], provenance: Provenance
+) -> FrozenOrderedDict[Key, Key]:
+    fields = asdict(_unit_document(unit, reads=(), provenance=provenance))
+    return FrozenOrderedDict(
+        (read, _digest_fields(dict(fields, reads=FrozenList((read,)))))
+        for read in FrozenOrderedSet(reads)
     )
 
 

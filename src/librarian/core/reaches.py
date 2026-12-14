@@ -6,7 +6,14 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.edges import Site
-from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
+from librarian.core.holds import (
+    Aspect,
+    Read,
+    digested,
+    read_digests,
+    unit_key,
+    unit_keys_for_tests,
+)
 from librarian.core.mutants import MutantKeys
 from librarian.core.recordings import file_cases, pytest_file
 from librarian.core.selection import (
@@ -489,19 +496,18 @@ def _mutant_keys(
 ) -> MutantKeys | Unkeyable:
     match keyed.found[unit]:
         case FrozenList():
+            tests = FrozenOrderedDict(
+                (test, key)
+                for test in keyed.covered[unit]
+                if isinstance(key := keyed.tested[test], str)
+            )
+            kills = unit_keys_for_tests(
+                unit, reads=tests.values(), provenance=session.provenance
+            )
             return MutantKeys(
                 full=keyed.keys[unit],
                 kills=FrozenOrderedDict(
-                    (
-                        test,
-                        unit_key(
-                            unit,
-                            reads=FrozenList((key,)),
-                            provenance=session.provenance,
-                        ),
-                    )
-                    for test in keyed.covered[unit]
-                    if isinstance(key := keyed.tested[test], str)
+                    (test, kills[key]) for test, key in tests.items()
                 ),
             )
         case failed:
