@@ -202,6 +202,20 @@ def test_a_path_resolves_from_the_directory_of_its_file() -> None:
     assert _rekeyed((OTHER, '{"a": 1}')) == ("test_listing", "test_other")
 
 
+def test_a_path_resolves_from_a_parent_of_its_file() -> None:
+    nested = "tests/sub/test_nested.py"
+    text = 'def test_parent():\n    assert HERE.parent / "fixtures" / "rates.json"\n'
+    parent = symbol(f"{nested}::test_parent")
+
+    def key(*edits: tuple[str, str]) -> UnitKey:
+        snapshot = _snapshot((nested, text), *edits)
+        test = entry(snapshot.graph.by_id, parent)
+        unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
+        return entry(unit_keys((unit,), snapshot=snapshot), unit)
+
+    assert key() != key((RATES, '{"vat": 2}'))
+
+
 def test_a_file_outside_the_data_roots_is_no_test_data() -> None:
     undeclared = replace(DECLARED, data=FrozenOrderedSet())
     assert _rekeyed((RATES, '{"vat": 2}'), declarations=undeclared) == ()
