@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Final
 
@@ -6,18 +7,31 @@ from std.collections import FrozenList, FrozenOrderedDict
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import Commit
 from librarian.core.keys import KeySession, Version
 from librarian.core.lockfiles import Configs
-from librarian.core.reaches import candidates, unit_keys
+from librarian.core.mutants import (
+    Killed,
+    MutantKeys,
+    Survived,
+    TimedOut,
+    kept,
+    mutations,
+    noting,
+)
+from librarian.core.outcomes import Finding
+from librarian.core.reaches import candidates, mutant_keys, unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.settings import config_settings
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.core.units import (
+    Change,
     Check,
     Composed,
     InFile,
     Mutant,
+    Mutation,
     NamedTest,
     Recorded,
     RuleTool,
@@ -35,6 +49,7 @@ from tests.support import (
     symbol,
     tracked_file,
 )
+lazy from librarian.core.mutants import Fate, Kept
 lazy from librarian.core.reaches import UnitKey
 
 PYPROJECT: Final = "pyproject.toml"
@@ -86,6 +101,15 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (TESTS, TESTS_TEXT),
 ))
 TESTED: Final = ("test_double", "test_box")
+DOUBLED: Final = Change(replaced="value * 2", replacement="value / 2")
+TRIPLED: Final = Change(replaced="value * 3", replacement="value / 3")
+BOX_EDITED: Final = TESTS_TEXT.replace("size() == 1", "size() != 2")
+DOUBLE_EDITED: Final = TESTS_TEXT.replace('== "2"', '!= "3"')
+SURVIVED: Final = Survived(
+    finding=Finding(
+        path=repo_path(CALC), span=None, rule="mutation", message="survived"
+    )
+)
 
 
 def _edge(src: str, dst: str, *, kind: EdgeKind) -> Edge:
@@ -224,16 +248,15 @@ def test_a_setting_pytest_does_not_read_rekeys_no_test() -> None:
     assert _rekeyed((PYPROJECT, edited)) == ()
 
 
-def _mutant(session: KeySession, *, mutation: str = "double__1") -> Unit:
+def _mutant(session: KeySession, *, occurrence: int = 0) -> Unit:
     found = entry(session.graph.by_id, symbol(f"{CALC}::double"))
+    mutation = Mutation(change=DOUBLED, occurrence=occurrence)
     return Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
 
 
-def _mutant_key(
-    *edits: tuple[str, str], mutation: str = "double__1"
-) -> UnitKey:
+def _mutant_key(*edits: tuple[str, str], occurrence: int = 0) -> UnitKey:
     session = _session(*edits)
-    unit = _mutant(session, mutation=mutation)
+    unit = _mutant(session, occurrence=occurrence)
     return entry(unit_keys((unit,), session=session), unit)
 
 
@@ -262,17 +285,78 @@ def test_a_mutant_key_follows_its_body() -> None:
 
 
 def test_a_mutant_key_follows_its_mutation() -> None:
-    assert _mutant_key(mutation="double__2") != _mutant_key()
+    assert _mutant_key(occurrence=1) != _mutant_key()
 
 
 def test_a_mutant_key_follows_a_candidate_tests_key() -> None:
-    edited = TESTS_TEXT.replace('== "2"', '!= "3"')
-    assert _mutant_key((TESTS, edited)) != _mutant_key()
+    assert _mutant_key((TESTS, DOUBLE_EDITED)) != _mutant_key()
 
 
 def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
-    edited = TESTS_TEXT.replace("size() == 1", "size() != 2")
-    assert _mutant_key((TESTS, edited)) == _mutant_key()
+    assert _mutant_key((TESTS, BOX_EDITED)) == _mutant_key()
+
+
+def test_adding_a_mutation_leaves_the_other_mutations_named_alike() -> None:
+    changes = (DOUBLED, Change(replaced="2", replacement="3"), DOUBLED)
+    added = Change(replaced="json", replacement="None")
+    assert mutations((added, *changes))[1:] == mutations(changes)
+
+
+def test_a_repeated_change_is_named_by_its_occurrence() -> None:
+    assert mutations((DOUBLED, DOUBLED)) == (
+        Mutation(change=DOUBLED, occurrence=0),
+        Mutation(change=DOUBLED, occurrence=1),
+    )
+
+
+def _tripled(session: KeySession) -> MutantKeys:
+    found = entry(session.graph.by_id, symbol(f"{CALC}::triple"))
+    mutation = Mutation(change=TRIPLED, occurrence=0)
+    unit = Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
+    keys = entry(mutant_keys((unit,), session=session), unit)
+    assert isinstance(keys, MutantKeys)
+    return keys
+
+
+def _kept(
+    fate: Callable[[KeySession], Fate], *edits: tuple[str, str]
+) -> Kept | None:
+    before = _session()
+    noted = noting({_tripled(before): fate(before)}, commit=Commit("c1"))
+    return kept(_tripled(_session(*edits)), noted=noted)
+
+
+def _killed(session: KeySession) -> Fate:
+    return Killed(by=_test(session, "test_double"))
+
+
+def _survived(_: KeySession) -> Fate:
+    return SURVIVED
+
+
+def _timed_out(_: KeySession) -> Fate:
+    return TimedOut()
+
+
+def test_a_kill_is_kept_while_another_candidate_changes() -> None:
+    kept_kill = _kept(_killed, (TESTS, BOX_EDITED))
+    assert kept_kill == Killed(by=_test(_session(), "test_double"))
+
+
+def test_a_changed_killing_test_reruns_the_mutant() -> None:
+    assert _kept(_killed, (TESTS, DOUBLE_EDITED)) is None
+
+
+def test_a_survivor_is_kept_under_its_full_key() -> None:
+    assert _kept(_survived) == SURVIVED
+
+
+def test_a_survivor_reruns_when_any_candidate_changes() -> None:
+    assert _kept(_survived, (TESTS, BOX_EDITED)) is None
+
+
+def test_a_timeout_is_never_kept() -> None:
+    assert _kept(_timed_out) is None
 
 
 def test_a_test_reach_on_a_file_comes_back_unsupported() -> None:
