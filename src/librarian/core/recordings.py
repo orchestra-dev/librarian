@@ -1,10 +1,10 @@
-from fnmatch import fnmatchcase
 from typing import Final, assert_never, final
 lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.collection import collected_name
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind, of_kinds
 from librarian.core.grouping import group
@@ -27,16 +27,14 @@ from librarian.core.symbols import (
     body_of,
     declarations,
 )
-from librarian.core.tree import File, Language, RepoPath, Role
+from librarian.core.tree import File, RepoPath
 from librarian.core.units import UnknownTest
+lazy from librarian.core.collection import Collection
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree
 
-PYTEST_NAMES: Final = FrozenList(("test_*.py", "*_test.py"))
-COLLECTED: Final = "test"
-COLLECTED_CLASS: Final = "Test"
 CONSTRUCTOR: Final = Name("__init__")
 
 
@@ -263,16 +261,6 @@ def ran_by(
     )
 
 
-def pytest_file(file: File) -> bool:
-    match file.path.parts:
-        case [*_, name] if (
-            file.language is Language.PYTHON and file.role is Role.TEST
-        ):
-            return any(fnmatchcase(name, pattern) for pattern in PYTEST_NAMES)
-        case _:
-            return False
-
-
 def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
     uses = Uses(of=Defines(of=Exactly(file=test)), within=all_symbols(tree))
     return FrozenList((
@@ -281,17 +269,23 @@ def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
     ))
 
 
-def _in_classes(scope: SymbolId | None, *, graph: Graph) -> bool:
-    return scope is None or _in_class(graph.by_id.get(scope), graph=graph)
+def _in_classes(
+    scope: SymbolId | None, *, graph: Graph, collection: Collection
+) -> bool:
+    return scope is None or _in_class(
+        graph.by_id.get(scope), graph=graph, collection=collection
+    )
 
 
-def _in_class(symbol: Symbol | None, *, graph: Graph) -> bool:
+def _in_class(
+    symbol: Symbol | None, *, graph: Graph, collection: Collection
+) -> bool:
     match symbol:
         case Class(id=symbol_id, parent=parent) if (
-            symbol_id.name.startswith(COLLECTED_CLASS)
+            collected_name(symbol_id.name, patterns=collection.classes)
             and _constructor(symbol_id) not in graph.by_id
         ):
-            return _in_classes(parent, graph=graph)
+            return _in_classes(parent, graph=graph, collection=collection)
         case _:
             return False
 
@@ -300,12 +294,12 @@ def _constructor(owner: SymbolId) -> SymbolId:
     return SymbolId(path=owner.path, qualname=owner.qualname.child(CONSTRUCTOR))
 
 
-def _collected(symbol: Symbol, *, graph: Graph) -> bool:
+def _collected(symbol: Symbol, *, graph: Graph, collection: Collection) -> bool:
     match symbol:
         case Function(id=symbol_id, parent=parent):
-            return symbol_id.name.startswith(COLLECTED) and _in_classes(
-                parent, graph=graph
-            )
+            return collected_name(
+                symbol_id.name, patterns=collection.functions
+            ) and _in_classes(parent, graph=graph, collection=collection)
         case _:
             return False
 
@@ -319,14 +313,16 @@ def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
     )
 
 
-def file_cases(test: RepoPath, *, graph: Graph) -> FrozenList[CaseName] | None:
+def file_cases(
+    test: RepoPath, *, graph: Graph, collection: Collection
+) -> FrozenList[CaseName] | None:
     defined = graph.defines.get(test, FrozenOrderedSet())
     if any(_inherits(each, graph=graph) for each in defined):
         return None
     named = FrozenList(
         case_name(each, case=None, graph=graph)
         for each in defined
-        if _collected(each, graph=graph)
+        if _collected(each, graph=graph, collection=collection)
     )
     names = FrozenList(each for each in named if each is not None)
     return names if names and len(names) == len(named) else None

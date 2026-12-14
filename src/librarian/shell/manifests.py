@@ -1,7 +1,8 @@
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import partial
-from itertools import chain, starmap
+from itertools import chain, pairwise, starmap
+from shlex import split
 from typing import Final, Never, TypedDict, assert_never
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,6 +10,11 @@ from std.decode import decoded_json, decoded_toml, validated
 from std.result import Err, Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
+from librarian.core.collection import (
+    DEFAULT_COLLECTION,
+    Collection,
+    Miscollected,
+)
 from librarian.core.declarations import Declarations, Misdeclared
 from librarian.core.dependencies import (
     Git,
@@ -32,7 +38,7 @@ from librarian.core.packages import (
 )
 from librarian.core.settings import ConfigFormat, ConfigValue, config_format
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, parse_symbol_id
-from librarian.core.tree import RepoPath, parse_path
+from librarian.core.tree import RepoPath, normalized, parse_path
 
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
@@ -40,6 +46,8 @@ CONDITIONS: Final = ("types", "import", "default")
 CURRENT: Final = "."
 COMMIT: Final = "#"
 DEFAULT_GROUP: Final = "dev"
+IGNORE: Final = "--ignore"
+IGNORE_GLOB: Final = "--ignore-glob"
 
 
 class Source(TypedDict, total=False, extra_items=TomlValue):
@@ -127,6 +135,36 @@ class DeclaringTools(TypedDict, total=False, extra_items=TomlValue):
 
 class Declaring(TypedDict, total=False, extra_items=TomlValue):
     tool: DeclaringTools
+
+
+type Listed = str | Sequence[str]
+
+
+class PytestOptions(TypedDict, total=False, extra_items=TomlValue):
+    python_files: Listed
+    python_classes: Listed
+    python_functions: Listed
+    testpaths: Listed
+    norecursedirs: Listed
+    addopts: Listed
+
+
+class PytestTool(TypedDict, total=False, extra_items=TomlValue):
+    ini_options: PytestOptions
+    python_files: Listed
+    python_classes: Listed
+    python_functions: Listed
+    testpaths: Listed
+    norecursedirs: Listed
+    addopts: Listed
+
+
+class CollectingTools(TypedDict, total=False, extra_items=TomlValue):
+    pytest: PytestTool
+
+
+class Collecting(TypedDict, total=False, extra_items=TomlValue):
+    tool: CollectingTools
 
 
 PackageJson: Final = TypedDict(
@@ -605,5 +643,79 @@ def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
             return _declarations(tool.get("librarian", LibrarianTool()))
         case Err(malformed):
             return Misdeclared(entry="tool.librarian", reason=malformed.message)
+        case _:
+            assert_never(checked)
+
+
+def _words(found: Listed | None, *, default: Sequence[str]) -> FrozenList[str]:
+    match found:
+        case None:
+            return FrozenList(default)
+        case str():
+            return FrozenList(split(found))
+        case _:
+            return FrozenList(found)
+
+
+def _option(tokens: Sequence[str], *, flag: str) -> FrozenList[str]:
+    joined = f"{flag}="
+    return FrozenList((
+        *(
+            each.removeprefix(joined)
+            for each in tokens
+            if each.startswith(joined)
+        ),
+        *(value for each, value in pairwise(tokens) if each == flag),
+    ))
+
+
+def _collection(tool: PytestTool) -> Collection:
+    ini = tool.get("ini_options", PytestOptions())
+    default = DEFAULT_COLLECTION
+    options = _words(tool.get("addopts", ini.get("addopts")), default=())
+    return Collection(
+        files=_words(
+            tool.get("python_files", ini.get("python_files")),
+            default=default.files,
+        ),
+        classes=_words(
+            tool.get("python_classes", ini.get("python_classes")),
+            default=default.classes,
+        ),
+        functions=_words(
+            tool.get("python_functions", ini.get("python_functions")),
+            default=default.functions,
+        ),
+        paths=FrozenList(
+            map(
+                normalized,
+                _words(tool.get("testpaths", ini.get("testpaths")), default=()),
+            )
+        ),
+        skipped=_words(
+            tool.get("norecursedirs", ini.get("norecursedirs")),
+            default=default.skipped,
+        ),
+        ignored=FrozenOrderedSet(
+            found
+            for each in _option(options, flag=IGNORE)
+            if isinstance(found := parse_path(normalized(each)), RepoPath)
+        ),
+        ignored_globs=FrozenList(
+            map(normalized, _option(options, flag=IGNORE_GLOB))
+        ),
+    )
+
+
+def read_collection(value: ConfigValue | None) -> Collection | Miscollected:
+    match checked := validated(value or EMPTY, Collecting):
+        case Ok(collecting):
+            tools = collecting.get("tool", CollectingTools())
+            try:
+                return _collection(tools.get("pytest", PytestTool()))
+            except ValueError as error:
+                return Miscollected(reason=str(error))
+        case Err(malformed):
+            return Miscollected(reason=malformed.message)
         case _:
             assert_never(checked)

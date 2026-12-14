@@ -342,8 +342,9 @@ def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
 def _file_units(
     file: File, *, keys: Keys
 ) -> FrozenList[tuple[str, Unit | None]]:
-    graph = keys.session.graph
-    match file_cases(file.path, graph=graph):
+    session = keys.session
+    graph = session.graph
+    match file_cases(file.path, graph=graph, collection=session.collection):
         case None:
             return FrozenList(((str(file.path), None),))
         case names:

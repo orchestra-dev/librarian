@@ -40,6 +40,7 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
+from librarian.core.collection import Collection, Miscollected
 from librarian.core.declarations import Misdeclared
 from librarian.core.declared_reads import misdeclared
 from librarian.core.dependencies import (
@@ -158,6 +159,7 @@ from librarian.shell.infrastructure.notes import (
 )
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.manifests import (
+    read_collection,
     read_config,
     read_declarations,
     read_lock,
@@ -245,6 +247,16 @@ def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
         if data is not None
         else None
     )
+
+
+def _collected(
+    snapshot: Snapshot, *, value: ConfigValue | None
+) -> Snapshot | Miscollected:
+    match read_collection(value):
+        case Collection() as collection:
+            return replace(snapshot, collection=collection)
+        case wrong:
+            return wrong
 
 
 def _diff(
@@ -706,9 +718,14 @@ class Librarian:
         if not writes:
             return result
         recorded = self.graph.recorded_tests(writes)
+        match _collected(snapshot, value=self._pyproject()):
+            case Snapshot() as collected:
+                tested = collected
+            case _:
+                tested = snapshot
         return replace(
             result,
-            tests=hold_tests(writes, recorded=recorded, snapshot=snapshot),
+            tests=hold_tests(writes, recorded=recorded, snapshot=tested),
         )
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
@@ -891,14 +908,21 @@ class Librarian:
                     )
                 ) is not None
 
-    def _declared(self, snapshot: Snapshot) -> Snapshot | Misdeclared:
-        data = self.checkout.read(str(PYPROJECT))
-        match read_declarations(_config(PYPROJECT, data=data)):
+    def _pyproject(self) -> ConfigValue | None:
+        return _config(PYPROJECT, data=self.checkout.read(str(PYPROJECT)))
+
+    def _declared(
+        self, snapshot: Snapshot
+    ) -> Snapshot | Misdeclared | Miscollected:
+        value = self._pyproject()
+        match read_declarations(value):
             case Misdeclared() as wrong:
                 return wrong
             case declarations:
                 declared = replace(snapshot, declarations=declarations)
-                return misdeclared(declared) or declared
+                return misdeclared(declared) or _collected(
+                    declared, value=value
+                )
 
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         match snapshot.pins.index:

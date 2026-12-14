@@ -204,10 +204,14 @@ def _keys(clone: Path, environment: Mapping[str, str]) -> Keys:
 
 
 def _cases(keys: Keys, file: File) -> FrozenList[units.TestCase]:
-    graph = keys.session.graph
+    session = keys.session
+    graph = session.graph
     return FrozenList(
         units.TestCase(test=test, case=None)
-        for each in file_cases(file.path, graph=graph) or ()
+        for each in file_cases(
+            file.path, graph=graph, collection=session.collection
+        )
+        or ()
         if (test := graph.by_id.get(each.test)) is not None
     )
 
