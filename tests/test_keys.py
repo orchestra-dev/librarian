@@ -264,7 +264,7 @@ def _invoked(invocation: Invocation | Unstated) -> Key:
     return unit_key(replace(UNIT, check=check), reads=(), pins=PINS)
 
 
-def test_a_checks_arguments_and_profile_change_its_unit_keys() -> None:
+def test_a_checks_arguments_change_its_unit_keys() -> None:
     plain = Invocation(arguments=FrozenList(("-m", "")))
     keys = FrozenList(
         _invoked(each)
@@ -273,7 +273,7 @@ def test_a_checks_arguments_and_profile_change_its_unit_keys() -> None:
             Invocation(arguments=FrozenList()),
             plain,
             Invocation(arguments=FrozenList(("-m", "not slow"))),
-            replace(plain, profile="full"),
+            Invocation(arguments=FrozenList(("--hypothesis-profile=full",))),
         )
     )
     assert len(FrozenOrderedSet(keys)) == len(keys)

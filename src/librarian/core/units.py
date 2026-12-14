@@ -74,7 +74,6 @@ type Reach = Local | Interface | Recorded | Composed
 @record
 class Invocation:
     arguments: FrozenList[str]
-    profile: str | None = None
 
 
 @final

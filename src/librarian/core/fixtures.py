@@ -114,13 +114,19 @@ def _arguments(expression: Node) -> FrozenList[Node]:
     return FrozenList(arguments.named_children if arguments is not None else ())
 
 
+def _keyword(argument: Node) -> tuple[str, Node] | None:
+    name = argument.child_by_field_name("name")
+    value = argument.child_by_field_name("value")
+    if argument.type != "keyword_argument" or name is None or value is None:
+        return None
+    return text(name), value
+
+
 def _keywords(expression: Node) -> FrozenOrderedDict[str, Node]:
     return FrozenOrderedDict(
-        (text(name), value)
+        found
         for argument in _arguments(expression)
-        if argument.type == "keyword_argument"
-        and (name := argument.child_by_field_name("name")) is not None
-        and (value := argument.child_by_field_name("value")) is not None
+        if (found := _keyword(argument)) is not None
     )
 
 
@@ -190,9 +196,13 @@ def _definitions(
         (node, found)
         for node in preorder(root)
         if node.type == kind
-        and (name := node.child_by_field_name("name")) is not None
-        and (found := named.get(start_of(name))) is not None
+        and (found := _named(node, named=named)) is not None
     )
+
+
+def _named(node: Node, *, named: Mapping[Position, Symbol]) -> Symbol | None:
+    name = node.child_by_field_name("name")
+    return named.get(start_of(name)) if name is not None else None
 
 
 def _scope(function: Function) -> SymbolId:
@@ -224,17 +234,30 @@ def _is_hook(function: Function) -> bool:
 def _module_marks(root: Node) -> FrozenList[str]:
     return _marked(
         FrozenList(
-            node
-            for statement in root.named_children
-            if statement.type == "expression_statement"
-            for assignment in statement.named_children
-            if assignment.type == "assignment"
-            and (left := assignment.child_by_field_name("left")) is not None
-            and text(left) == MODULE_MARKS
-            and (right := assignment.child_by_field_name("right")) is not None
-            for node in preorder(right)
+            node for marks in _marks_assigned(root) for node in preorder(marks)
         )
     )
+
+
+def _marks_assigned(root: Node) -> Iterator[Node]:
+    return (
+        marks
+        for statement in root.named_children
+        if statement.type == "expression_statement"
+        for marks in map(_assigned_marks, statement.named_children)
+        if marks is not None
+    )
+
+
+def _assigned_marks(assignment: Node) -> Node | None:
+    left = assignment.child_by_field_name("left")
+    if (
+        assignment.type != "assignment"
+        or left is None
+        or text(left) != MODULE_MARKS
+    ):
+        return None
+    return assignment.child_by_field_name("right")
 
 
 def _enclosing(
