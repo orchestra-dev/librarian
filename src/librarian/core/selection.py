@@ -1,3 +1,4 @@
+from functools import partial
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -494,7 +495,7 @@ def _by_path(
     )
 
 
-def _locks(
+def locked_settings(
     nodes: OrderedSet[Node], *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     configs = graph.configs
@@ -809,17 +810,26 @@ def _file_links(
     return lambda path: links.get(path, NO_LINKS)
 
 
+def _used(
+    *,
+    kinds: OrderedSet[EdgeKind],
+    sites: OrderedSet[Site],
+    graph: Graph,
+) -> Callable[[SymbolId], Iterable[SymbolId]]:
+    return lambda symbol: (
+        edge.dst
+        for edge in graph.uses.get(symbol, ())
+        if edge.kind in kinds and edge.site in sites
+    )
+
+
 def _symbol_links(
     selection: Uses | UsedBy, *, graph: Graph
 ) -> Callable[[SymbolId], Iterable[SymbolId]]:
     kinds = selection.kinds
     match selection:
         case Uses(sites=sites):
-            return lambda symbol: (
-                edge.dst
-                for edge in graph.uses.get(symbol, ())
-                if edge.kind in kinds and edge.site in sites
-            )
+            return _used(kinds=kinds, sites=sites, graph=graph)
         case _:
             return lambda symbol: (
                 edge.src
@@ -856,7 +866,7 @@ def _attached(
         case ByPath() | ByField():
             return _by_path(selection, tree=tree, graph=graph)
         case Locked(of=of):
-            return _locks(
+            return locked_settings(
                 _select(of, tree=tree, graph=graph), tree=tree, graph=graph
             )
         case _:
@@ -917,7 +927,7 @@ def _walked(
     reached = _reached(walk, tree=tree, graph=graph)
     match walk:
         case Closure():
-            return reached | _locks(reached, tree=tree, graph=graph)
+            return reached | locked_settings(reached, tree=tree, graph=graph)
         case _:
             return reached
 
@@ -1034,7 +1044,86 @@ def _reached_from(
         links=lambda symbol: _follows(symbol, graph=graph),
     )
     found = FrozenOrderedSet[Node](_stored_symbols(reached, graph=graph))
-    return found | _locks(found, tree=tree, graph=graph)
+    return found | locked_settings(found, tree=tree, graph=graph)
+
+
+@final
+@record
+class Followed:
+    pass
+
+
+@final
+@record
+class Over:
+    within: Selection
+    kinds: FrozenOrderedSet[EdgeKind]
+    sites: FrozenOrderedSet[Site]
+
+
+type Relation = Followed | Over
+
+
+@final
+@record
+class Rooted:
+    relation: Relation
+    seeds: Selection
+
+
+def rooted(selection: Selection) -> Rooted | None:
+    match selection:
+        case Reached(of=of):
+            return Rooted(relation=Followed(), seeds=of)
+        case Closure(step=Uses(of=of, within=within, kinds=kinds, sites=sites)):
+            return Rooted(
+                relation=Over(within=within, kinds=kinds, sites=sites),
+                seeds=of,
+            )
+        case _:
+            return None
+
+
+type Links = Callable[[SymbolId], FrozenOrderedSet[SymbolId]]
+
+
+def relation_links(
+    relation: Relation, *, tree: FileTree, graph: Graph
+) -> Links:
+    match relation:
+        case Followed():
+            return lambda symbol: _step(
+                (symbol,),
+                allowed=lambda found: found in graph.by_id,
+                links=partial(_follows, graph=graph),
+            )
+        case Over(within=within, kinds=kinds, sites=sites):
+            allowed = _symbols_within(within, tree=tree, graph=graph).allows
+            return lambda symbol: _step(
+                (symbol,),
+                allowed=allowed,
+                links=_used(kinds=kinds, sites=sites, graph=graph),
+            )
+        case _:
+            assert_never(relation)
+
+
+def rooted_starts(
+    rooted: Rooted, *, links: Links, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[SymbolId]:
+    seeds = FrozenOrderedSet(
+        symbol.id
+        for symbol in symbols_of(_select(rooted.seeds, tree=tree, graph=graph))
+    )
+    match rooted.relation:
+        case Followed():
+            return FrozenOrderedSet(
+                seed for seed in seeds if seed in graph.by_id
+            )
+        case Over():
+            return _linked(seeds, links=links)
+        case _:
+            assert_never(rooted.relation)
 
 
 def reaching(symbol: SymbolId, *, graph: Graph) -> FrozenOrderedSet[SymbolId]:

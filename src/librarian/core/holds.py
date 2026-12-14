@@ -1,15 +1,18 @@
 from dataclasses import asdict, replace
 from enum import StrEnum, auto
+from functools import partial
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.components import Merkle, merkle
 from librarian.core.digests import Digest, FileDigest
+from librarian.core.grouping import group
 from librarian.core.keys import Key
 from librarian.core.selection import (
     Exactly,
@@ -19,6 +22,10 @@ from librarian.core.selection import (
     Uses,
     all_symbols,
     files_of,
+    locked_settings,
+    relation_links,
+    rooted,
+    rooted_starts,
     select,
     settings_of,
     symbols_of,
@@ -51,7 +58,13 @@ from librarian.core.units import (
 )
 lazy from librarian.core import units
 lazy from librarian.core.keys import KeySession, Provenance
-lazy from librarian.core.selection import Graph, Node, Selection
+lazy from librarian.core.selection import (
+    Graph,
+    Links,
+    Node,
+    Relation,
+    Selection,
+)
 lazy from librarian.core.symbols import (
     Symbol,
     SymbolId,
@@ -521,12 +534,14 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
-def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
+def _digest(
+    document: _ReadDocument | _Document | _UnitDocument | _ClosureDocument,
+) -> Key:
     encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
 
 
-def _read_digest(read: Read, *, session: KeySession) -> Key:
+def _flat_digest(read: Read, *, session: KeySession) -> Key:
     graph = session.graph
     nodes = select(read.selection, tree=session.tree, graph=graph)
     presence = read.aspect is Aspect.PRESENCE
@@ -564,6 +579,121 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
     )
 
 
+@final
+@record
+class _Over:
+    relation: Relation
+    aspect: Aspect
+
+
+@final
+@record
+class _Walked:
+    over: _Over
+    starts: FrozenOrderedSet[SymbolId]
+    links: Links
+
+
+@final
+@record
+class _ClosureDocument:
+    components: FrozenList[Key]
+
+
+def _lock_document(
+    setting: Setting, *, aspect: Aspect, graph: Graph
+) -> tuple[str, str, Digest | None]:
+    digest = (
+        graph.configs.digest_of(setting)
+        if aspect is not Aspect.PRESENCE
+        else None
+    )
+    return str(setting.file.path), str(setting.path), digest
+
+
+def _own(symbol_id: SymbolId, *, aspect: Aspect, session: KeySession) -> str:
+    graph = session.graph
+    symbol = graph.by_id[symbol_id]
+    locks = locked_settings(
+        FrozenOrderedSet((symbol,)), tree=session.tree, graph=graph
+    )
+    return dumps(
+        (
+            _hashed(symbol, aspect=aspect, graph=graph),
+            sorted(
+                _lock_document(setting, aspect=aspect, graph=graph)
+                for setting in settings_of(locks)
+            ),
+        ),
+        separators=(",", ":"),
+    )
+
+
+def _walked(
+    reads: Iterable[Read], *, session: KeySession
+) -> FrozenOrderedDict[Read, _Walked]:
+    tree, graph = session.tree, session.graph
+    rooted_reads = FrozenOrderedDict(
+        (read, found)
+        for read in reads
+        if (found := rooted(read.selection)) is not None
+    )
+    linking = FrozenOrderedDict(
+        (relation, relation_links(relation, tree=tree, graph=graph))
+        for relation in FrozenOrderedSet(
+            found.relation for found in rooted_reads.values()
+        )
+    )
+    return FrozenOrderedDict(
+        (
+            read,
+            _Walked(
+                over=_Over(relation=found.relation, aspect=read.aspect),
+                starts=rooted_starts(
+                    found,
+                    links=linking[found.relation],
+                    tree=tree,
+                    graph=graph,
+                ),
+                links=linking[found.relation],
+            ),
+        )
+        for read, found in rooted_reads.items()
+    )
+
+
+def _merkles(
+    walked: Iterable[_Walked], *, session: KeySession
+) -> FrozenOrderedDict[_Over, Merkle[SymbolId]]:
+    by_over = group(FrozenList((each.over, each) for each in walked))
+    return FrozenOrderedDict(
+        (
+            over,
+            merkle(
+                (start for each in walks for start in each.starts),
+                links=next(iter(walks)).links,
+                own=partial(_own, aspect=over.aspect, session=session),
+            ),
+        )
+        for over, walks in by_over.items()
+    )
+
+
+def _closure_digest(
+    walked: _Walked, *, merkles: Mapping[_Over, Merkle[SymbolId]]
+) -> Key:
+    digests = merkles[walked.over].digests
+    return _digest(
+        _ClosureDocument(
+            components=FrozenList(
+                sorted(
+                    FrozenOrderedSet(digests[each] for each in walked.starts)
+                )
+            )
+        )
+    )
+
+
 def unit_key(
     unit: Unit, *, reads: Sequence[Key], provenance: Provenance
 ) -> Key:
@@ -580,9 +710,17 @@ def unit_key(
 def read_digests(
     reads: Sequence[Read], *, session: KeySession
 ) -> FrozenOrderedDict[Read, Key]:
+    unique = FrozenOrderedSet(reads)
+    walked = _walked(unique, session=session)
+    merkles = _merkles(walked.values(), session=session)
     return FrozenOrderedDict(
-        (read, _read_digest(read, session=session))
-        for read in FrozenOrderedSet(reads)
+        (
+            read,
+            _closure_digest(found, merkles=merkles)
+            if (found := walked.get(read)) is not None
+            else _flat_digest(read, session=session),
+        )
+        for read in unique
     )
 
 
@@ -601,8 +739,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
             reads=FrozenList(
                 sorted(
                     FrozenOrderedSet(
-                        _read_digest(read, session=session)
-                        for read in claim.reads
+                        read_digests(claim.reads, session=session).values()
                     )
                 )
             ),

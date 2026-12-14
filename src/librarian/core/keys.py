@@ -16,7 +16,7 @@ lazy from librarian.core.tree import File, FileTree, RepoPath
 Version = NewType("Version", str)
 Key = NewType("Key", str)
 
-KEY_FORMAT: Final = "3"
+KEY_FORMAT: Final = "4"
 
 
 @final

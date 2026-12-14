@@ -154,18 +154,16 @@ def _interface(
             own = Exactly(file=file)
             within = all_symbols(tree)
             used = Uses(of=Defines(of=own), within=within)
-            uses = Union(
-                parts=FrozenList((
-                    used,
-                    Closure(
-                        step=Uses(of=used, within=within, sites=SIGNATURES)
-                    ),
-                ))
+            closed = Closure(
+                step=Uses(of=used, within=within, sites=SIGNATURES)
             )
             return FrozenList((
                 Read(selection=own, aspect=Aspect.BODY),
-                Read(selection=uses, aspect=Aspect.SIGNATURE),
-                Read(selection=uses, aspect=Aspect.MEMBERS),
+                *(
+                    Read(selection=selection, aspect=aspect)
+                    for aspect in (Aspect.SIGNATURE, Aspect.MEMBERS)
+                    for selection in (used, closed)
+                ),
             ))
         case Whole() | InPart() | TestCase() | NamedTest() | Mutant():
             return Unsupported(reach=Interface(), subject=subject)
