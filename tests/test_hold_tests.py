@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from typing import Final
 
@@ -6,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.agents import Named
 from librarian.core.claims import Edit, Held, Terms
+from librarian.core.collection import DEFAULT_COLLECTION, Collection
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
@@ -13,6 +15,7 @@ from librarian.core.keys import Key, Snapshot
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
+from librarian.shell.manifests import read_collection, read_config
 from tests.support import PINS, entry, regular, repo_path, symbol
 lazy from librarian.core.symbols import SymbolId
 
@@ -55,6 +58,7 @@ SOURCES: Final = FrozenOrderedDict[str, str]((
     ("test_triple.py", TRIPLE),
     ("test_static.py", STATIC),
     ("tests/data/test_static.py", STATIC),
+    ("check_static.py", STATIC.replace("test_static", "check_static")),
 ))
 CALLS: Final = FrozenList((
     ("test_double.py::test_double", "calc.py::double"),
@@ -62,6 +66,7 @@ CALLS: Final = FrozenList((
     ("test_triple.py::test_triple", "calc.py::triple"),
     ("test_static.py::test_static", "calc.py::triple"),
     ("tests/data/test_static.py::test_static", "calc.py::triple"),
+    ("check_static.py::check_static", "calc.py::triple"),
 ))
 
 
@@ -106,13 +111,32 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     )
 
 
-def _named(written: SymbolId, *recorded: RecordedTest) -> FrozenList[str]:
+def _named(
+    written: SymbolId,
+    *recorded: RecordedTest,
+    collection: Collection = DEFAULT_COLLECTION,
+) -> FrozenList[str]:
     found = hold_tests(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
-        snapshot=_snapshot(),
+        snapshot=replace(_snapshot(), collection=collection),
     )
     return FrozenList(map(str, found))
+
+
+def test_a_hold_names_the_static_tests_the_collection_settings_collect() -> (
+    None
+):
+    collection = read_collection(
+        read_config(
+            repo_path("pyproject.toml"),
+            text='[tool.pytest]\npython_files = ["check_*.py"]\n',
+        )
+    )
+    assert isinstance(collection, Collection)
+    assert _named(
+        symbol("calc.py::triple"), collection=collection
+    ) == FrozenList(("check_static.py",))
 
 
 def test_a_body_hold_writes_its_symbol() -> None:

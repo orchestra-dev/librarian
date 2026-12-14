@@ -6,9 +6,10 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.claims import hold_of
+from librarian.core.collection import collected_file
 from librarian.core.digests import Digest
 from librarian.core.holds import written
-from librarian.core.recordings import pytest_file, static_reads
+from librarian.core.recordings import static_reads
 from librarian.core.selection import select, symbols_of
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import File
@@ -47,7 +48,9 @@ def _static_test(
     snapshot: Snapshot,
 ) -> bool:
     match node:
-        case File(path=path) if path not in recorded and pytest_file(node):
+        case File(path=path) if path not in recorded and collected_file(
+            node, collection=snapshot.collection
+        ):
             return _reaches(node, writes=writes, snapshot=snapshot)
         case _:
             return False

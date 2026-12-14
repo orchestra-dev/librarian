@@ -5,6 +5,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.closures import members, own
+from librarian.core.collection import collected_file
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.declared_reads import (
     always_runs,
@@ -23,7 +24,7 @@ from librarian.core.probes import (
     lookup_digests,
     scanned,
 )
-from librarian.core.recordings import file_cases, pytest_file
+from librarian.core.recordings import file_cases
 from librarian.core.selection import (
     CONFTESTS,
     Closure,
@@ -381,7 +382,7 @@ class Keying:
 def _test_file(file: File, *, reach: Reach) -> _TestFile:
     snapshot = reach.snapshot
     graph = snapshot.graph
-    names = file_cases(file.path, graph=graph)
+    names = file_cases(file.path, graph=graph, collection=snapshot.collection)
     return _TestFile(
         file=file,
         setup=_setup_paths(file, tree=snapshot.tree),
@@ -406,7 +407,8 @@ def keying(snapshot: Snapshot) -> Keying:
         tests=FrozenList(
             _test_file(node, reach=reach)
             for node in snapshot.tree.nodes.values()
-            if isinstance(node, File) and pytest_file(node)
+            if isinstance(node, File)
+            and collected_file(node, collection=snapshot.collection)
         ),
         toplevels=own(
             FrozenList(
