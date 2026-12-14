@@ -4,12 +4,14 @@ lazy from collections.abc import Iterable, Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
+from librarian.core.holds import unit_key
 from librarian.core.outcomes import Failed, Observed, Passed
+from librarian.core.reaches import keyed_units
 from librarian.core.units import Mutation
 lazy from librarian.core.holds import Commit
-lazy from librarian.core.keys import Key
+lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.outcomes import Finding, Noted
-lazy from librarian.core.reaches import UnitKey
+lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.units import Change, Unit
 
 
@@ -113,4 +115,38 @@ def noting(
         pair
         for keys, fate in fates.items()
         for pair in _noting(keys, fate=fate, commit=commit)
+    )
+
+
+def _mutant_keys(
+    unit: Unit, *, keyed: Keyed, snapshot: Snapshot
+) -> MutantKeys | Unkeyable:
+    match keyed.found[unit]:
+        case FrozenList():
+            return MutantKeys(
+                full=keyed.keys[unit],
+                kills=FrozenOrderedDict(
+                    (
+                        test,
+                        unit_key(
+                            unit,
+                            reads=FrozenList((key,)),
+                            pins=snapshot.pins,
+                        ),
+                    )
+                    for test in keyed.covered[unit]
+                    if isinstance(key := keyed.tested[test], str)
+                ),
+            )
+        case failed:
+            return failed
+
+
+def mutant_keys(
+    units: Sequence[Unit], *, snapshot: Snapshot
+) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
+    keyed = keyed_units(units, snapshot=snapshot)
+    return FrozenOrderedDict(
+        (unit, _mutant_keys(unit, keyed=keyed, snapshot=snapshot))
+        for unit in keyed.keys
     )

@@ -10,8 +10,8 @@ from std.record import record
 
 from librarian.core import keys, selection, symbols
 from librarian.core.keys import Snapshot
-from librarian.core.mutants import kept, noting
-from librarian.core.reaches import mutant_keys, unit_keys
+from librarian.core.mutants import kept, mutant_keys, noting
+from librarian.core.reaches import unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian

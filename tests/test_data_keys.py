@@ -21,6 +21,7 @@ from librarian.core.tree import file_tree
 from librarian.core.units import (
     Check,
     Composed,
+    EveryMutation,
     Mutant,
     Recorded,
     RuleTool,
@@ -234,7 +235,9 @@ def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
         declarations=replace(DECLARED, always=FrozenOrderedSet((spawn,)))
     )
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
-    unit = Unit(check=MUTMUT, subject=Mutant(symbol=work, mutation="work__1"))
+    unit = Unit(
+        check=MUTMUT, subject=Mutant(symbol=work, mutation=EveryMutation())
+    )
     found = unit_keys((unit,), snapshot=snapshot)
     assert entry(found, unit) == AlwaysRuns(test=spawn)
 

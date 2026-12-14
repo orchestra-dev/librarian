@@ -489,21 +489,24 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
             return FrozenList(("test", str(test.id), *cases))
         case NamedTest(file=file, name=name):
             return FrozenList(("named", str(file.path), name))
-        case Mutant(symbol=symbol, mutation=EveryMutation()):
-            return FrozenList(("mutant", str(symbol.id), EVERY_MUTATION))
-        case Mutant(
-            symbol=symbol,
-            mutation=Mutation(change=change, occurrence=occurrence),
-        ):
+        case Mutant(symbol=symbol, mutation=mutation):
+            return FrozenList(("mutant", str(symbol.id), *_mutation(mutation)))
+        case _:
+            assert_never(subject)
+
+
+def _mutation(mutation: Mutation | EveryMutation) -> FrozenList[str]:
+    match mutation:
+        case EveryMutation():
+            return FrozenList((EVERY_MUTATION,))
+        case Mutation(change=change, occurrence=occurrence):
             return FrozenList((
-                "mutant",
-                str(symbol.id),
                 change.replaced,
                 change.replacement,
                 str(occurrence),
             ))
         case _:
-            assert_never(subject)
+            assert_never(mutation)
 
 
 def _members(symbol: Symbol, *, graph: Graph) -> FrozenList[str]:

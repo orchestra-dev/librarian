@@ -13,7 +13,6 @@ from librarian.core.declared_reads import (
 )
 from librarian.core.edges import Site
 from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
-from librarian.core.mutants import MutantKeys
 from librarian.core.probes import (
     config_probe,
     lookup_digests,
@@ -472,14 +471,14 @@ def _keyed(
 
 @final
 @record
-class _Keyed:
+class Keyed:
     found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
     covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
 
 
-def _keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> _Keyed:
+def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
     wanted = FrozenOrderedSet(units)
     covered = FrozenOrderedDict(
         (unit, _covering(unit, snapshot=snapshot)) for unit in wanted
@@ -519,7 +518,7 @@ def _keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> _Keyed:
         for test, reads in found.items()
         if test in tests
     )
-    return _Keyed(
+    return Keyed(
         found=found,
         covered=covered,
         tested=tested,
@@ -547,38 +546,4 @@ def _keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> _Keyed:
 def unit_keys(
     units: Sequence[Unit], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Unit, UnitKey]:
-    return _keyed_units(units, snapshot=snapshot).keys
-
-
-def _mutant_keys(
-    unit: Unit, *, keyed: _Keyed, snapshot: Snapshot
-) -> MutantKeys | Unkeyable:
-    match keyed.found[unit]:
-        case FrozenList():
-            return MutantKeys(
-                full=keyed.keys[unit],
-                kills=FrozenOrderedDict(
-                    (
-                        test,
-                        unit_key(
-                            unit,
-                            reads=FrozenList((key,)),
-                            pins=snapshot.pins,
-                        ),
-                    )
-                    for test in keyed.covered[unit]
-                    if isinstance(key := keyed.tested[test], str)
-                ),
-            )
-        case failed:
-            return failed
-
-
-def mutant_keys(
-    units: Sequence[Unit], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
-    keyed = _keyed_units(units, snapshot=snapshot)
-    return FrozenOrderedDict(
-        (unit, _mutant_keys(unit, keyed=keyed, snapshot=snapshot))
-        for unit in keyed.keys
-    )
+    return keyed_units(units, snapshot=snapshot).keys
