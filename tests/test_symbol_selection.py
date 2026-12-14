@@ -367,29 +367,23 @@ def _unparsed(selection: Selection, *errors: str) -> Unparsed | None:
 
 
 def test_a_selection_reaching_a_file_with_a_syntax_error_is_unparsed() -> None:
-    assert _unparsed(One(symbol=LEAF), "lib/c.py") == Unparsed(
-        path=repo_path("lib/c.py")
+    unparsed = Unparsed(path=repo_path("lib/c.py"))
+    selections = (
+        One(symbol=LEAF),
+        Exactly(file=_file("lib/c.py")),
+        Closure(step=Uses(of=One(symbol=RUN), within=EVERYTHING)),
     )
-    assert _unparsed(Exactly(file=_file("lib/c.py")), "lib/c.py") == Unparsed(
-        path=repo_path("lib/c.py")
-    )
+    assert FrozenList(
+        _unparsed(selection, "lib/c.py") for selection in selections
+    ) == FrozenList((unparsed,) * 3)
 
 
 def test_a_selection_away_from_the_syntax_errors_is_parsed() -> None:
-    assert _unparsed(One(symbol=RUN), "lib/c.py") is None
-    assert (
-        _unparsed(Closure(step=Uses(of=One(symbol=RUN), within=EVERYTHING)))
-        is None
-    )
-
-
-def test_a_walk_over_edges_is_unparsed_while_any_file_has_a_syntax_error() -> (
-    None
-):
-    walks = (
+    selections = (
+        One(symbol=RUN),
         Uses(of=One(symbol=RUN), within=EVERYTHING),
-        Closure(step=UsedBy(of=One(symbol=LEAF), within=EVERYTHING)),
+        Closure(step=UsedBy(of=One(symbol=HELPER), within=EVERYTHING)),
     )
-    assert FrozenList(_unparsed(walk, "tests/test_a.py") for walk in walks) == (
-        FrozenList((Unparsed(path=repo_path("tests/test_a.py")),) * 2)
-    )
+    assert FrozenList(
+        _unparsed(selection, "lib/c.py") for selection in selections
+    ) == FrozenList((None,) * 3)
