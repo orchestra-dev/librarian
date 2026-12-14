@@ -2,7 +2,7 @@ from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
 from typing import Annotated, Final, Literal, Protocol, assert_never, final
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 lazy from pathlib import Path
 
 from pydantic import Field, Json, TypeAdapter
@@ -95,7 +95,7 @@ from librarian.shell.wire import Listed, WireId, WirePath
 lazy from librarian.core.declarations import Literals
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import FileStat, ReadFile
+lazy from librarian.core.sync import FileStat, ParsedFile, ReadFile
 
 SCHEMA_VERSION: Final = "21"
 SCHEMA: Final = """
@@ -912,6 +912,12 @@ def _update_stats(db: Connection, *, files: Sequence[ReadFile]) -> None:
     )
 
 
+def _owned_literals(contents: ParsedFile) -> Iterator[tuple[SymbolId, str]]:
+    for src, literals in contents.literals.items():
+        for literal in literals:
+            yield src, literal
+
+
 def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
     found = FrozenList(
         (path, parsed(path, data=file.data, parsers=parser_for))
@@ -939,8 +945,7 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
         (
             (str(src), literal, str(path))
             for path, contents in found
-            for src, literals in contents.literals.items()
-            for literal in literals
+            for src, literal in _owned_literals(contents)
         ),
     )
     _ = db.executemany(
@@ -1248,7 +1253,7 @@ def _keep_environment(db: Connection, *, environment: Environment) -> None:
             for package in packages
         ),
     )
-    _set_meta(db, key="plugins", value=dumps(list(environment.plugins)))
+    _set_meta(db, key="plugins", value=dumps(FrozenList(environment.plugins)))
     _set_meta(db, key="environment", value=dumps(environment.listing))
 
 
@@ -1258,7 +1263,6 @@ def _case_name(case: CaseRecording) -> str:
     )
 
 
-RECORDING_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE test = ?"
 RUN_SQL: Final = "SELECT test, content, at, module_body, module_ran, module_opened FROM graph_recordings WHERE run = ? ORDER BY test"
 CASES_SQL: Final = "SELECT symbol, params, body, ran, opened FROM graph_cases WHERE test = ? ORDER BY name"
 PRUNE_CASES: Final = "DELETE FROM graph_cases WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_symbols s WHERE s.id = graph_cases.symbol AND s.body_hash = graph_cases.body)"
@@ -1273,13 +1277,6 @@ def _recorded(db: Connection, *, row: RecordingRow) -> Recording:
         module=row.module,
         cases=FrozenList(each.case for each in cases),
     )
-
-
-def _recording(db: Connection, *, test: RepoPath) -> Recording | None:
-    found = first(
-        db, adapter=RECORDINGS, sql=RECORDING_SQL, parameters=(str(test),)
-    )
-    return _recorded(db, row=found) if found is not None else None
 
 
 @final
@@ -1557,10 +1554,6 @@ class GraphStore:
                     for test, name, case in cases
                 ),
             )
-
-    def recording(self, test: RepoPath) -> Recording | None:
-        with connect(self.path) as db:
-            return _recording(db, test=test)
 
     def shared_of(self, run: str) -> FrozenList[Recording]:
         with connect(self.path) as db:

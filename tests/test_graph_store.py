@@ -235,8 +235,7 @@ def _ran(
         )),
     )
     share(graph.shared_of("run"), notes=notes)
-    found = graph.recording(TEST_FILE)
-    assert found is not None
+    (found,) = graph.shared_of("run")
     assert notes.shared == graph.shared_of("run")
     return FrozenOrderedDict(
         (str(each.test), FrozenOrderedSet(map(str, each.symbols)))
@@ -392,8 +391,11 @@ def test_an_environment_is_scanned_again_only_for_a_new_listing(
 
 
 def test_a_reparsed_file_keeps_only_its_new_literals(tmp_path: Path) -> None:
-    graph = _store(tmp_path / "graph.db", {"a.py": b'P = "x/y.json"\n'})
-    _ = stored(graph, {"a.py": b'P = "x/longer.json"\n'})
+    graph = _store(
+        tmp_path / "graph.db",
+        FrozenOrderedDict((("a.py", b'P = "x/y.json"\n'),)),
+    )
+    _ = stored(graph, FrozenOrderedDict((("a.py", b'P = "x/longer.json"\n'),)))
     assert graph.literals() == FrozenOrderedDict((
         (symbol("a.py::P"), FrozenOrderedSet(("x/longer.json",))),
     ))

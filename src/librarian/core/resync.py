@@ -163,15 +163,21 @@ def carried(snapshot: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
     )
 
 
+@final
+@record
+class Current:
+    files: FrozenOrderedDict[RepoPath, FileDigest]
+    pins: Pins
+    lock: Lock
+
+
 def resynced(
     snapshot: Snapshot,
     *,
     rows: ChangedRows,
-    digests: Mapping[RepoPath, FileDigest],
+    current: Current,
     configs: ConfigFiles,
     environment: Environment,
-    pins: Pins,
-    lock: Lock,
 ) -> Snapshot:
     graph, tree = snapshot.graph, snapshot.tree
     stale = _stale_edges(graph, paths=rows.paths)
@@ -218,9 +224,9 @@ def resynced(
                 added=FrozenList((edge.dst, edge) for edge in edges),
             ),
         ),
-        files=FrozenOrderedDict.of(digests),
-        lock=lock,
-        pins=pins,
+        files=current.files,
+        lock=current.lock,
+        pins=current.pins,
         manifests=configs.manifests,
         syntax_errors=snapshot.syntax_errors,
         literals=FrozenOrderedDict((

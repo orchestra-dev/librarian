@@ -88,7 +88,13 @@ from librarian.core.recordings import (
     ran_by,
     started,
 )
-from librarian.core.resync import Since, carried, resynced, stale_configs
+from librarian.core.resync import (
+    Current,
+    Since,
+    carried,
+    resynced,
+    stale_configs,
+)
 from librarian.core.selection import Graph, import_graph, tree_files
 from librarian.core.settings import (
     NO_KEYS,
@@ -396,8 +402,6 @@ class SymbolGraph(Protocol):
     def record(
         self, run: str, /, *, recordings: Sequence[Recording]
     ) -> None: ...
-
-    def recording(self, test: RepoPath) -> Recording | None: ...
 
     def shared_of(self, run: str, /) -> FrozenList[Recording]: ...
 
@@ -919,11 +923,13 @@ class Librarian:
                 return resynced(
                     snapshot,
                     rows=self.graph.changed_rows(changed, packages=packages),
-                    digests=digests,
+                    current=Current(
+                        files=FrozenOrderedDict.of(digests),
+                        pins=self._pins(digests),
+                        lock=lock_of(self._locked()),
+                    ),
                     configs=configs,
                     environment=environment,
-                    pins=self._pins(digests),
-                    lock=lock_of(self._locked()),
                 )
 
     def _same_files(self, tree: FileTree) -> bool:

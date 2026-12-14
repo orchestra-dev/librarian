@@ -691,8 +691,7 @@ def _recorded(
     ran = recorded(found, runs=_runs(codes, test=test, opened=opened))
     assert ran.unrecorded == FrozenList()
     found.graph.record("run", recordings=ran.recordings)
-    recording = found.graph.recording(TEST_FILE)
-    assert recording is not None
+    (recording,) = found.graph.shared_of("run")
     assert recording.module.symbols == FrozenOrderedSet(
         symbols("test_calc.py::<toplevel>")
     )

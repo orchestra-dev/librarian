@@ -7,7 +7,13 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.keys import NO_LOCK, Snapshot
 from librarian.core.lockfiles import NO_ENVIRONMENT
 from librarian.core.packages import NO_PACKAGES
-from librarian.core.resync import Rebuild, Synced, resync_paths, resynced
+from librarian.core.resync import (
+    Current,
+    Rebuild,
+    Synced,
+    resync_paths,
+    resynced,
+)
 from librarian.core.settings import ConfigFiles
 from librarian.core.tree import file_tree
 from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
@@ -80,13 +86,11 @@ def _resyncs_like_a_fresh_graph(
     after = resynced(
         snapshot,
         rows=rows,
-        digests=FrozenOrderedDict(),
+        current=Current(files=FrozenOrderedDict(), pins=PINS, lock=NO_LOCK),
         configs=ConfigFiles(
             settings=FrozenOrderedDict(), manifests=FrozenOrderedDict()
         ),
         environment=NO_ENVIRONMENT,
-        pins=PINS,
-        lock=NO_LOCK,
     )
     assert after.graph == repo.graph_of()
     assert after.literals == graph.literals()
@@ -137,13 +141,11 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
     after = resynced(
         snapshot,
         rows=repo.graph.changed_rows(broken, packages=NO_PACKAGES),
-        digests=FrozenOrderedDict(),
+        current=Current(files=FrozenOrderedDict(), pins=PINS, lock=NO_LOCK),
         configs=ConfigFiles(
             settings=FrozenOrderedDict(), manifests=FrozenOrderedDict()
         ),
         environment=NO_ENVIRONMENT,
-        pins=PINS,
-        lock=NO_LOCK,
     )
     assert after.syntax_errors == broken
 
