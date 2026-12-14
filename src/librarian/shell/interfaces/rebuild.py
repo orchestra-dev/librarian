@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Final, Protocol
 lazy from collections.abc import Mapping, Sequence
 
-from librarian.core.indexers import missing_message
 from librarian.shell.application import Librarian
 lazy from librarian.core.indexers import IndexPlan
 
@@ -32,8 +31,7 @@ def _rebuild(
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
-            missing = librarian.build_index().missing
-            _ = sys.stderr.write("".join(map(missing_message, missing)))
+            _ = librarian.build_index()
             return OK
 
 

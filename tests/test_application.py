@@ -25,7 +25,6 @@ from librarian.core.symbols import body_of, extract
 from librarian.core.units import UnknownTest
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import (
-    INDEXER_ENV,
     CaseRun,
     Librarian,
     ModuleRun,
@@ -63,6 +62,7 @@ lazy from librarian.core.recordings import CaseRecording
 lazy from librarian.core.symbols import SymbolId
 
 ROOT: Final = Path("/repo")
+INDEX: Final = FrozenList(("index",))
 P: Final = "billing.py"
 PYPROJECT: Final = "pyproject.toml"
 TOTAL: Final = symbol("billing.py::total")
@@ -147,7 +147,7 @@ def _billing_contents() -> IndexContents:
 def _librarian(
     worktree: FakeWorktree,
     index: FakeIndex | None = None,
-    indexers: str = "",
+    commands: Sequence[str] = (),
     holds: FakeHolds | None = None,
 ) -> Librarian:
     return Librarian(
@@ -161,7 +161,7 @@ def _librarian(
         else FakeIndex(stored=_billing_contents()),
         indexer=EMPTY_INDEX,
         tree=FakeTree(root=TREE_ROOT),
-        indexers=indexers,
+        index_commands=FrozenList(commands),
     )
 
 
@@ -517,11 +517,9 @@ def test_the_map_without_a_base_has_no_changes() -> None:
 
 def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
     index = FakeIndex(stored=_billing_contents(), present=False)
-    found = _librarian(FakeWorktree(ROOT, FILES), index, "index")
+    found = _librarian(FakeWorktree(ROOT, FILES), index, INDEX)
     _ = found.impact(())
-    assert index.log.calls == FrozenList((
-        call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "index"),))),
-    ))
+    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
 
 
 def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() -> (
@@ -530,16 +528,14 @@ def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() ->
     failed = FailedBuild(commit="0", commands=FrozenList(("index",)))
     index = FakeIndex(stored=_billing_contents(), present=False, failed=failed)
     worktree = FakeWorktree(ROOT, FILES)
-    found = _librarian(worktree, index, "index")
+    found = _librarian(worktree, index, INDEX)
     _ = found.impact(())
     assert index.log.calls == FrozenList()
     worktree.write(P, f"{BILLING}\nLATE = 1\n".encode())
     worktree.stage()
     worktree.commit()
     _ = found.impact(())
-    assert index.log.calls == FrozenList((
-        call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "index"),))),
-    ))
+    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
 
 
 def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
@@ -549,7 +545,7 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
     worktree = FakeWorktree(
         ROOT, FrozenOrderedDict((*FILES.items(), ("README.md", "# billing\n")))
     )
-    _ = _librarian(worktree, index, "index").build_index()
+    _ = _librarian(worktree, index, INDEX).build_index()
     sources = BuildSources(
         commit="0",
         sources=FrozenOrderedDict(
@@ -569,11 +565,11 @@ def test_the_index_names_the_project_from_its_pyproject() -> None:
             ("pyproject.toml", '[project]\nname = "billing"\n'),
         )),
     )
-    assert _librarian(named, indexers="index").build_index().project == (
+    assert _librarian(named, commands=INDEX).build_index().project == (
         "billing"
     )
     unnamed = FakeWorktree(ROOT, FILES)
-    assert _librarian(unnamed, indexers="index").build_index().project == (
+    assert _librarian(unnamed, commands=INDEX).build_index().project == (
         "project"
     )
 
@@ -587,7 +583,7 @@ def test_an_index_build_leaves_a_current_index_alone() -> None:
         ),
     )
     index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=current))
-    _ = _librarian(FakeWorktree(ROOT, FILES), index, "index").build_index()
+    _ = _librarian(FakeWorktree(ROOT, FILES), index, INDEX).build_index()
     assert index.log.calls == FrozenList()
 
 
@@ -602,7 +598,7 @@ def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
     index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=current))
     worktree = FakeWorktree(ROOT, FILES)
     worktree.write(P, b"RATE = 2\n")
-    _ = _librarian(worktree, index, "index").build_index()
+    _ = _librarian(worktree, index, INDEX).build_index()
     assert FrozenList(call.method for call in index.log.calls) == ("build",)
 
 
@@ -611,11 +607,9 @@ def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
         commit=None, files=FrozenList(), commands=FrozenList(("other",))
     )
     index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=built))
-    found = _librarian(FakeWorktree(ROOT, FILES), index, "mine")
+    found = _librarian(FakeWorktree(ROOT, FILES), index, ("mine",))
     _ = found.impact(())
-    assert index.log.calls == FrozenList((
-        call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "mine"),))),
-    ))
+    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
 
 
 def test_rust_holds_across_agents() -> None:

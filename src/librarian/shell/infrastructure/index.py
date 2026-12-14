@@ -17,7 +17,7 @@ from os import (
 )
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
-from shutil import rmtree, which
+from shutil import rmtree
 from subprocess import SubprocessError
 from sys import executable
 from tempfile import mkdtemp
@@ -56,7 +56,6 @@ from librarian.core.indexers import (
     TSCONFIG,
     UV_ENVIRONMENT,
     FailedBuild,
-    Tool,
     dependency_identity,
     dependency_plan,
     pyright_config,
@@ -421,7 +420,6 @@ LAUNCH: Final = (
 class Detached:
     arguments: FrozenList[str]
     log: Path
-    environment: FrozenOrderedDict[str, str]
 
 
 type Launch = Callable[[Detached], None]
@@ -431,7 +429,7 @@ def launch_detached(detached: Detached) -> None:
     launcher = posix_spawn(
         executable,
         (executable, "-I", "-S", "-c", LAUNCH, *detached.arguments),
-        FrozenOrderedDict.of(environ) | detached.environment,
+        environ,
         file_actions=(
             (POSIX_SPAWN_OPEN, 0, devnull, O_RDONLY, 0),
             (POSIX_SPAWN_OPEN, 1, str(detached.log), LOG_FLAGS, LOG_MODE),
@@ -481,10 +479,6 @@ def _exclusive(lock: Path) -> Generator[bool]:
             yield False
             return
         yield True
-
-
-def available() -> FrozenOrderedSet[Tool]:
-    return FrozenOrderedSet(tool for tool in Tool if which(tool))
 
 
 class Indexer(Protocol):
@@ -1027,7 +1021,7 @@ class IndexFiles:
         spawn()
         return True
 
-    def rebuild(self, root: Path, *, environment: Mapping[str, str]) -> bool:
+    def rebuild(self, root: Path) -> bool:
         return self.start(
             partial(
                 self.launch,
@@ -1039,7 +1033,6 @@ class IndexFiles:
                         str(root),
                     )),
                     log=self.log_path,
-                    environment=FrozenOrderedDict.of(environment),
                 ),
             )
         )

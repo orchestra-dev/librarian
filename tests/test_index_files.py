@@ -7,7 +7,7 @@ from sys import executable
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core.graph import NO_INDEX
@@ -19,7 +19,6 @@ from librarian.core.indexers import (
     BuildSources,
     FailedBuild,
     IndexPlan,
-    Tool,
     plan,
 )
 from librarian.core.keys import Version
@@ -170,7 +169,6 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
         project="app",
         setup=FrozenList(setup),
         commands=FrozenList(commands),
-        missing=FrozenList(),
         environment=None,
         tsconfig=None,
     )
@@ -356,7 +354,6 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         project="app",
         setup=FrozenList(),
         commands=FrozenList(("index {workdir} --output {output}",)),
-        missing=FrozenList(),
         environment="environment",
         tsconfig=None,
     )
@@ -675,7 +672,6 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     chosen = plan(
         ("pkg/mod.py",),
         project="app",
-        installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=False,
         has_uv_lock=True,
     )
@@ -746,7 +742,6 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     chosen = plan(
         ("web/app.ts",),
         project="app",
-        installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=False,
         has_uv_lock=False,
     )
@@ -786,7 +781,6 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     chosen = plan(
         ("Cargo.toml",),
         project="app",
-        installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=False,
         has_uv_lock=False,
     )
@@ -834,11 +828,8 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
         expected=Detached(
             arguments=FrozenList((executable, "-m", REBUILD, str(root))),
             log=files.log_path,
-            environment=FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),)),
         ),
         marker=marker,
     )
-    assert replace(files, launch=launcher).rebuild(
-        root, environment=FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),))
-    )
+    assert replace(files, launch=launcher).rebuild(root)
     assert marker.exists()

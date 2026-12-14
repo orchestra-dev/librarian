@@ -13,7 +13,6 @@ from librarian.core.indexers import plan
 from librarian.core.scip import fields
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
-    available,
     indexer_cache,
     unwrapped,
 )
@@ -79,7 +78,6 @@ def _record(repo: Path, *, scratch: Path) -> None:
     chosen = plan(
         files,
         project=repo.name,
-        installed=available(),
         has_tsconfig=(root / "tsconfig.json").exists(),
         has_uv_lock=(root / "uv.lock").exists(),
     )

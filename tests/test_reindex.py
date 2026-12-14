@@ -97,7 +97,6 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
         project="app",
         setup=FrozenList(),
         commands=FrozenList(("true",)),
-        missing=FrozenList(),
         environment=None,
         tsconfig=None,
     )

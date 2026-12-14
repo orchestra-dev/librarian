@@ -1,5 +1,5 @@
 from dataclasses import field, replace
-from typing import final
+from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
@@ -10,7 +10,7 @@ from librarian.core.agents import Named
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.scip import indexable
-from librarian.shell.application import INDEXER_ENV, Librarian
+from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles
 from librarian.shell.interfaces.rebuild import main
@@ -20,11 +20,14 @@ from tests.support import TESTS, stage
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.shell.infrastructure.index import Detached, Indexer
 
+NO_COMMANDS: Final = FrozenList[str]()
+
 
 @final
 @record
 class InProcessLaunch:
     indexer: Indexer
+    commands: FrozenList[str] = NO_COMMANDS
     log: CallLog = field(default_factory=CallLog)
 
     def opened(
@@ -36,14 +39,17 @@ class InProcessLaunch:
     def wired(self, found: Librarian) -> Librarian:
         assert isinstance(found.index, IndexFiles)
         return replace(
-            found, index=replace(found.index, launch=self), indexer=self.indexer
+            found,
+            index=replace(found.index, launch=self),
+            indexer=self.indexer,
+            index_commands=self.commands,
         )
 
     def __call__(self, detached: Detached) -> None:
         self.log.add("launch", detached)
         _ = main(
             detached.arguments[2:],
-            environment=detached.environment,
+            environment=FrozenOrderedDict(),
             open_application=self.opened,
         )
 
@@ -80,9 +86,9 @@ def dependents(
     return FrozenOrderedSet(edge.src for edge in found.dependents(symbol_id))
 
 
-def librarian_at(repo: Path, indexers: str = "") -> Librarian:
+def librarian_at(repo: Path) -> Librarian:
     found = InProcessLaunch(indexer=EMPTY_INDEX).opened(
-        repo, environment=FrozenOrderedDict(((INDEXER_ENV, indexers),))
+        repo, environment=FrozenOrderedDict()
     )
     assert found is not None
     return found

@@ -1,4 +1,3 @@
-from enum import StrEnum, auto
 from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Final, final
@@ -6,12 +5,10 @@ lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
 
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
 
-SEPARATOR: Final = ";;"
 PYTHON_SOURCES: Final = FrozenOrderedSet[str]((".py", ".pyi"))
 TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
@@ -47,16 +44,10 @@ PYTHON_ENVIRONMENT: Final = (
 MANIFEST_LEVELS: Final = 2
 
 
-class Tool(StrEnum):
-    NPX = auto()
-    RUSTUP = auto()
-
-
 @final
 @record
 class Indexer:
     language: str
-    tool: Tool
     setup: FrozenList[str]
     command: str
     suffixes: FrozenOrderedSet[str]
@@ -83,7 +74,6 @@ class IndexPlan:
     project: str
     setup: FrozenList[str]
     commands: FrozenList[str]
-    missing: FrozenList[Indexer]
     environment: str | None
     tsconfig: InferredTsconfig | None
 
@@ -112,7 +102,6 @@ class PyrightConfig:
 
 PYTHON_INDEXER: Final = Indexer(
     language="python",
-    tool=Tool.NPX,
     setup=FrozenList(),
     command=f"{SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
     suffixes=PYTHON_SOURCES,
@@ -124,7 +113,6 @@ INDEXERS: Final = FrozenList((
     PYTHON_INDEXER,
     Indexer(
         language="typescript",
-        tool=Tool.NPX,
         setup=FrozenList(),
         command=f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
         suffixes=FrozenOrderedSet((
@@ -141,7 +129,6 @@ INDEXERS: Final = FrozenList((
     ),
     Indexer(
         language="rust",
-        tool=Tool.RUSTUP,
         setup=FrozenList((
             f"rustup component add --toolchain {RUST_TOOLCHAIN} rust-analyzer",
         )),
@@ -231,14 +218,10 @@ def plan(
     files: Sequence[str],
     *,
     project: str,
-    installed: OrderedSet[Tool],
     has_tsconfig: bool,
     has_uv_lock: bool,
 ) -> IndexPlan:
-    present = wanted(files)
-    ready = FrozenList(
-        indexer for indexer in present if indexer.tool in installed
-    )
+    ready = wanted(files)
     environment = environment_command(ready, has_uv_lock=has_uv_lock)
     return IndexPlan(
         project=project,
@@ -251,9 +234,6 @@ def plan(
                 indexer, has_tsconfig=has_tsconfig, has_uv_lock=has_uv_lock
             )
             for indexer in ready
-        ),
-        missing=FrozenList(
-            indexer for indexer in present if indexer not in ready
         ),
         environment=environment,
         tsconfig=inferred_tsconfig(files)
@@ -277,7 +257,6 @@ def dependency_plan(project: str) -> IndexPlan:
         commands=FrozenList((
             command_for(PYTHON_INDEXER, has_tsconfig=True, has_uv_lock=True),
         )),
-        missing=FrozenList(),
         environment=environment_command(
             FrozenList((PYTHON_INDEXER,)), has_uv_lock=True
         ),
@@ -290,19 +269,8 @@ def given(commands: Sequence[str], *, project: str) -> IndexPlan:
         project=project,
         setup=FrozenList(),
         commands=FrozenList(commands),
-        missing=FrozenList(),
         environment=None,
         tsconfig=None,
-    )
-
-
-def missing_message(indexer: Indexer) -> str:
-    return f"librarian: {indexer.language} files found but {indexer.tool} is not installed; {indexer.language} will use the name heuristic\n"
-
-
-def configured(value: str) -> FrozenList[str]:
-    return FrozenList(
-        command.strip() for command in value.split(SEPARATOR) if command.strip()
     )
 
 

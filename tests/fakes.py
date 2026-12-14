@@ -93,7 +93,6 @@ NO_PLAN: Final = IndexPlan(
     project="app",
     setup=FrozenList(),
     commands=FrozenList(),
-    missing=FrozenList(),
     environment=None,
     tsconfig=None,
 )
@@ -866,8 +865,8 @@ class FakeIndex:
     def contents(self) -> IndexContents:
         return self.stored
 
-    def rebuild(self, root: Path, /, *, environment: Mapping[str, str]) -> bool:
-        self.log.add("rebuild", root, environment)
+    def rebuild(self, root: Path, /) -> bool:
+        self.log.add("rebuild", root)
         return True
 
     def last_build(self) -> Build | None:

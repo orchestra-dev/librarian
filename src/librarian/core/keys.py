@@ -11,7 +11,7 @@ from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
 from librarian.core.edges import Evidence
 from librarian.core.grouping import group
-from librarian.core.indexers import indexed
+from librarian.core.indexers import FailedBuild, indexed
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS, PackageName
 from librarian.core.symbols import owner_of
@@ -27,6 +27,7 @@ lazy from librarian.core.dependencies import (
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.edges import Edge
+lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import DuplicatePackage, Manifest
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.selection import Graph
@@ -98,6 +99,38 @@ class IndexBehind:
     def __str__(self) -> str:
         listed = ", ".join(str(path) for path in self.paths)
         return f"the index is behind the checkout at {listed}"
+
+
+@final
+@record
+class IndexerMissing:
+    commands: FrozenList[str]
+
+    @override
+    def __str__(self) -> str:
+        listed = ", ".join(self.commands)
+        return f"the pinned indexers did not index this checkout: {listed}"
+
+
+def _failed(last: Build | None, *, planned: Sequence[str]) -> bool:
+    match last:
+        case FailedBuild(commands=commands):
+            return commands == FrozenList(planned)
+        case _:
+            return False
+
+
+def unindexed(
+    index: Indexed | NoIndex, *, planned: Sequence[str], last: Build | None
+) -> NoIndex | IndexerMissing | None:
+    wanted = FrozenList(planned)
+    match index:
+        case Indexed(commands=commands) if commands == wanted:
+            return None
+        case NoIndex() as missing if not _failed(last, planned=wanted):
+            return missing
+        case _:
+            return IndexerMissing(commands=wanted)
 
 
 @final
@@ -312,6 +345,7 @@ type KeyingRefused = (
     InvalidPath
     | DuplicatePackage
     | NoIndex
+    | IndexerMissing
     | IndexBehind
     | DependencyRefused
     | Unlocked
