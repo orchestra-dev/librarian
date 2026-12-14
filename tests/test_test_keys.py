@@ -58,6 +58,7 @@ class Box(Base):
         return 1
 
 
+@cache
 def double(value):
     return json.dumps(value * 2)
 
@@ -65,8 +66,9 @@ def double(value):
 def triple(value):
     return value * 3
 """
-TESTS_TEXT: Final = """def test_double():
-    assert double(1) == "2"
+TESTS_TEXT: Final = """@pytest.mark.parametrize("value", [1, 2])
+def test_double(value):
+    assert double(value) == str(value * 2)
 
 
 def test_box():
@@ -198,6 +200,15 @@ def test_an_unrelated_import_in_a_reached_module_rekeys_nothing() -> None:
     assert _rekeyed(_calc("import json\n", "import json\nimport sys\n")) == ()
 
 
+def test_a_parametrize_list_rekeys_its_test() -> None:
+    edited = TESTS_TEXT.replace("[1, 2]", "[1, 3]")
+    assert _rekeyed((TESTS, edited)) == ("test_double",)
+
+
+def test_a_decorator_on_a_reached_function_rekeys_its_tests() -> None:
+    assert _rekeyed(_calc("@cache\n", "@lru_cache\n")) == ("test_double",)
+
+
 def test_a_module_no_test_reaches_rekeys_nothing() -> None:
     assert _rekeyed(("other.py", "def unrelated():\n    return 1\n")) == ()
 
@@ -266,7 +277,7 @@ def test_a_mutant_key_follows_its_mutation() -> None:
 
 
 def test_a_mutant_key_follows_a_candidate_tests_key() -> None:
-    edited = TESTS_TEXT.replace('== "2"', '!= "3"')
+    edited = TESTS_TEXT.replace("== str(", "!= str(")
     assert _mutant_key((TESTS, edited)) != _mutant_key()
 
 
