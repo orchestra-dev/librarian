@@ -194,7 +194,7 @@ class FakeOutcomes:
         self._observed = FrozenOrderedDict[Key, Observed]()
 
     def put(self, observed: Mapping[Key, Observed]) -> None:
-        self._observed |= FrozenOrderedDict(observed)
+        self._observed |= FrozenOrderedDict.of(observed)
 
     def noted(
         self, keys: Iterable[Key]
@@ -392,7 +392,7 @@ class FakeWorktree:
         self.read_paths = FrozenList[str]()
 
     def write(self, path: str, data: bytes) -> None:
-        self._files = FrozenOrderedDict({**self._files, path: data})
+        self._files = FrozenOrderedDict((*self._files.items(), (path, data)))
 
     def stage(self) -> None:
         self._staged = self._files
@@ -767,10 +767,10 @@ class FakeGraph:
         return self._walked(start_walk(symbol_ids, depth=depth), depth).reached
 
     def record(self, _run: str, /, *, recordings: Sequence[Recording]) -> None:
-        self._recordings = FrozenOrderedDict({
-            **self._recordings,
-            **{each.test: each for each in recordings},
-        })
+        self._recordings = FrozenOrderedDict((
+            *self._recordings.items(),
+            *((each.test, each) for each in recordings),
+        ))
 
     def recording(self, test: RepoPath) -> Recording | None:
         return self._recordings.get(test)

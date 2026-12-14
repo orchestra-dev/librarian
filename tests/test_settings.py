@@ -357,12 +357,12 @@ def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
     assert after.graph.packages == before.graph.packages
 
 
-WORKSPACE: Final = FrozenOrderedDict({
-    "web/package.json": '{"name": "app", "workspaces": []}',
-    "web/ui/package.json": '{"name": "@w/ui"}',
-    "web/ui/src/index.ts": "export const w = 1;\n",
-    "web/main.ts": 'import { w } from "@w/ui";\n',
-})
+WORKSPACE: Final = FrozenOrderedDict[str, str]((
+    ("web/package.json", '{"name": "app", "workspaces": []}'),
+    ("web/ui/package.json", '{"name": "@w/ui"}'),
+    ("web/ui/src/index.ts", "export const w = 1;\n"),
+    ("web/main.ts", 'import { w } from "@w/ui";\n'),
+))
 
 
 def _keys(worktree: FakeWorktree) -> Keys:
@@ -404,7 +404,7 @@ def test_the_environment_is_reread_only_when_its_listing_changes(
 ) -> None:
     ruff = _installed(tmp_path, "ruff", top_level="ruff\n")
     worktree = FakeWorktree(
-        tmp_path, FrozenOrderedDict({"a.py": "import ruff\n"})
+        tmp_path, FrozenOrderedDict((("a.py", "import ruff\n"),))
     )
     keys = _keys(worktree)
     _ = (ruff / "top_level.txt").write_text("other\n")
@@ -413,13 +413,13 @@ def test_the_environment_is_reread_only_when_its_listing_changes(
     edited = _refreshed(keys)
     _ = _installed(tmp_path, "six", top_level="six\n")
     grown = _refreshed(edited)
-    assert _modules(edited) == FrozenOrderedDict({
-        "ruff": FrozenOrderedSet(("ruff",))
-    })
-    assert _modules(grown) == FrozenOrderedDict({
-        "other": FrozenOrderedSet(("ruff",)),
-        "six": FrozenOrderedSet(("six",)),
-    })
+    assert _modules(edited) == FrozenOrderedDict((
+        ("ruff", FrozenOrderedSet(("ruff",))),
+    ))
+    assert _modules(grown) == FrozenOrderedDict((
+        ("other", FrozenOrderedSet(("ruff",))),
+        ("six", FrozenOrderedSet(("six",))),
+    ))
 
 
 IGNORES: Final = """\

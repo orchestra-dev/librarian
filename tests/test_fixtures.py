@@ -130,12 +130,12 @@ def test_sites_name_fixtures_and_the_parameters_of_tests() -> None:
 
 def test_a_parameter_uses_the_fixture_in_the_nearest_conftest() -> None:
     assert _edges(
-        FrozenOrderedDict({
-            "tests/conftest.py": FIXTURE,
-            "tests/a/conftest.py": FIXTURE,
-            "tests/a/test_x.py": TEST,
-            "tests/b/conftest.py": FIXTURE,
-        })
+        FrozenOrderedDict((
+            ("tests/conftest.py", FIXTURE),
+            ("tests/a/conftest.py", FIXTURE),
+            ("tests/a/test_x.py", TEST),
+            ("tests/b/conftest.py", FIXTURE),
+        ))
     ) == FrozenList((
         _use("tests/a/test_x.py::test_reads", "tests/a/conftest.py::repo"),
     ))
@@ -143,22 +143,22 @@ def test_a_parameter_uses_the_fixture_in_the_nearest_conftest() -> None:
 
 def test_a_fixture_in_the_same_module_wins_over_a_conftest() -> None:
     assert _edges(
-        FrozenOrderedDict({
-            "tests/conftest.py": FIXTURE,
-            "tests/a/test_x.py": SAME_MODULE,
-        })
+        FrozenOrderedDict((
+            ("tests/conftest.py", FIXTURE),
+            ("tests/a/test_x.py", SAME_MODULE),
+        ))
     ) == FrozenList((
         _use("tests/a/test_x.py::test_reads", "tests/a/test_x.py::repo"),
     ))
 
 
 def test_a_parameter_without_a_fixture_uses_nothing() -> None:
-    assert not _edges(FrozenOrderedDict({"tests/a/test_x.py": TEST}))
+    assert not _edges(FrozenOrderedDict((("tests/a/test_x.py", TEST),)))
 
 
 def test_a_fixture_uses_the_fixtures_its_parameters_name() -> None:
     assert _edges(
-        FrozenOrderedDict({"tests/conftest.py": REQUESTING})
+        FrozenOrderedDict((("tests/conftest.py", REQUESTING),))
     ) == FrozenList((
         _use("tests/conftest.py::invoice", "tests/conftest.py::repo"),
     ))
@@ -167,11 +167,11 @@ def test_a_fixture_uses_the_fixtures_its_parameters_name() -> None:
 def test_a_module_override_uses_the_nearest_conftest_fixture() -> None:
     assert FrozenOrderedSet(
         _edges(
-            FrozenOrderedDict({
-                "tests/conftest.py": FIXTURE,
-                "tests/a/conftest.py": FIXTURE,
-                "tests/a/test_x.py": MODULE_OVERRIDE,
-            })
+            FrozenOrderedDict((
+                ("tests/conftest.py", FIXTURE),
+                ("tests/a/conftest.py", FIXTURE),
+                ("tests/a/test_x.py", MODULE_OVERRIDE),
+            ))
         )
     ) == FrozenOrderedSet((
         _use("tests/a/test_x.py::repo", "tests/a/conftest.py::repo"),
@@ -182,11 +182,11 @@ def test_a_module_override_uses_the_nearest_conftest_fixture() -> None:
 def test_a_conftest_override_uses_the_conftest_above_it() -> None:
     assert FrozenOrderedSet(
         _edges(
-            FrozenOrderedDict({
-                "tests/conftest.py": FIXTURE,
-                "tests/a/conftest.py": OVERRIDE,
-                "tests/a/test_x.py": TEST,
-            })
+            FrozenOrderedDict((
+                ("tests/conftest.py", FIXTURE),
+                ("tests/a/conftest.py", OVERRIDE),
+                ("tests/a/test_x.py", TEST),
+            ))
         )
     ) == FrozenOrderedSet((
         _use("tests/a/conftest.py::repo", "tests/conftest.py::repo"),
@@ -196,7 +196,7 @@ def test_a_conftest_override_uses_the_conftest_above_it() -> None:
 
 def test_fixtures_that_request_each_other_link_once_each_way() -> None:
     assert FrozenOrderedSet(
-        _edges(FrozenOrderedDict({"tests/conftest.py": CYCLE}))
+        _edges(FrozenOrderedDict((("tests/conftest.py", CYCLE),)))
     ) == FrozenOrderedSet((
         _use("tests/conftest.py::first", "tests/conftest.py::second"),
         _use("tests/conftest.py::second", "tests/conftest.py::first"),

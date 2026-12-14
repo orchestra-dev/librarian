@@ -168,20 +168,20 @@ def class_target(name: str) -> Target:
 
 
 CLASSES: Final = Classes(
-    defined=FrozenOrderedDict({
-        BASE: class_target("Base"),
-        f"{BASE}__init__().": target("Base.__init__"),
-        f"{BASE}__repr__().": target("Base.__repr__"),
-        CHILD: class_target("Child"),
-        f"{CHILD}__post_init__().": target("Child.__post_init__"),
-        LABEL: class_target("Label"),
-        f"{LABEL}__str__().": target("Label.__str__"),
-        NOTE: class_target("Note"),
-        f"{NOTE}__str__().": target("Note.__str__"),
-        f"{NOTE}__repr__().": target("Note.__repr__"),
-        FUNCTION: target("build"),
-    }),
-    bases=FrozenOrderedDict({CHILD: FrozenOrderedSet((BASE,))}),
+    defined=FrozenOrderedDict((
+        (BASE, class_target("Base")),
+        (f"{BASE}__init__().", target("Base.__init__")),
+        (f"{BASE}__repr__().", target("Base.__repr__")),
+        (CHILD, class_target("Child")),
+        (f"{CHILD}__post_init__().", target("Child.__post_init__")),
+        (LABEL, class_target("Label")),
+        (f"{LABEL}__str__().", target("Label.__str__")),
+        (NOTE, class_target("Note")),
+        (f"{NOTE}__str__().", target("Note.__str__")),
+        (f"{NOTE}__repr__().", target("Note.__repr__")),
+        (FUNCTION, target("build")),
+    )),
+    bases=FrozenOrderedDict(((CHILD, FrozenOrderedSet((BASE,))),)),
 )
 NO_TYPES: Final = Types(
     declared=FrozenOrderedDict(),
@@ -196,7 +196,7 @@ def resolved(*members: str) -> Resolved:
 
 def declared_as(*members: str) -> Types:
     return Types(
-        declared=FrozenOrderedDict({"local 0": resolved(*members)}),
+        declared=FrozenOrderedDict((("local 0", resolved(*members)),)),
         aliases=FrozenOrderedDict(),
         returns=FrozenOrderedDict(),
     )
@@ -207,7 +207,7 @@ def ids(
 ) -> FrozenList[SymbolId]:
     names = Names(
         defined=FrozenOrderedDict(),
-        referenced=FrozenOrderedDict({CALLEE: callee, LOCAL: "local 0"}),
+        referenced=FrozenOrderedDict(((CALLEE, callee), (LOCAL, "local 0"))),
     )
     return FrozenList(
         each.id
@@ -243,7 +243,7 @@ def test_a_called_receiver_has_the_classes_its_callee_returns() -> None:
     types = Types(
         declared=FrozenOrderedDict(),
         aliases=FrozenOrderedDict(),
-        returns=FrozenOrderedDict({FUNCTION: resolved(LABEL, NOTE)}),
+        returns=FrozenOrderedDict(((FUNCTION, resolved(LABEL, NOTE)),)),
     )
     call = Conversion(
         rendering=Rendering.STR, receiver=Construction(callee=CALLEE)
@@ -546,17 +546,17 @@ GATE: Final = f"{SOURCE_MODULE}Gate#"
 QUIET: Final = f"{SOURCE_MODULE}Quiet#"
 SEQUENCE: Final = "scip-python python python-stdlib 3.12 typing/Sequence#"
 UNION_CLASSES: Final = Classes(
-    defined=FrozenOrderedDict({
-        RUNNER: class_target("Runner"),
-        f"{RUNNER}run().": target("Runner.run"),
-        HOOK: class_target("Hook"),
-        f"{HOOK}run().": target("Hook.run"),
-        GATE: class_target("Gate"),
-        f"{GATE}name().": target("Gate.name"),
-        QUIET: class_target("Quiet"),
-        FUNCTION: target("build"),
-    }),
-    bases=FrozenOrderedDict({GATE: FrozenOrderedSet((RUNNER,))}),
+    defined=FrozenOrderedDict((
+        (RUNNER, class_target("Runner")),
+        (f"{RUNNER}run().", target("Runner.run")),
+        (HOOK, class_target("Hook")),
+        (f"{HOOK}run().", target("Hook.run")),
+        (GATE, class_target("Gate")),
+        (f"{GATE}name().", target("Gate.name")),
+        (QUIET, class_target("Quiet")),
+        (FUNCTION, target("build")),
+    )),
+    bases=FrozenOrderedDict(((GATE, FrozenOrderedSet((RUNNER,))),)),
 )
 
 
@@ -591,10 +591,10 @@ def test_an_access_of_no_class_member_links_nothing(member: str) -> None:
 def test_an_alias_expands_to_the_classes_it_names() -> None:
     types = Types(
         declared=FrozenOrderedDict(),
-        aliases=FrozenOrderedDict({
-            "src.pkg.Site": resolved(GATE, "src.pkg.Inner"),
-            "src.pkg.Inner": resolved(QUIET, "src.pkg.Site"),
-        }),
+        aliases=FrozenOrderedDict((
+            ("src.pkg.Site", resolved(GATE, "src.pkg.Inner")),
+            ("src.pkg.Inner", resolved(QUIET, "src.pkg.Site")),
+        )),
         returns=FrozenOrderedDict(),
     )
     assert types.classes(
@@ -615,11 +615,11 @@ def test_a_receiver_takes_the_classes_its_declared_type_names(
     symbol: str, classes: Sequence[str]
 ) -> None:
     types = Types(
-        declared=FrozenOrderedDict({
-            "f().(x)": resolved(HOOK, "src.pkg.Site"),
-            "f().(y)": resolved(FUNCTION),
-        }),
-        aliases=FrozenOrderedDict({"src.pkg.Site": resolved(GATE, QUIET)}),
+        declared=FrozenOrderedDict((
+            ("f().(x)", resolved(HOOK, "src.pkg.Site")),
+            ("f().(y)", resolved(FUNCTION)),
+        )),
+        aliases=FrozenOrderedDict((("src.pkg.Site", resolved(GATE, QUIET)),)),
         returns=FrozenOrderedDict(),
     )
     assert types.classes_of(symbol, classes=UNION_CLASSES) == FrozenOrderedSet(
@@ -726,8 +726,10 @@ def test_declared_types_resolve_names_through_scip() -> None:
         accesses=FrozenList(),
     )
     assert types_of(found, occurrences, UNION_CLASSES) == Types(
-        declared=FrozenOrderedDict({"f().(x)": resolved(HOOK, "src.pkg.Site")}),
-        aliases=FrozenOrderedDict({"src.pkg.Site": resolved(GATE)}),
+        declared=FrozenOrderedDict((
+            ("f().(x)", resolved(HOOK, "src.pkg.Site")),
+        )),
+        aliases=FrozenOrderedDict((("src.pkg.Site", resolved(GATE)),)),
         returns=FrozenOrderedDict(),
     )
 
@@ -972,19 +974,19 @@ CONTAINERS: Final = (
     b"    g = next(filter(None, map(make, hooks)), None)\n"
     b"    v = m.get(k)\n"
 )
-CONTAINER_SYMBOLS: Final = FrozenOrderedDict({
-    "make": FUNCTION,
-    "Hook": HOOK,
-    "Quiet": QUIET,
-    "Gate": GATE,
-    "Mapping": MAPPING,
-    "Sequence": SEQUENCE,
-    "list": "scip-python python python-stdlib 3.12 builtins/list#",
-    "m": "f().(m)",
-    "n": "f().(n)",
-    "hooks": "f().(hooks)",
-    "h": "make().(h)",
-}) | FrozenOrderedDict((name, f"f().({name})") for name in "abcegv")
+CONTAINER_SYMBOLS: Final = FrozenOrderedDict((
+    ("make", FUNCTION),
+    ("Hook", HOOK),
+    ("Quiet", QUIET),
+    ("Gate", GATE),
+    ("Mapping", MAPPING),
+    ("Sequence", SEQUENCE),
+    ("list", "scip-python python python-stdlib 3.12 builtins/list#"),
+    ("m", "f().(m)"),
+    ("n", "f().(n)"),
+    ("hooks", "f().(hooks)"),
+    ("h", "make().(h)"),
+)) | FrozenOrderedDict((name, f"f().({name})") for name in "abcegv")
 DEFINED: Final = FrozenOrderedSet(("make", "h", "m", "n", "hooks", "g", "v"))
 
 

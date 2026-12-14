@@ -547,7 +547,7 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
 ):
     index = FakeIndex(stored=NO_CONTENTS, present=False)
     worktree = FakeWorktree(
-        ROOT, FrozenOrderedDict({**FILES, "README.md": "# billing\n"})
+        ROOT, FrozenOrderedDict((*FILES.items(), ("README.md", "# billing\n")))
     )
     _ = _librarian(worktree, index, "index").build_index()
     sources = BuildSources(
@@ -564,10 +564,10 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
 def test_the_index_names_the_project_from_its_pyproject() -> None:
     named = FakeWorktree(
         ROOT,
-        FrozenOrderedDict({
-            **FILES,
-            "pyproject.toml": '[project]\nname = "billing"\n',
-        }),
+        FrozenOrderedDict((
+            *FILES.items(),
+            ("pyproject.toml", '[project]\nname = "billing"\n'),
+        )),
     )
     assert _librarian(named, indexers="index").build_index().project == (
         "billing"
@@ -600,7 +600,7 @@ def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
 
 
 def test_rust_holds_across_agents() -> None:
-    worktree = FakeWorktree(ROOT, FrozenOrderedDict({"lib.rs": RS}))
+    worktree = FakeWorktree(ROOT, FrozenOrderedDict((("lib.rs", RS),)))
     found = _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
     body = RS.replace("total(&self.items)", "total(&self.items) * 1.0").encode()
     field = RS.replace(
@@ -625,12 +625,12 @@ def _codes(path: str, *codes: tuple[str, int]) -> FrozenList[FakeCode]:
 def _calc() -> tuple[FakeWorktree, Librarian]:
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict({
-            "calc.py": CALC,
-            "test_calc.py": TEST_CALC,
-            "data.json": "{}",
-            "__pycache__/calc.cpython-315.pyc": "",
-        }),
+        FrozenOrderedDict((
+            ("calc.py", CALC),
+            ("test_calc.py", TEST_CALC),
+            ("data.json", "{}"),
+            ("__pycache__/calc.cpython-315.pyc", ""),
+        )),
     )
     return worktree, _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
 
@@ -765,12 +765,12 @@ def test_a_duplicate_package_name_still_grants_claims_and_says_so() -> None:
     manifest = '{"name": "@fixture/core"}'
     worktree = FakeWorktree(
         ROOT,
-        FrozenOrderedDict({
-            "package.json": '{"workspaces": ["packages/*"]}',
-            "packages/core/package.json": manifest,
-            "packages/copy/package.json": manifest,
-            P: BILLING,
-        }),
+        FrozenOrderedDict((
+            ("package.json", '{"workspaces": ["packages/*"]}'),
+            ("packages/core/package.json", manifest),
+            ("packages/copy/package.json", manifest),
+            (P, BILLING),
+        )),
     )
     result = _claim(_librarian(worktree), "a", Aspect.BODY, TOTAL)
     assert result.ok

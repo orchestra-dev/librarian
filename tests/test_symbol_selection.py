@@ -63,8 +63,11 @@ TREE: Final = file_tree(
         for text in ("src/a.py", "src/b.py", "lib/c.py", "tests/test_a.py")
     )
 )
-CALLS: Final = FrozenOrderedSet((EdgeKind.CALL,))
-CALLS_AND_TYPES: Final = FrozenOrderedSet((EdgeKind.CALL, EdgeKind.TYPE))
+CALLS: Final = FrozenOrderedSet[EdgeKind]((EdgeKind.CALL,))
+CALLS_AND_TYPES: Final = FrozenOrderedSet[EdgeKind]((
+    EdgeKind.CALL,
+    EdgeKind.TYPE,
+))
 
 
 def _symbol(text: str) -> Function:

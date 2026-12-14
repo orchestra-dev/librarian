@@ -125,10 +125,10 @@ class Wire(IntEnum):
     FIXED32 = 5
 
 
-FIXED_WIDTHS: Final = FrozenOrderedDict[int, int]({
-    Wire.FIXED64: 8,
-    Wire.FIXED32: 4,
-})
+FIXED_WIDTHS: Final = FrozenOrderedDict[int, int]((
+    (Wire.FIXED64, 8),
+    (Wire.FIXED32, 4),
+))
 
 
 @final
@@ -980,7 +980,7 @@ def _classes(
     documents: Sequence[Document], *, defined: Mapping[str, Target]
 ) -> Classes:
     return Classes(
-        defined=FrozenOrderedDict(defined),
+        defined=FrozenOrderedDict.of(defined),
         bases=group(
             FrozenList(
                 (pair.implementer, pair.implemented)

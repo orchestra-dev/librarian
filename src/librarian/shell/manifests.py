@@ -148,7 +148,7 @@ def _workspace(
             return Workspace(
                 members=FrozenList(members.get("members", ())),
                 exclude=FrozenList(members.get("exclude", ())),
-                provides=FrozenOrderedDict(provides),
+                provides=FrozenOrderedDict.of(provides),
             )
 
 
@@ -293,7 +293,7 @@ def _locked(lock: UvLock) -> FrozenList[Locked]:
 
 
 def read_lock(value: ConfigValue | None) -> FrozenList[Locked]:
-    match validated(value, schema=UvLock):
+    match validated(value, UvLock):
         case Ok(lock):
             return _locked(lock)
         case _:
@@ -333,16 +333,16 @@ def _subpaths(exports: Exports) -> Mapping[str, Exports]:
         case Mapping() if any(key.startswith(CURRENT) for key in exports):
             return exports
         case _:
-            return FrozenOrderedDict({CURRENT: exports})
+            return FrozenOrderedDict(((CURRENT, exports),))
 
 
 def _entries(json: PackageJson) -> Entries:
     subpaths = _subpaths(json.get("exports"))
     fallbacks = _targets((json.get("types"), json.get("main")))
-    return FrozenOrderedDict({
-        **{key: _targets(value) for key, value in subpaths.items()},
-        CURRENT: FrozenList((*_targets(subpaths.get(CURRENT)), *fallbacks)),
-    })
+    return FrozenOrderedDict((
+        *((key, _targets(value)) for key, value in subpaths.items()),
+        (CURRENT, FrozenList((*_targets(subpaths.get(CURRENT)), *fallbacks))),
+    ))
 
 
 def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
@@ -380,13 +380,13 @@ def read_manifest(
 ) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
-            decoded = validated(value, schema=CargoToml)
+            decoded = validated(value, CargoToml)
             return _converted(decoded, convert=partial(_cargo, path=path))
         case "pyproject.toml":
-            decoded = validated(value, schema=Pyproject)
+            decoded = validated(value, Pyproject)
             return _converted(decoded, convert=partial(_uv, path=path))
         case "package.json":
-            decoded = validated(value, schema=PackageJson)
+            decoded = validated(value, PackageJson)
             return _converted(decoded, convert=partial(_npm, path=path))
         case _:
             return None
@@ -403,8 +403,8 @@ def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
 def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
     match config_format(path):
         case ConfigFormat.TOML:
-            return _value(decoded_toml(text, schema=Mapping[str, TomlValue]))
+            return _value(decoded_toml(text, Mapping[str, TomlValue]))
         case ConfigFormat.JSON:
-            return _value(decoded_json(text, schema=Mapping[str, JsonValue]))
+            return _value(decoded_json(text, Mapping[str, JsonValue]))
         case None:
             return None

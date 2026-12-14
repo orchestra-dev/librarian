@@ -6,7 +6,7 @@ lazy from pathlib import Path
 from mcp.client import Client
 from pydantic import TypeAdapter
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
@@ -277,5 +277,9 @@ def answer[T](
     found: CallToolResult, *, adapter: TypeAdapter[Structured[T]]
 ) -> T:
     return adapter.validate_json(
-        found.model_dump_json()
+        found.model_dump_json(
+            include=FrozenOrderedDict[str, bool]((
+                ("structured_content", True),
+            ))
+        )
     ).structured_content.result

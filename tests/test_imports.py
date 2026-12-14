@@ -51,19 +51,31 @@ import "@w/ui/widgets";
 import "kit/sub";
 import "effect";
 """
-WORKSPACE: Final = FrozenOrderedDict({
-    "package.json": '{"name": "root", "workspaces": ["packages/*"]}',
-    "packages/core/package.json": '{"name": "@w/core", "exports": "./src/index.ts"}',
-    "packages/core/src/index.ts": "",
-    "packages/shell/package.json": '{"name": "@w/shell", "main": "./main.ts"}',
-    "packages/shell/main.ts": "",
-    "packages/ui/package.json": '{"name": "@w/ui", "types": "./dist/ui.d.ts"}',
-    "packages/ui/src/index.ts": "",
-    "packages/ui/widgets/index.tsx": "",
-    "packages/kit/package.json": '{"name": "kit", "exports": {"./sub": {"import": "./lib/sub.js"}}}',
-    "packages/kit/lib/sub.js": "",
-    APP: APP_SOURCE,
-})
+WORKSPACE: Final = FrozenOrderedDict((
+    ("package.json", '{"name": "root", "workspaces": ["packages/*"]}'),
+    (
+        "packages/core/package.json",
+        '{"name": "@w/core", "exports": "./src/index.ts"}',
+    ),
+    ("packages/core/src/index.ts", ""),
+    (
+        "packages/shell/package.json",
+        '{"name": "@w/shell", "main": "./main.ts"}',
+    ),
+    ("packages/shell/main.ts", ""),
+    (
+        "packages/ui/package.json",
+        '{"name": "@w/ui", "types": "./dist/ui.d.ts"}',
+    ),
+    ("packages/ui/src/index.ts", ""),
+    ("packages/ui/widgets/index.tsx", ""),
+    (
+        "packages/kit/package.json",
+        '{"name": "kit", "exports": {"./sub": {"import": "./lib/sub.js"}}}',
+    ),
+    ("packages/kit/lib/sub.js", ""),
+    (APP, APP_SOURCE),
+))
 
 
 def _reach(path: str, source: str) -> FrozenOrderedSet[str]:
@@ -108,9 +120,12 @@ def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
         files=files,
         packages=NO_PACKAGES,
     ).reach
-    assert found == FrozenOrderedDict({
-        "web/a.ts": FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts"))
-    })
+    assert found == FrozenOrderedDict((
+        (
+            "web/a.ts",
+            FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts")),
+        ),
+    ))
 
 
 def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
@@ -128,17 +143,20 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         files=files,
         packages=NO_PACKAGES,
     ).reach
-    assert found == FrozenOrderedDict({
-        "core/src/a/b.rs": FrozenOrderedSet((
-            "core/src/lib.rs",
-            "core/src/c.rs",
-            "core/src/a/d.rs",
-            "core/src/a/mod.rs",
+    assert found == FrozenOrderedDict((
+        (
             "core/src/a/b.rs",
-            "util/src/lib.rs",
-            "util/src/e.rs",
-        ))
-    })
+            FrozenOrderedSet((
+                "core/src/lib.rs",
+                "core/src/c.rs",
+                "core/src/a/d.rs",
+                "core/src/a/mod.rs",
+                "core/src/a/b.rs",
+                "util/src/lib.rs",
+                "util/src/e.rs",
+            )),
+        ),
+    ))
 
 
 def _workspace() -> PackageGraph:
@@ -159,15 +177,18 @@ def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
     ).reach
-    assert found == FrozenOrderedDict({
-        APP: FrozenOrderedSet((
-            "packages/core/src/index.ts",
-            "packages/shell/main.ts",
-            "packages/ui/src/index.ts",
-            "packages/ui/widgets/index.tsx",
-            "packages/kit/lib/sub.js",
-        ))
-    })
+    assert found == FrozenOrderedDict((
+        (
+            APP,
+            FrozenOrderedSet((
+                "packages/core/src/index.ts",
+                "packages/shell/main.ts",
+                "packages/ui/src/index.ts",
+                "packages/ui/widgets/index.tsx",
+                "packages/kit/lib/sub.js",
+            )),
+        ),
+    ))
 
 
 def test_a_file_without_a_grammar_imports_nothing() -> None:
@@ -188,7 +209,9 @@ def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
         SymbolImport(path=a, target=symbol("c.py::run")),
         SymbolImport(path=d, target=run),
     )
-    reach = FrozenOrderedDict({"a.py": FrozenOrderedSet(("b.py",))})
+    reach = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
+        ("a.py", FrozenOrderedSet[str](("b.py",))),
+    ))
     assert file_imports(names, reach=reach) == FrozenList((
         FileImport(path="a.py", target="a.py"),
         FileImport(path="a.py", target="b.py"),

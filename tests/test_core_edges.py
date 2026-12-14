@@ -46,10 +46,10 @@ def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
 
 def test_group_keeps_first_seen_order_and_drops_repeats() -> None:
     pairs = (("b", 1), ("a", 2), ("b", 3), ("b", 1))
-    assert group(pairs) == FrozenOrderedDict({
-        "b": FrozenOrderedSet((1, 3)),
-        "a": FrozenOrderedSet((2,)),
-    })
+    assert group(pairs) == FrozenOrderedDict((
+        ("b", FrozenOrderedSet((1, 3))),
+        ("a", FrozenOrderedSet((2,))),
+    ))
 
 
 def test_a_path_picks_the_language_of_its_suffix() -> None:

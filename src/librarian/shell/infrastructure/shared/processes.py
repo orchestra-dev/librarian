@@ -27,6 +27,6 @@ def start_process(process: Process) -> str:
         check=True,
         stdout=PIPE if process.captured else None,
         text=True,
-        env=FrozenOrderedDict(environ) | process.environment,
+        env=FrozenOrderedDict.of(environ) | process.environment,
     )
     return finished.stdout or ""

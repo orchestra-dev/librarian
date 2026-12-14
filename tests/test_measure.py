@@ -71,7 +71,7 @@ def test_a_node_id_names_its_test_without_parameters() -> None:
 
 
 def test_the_tally_counts_never_run_and_traces_misses() -> None:
-    callers = FrozenOrderedDict(((C, FrozenOrderedSet(("src/a.py:5",))),))
+    callers = FrozenOrderedDict(((C, FrozenOrderedSet[str](("src/a.py:5",))),))
     assert row(
         "t", reached=_ids(A, B), executed=_ids(B, C), callers=callers
     ) == Row(

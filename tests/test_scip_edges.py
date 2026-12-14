@@ -90,7 +90,7 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
             occurrence(CLS, 20, 0, 1),
         )
     )
-    assert edges(data, FrozenOrderedDict({"a.py": SOURCE})) == FrozenList((
+    assert edges(data, FrozenOrderedDict((("a.py", SOURCE),))) == FrozenList((
         _edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py", site=Site.BODY),
         _edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py", site=Site.BODY),
         _edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py", site=Site.BODY),
@@ -132,7 +132,7 @@ def test_a_use_of_an_alias_links_the_alias_and_its_value_its_uses() -> None:
         ),
     )
     assert edges(
-        data, FrozenOrderedDict({"a.py": ALIAS_USER, "b.py": ALIASED})
+        data, FrozenOrderedDict((("a.py", ALIAS_USER), ("b.py", ALIASED)))
     ) == FrozenList((
         _edge("b.py::Id", "b.py::read", EdgeKind.CALL, "b.py"),
         _edge("a.py::f", "b.py::Id", EdgeKind.TYPE, "a.py"),
@@ -149,7 +149,7 @@ def test_a_reference_to_a_module_that_names_no_alias_links_nothing() -> None:
         ),
     )
     assert not edges(
-        data, FrozenOrderedDict({"a.py": ALIAS_USER, "b.py": BASE_SOURCE})
+        data, FrozenOrderedDict((("a.py", ALIAS_USER), ("b.py", BASE_SOURCE)))
     )
 
 
@@ -172,7 +172,7 @@ def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
             occurrence("py a/HIGH.", 9, 11, 15),
         )
     )
-    assert edges(data, FrozenOrderedDict({"a.py": CONSTANTS})) == FrozenList((
+    assert edges(data, FrozenOrderedDict((("a.py", CONSTANTS),))) == FrozenList((
         _edge("a.py::LIMIT", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
         _edge("a.py::LOW", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
         _edge("a.py::HIGH", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
@@ -184,7 +184,7 @@ def test_index_meta_keeps_its_commit_and_a_snapshot_per_source() -> None:
     meta = index_meta(
         "abc",
         commands=(),
-        sources=FrozenOrderedDict({"a.py": SOURCE, "b.py": BASE_SOURCE}),
+        sources=FrozenOrderedDict((("a.py", SOURCE), ("b.py", BASE_SOURCE))),
     )
     assert meta.commit == "abc"
     assert FrozenList(meta.snapshots()) == ("a.py", "b.py")
@@ -200,7 +200,7 @@ def test_local_and_unnamed_definitions_are_not_targets() -> None:
             occurrence("", 13, 8, 10),
         )
     )
-    assert not edges(data, FrozenOrderedDict({"a.py": SOURCE}))
+    assert not edges(data, FrozenOrderedDict((("a.py", SOURCE),)))
 
 
 def test_only_indexed_snapshots_in_known_languages_give_edges() -> None:
@@ -214,7 +214,10 @@ def test_only_indexed_snapshots_in_known_languages_give_edges() -> None:
         ),
         document("notes.txt", occurrence(F, 0, 0, 1)),
     )
-    sources = FrozenOrderedDict({"a.py": SOURCE, "notes.txt": b"f\n"})
+    sources = FrozenOrderedDict[str, bytes]((
+        ("a.py", SOURCE),
+        ("notes.txt", b"f\n"),
+    ))
     assert not edges(data, sources)
 
 
@@ -236,7 +239,10 @@ def test_declared_implementations_link_defined_symbols() -> None:
             infos=infos,
         ),
     )
-    sources = FrozenOrderedDict({"b.py": BASE_SOURCE, "c.py": SOURCE})
+    sources = FrozenOrderedDict[str, bytes]((
+        ("b.py", BASE_SOURCE),
+        ("c.py", SOURCE),
+    ))
     assert edges(data, sources) == FrozenList((
         _edge("c.py::C.m", "b.py::base", EdgeKind.IMPLEMENTS, "c.py"),
     ))
@@ -253,7 +259,7 @@ def test_an_implementation_flag_of_zero_is_no_implementation() -> None:
             infos=field_bytes(3, info),
         )
     )
-    assert not edges(data, FrozenOrderedDict({"a.py": SOURCE}))
+    assert not edges(data, FrozenOrderedDict((("a.py", SOURCE),)))
 
 
 RUST: Final = b"pub trait Priced {\n    fn price(&self) -> f64;\n    fn cost(&self) -> f64;\n}\n\nimpl Priced for Item {\n    fn price(&self) -> f64 {\n        1.0\n    }\n}\n"
@@ -275,7 +281,7 @@ def test_rust_impl_methods_implement_the_same_named_trait_method() -> None:
             ),
         )
     )
-    assert edges(data, FrozenOrderedDict({"lib.rs": RUST})) == FrozenList((
+    assert edges(data, FrozenOrderedDict((("lib.rs", RUST),))) == FrozenList((
         _edge(
             "lib.rs::Item as Priced.price",
             "lib.rs::Priced.price",
@@ -300,7 +306,7 @@ def test_an_edge_says_whether_it_comes_from_a_signature_or_a_body() -> None:
             occurrence("py a/g().", 9, 11, 12),
         )
     )
-    assert edges(data, FrozenOrderedDict({"a.py": SITED})) == FrozenList((
+    assert edges(data, FrozenOrderedDict((("a.py", SITED),))) == FrozenList((
         _edge("a.py::f", "a.py::g", EdgeKind.CALL, "a.py"),
         _edge("a.py::h", "a.py::g", EdgeKind.CALL, "a.py", site=Site.BODY),
     ))

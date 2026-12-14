@@ -65,7 +65,9 @@ ONE: Final = index(doc("one.py"))
 TWO: Final = index(doc("two.py"))
 TYPESCRIPT: Final = index(doc("app.ts"))
 VENV: Final = "/trees/venv"
-IN_VENV: Final = FrozenOrderedDict({"UV_PROJECT_ENVIRONMENT": VENV})
+IN_VENV: Final = FrozenOrderedDict[str, str]((
+    ("UV_PROJECT_ENVIRONMENT", VENV),
+))
 META_SOURCE: Final = b"""\
 type Ids = list[int]
 
@@ -122,7 +124,10 @@ def _starter(
     tmp_path: Path, replies: Mapping[Process, Reply] | None = None
 ) -> FakeStarter:
     return FakeStarter(
-        replies=FrozenOrderedDict(replies or ()), journal=tmp_path / "started"
+        replies=FrozenOrderedDict.of(
+            replies or FrozenOrderedDict[Process, Reply]()
+        ),
+        journal=tmp_path / "started",
     )
 
 
@@ -223,7 +228,7 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     meta = files.write_meta(
         "abc",
         commands=(),
-        sources=FrozenOrderedDict({"billing.py": b"x = 1\n"}),
+        sources=FrozenOrderedDict((("billing.py", b"x = 1\n"),)),
     )
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
@@ -240,7 +245,7 @@ def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
     meta = files.write_meta(
         "abc",
         commands=("index",),
-        sources=FrozenOrderedDict({"billing.py": META_SOURCE}),
+        sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
     )
     assert files.meta_path.read_bytes() == STORED_META.read_bytes()
     assert files.meta() == meta
@@ -263,10 +268,10 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     meta = files.write_meta(
         "abc",
         commands=(),
-        sources=FrozenOrderedDict({
-            "billing.py": BILLING.encode(),
-            "caller.py": CALLER.encode(),
-        }),
+        sources=FrozenOrderedDict((
+            ("billing.py", BILLING.encode()),
+            ("caller.py", CALLER.encode()),
+        )),
     )
     contents = files.contents()
     assert contents.meta == meta
@@ -287,15 +292,17 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     root = _project(tmp_path)
     starter = _starter(
         tmp_path,
-        FrozenOrderedDict({
-            _process(root, "setup", "--fast"): Reply(),
-            _process(root, "first", "app", OUTPUT, _part(tmp_path, 0)): Reply(
-                output=ONE
+        FrozenOrderedDict((
+            (_process(root, "setup", "--fast"), Reply()),
+            (
+                _process(root, "first", "app", OUTPUT, _part(tmp_path, 0)),
+                Reply(output=ONE),
             ),
-            _process(root, "second", OUTPUT, _part(tmp_path, 1)): Reply(
-                output=TWO
+            (
+                _process(root, "second", OUTPUT, _part(tmp_path, 1)),
+                Reply(output=TWO),
             ),
-        }),
+        )),
     )
     meta = files.build(
         root,
@@ -334,14 +341,16 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     )
     starter = _starter(
         tmp_path,
-        FrozenOrderedDict({
-            _process(root, "environment", captured=True): Reply(
-                stdout=ENVIRONMENT.dump_json(environment).decode()
+        FrozenOrderedDict((
+            (
+                _process(root, "environment", captured=True),
+                Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
             ),
-            _process(
-                root, "index", str(work), OUTPUT, _part(tmp_path, 0)
-            ): Reply(output=b"index"),
-        }),
+            (
+                _process(root, "index", str(work), OUTPUT, _part(tmp_path, 0)),
+                Reply(output=b"index"),
+            ),
+        )),
     )
     chosen = IndexPlan(
         project="app",
@@ -429,11 +438,12 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     )
     starter = _starter(
         tmp_path,
-        FrozenOrderedDict({
-            _process(root, "index", OUTPUT, _part(tmp_path, 0)): (
-                Reply(output=ONE)
-            )
-        }),
+        FrozenOrderedDict((
+            (
+                _process(root, "index", OUTPUT, _part(tmp_path, 0)),
+                (Reply(output=ONE)),
+            ),
+        )),
     )
     meta = files.build(
         root,
@@ -487,7 +497,7 @@ def test_a_build_records_the_sources_taken_before_it_ran(
     assert meta == index_meta(
         "abc",
         commands=("index",),
-        sources=FrozenOrderedDict({"billing.py": BILLING.encode()}),
+        sources=FrozenOrderedDict((("billing.py", BILLING.encode()),)),
     )
 
 
@@ -673,50 +683,57 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     uv = ("uv", "run", "--frozen", "--all-packages")
     starter = _starter(
         tmp_path,
-        FrozenOrderedDict({
-            _process(
-                root,
-                "uv",
-                "sync",
-                "--frozen",
-                "--all-packages",
-                "--all-groups",
-                "--quiet",
-            ): Reply(),
-            _process(
-                root, *uv, *split(PYTHON_ENVIRONMENT), captured=True
-            ): Reply(
-                stdout=ENVIRONMENT.dump_json(
-                    PythonEnvironment(
-                        paths=FrozenList((f"{root.resolve()}/src",)),
-                        packages=FrozenList(),
-                    )
-                ).decode()
-            ),
-            _process(
-                root,
-                *uv,
-                _tool(
-                    tmp_path,
-                    "scip-python",
-                    f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}",
+        FrozenOrderedDict((
+            (
+                _process(
+                    root,
+                    "uv",
+                    "sync",
+                    "--frozen",
+                    "--all-packages",
+                    "--all-groups",
+                    "--quiet",
                 ),
-                "index",
-                "--cwd",
-                work,
-                "--target-only",
-                f"{work}/checkout",
-                "--project-name",
-                "app",
-                "--project-version",
-                "1.2.3",
-                OUTPUT,
-                _part(tmp_path, 0),
-                "--quiet",
-                "--environment",
-                f"{work}/environment.json",
-            ): Reply(output=package),
-        }),
+                Reply(),
+            ),
+            (
+                _process(root, *uv, *split(PYTHON_ENVIRONMENT), captured=True),
+                Reply(
+                    stdout=ENVIRONMENT.dump_json(
+                        PythonEnvironment(
+                            paths=FrozenList((f"{root.resolve()}/src",)),
+                            packages=FrozenList(),
+                        )
+                    ).decode()
+                ),
+            ),
+            (
+                _process(
+                    root,
+                    *uv,
+                    _tool(
+                        tmp_path,
+                        "scip-python",
+                        f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}",
+                    ),
+                    "index",
+                    "--cwd",
+                    work,
+                    "--target-only",
+                    f"{work}/checkout",
+                    "--project-name",
+                    "app",
+                    "--project-version",
+                    "1.2.3",
+                    OUTPUT,
+                    _part(tmp_path, 0),
+                    "--quiet",
+                    "--environment",
+                    f"{work}/environment.json",
+                ),
+                Reply(output=package),
+            ),
+        )),
     )
     assert _built(tmp_path, root, chosen, starter) == package
 
@@ -735,16 +752,19 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     )
     starter = _starter(
         tmp_path,
-        FrozenOrderedDict({
-            _process(
-                root,
-                _tool(tmp_path, "scip-typescript", "0.6.2"),
-                "index",
-                OUTPUT,
-                _part(tmp_path, 0),
-                f"{work}/tsconfig.json",
-            ): Reply(output=TYPESCRIPT)
-        }),
+        FrozenOrderedDict((
+            (
+                _process(
+                    root,
+                    _tool(tmp_path, "scip-typescript", "0.6.2"),
+                    "index",
+                    OUTPUT,
+                    _part(tmp_path, 0),
+                    f"{work}/tsconfig.json",
+                ),
+                Reply(output=TYPESCRIPT),
+            ),
+        )),
     )
     assert _built(tmp_path, root, chosen, starter) == TYPESCRIPT
     assert TSCONFIG_FILE.validate_json(
@@ -772,28 +792,34 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     )
     starter = _starter(
         tmp_path,
-        FrozenOrderedDict({
-            _process(
-                root,
-                "rustup",
-                "component",
-                "add",
-                "--toolchain",
-                "stable",
-                "rust-analyzer",
-            ): Reply(),
-            _process(
-                root,
-                "rustup",
-                "run",
-                "stable",
-                "rust-analyzer",
-                "scip",
-                ".",
-                OUTPUT,
-                _part(tmp_path, 0),
-            ): Reply(output=b"rust"),
-        }),
+        FrozenOrderedDict((
+            (
+                _process(
+                    root,
+                    "rustup",
+                    "component",
+                    "add",
+                    "--toolchain",
+                    "stable",
+                    "rust-analyzer",
+                ),
+                Reply(),
+            ),
+            (
+                _process(
+                    root,
+                    "rustup",
+                    "run",
+                    "stable",
+                    "rust-analyzer",
+                    "scip",
+                    ".",
+                    OUTPUT,
+                    _part(tmp_path, 0),
+                ),
+                Reply(output=b"rust"),
+            ),
+        )),
     )
     assert _built(tmp_path, root, chosen, starter) == b"rust"
 
@@ -813,6 +839,6 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
         marker=marker,
     )
     assert replace(files, launch=launcher).rebuild(
-        root, environment=FrozenOrderedDict({"LIBRARIAN_INDEXER": "index"})
+        root, environment=FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),))
     )
     assert marker.exists()

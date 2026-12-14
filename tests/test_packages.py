@@ -24,8 +24,10 @@ from librarian.core.selection import (
 from librarian.core.tree import file_tree
 from tests.support import manifest_of, repo_path, tracked_file
 
-SOURCES: Final = FrozenOrderedDict({
-    "Cargo.toml": """
+SOURCES: Final = FrozenOrderedDict[str, str]((
+    (
+        "Cargo.toml",
+        """
 [package]
 name = "root"
 [dependencies]
@@ -37,7 +39,10 @@ exclude = ["crates/skipped"]
 core = { path = "crates/core" }
 serde = "1"
 """,
-    "crates/app/Cargo.toml": """
+    ),
+    (
+        "crates/app/Cargo.toml",
+        """
 [package]
 name = "app"
 [dependencies]
@@ -47,19 +52,25 @@ skipped = { path = "../skipped" }
 [dev-dependencies]
 testing = { path = "../testing" }
 """,
-    "crates/app/src/main.rs": "",
-    "crates/core/Cargo.toml": """
+    ),
+    ("crates/app/src/main.rs", ""),
+    (
+        "crates/core/Cargo.toml",
+        """
 [package]
 name = "core"
 [target.'cfg(unix)'.build-dependencies]
 base = { path = "../base" }
 """,
-    "crates/core/src/lib.rs": "",
-    "crates/base/Cargo.toml": '[package]\nname = "base"\n',
-    "crates/testing/Cargo.toml": '[package]\nname = "testing"\n',
-    "crates/skipped/Cargo.toml": '[package]\nname = "skipped"\n',
-    "fixtures/Cargo.toml": '[package]\nname = "core"\n',
-    "python/pyproject.toml": """
+    ),
+    ("crates/core/src/lib.rs", ""),
+    ("crates/base/Cargo.toml", '[package]\nname = "base"\n'),
+    ("crates/testing/Cargo.toml", '[package]\nname = "testing"\n'),
+    ("crates/skipped/Cargo.toml", '[package]\nname = "skipped"\n'),
+    ("fixtures/Cargo.toml", '[package]\nname = "core"\n'),
+    (
+        "python/pyproject.toml",
+        """
 [project]
 name = "Py_Root"
 dependencies = ["kit"]
@@ -68,7 +79,10 @@ members = ["packages/*"]
 [tool.uv.sources]
 kit = { workspace = true }
 """,
-    "python/packages/app/pyproject.toml": """
+    ),
+    (
+        "python/packages/app/pyproject.toml",
+        """
 [project]
 name = "py-app"
 dependencies = ["Lib_Core>=1", "pydantic"]
@@ -77,14 +91,24 @@ dev = ["kit", {include-group = "other"}]
 [tool.uv.sources]
 lib-core = { workspace = true }
 """,
-    "python/packages/app/app.py": "",
-    "python/packages/lib-core/pyproject.toml": '[project]\nname = "lib-core"\n',
-    "python/packages/kit/pyproject.toml": '[project]\nname = "kit"\n',
-    "web/package.json": '{"name": "web", "workspaces": {"packages": ["ui", "ts"]}}',
-    "web/ui/package.json": '{"name": "@w/ui", "dependencies": {"@w/ts": "*", "react": "19"}}',
-    "web/ts/package.json": '{"name": "@w/ts"}',
-    "web/fixture/package.json": '{"name": "@w/fixture"}',
-})
+    ),
+    ("python/packages/app/app.py", ""),
+    (
+        "python/packages/lib-core/pyproject.toml",
+        '[project]\nname = "lib-core"\n',
+    ),
+    ("python/packages/kit/pyproject.toml", '[project]\nname = "kit"\n'),
+    (
+        "web/package.json",
+        '{"name": "web", "workspaces": {"packages": ["ui", "ts"]}}',
+    ),
+    (
+        "web/ui/package.json",
+        '{"name": "@w/ui", "dependencies": {"@w/ts": "*", "react": "19"}}',
+    ),
+    ("web/ts/package.json", '{"name": "@w/ts"}'),
+    ("web/fixture/package.json", '{"name": "@w/fixture"}'),
+))
 EXPORTS: Final = """{
     "exports": {
         "./sub": [{"default": "./d.js", "types": "./t.d.ts"}],
@@ -146,10 +170,10 @@ def test_members_depend_on_the_members_their_manifests_reach() -> None:
 
 
 def test_two_members_with_one_name_are_a_duplicate() -> None:
-    sources = FrozenOrderedDict({
-        **SOURCES,
-        "crates/other/Cargo.toml": '[package]\nname = "core"\n',
-    })
+    sources = FrozenOrderedDict[str, str]((
+        *SOURCES.items(),
+        ("crates/other/Cargo.toml", '[package]\nname = "core"\n'),
+    ))
     assert _packages(sources) == DuplicatePackage(
         name=PackageName("core"),
         manifests=FrozenList(
@@ -161,10 +185,10 @@ def test_two_members_with_one_name_are_a_duplicate() -> None:
 
 
 def test_a_member_star_reaches_one_folder_deep() -> None:
-    sources = FrozenOrderedDict({
-        **SOURCES,
-        "crates/app/vendored/Cargo.toml": '[package]\nname = "core"\n',
-    })
+    sources = FrozenOrderedDict[str, str]((
+        *SOURCES.items(),
+        ("crates/app/vendored/Cargo.toml", '[package]\nname = "core"\n'),
+    ))
     assert isinstance(_packages(sources), PackageGraph)
 
 
@@ -205,7 +229,7 @@ def test_a_malformed_manifest_declares_nothing() -> None:
 def test_package_json_entries_prefer_types_then_import_then_default() -> None:
     manifest = manifest_of("package.json", text=EXPORTS)
     assert manifest is not None
-    assert manifest.entries == FrozenOrderedDict({
-        "./sub": FrozenList(("./t.d.ts", "./d.js")),
-        ".": FrozenList(("./i.js", "./m.js")),
-    })
+    assert manifest.entries == FrozenOrderedDict((
+        ("./sub", FrozenList(("./t.d.ts", "./d.js"))),
+        (".", FrozenList(("./i.js", "./m.js"))),
+    ))

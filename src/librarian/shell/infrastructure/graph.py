@@ -331,6 +331,14 @@ def _span(row: Spanned) -> Span:
 class FileRow:
     kind: Literal[SymbolKind.FILE]
     id: WireId
+    parent: None
+    start_line: None
+    start_column: None
+    end_line: None
+    end_column: None
+    name_line: None
+    name_column: None
+    signature: Literal[""]
     body: Digest
 
     @property
@@ -343,10 +351,14 @@ class FileRow:
 class TopLevelRow:
     kind: Literal[SymbolKind.TOPLEVEL]
     id: WireId
+    parent: None
     start_line: int
     start_column: int
     end_line: int
     end_column: int
+    name_line: None
+    name_column: None
+    signature: Literal[""]
     body: Digest
 
     @property
@@ -421,6 +433,7 @@ class ContractRow:
     name_line: int
     name_column: int
     signature: Digest
+    body: Literal[""]
 
     @property
     def symbol(self) -> Contract:
@@ -438,6 +451,7 @@ class ContractRow:
 class ConstantRow:
     kind: Literal[SymbolKind.CONSTANT]
     id: WireId
+    parent: None
     start_line: int
     start_column: int
     end_line: int
@@ -463,6 +477,7 @@ class ConstantRow:
 class AliasRow:
     kind: Literal[SymbolKind.ALIAS]
     id: WireId
+    parent: None
     start_line: int
     start_column: int
     end_line: int
@@ -470,6 +485,7 @@ class AliasRow:
     name_line: int
     name_column: int
     signature: Digest
+    body: Literal[""]
 
     @property
     def symbol(self) -> Alias:

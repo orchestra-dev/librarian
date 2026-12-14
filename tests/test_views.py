@@ -28,7 +28,7 @@ from librarian.core.holds import (
     WorktreeRoot,
 )
 from librarian.core.keys import Key
-from librarian.core.symbols import Function, Position, Span, TopLevel
+from librarian.core.symbols import Function, Position, Span, SymbolId, TopLevel
 from librarian.shell.interfaces.mcp import (
     AspectView,
     HoldView,
@@ -41,11 +41,11 @@ from librarian.shell.interfaces.mcp import (
 from librarian.shell.wire import WireStated
 from tests.support import repo_path, symbol, symbols
 
-REACH: Final = FrozenOrderedDict({
-    symbol("b.py::g"): 2,
-    symbol("a.py::f"): 1,
-    symbol("a.py::e"): 2,
-})
+REACH: Final = FrozenOrderedDict[SymbolId, int]((
+    (symbol("b.py::g"), 2),
+    (symbol("a.py::f"), 1),
+    (symbol("a.py::e"), 2),
+))
 TESTS: Final = symbols("tests/t.py::test_f")
 IMPACT: Final = Impact(reach=REACH, tests=TESTS)
 CALL: Final = Edge(
@@ -77,14 +77,14 @@ FUNCTION: Final = Function(
 
 
 def test_a_claim_view_carries_the_result() -> None:
-    assert claim_view(REFUSED) == FrozenOrderedDict({
-        "ok": False,
-        "granted": FrozenList(),
-        "conflicts": FrozenList((describe(CONFLICT),)),
-        "error": "capped",
-        "tests": FrozenList(),
-        "unlinked": None,
-    })
+    assert claim_view(REFUSED) == FrozenOrderedDict((
+        ("ok", False),
+        ("granted", FrozenList()),
+        ("conflicts", FrozenList((describe(CONFLICT),))),
+        ("error", "capped"),
+        ("tests", FrozenList()),
+        ("unlinked", None),
+    ))
 
 
 def test_a_hold_view_names_every_field() -> None:
@@ -154,23 +154,26 @@ def test_symbol_views_list_declarations_only() -> None:
         TopLevel(path=repo_path("a.py"), span=SPAN, body=Digest("b")),
     ))
     assert found == FrozenList((
-        FrozenOrderedDict({
-            "id": "a.py::f",
-            "kind": "function",
-            "lines": (2, 4),
-        }),
+        FrozenOrderedDict((
+            ("id", "a.py::f"),
+            ("kind", "function"),
+            ("lines", (2, 4)),
+        )),
     ))
 
 
 def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
-    assert impact_view(IMPACT, tests_only=False) == FrozenOrderedDict({
-        "affected": FrozenList((
-            Hop(symbol="a.py::f", hops=1),
-            Hop(symbol="a.py::e", hops=2),
-            Hop(symbol="b.py::g", hops=2),
-        )),
-        "tests": FrozenList(("tests/t.py::test_f",)),
-    })
-    assert impact_view(IMPACT, tests_only=True) == FrozenOrderedDict({
-        "tests": FrozenList(("tests/t.py::test_f",))
-    })
+    assert impact_view(IMPACT, tests_only=False) == FrozenOrderedDict((
+        (
+            "affected",
+            FrozenList((
+                Hop(symbol="a.py::f", hops=1),
+                Hop(symbol="a.py::e", hops=2),
+                Hop(symbol="b.py::g", hops=2),
+            )),
+        ),
+        ("tests", FrozenList(("tests/t.py::test_f",))),
+    ))
+    assert impact_view(IMPACT, tests_only=True) == FrozenOrderedDict((
+        ("tests", FrozenList(("tests/t.py::test_f",))),
+    ))

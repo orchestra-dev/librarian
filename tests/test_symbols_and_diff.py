@@ -50,16 +50,16 @@ def test_body_change_is_not_a_signature_change() -> None:
         "return sum(i.price for i in items)",
         "return math.fsum(i.price for i in items)",
     )
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::total"): BodyChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::total"), BodyChanged),
+    ))
 
 
 def test_signature_change() -> None:
     new = BILLING.replace("def total(items):", "def total(items, discount=0):")
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::total"): SignatureChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::total"), SignatureChanged),
+    ))
 
 
 def test_rewrapping_a_signature_is_not_a_change() -> None:
@@ -69,39 +69,39 @@ def test_rewrapping_a_signature_is_not_a_change() -> None:
 
 def test_decorator_change_is_a_signature_change() -> None:
     new = BILLING.replace("    @property\n    def vat", "    def vat")
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::Invoice.vat"): SignatureChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::Invoice.vat"), SignatureChanged),
+    ))
 
 
 def test_method_edit_does_not_touch_its_class() -> None:
     new = BILLING.replace(
         "return total(self.items)", "return total(self.items) or 0"
     )
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::Invoice.amount"): BodyChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::Invoice.amount"), BodyChanged),
+    ))
 
 
 def test_class_attribute_is_class_body() -> None:
     new = BILLING.replace('currency = "SEK"', 'currency = "EUR"')
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::Invoice"): BodyChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::Invoice"), BodyChanged),
+    ))
 
 
 def test_a_module_constant_value_is_its_body() -> None:
     new = BILLING.replace("RATE = 0.25", "RATE = 0.12")
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::RATE"): BodyChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::RATE"), BodyChanged),
+    ))
 
 
 def test_a_module_constant_type_is_its_signature() -> None:
     new = BILLING.replace("RATE = 0.25", "RATE: float = 0.25")
-    assert kinds(new) == FrozenOrderedDict({
-        symbol("billing.py::RATE"): SignatureChanged
-    })
+    assert kinds(new) == FrozenOrderedDict((
+        (symbol("billing.py::RATE"), SignatureChanged),
+    ))
 
 
 def test_an_import_no_symbol_uses_changes_no_symbol() -> None:

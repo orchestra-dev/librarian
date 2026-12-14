@@ -60,7 +60,7 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree, RepoPath
 lazy from librarian.core.units import Rule, Subject
 
-SIGNATURES: Final = FrozenOrderedSet((Site.SIGNATURE,))
+SIGNATURES: Final = FrozenOrderedSet[Site]((Site.SIGNATURE,))
 PYTEST_SECTION: Final = ROOT_KEY.child(Named(name=ConfigKey("tool"))).child(
     Named(name=ConfigKey("pytest"))
 )

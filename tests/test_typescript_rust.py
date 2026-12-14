@@ -128,43 +128,45 @@ def test_ts_family_extensions(path: str) -> None:
 def test_ts_arrow_function_body_vs_signature() -> None:
     assert kinds(
         "app.ts", TS, TS.replace("return a + 1;", "return a + 2;")
-    ) == FrozenOrderedDict({symbol("app.ts::add"): BodyChanged})
+    ) == FrozenOrderedDict(((symbol("app.ts::add"), BodyChanged),))
     assert kinds(
         "app.ts",
         TS,
         TS.replace("(a: number): number =>", "(a: number, b = 0): number =>"),
-    ) == FrozenOrderedDict({symbol("app.ts::add"): SignatureChanged})
+    ) == FrozenOrderedDict(((symbol("app.ts::add"), SignatureChanged),))
 
 
 def test_ts_method_decorator_is_part_of_its_signature() -> None:
     assert kinds(
         "app.ts", TS, TS.replace("  @memo\n", "")
-    ) == FrozenOrderedDict({symbol("app.ts::Invoice.amount"): SignatureChanged})
+    ) == FrozenOrderedDict((
+        (symbol("app.ts::Invoice.amount"), SignatureChanged),
+    ))
 
 
 def test_ts_method_body_does_not_touch_class() -> None:
     new = TS.replace(
         "return total(this.items);", "return total(this.items) || 0;"
     )
-    assert kinds("app.ts", TS, new) == FrozenOrderedDict({
-        symbol("app.ts::Invoice.amount"): BodyChanged
-    })
+    assert kinds("app.ts", TS, new) == FrozenOrderedDict((
+        (symbol("app.ts::Invoice.amount"), BodyChanged),
+    ))
 
 
 def test_ts_class_field_arrow_is_a_method() -> None:
     new = TS.replace("this.save();", "this.save(e);")
-    assert kinds("app.ts", TS, new) == FrozenOrderedDict({
-        symbol("app.ts::Invoice.onClick"): BodyChanged
-    })
+    assert kinds("app.ts", TS, new) == FrozenOrderedDict((
+        (symbol("app.ts::Invoice.onClick"), BodyChanged),
+    ))
 
 
 def test_ts_interface_edit_is_a_contract_change() -> None:
     new = TS.replace(
         "  price: number;\n", "  price: number;\n  vat?: number;\n"
     )
-    assert kinds("app.ts", TS, new) == FrozenOrderedDict({
-        symbol("app.ts::Item"): SignatureChanged
-    })
+    assert kinds("app.ts", TS, new) == FrozenOrderedDict((
+        (symbol("app.ts::Item"), SignatureChanged),
+    ))
 
 
 def test_ts_references() -> None:
@@ -199,22 +201,24 @@ def test_rust_struct_field_is_a_contract_change() -> None:
     new = RS.replace(
         "    items: Vec<Item>,\n", "    items: Vec<Item>,\n    paid: bool,\n"
     )
-    assert kinds("lib.rs", RS, new) == FrozenOrderedDict({
-        symbol("lib.rs::Invoice"): SignatureChanged
-    })
+    assert kinds("lib.rs", RS, new) == FrozenOrderedDict((
+        (symbol("lib.rs::Invoice"), SignatureChanged),
+    ))
 
 
 def test_rust_derive_attribute_is_part_of_the_struct() -> None:
     new = RS.replace("#[derive(Debug, Clone)]", "#[derive(Debug)]")
-    assert kinds("lib.rs", RS, new) == FrozenOrderedDict({
-        symbol("lib.rs::Invoice"): SignatureChanged
-    })
+    assert kinds("lib.rs", RS, new) == FrozenOrderedDict((
+        (symbol("lib.rs::Invoice"), SignatureChanged),
+    ))
 
 
 def test_rust_method_attribute_is_part_of_its_signature() -> None:
     assert kinds(
         "lib.rs", RS, RS.replace("    #[inline]\n", "")
-    ) == FrozenOrderedDict({symbol("lib.rs::Invoice.amount"): SignatureChanged})
+    ) == FrozenOrderedDict((
+        (symbol("lib.rs::Invoice.amount"), SignatureChanged),
+    ))
 
 
 def test_rust_method_body_vs_signature() -> None:
@@ -222,21 +226,21 @@ def test_rust_method_body_vs_signature() -> None:
     sig = RS.replace(
         "pub fn amount(&self) -> f64", "pub fn amount(&self, vat: bool) -> f64"
     )
-    assert kinds("lib.rs", RS, body) == FrozenOrderedDict({
-        symbol("lib.rs::Invoice.amount"): BodyChanged
-    })
-    assert kinds("lib.rs", RS, sig) == FrozenOrderedDict({
-        symbol("lib.rs::Invoice.amount"): SignatureChanged
-    })
+    assert kinds("lib.rs", RS, body) == FrozenOrderedDict((
+        (symbol("lib.rs::Invoice.amount"), BodyChanged),
+    ))
+    assert kinds("lib.rs", RS, sig) == FrozenOrderedDict((
+        (symbol("lib.rs::Invoice.amount"), SignatureChanged),
+    ))
 
 
 def test_rust_trait_impl_method() -> None:
     new = RS.replace(
         'write!(f, "{}", self.amount())', 'write!(f, "{:.2}", self.amount())'
     )
-    assert kinds("lib.rs", RS, new) == FrozenOrderedDict({
-        symbol("lib.rs::Invoice as Display.fmt"): BodyChanged
-    })
+    assert kinds("lib.rs", RS, new) == FrozenOrderedDict((
+        (symbol("lib.rs::Invoice as Display.fmt"), BodyChanged),
+    ))
 
 
 def test_rust_references_are_attributed_by_column() -> None:

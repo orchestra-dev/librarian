@@ -431,7 +431,7 @@ def launch_detached(detached: Detached) -> None:
     launcher = posix_spawn(
         executable,
         (executable, "-I", "-S", "-c", LAUNCH, *detached.arguments),
-        FrozenOrderedDict(environ) | detached.environment,
+        FrozenOrderedDict.of(environ) | detached.environment,
         file_actions=(
             (POSIX_SPAWN_OPEN, 0, devnull, O_RDONLY, 0),
             (POSIX_SPAWN_OPEN, 1, str(detached.log), LOG_FLAGS, LOG_MODE),
@@ -1007,7 +1007,7 @@ class IndexFiles:
                         str(root),
                     )),
                     log=self.log_path,
-                    environment=FrozenOrderedDict(environment),
+                    environment=FrozenOrderedDict.of(environment),
                 ),
             )
         )

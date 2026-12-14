@@ -9,7 +9,7 @@ from librarian.core.indexers import INDEXERS, IndexPlan, missing_message
 from librarian.shell.interfaces.rebuild import NOT_A_REPOSITORY, OK, USAGE, main
 from tests.fakes import FakeApplication, FakeOpener, call
 
-ENVIRONMENT: Final = FrozenOrderedDict({"LIBRARIAN_DB": "x"})
+ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
 
 
 def test_rebuild_builds_the_named_repository(

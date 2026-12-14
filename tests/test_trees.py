@@ -29,12 +29,12 @@ UV_SYNC: Final = FrozenList((
     "--all-groups",
     "--quiet",
 ))
-TRACKED: Final = FrozenOrderedDict({
-    ".gitignore": "ignored/\n*.log\n",
-    "a.py": "A = 1\n",
-    "pkg/b.py": "B = 2\n",
-    "run.sh": "#!/bin/sh\n",
-})
+TRACKED: Final = FrozenOrderedDict((
+    (".gitignore", "ignored/\n*.log\n"),
+    ("a.py", "A = 1\n"),
+    ("pkg/b.py", "B = 2\n"),
+    ("run.sh", "#!/bin/sh\n"),
+))
 
 
 @final
@@ -69,7 +69,7 @@ def _tree(
 ) -> TrackedTree:
     found = TrackedTree.of(
         Repository(root),
-        environment=FrozenOrderedDict({"XDG_CACHE_HOME": str(cache)}),
+        environment=FrozenOrderedDict((("XDG_CACHE_HOME", str(cache)),)),
     )
     return TrackedTree(
         repository=found.repository,
@@ -189,9 +189,9 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
             Process(
                 arguments=UV_SYNC,
                 cwd=tree.root,
-                environment=FrozenOrderedDict({
-                    "UV_PROJECT_ENVIRONMENT": str(tree.venv)
-                }),
+                environment=FrozenOrderedDict((
+                    ("UV_PROJECT_ENVIRONMENT", str(tree.venv)),
+                )),
                 captured=True,
             ),
         ),
@@ -252,20 +252,20 @@ def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:
         scratch=scratch,
         plugins=PurePosixPath("/p"),
     )
-    assert found.environment == FrozenOrderedDict({
-        "PATH": "/t/venv/bin:/usr/bin:/bin",
-        "HOME": "/s/home",
-        "TMPDIR": "/s/tmp",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "TZ": "UTC",
-        "PYTHONHASHSEED": "0",
-        "PYTHONNOUSERSITE": "1",
-        "PYTHONSAFEPATH": "1",
-        "PYTHONPYCACHEPREFIX": "/s/pycache",
-        "HYPOTHESIS_STORAGE_DIRECTORY": "/s/hypothesis",
-        "PYTHONPATH": "/p",
-    })
+    assert found.environment == FrozenOrderedDict((
+        ("PATH", "/t/venv/bin:/usr/bin:/bin"),
+        ("HOME", "/s/home"),
+        ("TMPDIR", "/s/tmp"),
+        ("LANG", "C.UTF-8"),
+        ("LC_ALL", "C.UTF-8"),
+        ("TZ", "UTC"),
+        ("PYTHONHASHSEED", "0"),
+        ("PYTHONNOUSERSITE", "1"),
+        ("PYTHONSAFEPATH", "1"),
+        ("PYTHONPYCACHEPREFIX", "/s/pycache"),
+        ("HYPOTHESIS_STORAGE_DIRECTORY", "/s/hypothesis"),
+        ("PYTHONPATH", "/p"),
+    ))
     assert scratch.folders() == FrozenList(
         PurePosixPath(f"/s/{name}")
         for name in ("home", "tmp", "pycache", "hypothesis")

@@ -53,7 +53,9 @@ def test_a_caller_read_within_the_hour_is_found(
 
 
 def test_the_store_lives_in_the_users_state_folder(tmp_path: Path) -> None:
-    environment = FrozenOrderedDict({"XDG_STATE_HOME": str(tmp_path)})
+    environment = FrozenOrderedDict[str, str]((
+        ("XDG_STATE_HOME", str(tmp_path)),
+    ))
     assert callers_path(environment) == tmp_path / "librarian" / "callers.db"
 
 

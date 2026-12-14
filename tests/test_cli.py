@@ -27,7 +27,7 @@ from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener, call
 QUIET: Final = FrozenOrderedDict[str, str]()
 NOTIFY: Final = True
 SILENT: Final = False
-AS_A: Final = FrozenOrderedDict({"LIBRARIAN_AGENT": "a"})
+AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
 BLOCKED: Final = Decision(
     allowed=False,
     changes=FrozenList(),
@@ -164,7 +164,7 @@ def test_gate_takes_the_agent_from_the_environment() -> None:
 
 def test_gate_names_the_claude_code_session_without_an_agent() -> None:
     application = FakeApplication()
-    in_session = FrozenOrderedDict({"CLAUDE_CODE_SESSION_ID": "s"})
+    in_session = FrozenOrderedDict[str, str]((("CLAUDE_CODE_SESSION_ID", "s"),))
     assert _run(application, in_session, "gate") == OK
     assert application.log.calls == FrozenList((
         call("gate", Session(id=SessionId("s")), NOTIFY),

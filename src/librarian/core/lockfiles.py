@@ -106,8 +106,8 @@ class Configs:
             if (ecosystem := LOCKFILES.get(path.name or "")) is not None
         )
         return cls(
-            settings=FrozenOrderedDict(settings),
-            imports=FrozenOrderedDict(imports),
+            settings=FrozenOrderedDict.of(settings),
+            imports=FrozenOrderedDict.of(imports),
             environment=environment,
             locked=FrozenOrderedDict(
                 (

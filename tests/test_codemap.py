@@ -52,7 +52,7 @@ CHANGED: Final = CodeMap(
         SignatureChanged(symbol_id=TOTAL.id, parent=symbol("a/b.py::")),
     )),
     impact=Impact(
-        reach=FrozenOrderedDict({TEST.id: 1}), tests=FrozenList((TEST.id,))
+        reach=FrozenOrderedDict(((TEST.id, 1),)), tests=FrozenList((TEST.id,))
     ),
 )
 PLAIN: Final = CodeMap(

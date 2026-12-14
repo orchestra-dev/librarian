@@ -48,15 +48,15 @@ class Rendering(StrEnum):
                 assert_never(self)
 
 
-CONVERTERS: Final = FrozenOrderedDict({
-    "str": Rendering.STR,
-    "repr": Rendering.REPR,
-})
-FORMAT_CONVERSIONS: Final = FrozenOrderedDict({
-    "!s": Rendering.STR,
-    "!r": Rendering.REPR,
-    "!a": Rendering.REPR,
-})
+CONVERTERS: Final = FrozenOrderedDict[str, Rendering]((
+    ("str", Rendering.STR),
+    ("repr", Rendering.REPR),
+))
+FORMAT_CONVERSIONS: Final = FrozenOrderedDict[str, Rendering]((
+    ("!s", Rendering.STR),
+    ("!r", Rendering.REPR),
+    ("!a", Rendering.REPR),
+))
 SELF_DOCUMENTING: Final = "="
 UNBOUND_DECORATORS: Final = FrozenOrderedSet(("staticmethod", "classmethod"))
 PROPERTY_DECORATOR: Final = "property"

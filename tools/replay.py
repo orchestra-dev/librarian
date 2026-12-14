@@ -319,7 +319,7 @@ def _in_tree(
     launch = Launch(
         command=FrozenList(command),
         cwd=context.scratch.tree,
-        environment=context.environment | FrozenOrderedDict(extra),
+        environment=context.environment | FrozenOrderedDict.of(extra),
         log=context.scratch.logs / log,
     )
     return _run(launch, deadline=context.deadline)

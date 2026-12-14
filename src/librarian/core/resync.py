@@ -213,7 +213,7 @@ def resynced(
                 added=FrozenList((edge.dst, edge) for edge in edges),
             ),
         ),
-        digests=FrozenOrderedDict(digests),
+        digests=FrozenOrderedDict.of(digests),
         provenance=session.provenance,
         manifests=configs.manifests,
     )
