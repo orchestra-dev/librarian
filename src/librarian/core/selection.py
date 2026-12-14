@@ -756,12 +756,6 @@ def unknown_names(
     )
 
 
-def _walks_edges(selection: Selection) -> bool:
-    return isinstance(selection, Uses | UsedBy) or any(
-        map(_walks_edges, _inner(selection))
-    )
-
-
 def _path_of(node: Node) -> RepoPath:
     match node:
         case File(path=path):
@@ -781,8 +775,6 @@ def unparsed_in(
 ) -> Unparsed | None:
     if not errors:
         return None
-    if _walks_edges(selection):
-        return Unparsed(path=next(iter(errors)))
     found = (
         path
         for node in select(selection, tree=tree, graph=graph)

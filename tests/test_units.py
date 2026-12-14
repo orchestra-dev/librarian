@@ -556,6 +556,14 @@ def test_units_reading_a_file_with_a_syntax_error_are_unparsed() -> None:
     assert isinstance(_spanning(keys, _in(keys, "a.py")), str)
 
 
+def test_a_syntax_error_outside_a_units_support_leaves_its_key() -> None:
+    clean = _interfaced(_keys())
+    broken = _interfaced(_keys(syntax_errors=(APP,)))
+    assert broken == clean | FrozenOrderedDict((
+        (APP, Unparsed(path=repo_path(APP))),
+    ))
+
+
 def _changed(
     *edits: tuple[str, str], edges: Sequence[Edge] = NO_EDGES
 ) -> FrozenOrderedSet[str]:
