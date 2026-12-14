@@ -1,7 +1,13 @@
 from functools import partial, reduce
 from itertools import accumulate, compress, pairwise, repeat
 from typing import final
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -29,7 +35,11 @@ def _gathered[K](keys: Iterable[K], *, mask: Callable[[K], int]) -> int:
 
 def _round(masks: Masks, *, successors: Mapping[int, FrozenList[int]]) -> Masks:
     return FrozenOrderedDict(
-        (at, masks[at] | _gathered(targets, mask=lambda each: masks[each]))
+        (
+            at,
+            masks.get(at, 0)
+            | _gathered(targets, mask=lambda each: masks.get(each, 0)),
+        )
         for at, targets in successors.items()
     )
 
@@ -64,7 +74,7 @@ def closures(order: Sequence[SymbolId], *, links: Links) -> Closures:
             (symbol, 1 << bit) for symbol, bit in at.items()
         ),
         masks=FrozenOrderedDict(
-            (symbol, masks[bit]) for symbol, bit in at.items()
+            (symbol, masks.get(bit, 0)) for symbol, bit in at.items()
         ),
         links=links,
     )
@@ -80,11 +90,11 @@ def _reached(seed: SymbolId, *, closures: Closures) -> int:
     )
 
 
-def closure(seeds: Iterable[SymbolId], *, closures: Closures) -> int:
+def closure(seeds: Collection[SymbolId], *, closures: Closures) -> int:
     return _gathered(seeds, mask=partial(_reached, closures=closures))
 
 
-def own(symbols: Iterable[SymbolId], *, closures: Closures) -> int:
+def own(symbols: Collection[SymbolId], *, closures: Closures) -> int:
     bits = closures.bits
     return _gathered(symbols, mask=lambda symbol: bits.get(symbol, 0))
 
@@ -97,6 +107,6 @@ def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
 def by_path(closures: Closures) -> FrozenOrderedDict[RepoPath, int]:
     grouped = group(FrozenList((each.path, each) for each in closures.order))
     return FrozenOrderedDict(
-        (path, own(grouped[path], closures=closures))
-        for path in sorted(grouped)
+        (path, own(symbols, closures=closures))
+        for path, symbols in sorted(grouped.items())
     )

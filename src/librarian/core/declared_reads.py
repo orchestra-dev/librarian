@@ -248,7 +248,7 @@ def _covered(target: Target, *, closures: Closures) -> int:
         case _:
             parts = target.parts
             return own(
-                (
+                FrozenList(
                     symbol
                     for symbol in closures.order
                     if symbol.path.parts[: len(parts)] == parts
@@ -274,7 +274,7 @@ def reach_of(snapshot: Snapshot) -> Reach:
         names=names,
         declaring=own(declared, closures=forward),
         quoting=own(
-            (
+            FrozenList(
                 symbol
                 for symbol, literals in snapshot.literals.items()
                 if _quoted(literals, names=names)
@@ -335,7 +335,7 @@ def declared_reaching(symbol: SymbolId, *, reach: Reach) -> int:
 def _reaching(found: int, *, reach: Reach) -> int:
     backward, covering = reach.backward, reach.covering
     more = closure(
-        (
+        FrozenList(
             by
             for by, targets in reach.snapshot.declarations.reads.items()
             if not own((by,), closures=backward) & found

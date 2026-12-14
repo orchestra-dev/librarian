@@ -374,7 +374,7 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
         if names is not None
         else None,
         defined=own(
-            (each.id for each in graph.defines.get(file.path, ())),
+            FrozenList(each.id for each in graph.defines.get(file.path, ())),
             closures=reach.forward,
         ),
     )
@@ -391,7 +391,9 @@ def keying(snapshot: Snapshot) -> Keying:
             if isinstance(node, File) and pytest_file(node)
         ),
         toplevels=own(
-            (each for each in forward.order if each.qualname == TOPLEVEL),
+            FrozenList(
+                each for each in forward.order if each.qualname == TOPLEVEL
+            ),
             closures=forward,
         ),
     )

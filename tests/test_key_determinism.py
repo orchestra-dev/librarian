@@ -10,6 +10,7 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core import units
 from librarian.core.indexers import SEPARATOR
@@ -309,14 +310,14 @@ def _used(
     clone: Path,
     *,
     base: Path,
-    environment: FrozenOrderedDict[str, str],
+    environment: Mapping[str, str],
 ) -> Keyed:
     used = _cloned(origin, clone)
     _detoured(used)
     _ = _keyed(used, environment)
     _ = _record(
         used,
-        environment=environment
+        environment=FrozenOrderedDict.of(environment)
         | FrozenOrderedDict((
             ("SHOP_MODE", "fast"),
             ("PYTEST_ADDOPTS", REVERSED),
@@ -379,12 +380,10 @@ def _edited(origin: Path, clone: Path, environment: Mapping[str, str]) -> Keyed:
     return _keyed(clone, environment)
 
 
-def _outcomes(
-    clone: Path, environment: FrozenOrderedDict[str, str]
-) -> Outcomes:
+def _outcomes(clone: Path, environment: Mapping[str, str]) -> Outcomes:
     found = _record(
         clone,
-        environment=environment
+        environment=FrozenOrderedDict.of(environment)
         | FrozenOrderedDict((("PYTEST_ADDOPTS", SAMPLED_RUN),)),
         captured=True,
     )
@@ -478,7 +477,7 @@ def _changed(before: Keyed, after: Keyed) -> FrozenOrderedSet[str]:
     )
 
 
-def _tests(labels: FrozenOrderedSet[str]) -> FrozenOrderedSet[str]:
+def _tests(labels: OrderedSet[str]) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(
         label
         for label in labels
