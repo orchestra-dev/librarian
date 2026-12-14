@@ -1,10 +1,11 @@
+from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.keys import NO_LOCK, Snapshot
+from librarian.core.keys import NO_LOCK, Snapshot, without_names
 from librarian.core.lockfiles import NO_ENVIRONMENT
 from librarian.core.packages import NO_PACKAGES
 from librarian.core.resync import (
@@ -76,12 +77,14 @@ def _resyncs_like_a_fresh_graph(
     assert changed == FrozenOrderedSet(repo_path(path) for path in edits)
     assert isinstance(changed, FrozenOrderedSet)
     rows = graph.changed_rows(changed, packages=NO_PACKAGES)
-    snapshot = Snapshot(
-        tree=repo.tree,
-        graph=before,
-        files=FrozenOrderedDict(),
-        pins=PINS,
-        literals=literals,
+    snapshot = without_names(
+        Snapshot(
+            tree=repo.tree,
+            graph=before,
+            files=FrozenOrderedDict(),
+            pins=PINS,
+            literals=literals,
+        )
     )
     after = resynced(
         snapshot,
@@ -92,7 +95,9 @@ def _resyncs_like_a_fresh_graph(
         ),
         environment=NO_ENVIRONMENT,
     )
-    assert after.graph == repo.graph_of()
+    assert after.graph == (
+        without_names(replace(snapshot, graph=repo.graph_of())).graph
+    )
     assert after.literals == graph.literals()
 
 

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final, NewType, final, override
 lazy from collections.abc import Mapping, Sequence
 
@@ -8,6 +9,7 @@ lazy from std.collections import OrderedSet
 from librarian.core import symbols
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
+from librarian.core.edges import Evidence
 from librarian.core.grouping import group
 from librarian.core.indexers import indexed
 from librarian.core.lockfiles import distribution_name
@@ -22,10 +24,11 @@ lazy from librarian.core.dependencies import (
     Requires,
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
+lazy from librarian.core.edges import Edge
 lazy from librarian.core.packages import DuplicatePackage, Manifest
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.selection import Graph
-lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree, InvalidPath
 
 Version = NewType("Version", str)
@@ -53,8 +56,10 @@ class Indexed:
 
 @final
 @record
-class NameMatched:
-    pass
+class NoIndex:
+    @override
+    def __str__(self) -> str:
+        return "no index is built for this checkout"
 
 
 @final
@@ -63,7 +68,7 @@ class Pins:
     key_format: str
     python: Version | None
     indexers: FrozenList[str]
-    index: Indexed | NameMatched
+    index: Indexed | NoIndex
 
 
 @final
@@ -134,6 +139,33 @@ class Snapshot:
             case found:
                 held = owner_of(found, line=line)
                 return held if held is not None else Untracked(path=file.path)
+
+
+type Edges = Mapping[SymbolId, OrderedSet[Edge]]
+
+
+def _resolved(
+    edges: Edges,
+) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]:
+    return FrozenOrderedDict(
+        (symbol, kept)
+        for symbol, found in edges.items()
+        if (
+            kept := FrozenOrderedSet(
+                edge for edge in found if edge.evidence is not Evidence.NAME
+            )
+        )
+    )
+
+
+def without_names(snapshot: Snapshot) -> Snapshot:
+    graph = snapshot.graph
+    return replace(
+        snapshot,
+        graph=replace(
+            graph, uses=_resolved(graph.uses), users=_resolved(graph.users)
+        ),
+    )
 
 
 def _indexed(path: RepoPath) -> bool:
@@ -246,7 +278,12 @@ def python_pin(data: bytes | None) -> Version | None:
 
 
 type KeyingRefused = (
-    InvalidPath | DuplicatePackage | IndexBehind | Unlocked | Misdeclared
+    InvalidPath
+    | DuplicatePackage
+    | NoIndex
+    | IndexBehind
+    | Unlocked
+    | Misdeclared
 )
 
 
