@@ -15,7 +15,6 @@ from librarian.core.closures import (
 from librarian.core.declarations import AlwaysRuns, Misdeclared
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import (
-    ROOT,
     SEPARATOR,
     Directory,
     File,
@@ -165,6 +164,13 @@ def _is_data(path: RepoPath, *, snapshot: Snapshot) -> bool:
     )
 
 
+def _anchors(directory: RepoPath) -> FrozenList[RepoPath]:
+    parts = directory.parts
+    return FrozenList(
+        RepoPath(parts=FrozenList(parts[:end])) for end in range(len(parts) + 1)
+    )
+
+
 def _named(
     pairs: OrderedSet[tuple[RepoPath, str]],
     *,
@@ -174,7 +180,7 @@ def _named(
     grown = FrozenOrderedSet(found) | FrozenOrderedSet(
         path
         for directory, literal in pairs
-        for anchor in (ROOT, directory, *found)
+        for anchor in (*_anchors(directory), *found)
         if (path := _resolved(anchor, literal=literal)) is not None
         and _is_data(path, snapshot=snapshot)
     )
