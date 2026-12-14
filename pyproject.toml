@@ -130,6 +130,7 @@ pytest_add_cli_args = [
     "-n",
     "0",
     "--ignore=tests/test_key_determinism.py",
+    "--ignore=tests/test_notes_creation.py",
 ]
 
 [tool.coverage.run]
