@@ -8,7 +8,12 @@ lazy from collections.abc import Callable, Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-from typeshed_client import InvalidStub, SearchContext, evaluate_expression_truthiness, get_search_context
+from typeshed_client import (
+    InvalidStub,
+    SearchContext,
+    evaluate_expression_truthiness,
+    get_search_context,
+)
 
 from librarian.core.imports import SOURCE_ROOT
 from librarian.core.python_bindings import ModuleSource, Point, point
@@ -68,10 +73,15 @@ def _parents(roots: Iterable[Path], name: str) -> FrozenList[Path]:
         _package(folder / name, stubs=folder / f"{name}-stubs")
         for folder in roots
     )
-    selected = next((package for package in packages if isinstance(package, _Package)), None)
+    selected = next(
+        (package for package in packages if isinstance(package, _Package)), None
+    )
     return (
-        selected.paths if selected is not None
-        else FrozenList(folder for folder in packages if isinstance(folder, Path))
+        selected.paths
+        if selected is not None
+        else FrozenList(
+            folder for folder in packages if isinstance(folder, Path)
+        )
     )
 
 
@@ -105,13 +115,15 @@ def _location(name: str, *, paths: Iterable[Path]) -> Path | None:
 def _parse(file: Path) -> Module | None:
     try:
         return parse(file.read_bytes(), filename=str(file))
-    except (OSError, SyntaxError, ValueError):
+    except OSError, SyntaxError, ValueError:
         return None
 
 
 def _branch(node: If, *, file: Path) -> bool | None:
     try:
-        return evaluate_expression_truthiness(node.test, ctx=_stubs(), file_path=file)
+        return evaluate_expression_truthiness(
+            node.test, ctx=_stubs(), file_path=file
+        )
     except InvalidStub:
         return None
 
@@ -122,7 +134,8 @@ def _branches(tree: Module, *, file: Path) -> FrozenOrderedDict[Point, bool]:
     return FrozenOrderedDict(
         (point(node), active)
         for node in walk(tree)
-        if isinstance(node, If) and (active := _branch(node, file=file)) is not None
+        if isinstance(node, If)
+        and (active := _branch(node, file=file)) is not None
     )
 
 
@@ -133,14 +146,15 @@ class _Sources:
     read: Callable[[Path], Module | None]
 
     def module(self, name: str) -> ModuleSource | None:
-        file = _location(name, paths=self.paths)
-        if file is None:
-            return None
-        tree = self.read(file)
-        if tree is None:
+        if not (
+            (file := _location(name, paths=self.paths))
+            and (tree := self.read(file))
+        ):
             return None
         return ModuleSource(
-            module=name, file=file, tree=tree,
+            module=name,
+            file=file,
+            tree=tree,
             standard=file.is_relative_to(_stubs().typeshed),
             branches=_branches(tree, file=file),
         )

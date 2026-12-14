@@ -1,9 +1,21 @@
-from ast import AsyncFunctionDef, Attribute, Call, ClassDef, FunctionDef, Global, Lambda, Module, Name, Nonlocal, expr
+from ast import (
+    AsyncFunctionDef,
+    Attribute,
+    Call,
+    ClassDef,
+    FunctionDef,
+    Global,
+    Lambda,
+    Module,
+    Name,
+    Nonlocal,
+    expr,
+)
 from dataclasses import replace
-from functools import cache
+from functools import cache, partial
 from itertools import chain
 from typing import Final, assert_never, final
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import FrozenOrderedSet
 from std.record import record
@@ -13,6 +25,7 @@ from librarian.core.python_bindings import (
     ClassBody,
     Declaration,
     Defined,
+    EnumMembers,
     Frame,
     Imported,
     ModuleBindings,
@@ -25,7 +38,11 @@ from librarian.core.python_bindings import (
 )
 from librarian.core.symbols import SymbolKind
 
-TYPE_FACTORIES: Final = FrozenOrderedSet(("TypeVar", "ParamSpec", "TypeVarTuple"))
+TYPE_FACTORIES: Final = FrozenOrderedSet((
+    "TypeVar",
+    "ParamSpec",
+    "TypeVarTuple",
+))
 TYPE_MODULES: Final = FrozenOrderedSet(("typing", "typing_extensions"))
 DEFERRED: Final = (FunctionDef, AsyncFunctionDef, Lambda)
 type ReadModule = Callable[[str], ModuleSource | None]
@@ -43,8 +60,14 @@ def _position(declaration: Declaration) -> Point:
     return declaration.at
 
 
-def _available(declarations: Iterable[Declaration], *, at: Point | None) -> Iterable[Declaration]:
-    return (declaration for declaration in declarations if at is None or declaration.at <= at)
+def _available(
+    declarations: Iterable[Declaration], *, at: Point | None
+) -> Iterator[Declaration]:
+    return (
+        declaration
+        for declaration in declarations
+        if at is None or declaration.at <= at
+    )
 
 
 def _resolved_module(name: str, *, read: ReadModule) -> ModuleBindings | None:
@@ -53,7 +76,9 @@ def _resolved_module(name: str, *, read: ReadModule) -> ModuleBindings | None:
 
 
 def _member_name(name: str) -> bool:
-    return not (name.startswith("__") or (name.startswith("_") and name.endswith("_")))
+    return not (
+        name.startswith("__") or (name.startswith("_") and name.endswith("_"))
+    )
 
 
 def _assigned(declaration: Declaration) -> bool:
@@ -64,7 +89,9 @@ def _assigned(declaration: Declaration) -> bool:
             return False
 
 
-def _enum_names(index: ModuleBindings, body: ClassBody) -> FrozenOrderedSet[str]:
+def _enum_names(
+    index: ModuleBindings, body: ClassBody
+) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(
         name
         for name, declarations in index.names(body.frame).items()
@@ -84,7 +111,7 @@ def _contains(fact: Resolved | None, names: Iterable[str]) -> bool:
 class SymbolKinds:
     def __init__(self, source: ModuleSource, *, read: ReadModule) -> None:
         self._index = indexed(source)
-        self._external = cache(lambda name: _resolved_module(name, read=read))
+        self._external = cache(partial(_resolved_module, read=read))
 
     def _module(self, name: str) -> ModuleBindings | None:
         if name == self._index.source.module:
@@ -104,22 +131,34 @@ class SymbolKinds:
         named = names.get(name, ())
         starred = names.get("*", ())
         for declaration in sorted(
-            _available(chain(named, starred), at=at), key=_position, reverse=True
+            _available(chain(named, starred), at=at),
+            key=_position,
+            reverse=True,
         ):
             if declaration.name != "*":
-                return _Found(value=self._defined(declaration.binding, frame, index=index, seen=seen))
-            if resolved := self._from_star(declaration.binding, name, seen=seen):
+                return _Found(
+                    value=self._defined(
+                        declaration.binding, frame, index=index, seen=seen
+                    )
+                )
+            if resolved := self._from_star(
+                declaration.binding, name, seen=seen
+            ):
                 return _Found(value=resolved)
         if named and not isinstance(frame.owner, (ClassDef, Module)):
             return _Found(value=None)
         return None
 
-    def _from_star(self, binding: Binding, name: str, *, seen: Visited) -> Resolved | None:
+    def _from_star(
+        self, binding: Binding, name: str, *, seen: Visited
+    ) -> Resolved | None:
         match binding:
             case Imported(module=module):
                 index = self._module(module)
                 if index is not None and index.exports(name):
-                    return self._imported(Imported(module=module, name=name), seen=seen)
+                    return self._imported(
+                        Imported(module=module, name=name), seen=seen
+                    )
             case _:
                 return None
         return None
@@ -130,14 +169,24 @@ class SymbolKinds:
         if target in seen:
             return None
         visited = seen | FrozenOrderedSet((target,))
-        if index := self._module(target.module):
-            if found := self._binding(target.name, index.root, index=index, at=None, seen=visited):
-                return found.value
+        if (index := self._module(target.module)) and (
+            found := self._binding(
+                target.name, index.root, index=index, at=None, seen=visited
+            )
+        ):
+            return found.value
         child = f"{target.module}.{target.name}"
-        return Imported(module=child) if self._module(child) is not None else None
+        return (
+            Imported(module=child) if self._module(child) is not None else None
+        )
 
     def _defined(
-        self, binding: Binding, frame: Frame, *, index: ModuleBindings, seen: Visited
+        self,
+        binding: Binding,
+        frame: Frame,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
     ) -> Resolved | None:
         match binding:
             case Imported():
@@ -150,37 +199,70 @@ class SymbolKinds:
                 assert_never(binding)
 
     def _assigned(
-        self, binding: Defined, frame: Frame, *, index: ModuleBindings, seen: Visited
+        self,
+        binding: Defined,
+        frame: Frame,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
     ) -> SymbolFact:
         fact = binding.fact
         if fact in seen:
             return fact
         visited = seen | FrozenOrderedSet((fact,))
         if isinstance(binding.value, Call):
-            maker = self._expression(binding.value.func, frame, index=index, seen=visited)
+            maker = self._expression(
+                binding.value.func, frame, index=index, seen=visited
+            )
             if _contains(maker, TYPE_FACTORIES):
                 return replace(fact, kind=SymbolKind.TYPE_PARAMETER)
         if binding.annotation is not None:
-            annotation = self._expression(binding.annotation, frame, index=index, seen=visited)
+            annotation = self._expression(
+                binding.annotation, frame, index=index, seen=visited
+            )
             if _contains(annotation, ("TypeAlias",)):
                 return replace(fact, kind=SymbolKind.ALIAS)
         return fact
 
     def _class(
-        self, fact: SymbolFact, node: ClassDef, *, index: ModuleBindings, seen: Visited
+        self,
+        fact: SymbolFact,
+        node: ClassDef,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
     ) -> SymbolFact:
         if fact in seen:
             return fact
-        if (body := index.classes.get(point(node))) is None:
-            return fact
-        if (
-            index.source.standard and fact.module == "enum" and fact.name == "Enum"
-        ) or any(
-            self._enum_base(base, body.frame, index=index, seen=seen | FrozenOrderedSet((fact,)))
-            for base in node.bases
-        ):
-            return replace(fact, enum_members=_enum_names(index, body))
-        return fact
+        match index.classes.get(point(node)):
+            case ClassBody() as body if self._inherits_enum(
+                fact, body, index=index, seen=seen
+            ):
+                return replace(
+                    fact,
+                    enumeration=EnumMembers(names=_enum_names(index, body)),
+                )
+            case _:
+                return fact
+
+    def _inherits_enum(
+        self,
+        fact: SymbolFact,
+        body: ClassBody,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
+    ) -> bool:
+        visited = seen | FrozenOrderedSet((fact,))
+        standard_enum = (
+            index.source.standard
+            and fact.module == "enum"
+            and fact.name == "Enum"
+        )
+        return standard_enum or any(
+            self._enum_base(base, body.frame, index=index, seen=visited)
+            for base in body.node.bases
+        )
 
     def _enum_base(
         self, node: expr, frame: Frame, *, index: ModuleBindings, seen: Visited
@@ -202,40 +284,74 @@ class SymbolKinds:
         if frame.parent is None:
             return None
         earlier = None if isinstance(frame.owner, DEFERRED) else at
-        return self._lexical(name, frame.parent, index=index, at=earlier, seen=seen)
+        return self._lexical(
+            name, frame.parent, index=index, at=earlier, seen=seen
+        )
 
     def _name(
         self, node: Name, frame: Frame, *, index: ModuleBindings, seen: Visited
     ) -> Resolved | None:
         for directive in index.directives.get(frame, ()):
             if node.id in directive.node.names:
-                return self._directed(node, frame, directive=directive.node, index=index, seen=seen)
-        if found := self._lexical(node.id, frame, index=index, at=point(node), seen=seen):
+                return self._directed(
+                    node,
+                    frame,
+                    directive=directive.node,
+                    index=index,
+                    seen=seen,
+                )
+        if found := self._lexical(
+            node.id, frame, index=index, at=point(node), seen=seen
+        ):
             return found.value
-        return self._imported(Imported(module="builtins", name=node.id), seen=seen)
+        return self._imported(
+            Imported(module="builtins", name=node.id), seen=seen
+        )
 
     def _directed(
-        self, node: Name, frame: Frame, *, directive: Global | Nonlocal, index: ModuleBindings, seen: Visited
+        self,
+        node: Name,
+        frame: Frame,
+        *,
+        directive: Global | Nonlocal,
+        index: ModuleBindings,
+        seen: Visited,
     ) -> Resolved | None:
-        here = self._binding(node.id, frame, index=index, at=point(node), seen=seen)
+        here = self._binding(
+            node.id, frame, index=index, at=point(node), seen=seen
+        )
         if here is not None and here.value is not None:
             return here.value
         target = index.root if isinstance(directive, Global) else frame.parent
-        if target is not None and (found := self._lexical(node.id, target, index=index, at=None, seen=seen)):
+        if target is not None and (
+            found := self._lexical(
+                node.id, target, index=index, at=None, seen=seen
+            )
+        ):
             return found.value
         return None
 
-    def _member(self, owner: SymbolFact, name: str, *, seen: Visited) -> Resolved | None:
+    def _member(
+        self, owner: SymbolFact, name: str, *, seen: Visited
+    ) -> Resolved | None:
         if index := self._module(owner.module):
             body = index.classes.get((owner.line, owner.column))
-            if body is not None and (found := self._binding(name, body.frame, index=index, at=None, seen=seen)):
+            if body is not None and (
+                found := self._binding(
+                    name, body.frame, index=index, at=None, seen=seen
+                )
+            ):
                 return found.value
         return None
 
-    def _attribute(self, owner: Resolved | None, name: str, *, seen: Visited) -> Resolved | None:
+    def _attribute(
+        self, owner: Resolved | None, name: str, *, seen: Visited
+    ) -> Resolved | None:
         match owner:
             case Imported(module=parent):
-                return self._imported(Imported(module=parent, name=name), seen=seen)
+                return self._imported(
+                    Imported(module=parent, name=name), seen=seen
+                )
             case SymbolFact():
                 return self._member(owner, name, seen=seen)
             case None:
@@ -256,12 +372,23 @@ class SymbolKinds:
                 return None
 
     def resolve(self, node: expr) -> SymbolFact | None:
-        use = self._index.uses.get(site(node))
-        if use is None:
-            return None
-        resolved = self._expression(use.node, use.frame, index=self._index, seen=FrozenOrderedSet())
-        return resolved if isinstance(resolved, SymbolFact) else None
+        if use := self._index.uses.get(site(node)):
+            resolved = self._expression(
+                use.node, use.frame, index=self._index, seen=FrozenOrderedSet()
+            )
+            return resolved if isinstance(resolved, SymbolFact) else None
+        return None
 
     def bound(self, name: str) -> SymbolFact | None:
-        found = self._binding(name, self._index.root, index=self._index, at=None, seen=FrozenOrderedSet())
-        return found.value if found is not None and isinstance(found.value, SymbolFact) else None
+        found = self._binding(
+            name,
+            self._index.root,
+            index=self._index,
+            at=None,
+            seen=FrozenOrderedSet(),
+        )
+        return (
+            found.value
+            if found is not None and isinstance(found.value, SymbolFact)
+            else None
+        )

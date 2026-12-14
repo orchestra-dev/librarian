@@ -2,7 +2,10 @@ lazy from ast import Module
 lazy from pathlib import Path
 
 from librarian.core.symbol_kinds import SymbolKinds
-from librarian.shell.infrastructure.python_sources import source_at, source_reader
+from librarian.shell.infrastructure.python_sources import (
+    source_at,
+    source_reader,
+)
 
 
 def symbol_kinds(tree: Module, *, file: Path, root: Path) -> SymbolKinds:
