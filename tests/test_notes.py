@@ -335,8 +335,8 @@ def test_a_sync_pushes_one_commit_however_many_notes_commits_it_carries(
     )
     first = _tip(clones.remote, RUNS)
     assert _pushed_commits(clones.remote, since=None) == 1
-    for value in range(THREE):
-        log.add(FrozenOrderedDict(((_about(clones.ours, "b"), value),)))
+    for later in range(THREE):
+        log.add(FrozenOrderedDict(((_about(clones.ours, "b"), later),)))
     _ = sync(
         clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
     )

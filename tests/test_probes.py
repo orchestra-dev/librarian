@@ -1,6 +1,8 @@
 from typing import Final
+lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 
 from librarian.core import units
 from librarian.core.digests import (
@@ -69,16 +71,16 @@ RUFF_CONFIGS: Final = FrozenOrderedSet((
 def _check(
     name: str,
     *,
-    configs: FrozenOrderedSet[Segment] = NO_NAMES,
-    scans: FrozenList[Scan] = NO_SCANS,
+    configs: OrderedSet[Segment] = NO_NAMES,
+    scans: Sequence[Scan] = NO_SCANS,
     reach: units.Reach = LOCAL,
 ) -> Check:
     return Check(
         tool=Tool(
             name=ToolName(name),
             version=Version("1"),
-            configs=configs,
-            scans=scans,
+            configs=FrozenOrderedSet(configs),
+            scans=FrozenList(scans),
         ),
         rule=RuleTool(id=name),
         config=FrozenList(),
@@ -95,9 +97,7 @@ PLAIN: Final = _check("plain")
 PYTEST: Final = _check("pytest", reach=Recorded())
 
 
-def _snapshot(
-    *added: tuple[str, str], removed: tuple[str, ...] = ()
-) -> Snapshot:
+def _snapshot(*added: tuple[str, str], removed: Sequence[str] = ()) -> Snapshot:
     texts = FrozenOrderedDict(
         (path, text)
         for path, text in (*TEXTS.items(), *added)
@@ -156,7 +156,7 @@ def _relinted(
 ) -> FrozenList[str]:
     old = _lint_keys(before or _snapshot(), check)
     new = _lint_keys(after, check)
-    return FrozenList(path for path in old if old[path] != new.get(path))
+    return FrozenList(path for path, key in old.items() if key != new.get(path))
 
 
 def _test_key(snapshot: Snapshot) -> UnitKey:

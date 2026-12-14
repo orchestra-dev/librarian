@@ -1,5 +1,7 @@
 lazy from pathlib import Path
 
+from std.collections import FrozenOrderedDict
+
 from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import blob_id
 from librarian.core.tree import FileTree
@@ -55,7 +57,10 @@ def test_edited_and_clean_files_read_as_the_same_kind_of_blob_id(
     tree = checkout.tree()
     assert isinstance(tree, FileTree)
     digests = checkout.digests(tree, status=checkout.status())
-    assert {str(path): found.content for path, found in digests.items()} == {
-        "edited.py": blob_id(b"y = 2\n"),
-        "kept.py": blob_id(b"x = 1\n"),
-    }
+    contents = FrozenOrderedDict(
+        (str(path), found.content) for path, found in digests.items()
+    )
+    assert contents == FrozenOrderedDict((
+        ("edited.py", blob_id(b"y = 2\n")),
+        ("kept.py", blob_id(b"x = 1\n")),
+    ))

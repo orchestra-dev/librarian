@@ -487,9 +487,7 @@ def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:
     keys.observe_fates(
         FrozenOrderedDict(((mutant, Killed(by=killer)),)), commit=Commit("c1")
     )
-    assert keys.kept(kept) == FrozenOrderedDict((
-        (killer, Killed(by=killer)),
-    ))
+    assert keys.kept(kept) == FrozenOrderedDict(((killer, Killed(by=killer)),))
 
 
 DOUBLED: Final = Change(replaced="value * 2", replacement="value / 2")

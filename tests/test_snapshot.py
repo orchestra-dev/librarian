@@ -1,4 +1,5 @@
 from typing import Final
+lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -60,7 +61,7 @@ LOCK: Final = lock_of(
 
 
 def _files(
-    sources: FrozenOrderedDict[str, bytes],
+    sources: Mapping[str, bytes],
 ) -> FrozenOrderedDict[RepoPath, FileDigest]:
     return FrozenOrderedDict(
         (repo_path(path), regular(blob_id(data)))
@@ -94,9 +95,9 @@ def test_an_index_missing_a_file_or_holding_a_removed_one_is_behind() -> None:
     built = index_meta(
         None,
         commands=INDEXED,
-        sources=FrozenOrderedDict(list(SOURCES.items())[:2]),
+        sources=FrozenOrderedDict(FrozenList(SOURCES.items())[:2]),
     )
-    removed = FrozenOrderedDict(list(SOURCES.items())[1:])
+    removed = FrozenOrderedDict(FrozenList(SOURCES.items())[1:])
     assert index_behind(built, files=_files(removed)) == IndexBehind(
         paths=FrozenList((repo_path("tests/test_a.py"), repo_path("src/a.py")))
     )
@@ -114,13 +115,14 @@ def test_mounted_dependency_files_are_outside_the_index_check() -> None:
 
 
 def test_a_lock_holds_every_version_of_a_package() -> None:
-    assert LOCK == FrozenOrderedDict((
+    expected = FrozenOrderedDict((
         (
             PackageName("ruff"),
             FrozenOrderedSet((Version("0.9.0"), Version("0.9.1"))),
         ),
         (PackageName("app"), FrozenOrderedSet[Version]()),
     ))
+    assert expected == LOCK
 
 
 def test_an_environment_the_lock_pins_is_locked() -> None:

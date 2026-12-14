@@ -33,9 +33,7 @@ def test_editing_one_node_changes_only_the_digests_above_it() -> None:
     edited = BODIES | FrozenOrderedDict[str, str]((("edited", "edited:2"),))
     after = _digested(edited)
     changed = FrozenOrderedSet(
-        node
-        for node, digest in after.items()
-        if before.get(node) != digest
+        node for node, digest in after.items() if before.get(node) != digest
     )
     assert changed == FrozenOrderedSet(("test", "caller", "edited", "cycle"))
 
