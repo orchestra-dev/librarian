@@ -80,16 +80,22 @@ def installed(root: Path, *, listing: Sequence[str]) -> FrozenList[Installed]:
 
 
 def _applies(edge: Requires) -> bool:
-    if edge.marker is None:
-        return True
+    match edge.marker:
+        case None:
+            return True
+        case marker:
+            return _evaluated(marker)
+
+
+def _evaluated(marker: str) -> bool:
     try:
-        return Marker(edge.marker).evaluate(NO_EXTRA)
+        return Marker(marker).evaluate(NO_EXTRA)
     except (
         InvalidMarker,
         UndefinedComparison,
         UndefinedEnvironmentName,
     ) as failed:
-        raise LockMarkerError(edge.marker) from failed
+        raise LockMarkerError(marker) from failed
 
 
 def applying(graph: LockGraph) -> LockGraph:

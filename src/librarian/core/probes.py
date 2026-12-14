@@ -111,7 +111,7 @@ def _module(path: RepoPath, *, root: RepoPath) -> FrozenList[Segment]:
             return FrozenList()
         case "__init__":
             return FrozenList(packages)
-        case str() as stem:
+        case stem:
             return FrozenList((*packages, Segment(stem)))
 
 
