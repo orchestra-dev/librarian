@@ -40,11 +40,11 @@ from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.infrastructure.index import (
-    CACHE_ENV,
     META,
     META_FILE,
     wire_index_meta,
 )
+from librarian.shell.infrastructure.shared.files import CACHE_ENV
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock
 from tests.fakes import CallLog

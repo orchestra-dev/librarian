@@ -1,8 +1,10 @@
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import field, replace
 from hashlib import sha256
+from pathlib import Path, PurePosixPath
 from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
-lazy from pathlib import Path, PurePath
+lazy from pathlib import PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -21,6 +23,7 @@ from librarian.core.claims import (
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
+from librarian.core.hermetic import InsideRepository
 from librarian.core.holds import HoldId
 from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
@@ -46,10 +49,12 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
+from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.keys import Key, KeySession
@@ -79,6 +84,7 @@ GRANTED: Final = ClaimResult(
     granted=FrozenList(), conflicts=FrozenList(), error=None
 )
 NO_PLAN: Final = IndexPlan(
+    project="app",
     setup=FrozenList(),
     commands=FrozenList(),
     missing=FrozenList(),
@@ -196,6 +202,21 @@ class FakeOutcomes:
         return FrozenOrderedDict((key, self._observed.get(key)) for key in keys)
 
 
+TREE_ROOT: Final = PurePosixPath("/trees/tree")
+
+
+@final
+@record
+class FakeTree:
+    root: PurePosixPath
+
+    def synced(self) -> TreeSync:
+        return TreeSync(root=Path(self.root), copied=0, removed=0)
+
+    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
+        return nullcontext(InsideRepository(path=PurePosixPath(self.root)))
+
+
 @final
 @record
 class FakeApplication:
@@ -222,6 +243,7 @@ class FakeApplication:
     )
     notes: FakeNotes = field(default_factory=FakeNotes)
     outcomes: FakeOutcomes = field(default_factory=FakeOutcomes)
+    tree: FakeTree = FakeTree(root=TREE_ROOT)
 
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)
@@ -814,11 +836,11 @@ class FakeIndex:
 
     def build(
         self,
-        _root: Path,
+        root: Path,
         /,
         *,
         snapshot: Callable[[], BuildSources],
         **_options: object,
     ) -> Build | None:
-        self.log.add("build", snapshot())
+        self.log.add("build", root, snapshot())
         return self.last_build()

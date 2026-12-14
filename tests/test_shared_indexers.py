@@ -16,12 +16,12 @@ from librarian.core.indexers import (
     IndexPlan,
 )
 from librarian.shell.infrastructure.index import (
-    Process,
     ProcessIndexer,
     SharedInstalls,
     indexer_cache,
     scip_python_patch,
 )
+from librarian.shell.infrastructure.shared.processes import Process
 
 PATCHED: Final = f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
 OTHER_PATCH: Final = "0" * 64
@@ -78,7 +78,9 @@ def _repo_indexer(
     tmp_path: Path, name: str, installer: CountingInstaller
 ) -> ProcessIndexer:
     database = tmp_path / name / ".git" / "librarian" / "graph.db"
-    indexer = ProcessIndexer.beside(database, installs=tmp_path / "shared")
+    indexer = ProcessIndexer.beside(
+        database, installs=tmp_path / "shared", venv=tmp_path / "venv"
+    )
     return replace(
         indexer,
         installs=replace(indexer.installs, install=installer),
@@ -176,6 +178,7 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
         _repo_indexer(tmp_path, name, installer).index(
             root,
             plan=IndexPlan(
+                project="app",
                 setup=FrozenList(),
                 commands=FrozenList((
                     f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",

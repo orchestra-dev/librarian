@@ -1,4 +1,5 @@
 import os
+from contextlib import AbstractContextManager
 from dataclasses import replace
 from typing import Protocol, final
 lazy from collections.abc import Iterable, Mapping
@@ -14,6 +15,7 @@ from librarian.core.reaches import unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
+lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.reaches import UnitKey
@@ -26,6 +28,10 @@ lazy from librarian.shell.application import OutcomeStore
 
 class SyncedGraph(Protocol):
     def synced(self) -> Synced: ...
+
+
+class Tree(Protocol):
+    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
 
 class Application(Protocol):
@@ -42,6 +48,9 @@ class Application(Protocol):
     def keys(
         self, *, since: Since | None = None
     ) -> KeySession | InvalidPath | DuplicatePackage: ...
+
+    @property
+    def tree(self) -> Tree: ...
 
 
 class Opener(Protocol):
@@ -95,6 +104,9 @@ class Keys:
                 return failed
             case session:
                 return replace(self, session=session, synced=synced)
+
+    def tree_run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
+        return self.librarian.tree.run()
 
     @property
     def key_format(self) -> str:

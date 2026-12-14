@@ -111,10 +111,12 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
     tree = ("src/a.py", "tests/data/repos/imports-rs/Cargo.toml")
     assert plan(
         tree,
+        project="app",
         installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=True,
         has_uv_lock=False,
     ) == IndexPlan(
+        project="app",
         setup=FrozenList(),
         commands=FrozenList(),
         missing=FrozenList((PYTHON,)),
@@ -141,6 +143,7 @@ def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:
 def _tsconfig(*files: str, has_tsconfig: bool) -> InferredTsconfig | None:
     return plan(
         files,
+        project="app",
         installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=has_tsconfig,
         has_uv_lock=False,
@@ -189,10 +192,12 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
     files = ("src/a.py", "app.ts", "Cargo.toml")
     assert plan(
         files,
+        project="app",
         installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=True,
         has_uv_lock=False,
     ) == IndexPlan(
+        project="app",
         setup=RUST.setup,
         commands=FrozenList((RUST.command,)),
         missing=FrozenList((PYTHON, TYPESCRIPT)),
@@ -201,10 +206,12 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
     )
     assert plan(
         files,
+        project="app",
         installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=True,
         has_uv_lock=False,
     ) == IndexPlan(
+        project="app",
         setup=FrozenList(),
         commands=FrozenList((PYTHON.command, TYPESCRIPT.command)),
         missing=FrozenList((RUST,)),
@@ -222,6 +229,7 @@ def test_python_reads_its_environment_only_in_the_uv_environment() -> None:
     assert (
         plan(
             ("a.py",),
+            project="app",
             installed=FrozenOrderedSet(),
             has_tsconfig=False,
             has_uv_lock=True,

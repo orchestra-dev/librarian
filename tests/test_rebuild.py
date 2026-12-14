@@ -34,6 +34,7 @@ def test_rebuild_names_each_missing_indexer(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     plan = IndexPlan(
+        project="app",
         setup=FrozenList(),
         commands=FrozenList(),
         missing=INDEXERS,

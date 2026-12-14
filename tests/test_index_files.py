@@ -36,7 +36,6 @@ from librarian.shell.infrastructure.index import (
     Detached,
     IndexFiles,
     Package,
-    Process,
     ProcessIndexer,
     PyrightFile,
     PythonEnvironment,
@@ -44,6 +43,7 @@ from librarian.shell.infrastructure.index import (
     TsconfigFile,
     TsconfigOptions,
 )
+from librarian.shell.infrastructure.shared.processes import Process
 from tests.fakes import CallLog
 from tests.scip_fixtures import (
     CALLER,
@@ -64,6 +64,8 @@ NO_SOURCES: Final = BuildSources(commit="abc", sources=FrozenOrderedDict())
 ONE: Final = index(doc("one.py"))
 TWO: Final = index(doc("two.py"))
 TYPESCRIPT: Final = index(doc("app.ts"))
+VENV: Final = "/trees/venv"
+IN_VENV: Final = FrozenOrderedDict({"UV_PROJECT_ENVIRONMENT": VENV})
 META_SOURCE: Final = b"""\
 type Ids = list[int]
 
@@ -139,6 +141,7 @@ def _indexer(
         installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
         workdir=tmp_path / "work",
         version=VERSION,
+        environment=IN_VENV,
         start=starter or _starter(tmp_path),
     )
 
@@ -159,6 +162,7 @@ def _project(tmp_path: Path) -> Path:
 
 def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
     return IndexPlan(
+        project="app",
         setup=FrozenList(setup),
         commands=FrozenList(commands),
         missing=FrozenList(),
@@ -171,7 +175,7 @@ def _process(root: Path, *arguments: str, captured: bool = False) -> Process:
     return Process(
         arguments=FrozenList(arguments),
         cwd=root,
-        environment=FrozenOrderedDict(),
+        environment=IN_VENV,
         captured=captured,
     )
 
@@ -193,10 +197,13 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
         database, override=str(tmp_path / "x.scip"), cache=cache
     )
     assert chosen == IndexFiles(path=tmp_path / "x.scip", cache=shared)
-    assert ProcessIndexer.beside(database, installs=cache) == ProcessIndexer(
+    assert ProcessIndexer.beside(
+        database, installs=cache, venv=Path(VENV)
+    ) == ProcessIndexer(
         installs=SharedInstalls(path=cache),
         workdir=tmp_path / "db" / "scip-python",
         version=version.VERSION,
+        environment=IN_VENV,
     )
 
 
@@ -282,7 +289,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
         tmp_path,
         FrozenOrderedDict({
             _process(root, "setup", "--fast"): Reply(),
-            _process(root, "first", "proj", OUTPUT, _part(tmp_path, 0)): Reply(
+            _process(root, "first", "app", OUTPUT, _part(tmp_path, 0)): Reply(
                 output=ONE
             ),
             _process(root, "second", OUTPUT, _part(tmp_path, 1)): Reply(
@@ -337,6 +344,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         }),
     )
     chosen = IndexPlan(
+        project="app",
         setup=FrozenList(),
         commands=FrozenList(("index {workdir} --output {output}",)),
         missing=FrozenList(),
@@ -392,6 +400,7 @@ def _failing_indexer(tmp_path: Path) -> ProcessIndexer:
         installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
         workdir=tmp_path / "work",
         version=VERSION,
+        environment=IN_VENV,
         start=_failing,
     )
 
@@ -648,13 +657,14 @@ def _built(
     return files.path.read_bytes()
 
 
-def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
+def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     tmp_path: Path,
 ) -> None:
     root = _project(tmp_path)
     work = str((tmp_path / "work").resolve())
     chosen = plan(
         ("pkg/mod.py",),
+        project="app",
         installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=False,
         has_uv_lock=True,
@@ -664,6 +674,15 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
     starter = _starter(
         tmp_path,
         FrozenOrderedDict({
+            _process(
+                root,
+                "uv",
+                "sync",
+                "--frozen",
+                "--all-packages",
+                "--all-groups",
+                "--quiet",
+            ): Reply(),
             _process(
                 root, *uv, *split(PYTHON_ENVIRONMENT), captured=True
             ): Reply(
@@ -688,7 +707,7 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
                 "--target-only",
                 f"{work}/checkout",
                 "--project-name",
-                "proj",
+                "app",
                 "--project-version",
                 "1.2.3",
                 OUTPUT,
@@ -709,6 +728,7 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     work = (tmp_path / "work").resolve()
     chosen = plan(
         ("web/app.ts",),
+        project="app",
         installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=False,
         has_uv_lock=False,
@@ -745,6 +765,7 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     root = _project(tmp_path)
     chosen = plan(
         ("Cargo.toml",),
+        project="app",
         installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=False,
         has_uv_lock=False,

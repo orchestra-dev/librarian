@@ -37,11 +37,13 @@ from librarian.shell.infrastructure.index import unwrapped
 from librarian.shell.interfaces.mcp import claim_view
 from tests.fakes import (
     EMPTY_INDEX,
+    TREE_ROOT,
     FakeGraph,
     FakeHolds,
     FakeIndex,
     FakeNotes,
     FakeOutcomes,
+    FakeTree,
     FakeWorktree,
     call,
 )
@@ -158,6 +160,7 @@ def _librarian(
         if index is not None
         else FakeIndex(stored=_billing_contents()),
         indexer=EMPTY_INDEX,
+        tree=FakeTree(root=TREE_ROOT),
         indexers=indexers,
     )
 
@@ -539,7 +542,9 @@ def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() ->
     ))
 
 
-def test_an_index_build_takes_the_indexed_sources_at_head() -> None:
+def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
+    None
+):
     index = FakeIndex(stored=NO_CONTENTS, present=False)
     worktree = FakeWorktree(
         ROOT, FrozenOrderedDict({**FILES, "README.md": "# billing\n"})
@@ -551,7 +556,26 @@ def test_an_index_build_takes_the_indexed_sources_at_head() -> None:
             (path, text.encode()) for path, text in FILES.items()
         ),
     )
-    assert index.log.calls == FrozenList((call("build", sources),))
+    assert index.log.calls == FrozenList((
+        call("build", Path(TREE_ROOT), sources),
+    ))
+
+
+def test_the_index_names_the_project_from_its_pyproject() -> None:
+    named = FakeWorktree(
+        ROOT,
+        FrozenOrderedDict({
+            **FILES,
+            "pyproject.toml": '[project]\nname = "billing"\n',
+        }),
+    )
+    assert _librarian(named, indexers="index").build_index().project == (
+        "billing"
+    )
+    unnamed = FakeWorktree(ROOT, FILES)
+    assert _librarian(unnamed, indexers="index").build_index().project == (
+        "project"
+    )
 
 
 def test_an_index_build_leaves_a_current_index_alone() -> None:

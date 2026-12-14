@@ -34,7 +34,10 @@ from librarian.core.units import (
     Whole,
 )
 from librarian.shell.application import INDEXER_ENV, Librarian, sync_notes
-from librarian.shell.infrastructure.index import Process, start_process
+from librarian.shell.infrastructure.shared.processes import (
+    Process,
+    start_process,
+)
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import RecordedIndex
 from tests.support import PYTHON, RECORDER

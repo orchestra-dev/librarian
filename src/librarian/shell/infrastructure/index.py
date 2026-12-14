@@ -18,7 +18,7 @@ from os import (
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from shutil import rmtree, which
-from subprocess import PIPE, SubprocessError, run
+from subprocess import SubprocessError
 from sys import executable
 from tempfile import mkdtemp
 from typing import Final, Protocol, assert_never, final, override
@@ -54,6 +54,7 @@ from librarian.core.indexers import (
     SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
     TSCONFIG,
+    UV_ENVIRONMENT,
     FailedBuild,
     Tool,
     dependency_identity,
@@ -78,8 +79,15 @@ from librarian.core.scip import (
 )
 from librarian.core.symbols import Span
 from librarian.shell.infrastructure.shared.files import (
+    cache_home,
     read_optional,
     stat_optional,
+    waiting,
+)
+from librarian.shell.infrastructure.shared.processes import (
+    Process,
+    Start,
+    start_process,
 )
 from librarian.shell.version import VERSION
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
@@ -374,8 +382,6 @@ STAMP_SEPARATOR: Final = ";"
 META_FILE: Final = "index.scip.json"
 STAGING: Final = "index.tmp"
 LOCK: Final = "index.lock"
-CACHE_ENV: Final = "XDG_CACHE_HOME"
-HOME_CACHE: Final = ".cache"
 DEPENDENCY_CACHE: Final = "librarian/deps"
 INDEXER_CACHE: Final = "librarian/indexers"
 NPM_CACHE: Final = "npm_config_cache"
@@ -412,35 +418,13 @@ LAUNCH: Final = (
 
 @final
 @record
-class Process:
-    arguments: FrozenList[str]
-    cwd: Path
-    environment: FrozenOrderedDict[str, str]
-    captured: bool
-
-
-@final
-@record
 class Detached:
     arguments: FrozenList[str]
     log: Path
     environment: FrozenOrderedDict[str, str]
 
 
-type Start = Callable[[Process], str]
 type Launch = Callable[[Detached], None]
-
-
-def start_process(process: Process) -> str:
-    finished = run(
-        process.arguments,
-        cwd=process.cwd,
-        check=True,
-        stdout=PIPE if process.captured else None,
-        text=True,
-        env=FrozenOrderedDict(environ) | process.environment,
-    )
-    return finished.stdout or ""
 
 
 def launch_detached(detached: Detached) -> None:
@@ -497,14 +481,6 @@ def _exclusive(lock: Path) -> Generator[bool]:
             yield False
             return
         yield True
-
-
-@contextmanager
-def _waiting(lock: Path) -> Generator[None]:
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with lock.open("ab") as held:
-        flock(held, LOCK_EX)
-        yield
 
 
 def available() -> FrozenOrderedSet[Tool]:
@@ -668,14 +644,18 @@ class ProcessIndexer:
     installs: SharedInstalls
     workdir: Path
     version: Version
+    environment: FrozenOrderedDict[str, str]
     start: Start = start_process
 
     @classmethod
-    def beside(cls, database: Path, *, installs: Path) -> ProcessIndexer:
+    def beside(
+        cls, database: Path, *, installs: Path, venv: Path
+    ) -> ProcessIndexer:
         return cls(
             installs=SharedInstalls(path=installs),
             workdir=database.with_name("scip-python"),
             version=VERSION,
+            environment=FrozenOrderedDict(((UV_ENVIRONMENT, str(venv)),)),
         )
 
     def _resolved(self, arguments: Sequence[str]) -> FrozenList[str]:
@@ -694,7 +674,7 @@ class ProcessIndexer:
             Process(
                 arguments=self._resolved(split(command)),
                 cwd=root,
-                environment=FrozenOrderedDict(),
+                environment=self.environment,
                 captured=captured,
             )
         )
@@ -794,7 +774,9 @@ class ProcessIndexer:
         self.index_target(
             root,
             plan=plan,
-            target=Target(source=root, project=root.name, version=self.version),
+            target=Target(
+                source=root, project=plan.project, version=self.version
+            ),
             output=output,
         )
 
@@ -803,7 +785,7 @@ class ProcessIndexer:
     ) -> None:
         replace(self, workdir=output.parent).index_target(
             root,
-            plan=dependency_plan(),
+            plan=dependency_plan(dependency.name),
             target=Target(
                 source=output.with_name(SOURCE),
                 project=dependency.name,
@@ -817,16 +799,12 @@ def _stat_stamp(found: stat_result) -> str:
     return f"{found.st_mtime_ns}:{found.st_size}"
 
 
-def _cache_base(environment: Mapping[str, str]) -> Path:
-    return Path(environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE))
-
-
 def dependency_cache(environment: Mapping[str, str]) -> Path:
-    return _cache_base(environment) / DEPENDENCY_CACHE
+    return cache_home(environment) / DEPENDENCY_CACHE
 
 
 def indexer_cache(environment: Mapping[str, str]) -> Path:
-    return _cache_base(environment) / INDEXER_CACHE
+    return cache_home(environment) / INDEXER_CACHE
 
 
 @final
@@ -921,7 +899,7 @@ class DependencyIndexes:
         self, root: Path, *, dependency: Dependency, indexer: Indexer
     ) -> bool:
         entry = self.entry(dependency)
-        with _waiting(entry / LOCK):
+        with waiting(entry / LOCK):
             return self._current(dependency) is not None or self._built(
                 root, dependency=dependency, indexer=indexer
             )

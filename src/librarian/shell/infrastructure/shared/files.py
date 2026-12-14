@@ -1,5 +1,12 @@
+from contextlib import contextmanager
+from fcntl import LOCK_EX, flock
+from pathlib import Path
+from typing import Final
+lazy from collections.abc import Generator, Mapping
 lazy from os import stat_result
-lazy from pathlib import Path
+
+CACHE_ENV: Final = "XDG_CACHE_HOME"
+HOME_CACHE: Final = ".cache"
 
 
 def read_optional(path: Path) -> bytes | None:
@@ -21,3 +28,15 @@ def lstat_optional(path: Path) -> stat_result | None:
         return path.lstat()
     except OSError:
         return None
+
+
+def cache_home(environment: Mapping[str, str]) -> Path:
+    return Path(environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE))
+
+
+@contextmanager
+def waiting(lock: Path) -> Generator[None]:
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("ab") as held:
+        flock(held, LOCK_EX)
+        yield
