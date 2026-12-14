@@ -1,9 +1,9 @@
 from typing import Final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.components import NO_MEMO, Merkle, merkle
+from librarian.core.components import merkle
 from librarian.core.keys import Key
 
 LINKS: Final = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
@@ -23,62 +23,35 @@ EVERY: Final = FrozenList(LINKS)
 
 
 def _digested(
-    bodies: Mapping[str, str],
-    *,
-    starts: FrozenList[str] = EVERY,
-    previous: FrozenOrderedDict[str, Key] = NO_MEMO,
-) -> Merkle[str]:
-    return merkle(
-        starts,
-        links=LINKS.__getitem__,
-        own=bodies.__getitem__,
-        previous=previous,
-    )
+    bodies: Mapping[str, str], *, starts: Sequence[str] = EVERY
+) -> FrozenOrderedDict[str, Key]:
+    return merkle(starts, edges=LINKS, owns=bodies)
 
 
-def _components(found: Merkle[str]) -> FrozenOrderedSet[FrozenOrderedSet[str]]:
-    return FrozenOrderedSet(
-        FrozenOrderedSet(sorted(each)) for each in found.hashed
-    )
-
-
-def test_editing_one_node_redigests_only_the_components_above_it() -> None:
+def test_editing_one_node_changes_only_the_digests_above_it() -> None:
     before = _digested(BODIES)
     edited = BODIES | FrozenOrderedDict[str, str]((("edited", "edited:2"),))
-    after = _digested(edited, previous=before.memo)
-    assert _components(after) == FrozenOrderedSet((
-        FrozenOrderedSet(("cycle", "edited")),
-        FrozenOrderedSet(("caller",)),
-        FrozenOrderedSet(("test",)),
-    ))
+    after = _digested(edited)
     changed = FrozenOrderedSet(
         node
-        for node, digest in after.digests.items()
-        if before.digests[node] != digest
+        for node, digest in after.items()
+        if before.get(node) != digest
     )
     assert changed == FrozenOrderedSet(("test", "caller", "edited", "cycle"))
 
 
-def test_an_unchanged_graph_redigests_nothing() -> None:
-    before = _digested(BODIES)
-    assert not _digested(BODIES, previous=before.memo).hashed
-
-
 def test_a_cycle_shares_one_digest() -> None:
-    found = _digested(BODIES).digests
-    assert found["edited"] == found["cycle"]
-    assert found["caller"] != found["edited"]
+    found = _digested(BODIES)
+    assert found.get("edited") == found.get("cycle")
+    assert found.get("caller") != found.get("edited")
 
 
 def test_digests_do_not_depend_on_where_the_walk_starts() -> None:
-    forward = _digested(BODIES).digests
-    backward = _digested(BODIES, starts=FrozenList(reversed(LINKS))).digests
-    assert all(backward[node] == digest for node, digest in forward.items())
+    forward = _digested(BODIES)
+    backward = _digested(BODIES, starts=FrozenList(reversed(LINKS)))
+    assert backward == forward
 
 
 def test_a_walk_digests_only_what_its_starts_reach() -> None:
     found = _digested(BODIES, starts=FrozenList(("other",)))
-    assert FrozenOrderedSet(found.digests) == FrozenOrderedSet((
-        "other",
-        "leaf",
-    ))
+    assert FrozenOrderedSet(found) == FrozenOrderedSet(("other", "leaf"))

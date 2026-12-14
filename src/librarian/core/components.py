@@ -3,56 +3,30 @@ from functools import partial, reduce
 from hashlib import sha256
 from json import dumps
 from typing import Final, final
-lazy from collections.abc import Callable, Hashable, Iterable
+lazy from collections.abc import Hashable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.keys import Key
 
-NO_MEMO: Final = FrozenOrderedDict[str, Key]()
-
-
-@final
-@record
-class Open:
-    index: int
-    depth: int
-
-
-@final
-@record
-class Closed:
-    digest: Key
-
-
-type Seen = Open | Closed | None
+NO_SUCCESSORS: Final = FrozenList[int]()
 
 
 @final
 @record
 class _Graph:
-    successors: FrozenList[FrozenList[int]]
-    owns: FrozenList[str]
-    previous: FrozenOrderedDict[str, Key]
-
-
-@final
-@record
-class _Digested:
-    document: str
-    digest: Key
-    members: FrozenList[int]
-    fresh: bool
+    successors: FrozenOrderedDict[int, FrozenList[int]]
+    owns: FrozenOrderedDict[int, str]
 
 
 @final
 @record
 class _State:
-    seen: FrozenList[Seen]
     entered: int
     stack: FrozenList[int]
-    digested: FrozenList[_Digested]
+    opened: FrozenOrderedDict[int, int]
+    closed: FrozenOrderedDict[int, Key]
 
 
 @final
@@ -62,171 +36,123 @@ class _Visited:
     low: int
 
 
-@final
-@record
-class Merkle[K: Hashable]:
-    digests: FrozenOrderedDict[K, Key]
-    memo: FrozenOrderedDict[str, Key]
-    hashed: FrozenList[FrozenOrderedSet[K]]
-
-
-def _linked[K: Hashable](
-    linked: FrozenOrderedDict[K, FrozenOrderedSet[K]],
-    *,
-    frontier: FrozenOrderedSet[K],
-    links: Callable[[K], Iterable[K]],
-) -> FrozenOrderedDict[K, FrozenOrderedSet[K]]:
-    found = linked | FrozenOrderedDict(
-        (node, FrozenOrderedSet(links(node))) for node in frontier
-    )
-    new = FrozenOrderedSet(
-        target
-        for node in frontier
-        for target in found[node]
-        if target not in found
-    )
-    if not new:
-        return found
-    return _linked(found, frontier=new, links=links)
-
-
-def _replaced(
-    seen: FrozenList[Seen], *, at: int, value: Seen
-) -> FrozenList[Seen]:
-    return FrozenList((*seen[:at], value, *seen[at + 1 :]))
-
-
 def _after(
-    members: Iterable[int], *, seen: FrozenList[Seen], graph: _Graph
+    members: Sequence[int], *, state: _State, graph: _Graph
 ) -> FrozenList[Key]:
     found = FrozenOrderedSet(
-        seen[target]
+        digest
         for member in members
-        for target in graph.successors[member]
+        for target in graph.successors.get(member, NO_SUCCESSORS)
+        if (digest := state.closed.get(target)) is not None
     )
-    return FrozenList(
-        sorted(
-            FrozenOrderedSet(
-                each.digest for each in found if isinstance(each, Closed)
-            )
-        )
-    )
+    return FrozenList(sorted(found))
 
 
-def _closed(state: _State, *, opened: Open, graph: _Graph) -> _State:
-    members = state.stack[opened.depth :]
+def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
+    members = state.stack[depth:]
+    leaving = FrozenOrderedSet(members)
     document = dumps(
         (
-            sorted(graph.owns[member] for member in members),
-            _after(members, seen=state.seen, graph=graph),
+            sorted(graph.owns.get(member, "") for member in members),
+            _after(members, state=state, graph=graph),
         ),
         separators=(",", ":"),
     )
-    known = graph.previous.get(document)
-    digest = (
-        known
-        if known is not None
-        else Key(sha256(document.encode()).hexdigest())
-    )
-    closed = Closed(digest=digest)
+    digest = Key(sha256(document.encode()).hexdigest())
     return _State(
-        seen=reduce(
-            lambda seen, member: _replaced(seen, at=member, value=closed),
-            members,
-            state.seen,
-        ),
         entered=state.entered,
-        stack=state.stack[: opened.depth],
-        digested=FrozenList((
-            *state.digested,
-            _Digested(
-                document=document,
-                digest=digest,
-                members=members,
-                fresh=known is None,
-            ),
-        )),
+        stack=state.stack[:depth],
+        opened=FrozenOrderedDict(
+            (node, index)
+            for node, index in state.opened.items()
+            if node not in leaving
+        ),
+        closed=state.closed
+        | FrozenOrderedDict((member, digest) for member in members),
     )
 
 
 def _edge(visited: _Visited, target: int, *, graph: _Graph) -> _Visited:
-    match visited.state.seen[target]:
-        case None:
-            inner = _visit(target, state=visited.state, graph=graph)
-            return replace(inner, low=min(visited.low, inner.low))
-        case Open(index=index):
+    state = visited.state
+    match state.opened.get(target):
+        case int() as index:
             return replace(visited, low=min(visited.low, index))
-        case _:
+        case _ if target in state.closed:
             return visited
+        case _:
+            inner = _visit(target, state=state, graph=graph)
+            return replace(inner, low=min(visited.low, inner.low))
 
 
 def _visit(node: int, *, state: _State, graph: _Graph) -> _Visited:
-    opened = Open(index=state.entered, depth=len(state.stack))
+    index, depth = state.entered, len(state.stack)
     entered = _State(
-        seen=_replaced(state.seen, at=node, value=opened),
-        entered=state.entered + 1,
+        entered=index + 1,
         stack=FrozenList((*state.stack, node)),
-        digested=state.digested,
+        opened=state.opened | FrozenOrderedDict(((node, index),)),
+        closed=state.closed,
     )
     visited = reduce(
         partial(_edge, graph=graph),
-        graph.successors[node],
-        _Visited(state=entered, low=opened.index),
+        graph.successors.get(node, NO_SUCCESSORS),
+        _Visited(state=entered, low=index),
     )
-    if visited.low < opened.index:
+    if visited.low < index:
         return visited
     return replace(
-        visited, state=_closed(visited.state, opened=opened, graph=graph)
+        visited, state=_closed(visited.state, depth=depth, graph=graph)
     )
 
 
 def _started(state: _State, start: int, *, graph: _Graph) -> _State:
-    if state.seen[start] is not None:
+    if start in state.opened or start in state.closed:
         return state
     return _visit(start, state=state, graph=graph).state
 
 
 def merkle[K: Hashable](
-    starts: Iterable[K],
+    starts: Sequence[K],
     *,
-    links: Callable[[K], Iterable[K]],
-    own: Callable[[K], str],
-    previous: FrozenOrderedDict[str, Key] = NO_MEMO,
-) -> Merkle[K]:
-    seeds = FrozenOrderedSet(starts)
-    linked = _linked(FrozenOrderedDict(), frontier=seeds, links=links)
-    nodes = FrozenList(linked)
-    index = FrozenOrderedDict((node, at) for at, node in enumerate(nodes))
+    edges: Mapping[K, FrozenOrderedSet[K]],
+    owns: Mapping[K, str],
+) -> FrozenOrderedDict[K, Key]:
+    nodes = FrozenOrderedSet((
+        *starts,
+        *edges,
+        *(target for targets in edges.values() for target in targets),
+    ))
+    ids = FrozenOrderedDict((node, at) for at, node in enumerate(nodes))
     graph = _Graph(
-        successors=FrozenList(
-            FrozenList(index[target] for target in linked[node])
-            for node in nodes
+        successors=FrozenOrderedDict(
+            (
+                at,
+                FrozenList(
+                    found
+                    for target in targets
+                    if (found := ids.get(target)) is not None
+                ),
+            )
+            for node, targets in edges.items()
+            if (at := ids.get(node)) is not None
         ),
-        owns=FrozenList(own(node) for node in nodes),
-        previous=previous,
+        owns=FrozenOrderedDict(
+            (at, own)
+            for node, own in owns.items()
+            if (at := ids.get(node)) is not None
+        ),
     )
     state = reduce(
         partial(_started, graph=graph),
-        (index[seed] for seed in seeds),
+        (at for start in starts if (at := ids.get(start)) is not None),
         _State(
-            seen=FrozenList[Seen](None for _ in nodes),
             entered=0,
             stack=FrozenList(),
-            digested=FrozenList(),
+            opened=FrozenOrderedDict(),
+            closed=FrozenOrderedDict(),
         ),
     )
-    return Merkle(
-        digests=FrozenOrderedDict(
-            (node, seen.digest)
-            for node, seen in zip(nodes, state.seen, strict=True)
-            if isinstance(seen, Closed)
-        ),
-        memo=FrozenOrderedDict(
-            (each.document, each.digest) for each in state.digested
-        ),
-        hashed=FrozenList(
-            FrozenOrderedSet(nodes[member] for member in each.members)
-            for each in state.digested
-            if each.fresh
-        ),
+    return FrozenOrderedDict(
+        (node, digest)
+        for node, at in ids.items()
+        if (digest := state.closed.get(at)) is not None
     )

@@ -1,6 +1,5 @@
 from dataclasses import asdict, replace
 from enum import StrEnum, auto
-from functools import partial
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
@@ -10,7 +9,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.components import Merkle, merkle
+from librarian.core.components import merkle
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.grouping import group
 from librarian.core.keys import Key
@@ -417,7 +416,7 @@ class _UnitDocument:
 class _SettingDocument:
     file: str
     path: str
-    digest: Digest
+    digest: Digest | None
 
 
 @final
@@ -620,27 +619,31 @@ class _ClosureDocument:
 
 def _lock_document(
     setting: Setting, *, aspect: Aspect, graph: Graph
-) -> tuple[str, str, Digest | None]:
-    digest = (
-        graph.configs.digest_of(setting)
+) -> _SettingDocument:
+    return _SettingDocument(
+        file=str(setting.file.path),
+        path=str(setting.path),
+        digest=graph.configs.digest_of(setting)
         if aspect is not Aspect.PRESENCE
-        else None
+        else None,
     )
-    return str(setting.file.path), str(setting.path), digest
 
 
-def _own(symbol_id: SymbolId, *, aspect: Aspect, snapshot: Snapshot) -> str:
+def _own(symbol: Symbol, *, aspect: Aspect, snapshot: Snapshot) -> str:
     graph = snapshot.graph
-    symbol = graph.by_id[symbol_id]
     locks = locked_settings(
         FrozenOrderedSet((symbol,)), tree=snapshot.tree, graph=graph
+    )
+    documents = FrozenList(
+        _lock_document(setting, aspect=aspect, graph=graph)
+        for setting in settings_of(locks)
     )
     return dumps(
         (
             _hashed(symbol, aspect=aspect, graph=graph),
-            sorted(
-                _lock_document(setting, aspect=aspect, graph=graph)
-                for setting in settings_of(locks)
+            FrozenList(
+                asdict(document)
+                for document in sorted(documents, key=_setting_order)
             ),
         ),
         separators=(",", ":"),
@@ -668,48 +671,75 @@ def _walked(
             _Walked(
                 over=_Over(relation=found.relation, aspect=read.aspect),
                 starts=rooted_starts(
-                    found,
-                    links=linking[found.relation],
-                    tree=tree,
-                    graph=graph,
+                    found, links=links, tree=tree, graph=graph
                 ),
-                links=linking[found.relation],
+                links=links,
             ),
         )
         for read, found in rooted_reads.items()
+        if (links := linking.get(found.relation)) is not None
     )
 
 
+def _reached(
+    reached: FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]],
+    *,
+    frontier: OrderedSet[SymbolId],
+    links: Links,
+) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]]:
+    fresh = FrozenOrderedDict((node, links(node)) for node in frontier)
+    found = reached | fresh
+    new = FrozenOrderedSet(
+        target
+        for targets in fresh.values()
+        for target in targets
+        if target not in found
+    )
+    if not new:
+        return found
+    return _reached(found, frontier=new, links=links)
+
+
+def _merkle(
+    walks: OrderedSet[_Walked], *, over: _Over, snapshot: Snapshot
+) -> FrozenOrderedDict[SymbolId, Key]:
+    starts = FrozenOrderedSet(start for each in walks for start in each.starts)
+    edges = _reached(
+        FrozenOrderedDict(), frontier=starts, links=next(iter(walks)).links
+    )
+    by_id = snapshot.graph.by_id
+    return merkle(
+        FrozenList(starts),
+        edges=edges,
+        owns=FrozenOrderedDict(
+            (node, _own(symbol, aspect=over.aspect, snapshot=snapshot))
+            for node in edges
+            if (symbol := by_id.get(node)) is not None
+        ),
+    )
+
 def _merkles(
     walked: Iterable[_Walked], *, snapshot: Snapshot
-) -> FrozenOrderedDict[_Over, Merkle[SymbolId]]:
+) -> FrozenOrderedDict[_Over, FrozenOrderedDict[SymbolId, Key]]:
     by_over = group(FrozenList((each.over, each) for each in walked))
     return FrozenOrderedDict(
-        (
-            over,
-            merkle(
-                (start for each in walks for start in each.starts),
-                links=next(iter(walks)).links,
-                own=partial(_own, aspect=over.aspect, snapshot=snapshot),
-            ),
-        )
+        (over, _merkle(walks, over=over, snapshot=snapshot))
         for over, walks in by_over.items()
     )
 
 
 def _closure_digest(
-    walked: _Walked, *, merkles: Mapping[_Over, Merkle[SymbolId]]
+    walked: _Walked,
+    *,
+    merkles: Mapping[_Over, FrozenOrderedDict[SymbolId, Key]],
 ) -> Key:
-    digests = merkles[walked.over].digests
-    return _digest(
-        _ClosureDocument(
-            components=FrozenList(
-                sorted(
-                    FrozenOrderedSet(digests[each] for each in walked.starts)
-                )
-            )
-        )
+    digests = merkles.get(walked.over, FrozenOrderedDict[SymbolId, Key]())
+    found = FrozenOrderedSet(
+        digest
+        for each in walked.starts
+        if (digest := digests.get(each)) is not None
     )
+    return _digest(_ClosureDocument(components=FrozenList(sorted(found))))
 
 
 def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
