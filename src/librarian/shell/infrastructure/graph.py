@@ -735,6 +735,7 @@ type ThirdPartyRows = Listed[ThirdPartyRow]
 THIRD_PARTY: Final = TypeAdapter[ThirdPartyRows](ThirdPartyRows)
 type ModuleRows = Listed[ModuleRow]
 MODULES: Final = TypeAdapter[ModuleRows](ModuleRows)
+PLUGINS: Final = TypeAdapter[tuple[PackageName, ...]](tuple[PackageName, ...])
 type FixtureRows = Listed[FixtureRow]
 FIXTURES: Final = TypeAdapter[FixtureRows](FixtureRows)
 type FixtureRequestRows = Listed[FixtureRequestRow]
@@ -1181,7 +1182,8 @@ def _resolved_rows(db: Connection) -> ImportRows:
 def _environment(
     db: Connection, *, listing: Sequence[str]
 ) -> Environment | None:
-    if _meta(db, key="environment") != dumps(listing):
+    plugins = _meta(db, key="plugins")
+    if _meta(db, key="environment") != dumps(listing) or plugins is None:
         return None
     modules = fetch(
         db,
@@ -1191,6 +1193,7 @@ def _environment(
     return Environment(
         listing=FrozenList(listing),
         modules=group(FrozenList((row.module, row.package) for row in modules)),
+        plugins=FrozenOrderedSet(PLUGINS.validate_json(plugins)),
     )
 
 
@@ -1204,6 +1207,7 @@ def _keep_environment(db: Connection, *, environment: Environment) -> None:
             for package in packages
         ),
     )
+    _set_meta(db, key="plugins", value=dumps(list(environment.plugins)))
     _set_meta(db, key="environment", value=dumps(environment.listing))
 
 

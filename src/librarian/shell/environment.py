@@ -11,10 +11,12 @@ from librarian.core.lockfiles import (
     Environment,
     distribution_name,
     module_distributions,
+    pytest_plugins,
 )
 
 VENV: Final = ".venv"
 DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
+PYTEST_PLUGINS: Final = "pytest11"
 
 
 def _installed(found: metadata.Distribution) -> Distribution:
@@ -23,6 +25,7 @@ def _installed(found: metadata.Distribution) -> Distribution:
         name=found.name,
         top_level=FrozenList(names.splitlines()) if names is not None else None,
         files=FrozenList(str(path) for path in found.files or ()),
+        plugin=bool(found.entry_points.select(group=PYTEST_PLUGINS)),
     )
 
 
@@ -36,14 +39,13 @@ def dist_infos(root: Path) -> FrozenList[str]:
 
 
 def environment(root: Path, *, listing: Sequence[str]) -> Environment:
+    distributions = FrozenList(
+        _installed(metadata.PathDistribution(root / found)) for found in listing
+    )
     return Environment(
         listing=FrozenList(listing),
-        modules=module_distributions(
-            FrozenList(
-                _installed(metadata.PathDistribution(root / found))
-                for found in listing
-            )
-        ),
+        modules=module_distributions(distributions),
+        plugins=pytest_plugins(distributions),
     )
 
 
