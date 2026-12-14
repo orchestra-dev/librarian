@@ -182,7 +182,7 @@ lazy from librarian.core.declarations import Literals
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.hermetic import InsideRepository, TreeRun, Unrunnable
+lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
@@ -456,7 +456,7 @@ class Index(Protocol):
 
 
 class Tree(Protocol):
-    def synced(self) -> TreeSync | InsideRepository: ...
+    def synced(self) -> TreeSync: ...
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
@@ -556,9 +556,7 @@ class Librarian:
             case checkout:
                 override = environment.get(DB_ENV)
                 path = checkout.graph_database(override)
-                tree = TrackedTree.of(
-                    checkout.repository, environment=environment
-                )
+                tree = TrackedTree.of(checkout.repository)
                 return cls(
                     checkout=checkout,
                     holds=HoldStore(path=checkout.holds_database(override)),
@@ -1238,16 +1236,12 @@ class Librarian:
         chosen = _index_plan(self)
         if not (index_stale(self, staged=()) or self._behind()):
             return chosen
-        match self.tree.synced():
-            case TreeSync() as synced:
-                _ = self.index.build(
-                    synced.root,
-                    plan=chosen,
-                    indexer=self.indexer,
-                    snapshot=self._build_sources,
-                )
-            case _:
-                pass
+        _ = self.index.build(
+            self.tree.synced().root,
+            plan=chosen,
+            indexer=self.indexer,
+            snapshot=self._build_sources,
+        )
         return chosen
 
 

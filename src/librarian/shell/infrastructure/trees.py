@@ -1,7 +1,6 @@
 from contextlib import contextmanager
-from hashlib import blake2b
 from importlib.resources import as_file, files
-from os import fsdecode, fspath
+from os import fspath
 from pathlib import Path, PurePosixPath
 from shlex import split
 from shutil import copyfile, rmtree
@@ -13,25 +12,22 @@ lazy from collections.abc import Generator, Iterable, Mapping
 lazy from os import stat_result
 
 from pydantic import TypeAdapter, ValidationError
-from pygit2 import GitError, IndexEntry, Repository, discover_repository
+from pygit2 import IndexEntry, Repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
-    InsideRepository,
     Scratch,
     TreeRun,
     Unrunnable,
-    stale_copies,
     tree_run,
 )
 from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.environment import installed, venv_listing
+from librarian.shell.infrastructure.checkout import STATE_DIR
 from librarian.shell.infrastructure.shared.files import (
-    cache_home,
-    claimed,
     lstat_optional,
     read_optional,
     waiting,
@@ -45,15 +41,12 @@ from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.keys import Interpreter
 
-TREES: Final = "librarian/trees"
-DIGEST_SIZE: Final = 8
+TREE: Final = "tree"
 GITLINK: Final = 0o160000
 EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
-CHECKOUT: Final = "checkout"
-LOCK: Final = "tree.lock"
 
 
 @final
@@ -100,16 +93,6 @@ def _tracked(repository: Repository) -> FrozenOrderedSet[str]:
     return _files(index)
 
 
-def _within_repository(path: Path) -> bool:
-    existing = next(
-        (folder for folder in (path, *path.parents) if folder.is_dir()), path
-    )
-    try:
-        return discover_repository(str(existing)) is not None
-    except GitError:
-        return True
-
-
 def _written(source: Path, *, staging: Path, found: stat_result) -> None:
     if S_ISLNK(found.st_mode):
         staging.symlink_to(source.readlink())
@@ -151,34 +134,6 @@ def _has_hypothesis(venv: Path) -> bool:
     return any(venv.glob(HYPOTHESIS))
 
 
-def _owner(copy: Path) -> PurePosixPath | None:
-    data = read_optional(copy / CHECKOUT)
-    return PurePosixPath(fsdecode(data)) if data else None
-
-
-def _present(checkout: PurePosixPath | None) -> bool:
-    return checkout is None or Path(checkout).is_dir()
-
-
-def _removed_copy(copy: Path) -> None:
-    with claimed(copy / LOCK) as free:
-        if free and not _present(_owner(copy)):
-            rmtree(copy, ignore_errors=True)
-
-
-def _swept(trees: Path) -> None:
-    owners = FrozenOrderedDict(
-        (copy.name, _owner(copy)) for copy in trees.iterdir() if copy.is_dir()
-    )
-    existing = FrozenOrderedSet(
-        checkout
-        for checkout in owners.values()
-        if checkout is not None and _present(checkout)
-    )
-    for name in stale_copies(owners, existing=existing):
-        _removed_copy(trees / name)
-
-
 @contextmanager
 def _scratch(runs: Path) -> Generator[Scratch]:
     runs.mkdir(parents=True, exist_ok=True)
@@ -192,10 +147,6 @@ def _scratch(runs: Path) -> Generator[Scratch]:
         rmtree(folder, ignore_errors=True)
 
 
-def _git_dir(repository: Repository) -> Path:
-    return Path(repository.path).resolve()
-
-
 @final
 @record
 class TrackedTree:
@@ -204,14 +155,10 @@ class TrackedTree:
     start: Start = start_process
 
     @classmethod
-    def of(
-        cls, repository: Repository, *, environment: Mapping[str, str]
-    ) -> TrackedTree:
-        git_dir = _git_dir(repository).as_posix()
-        digest = blake2b(git_dir.encode(), digest_size=DIGEST_SIZE).hexdigest()
+    def of(cls, repository: Repository) -> TrackedTree:
         return cls(
             repository=repository,
-            path=cache_home(environment) / TREES / digest,
+            path=Path(repository.path).resolve() / STATE_DIR / TREE,
         )
 
     @property
@@ -274,11 +221,6 @@ class TrackedTree:
         )
         _ = staging.replace(self._manifest)
 
-    def _named(self) -> None:
-        staging = self.path / "checkout.tmp"
-        _ = staging.write_bytes(fspath(_git_dir(self.repository)).encode())
-        _ = staging.replace(self.path / CHECKOUT)
-
     def _current(self) -> FrozenOrderedDict[str, stat_result]:
         workdir = Path(self.repository.workdir)
         return FrozenOrderedDict(
@@ -298,7 +240,6 @@ class TrackedTree:
         return Placed(path=path, stamp=_stamp(found)) if placed else None
 
     def _synced(self) -> TreeSync:
-        self._named()
         known = self._known()
         if not known:
             rmtree(self.root, ignore_errors=True)
@@ -322,14 +263,10 @@ class TrackedTree:
             )
         return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
 
-    def synced(self) -> TreeSync | InsideRepository:
-        if _within_repository(self.path):
-            return InsideRepository(path=PurePosixPath(self.path))
+    def synced(self) -> TreeSync:
         self.root.mkdir(parents=True, exist_ok=True)
-        with waiting(self.path / LOCK):
-            synced = self._synced()
-        _swept(self.path.parent)
-        return synced
+        with waiting(self.path / "tree.lock"):
+            return self._synced()
 
     def _environment(self) -> Path | EnvironmentFailed:
         arguments = FrozenList(split(UV_SYNC))
@@ -348,16 +285,10 @@ class TrackedTree:
             return EnvironmentFailed(command=arguments)
         return self.venv
 
-    def _ready(self) -> Path | Unrunnable:
-        match self.synced():
-            case InsideRepository() as inside:
-                return inside
-            case _:
-                return self._environment()
-
     @contextmanager
     def run(self) -> Generator[TreeRun | Unrunnable]:
-        match ready := self._ready():
+        _ = self.synced()
+        match ready := self._environment():
             case Path() as venv:
                 with (
                     _scratch(self.path / "runs") as scratch,
@@ -371,7 +302,7 @@ class TrackedTree:
                         if _has_hypothesis(venv)
                         else None,
                     )
-            case InsideRepository() | EnvironmentFailed() as failed:
+            case EnvironmentFailed() as failed:
                 yield failed
             case _:
                 assert_never(ready)

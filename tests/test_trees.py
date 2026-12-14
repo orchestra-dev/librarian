@@ -1,21 +1,16 @@
 from dataclasses import field
-from fcntl import LOCK_EX, flock
-from hashlib import blake2b
 from pathlib import Path, PurePosixPath
-from shutil import rmtree
 from typing import Final, final
 
 from hypothesis import settings
 from pygit2 import Repository
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
-    InsideRepository,
     Scratch,
     TreeRun,
-    stale_copies,
     tree_run,
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
@@ -69,13 +64,8 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
-def _tree(
-    root: Path, *, cache: Path, starts: Starts | None = None
-) -> TrackedTree:
-    found = TrackedTree.of(
-        Repository(root),
-        environment=FrozenOrderedDict((("XDG_CACHE_HOME", str(cache)),)),
-    )
+def _tree(root: Path, *, starts: Starts | None = None) -> TrackedTree:
+    found = TrackedTree.of(Repository(root))
     return TrackedTree(
         repository=found.repository,
         path=found.path,
@@ -99,20 +89,16 @@ def _synced(tree: TrackedTree) -> TreeSync:
     return synced
 
 
-def test_the_tree_lives_in_the_cache_home_under_its_git_dir(
-    tmp_path: Path,
-) -> None:
+def test_the_tree_lives_in_its_checkouts_git_dir(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
-    git_dir = (root / ".git").resolve().as_posix()
-    digest = blake2b(git_dir.encode(), digest_size=8).hexdigest()
-    assert tree.root == tmp_path / "cache" / "librarian/trees" / digest / "tree"
+    tree = _tree(root)
+    assert tree.root == (root / ".git").resolve() / "librarian/tree/tree"
     assert tree.venv == tree.root.with_name("venv")
 
 
 def test_a_sync_copies_only_the_tracked_files(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
+    tree = _tree(root)
     assert _synced(tree) == TreeSync(root=tree.root, copied=5, removed=0)
     assert _files(tree.root) == FrozenList((
         ".gitignore",
@@ -129,7 +115,7 @@ def test_a_sync_copies_only_the_tracked_files(tmp_path: Path) -> None:
 
 def test_a_sync_after_one_edit_copies_that_file_alone(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
+    tree = _tree(root)
     _ = _synced(tree)
     kept = (tree.root / "pkg/b.py").stat().st_ino
     assert _synced(tree) == TreeSync(root=tree.root, copied=0, removed=0)
@@ -144,7 +130,7 @@ def test_a_sync_prunes_what_left_the_index_and_its_empty_folders(
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
+    tree = _tree(root)
     _ = _synced(tree)
     index = Repository(root).index
     index.remove("pkg/b.py")
@@ -157,7 +143,7 @@ def test_a_sync_prunes_what_left_the_index_and_its_empty_folders(
 
 def test_a_lost_manifest_rebuilds_the_tree_from_scratch(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
+    tree = _tree(root)
     _ = _synced(tree)
     write_file(tree.root, "stray.py", "")
     _ = (tree.path / "tree.json").write_text("not json")
@@ -165,74 +151,11 @@ def test_a_lost_manifest_rebuilds_the_tree_from_scratch(tmp_path: Path) -> None:
     assert not (tree.root / "stray.py").exists()
 
 
-def test_a_sync_names_the_checkout_its_copy_belongs_to(
-    tmp_path: Path,
-) -> None:
-    root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
-    _ = _synced(tree)
-    named = (tree.path / "checkout").read_text()
-    assert named == (root / ".git").resolve().as_posix()
-
-
-def test_only_copies_whose_named_checkout_is_gone_are_stale() -> None:
-    owners = FrozenOrderedDict[str, PurePosixPath | None]((
-        ("gone", PurePosixPath("/gone/.git")),
-        ("kept", PurePosixPath("/kept/.git")),
-        ("unnamed", None),
-    ))
-    existing = FrozenOrderedSet((PurePosixPath("/kept/.git"),))
-    assert stale_copies(owners, existing=existing) == FrozenOrderedSet((
-        "gone",
-    ))
-
-
-def _deleted_checkout(tmp_path: Path, *, cache: Path) -> TrackedTree:
-    tree = _tree(_repo(tmp_path / "deleted"), cache=cache)
-    _ = _synced(tree)
-    rmtree(tmp_path / "deleted")
-    return tree
-
-
-def test_a_sync_removes_the_copies_of_checkouts_that_are_gone(
-    tmp_path: Path,
-) -> None:
-    cache = tmp_path / "cache"
-    gone = _deleted_checkout(tmp_path, cache=cache)
-    kept = _tree(_repo(tmp_path / "kept"), cache=cache)
-    _ = _synced(kept)
-    unnamed = gone.path.with_name("unnamed")
-    (unnamed / "tree").mkdir(parents=True)
-    current = _tree(_repo(tmp_path / "current"), cache=cache)
-    _ = _synced(current)
-    assert FrozenOrderedSet(
-        path.name for path in gone.path.parent.iterdir()
-    ) == (FrozenOrderedSet((kept.path.name, current.path.name, "unnamed")))
-
-
-def test_a_sync_leaves_a_gone_checkouts_copy_another_process_holds(
-    tmp_path: Path,
-) -> None:
-    cache = tmp_path / "cache"
-    gone = _deleted_checkout(tmp_path, cache=cache)
-    current = _tree(_repo(tmp_path / "current"), cache=cache)
-    with (gone.path / "tree.lock").open("rb") as held:
-        flock(held, LOCK_EX)
-        _ = _synced(current)
-    assert (gone.path / "tree.json").is_file()
-
-
-def test_a_tree_inside_a_repository_is_refused(tmp_path: Path) -> None:
-    root = _repo(tmp_path)
-    tree = _tree(root, cache=root / "cache")
-    assert tree.synced() == InsideRepository(path=PurePosixPath(tree.path))
-
-
 def test_a_tree_without_an_environment_resolves_no_interpreter(
     tmp_path: Path,
 ) -> None:
     starts = Starts()
-    tree = _tree(_repo(tmp_path), cache=tmp_path / "cache", starts=starts)
+    tree = _tree(_repo(tmp_path), starts=starts)
     assert tree.interpreter() is None
     assert not starts.log.calls
 
@@ -242,7 +165,7 @@ def test_the_interpreter_is_the_one_the_trees_environment_resolves(
 ) -> None:
     printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n"
     starts = Starts(printed=printed)
-    tree = _tree(_repo(tmp_path), cache=tmp_path / "cache", starts=starts)
+    tree = _tree(_repo(tmp_path), starts=starts)
     python = tree.venv / "bin/python"
     python.parent.mkdir(parents=True)
     python.touch()
@@ -281,7 +204,7 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
 ) -> None:
     root = _repo(tmp_path)
     starts = Starts()
-    tree = _tree(root, cache=tmp_path / "cache", starts=starts)
+    tree = _tree(root, starts=starts)
     found = _run(tree)
     assert starts.log.calls == FrozenList((
         call(
@@ -319,7 +242,7 @@ def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path)
-    tree = _tree(root, cache=tmp_path / "cache")
+    tree = _tree(root)
     installed = "lib/python3.15/site-packages/hypothesis-6.0.dist-info"
     (tree.venv / installed).mkdir(parents=True)
     found = _run(tree)
@@ -339,7 +262,7 @@ def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
 def test_a_run_whose_environment_fails_to_sync_says_so(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     starts = Starts(fails=True)
-    tree = _tree(root, cache=tmp_path / "cache", starts=starts)
+    tree = _tree(root, starts=starts)
     with tree.run() as found:
         assert found == EnvironmentFailed(command=UV_SYNC)
 
@@ -363,6 +286,7 @@ def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:
         ("PYTHONNOUSERSITE", "1"),
         ("PYTHONSAFEPATH", "1"),
         ("PYTHONPYCACHEPREFIX", "/s/pycache"),
+        ("GIT_CEILING_DIRECTORIES", "/t"),
         ("HYPOTHESIS_STORAGE_DIRECTORY", "/s/hypothesis"),
         ("PYTHONPATH", "/p"),
     ))
