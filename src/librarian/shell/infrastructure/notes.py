@@ -54,6 +54,7 @@ CONTENDED_SECONDS: Final = 60.0
 BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
+FANOUT: Final = 2
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
 KINDS: Final = (RUNS, OUTCOMES)
@@ -168,21 +169,45 @@ def _observed(text: str) -> FrozenList[Observed]:
     return FrozenList(each.observed for each in noted)
 
 
-def _texts(
-    repository: Repository, *, kind: Kind, abouts: OrderedSet[str]
-) -> FrozenOrderedDict[str, str]:
-    return _texts_at(
-        repository, tip=_tip(repository, ref=_ref(kind)), abouts=abouts
+def _noted_tree(repository: Repository, *, tip: Oid | None) -> Tree | None:
+    found = repository.get(tip) if tip is not None else None
+    return found.peel(Tree) if found is not None else None
+
+
+def _subtree(tree: Tree | None, *, head: str) -> Tree | None:
+    match tree[head] if tree is not None and head in tree else None:
+        case Tree() as found:
+            return found
+        case _:
+            return None
+
+
+def _found(
+    tree: Tree | None, *, abouts: Sequence[str]
+) -> Iterator[tuple[str, str, Object]]:
+    if tree is None:
+        return
+    flat = FrozenOrderedSet(about for about in abouts if about in tree)
+    for about in flat:
+        yield about, about, tree[about]
+    heads = group(
+        FrozenList(
+            (about[:FANOUT], about[FANOUT:])
+            for about in abouts
+            if about not in flat
+        )
     )
+    for head, rests in heads.items():
+        below = _found(_subtree(tree, head=head), abouts=FrozenList(rests))
+        for rest, path, entry in below:
+            yield f"{head}{rest}", f"{head}/{path}", entry
 
 
-def _texts_at(
-    repository: Repository, *, tip: Oid | None, abouts: OrderedSet[str]
+def _texts(
+    found: Iterable[tuple[str, str, Object]],
 ) -> FrozenOrderedDict[str, str]:
     return FrozenOrderedDict(
-        (path, entry.peel(Blob).data.decode())
-        for path, entry in _noted_before(repository, tip=tip)
-        if path in abouts
+        (about, entry.peel(Blob).data.decode()) for about, _, entry in found
     )
 
 
@@ -210,10 +235,12 @@ class Outcomes:
         self, keys: Iterable[Key]
     ) -> FrozenOrderedDict[Key, Noted | None]:
         wanted = FrozenOrderedDict((key, _about_key(key)) for key in keys)
+        tip = _tip(self.repository, ref=_ref(OUTCOMES))
         texts = _texts(
-            self.repository,
-            kind=OUTCOMES,
-            abouts=FrozenOrderedSet(wanted.values()),
+            _found(
+                _noted_tree(self.repository, tip=tip),
+                abouts=FrozenList(wanted.values()),
+            )
         )
         return FrozenOrderedDict(
             (key, agreed(_observed(texts.get(about, ""))))
@@ -274,15 +301,6 @@ def _appended(
     )
 
 
-def _noted_before(
-    repository: Repository, *, tip: Oid | None
-) -> Iterator[tuple[str, Object]]:
-    found = repository.get(tip) if tip is not None else None
-    return (
-        _leaves(found.peel(Tree), prefix="") if found is not None else iter(())
-    )
-
-
 def _replacing(
     notes: Mapping[str, str],
 ) -> Callable[[Mapping[str, str]], Mapping[str, str]]:
@@ -337,26 +355,30 @@ def _noted_once(
     notes: Callable[[Mapping[str, str]], Mapping[str, str]],
 ) -> None:
     ref = _ref(kind)
-    at = repository.references.get(ref)
-    tip = at.peel(Commit).id if at is not None else None
-    changed = notes(_texts_at(repository, tip=tip, abouts=abouts))
-    if not changed:
-        return
-    tree = repository.TreeBuilder()
-    for name, entry in _noted_before(repository, tip=tip):
-        if name not in changed:
-            tree.insert(name, entry.id, FileMode.BLOB)
-    for about, text in changed.items():
-        tree.insert(about, repository.create_blob(text), FileMode.BLOB)
-    commit = repository.create_commit(
-        None,
-        RECORDER,
-        RECORDER,
-        f"Note {kind.name}",
-        tree.write(),
-        list[Oid]((tip,) if tip is not None else ()),
-    )
-    _advanced(repository, ref=ref, at=tip, to=commit)
+    with repository.transaction() as moving:
+        moving.lock_ref(ref)
+        tip = _tip(repository, ref=ref)
+        noted = _noted_tree(repository, tip=tip)
+        found = FrozenList(_found(noted, abouts=FrozenList(abouts)))
+        changed = notes(_texts(found))
+        if not changed:
+            return
+        tree = (
+            repository.TreeBuilder(noted)
+            if noted is not None
+            else repository.TreeBuilder()
+        )
+        for about, text in changed.items():
+            tree.insert(about, repository.create_blob(text), FileMode.BLOB)
+        commit = repository.create_commit(
+            None,
+            RECORDER,
+            RECORDER,
+            f"Note {kind.name}",
+            tree.write(),
+            list[Oid]((tip,) if tip is not None else ()),
+        )
+        moving.set_target(ref, commit)
 
 
 def _noted_at_once(
