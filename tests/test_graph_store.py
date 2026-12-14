@@ -58,6 +58,7 @@ CALLS: Final = Edge(
     site=Site.BODY,
 )
 REPO: Final = "billing"
+TWO_HOPS: Final = 2
 IMPORTS: Final = "imports-py"
 TEST_FILE: Final = repo_path("tests/test_billing.py")
 
@@ -200,8 +201,8 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
     reach = graph.impact((TOTAL,))
     assert entry(reach, AMOUNT) == 1
-    assert entry(reach, symbol("billing.py::Invoice.vat")) == 2
-    assert entry(reach, TEST) == 2
+    assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
+    assert entry(reach, TEST) == TWO_HOPS
     assert FrozenOrderedSet(graph.impact((TOTAL,), depth=1)) == (
         FrozenOrderedSet((AMOUNT, REPORT))
     )
@@ -396,6 +397,22 @@ def test_a_reparsed_file_keeps_only_its_new_literals(tmp_path: Path) -> None:
         FrozenOrderedDict((("a.py", b'P = "x/y.json"\n'),)),
     )
     _ = stored(graph, FrozenOrderedDict((("a.py", b'P = "x/longer.json"\n'),)))
-    assert graph.literals() == FrozenOrderedDict((
+    assert graph.mentions().literals == FrozenOrderedDict((
         (symbol("a.py::P"), FrozenOrderedSet(("x/longer.json",))),
+    ))
+
+
+def test_a_reparsed_file_keeps_only_its_new_position_readers(
+    tmp_path: Path,
+) -> None:
+    graph = _store(
+        tmp_path / "graph.db",
+        FrozenOrderedDict((("a.py", b"def f():\n    return inspect\n"),)),
+    )
+    _ = stored(
+        graph,
+        FrozenOrderedDict((("a.py", b"def g():\n    return warnings\n"),)),
+    )
+    assert graph.mentions().position_readers == FrozenOrderedSet((
+        symbol("a.py::g"),
     ))

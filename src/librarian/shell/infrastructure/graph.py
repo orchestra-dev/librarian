@@ -41,7 +41,7 @@ from librarian.core.languages import Grammar, parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.recordings import CaseRecording, ModuleRecording, Recording
-from librarian.core.resync import ChangedRows, Synced
+from librarian.core.resync import ChangedRows, Mentions, Synced
 from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
@@ -99,7 +99,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ParsedFile, ReadFile
 
-SCHEMA_VERSION: Final = "21"
+SCHEMA_VERSION: Final = "22"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -159,6 +159,12 @@ CREATE TABLE IF NOT EXISTS graph_literals (
     PRIMARY KEY (src, literal)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_literals_path ON graph_literals(path);
+CREATE TABLE IF NOT EXISTS graph_position_readers (
+    src  TEXT PRIMARY KEY,
+    path TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS graph_position_readers_path
+    ON graph_position_readers(path);
 CREATE TABLE IF NOT EXISTS graph_imports (
     path   TEXT NOT NULL,
     target TEXT NOT NULL,
@@ -249,6 +255,7 @@ DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
 DROP TABLE IF EXISTS graph_literals;
+DROP TABLE IF EXISTS graph_position_readers;
 DROP TABLE IF EXISTS graph_imports;
 DROP TABLE IF EXISTS graph_resolved;
 DROP TABLE IF EXISTS graph_file_imports;
@@ -569,6 +576,12 @@ class LiteralRow:
 
 @final
 @record
+class PositionReaderRow:
+    src: WireId
+
+
+@final
+@record
 class SymbolImportRow:
     path: WirePath
     target: WireId
@@ -743,6 +756,8 @@ type NamePairRows = Listed[NamePair]
 NAME_PAIRS: Final = TypeAdapter[NamePairRows](NamePairRows)
 type LiteralRows = Listed[LiteralRow]
 LITERALS: Final = TypeAdapter[LiteralRows](LiteralRows)
+type PositionReaderRows = Listed[PositionReaderRow]
+POSITION_READERS: Final = TypeAdapter[PositionReaderRows](PositionReaderRows)
 type EdgeRows = Listed[EdgeRow]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
 type SymbolImportRows = Listed[SymbolImportRow]
@@ -879,6 +894,10 @@ def _forget(db: Connection, *, paths: Sequence[str]) -> None:
         listed,
     )
     _ = db.execute(
+        "DELETE FROM graph_position_readers WHERE path IN (SELECT value FROM json_each(?))",
+        listed,
+    )
+    _ = db.execute(
         "DELETE FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
         listed,
     )
@@ -948,6 +967,14 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
             (str(src), literal, str(path))
             for path, contents in found
             for src, literal in _owned_literals(contents)
+        ),
+    )
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_position_readers VALUES (?, ?)",
+        (
+            (str(src), str(path))
+            for path, contents in found
+            for src in contents.position_readers
         ),
     )
     _ = db.executemany(
@@ -1124,6 +1151,25 @@ def _literals(db: Connection, *, within: str | None) -> Literals:
         parameters=(within, within),
     )
     return group(FrozenList((row.src, row.literal) for row in rows))
+
+
+def _position_readers(
+    db: Connection, *, within: str | None
+) -> FrozenOrderedSet[SymbolId]:
+    rows = fetch(
+        db,
+        adapter=POSITION_READERS,
+        sql="SELECT src FROM graph_position_readers WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?)) ORDER BY src",
+        parameters=(within, within),
+    )
+    return FrozenOrderedSet(row.src for row in rows)
+
+
+def _mentions(db: Connection, *, within: str | None) -> Mentions:
+    return Mentions(
+        literals=_literals(db, within=within),
+        position_readers=_position_readers(db, within=within),
+    )
 
 
 def _fixture_uses(db: Connection) -> FrozenList[Edge]:
@@ -1490,9 +1536,9 @@ class GraphStore:
         with connect(self.path) as db:
             return _stored_symbols(db, within=None)
 
-    def literals(self) -> Literals:
+    def mentions(self) -> Mentions:
         with connect(self.path) as db:
-            return _literals(db, within=None)
+            return _mentions(db, within=None)
 
     def symbol_edges(self) -> FrozenList[Edge]:
         with connect(self.path) as db:
@@ -1535,7 +1581,7 @@ class GraphStore:
                 paths=FrozenOrderedSet(paths),
                 imports=_file_imports(db, within=within, packages=packages),
                 symbols=_stored_symbols(db, within=within),
-                literals=_literals(db, within=within),
+                mentions=_mentions(db, within=within),
                 touching=_touching(db, within=within),
                 fixtures=_fixture_uses(db),
             )

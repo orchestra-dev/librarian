@@ -98,6 +98,7 @@ from librarian.core.recordings import (
 )
 from librarian.core.resync import (
     Current,
+    Mentions,
     Since,
     carried,
     resynced,
@@ -179,7 +180,6 @@ lazy from librarian.core.claims import (
     Target,
     UnknownSymbol,
 )
-lazy from librarian.core.declarations import Literals
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -391,7 +391,7 @@ class SymbolGraph(Protocol):
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
-    def literals(self) -> Literals: ...
+    def mentions(self) -> Mentions: ...
 
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
@@ -825,6 +825,7 @@ class Librarian:
     ) -> Snapshot:
         rows = self.graph.file_imports(packages)
         built = self.index.built()
+        mentions = self.graph.mentions()
         return Snapshot(
             tree=tree,
             graph=Graph.of(
@@ -845,7 +846,8 @@ class Librarian:
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             ),
-            literals=self.graph.literals(),
+            literals=mentions.literals,
+            position_readers=mentions.position_readers,
         )
 
     def _pins(self, digests: Mapping[RepoPath, FileDigest]) -> Pins:

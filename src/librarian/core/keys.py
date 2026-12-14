@@ -44,6 +44,7 @@ type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
 KEY_FORMAT: Final = "5"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
+NO_READERS: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()
 NO_LOCK: Final = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]()
 INTERPRETER_PROBE: Final = (
     "import os, platform, sys; print(sys.implementation.name,"
@@ -163,6 +164,7 @@ class Snapshot:
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
     syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS
     literals: Literals = NO_LITERALS
+    position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS
     collection: CollectionSettings = DEFAULT_COLLECTION
 

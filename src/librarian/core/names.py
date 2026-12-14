@@ -17,6 +17,16 @@ from librarian.core.symbols import (
 lazy from librarian.core.symbols import ParsedSource
 
 CONTENTS: Final = FrozenOrderedSet(("string_content", "string_fragment"))
+POSITION_SOURCES: Final = FrozenOrderedSet((
+    "inspect",
+    "traceback",
+    "warnings",
+    "logging",
+    "_getframe",
+    "__code__",
+    "co_firstlineno",
+    "f_lineno",
+))
 SUBSTITUTIONS: Final = FrozenOrderedSet((
     "interpolation",
     "template_substitution",
@@ -87,3 +97,16 @@ def _literal(node: Node, *, spec: LanguageSpec) -> str | None:
 
 def literals(parsed: ParsedSource) -> Owned:
     return _owned(parsed, found=partial(_literal, spec=parsed.spec))
+
+
+def _position_source(node: Node, *, spec: LanguageSpec) -> str | None:
+    if node.type not in spec.identifier_types:
+        return None
+    found = text(node)
+    return found if found in POSITION_SOURCES else None
+
+
+def position_readers(parsed: ParsedSource) -> FrozenOrderedSet[SymbolId]:
+    toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
+    found = _owned(parsed, found=partial(_position_source, spec=parsed.spec))
+    return FrozenOrderedSet(src for src in found if src != toplevel)
