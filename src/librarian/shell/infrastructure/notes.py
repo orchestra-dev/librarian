@@ -13,7 +13,6 @@ from pygit2 import (
     KeypairFromAgent,
     Object,
     Oid,
-    Reference,
     RemoteCallbacks,
     Repository,
     Signature,
@@ -331,13 +330,20 @@ def _same_outcome(noted: Sequence[WireObserved], value: WireObserved) -> bool:
     )
 
 
+@final
+class MovedRefError(GitError):
+    def __init__(self, ref: str, *, expected: Oid | None) -> None:
+        super().__init__(f"{ref} moved on from {expected}")
+
+
 def _advanced(
-    repository: Repository, *, ref: str, at: Reference | None, to: Oid
+    repository: Repository, *, ref: str, expected: Oid | None, to: Oid
 ) -> None:
-    if at is None:
-        _ = repository.references.create(ref, to, force=False)
-    else:
-        at.set_target(to)
+    with repository.transaction() as moving:
+        moving.lock_ref(ref)
+        if _tip(repository, ref=ref) != expected:
+            raise MovedRefError(ref, expected=expected)
+        moving.set_target(ref, to)
 
 
 def _tried(write: Callable[[], None]) -> bool:
@@ -366,8 +372,7 @@ def _noted_once(
     notes: Callable[[Mapping[str, str]], Mapping[str, str]],
 ) -> None:
     ref = _ref(kind)
-    at = repository.references.get(ref)
-    tip = at.peel(Commit).id if at is not None else None
+    tip = _tip(repository, ref=ref)
     changed = notes(_texts_at(repository, tip=tip, abouts=abouts))
     if not changed:
         return
@@ -385,7 +390,7 @@ def _noted_once(
         tree.write(),
         list[Oid]((tip,) if tip is not None else ()),
     )
-    _advanced(repository, ref=ref, at=at, to=commit)
+    _advanced(repository, ref=ref, expected=tip, to=commit)
 
 
 def _noted_at_once(
@@ -567,10 +572,9 @@ def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
 
 def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     ref = _ref(kind)
-    at = repository.references.get(ref)
-    ours = at.peel(Commit).id if at is not None else None
+    ours = _tip(repository, ref=ref)
     if ours is None or repository.descendant_of(incoming, ours):
-        _advanced(repository, ref=ref, at=at, to=incoming)
+        _advanced(repository, ref=ref, expected=ours, to=incoming)
         return
     if ours == incoming or repository.descendant_of(ours, incoming):
         return
@@ -595,7 +599,7 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
         tree.write(),
         list[Oid]((ours, incoming)),
     )
-    _advanced(repository, ref=ref, at=at, to=commit)
+    _advanced(repository, ref=ref, expected=ours, to=commit)
 
 
 def _fetched(
