@@ -67,12 +67,18 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
     match words:
         case [_, git_dir, "ls-remote" | "fetch" | "push", *_]:
             return (
-                current.startswith((
-                    "tests/test_outcome_transport.py::",
-                    "tests/test_outcome_snapshots.py::",
-                    "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
-                    PR_AUTHORIZATION,
-                ))
+                (
+                    (
+                        current.startswith("tests/test_notes.py::")
+                        and "origin" in words
+                    )
+                    or current.startswith((
+                        "tests/test_outcome_transport.py::",
+                        "tests/test_outcome_snapshots.py::",
+                        "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+                        PR_AUTHORIZATION,
+                    ))
+                )
                 and Path(git).name in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")
             )
