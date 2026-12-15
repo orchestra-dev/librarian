@@ -1,4 +1,7 @@
-from typing import Final
+from functools import partial
+from itertools import chain, repeat
+from typing import Final, final
+lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 import pytest
@@ -35,6 +38,7 @@ OLD: Final = Key("only in old main")
 OBSERVATION: Final = Observed(outcome=Passed(), commit=holds.Commit("seen"))
 
 
+@final
 @record
 class Repositories:
     server: Repository
@@ -58,7 +62,7 @@ def repos(tmp_path: Path) -> Repositories:
     local = init_repository(tmp_path / "local")
     _ = local.remotes.create("origin", server.path)
     transport = SnapshotRemote(
-        repository=local, remote="origin", environment={}
+        repository=local, remote="origin", environment=FrozenOrderedDict()
     )
     pr_tree = local.TreeBuilder().write()
     local_main = local.create_commit(
@@ -158,7 +162,9 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
 
     clone = init_repository(tmp_path / "reader")
     fresh = SnapshotRemote(
-        repository=clone, remote=repos.server.path, environment={}
+        repository=clone,
+        remote=repos.server.path,
+        environment=FrozenOrderedDict(),
     )
     evidence = noted(
         clone, keys=(OLD, ONLY_PR, DROPPED, MERGED), sources=fresh.sources()
@@ -168,21 +174,21 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     assert not repos.server.lookup_reference(MAIN_REF).peel(Commit).parents
 
 
-def test_close_wins_against_first_publication(repos: Repositories) -> None:
-    checks = 0
+def _reply[T](replies: Iterator[Callable[[], T]]) -> T:
+    respond = next(replies)
+    return respond()
 
-    def current() -> Oid | None:
-        nonlocal checks
-        checks += 1
-        if checks != 1:
-            return None
+
+def test_close_wins_against_first_publication(repos: Repositories) -> None:
+    def close_then_report_stale_head() -> Oid:
         assert retire_pr(repos.transport, number=1, closed=lambda: True)
         return repos.pr_head
 
+    replies = chain((close_then_report_stale_head,), repeat(lambda: None))
     assert not publish_pr(
         repos.transport,
         number=1,
-        current=current,
+        current=partial(_reply, replies),
         plan=SnapshotPlan(revision=repos.pr_head, keys=(), observations=()),
     )
     assert repos.server.references.get(pr_ref(1)) is None
@@ -204,13 +210,7 @@ def test_close_without_merge_removes_only_its_pr(repos: Repositories) -> None:
 def test_newer_main_publication_wins_against_stale_writer(
     repos: Repositories,
 ) -> None:
-    checks = 0
-
-    def current() -> Oid:
-        nonlocal checks
-        checks += 1
-        if checks != 1:
-            return repos.merged
+    def publish_newer_then_report_stale_head() -> Oid:
         assert publish_main(
             repos.transport,
             current=lambda: repos.merged,
@@ -218,9 +218,12 @@ def test_newer_main_publication_wins_against_stale_writer(
         )
         return repos.main
 
+    replies = chain(
+        (publish_newer_then_report_stale_head,), repeat(lambda: repos.merged)
+    )
     assert not publish_main(
         repos.transport,
-        current=current,
+        current=partial(_reply, replies),
         plan=SnapshotPlan(
             revision=repos.main, keys=(OLD,), observations=(repos.observations,)
         ),
@@ -286,7 +289,9 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
     assert repos.server.references.get(LEGACY_REF) is None
     clone = init_repository(tmp_path / "reader")
     fresh = SnapshotRemote(
-        repository=clone, remote=(tmp_path / "remote").as_uri(), environment={}
+        repository=clone,
+        remote=(tmp_path / "remote").as_uri(),
+        environment=FrozenOrderedDict(),
     )
     evidence = noted(clone, keys=(MERGED, OLD), sources=fresh.sources())
     assert evidence[MERGED] == evidence[OLD] == OBSERVATION
@@ -309,26 +314,26 @@ def test_main_advance_inside_the_push_window_restores_evidence(
     _initial_main(repos)
     server = repos.server
     before = server.lookup_reference(MAIN_REF).peel(Commit)
-    checks = 0
 
-    def current() -> Oid:
-        nonlocal checks
-        live = server.lookup_reference("refs/heads/main").peel(Commit)
-        checks += 1
-        if checks == 1:
-            _ = server.create_commit(
-                "refs/heads/main",
-                RECORDER,
-                RECORDER,
-                "advance",
-                live.tree_id,
-                [live.id],
-            )
+    def live_head() -> Oid:
+        return server.lookup_reference("refs/heads/main").peel(Commit).id
+
+    def advance_then_report_stale_head() -> Oid:
+        live = server[live_head()].peel(Commit)
+        _ = server.create_commit(
+            "refs/heads/main",
+            RECORDER,
+            RECORDER,
+            "advance",
+            live.tree_id,
+            [live.id],
+        )
         return live.id
 
+    replies = chain((advance_then_report_stale_head,), repeat(live_head))
     assert not publish_main(
         repos.transport,
-        current=current,
+        current=partial(_reply, replies),
         plan=SnapshotPlan(
             revision=repos.main,
             keys=(ONLY_PR,),
@@ -345,13 +350,8 @@ def test_successor_keeps_evidence_while_stale_main_is_reconciling(
     repos: Repositories,
 ) -> None:
     _initial_main(repos)
-    checks = 0
 
-    def current() -> Oid:
-        nonlocal checks
-        checks += 1
-        if checks == 1:
-            return repos.main
+    def publish_successor() -> Oid:
         pending = noted(
             repos.transport.repository,
             keys=(OLD, ONLY_PR),
@@ -368,9 +368,10 @@ def test_successor_keeps_evidence_while_stale_main_is_reconciling(
         )
         return repos.merged
 
+    replies = iter((lambda: repos.main, publish_successor))
     assert not publish_main(
         repos.transport,
-        current=current,
+        current=partial(_reply, replies),
         plan=SnapshotPlan(
             revision=repos.main,
             keys=(ONLY_PR,),
@@ -410,17 +411,11 @@ def test_pr_close_inside_push_window_respects_merge_evidence(
     did_merge: bool,
 ) -> None:
     prior = _initial_pr(repos)
-    checks = 0
-
-    def current() -> Oid | None:
-        nonlocal checks
-        checks += 1
-        return repos.pr_head if checks == 1 else None
-
+    replies = chain((repos.pr_head,), repeat(None))
     assert not publish_pr(
         repos.transport,
         number=1,
-        current=current,
+        current=lambda: next(replies),
         merged=lambda: did_merge,
         plan=SnapshotPlan(
             revision=repos.pr_head,
@@ -429,7 +424,7 @@ def test_pr_close_inside_push_window_respects_merge_evidence(
         ),
     )
     ref = repos.server.references.get(pr_ref(1))
-    assert (None if ref is None else ref.peel(Commit).id) == (
+    assert (ref.peel(Commit).id if ref is not None else None) == (
         prior if did_merge else None
     )
 
@@ -438,17 +433,11 @@ def test_pr_update_inside_push_window_restores_evidence(
     repos: Repositories,
 ) -> None:
     prior = _initial_pr(repos)
-    checks = 0
-
-    def current() -> Oid:
-        nonlocal checks
-        checks += 1
-        return repos.pr_head if checks == 1 else repos.updated_pr
-
+    replies = chain((repos.pr_head,), repeat(repos.updated_pr))
     assert not publish_pr(
         repos.transport,
         number=1,
-        current=current,
+        current=lambda: next(replies),
         plan=SnapshotPlan(
             revision=repos.pr_head,
             keys=(ONLY_PR,),
@@ -495,12 +484,8 @@ def test_pr_reopened_during_retirement_keeps_its_evidence(
     repos: Repositories,
 ) -> None:
     prior = _initial_pr(repos)
-    checks = 0
-
-    def closed() -> bool:
-        nonlocal checks
-        checks += 1
-        return checks == 1
-
-    assert not retire_pr(repos.transport, number=1, closed=closed)
+    replies = chain((True,), repeat(object=False))
+    assert not retire_pr(
+        repos.transport, number=1, closed=lambda: next(replies)
+    )
     assert repos.server.lookup_reference(pr_ref(1)).peel(Commit).id == prior
