@@ -1,8 +1,9 @@
 from dataclasses import asdict, replace
 from enum import StrEnum, auto
+from functools import cache
 from hashlib import sha256
 from json import dumps
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, Protocol, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -407,15 +408,6 @@ class _UnitCheckDocument:
 
 @final
 @record
-class _UnitDocument:
-    check: _UnitCheckDocument
-    subject: FrozenList[str]
-    reads: FrozenList[Key]
-    pins: Key
-
-
-@final
-@record
 class _SettingDocument:
     file: str
     path: str
@@ -562,12 +554,15 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
+def _json(document: object) -> str:
+    return dumps(document, separators=(",", ":"))
+
+
 def _sha(document: object) -> Key:
-    encoded = dumps(document, separators=(",", ":")).encode()
-    return Key(sha256(encoded).hexdigest())
+    return Key(sha256(_json(document).encode()).hexdigest())
 
 
-def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
+def _digest(document: _ReadDocument | _Document) -> Key:
     return _sha(asdict(document))
 
 
@@ -816,15 +811,31 @@ def _closure_digest(
     return _sha(FrozenList(sorted(found)))
 
 
-def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
-    return _digest(
-        _UnitDocument(
-            check=_unit_check(unit.check),
-            subject=_unit_subject(unit.subject),
-            reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-            pins=_pins_digest(pins),
+class UnitKeyer(Protocol):
+    def __call__(self, unit: Unit, *, reads: Sequence[Key]) -> Key: ...
+
+
+def unit_keyer(pins: Pins) -> UnitKeyer:
+    pinned = _json(_pins_digest(pins))
+
+    @cache
+    def check_document(check: Check) -> str:
+        return _json(asdict(_unit_check(check)))
+
+    def key(unit: Unit, *, reads: Sequence[Key]) -> Key:
+        subject = _json(_unit_subject(unit.subject))
+        digests = _json(sorted(FrozenOrderedSet(reads)))
+        document = (
+            f'{{"check":{check_document(unit.check)},"subject":{subject},'
+            f'"reads":{digests},"pins":{pinned}}}'
         )
-    )
+        return Key(sha256(document.encode()).hexdigest())
+
+    return key
+
+
+def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
+    return unit_keyer(pins)(unit, reads=reads)
 
 
 def read_digests(
