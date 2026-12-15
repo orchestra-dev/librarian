@@ -54,7 +54,7 @@ def _fixed(start: Masks, *, step: Callable[[Masks], Masks]) -> Masks:
 
 
 @lru_cache(maxsize=DIRECTIONS)
-def _masks(successors: FrozenOrderedDict[int, FrozenList[int]]) -> Masks:
+def _masks(successors: Mapping[int, FrozenList[int]]) -> Masks:
     return _fixed(
         FrozenOrderedDict((bit, 1 << bit) for bit in successors),
         step=lambda masks: _round(masks, successors=successors),
