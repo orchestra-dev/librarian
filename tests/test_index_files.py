@@ -42,6 +42,7 @@ from librarian.shell.infrastructure.index import (
     TsconfigFile,
     TsconfigOptions,
 )
+from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.processes import Process
 from tests.fakes import CallLog
 from tests.scip_fixtures import (
@@ -192,14 +193,19 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     cache = tmp_path / "deps"
     shared = DependencyIndexes(path=cache)
     default = IndexFiles.beside(database, override=None, cache=cache)
+    documents = database.with_suffix(".scip-documents.db")
     assert default == IndexFiles(
-        path=tmp_path / "db" / "index.scip", cache=shared
+        path=tmp_path / "db" / "index.scip",
+        cache=shared,
+        documents_db=documents,
     )
     assert IndexFiles.beside(database, override="", cache=cache) == default
     chosen = IndexFiles.beside(
         database, override=str(tmp_path / "x.scip"), cache=cache
     )
-    assert chosen == IndexFiles(path=tmp_path / "x.scip", cache=shared)
+    assert chosen == IndexFiles(
+        path=tmp_path / "x.scip", cache=shared, documents_db=documents
+    )
     assert ProcessIndexer.beside(
         database, installs=cache, venv=Path(VENV)
     ) == ProcessIndexer(
@@ -274,6 +280,28 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     contents = files.contents()
     assert contents.meta == meta
     assert contents.edges
+
+
+def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
+    database = tmp_path / "documents.db"
+    files = replace(_files(tmp_path), documents_db=database)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(ONE)
+    _ = files.contents()
+    with transaction(database) as db:
+        _ = db.execute(
+            "CREATE TRIGGER keep_document BEFORE INSERT ON scip_documents_v1 "
+            "WHEN EXISTS (SELECT 1 FROM scip_documents_v1 WHERE digest = NEW.digest) "
+            "BEGIN SELECT RAISE(ABORT, 'decoded an unchanged document'); END"
+        )
+    _ = files.path.write_bytes(ONE + TWO)
+    assert files.contents() == replace(files, documents_db=None).contents()
+    _ = files.path.write_bytes(TWO)
+    _ = files.contents()
+    with transaction(database) as db:
+        assert db.execute(
+            "SELECT count(*) FROM scip_documents_v1"
+        ).fetchone() == (1,)
 
 
 def test_a_held_lock_is_busy(tmp_path: Path) -> None:

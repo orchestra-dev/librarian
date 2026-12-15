@@ -70,6 +70,7 @@ from librarian.core.scip import (
     IndexMeta,
     Snapshot,
     decode_index,
+    document,
     index_meta,
     indexable,
     scip_edges,
@@ -77,6 +78,7 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.core.symbols import Span
+from librarian.shell.infrastructure.documents import document_reader
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
     read_optional,
@@ -857,14 +859,20 @@ class DependencyIndexes:
         found = stat_optional(self.entry(dependency) / META_FILE)
         return _stat_stamp(found) if found is not None else NO_INDEX
 
-    def mounted(self, dependency: Dependency) -> Mounted | None:
+    def mounted(
+        self,
+        dependency: Dependency,
+        *,
+        read: Callable[[bytes], Decoded[Document]] = document,
+    ) -> Mounted | None:
         entry = self.entry(dependency)
         match self._current(dependency), read_optional(entry / INDEX):
             case IndexMeta() as meta, bytes() as data:
                 return Mounted(
                     dependency=dependency,
                     documents=mounted(
-                        unwrapped(decode_index(data)), dependency=dependency
+                        unwrapped(decode_index(data, read=read)),
+                        dependency=dependency,
                     ),
                     meta=meta,
                 )
@@ -936,6 +944,7 @@ class IndexFiles:
     path: Path
     cache: DependencyIndexes
     launch: Launch = launch_detached
+    documents_db: Path | None = None
 
     @classmethod
     def beside(
@@ -946,6 +955,7 @@ class IndexFiles:
             if override
             else database.with_name("index.scip"),
             cache=DependencyIndexes(path=cache),
+            documents_db=database.with_suffix(".scip-documents.db"),
         )
 
     @property
@@ -1046,16 +1056,18 @@ class IndexFiles:
         if data is None:
             return NO_CONTENTS
         meta = self.meta()
-        found = FrozenList(
-            each
-            for dependency in self.dependencies()
-            if (each := self.cache.mounted(dependency)) is not None
-        )
+        with document_reader(self.documents_db) as read:
+            found = FrozenList(
+                each
+                for dependency in self.dependencies()
+                if (each := self.cache.mounted(dependency, read=read))
+                is not None
+            )
+            documents = FrozenList((
+                *unwrapped(decode_index(data, read=read)),
+                *(doc for each in found for doc in each.documents),
+            ))
         full = merged(meta, mounted=FrozenList(each.meta for each in found))
-        documents = FrozenList((
-            *unwrapped(decode_index(data)),
-            *(doc for each in found for doc in each.documents),
-        ))
         return IndexContents(edges=scip_edges(documents, meta=full), meta=full)
 
     def documents(self) -> FrozenList[Document]:

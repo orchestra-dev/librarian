@@ -1,9 +1,10 @@
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
-from itertools import accumulate, chain, islice, takewhile
+from itertools import accumulate, chain, takewhile
+from operator import itemgetter
 from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -263,7 +264,7 @@ class Target:
 @record
 class Container:
     path: RepoPath
-    symbols: FrozenList[Declaration]
+    regions: FrozenList[tuple[int, FrozenList[Declaration]]]
     named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
@@ -271,20 +272,25 @@ class Container:
     def site(self, at: Position) -> Site:
         bodies = self.snapshot.bodies
         started = bisect_right(bodies, at, key=_starts)
-        match next(islice(reversed(bodies), len(bodies) - started, None), None):
+        match bodies[started - 1] if started else None:
             case Span(end=end) if at <= end:
                 return Site.BODY
             case _:
                 return Site.SIGNATURE
 
+    def declarations_at(self, at: Position) -> FrozenList[Declaration]:
+        stop = bisect_right(self.regions, at.line, key=itemgetter(0))
+        return self.regions[stop - 1][1] if stop else FrozenList()
+
     def owners(self, at: Position) -> FrozenList[SymbolId]:
-        match innermost(self.symbols, position=at):
+        candidates = self.declarations_at(at)
+        match innermost(candidates, position=at):
             case None:
                 return FrozenList((self.toplevel.id,))
             case owner:
                 return FrozenList(
                     symbol.id
-                    for symbol in self.symbols
+                    for symbol in candidates
                     if symbol.span == owner.span
                 )
 
@@ -567,11 +573,13 @@ def document(buf: bytes) -> Decoded[Document]:
     return _then(fields(buf), step=_document)
 
 
-def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
+def decode_index(
+    data: bytes, *, read: Callable[[bytes], Decoded[Document]] = document
+) -> Decoded[FrozenList[Document]]:
     return _then(
         fields(data),
         step=lambda found: collected(
-            document(blob) for blob in _blobs(found, number=INDEX_DOCUMENTS)
+            read(blob) for blob in _blobs(found, number=INDEX_DOCUMENTS)
         ),
     )
 
@@ -690,6 +698,25 @@ def _indexed(
     return snapshots.get(path) if spec_for(path) is not None else None
 
 
+def _regions(
+    symbols: Sequence[Declaration],
+) -> FrozenList[tuple[int, FrozenList[Declaration]]]:
+    lines = sorted({
+        line
+        for symbol in symbols
+        for line in (symbol.span.start.line, symbol.span.end.line + 1)
+    })
+    regions: dict[int, list[Declaration]] = {line: [] for line in lines}
+    for symbol in symbols:
+        start = bisect_left(lines, symbol.span.start.line)
+        end = bisect_right(lines, symbol.span.end.line)
+        for line in lines[start:end]:
+            regions[line].append(symbol)
+    return FrozenList(
+        (line, FrozenList(region)) for line, region in regions.items()
+    )
+
+
 def _container(snap: Snapshot) -> Container | None:
     match _toplevel(snap.symbols):
         case TopLevel() as toplevel:
@@ -699,7 +726,7 @@ def _container(snap: Snapshot) -> Container | None:
             )
             return Container(
                 path=snap.path,
-                symbols=symbols,
+                regions=_regions(symbols),
                 named=named,
                 toplevel=toplevel,
                 snapshot=snap,
@@ -726,7 +753,9 @@ def _definition_target(container: Container, *, found: Occurrence) -> Target:
     named = container.named.get(found.start)
     if named is not None:
         return Target(symbol=named, own=True)
-    owner = innermost(container.symbols, position=found.start)
+    owner = innermost(
+        container.declarations_at(found.start), position=found.start
+    )
     return Target(symbol=owner or container.toplevel, own=False)
 
 
