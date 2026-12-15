@@ -161,4 +161,4 @@ def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
     assert isinstance(file, File)
     indexed = replace(snapshot, indexed_sources=FrozenOrderedSet((path,)))
     unit = Unit(check=INTERFACE, subject=InFile(file=file))
-    assert isinstance(unit_keys((unit,), snapshot=indexed)[unit], str)
+    assert isinstance(unit_keys((unit,), snapshot=indexed).get(unit), str)
