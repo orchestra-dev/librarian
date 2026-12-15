@@ -1,7 +1,7 @@
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import field, replace
 from fcntl import LOCK_EX, LOCK_NB, flock
-from functools import partial
+from functools import lru_cache, partial
 from hashlib import sha256
 from logging import getLogger
 from os import (
@@ -497,6 +497,10 @@ def _decoded(data: bytes | None) -> IndexMeta | None:
         return META.validate_json(data).meta
     except ValidationError:
         return None
+
+
+def _meta_reader() -> Callable[[bytes | None], IndexMeta | None]:
+    return lru_cache(maxsize=1)(_decoded)
 
 
 def _failed(data: bytes | None) -> FailedBuild | None:
@@ -1010,6 +1014,9 @@ class IndexFiles:
     cache: DependencyIndexes
     launch: Launch = launch_detached
     documents_db: Path | None = None
+    _read_meta: Callable[[bytes | None], IndexMeta | None] = field(
+        default_factory=_meta_reader, init=False, compare=False, repr=False
+    )
 
     @classmethod
     def beside(
@@ -1077,7 +1084,7 @@ class IndexFiles:
         ))
 
     def _recorded(self) -> IndexMeta | None:
-        return _decoded(read_optional(self.meta_path))
+        return self._read_meta(read_optional(self.meta_path))
 
     def meta(self) -> IndexMeta:
         match self._recorded():

@@ -516,9 +516,7 @@ def _fanned(tree: Tree) -> bool:
     )
 
 
-def _bucket(
-    repository: Repository, *, previous: Tree | None
-) -> TreeBuilder:
+def _bucket(repository: Repository, *, previous: Tree | None) -> TreeBuilder:
     if previous is None:
         return repository.TreeBuilder()
     if not any(isinstance(entry, Tree) for entry in previous):
