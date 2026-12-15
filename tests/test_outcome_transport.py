@@ -124,7 +124,7 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     assert (
         noted(
             transport.repository, keys=(ONLY_PR,), sources=transport.sources(2)
-        )[ONLY_PR]
+        ).get(ONLY_PR)
         is None
     )
     assert publish_pr(
@@ -138,7 +138,7 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     assert (
         noted(
             transport.repository, keys=(ONLY_PR,), sources=transport.sources(1)
-        )[ONLY_PR]
+        ).get(ONLY_PR)
         is None
     )
     plan = SnapshotPlan(
@@ -169,8 +169,13 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     evidence = noted(
         clone, keys=(OLD, ONLY_PR, DROPPED, MERGED), sources=fresh.sources()
     )
-    assert evidence[MERGED] == OBSERVATION
-    assert evidence[OLD] is evidence[ONLY_PR] is evidence[DROPPED] is None
+    assert evidence.get(MERGED) == OBSERVATION
+    assert (
+        evidence.get(OLD)
+        is evidence.get(ONLY_PR)
+        is evidence.get(DROPPED)
+        is None
+    )
     assert not repos.server.lookup_reference(MAIN_REF).peel(Commit).parents
 
 
@@ -256,8 +261,8 @@ def test_migration_is_explicit_and_makes_legacy_evidence_available(
         keys=(OLD, MERGED),
         sources=repos.transport.sources(),
     )
-    assert evidence[OLD] is None
-    assert evidence[MERGED] == OBSERVATION
+    assert evidence.get(OLD) is None
+    assert evidence.get(MERGED) == OBSERVATION
     assert (
         legacy.id == repos.server.lookup_reference(LEGACY_REF).peel(Commit).id
     )
@@ -294,7 +299,7 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
         environment=FrozenOrderedDict(),
     )
     evidence = noted(clone, keys=(MERGED, OLD), sources=fresh.sources())
-    assert evidence[MERGED] == evidence[OLD] == OBSERVATION
+    assert evidence.get(MERGED) == evidence.get(OLD) == OBSERVATION
     assert clone.get(latest) is None
 
 
@@ -319,7 +324,7 @@ def test_main_advance_inside_the_push_window_restores_evidence(
         return server.lookup_reference("refs/heads/main").peel(Commit).id
 
     def advance_then_report_stale_head() -> Oid:
-        live = server[live_head()].peel(Commit)
+        live = server.lookup_reference("refs/heads/main").peel(Commit)
         _ = server.create_commit(
             "refs/heads/main",
             RECORDER,
@@ -357,8 +362,8 @@ def test_successor_keeps_evidence_while_stale_main_is_reconciling(
             keys=(OLD, ONLY_PR),
             sources=repos.transport.sources(),
         )
-        assert pending[OLD] == OBSERVATION
-        assert pending[ONLY_PR] is None
+        assert pending.get(OLD) == OBSERVATION
+        assert pending.get(ONLY_PR) is None
         assert publish_main(
             repos.transport,
             current=lambda: repos.merged,
@@ -386,8 +391,8 @@ def test_successor_keeps_evidence_while_stale_main_is_reconciling(
         keys=(OLD, ONLY_PR),
         sources=repos.transport.sources(),
     )
-    assert evidence[OLD] == OBSERVATION
-    assert evidence[ONLY_PR] is None
+    assert evidence.get(OLD) == OBSERVATION
+    assert evidence.get(ONLY_PR) is None
 
 
 def _initial_pr(repos: Repositories) -> Oid:
@@ -459,7 +464,7 @@ def test_protected_legacy_ref_leaves_prior_snapshot_intact(
         current=lambda: repos.main,
         migration=Migration.RETAIN_LEGACY,
     )
-    repos.server.config["receive.hideRefs"] = LEGACY_REF
+    repos.server.config.set_multivar("receive.hideRefs", "^$", LEGACY_REF)
     next_plan = SnapshotPlan(revision=repos.main, keys=(), observations=())
     with pytest.raises(
         SnapshotTransportError, match="publish outcome snapshots"
@@ -475,7 +480,7 @@ def test_protected_legacy_ref_leaves_prior_snapshot_intact(
         keys=(OLD,),
         sources=repos.transport.sources(),
     )
-    assert evidence[OLD] == OBSERVATION
+    assert evidence.get(OLD) == OBSERVATION
     assert repos.server.references.get(LEGACY_REF) is not None
     assert repos.server.references.get(MAIN_BACKUP) is None
 
