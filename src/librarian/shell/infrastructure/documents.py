@@ -33,7 +33,7 @@ def _read(data: bytes, *, db: Connection) -> Decoded[Document]:
             "SELECT payload FROM scip_documents_v1 WHERE digest = ?", key
         ).fetchone()
     )
-    if row is not None and (cached := _decoded(row)) is not None:
+    if row is not None and (cached := _decoded(row)):
         return Ok(cached)
     found = document(data)
     if isinstance(found, Ok):
