@@ -67,12 +67,26 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
     match words:
         case [_, git_dir, "ls-remote" | "fetch" | "push", *_]:
             return (
-                current.startswith((
-                    "tests/test_outcome_transport.py::",
-                    "tests/test_outcome_snapshots.py::",
-                    "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
-                    PR_AUTHORIZATION,
-                ))
+                (
+                    (
+                        current.startswith("tests/test_notes.py::")
+                        and any(name in words for name in ("origin", "nowhere"))
+                    )
+                    or (
+                        current.startswith("tests/test_key_determinism.py::")
+                        and "origin" in words
+                    )
+                    or (
+                        current.startswith("tests/test_shared_recordings.py::")
+                        and "shared" in words
+                    )
+                    or current.startswith((
+                        "tests/test_outcome_transport.py::",
+                        "tests/test_outcome_snapshots.py::",
+                        "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+                        PR_AUTHORIZATION,
+                    ))
+                )
                 and Path(git).name in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")
             )
@@ -92,7 +106,7 @@ def _refuse(event: str, arguments: Sequence[object]) -> None:
         or _indexes(arguments)
         or _transports_outcomes(arguments)
     ):
-        pytest.fail(f"a test started a process: {event}")
+        pytest.fail(f"a test started a process: {event}", pytrace=False)
 
 
 settings.register_profile("fast", max_examples=50)

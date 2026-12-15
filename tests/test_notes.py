@@ -1,7 +1,7 @@
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha1
 from typing import Final, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
@@ -60,6 +60,9 @@ from librarian.shell.infrastructure.notes import (
     synced_through,
 )
 from librarian.shell.interfaces.cli import OK, REFUSED, main
+from librarian.shell.infrastructure.outcome_notes.transport import (
+    SnapshotRemote,
+)
 from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
 from tests.support import module_ran, repo_path, symbol, symbols
@@ -107,7 +110,9 @@ class Clones:
 
 
 @pytest.fixture
-def clones(tmp_path: Path) -> Clones:
+def clones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Clones:
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GIT_CONFIG_COUNT"):
+        monkeypatch.delenv(name, raising=False)
     remote = tmp_path / "remote.git"
     _ = init_repository(remote, bare=True)
 
@@ -332,14 +337,11 @@ def test_a_first_sync_pushes_to_a_remote_without_notes(clones: Clones) -> None:
     assert _tip(clones.remote, LATEST) == _tip(clones.ours, LATEST)
 
 
-def _pushed_commits(repository: Repository, *, since: Oid | None) -> int:
-    walk = repository.walk(_tip(repository, RUNS))
-    if since is not None:
-        walk.hide(since)
-    return sum(1 for _ in walk)
+def _pushed_commits(repository: Repository) -> int:
+    return sum(1 for _ in repository.walk(_tip(repository, RUNS)))
 
 
-def test_a_sync_pushes_one_commit_however_many_notes_commits_it_carries(
+def test_sync_keeps_all_run_lines_in_one_parentless_commit(
     clones: Clones,
 ) -> None:
     log = _runs(clones.ours)
@@ -349,18 +351,75 @@ def test_a_sync_pushes_one_commit_however_many_notes_commits_it_carries(
     _ = sync(
         clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
     )
-    first = _tip(clones.remote, RUNS)
-    assert _pushed_commits(clones.remote, since=None) == 1
+    assert _pushed_commits(clones.remote) == 1
     for later in range(THREE):
         log.add(FrozenOrderedDict(((_about(clones.ours, "b"), later),)))
     _ = sync(
         clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
     )
-    assert _pushed_commits(clones.remote, since=first) == 1
+    assert _pushed_commits(clones.remote) == 1
     assert log.get(_about(clones.ours, "b")) == FrozenList(range(THREE))
     assert _runs(clones.remote).get(_about(clones.ours, "a")) == FrozenList(
         range(THREE)
     )
+
+
+def test_sync_reuses_the_published_snapshot_for_identical_run_lines(
+    clones: Clones,
+) -> None:
+    kinds = FrozenList((RUNS,))
+    log = _runs(clones.ours)
+    log.add(FrozenOrderedDict(((_about(clones.ours, "a"), 1),)))
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    published = _tip(clones.remote, RUNS)
+    assert published is not None
+    detached = clones.ours.create_commit(
+        None,
+        WRITER,
+        WRITER,
+        "Same run lines, different snapshot",
+        clones.ours[published].peel(Commit).tree_id,
+        [],
+    )
+    clones.ours.references["refs/notes/librarian-runs"].set_target(detached)
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    assert _tip(clones.ours, RUNS) == _tip(clones.remote, RUNS) == published
+
+
+def test_runs_snapshot_retries_after_a_concurrent_publication(
+    clones: Clones, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kinds = FrozenList((RUNS,))
+    shared = _about(clones.ours, "test")
+    _runs(clones.ours).add(FrozenOrderedDict(((shared, 1),)))
+    _runs(clones.theirs).add(FrozenOrderedDict(((shared, TWO),)))
+    replace = SnapshotRemote.replace_refs
+
+    def raced(
+        remote: SnapshotRemote,
+        *,
+        at: Mapping[str, Oid],
+        updates: Mapping[str, Oid | None],
+    ) -> bool:
+        if remote.repository.path == clones.ours.path and not at:
+            assert sync(
+                clones.theirs,
+                kinds=kinds,
+                remote="origin",
+                environment=NO_ENVIRONMENT,
+            ) == Synced(kinds=kinds)
+        return replace(remote, at=at, updates=updates)
+
+    monkeypatch.setattr(SnapshotRemote, "replace_refs", raced)
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    assert _runs(clones.remote).get(shared) == (1, TWO)
+    assert _pushed_commits(clones.remote) == 1
 
 
 def test_https_without_a_token_is_refused(clones: Clones) -> None:

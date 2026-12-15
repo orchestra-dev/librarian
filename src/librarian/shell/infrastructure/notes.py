@@ -1,3 +1,4 @@
+from contextlib import suppress
 from functools import lru_cache, partial
 from hashlib import sha1
 from json import dumps
@@ -919,17 +920,84 @@ def _shared(
             )
 
 
+def _runs_snapshot(
+    repository: Repository, *, ref: str, published: Oid | None
+) -> Oid | None:
+    tip = _tip(repository, ref=ref)
+    if tip is None:
+        return None
+    commit = repository[tip].peel(Commit)
+    tree = commit.tree
+    fanned = _fanned(tree)
+    remote = repository[published].peel(Commit) if published else None
+    if (
+        remote is not None
+        and not remote.parent_ids
+        and remote.tree_id == tree.id
+    ):
+        snapshot = remote.id
+    elif not commit.parent_ids and fanned:
+        return tip
+    else:
+        snapshot = repository.create_commit(
+            None,
+            RECORDER,
+            RECORDER,
+            SQUASHED,
+            tree.id
+            if fanned
+            else _fanned_tree(
+                repository, previous=tree, blobs=FrozenOrderedDict()
+            ),
+            [],
+        )
+    if snapshot != tip:
+        with suppress(MovedNotesError, GitError):
+            _advanced(repository, ref=ref, at=tip, to=snapshot)
+    return snapshot
+
+
+def _published_runs(remote: SnapshotRemote) -> bool:
+    ref = _ref(RUNS)
+    at = remote.refs(ref)
+    published = at.get(ref)
+    tips = remote.fetch_tips((published,), at=at, watching=(ref,))
+    if not isinstance(tips, FrozenList):
+        return False
+    for incoming in tips:
+        _merge(remote.repository, kind=RUNS, incoming=incoming)
+    tip = _runs_snapshot(remote.repository, ref=ref, published=published)
+    return (
+        tip is None
+        or tip == published
+        or remote.replace_refs(at=at, updates=FrozenOrderedDict(((ref, tip),)))
+    )
+
+
+def _shared_runs(remote: SnapshotRemote) -> Refused | None:
+    try:
+        for _ in range(ATTEMPTS):
+            if _published_runs(remote):
+                return None
+    except (OSError, GitError) as failed:
+        return Refused(kind=RUNS, reason=str(failed))
+    return Refused(kind=RUNS, reason="the remote runs ref kept changing")
+
+
 def synced_through(
     repository: Repository,
     *,
     kinds: Sequence[Kind],
     connection: Connection,
     push: Push,
+    runs_remote: SnapshotRemote | None = None,
 ) -> Synced | Refused:
     return _outcome(
         kinds,
         refusals=(
-            _shared(
+            _shared_runs(runs_remote)
+            if kind == RUNS and runs_remote is not None
+            else _shared(
                 repository,
                 connection=connection,
                 kind=kind,
@@ -1030,6 +1098,11 @@ def _communicated(
                     kinds=remaining,
                     connection=connection,
                     push=pushed,
+                    runs_remote=SnapshotRemote(
+                        repository=repository,
+                        remote=remote,
+                        environment=environment,
+                    ),
                 )
                 if isinstance(synced, Refused):
                     return synced
