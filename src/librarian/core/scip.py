@@ -4,7 +4,6 @@ from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
 from itertools import accumulate, chain, takewhile
-from operator import itemgetter
 from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -262,9 +261,20 @@ class Target:
 
 @final
 @record
+class Region:
+    line: int
+    declarations: FrozenList[Declaration]
+
+
+def _line(region: Region) -> int:
+    return region.line
+
+
+@final
+@record
 class Container:
     path: RepoPath
-    regions: FrozenList[tuple[int, FrozenList[Declaration]]]
+    regions: FrozenList[Region]
     named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
@@ -279,8 +289,8 @@ class Container:
                 return Site.SIGNATURE
 
     def declarations_at(self, at: Position) -> FrozenList[Declaration]:
-        stop = bisect_right(self.regions, at.line, key=itemgetter(0))
-        return self.regions[stop - 1][1] if stop else FrozenList()
+        stop = bisect_right(self.regions, at.line, key=_line)
+        return self.regions[stop - 1].declarations if stop else FrozenList()
 
     def owners(self, at: Position) -> FrozenList[SymbolId]:
         candidates = self.declarations_at(at)
@@ -698,22 +708,31 @@ def _indexed(
     return snapshots.get(path) if spec_for(path) is not None else None
 
 
-def _regions(
-    symbols: Sequence[Declaration],
-) -> FrozenList[tuple[int, FrozenList[Declaration]]]:
-    lines = sorted({
-        line
-        for symbol in symbols
-        for line in (symbol.span.start.line, symbol.span.end.line + 1)
-    })
-    regions: dict[int, list[Declaration]] = {line: [] for line in lines}
-    for symbol in symbols:
-        start = bisect_left(lines, symbol.span.start.line)
-        end = bisect_right(lines, symbol.span.end.line)
-        for line in lines[start:end]:
-            regions[line].append(symbol)
+def _regions(symbols: Sequence[Declaration]) -> FrozenList[Region]:
+    lines = sorted(
+        FrozenOrderedSet(
+            line
+            for symbol in symbols
+            for line in (symbol.span.start.line, symbol.span.end.line + 1)
+        )
+    )
+    covering = group(
+        FrozenList(
+            (line, index)
+            for index, symbol in enumerate(symbols)
+            for line in lines[
+                bisect_left(lines, symbol.span.start.line) : bisect_right(
+                    lines, symbol.span.end.line
+                )
+            ]
+        )
+    )
     return FrozenList(
-        (line, FrozenList(region)) for line, region in regions.items()
+        Region(
+            line=line,
+            declarations=FrozenList(symbols[i] for i in covering.get(line, ())),
+        )
+        for line in lines
     )
 
 

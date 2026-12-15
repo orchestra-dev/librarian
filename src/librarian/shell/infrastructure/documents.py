@@ -17,6 +17,14 @@ PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
 TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
 
 
+def _decoded(row: tuple[bytes]) -> Document | None:
+    (payload,) = row
+    try:
+        return DOCUMENT.validate_json(payload)
+    except ValidationError:
+        return None
+
+
 def _read(data: bytes, *, db: Connection) -> Decoded[Document]:
     key = (sha256(data).digest(),)
     _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", key)
@@ -25,11 +33,8 @@ def _read(data: bytes, *, db: Connection) -> Decoded[Document]:
             "SELECT payload FROM scip_documents_v1 WHERE digest = ?", key
         ).fetchone()
     )
-    if row is not None:
-        try:
-            return Ok(DOCUMENT.validate_json(row[0]))
-        except ValidationError:
-            pass
+    if row is not None and (cached := _decoded(row)) is not None:
+        return Ok(cached)
     found = document(data)
     if isinstance(found, Ok):
         _ = db.execute(
