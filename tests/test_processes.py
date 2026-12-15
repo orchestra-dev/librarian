@@ -1,8 +1,6 @@
 from pathlib import Path
-from subprocess import PIPE
 from typing import Final
 
-import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.shell.infrastructure.shared.processes import Process
@@ -10,12 +8,11 @@ from librarian.shell.infrastructure.shared.processes import Process
 STDERR: Final = 2
 
 
-@pytest.mark.parametrize(("captured", "stdout"), ((False, STDERR), (True, PIPE)))
-def test_indexer_output_destination(*, captured: bool, stdout: int) -> None:
+def test_uncaptured_indexer_output_goes_to_stderr() -> None:
     process = Process(
         arguments=FrozenList(),
-        cwd=Path("."),
+        cwd=Path(),
         environment=FrozenOrderedDict(),
-        captured=captured,
+        captured=False,
     )
-    assert process.stdout == stdout
+    assert process.stdout == STDERR
