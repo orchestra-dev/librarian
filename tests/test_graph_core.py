@@ -103,6 +103,8 @@ def test_the_path_ends_at_the_first_separator() -> None:
 def test_indexers_match_by_suffix_or_file_name() -> None:
     assert wanted(("src/a.py", "Cargo.toml")) == FrozenList((PYTHON, RUST))
     assert wanted(("app.ts",)) == FrozenList((TYPESCRIPT,))
+    assert wanted(("app.mjs",)) == FrozenList((TYPESCRIPT,))
+    assert wanted(("app.cjs",)) == FrozenList((TYPESCRIPT,))
     assert not wanted(("README.md",))
 
 
