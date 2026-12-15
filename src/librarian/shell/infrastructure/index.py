@@ -1129,29 +1129,30 @@ class IndexFiles:
     def _read_index(
         self, data: bytes, *, meta: IndexMeta, decode: DocumentReader
     ) -> IndexDocuments:
-        if self.documents_db is not None:
-            try:
-                with transaction(self.documents_db) as db:
-                    _ = db.execute(TABLE)
-                    _ = db.execute(
-                        "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
-                    )
-                    loaded = self._load_documents(
-                        data,
-                        meta=meta,
-                        read=partial(_read_document, db=db, decode=decode),
-                    )
-                    _ = db.execute(
-                        "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
-                    )
-                    return loaded
-            except DatabaseError as error:
-                getLogger(__name__).warning(
-                    "Unable to use SCIP document cache %s: %s",
-                    self.documents_db,
-                    error,
+        if self.documents_db is None:
+            return self._load_documents(data, meta=meta, read=decode)
+        try:
+            with transaction(self.documents_db) as db:
+                _ = db.execute(TABLE)
+                _ = db.execute(
+                    "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
                 )
-        return self._load_documents(data, meta=meta, read=decode)
+                loaded = self._load_documents(
+                    data,
+                    meta=meta,
+                    read=partial(_read_document, db=db, decode=decode),
+                )
+                _ = db.execute(
+                    "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
+                )
+                return loaded
+        except DatabaseError as error:
+            getLogger(__name__).warning(
+                "Unable to use SCIP document cache %s: %s",
+                self.documents_db,
+                error,
+            )
+            return self._load_documents(data, meta=meta, read=decode)
 
     def _load_documents(
         self, data: bytes, *, meta: IndexMeta, read: DocumentReader
