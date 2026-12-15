@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from functools import lru_cache
-from hashlib import sha1
+from hashlib import sha1, sha256
 from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Iterable, Mapping
 
@@ -39,6 +39,17 @@ class Mode(StrEnum):
 class FileDigest:
     content: Digest
     mode: Mode
+
+
+def content_digest(data: bytes) -> Digest:
+    return Digest(sha256(data).hexdigest())
+
+
+def chunks_digest(chunks: Iterable[bytes]) -> Digest:
+    digest = sha256()
+    for chunk in chunks:
+        digest.update(chunk)
+    return Digest(digest.hexdigest())
 
 
 def blob_id(data: bytes) -> Digest:
