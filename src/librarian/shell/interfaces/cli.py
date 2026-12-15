@@ -27,9 +27,11 @@ from librarian.shell.application import (
 )
 from librarian.shell.interfaces import hook, mcp
 from librarian.shell.outcome_request import (
-    LegacyNotes,
-    MigrationRequest,
+    MainPublication,
+    Migration,
+    PromotedPublication,
     Publication,
+    PullPublication,
 )
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.shell.process_environment import (
@@ -209,6 +211,12 @@ class OutcomeCommand:
         return REFUSED
 
 
+@final
+@record
+class InvalidPublicationCommand:
+    reason: str
+
+
 type Command = (
     HookCommand
     | GateCommand
@@ -216,6 +224,7 @@ type Command = (
     | MapCommand
     | NotesSyncCommand
     | OutcomeCommand
+    | InvalidPublicationCommand
 )
 
 
@@ -264,30 +273,49 @@ class Arguments:
                     else MapOutput.HTML,
                 )
 
-    def notes(self) -> OutcomeCommand | NotesSyncCommand:
+    def notes(
+        self,
+    ) -> OutcomeCommand | NotesSyncCommand | InvalidPublicationCommand:
         match self.action:
             case "publish":
-                return OutcomeCommand(
-                    repo=self.repo,
-                    operation=Publication(
-                        path=Path(self.plan),
-                        pr=self.pr,
-                        promote=self.promote,
-                        migrate=MigrationRequest.MIGRATE
-                        if self.migrate
-                        else MigrationRequest.SKIP,
-                        retire_legacy=LegacyNotes.RETIRE
-                        if self.retire_legacy
-                        else LegacyNotes.KEEP,
-                        merge_plan=Path(self.merge_plan)
-                        if self.merge_plan is not None
-                        else None,
-                    ),
-                )
+                return self.publication()
             case "retire":
                 return OutcomeCommand(repo=self.repo, operation=self.number)
             case _:
                 return NotesSyncCommand(repo=self.repo, remote=self.remote)
+
+    def publication(self) -> OutcomeCommand | InvalidPublicationCommand:
+        if self.retire_legacy and not self.migrate:
+            return InvalidPublicationCommand(
+                reason="--retire-legacy requires --migrate"
+            )
+        if self.migrate and (self.promote is not None or self.pr is not None):
+            return InvalidPublicationCommand(
+                reason="migration requires the main scope"
+            )
+        if (self.promote is None) != (self.merge_plan is None):
+            return InvalidPublicationCommand(
+                reason="--promote requires the complete plan for the actual merge commit"
+            )
+        return OutcomeCommand(
+            repo=self.repo, operation=self.target(Path(self.plan))
+        )
+
+    def target(self, path: Path) -> Publication:
+        if self.pr is not None:
+            return PullPublication(path=path, number=self.pr)
+        if self.promote is not None and self.merge_plan is not None:
+            return PromotedPublication(
+                path=path, number=self.promote, merge_plan=Path(self.merge_plan)
+            )
+        if self.migrate:
+            return MainPublication(
+                path=path,
+                migration=Migration.RETIRE_LEGACY
+                if self.retire_legacy
+                else Migration.RETAIN_LEGACY,
+            )
+        return MainPublication(path=path)
 
 
 def build_parser() -> ArgumentParser:
@@ -369,6 +397,9 @@ def main(
     stdin: IO[str] = sys.stdin,
 ) -> int:
     match parse(argv):
+        case InvalidPublicationCommand(reason=reason):
+            _ = sys.stderr.write(f"librarian: {reason}\n")
+            return REFUSED
         case HookCommand():
             return hook.run(stdin=stdin, env=environment)
         case NotesSyncCommand() | OutcomeCommand() as notes:

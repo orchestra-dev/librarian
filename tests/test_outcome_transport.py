@@ -21,7 +21,6 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
     MAIN_BACKUP,
     MAIN_REF,
-    Migration,
     Promotion,
     SnapshotPlan,
     SnapshotRemote,
@@ -36,6 +35,7 @@ from librarian.shell.infrastructure.shared.processes import (
     ProcessOutput,
     start_process,
 )
+from librarian.shell.outcome_request import Migration
 
 ONLY_PR: Final = Key("only in PR")
 DROPPED: Final = Key("dropped in merge")

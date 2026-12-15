@@ -66,12 +66,12 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
     MAIN_BACKUP,
     MAIN_REF,
-    Migration,
     SnapshotPlan,
     SnapshotRemote,
     publish_main,
 )
 from librarian.shell.interfaces.cli import OK, REFUSED, main
+from librarian.shell.outcome_request import Migration
 from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
 from tests.support import module_ran, repo_path, symbol, symbols

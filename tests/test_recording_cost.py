@@ -67,7 +67,7 @@ def _keys(
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
     graph = Graph.of(
-        import_graph((), tree=tree),
+        import_graph(FrozenList(), tree=tree),
         symbols=FrozenList(
             each
             for path, text in texts.items()

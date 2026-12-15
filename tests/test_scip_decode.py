@@ -7,6 +7,7 @@ from librarian.core.scip import (
     Field,
     Implementation,
     Occurrence,
+    ScipPath,
     TruncatedVarintError,
     UnsupportedWireError,
     decode_index,
@@ -273,7 +274,7 @@ def test_a_document_reads_path_occurrences_and_implementations() -> None:
     )
     empty = Position(line=1, column=0)
     assert unwrapped(document(data)) == Document(
-        relative_path="a.py",
+        relative_path=ScipPath("a.py"),
         occurrences=FrozenList((
             Occurrence(symbol="x", roles=0, start=empty, end=empty),
             Occurrence(symbol="y", roles=0, start=empty, end=empty),
@@ -335,7 +336,7 @@ def test_syntax_errors_name_the_documents_that_report_an_error() -> None:
 def test_indexable_keeps_documents_in_known_languages() -> None:
     documents = FrozenList(
         Document(
-            relative_path=path,
+            relative_path=ScipPath(path),
             occurrences=FrozenList(),
             implementations=FrozenList(),
         )

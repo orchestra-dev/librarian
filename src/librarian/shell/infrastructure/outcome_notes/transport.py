@@ -25,6 +25,7 @@ from librarian.shell.infrastructure.outcome_notes.data import (
     TOKENS,
 )
 from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
+from librarian.shell.outcome_request import Migration
 from librarian.shell.runtime import run
 lazy from librarian.core.keys import Key
 lazy from librarian.shell.process_environment import ProcessEnvironment
@@ -104,11 +105,6 @@ class Promotion:
         self.number = number
         self.keys = FrozenList(keys)
         self.merged = merged
-
-
-class Migration(Enum):
-    RETAIN_LEGACY = auto()
-    RETIRE_LEGACY = auto()
 
 
 class _Fetch(Enum):

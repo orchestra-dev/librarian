@@ -5,22 +5,31 @@ lazy from pathlib import Path
 from std.record import record
 
 
-class MigrationRequest(Enum):
-    SKIP = auto()
-    MIGRATE = auto()
-
-
-class LegacyNotes(Enum):
-    KEEP = auto()
-    RETIRE = auto()
+class Migration(Enum):
+    RETAIN_LEGACY = auto()
+    RETIRE_LEGACY = auto()
 
 
 @final
 @record
-class Publication:
+class MainPublication:
     path: Path
-    pr: int | None
-    promote: int | None
-    migrate: MigrationRequest
-    retire_legacy: LegacyNotes
-    merge_plan: Path | None = None
+    migration: Migration | None = None
+
+
+@final
+@record
+class PullPublication:
+    path: Path
+    number: int
+
+
+@final
+@record
+class PromotedPublication:
+    path: Path
+    number: int
+    merge_plan: Path
+
+
+type Publication = MainPublication | PullPublication | PromotedPublication

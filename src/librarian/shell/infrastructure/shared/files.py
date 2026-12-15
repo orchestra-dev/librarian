@@ -40,11 +40,6 @@ def stat_optional(path: Path) -> stat_result | None:
     return found.value if isinstance(found, Ok) else None
 
 
-def lstat_optional(path: Path) -> stat_result | None:
-    found = run(threaded(path.lstat, catching=(OSError,)))
-    return found.value if isinstance(found, Ok) else None
-
-
 def _observed[T](
     root: Path,
     paths: OrderedSequence[str],

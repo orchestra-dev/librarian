@@ -27,7 +27,6 @@ from librarian.shell.infrastructure.outcome_notes.plans import (
 )
 from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
-    Migration,
     Promotion,
     SnapshotPlan,
     SnapshotRemote,
@@ -36,9 +35,10 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     retire_pr,
 )
 from librarian.shell.outcome_request import (
-    LegacyNotes,
-    MigrationRequest,
+    MainPublication,
+    PromotedPublication,
     Publication,
+    PullPublication,
 )
 from librarian.shell.runtime import run
 
@@ -165,29 +165,6 @@ def _main_head(remote: SnapshotRemote) -> Oid | None:
     return remote.refs(MAIN).get(MAIN)
 
 
-def _validate_request(request: Publication) -> None:
-    match request:
-        case Publication(
-            retire_legacy=LegacyNotes.RETIRE, migrate=MigrationRequest.SKIP
-        ):
-            reason = "--retire-legacy requires --migrate"
-        case Publication(migrate=MigrationRequest.MIGRATE) if (
-            request.promote is not None or request.pr is not None
-        ):
-            reason = "migration requires the main scope"
-        case Publication() if (request.promote is None) != (
-            request.merge_plan is None
-        ):
-            reason = "--promote requires the complete plan for the actual merge commit"
-        case Publication() if (
-            request.pr is not None and request.promote is not None
-        ):
-            reason = "choose either PR publication or promotion"
-        case _:
-            return
-    raise InvalidPlanError(reason=reason)
-
-
 def _checked_out(repository: Repository, revision: Oid) -> bool:
     return (
         not repository.head_is_unborn
@@ -196,7 +173,6 @@ def _checked_out(repository: Repository, revision: Oid) -> bool:
 
 
 def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
-    _validate_request(request)
     repository = remote.repository
     manifest = _verified_plan(repository, request.path)
     revision = outcome_oid(manifest.commit)
@@ -204,14 +180,19 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
         raise InvalidPlanError(
             reason="the plan revision must match the checked-out commit"
         )
-    scope = f"pr/{request.pr}" if request.pr is not None else "main"
+    scope = (
+        f"pr/{request.number}"
+        if isinstance(request, PullPublication)
+        else "main"
+    )
     environment = FrozenOrderedDict(
         remote.environment.items()
     ) | FrozenOrderedDict((("LIBRARIAN_OUTCOME_SCOPE", scope),))
     staged = staged_tip(repository, revision=revision, environment=environment)
     legacy = (
         _legacy_tip(repository)
-        if request.migrate is MigrationRequest.MIGRATE
+        if isinstance(request, MainPublication)
+        and request.migration is not None
         else None
     )
     plan = SnapshotPlan(
@@ -251,14 +232,14 @@ def _verified_plan(repository: Repository, path: Path) -> OutcomePlan:
 def _publish(
     remote: SnapshotRemote, *, request: Publication, plan: SnapshotPlan
 ) -> bool:
-    if request.pr is not None:
+    if isinstance(request, PullPublication):
         return publish_pr(
             remote,
-            number=request.pr,
+            number=request.number,
             plan=plan,
-            current=partial(_open_head, remote, number=request.pr),
+            current=partial(_open_head, remote, number=request.number),
             merged=partial(
-                _closed, remote, number=request.pr, state=MergedPull
+                _closed, remote, number=request.number, state=MergedPull
             ),
         )
 
@@ -269,13 +250,14 @@ def _publish(
             else None
         )
 
-    migration = _migration(request)
     return publish_main(
         remote,
         plan=plan,
         current=current,
         promotion=_promotion(remote, request=request),
-        migration=migration,
+        migration=request.migration
+        if isinstance(request, MainPublication)
+        else None,
     )
 
 
@@ -283,7 +265,7 @@ def _promotion(
     remote: SnapshotRemote, *, request: Publication
 ) -> Promotion | None:
     match request:
-        case Publication(promote=int() as number, merge_plan=Path() as path):
+        case PromotedPublication(number=number, merge_plan=path):
             merged = _verified_plan(remote.repository, path)
             return Promotion(
                 number=number,
@@ -294,16 +276,6 @@ def _promotion(
             )
         case _:
             return None
-
-
-def _migration(request: Publication) -> Migration | None:
-    if request.migrate is MigrationRequest.SKIP:
-        return None
-    return (
-        Migration.RETIRE_LEGACY
-        if request.retire_legacy is LegacyNotes.RETIRE
-        else Migration.RETAIN_LEGACY
-    )
 
 
 def retire(remote: SnapshotRemote, *, number: int) -> bool:
