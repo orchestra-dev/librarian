@@ -72,6 +72,14 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
                         current.startswith("tests/test_notes.py::")
                         and any(name in words for name in ("origin", "nowhere"))
                     )
+                    or (
+                        current.startswith("tests/test_key_determinism.py::")
+                        and "origin" in words
+                    )
+                    or (
+                        current.startswith("tests/test_shared_recordings.py::")
+                        and "shared" in words
+                    )
                     or current.startswith((
                         "tests/test_outcome_transport.py::",
                         "tests/test_outcome_snapshots.py::",
