@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
+from hashlib import sha256
 from os import (
     O_APPEND,
     O_CREAT,
@@ -23,6 +24,7 @@ from sys import executable
 from tempfile import mkdtemp
 from typing import Final, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
+lazy from sqlite3 import Connection
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 from pydantic.alias_generators import to_camel
@@ -79,7 +81,7 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.core.symbols import Span
-from librarian.shell.infrastructure.documents import document_reader
+from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
     read_optional,
@@ -101,6 +103,58 @@ lazy from librarian.core.indexers import (
 )
 lazy from librarian.core.keys import Version
 lazy from librarian.core.tree import RepoPath
+
+DOCUMENT: Final = TypeAdapter(Document)
+PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
+TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
+
+
+def _cached_document(row: tuple[bytes]) -> Document | None:
+    (payload,) = row
+    try:
+        return DOCUMENT.validate_json(payload)
+    except ValidationError:
+        return None
+
+
+def _read_document(data: bytes, *, db: Connection) -> Decoded[Document]:
+    key = (sha256(data).digest(),)
+    _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", key)
+    row = PAYLOAD.validate_python(
+        db.execute(
+            "SELECT payload FROM scip_documents_v1 WHERE digest = ?", key
+        ).fetchone()
+    )
+    if row is not None and (cached := _cached_document(row)):
+        return Ok(cached)
+    found = document(data)
+    if isinstance(found, Ok):
+        _ = db.execute(
+            "INSERT OR REPLACE INTO scip_documents_v1 VALUES (?, ?)",
+            (*key, DOCUMENT.dump_json(found.value)),
+        )
+    return found
+
+
+@contextmanager
+def _document_reader(
+    path: Path | None,
+) -> Generator[Callable[[bytes], Decoded[Document]]]:
+    if path is None:
+        yield document
+        return
+    with transaction(path) as db:
+        _ = db.execute(TABLE)
+        _ = db.execute(
+            "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
+        )
+
+        try:
+            yield partial(_read_document, db=db)
+        finally:
+            _ = db.execute(
+                "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
+            )
 
 
 @final
@@ -1065,7 +1119,7 @@ class IndexFiles:
         if data is None:
             return NO_CONTENTS
         meta = self.meta()
-        with document_reader(self.documents_db) as read:
+        with _document_reader(self.documents_db) as read:
             found = FrozenList(
                 each
                 for dependency in self.dependencies()
