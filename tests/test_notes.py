@@ -212,7 +212,9 @@ def test_a_log_keeps_every_value_added(clones: Clones) -> None:
 
 
 def _notes_tree(repository: Repository, *, kind: Kind) -> Tree:
-    return repository.references[f"refs/notes/librarian-{kind.name}"].peel(Tree)
+    reference = repository.references.get(f"refs/notes/librarian-{kind.name}")
+    assert reference is not None
+    return reference.peel(Tree)
 
 
 def test_new_notes_live_under_digest_prefixes(clones: Clones) -> None:
