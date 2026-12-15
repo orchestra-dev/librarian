@@ -158,11 +158,9 @@ from librarian.shell.infrastructure.notes import (
     outcomes_at,
     sync,
 )
-from librarian.shell.infrastructure.notes.publication import (
-    Publication as _Publication,
+from librarian.shell.infrastructure.outcome_notes.transport import (
+    SnapshotRemote,
 )
-from librarian.shell.infrastructure.notes.publication import publish, retire
-from librarian.shell.infrastructure.notes.transport import SnapshotRemote
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.manifests import (
     read_collection,
@@ -172,6 +170,11 @@ from librarian.shell.manifests import (
     read_lock_graph,
     read_manifest,
 )
+from librarian.shell.outcome_publication import (
+    publish,
+    retire,
+)
+from librarian.shell.outcome_request import Publication
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
@@ -1259,9 +1262,6 @@ class Librarian:
             snapshot=self._build_sources,
         )
         return chosen
-
-
-Publication = _Publication
 
 
 def publish_notes(

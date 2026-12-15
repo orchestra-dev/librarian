@@ -1,40 +1,34 @@
-import json
 from dataclasses import replace
+from os import environ
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Final
+lazy from collections.abc import Mapping
 
 import pytest
 from pygit2 import Commit, Repository, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.holds import Commit as ObservedCommit
+from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import Outcomes, publication
-from librarian.shell.infrastructure.notes.data import RECORDER
-from librarian.shell.infrastructure.notes.plans import (
-    InvalidPlanError,
+from librarian.shell.infrastructure.notes import Outcomes
+from librarian.shell.infrastructure.outcome_notes.data import RECORDER
+from librarian.shell.infrastructure.outcome_notes.plans import (
     OutcomePlan,
     attest_plan,
     plan_json,
 )
-from librarian.shell.infrastructure.notes.publication import (
-    Publication,
-    publish,
-)
-from librarian.shell.infrastructure.notes.snapshots import noted
-from librarian.shell.infrastructure.notes.transport import (
+from librarian.shell.infrastructure.outcome_notes.snapshots import noted
+from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
     MAIN_REF,
-    Promotion,
-    SnapshotRemote,
 )
 from librarian.shell.interfaces import cli
 
 LIVE: Final = "1" * 64
 REMOVED: Final = "2" * 64
 OTHER: Final = "3" * 40
+NO_ENVIRONMENT: Final = FrozenOrderedDict[str, str]()
 
 
 @pytest.fixture
@@ -53,7 +47,12 @@ def _plan(repository: Repository) -> OutcomePlan:
     )
 
 
-def _publish(repository: Repository, path: Path, *options: str) -> int:
+def _publish(
+    repository: Repository,
+    path: Path,
+    *options: str,
+    environment: Mapping[str, str] = NO_ENVIRONMENT,
+) -> int:
     return cli.main(
         (
             "--repo",
@@ -63,7 +62,7 @@ def _publish(repository: Repository, path: Path, *options: str) -> int:
             str(path),
             *options,
         ),
-        environment={},
+        environment=environment,
     )
 
 
@@ -95,7 +94,7 @@ def test_migration_includes_local_legacy_without_publishing_it(
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
     _ = manifest.write_text(plan_json(plan))
-    observed = Observed(outcome=Passed(), commit=ObservedCommit("observed"))
+    observed = Observed(outcome=Passed(), commit=holds.Commit("observed"))
     Outcomes(repository=checkout).put(
         FrozenOrderedDict((Key(key), observed) for key in (LIVE, REMOVED))
     )
@@ -106,7 +105,10 @@ def test_migration_includes_local_legacy_without_publishing_it(
     retained = noted(
         server, keys=(Key(LIVE), Key(REMOVED)), sources=(published.id,)
     )
-    assert retained == {Key(LIVE): observed, Key(REMOVED): None}
+    assert retained == FrozenOrderedDict((
+        (Key(LIVE), observed),
+        (Key(REMOVED), None),
+    ))
     assert server.references.get(LEGACY_REF) is None
 
 
@@ -123,67 +125,61 @@ def test_lifecycle_flags_refuse_incompatible_requests(
 
 
 @pytest.fixture
-def github(
-    checkout: Repository, monkeypatch: pytest.MonkeyPatch
-) -> dict[str, object]:
-    _ = checkout.remotes.create("origin", "https://github.com/example/repo.git")
-    executable = "/usr/bin/gh"
-    payload: dict[str, object] = {
-        "state": "closed",
-        "merged": True,
-        "merge_commit_sha": str(checkout.head.peel(Commit).id),
-        "head": {"ref": "draft", "sha": OTHER},
-        "base": {"ref": "main", "sha": OTHER},
-    }
-
-    def api(arguments: tuple[str, ...], **_: object) -> SimpleNamespace:
-        assert arguments[:4] == (executable, "api", "--hostname", "github.com")
-        assert arguments[4] == "--jq"
-        ok = arguments[-1] == "repos/example/repo/pulls/42"
-        return SimpleNamespace(
-            returncode=0 if ok else 1, stdout=json.dumps(payload)
-        )
-
-    def find_gh(name: str, *, path: str | None) -> str:
-        assert name == "gh"
-        assert path == "/usr/bin"
-        return executable
-
-    monkeypatch.setattr(publication, "which", find_gh)
-    monkeypatch.setattr(publication, "run", api)
-    return payload
+def pending_pull(
+    checkout: Repository, tmp_path: Path
+) -> FrozenOrderedDict[str, str]:
+    server = init_repository(
+        tmp_path / "remote", bare=True, initial_head="main"
+    )
+    origin = checkout.remotes.create("origin", server.path)
+    origin.push(["refs/heads/main:refs/heads/main"])
+    url = "https://github.com/example/repo.git"
+    checkout.remotes.set_url("origin", url)
+    gh = tmp_path / "gh"
+    _ = gh.write_text(f"""#!/bin/sh
+[ "$#" -eq 6 ] && [ "$1" = api ] && [ "$3" = github.com ] &&
+    [ "$4" = --jq ] && [ "$6" = repos/example/repo/pulls/42 ] || exit 2
+cat <<EOF
+{{"state":"closed","merged":true,"merge_commit_sha":"$MOCK_MERGE_SHA",
+"head":{{"ref":"draft","sha":"{OTHER}"}},"base":{{"ref":"main","sha":"{OTHER}"}}}}
+EOF
+""")
+    gh.chmod(0o755)
+    return FrozenOrderedDict((
+        ("PATH", f"{tmp_path}:{environ['PATH']}"),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", f"url.{server.path}.insteadOf"),
+        ("GIT_CONFIG_VALUE_0", url),
+    ))
 
 
 def test_github_state_authorizes_only_the_reported_merge_commit(
     checkout: Repository,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    github: dict[str, object],
+    pending_pull: Mapping[str, str],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     plan = _plan(checkout)
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
     _ = manifest.write_text(plan_json(plan))
-    remote = SnapshotRemote(
-        repository=checkout, remote="origin", environment={"PATH": "/usr/bin"}
+    flags = ("--merge-plan", str(manifest), "--promote")
+    environment = FrozenOrderedDict.of(pending_pull)
+    matching = environment | FrozenOrderedDict((
+        ("MOCK_MERGE_SHA", plan.commit),
+    ))
+    different = environment | FrozenOrderedDict((("MOCK_MERGE_SHA", OTHER),))
+    assert (
+        _publish(checkout, manifest, *flags, "42", environment=matching)
+        == cli.OK
     )
-    request = Publication(
-        path=manifest,
-        pr=None,
-        promote=42,
-        migrate=False,
-        retire_legacy=False,
-        merge_plan=manifest,
+    assert (
+        _publish(checkout, manifest, *flags, "42", environment=different)
+        == cli.REFUSED
     )
-
-    def publish_if_merged(
-        _remote: SnapshotRemote, *, promotion: Promotion, **_: object
-    ) -> bool:
-        return promotion.merged()
-
-    monkeypatch.setattr(publication, "publish_main", publish_if_merged)
-    assert publish(remote, request=request)
-    github["merge_commit_sha"] = OTHER
-    assert not publish(remote, request=request)
-    with pytest.raises(InvalidPlanError, match="could not confirm"):
-        _ = publish(remote, request=replace(request, promote=43))
+    assert "publication refused" in capsys.readouterr().err
+    assert (
+        _publish(checkout, manifest, *flags, "43", environment=matching)
+        == cli.REFUSED
+    )
+    assert "could not confirm" in capsys.readouterr().err

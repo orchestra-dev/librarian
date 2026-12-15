@@ -5,7 +5,7 @@ from typing import Annotated, Final, Literal, final
 
 from pydantic import StringConstraints, TypeAdapter, ValidationError
 from pygit2 import Commit, Oid, Repository
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.shell.infrastructure.shared.files import (
@@ -35,7 +35,7 @@ class InvalidPlanError(ValueError):
 
 
 def _validate_keys(plan: OutcomePlan) -> OutcomePlan:
-    if len(set(plan.keys)) != len(plan.keys):
+    if FrozenList(FrozenOrderedSet(plan.keys)) != plan.keys:
         raise InvalidPlanError(reason="an outcome plan cannot repeat keys")
     return plan
 

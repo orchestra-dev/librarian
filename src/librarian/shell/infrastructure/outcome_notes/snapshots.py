@@ -9,7 +9,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.grouping import group
 from librarian.core.observations import merged
 from librarian.core.outcomes import agreed
-from librarian.shell.infrastructure.notes.data import (
+from librarian.shell.infrastructure.outcome_notes.data import (
     FANOUT,
     OUTCOME_KIND,
     RECORDER,
@@ -58,10 +58,7 @@ def _retained(
 
     return reduce(
         accumulated,
-        (
-            repository[source].peel(Tree)
-            for source in FrozenOrderedSet(sources)
-        ),
+        (repository[source].peel(Tree) for source in FrozenOrderedSet(sources)),
         FrozenOrderedDict[str, Blob | str](),
     )
 
@@ -111,9 +108,7 @@ def materialize(
         ),
         fanout=True,
     )
-    return repository.create_commit(
-        None, RECORDER, RECORDER, message, tree, []
-    )
+    return repository.create_commit(None, RECORDER, RECORDER, message, tree, [])
 
 
 def noted(

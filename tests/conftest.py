@@ -22,6 +22,9 @@ SPAWNS: Final = FrozenOrderedSet((
     "os.exec",
 ))
 CURRENT: Final = "PYTEST_CURRENT_TEST"
+PR_AUTHORIZATION: Final = (
+    "tests/test_outcome_publication.py::test_github_state_authorizes"
+)
 INDEXING: Final = "tests/test_own_key_determinism.py::"
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
@@ -68,9 +71,16 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
                     "tests/test_outcome_transport.py::",
                     "tests/test_outcome_snapshots.py::",
                     "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+                    PR_AUTHORIZATION,
                 ))
                 and Path(git).name in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")
+            )
+        case [_, "api", "--hostname", "github.com", "--jq", _, path]:
+            return (
+                current.startswith(PR_AUTHORIZATION)
+                and Path(git).name == "gh"
+                and path.startswith("repos/example/repo/pulls/")
             )
         case _:
             return False

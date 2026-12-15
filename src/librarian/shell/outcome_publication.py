@@ -4,26 +4,25 @@ from pathlib import Path
 from re import fullmatch
 from shutil import which
 from subprocess import run
-from typing import Final, Literal, TypedDict, final
+from typing import Final, Literal, TypedDict
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import Commit, Oid, Repository
-from std.collections import FrozenList
-from std.record import record
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.keys import Key
 from librarian.shell.infrastructure.notes import (
     clear_published_staging,
     staged_tip,
 )
-from librarian.shell.infrastructure.notes.plans import (
+from librarian.shell.infrastructure.outcome_notes.plans import (
     InvalidPlanError,
     OutcomePlan,
     Revision,
     plan_is_attested,
     read_plan,
 )
-from librarian.shell.infrastructure.notes.transport import (
+from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
     Migration,
     Promotion,
@@ -33,6 +32,7 @@ from librarian.shell.infrastructure.notes.transport import (
     publish_pr,
     retire_pr,
 )
+from librarian.shell.outcome_request import Publication
 
 
 class Branch(TypedDict, closed=True):
@@ -50,17 +50,6 @@ class PullRequest(TypedDict, closed=True):
 
 PULL: Final = TypeAdapter(PullRequest)
 MAIN: Final = "refs/heads/main"
-
-
-@final
-@record
-class Publication:
-    path: Path
-    pr: int | None
-    promote: int | None
-    migrate: bool
-    retire_legacy: bool
-    merge_plan: Path | None = None
 
 
 def _project(repository: Repository) -> str:
@@ -82,7 +71,7 @@ def _project(repository: Repository) -> str:
 def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
     if number < 1:
         raise InvalidPlanError(reason="expected a positive pull request number")
-    environment = dict(environ) | dict(remote.environment)
+    environment = FrozenOrderedDict.of(environ) | remote.environment
     executable = which("gh", path=environment.get("PATH"))
     if executable is None:
         raise InvalidPlanError(
@@ -141,20 +130,24 @@ def _main_head(remote: SnapshotRemote) -> Oid | None:
 
 
 def _validate_request(request: Publication) -> None:
-    if request.retire_legacy and not request.migrate:
-        raise InvalidPlanError(reason="--retire-legacy requires --migrate")
-    if request.migrate and (
-        request.promote is not None or request.pr is not None
-    ):
-        raise InvalidPlanError(reason="migration requires the main scope")
-    if (request.promote is None) != (request.merge_plan is None):
-        raise InvalidPlanError(
-            reason="--promote requires the complete plan for the actual merge commit"
-        )
-    if request.pr is not None and request.promote is not None:
-        raise InvalidPlanError(
-            reason="choose either PR publication or promotion"
-        )
+    match request:
+        case Publication(retire_legacy=True, migrate=False):
+            reason = "--retire-legacy requires --migrate"
+        case Publication(migrate=True) if (
+            request.promote is not None or request.pr is not None
+        ):
+            reason = "migration requires the main scope"
+        case Publication() if (request.promote is None) != (
+            request.merge_plan is None
+        ):
+            reason = "--promote requires the complete plan for the actual merge commit"
+        case Publication() if (
+            request.pr is not None and request.promote is not None
+        ):
+            reason = "choose either PR publication or promotion"
+        case _:
+            return
+    raise InvalidPlanError(reason=reason)
 
 
 def _checked_out(repository: Repository, revision: Oid) -> bool:
@@ -173,19 +166,18 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
         raise InvalidPlanError(
             reason="the plan revision must match the checked-out commit"
         )
-    scope = "main" if request.pr is None else f"pr/{request.pr}"
-    environment = dict(remote.environment) | {"LIBRARIAN_OUTCOME_SCOPE": scope}
+    scope = f"pr/{request.pr}" if request.pr is not None else "main"
+    environment = FrozenOrderedDict.of(remote.environment) | FrozenOrderedDict((
+        ("LIBRARIAN_OUTCOME_SCOPE", scope),
+    ))
     staged = staged_tip(repository, revision=revision, environment=environment)
-    sources = () if staged is None else (staged,)
-    if (
-        request.migrate
-        and (legacy := repository.references.get(LEGACY_REF)) is not None
-    ):
-        sources = (*sources, legacy.peel(Commit).id)
+    legacy = _legacy_tip(repository) if request.migrate else None
     plan = SnapshotPlan(
         revision=revision,
         keys=FrozenList(Key(key) for key in manifest.keys),
-        observations=sources,
+        observations=FrozenList(
+            tip for tip in (staged, legacy) if tip is not None
+        ),
     )
     done = _publish(remote, request=request, plan=plan)
     if done and staged is not None:
@@ -197,6 +189,12 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
             keys=plan.keys,
         )
     return done
+
+
+def _legacy_tip(repository: Repository) -> Oid | None:
+    if ref := repository.references.get(LEGACY_REF):
+        return ref.peel(Commit).id
+    return None
 
 
 def _verified_plan(repository: Repository, path: Path) -> OutcomePlan:
@@ -219,23 +217,7 @@ def _publish(
             current=partial(_open_head, remote, number=request.pr),
             merged=partial(_closed, remote, number=request.pr, merged=True),
         )
-    promotion = None
-    if request.promote is not None and request.merge_plan is not None:
-        merged = _verified_plan(remote.repository, request.merge_plan)
-        promotion = Promotion(
-            number=request.promote,
-            merged=partial(
-                _merged, remote, number=request.promote, revision=merged.commit
-            ),
-            keys=FrozenList(Key(key) for key in merged.keys),
-        )
-    migration = None
-    if request.migrate:
-        migration = (
-            Migration.RETIRE_LEGACY
-            if request.retire_legacy
-            else Migration.RETAIN_LEGACY
-        )
+    migration = _migration(request)
     return publish_main(
         remote,
         plan=plan,
@@ -244,8 +226,35 @@ def _publish(
             if _checked_out(remote.repository, plan.revision)
             else None
         ),
-        promotion=promotion,
+        promotion=_promotion(remote, request=request),
         migration=migration,
+    )
+
+
+def _promotion(
+    remote: SnapshotRemote, *, request: Publication
+) -> Promotion | None:
+    match request:
+        case Publication(promote=int() as number, merge_plan=Path() as path):
+            merged = _verified_plan(remote.repository, path)
+            return Promotion(
+                number=number,
+                merged=partial(
+                    _merged, remote, number=number, revision=merged.commit
+                ),
+                keys=FrozenList(Key(key) for key in merged.keys),
+            )
+        case _:
+            return None
+
+
+def _migration(request: Publication) -> Migration | None:
+    if not request.migrate:
+        return None
+    return (
+        Migration.RETIRE_LEGACY
+        if request.retire_legacy
+        else Migration.RETAIN_LEGACY
     )
 
 

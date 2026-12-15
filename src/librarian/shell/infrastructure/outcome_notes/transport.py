@@ -13,8 +13,12 @@ from pygit2 import Commit, Oid, Repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.shell.infrastructure.notes.data import ATTEMPTS, RECORDER, TOKENS
-from librarian.shell.infrastructure.notes.snapshots import materialize
+from librarian.shell.infrastructure.outcome_notes.data import (
+    ATTEMPTS,
+    RECORDER,
+    TOKENS,
+)
+from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
 lazy from librarian.core.keys import Key
 
 MAIN_REF: Final = "refs/notes/librarian-outcomes-main"

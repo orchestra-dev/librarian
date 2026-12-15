@@ -43,23 +43,19 @@ from librarian.core.observations import (
 )
 from librarian.core.outcomes import agreed
 from librarian.core.recordings import case_names, module_name
-from librarian.shell.infrastructure.notes.data import (
+from librarian.shell.infrastructure.outcome_notes.data import (
     ATTEMPTS,
     FANOUT,
-    _subtree,
+    OUTCOME_KIND,
     RECORDER,
     TOKENS,
+    WIRE_OBSERVATION,
     about_key,
     decode_observations,
     decoded,
     found_notes,
     lines,
-)
-from librarian.shell.infrastructure.notes.data import (
-    OBSERVED_WIRE as OBSERVED_WIRE,
-)
-from librarian.shell.infrastructure.notes.data import (
-    OUTCOMES as OUTCOMES,
+    subtree,
 )
 from librarian.shell.wire import (
     WireCaseRun,
@@ -72,8 +68,8 @@ lazy from librarian.core.digests import Digest
 lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import CaseName, ModuleName, Recording
-lazy from librarian.shell.infrastructure.notes.snapshots import noted
-lazy from librarian.shell.infrastructure.notes.transport import (
+lazy from librarian.shell.infrastructure.outcome_notes.snapshots import noted
+lazy from librarian.shell.infrastructure.outcome_notes.transport import (
     MAIN_REF,
     SnapshotRemote,
 )
@@ -84,6 +80,8 @@ BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
 MERGED: Final = "Merge notes"
 SQUASHED: Final = "Squash notes"
+OUTCOMES: Final = OUTCOME_KIND
+OBSERVED_WIRE: Final = WIRE_OBSERVATION
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 KINDS: Final = (RUNS, OUTCOMES)
 CASE_WIRE: Final = TypeAdapter(WireCaseRun)
@@ -217,9 +215,16 @@ class OutcomeScope:
         )
 
 
+@final
+class InvalidOutcomeScopeError(ValueError):
+    def __init__(self) -> None:
+        super().__init__(
+            f"{OUTCOME_SCOPE} must be main, pr/<number>, or merge/<numbers>"
+        )
+
+
 def outcome_scope(environment: Mapping[str, str]) -> OutcomeScope | None:
-    scope = environment.get(OUTCOME_SCOPE)
-    match scope:
+    match scope := environment.get(OUTCOME_SCOPE):
         case None | "":
             return None
         case "main":
@@ -230,16 +235,14 @@ def outcome_scope(environment: Mapping[str, str]) -> OutcomeScope | None:
             )
         case str() if fullmatch(r"merge/[1-9][0-9]*(,[1-9][0-9]*)*", scope):
             included = FrozenList(
-                dict.fromkeys(
+                FrozenOrderedSet(
                     int(part)
                     for part in scope.removeprefix("merge/").split(",")
                 )
             )
             return OutcomeScope(name=scope, included=included)
         case _:
-            raise ValueError(
-                f"{OUTCOME_SCOPE} must be main, pr/<number>, or merge/<numbers>"
-            )
+            raise InvalidOutcomeScopeError
 
 
 def staged_tip(
@@ -287,15 +290,16 @@ def outcomes_at(
     if scope is None:
         return Outcomes(repository=repository)
     revision = environment.get(OUTCOME_REVISION)
-    local = None
     has_revision = revision is not None or not repository.head_is_unborn
     if scope.writable and has_revision:
         tip = (
-            repository.head.peel(Commit).id
-            if revision is None
-            else Oid(hex=revision)
+            Oid(hex=revision)
+            if revision is not None
+            else repository.head.peel(Commit).id
         )
         local = scope.staged_ref(tip)
+    else:
+        local = None
     return Outcomes(
         repository=repository, local=local, sources=scope.source_refs()
     )
@@ -333,9 +337,9 @@ class Outcomes:
     ) -> FrozenOrderedDict[Key, Noted | None]:
         if self.sources:
             refs = (
-                self.sources
-                if self.local is None
-                else (*self.sources, self.local)
+                (*self.sources, self.local)
+                if self.local is not None
+                else self.sources
             )
             return noted(
                 self.repository,
@@ -599,27 +603,41 @@ def _advertised(connection: Connection, *, ref: str) -> Oid | None:
 
 
 @final
-class _LeaseCallbacks(RemoteCallbacks):
-    def __init__(self, callbacks: RemoteCallbacks, *, at: Oid | None) -> None:
-        super().__init__(certificate_check=callbacks.certificate_check)
-        self._callbacks: Final = callbacks
-        self._at: Final = at or Oid(hex="0" * 40)
+class OutcomeGitError(GitError):
+    def __init__(self, *, reason: str) -> None:
+        super().__init__(reason)
 
-    @override
-    def credentials(
-        self,
-        url: str,
-        username_from_url: str | None,
-        allowed_types: CredentialType,
-    ) -> Username | UserPass | Keypair:
-        return self._callbacks.credentials(
-            url, username_from_url, allowed_types
-        )
 
-    @override
-    def push_negotiation(self, updates: list[PushUpdate]) -> None:
-        if any(update.src != self._at for update in updates):
-            raise GitError("the remote outcomes ref moved during publication")
+@final
+class UnavailableSnapshotError(OSError):
+    def __init__(self) -> None:
+        super().__init__("main outcome snapshot is unavailable")
+
+
+def _lease_callbacks(
+    callbacks: RemoteCallbacks, *, at: Oid | None
+) -> RemoteCallbacks:
+    expected = at or Oid(hex="0" * 40)
+
+    @final
+    class LeaseCallbacks(RemoteCallbacks):
+        @override
+        def credentials(
+            self,
+            url: str,
+            username_from_url: str | None,
+            allowed_types: CredentialType,
+        ) -> Username | UserPass | Keypair:
+            return callbacks.credentials(url, username_from_url, allowed_types)
+
+        @override
+        def push_negotiation(self, updates: list[PushUpdate]) -> None:
+            if any(update.src != expected for update in updates):
+                raise OutcomeGitError(
+                    reason="the remote outcomes ref moved during publication"
+                )
+
+    return LeaseCallbacks(certificate_check=callbacks.certificate_check)
 
 
 def pushed(connection: Connection, *, ref: str, tip: Oid) -> Rejected | None:
@@ -707,7 +725,7 @@ def _fanned_tree(
     )
     for head, notes in buckets.items():
         found = _bucket_with_notes(
-            repository, previous=_subtree(previous, head=head), blobs=notes
+            repository, previous=subtree(previous, head=head), blobs=notes
         )
         root.insert(head, found, FileMode.TREE)
     return root.write()
@@ -779,8 +797,8 @@ def _fetched(
     names = FrozenOrderedSet(head.name for head in heads)
     if _ref(kind) not in names:
         if kind == OUTCOMES and MAIN_REF in names:
-            raise GitError(
-                f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
+            raise OutcomeGitError(
+                reason=f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
             )
         return None
     incoming = _incoming(kind)
@@ -870,17 +888,16 @@ def _shared(
     tip = _tip(repository, ref=_ref(kind))
     if tip is None:
         return None
-    rejected = (
+    match (
         _pushed(
             connection,
             ref=_ref(kind),
             tip=tip,
-            callbacks=_LeaseCallbacks(connection.callbacks, at=remote),
+            callbacks=_lease_callbacks(connection.callbacks, at=remote),
         )
         if kind == OUTCOMES and push is pushed
         else push(connection, ref=_ref(kind), tip=tip)
-    )
-    match rejected:
+    ):
         case None:
             return None
         case Rejected(reason=reason) if attempts <= 1:
@@ -961,7 +978,7 @@ def _snapshot_sources(
         else:
             tips = connection.sources(scope.number)
         if not tips:
-            raise OSError("main outcome snapshot is unavailable")
+            raise UnavailableSnapshotError
         for index, ref in enumerate(refs):
             if index < len(tips):
                 updating.set_target(ref, tips[index])
@@ -992,10 +1009,9 @@ def _communicated(
     sharing: bool,
 ) -> Synced | Refused:
     bounded = OUTCOMES in kinds and bool(environment.get(OUTCOME_SCOPE))
-    remaining = FrozenList(
+    if remaining := FrozenList(
         kind for kind in kinds if not bounded or kind != OUTCOMES
-    )
-    if remaining:
+    ):
         match _connection(repository, remote=remote, environment=environment):
             case Rejected(reason=reason):
                 return _rejected(remaining, reason=reason)
@@ -1009,14 +1025,18 @@ def _communicated(
                 if isinstance(synced, Refused):
                     return synced
             case connection:
-                received = _outcome(
-                    remaining,
-                    refusals=(
-                        _received(repository, connection=connection, kind=kind)
-                        for kind in remaining
+                if isinstance(
+                    received := _outcome(
+                        remaining,
+                        refusals=(
+                            _received(
+                                repository, connection=connection, kind=kind
+                            )
+                            for kind in remaining
+                        ),
                     ),
-                )
-                if isinstance(received, Refused):
+                    Refused,
+                ):
                     return received
     refused = (
         _snapshot_received(repository, remote=remote, environment=environment)

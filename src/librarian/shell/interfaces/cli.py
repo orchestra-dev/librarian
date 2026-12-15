@@ -15,7 +15,6 @@ from librarian.core.observations import Refused
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
-    Publication,
     callers_at,
     committed_by,
     publish_notes,
@@ -23,6 +22,7 @@ from librarian.shell.application import (
     worktrees,
 )
 from librarian.shell.interfaces import hook, mcp
+from librarian.shell.outcome_request import Publication
 lazy from librarian.core.agents import Committer, Identity
 
 NO_AGENT: Final = "error: pass --agent, set LIBRARIAN_AGENT or commit from a Claude Code session"

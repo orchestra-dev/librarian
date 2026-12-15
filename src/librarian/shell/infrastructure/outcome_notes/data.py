@@ -16,8 +16,8 @@ lazy from librarian.core.outcomes import Observed
 RECORDER: Final = Signature("librarian", "librarian@localhost")
 ATTEMPTS: Final = 3
 FANOUT: Final = 2
-OUTCOMES: Final = Kind(name="outcomes", merge=Accumulate())
-OBSERVED_WIRE: Final = TypeAdapter(WireObserved)
+OUTCOME_KIND: Final = Kind(name="outcomes", merge=Accumulate())
+WIRE_OBSERVATION: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -38,11 +38,11 @@ def about_key(key: Key) -> Digest:
 
 
 def decode_observations(text: str) -> FrozenList[Observed]:
-    noted = lines(OBSERVED_WIRE, text=text)
+    noted = lines(WIRE_OBSERVATION, text=text)
     return FrozenList(each.observed for each in noted)
 
 
-def _subtree(tree: Tree | None, *, head: str) -> Tree | None:
+def subtree(tree: Tree | None, *, head: str) -> Tree | None:
     match tree / head if tree is not None and head in tree else None:
         case Tree() as found:
             return found
@@ -66,6 +66,6 @@ def found_notes(
         )
     )
     for head, rests in heads.items():
-        below = found_notes(_subtree(tree, head=head), abouts=FrozenList(rests))
+        below = found_notes(subtree(tree, head=head), abouts=FrozenList(rests))
         for rest, entry in below:
             yield f"{head}{rest}", entry
