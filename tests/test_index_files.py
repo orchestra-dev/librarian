@@ -269,6 +269,17 @@ def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     assert changed is not None
     assert changed.commit == "xyz"
 
+
+def test_a_reader_recovers_after_metadata_damage_or_removal(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(billing_index())
+    data = STORED_META.read_bytes()
+    _ = files.meta_path.write_bytes(data)
+    original = files.built()
+    assert original is not None
     _ = files.meta_path.write_bytes(b"broken")
     assert files.built() is None
     files.meta_path.unlink()
