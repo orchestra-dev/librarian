@@ -17,6 +17,7 @@ from pygit2 import (
     Repository,
     Signature,
     Tree,
+    TreeBuilder,
     UserPass,
 )
 from pygit2.enums import FileMode
@@ -515,21 +516,26 @@ def _fanned(tree: Tree) -> bool:
     )
 
 
+def _bucket(
+    repository: Repository, *, previous: Tree | None
+) -> TreeBuilder:
+    if previous is None:
+        return repository.TreeBuilder()
+    if not any(isinstance(entry, Tree) for entry in previous):
+        return repository.TreeBuilder(previous)
+    builder = repository.TreeBuilder()
+    for about, blob in _blobs(previous).items():
+        builder.insert(about, blob, FileMode.BLOB)
+    return builder
+
+
 def _bucket_with_notes(
     repository: Repository,
     *,
     previous: Tree | None,
     blobs: OrderedSet[tuple[str, Oid]],
 ) -> Oid:
-    if previous is not None and not any(
-        isinstance(entry, Tree) for entry in previous
-    ):
-        bucket = repository.TreeBuilder(previous)
-    else:
-        bucket = repository.TreeBuilder()
-        if previous is not None:
-            for about, blob in _blobs(previous).items():
-                bucket.insert(about, blob, FileMode.BLOB)
+    bucket = _bucket(repository, previous=previous)
     for about, blob in blobs:
         bucket.insert(about, blob, FileMode.BLOB)
     return bucket.write()
