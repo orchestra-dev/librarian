@@ -567,7 +567,7 @@ def _old_outcome_sync(repository: Repository) -> None:
     ) == Synced(kinds=kinds)
 
 
-@pytest.mark.parametrize("legacy_exists", (True, False))
+@pytest.mark.parametrize("legacy_exists", FrozenList((True, False)))
 def test_legacy_writer_cannot_recreate_the_ref_during_retirement(
     clones: Clones, monkeypatch: pytest.MonkeyPatch, *, legacy_exists: bool
 ) -> None:

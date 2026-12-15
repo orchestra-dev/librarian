@@ -2,11 +2,18 @@ import argparse
 import json
 import subprocess
 import tempfile
+from errno import ENOENT
+from os import strerror
 from pathlib import Path
+from shutil import which
+from sys import stdout
 
 
 def git(folder: Path, *arguments: str) -> bytes:
-    return subprocess.check_output(("git", "-C", folder, *arguments))
+    executable = which("git")
+    if executable is None:
+        raise FileNotFoundError(ENOENT, strerror(ENOENT), "git")
+    return subprocess.check_output((executable, "-C", folder, *arguments))
 
 
 def measure(folder: Path, remote: str, repository: str) -> dict[str, object]:
@@ -54,7 +61,7 @@ def main() -> None:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         report = measure(Path(folder), args.remote, args.repository)
-    print(json.dumps(report, separators=(",", ":")))
+    _ = stdout.write(json.dumps(report, separators=(",", ":")) + "\n")
 
 
 if __name__ == "__main__":
