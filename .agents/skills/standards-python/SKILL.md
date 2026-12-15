@@ -113,7 +113,6 @@ description: The standards' rules for Python code. Use whenever you write or edi
 - dispatch with class patterns: `match x: case int(): return "int" case str(): return "str"` (`isinstance-return-ladder`)
 - give the bounded value a domain type that checks the bound where it is built, and take that type as the parameter (`isinstance-then-bound-check`)
 - name the fields in a `@record` or a `NamedTuple`, and read them by name: `row.width` (`long-tuple-unpacking`)
-- define `MISSING: Final = sentinel("MISSING")` at module level and compare with `is` (`module-object-sentinel`)
 - take parameters that are never `None`, and resolve missing values once where the input enters (`multi-none-or-chain`)
 - match the pair once: `match (left, right): case (int(), int()): return left == right` (`mutual-isinstance-or-and`)
 - name the fields in a `@record` or a `NamedTuple`, and return that; a tuple whose every element is a type parameter of the enclosing function or class may stay (`name-the-fields`)
