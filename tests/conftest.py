@@ -22,6 +22,9 @@ SPAWNS: Final = FrozenOrderedSet((
     "os.exec",
 ))
 CURRENT: Final = "PYTEST_CURRENT_TEST"
+PR_AUTHORIZATION: Final = (
+    "tests/test_outcome_publication.py::test_github_state_authorizes"
+)
 INDEXING: Final = "tests/test_own_key_determinism.py::"
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
@@ -54,8 +57,41 @@ def _indexes(arguments: Sequence[object]) -> bool:
             return False
 
 
+def _transports_outcomes(arguments: Sequence[object]) -> bool:
+    current = environ.get(CURRENT, "")
+    match arguments:
+        case (str(git), command, *_) if isinstance(command, Iterable):
+            words = FrozenList(map(str, command))
+        case _:
+            return False
+    match words:
+        case [_, git_dir, "ls-remote" | "fetch" | "push", *_]:
+            return (
+                current.startswith((
+                    "tests/test_outcome_transport.py::",
+                    "tests/test_outcome_snapshots.py::",
+                    "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+                    PR_AUTHORIZATION,
+                ))
+                and Path(git).name in {"git", "git.exe"}
+                and git_dir.startswith("--git-dir=")
+            )
+        case [_, "api", "--hostname", "github.com", "--jq", _, path]:
+            return (
+                current.startswith(PR_AUTHORIZATION)
+                and Path(git).name == "gh"
+                and path.startswith("repos/example/repo/pulls/")
+            )
+        case _:
+            return False
+
+
 def _refuse(event: str, arguments: Sequence[object]) -> None:
-    if event in SPAWNS and not (_records(arguments) or _indexes(arguments)):
+    if event in SPAWNS and not (
+        _records(arguments)
+        or _indexes(arguments)
+        or _transports_outcomes(arguments)
+    ):
         pytest.fail(f"a test started a process: {event}")
 
 

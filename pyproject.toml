@@ -109,7 +109,13 @@ forbidden_modules = ["librarian.core"]
 name = "stores stand alone"
 type = "independence"
 modules = ["librarian.shell.infrastructure.*"]
-ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**"]
+ignore_imports = [
+    "librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**",
+    "librarian.shell.infrastructure.outcome_notes.plans -> librarian.shell.infrastructure.shared.files",
+    "librarian.shell.infrastructure.notes -> librarian.shell.infrastructure.outcome_notes.data",
+    "librarian.shell.infrastructure.notes -> librarian.shell.infrastructure.outcome_notes.snapshots",
+    "librarian.shell.infrastructure.notes -> librarian.shell.infrastructure.outcome_notes.transport",
+]
 
 [tool.standards]
 interfaces = [
@@ -117,6 +123,7 @@ interfaces = [
     "librarian.shell.python_symbols",
     "librarian.core.observations",
     "librarian.shell.infrastructure.notes",
+    "librarian.shell.infrastructure.outcome_notes.plans",
 ]
 
 [tool.librarian]

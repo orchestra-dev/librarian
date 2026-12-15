@@ -17,6 +17,11 @@ def read_optional(path: Path) -> bytes | None:
         return None
 
 
+def common_git_dir(git_dir: Path) -> Path:
+    common = read_optional(git_dir / "commondir")
+    return (git_dir / common.decode().strip()).resolve() if common else git_dir
+
+
 def stat_optional(path: Path) -> stat_result | None:
     try:
         return path.stat()

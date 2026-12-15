@@ -245,6 +245,13 @@ def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
     assert application.log.calls == OPENING
 
 
+def test_keys_at_uses_an_explicit_empty_environment() -> None:
+    opener = FakeOpener(application=None)
+    _ = Keys.at(ROOT, environment=FrozenOrderedDict(), open_application=opener)
+    (opened,) = opener.opened
+    assert opened.arguments == (ROOT, FrozenOrderedDict())
+
+
 def test_many_keys_refresh_the_graph_once() -> None:
     application = FakeApplication(snapshot=_snapshot())
     keys = _opened(application)

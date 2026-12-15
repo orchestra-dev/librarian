@@ -75,9 +75,14 @@ class Keys:
 
     @classmethod
     def at(
-        cls, repo: Path, *, open_application: Opener = Librarian.at
+        cls,
+        repo: Path,
+        *,
+        environment: Mapping[str, str] | None = None,
+        open_application: Opener = Librarian.at,
     ) -> Keys | KeyingRefused | None:
-        match open_application(repo, environment=os.environ):
+        supplied = environment if environment is not None else os.environ
+        match open_application(repo, environment=supplied):
             case None:
                 return None
             case librarian:

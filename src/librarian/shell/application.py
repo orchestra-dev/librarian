@@ -154,9 +154,12 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.notes import (
     KINDS,
-    Outcomes,
     RecordingNotes,
+    outcomes_at,
     sync,
+)
+from librarian.shell.infrastructure.outcome_notes.transport import (
+    SnapshotRemote,
 )
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.manifests import (
@@ -167,6 +170,11 @@ from librarian.shell.manifests import (
     read_lock_graph,
     read_manifest,
 )
+from librarian.shell.outcome_publication import (
+    publish,
+    retire,
+)
+from librarian.shell.outcome_request import Publication
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
@@ -563,7 +571,9 @@ class Librarian:
                     holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
                     notes=RecordingNotes(repository=checkout.repository),
-                    outcomes=Outcomes(repository=checkout.repository),
+                    outcomes=outcomes_at(
+                        checkout.repository, environment=environment
+                    ),
                     index=IndexFiles.beside(
                         path,
                         override=environment.get(INDEX_ENV),
@@ -1252,6 +1262,20 @@ class Librarian:
             snapshot=self._build_sources,
         )
         return chosen
+
+
+def publish_notes(
+    start: Path, *, operation: Publication | int, environment: Mapping[str, str]
+) -> bool:
+    checkout = Checkout.at(start, environment=environment)
+    if checkout is None:
+        raise FileNotFoundError(start)
+    remote = SnapshotRemote(
+        repository=checkout.repository, remote="origin", environment=environment
+    )
+    if isinstance(operation, int):
+        return retire(remote, number=operation)
+    return publish(remote, request=operation)
 
 
 def sync_notes(
