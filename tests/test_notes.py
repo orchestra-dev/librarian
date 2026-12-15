@@ -364,6 +364,31 @@ def test_sync_keeps_all_run_lines_in_one_parentless_commit(
     )
 
 
+def test_sync_reuses_the_published_snapshot_for_identical_run_lines(
+    clones: Clones,
+) -> None:
+    kinds = FrozenList((RUNS,))
+    log = _runs(clones.ours)
+    log.add(FrozenOrderedDict(((_about(clones.ours, "a"), 1),)))
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    published = _tip(clones.remote, RUNS)
+    assert published is not None
+    _ = clones.ours.create_commit(
+        "refs/notes/librarian-runs",
+        WRITER,
+        WRITER,
+        "Same run lines, different snapshot",
+        clones.ours[published].peel(Commit).tree_id,
+        [],
+    )
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    assert _tip(clones.ours, RUNS) == _tip(clones.remote, RUNS) == published
+
+
 def test_runs_snapshot_retries_after_a_concurrent_publication(
     clones: Clones, monkeypatch: pytest.MonkeyPatch
 ) -> None:

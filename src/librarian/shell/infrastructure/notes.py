@@ -920,41 +920,56 @@ def _shared(
             )
 
 
-def _runs_snapshot(repository: Repository, *, ref: str) -> Oid | None:
+def _runs_snapshot(
+    repository: Repository, *, ref: str, published: Oid | None
+) -> Oid | None:
     tip = _tip(repository, ref=ref)
     if tip is None:
         return None
     commit = repository[tip].peel(Commit)
     tree = commit.tree
-    if not commit.parent_ids and _fanned(tree):
+    fanned = _fanned(tree)
+    remote = repository[published].peel(Commit) if published else None
+    if (
+        remote is not None
+        and not remote.parent_ids
+        and remote.tree_id == tree.id
+    ):
+        snapshot = remote.id
+    elif not commit.parent_ids and fanned:
         return tip
-    snapshot = repository.create_commit(
-        None,
-        RECORDER,
-        RECORDER,
-        SQUASHED,
-        tree.id
-        if _fanned(tree)
-        else _fanned_tree(repository, previous=tree, blobs=FrozenOrderedDict()),
-        [],
-    )
-    with suppress(MovedNotesError, GitError):
-        _advanced(repository, ref=ref, at=tip, to=snapshot)
+    else:
+        snapshot = repository.create_commit(
+            None,
+            RECORDER,
+            RECORDER,
+            SQUASHED,
+            tree.id
+            if fanned
+            else _fanned_tree(
+                repository, previous=tree, blobs=FrozenOrderedDict()
+            ),
+            [],
+        )
+    if snapshot != tip:
+        with suppress(MovedNotesError, GitError):
+            _advanced(repository, ref=ref, at=tip, to=snapshot)
     return snapshot
 
 
 def _published_runs(remote: SnapshotRemote) -> bool:
     ref = _ref(RUNS)
     at = remote.refs(ref)
-    tips = remote.fetch_tips((at.get(ref),), at=at, watching=(ref,))
+    published = at.get(ref)
+    tips = remote.fetch_tips((published,), at=at, watching=(ref,))
     if not isinstance(tips, FrozenList):
         return False
     for incoming in tips:
         _merge(remote.repository, kind=RUNS, incoming=incoming)
-    tip = _runs_snapshot(remote.repository, ref=ref)
+    tip = _runs_snapshot(remote.repository, ref=ref, published=published)
     return (
         tip is None
-        or tip == at.get(ref)
+        or tip == published
         or remote.replace_refs(at=at, updates=FrozenOrderedDict(((ref, tip),)))
     )
 
