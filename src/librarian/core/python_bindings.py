@@ -342,7 +342,7 @@ class _Collect:
 
     def _alias(self, node: TypeAlias, *, frame: Frame) -> Iterator[Entry]:
         yield self._define(
-            node.name.id, node.name, frame=frame, kind=SymbolKind.ALIAS
+            node.name.id, node, frame=frame, kind=SymbolKind.ALIAS
         )
         enclosed = frame.child(node, name=node.name.id)
         yield from self._parameters(node.type_params, frame=enclosed)
@@ -546,6 +546,7 @@ class ModuleBindings:
     declarations: FrozenOrderedDict[
         Frame, FrozenOrderedDict[str, FrozenList[Declaration]]
     ]
+    definitions: FrozenOrderedDict[Point, Declaration]
     uses: FrozenOrderedDict[Site, Use]
     classes: FrozenOrderedDict[Point, ClassBody]
     directives: FrozenOrderedDict[Frame, FrozenList[Directive]]
@@ -592,6 +593,12 @@ def indexed(source: ModuleSource) -> ModuleBindings:
         root=root,
         declarations=_group_names(
             entry for entry in entries if isinstance(entry, Declaration)
+        ),
+        definitions=FrozenOrderedDict(
+            (point(entry.binding.node), entry)
+            for entry in entries
+            if isinstance(entry, Declaration)
+            and isinstance(entry.binding, Defined)
         ),
         uses=FrozenOrderedDict(
             (site(entry.node), entry)

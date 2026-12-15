@@ -1,4 +1,4 @@
-from ast import Expr, Module, expr, parse, walk
+from ast import ClassDef, Expr, Module, TypeAlias, expr, parse, walk
 from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -182,3 +182,55 @@ def test_lookup_reads_each_referenced_module_once(tmp_path: Path) -> None:
     kind = _kind(kinds.bound("item"))
     assert kind == SymbolKind.ALIAS
     assert reads.calls == (call("read", "widgets"),)
+
+
+def test_resolving_an_annotation_uses_its_declaring_class(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "records.py"
+    _ = source.write_text("""\
+from typing import final as sealed
+
+@sealed
+class Row[T]:
+    value: "T | Later"
+
+class Later:
+    pass
+""")
+    tree = parse("from records import Row\n")
+    kinds = symbol_kinds(tree, file=tmp_path / "consumer.py", root=tmp_path)
+    owner = kinds.bound("Row")
+    assert owner is not None
+    declaration = kinds.definition(owner)
+    assert declaration is not None
+    assert isinstance(declaration.node, ClassDef)
+    (decorator,) = declaration.node.decorator_list
+    generic = kinds.resolve_annotation(
+        parse("T", mode="eval").body, owner=owner
+    )
+    later = kinds.resolve_annotation(
+        parse("Later", mode="eval").body, owner=owner
+    )
+    resolved_decorator = kinds.resolve(decorator, module=owner.module)
+    assert generic is not None
+    assert generic.kind is SymbolKind.TYPE_PARAMETER
+    assert later is not None
+    assert (later.file, later.name) == (source, "Later")
+    assert resolved_decorator is not None
+    assert resolved_decorator.name == "final"
+
+
+def test_resolving_an_alias_target_preserves_its_type_parameter_scope(
+    tmp_path: Path,
+) -> None:
+    tree = parse("type Alias[Item] = Item\n")
+    kinds = symbol_kinds(tree, file=tmp_path / "aliases.py", root=tmp_path)
+    alias = kinds.bound("Alias")
+    assert alias is not None
+    definition = kinds.definition(alias)
+    assert definition is not None
+    assert isinstance(definition.node, TypeAlias)
+    parameter = kinds.resolve_annotation(definition.node.value, owner=alias)
+    assert parameter is not None
+    assert parameter.kind is SymbolKind.TYPE_PARAMETER
