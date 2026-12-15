@@ -1113,6 +1113,24 @@ def f(args):
     return args
 ```
 
+## `named-functions`
+
+Fails:
+
+```python
+row_name = lambda row: row.name
+```
+
+Passes:
+
+```python
+def row_name(row):
+    return row.name
+
+
+rows.sort(key=row_name)
+```
+
 ## `optional-param-self-getter-fallback`
 
 Fails:
@@ -2022,6 +2040,28 @@ def lines_of(source: Path) -> Iterator[str]:
             yield line.rstrip("\n")
 ```
 
+## `stringly-typed-field`
+
+Fails:
+
+```python
+@record
+class Reads:
+    files: FrozenList[str]
+```
+
+Passes:
+
+```python
+@record
+class Reads:
+    files: FrozenList[Glob]
+    modules: FrozenList[ModuleName]
+    paths: std.collections.OrderedSequence[PurePosixPath]
+    path: PurePosixPath
+    description: str
+```
+
 ## `structural-inheritance`
 
 Fails:
@@ -2133,58 +2173,6 @@ def is_unpaid(row: Row) -> TypeIs[UnpaidRow]:
     return isinstance(row, UnpaidRow)
 ```
 
-## `cancellation-propagates`
-
-Fails:
-
-```python
-async def operation(ready):
-    try:
-        await checkpoint()
-    except CancelledError as error:
-        return 1
-```
-
-Passes:
-
-```python
-async def operation(ready):
-    try:
-        await checkpoint()
-    except CancelledError as error:
-        raise
-```
-
-## `defensive-except-exception-heavy`
-
-Fails:
-
-```python
-def f(a, b):
-    try:
-        a()
-    except Exception as error:
-        raise RuntimeError from error
-    try:
-        b()
-    except Exception as error:
-        raise RuntimeError from error
-```
-
-Passes:
-
-```python
-def f(a, b):
-    try:
-        a()
-    except Exception as error:
-        raise RuntimeError from error
-    try:
-        b()
-    except ValueError as error:
-        raise RuntimeError from error
-```
-
 ## `defensive-fstring-raise-heavy`
 
 Fails:
@@ -2209,40 +2197,6 @@ def f(a, b):
         raise ValueError(f"bad b {b}")
 ```
 
-## `defensive-try-soup-function`
-
-Fails:
-
-```python
-def f(a, b, c):
-    try:
-        a()
-    except ValueError:
-        log()
-    try:
-        b()
-    except ValueError:
-        log()
-    try:
-        c()
-    except ValueError:
-        log()
-```
-
-Passes:
-
-```python
-def f(a, b):
-    try:
-        a()
-    except ValueError:
-        log()
-    try:
-        b()
-    except ValueError:
-        log()
-```
-
 ## `defensive-validator-function`
 
 Fails:
@@ -2261,26 +2215,6 @@ def f(x):
     if not isinstance(x, int):
         raise TypeError
     return x
-```
-
-## `dict-get-default-inside-keyerror-try`
-
-Fails:
-
-```python
-try:
-    v = d.get(k, 0)
-except KeyError:
-    v = 1
-```
-
-Passes:
-
-```python
-try:
-    v = d.get(k, 0)
-except ValueError:
-    v = 1
 ```
 
 ## `double-guard-same-value`
@@ -2324,26 +2258,6 @@ class ParseError(Exception):
         super().__init__(line)
 ```
 
-## `except-return-static-sentinel`
-
-Fails:
-
-```python
-try:
-    value = load()
-except Exception:
-    return None
-```
-
-Passes:
-
-```python
-try:
-    value = load()
-except KeyError:
-    return None
-```
-
 ## `go-style-err-tuple-return`
 
 Fails:
@@ -2379,24 +2293,24 @@ with open(path) as f:
     read(f)
 ```
 
-## `parse-and-fallback-exception`
+## `no-try-except`
 
 Fails:
 
 ```python
-try:
-    return int(text)
-except ValueError:
-    return 0
+def read(path: Path) -> Result[str, OSError]:
+    try:
+        return Ok(path.read_text())
+    except OSError as error:
+        return Err(error)
 ```
 
 Passes:
 
 ```python
-try:
-    return int(text)
-except OverflowError:
-    return 0
+@catching(OSError)
+def read(path: Path) -> str:
+    return path.read_text()
 ```
 
 ## `raise-guard-ladder`
@@ -2443,51 +2357,6 @@ def f(a, b):
     if b:
         return "ok"
     return ""
-```
-
-## `sentinel-fallback-function`
-
-Fails:
-
-```python
-def load(path):
-    try:
-        return read(path)
-    except Exception:
-        return None
-```
-
-Passes:
-
-```python
-def load(path):
-    try:
-        return read(path)
-    except OSError:
-        return None
-```
-
-## `the-handler-concludes`
-
-Fails:
-
-```python
-def parsed(raw):
-    try:
-        return int(raw)
-    except ValueError:
-        pass
-    return None
-```
-
-Passes:
-
-```python
-def parsed(raw):
-    try:
-        return int(raw)
-    except ValueError as err:
-        raise RowUnreadableError(raw=raw) from err
 ```
 
 ## `tuple-value-err-caller-unpack`
@@ -2674,9 +2543,11 @@ Passes:
 
 ```python
 def f(d):
-    if "k" not in d:
-        return 0
-    return d["k"]
+    match d.get("k"):
+        case None:
+            return 0
+        case found:
+            return found
 ```
 
 ## `len-as-condition`
