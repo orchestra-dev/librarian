@@ -66,8 +66,6 @@ def found_notes(
         )
     )
     for head, rests in heads.items():
-        below = found_notes(
-            _subtree(tree, head=head), abouts=FrozenList(rests)
-        )
+        below = found_notes(_subtree(tree, head=head), abouts=FrozenList(rests))
         for rest, entry in below:
             yield f"{head}{rest}", entry

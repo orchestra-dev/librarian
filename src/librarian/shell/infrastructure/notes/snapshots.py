@@ -94,9 +94,7 @@ def materialize(
         ),
         fanout=True,
     )
-    return repository.create_commit(
-        None, RECORDER, RECORDER, message, tree, []
-    )
+    return repository.create_commit(None, RECORDER, RECORDER, message, tree, [])
 
 
 def noted(

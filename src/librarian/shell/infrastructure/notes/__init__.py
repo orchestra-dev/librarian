@@ -71,7 +71,10 @@ lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import CaseName, ModuleName, Recording
 lazy from librarian.shell.infrastructure.notes.snapshots import noted
-lazy from librarian.shell.infrastructure.notes.transport import MAIN_REF, SnapshotRemote
+lazy from librarian.shell.infrastructure.notes.transport import (
+    MAIN_REF,
+    SnapshotRemote,
+)
 lazy from librarian.shell.wire import WireObserved
 
 CONTENDED_SECONDS: Final = 60.0
@@ -119,9 +122,9 @@ class Single[T]:
             kind=self.kind,
             abouts=FrozenOrderedSet[str](),
             notes=_replacing(
-                FrozenOrderedDict(
-                    ((about, self.wire.dump_json(value).decode()),)
-                )
+                FrozenOrderedDict((
+                    (about, self.wire.dump_json(value).decode()),
+                ))
             ),
         )
 
@@ -195,7 +198,7 @@ def _texts(
 class OutcomeScope:
     name: str
     number: int | None = None
-    included: tuple[int, ...] = ()
+    included: FrozenList[int] = FrozenList()
 
     @property
     def writable(self) -> bool:
@@ -204,9 +207,9 @@ class OutcomeScope:
     def staged_ref(self, revision: Oid) -> str:
         return f"{WORKTREE_OUTCOMES}/{self.name}/local/{revision}"
 
-    def source_refs(self) -> tuple[str, ...]:
+    def source_refs(self) -> FrozenList[str]:
         count = 1 + (1 if self.number is not None else len(self.included))
-        return tuple(
+        return FrozenList(
             f"{WORKTREE_OUTCOMES}/{self.name}/source/{index}"
             for index in range(count)
         )
@@ -224,7 +227,7 @@ def outcome_scope(environment: Mapping[str, str]) -> OutcomeScope | None:
                 name=scope, number=int(scope.removeprefix("pr/"))
             )
         case str() if fullmatch(r"merge/[1-9][0-9]*(,[1-9][0-9]*)*", scope):
-            included = tuple(
+            included = FrozenList(
                 dict.fromkeys(
                     int(part)
                     for part in scope.removeprefix("merge/").split(",")
@@ -270,7 +273,7 @@ def clear_published_staging(
             if _tip(repository, ref=ref) != staged:
                 return False
             updating.remove(ref)
-    except (GitError, OSError):
+    except GitError, OSError:
         return False
     return True
 
@@ -301,7 +304,7 @@ def outcomes_at(
 class Outcomes:
     repository: Repository
     local: str | None = None
-    sources: tuple[str, ...] = ()
+    sources: FrozenList[str] = FrozenList()
 
     @property
     def _log(self) -> Log[WireObserved]:
@@ -609,7 +612,9 @@ class _LeaseCallbacks(RemoteCallbacks):
         username_from_url: str | None,
         allowed_types: CredentialType,
     ) -> Username | UserPass | Keypair:
-        return self._callbacks.credentials(url, username_from_url, allowed_types)
+        return self._callbacks.credentials(
+            url, username_from_url, allowed_types
+        )
 
     @override
     def push_negotiation(self, updates: list[PushUpdate]) -> None:
