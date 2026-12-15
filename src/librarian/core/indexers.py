@@ -76,6 +76,7 @@ class IndexPlan:
     commands: FrozenList[str]
     environment: str | None
     tsconfig: InferredTsconfig | None
+    python_files: FrozenList[str] = FrozenList()
 
 
 @final
@@ -175,7 +176,10 @@ def _linked(root: PurePosixPath, *, path: PurePosixPath) -> bool:
 
 
 def pyright_config(
-    root: PurePosixPath, *, search_paths: Sequence[str]
+    root: PurePosixPath,
+    *,
+    search_paths: Sequence[str],
+    files: Sequence[str] = (),
 ) -> PyrightConfig:
     linked = FrozenOrderedSet((
         CHECKOUT_LINK,
@@ -187,7 +191,10 @@ def pyright_config(
     ))
     return PyrightConfig(
         python_version=TYPED_PYTHON,
-        include=FrozenList((CHECKOUT_LINK,)),
+        include=FrozenList(
+            str(PurePosixPath(CHECKOUT_LINK, path)) for path in files
+        )
+        or FrozenList((CHECKOUT_LINK,)),
         extra_paths=FrozenList(linked),
     )
 
@@ -227,6 +234,9 @@ def plan(
     environment = environment_command(ready, has_uv_lock=has_uv_lock)
     return IndexPlan(
         project=project,
+        python_files=FrozenList(
+            path for path in files if PYTHON_INDEXER.matches(path)
+        ),
         setup=FrozenList((
             *((UV_SYNC,) if environment else ()),
             *(step for indexer in ready for step in indexer.setup),

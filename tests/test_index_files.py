@@ -355,6 +355,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         setup=FrozenList(),
         commands=FrozenList(("index {workdir} --output {output}",)),
         environment="environment",
+        python_files=FrozenList(("src/a.py", ".github/tools/bootstrap.py")),
         tsconfig=None,
     )
     _ = files.build(
@@ -369,7 +370,11 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         (work / "pyrightconfig.json").read_bytes()
     ) == PyrightFile(
         python_version="3.12",
-        include=FrozenList(("checkout",)),
+        include=FrozenList((
+            "checkout/src/a.py",
+            "checkout/.github/tools/bootstrap.py",
+        )),
+        exclude=FrozenList(("**/__pycache__", "**/node_modules")),
         extra_paths=FrozenList(("checkout", "checkout/src")),
     )
     assert (
@@ -484,17 +489,24 @@ def test_a_build_records_the_sources_taken_before_it_ran(
     root = _project(tmp_path)
     _ = (root / "billing.py").write_text(BILLING, encoding="utf-8")
     _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
+    _ = (root / "Cargo.toml").write_bytes(b"[workspace]")
     meta = files.build(
         root,
         plan=_plan("index"),
         indexer=EditingIndex(source=root / "billing.py"),
-        snapshot=lambda: _taken(root, "billing.py", "unindexed.py"),
+        snapshot=lambda: _taken(
+            root, "billing.py", "unindexed.py", "Cargo.toml"
+        ),
     )
     assert meta == index_meta(
         "abc",
         commands=("index",),
-        sources=FrozenOrderedDict((("billing.py", BILLING.encode()),)),
+        sources=FrozenOrderedDict((
+            ("billing.py", BILLING.encode()),
+            ("Cargo.toml", b"[workspace]"),
+        )),
     )
+    assert meta == files.built()
 
 
 @final
