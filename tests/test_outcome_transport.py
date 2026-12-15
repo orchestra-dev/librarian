@@ -15,6 +15,7 @@ from librarian.shell.infrastructure.notes.data import RECORDER
 from librarian.shell.infrastructure.notes.snapshots import noted
 from librarian.shell.infrastructure.notes.transport import (
     LEGACY_REF,
+    MAIN_BACKUP,
     MAIN_REF,
     Migration,
     Promotion,
@@ -136,19 +137,21 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
         )[ONLY_PR]
         is None
     )
-    plan = SnapshotPlan(revision=repos.merged, keys=(MERGED,), observations=())
+    plan = SnapshotPlan(
+        revision=repos.merged, keys=(DROPPED, MERGED), observations=()
+    )
     assert not publish_main(
         transport,
         plan=plan,
         current=lambda: repos.merged,
-        promotion=Promotion(number=1, merged=lambda: False),
+        promotion=Promotion(number=1, keys=(MERGED,), merged=lambda: False),
     )
     assert repos.server.references.get(pr_ref(1)) is not None
     assert publish_main(
         transport,
         plan=plan,
         current=lambda: repos.merged,
-        promotion=Promotion(number=1, merged=lambda: True),
+        promotion=Promotion(number=1, keys=(MERGED,), merged=lambda: True),
     )
     assert repos.server.references.get(pr_ref(1)) is None
     assert repos.server.references.get(pr_ref(2)) is not None
@@ -288,3 +291,216 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
     evidence = noted(clone, keys=(MERGED, OLD), sources=fresh.sources())
     assert evidence[MERGED] == evidence[OLD] == OBSERVATION
     assert clone.get(latest) is None
+
+
+def _initial_main(repos: Repositories) -> None:
+    assert publish_main(
+        repos.transport,
+        current=lambda: repos.main,
+        plan=SnapshotPlan(
+            revision=repos.main, keys=(OLD,), observations=(repos.observations,)
+        ),
+    )
+
+
+def test_main_advance_inside_the_push_window_restores_evidence(
+    repos: Repositories,
+) -> None:
+    _initial_main(repos)
+    server = repos.server
+    before = server.lookup_reference(MAIN_REF).peel(Commit)
+    checks = 0
+
+    def current() -> Oid:
+        nonlocal checks
+        live = server.lookup_reference("refs/heads/main").peel(Commit)
+        checks += 1
+        if checks == 1:
+            _ = server.create_commit(
+                "refs/heads/main",
+                RECORDER,
+                RECORDER,
+                "advance",
+                live.tree_id,
+                [live.id],
+            )
+        return live.id
+
+    assert not publish_main(
+        repos.transport,
+        current=current,
+        plan=SnapshotPlan(
+            revision=repos.main,
+            keys=(ONLY_PR,),
+            observations=(repos.observations,),
+        ),
+    )
+    after = server.lookup_reference(MAIN_REF).peel(Commit)
+    assert after.tree_id == before.tree_id
+    assert after.id != before.id
+    assert server.references.get(MAIN_BACKUP) is None
+
+
+def test_successor_keeps_evidence_while_stale_main_is_reconciling(
+    repos: Repositories,
+) -> None:
+    _initial_main(repos)
+    checks = 0
+
+    def current() -> Oid:
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            return repos.main
+        pending = noted(
+            repos.transport.repository,
+            keys=(OLD, ONLY_PR),
+            sources=repos.transport.sources(),
+        )
+        assert pending[OLD] == OBSERVATION
+        assert pending[ONLY_PR] is None
+        assert publish_main(
+            repos.transport,
+            current=lambda: repos.merged,
+            plan=SnapshotPlan(
+                revision=repos.merged, keys=(OLD,), observations=()
+            ),
+        )
+        return repos.merged
+
+    assert not publish_main(
+        repos.transport,
+        current=current,
+        plan=SnapshotPlan(
+            revision=repos.main,
+            keys=(ONLY_PR,),
+            observations=(repos.observations,),
+        ),
+    )
+    main = repos.server.lookup_reference(MAIN_REF).peel(Commit)
+    assert str(repos.merged) in main.message
+    assert repos.server.references.get(MAIN_BACKUP) is None
+    evidence = noted(
+        repos.transport.repository,
+        keys=(OLD, ONLY_PR),
+        sources=repos.transport.sources(),
+    )
+    assert evidence[OLD] == OBSERVATION
+    assert evidence[ONLY_PR] is None
+
+
+def _initial_pr(repos: Repositories) -> Oid:
+    assert publish_pr(
+        repos.transport,
+        number=1,
+        current=lambda: repos.pr_head,
+        plan=SnapshotPlan(
+            revision=repos.pr_head,
+            keys=(OLD,),
+            observations=(repos.observations,),
+        ),
+    )
+    return repos.server.lookup_reference(pr_ref(1)).peel(Commit).id
+
+
+@pytest.mark.parametrize("did_merge", [False, True])
+def test_pr_close_inside_push_window_respects_merge_evidence(
+    repos: Repositories,
+    *,
+    did_merge: bool,
+) -> None:
+    prior = _initial_pr(repos)
+    checks = 0
+
+    def current() -> Oid | None:
+        nonlocal checks
+        checks += 1
+        return repos.pr_head if checks == 1 else None
+
+    assert not publish_pr(
+        repos.transport,
+        number=1,
+        current=current,
+        merged=lambda: did_merge,
+        plan=SnapshotPlan(
+            revision=repos.pr_head,
+            keys=(ONLY_PR,),
+            observations=(repos.observations,),
+        ),
+    )
+    ref = repos.server.references.get(pr_ref(1))
+    assert (None if ref is None else ref.peel(Commit).id) == (
+        prior if did_merge else None
+    )
+
+
+def test_pr_update_inside_push_window_restores_evidence(
+    repos: Repositories,
+) -> None:
+    prior = _initial_pr(repos)
+    checks = 0
+
+    def current() -> Oid:
+        nonlocal checks
+        checks += 1
+        return repos.pr_head if checks == 1 else repos.updated_pr
+
+    assert not publish_pr(
+        repos.transport,
+        number=1,
+        current=current,
+        plan=SnapshotPlan(
+            revision=repos.pr_head,
+            keys=(ONLY_PR,),
+            observations=(repos.observations,),
+        ),
+    )
+    assert repos.server.lookup_reference(pr_ref(1)).peel(Commit).id == prior
+
+
+def test_protected_legacy_ref_leaves_prior_snapshot_intact(
+    repos: Repositories,
+) -> None:
+    legacy = Outcomes(repository=repos.server)
+    legacy.put(FrozenOrderedDict(((OLD, OBSERVATION),)))
+    initial = SnapshotPlan(revision=repos.main, keys=(OLD,), observations=())
+    assert publish_main(
+        repos.transport,
+        plan=initial,
+        current=lambda: repos.main,
+        migration=Migration.RETAIN_LEGACY,
+    )
+    repos.server.config["receive.hideRefs"] = LEGACY_REF
+    next_plan = SnapshotPlan(revision=repos.main, keys=(), observations=())
+    with pytest.raises(
+        SnapshotTransportError, match="publish outcome snapshots"
+    ):
+        _ = publish_main(
+            repos.transport,
+            plan=next_plan,
+            current=lambda: repos.main,
+            migration=Migration.RETIRE_LEGACY,
+        )
+    evidence = noted(
+        repos.transport.repository,
+        keys=(OLD,),
+        sources=repos.transport.sources(),
+    )
+    assert evidence[OLD] == OBSERVATION
+    assert repos.server.references.get(LEGACY_REF) is not None
+    assert repos.server.references.get(MAIN_BACKUP) is None
+
+
+def test_pr_reopened_during_retirement_keeps_its_evidence(
+    repos: Repositories,
+) -> None:
+    prior = _initial_pr(repos)
+    checks = 0
+
+    def closed() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks == 1
+
+    assert not retire_pr(repos.transport, number=1, closed=closed)
+    assert repos.server.lookup_reference(pr_ref(1)).peel(Commit).id == prior

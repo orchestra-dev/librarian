@@ -1,13 +1,15 @@
 from base64 import b64encode
+from dataclasses import replace
 from enum import Enum, auto
+from functools import partial
 from os import environ
 from secrets import token_hex
 from shutil import which
 from subprocess import CompletedProcess, run
 from typing import Final, final
-lazy from collections.abc import Callable, Iterable, Mapping
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from pygit2 import Oid, Repository
+from pygit2 import Commit, Oid, Repository
 from std.record import record
 
 from librarian.shell.infrastructure.notes.data import ATTEMPTS, RECORDER, TOKENS
@@ -15,6 +17,10 @@ from librarian.shell.infrastructure.notes.snapshots import materialize
 lazy from librarian.core.keys import Key
 
 MAIN_REF: Final = "refs/notes/librarian-outcomes-main"
+# While main is awaiting its post-push authority check, this ref keeps the
+# preceding stable snapshot readable and reachable even if the writer exits.
+MAIN_BACKUP: Final = "refs/notes/librarian-outcomes-main-pending"
+NO_PREVIOUS_MAIN: Final = "No previous main outcomes"
 LEGACY_REF: Final = "refs/notes/librarian-outcomes"
 LEASE_SLOTS: Final = 64
 
@@ -69,6 +75,7 @@ class SnapshotPlan:
 @record
 class Promotion:
     number: int
+    keys: Sequence[Key]
     merged: Callable[[], bool]
 
 
@@ -139,18 +146,22 @@ class SnapshotRemote:
         scoped = tuple(pr_ref(pr) for pr in dict.fromkeys(included))
         if number is not None and pr_ref(number) not in scoped:
             scoped = (pr_ref(number), *scoped)
-        watching = (MAIN_REF, *scoped)
+        watching = (MAIN_REF, MAIN_BACKUP, *scoped)
         for _ in range(ATTEMPTS):
             at = self.refs(*watching)
-            if MAIN_REF not in at:
+            main = _main_baseline(at)
+            sources = self.fetch_tips(
+                (main, *(at.get(ref) for ref in scoped)),
+                at=at,
+                watching=watching,
+            )
+            if sources is None:
+                continue
+            if _without_baseline(self, main=main):
                 raise SnapshotTransportError(
                     action="read a main outcome snapshot before migration"
                 )
-            sources = self.fetch_tips(
-                (at.get(ref) for ref in watching), at=at, watching=watching
-            )
-            if sources is not None:
-                return sources
+            return sources
         raise SnapshotTransportError(
             action="fetch while outcome refs keep changing"
         )
@@ -236,18 +247,31 @@ def _promotion_updates(
     return updates
 
 
-def _main_sources(
-    at: Mapping[str, Oid], *, migration: Migration | None
-) -> tuple[Oid | None, ...]:
-    main = at.get(MAIN_REF)
-    legacy = at.get(LEGACY_REF)
-    if migration is not None:
-        return main, legacy
-    if main is None and legacy is not None:
+def _main_baseline(at: Mapping[str, Oid]) -> Oid | None:
+    return at.get(MAIN_BACKUP) or at.get(MAIN_REF)
+
+
+def _without_baseline(remote: SnapshotRemote, *, main: Oid | None) -> bool:
+    if main is None:
+        return True
+    commit = remote.repository[main].peel(Commit)
+    return commit.message.partition("\n")[0] == NO_PREVIOUS_MAIN
+
+
+def _check_migrated(
+    remote: SnapshotRemote,
+    *,
+    at: Mapping[str, Oid],
+    migration: Migration | None,
+) -> None:
+    if (
+        migration is None
+        and LEGACY_REF in at
+        and _without_baseline(remote, main=_main_baseline(at))
+    ):
         raise SnapshotTransportError(
             action="publish main outcomes before migrating the legacy ref"
         )
-    return (main,)
 
 
 def _main_updates(
@@ -263,6 +287,113 @@ def _main_updates(
     return updates
 
 
+def _fresh_copy(remote: SnapshotRemote, *, source: Oid | None) -> Oid:
+    repo = remote.repository
+    if source is None:
+        description = NO_PREVIOUS_MAIN
+        tree = repo.TreeBuilder().write()
+    else:
+        commit = repo[source].peel(Commit)
+        description = commit.message.partition("\n")[0]
+        tree = commit.tree_id
+    return repo.create_commit(
+        None, RECORDER, RECORDER, f"{description}\n\n{token_hex(16)}", tree, []
+    )
+
+
+@final
+@record
+class _MainAttempt:
+    at: Mapping[str, Oid]
+    candidate: Oid
+    backup: Oid
+
+    def published(self) -> dict[str, Oid]:
+        return dict(self.at) | {
+            MAIN_REF: self.candidate,
+            MAIN_BACKUP: self.backup,
+        }
+
+
+def _candidate(
+    remote: SnapshotRemote,
+    *,
+    plan: SnapshotPlan,
+    at: Mapping[str, Oid],
+    sources: Iterable[Oid],
+    promotion: Promotion | None,
+) -> Oid:
+    pr = at.get(pr_ref(promotion.number)) if promotion is not None else None
+    if pr is not None and promotion is not None:
+        matching_merge = materialize(
+            remote.repository, keys=promotion.keys, sources=(pr,)
+        )
+        sources = (*sources, matching_merge)
+    return _snapshot(
+        remote,
+        keys=plan.keys,
+        sources=(*sources, *plan.observations),
+        revision=plan.revision,
+    )
+
+
+def _restore_main(remote: SnapshotRemote, *, attempt: _MainAttempt) -> None:
+    at = {MAIN_REF: attempt.candidate, MAIN_BACKUP: attempt.backup}
+    restored = None
+    if not _without_baseline(remote, main=attempt.backup):
+        restored = _fresh_copy(remote, source=attempt.backup)
+    _ = remote.replace_refs(
+        at=at, updates={MAIN_REF: restored, MAIN_BACKUP: None}
+    )
+
+
+def _stable_plan(plan: SnapshotPlan) -> SnapshotPlan:
+    return replace(
+        plan, keys=tuple(plan.keys), observations=tuple(plan.observations)
+    )
+
+
+def _still_current(
+    plan: SnapshotPlan,
+    *,
+    current: Callable[[], Oid | None],
+    promotion: Promotion | None,
+) -> bool:
+    return (
+        promotion is None or promotion.merged()
+    ) and current() == plan.revision
+
+
+def _finish_main(
+    remote: SnapshotRemote,
+    *,
+    attempt: _MainAttempt,
+    accepted: Callable[[], bool],
+    updates: Mapping[str, Oid | None],
+) -> bool | None:
+    # Keep the PR/legacy source reachable until main has passed its authority
+    # check. Finalization leases the scoped refs as well as the provisional tips.
+    if not remote.replace_refs(
+        at=attempt.at,
+        updates={MAIN_REF: attempt.candidate, MAIN_BACKUP: attempt.backup},
+    ):
+        return None
+    try:
+        valid = accepted()
+        if valid:
+            finalized = dict(updates) | {
+                MAIN_REF: _fresh_copy(remote, source=attempt.candidate),
+                MAIN_BACKUP: None,
+            }
+            if remote.replace_refs(at=attempt.published(), updates=finalized):
+                return True
+    except Exception:
+        _restore_main(remote, attempt=attempt)
+        raise
+    _restore_main(remote, attempt=attempt)
+    return None if valid else False
+
+
 def publish_main(
     remote: SnapshotRemote,
     *,
@@ -275,41 +406,124 @@ def publish_main(
         raise SnapshotTransportError(
             action="migrate outcomes and promote a pull request in one operation"
         )
-    wanted, observed = tuple(plan.keys), tuple(plan.observations)
-    scoped = (
+    stable_plan = _stable_plan(plan)
+    scope = (
         ()
         if promotion is None
         else (pr_ref(promotion.number), _pr_state(promotion.number))
     )
-    watching = (MAIN_REF, LEGACY_REF, *scoped)
+    watching = (MAIN_REF, MAIN_BACKUP, LEGACY_REF, *scope)
+    accepted = partial(
+        _still_current, stable_plan, current=current, promotion=promotion
+    )
     for _ in range(ATTEMPTS):
         at = remote.refs(*watching)
-        pr = at.get(scoped[0]) if scoped else None
-        sources = remote.fetch_tips(
-            (*_main_sources(at, migration=migration), pr),
-            at=at,
-            watching=watching,
-        )
-        if sources is None:
+        baseline = _main_baseline(at)
+        legacy = at.get(LEGACY_REF) if migration is not None else None
+        pr = at.get(scope[0]) if scope else None
+        if (
+            remote.fetch_tips((baseline, legacy, pr), at=at, watching=watching)
+            is None
+        ):
             continue
-        candidate = _snapshot(
+        _check_migrated(remote, at=at, migration=migration)
+        candidate = _candidate(
             remote,
-            keys=wanted,
-            sources=(*sources, *observed),
-            revision=plan.revision,
+            plan=stable_plan,
+            at=at,
+            sources=(tip for tip in (baseline, legacy) if tip is not None),
+            promotion=promotion,
+        )
+        if not accepted():
+            return False
+        attempt = _MainAttempt(
+            at=at,
+            candidate=candidate,
+            backup=_fresh_copy(remote, source=baseline),
         )
         updates = _main_updates(
             remote, promotion=promotion, migration=migration, at=at
         )
-        updates[MAIN_REF] = candidate
-        if (
-            promotion is not None and not promotion.merged()
-        ) or current() != plan.revision:
-            return False
-        if remote.replace_refs(at=at, updates=updates):
-            return True
+        finished = _finish_main(
+            remote, attempt=attempt, accepted=accepted, updates=updates
+        )
+        if finished is not None:
+            return finished
     raise SnapshotTransportError(
         action="publish main outcomes while refs keep changing"
+    )
+
+
+def _reconcile_pr(
+    remote: SnapshotRemote,
+    *,
+    number: int,
+    published: Oid,
+    restore: Oid | None,
+) -> None:
+    ref, state = pr_ref(number), _pr_state(number)
+    for _ in range(ATTEMPTS):
+        at = remote.refs(ref, state)
+        if at.get(ref) != published:
+            return
+        updates = {
+            ref: restore,
+            state: _marker(
+                remote, status="restored" if restore is not None else "closed"
+            ),
+        }
+        if remote.replace_refs(at=at, updates=updates):
+            return
+    raise SnapshotTransportError(
+        action=f"reconcile pull request {number} outcomes while refs keep changing"
+    )
+
+
+def _checked_pr(
+    remote: SnapshotRemote,
+    *,
+    number: int,
+    plan: SnapshotPlan,
+    current: Callable[[], Oid | None],
+    merged: Callable[[], bool] | None,
+) -> bool:
+    ref, state = pr_ref(number), _pr_state(number)
+    for _ in range(ATTEMPTS):
+        at = remote.refs(ref, state)
+        prior = at.get(ref)
+        sources = remote.fetch_tips((prior,), at=at, watching=(ref, state))
+        if sources is None:
+            continue
+        candidate = _snapshot(
+            remote,
+            keys=plan.keys,
+            sources=(*sources, *plan.observations),
+            revision=plan.revision,
+        )
+        updates = {ref: candidate, state: _marker(remote, status="open")}
+        if current() != plan.revision:
+            return False
+        if not remote.replace_refs(at=at, updates=updates):
+            continue
+        try:
+            after = current()
+            closed = after is None and not (merged is not None and merged())
+        except Exception:
+            _reconcile_pr(
+                remote, number=number, published=candidate, restore=prior
+            )
+            raise
+        if after == plan.revision:
+            return True
+        _reconcile_pr(
+            remote,
+            number=number,
+            published=candidate,
+            restore=None if closed else prior,
+        )
+        return False
+    raise SnapshotTransportError(
+        action=f"publish pull request {number} outcomes while refs keep changing"
     )
 
 
@@ -319,30 +533,29 @@ def publish_pr(
     number: int,
     plan: SnapshotPlan,
     current: Callable[[], Oid | None],
+    merged: Callable[[], bool] | None = None,
 ) -> bool:
-    ref = pr_ref(number)
+    return _checked_pr(
+        remote,
+        number=number,
+        plan=_stable_plan(plan),
+        current=current,
+        merged=merged,
+    )
+
+
+def _restore_retired_pr(
+    remote: SnapshotRemote, *, number: int, prior: Oid | None, marker: Oid
+) -> None:
+    if prior is None:
+        return
     state = _pr_state(number)
-    wanted, observed = tuple(plan.keys), tuple(plan.observations)
-    for _ in range(ATTEMPTS):
-        at = remote.refs(ref, state)
-        sources = remote.fetch_tips(
-            (at.get(ref),), at=at, watching=(ref, state)
-        )
-        if sources is None:
-            continue
-        candidate = _snapshot(
-            remote,
-            keys=wanted,
-            sources=(*sources, *observed),
-            revision=plan.revision,
-        )
-        updates = {ref: candidate, state: _marker(remote, status="open")}
-        if current() != plan.revision:
-            return False
-        if remote.replace_refs(at=at, updates=updates):
-            return True
-    raise SnapshotTransportError(
-        action=f"publish pull request {number} outcomes while refs keep changing"
+    _ = remote.replace_refs(
+        at={state: marker},
+        updates={
+            pr_ref(number): prior,
+            state: _marker(remote, status="restored"),
+        },
     )
 
 
@@ -352,19 +565,30 @@ def retire_pr(
     number: int,
     closed: Callable[[], bool],
 ) -> bool:
-    ref = pr_ref(number)
-    state = _pr_state(number)
+    ref, state = pr_ref(number), _pr_state(number)
     for _ in range(ATTEMPTS):
         at = remote.refs(ref, state)
-        updates: dict[str, Oid | None] = {
-            state: _marker(remote, status="closed")
-        }
-        if ref in at:
+        prior = at.get(ref)
+        if remote.fetch_tips((prior,), at=at, watching=(ref, state)) is None:
+            continue
+        marker = _marker(remote, status="closed")
+        updates: dict[str, Oid | None] = {state: marker}
+        if prior is not None:
             updates[ref] = None
         if not closed():
             return False
-        if remote.replace_refs(at=at, updates=updates):
-            return True
+        if not remote.replace_refs(at=at, updates=updates):
+            continue
+        try:
+            if closed():
+                return True
+        except Exception:
+            _restore_retired_pr(
+                remote, number=number, prior=prior, marker=marker
+            )
+            raise
+        _restore_retired_pr(remote, number=number, prior=prior, marker=marker)
+        return False
     raise SnapshotTransportError(
         action=f"retire pull request {number} outcomes while refs keep changing"
     )
