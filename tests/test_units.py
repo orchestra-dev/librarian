@@ -37,6 +37,7 @@ from librarian.core.units import (
     Recorded,
     RuleCode,
     RuleFile,
+    RuleGroup,
     RuleTool,
     Tool,
     ToolName,
@@ -366,6 +367,29 @@ def test_a_code_rule_unit_key_stays_when_code_it_does_not_call_changes() -> (
 ):
     edited = _keys((CODE, _code("return 1", "return 9")))
     assert _coded(edited) == _coded(_keys())
+
+
+def _grouped(keys: Keys, *, tool: str = "lint") -> UnitKey:
+    code = entry(keys.session.graph.by_id, symbol("checks.py::rule"))
+    rule = RuleGroup(
+        rules=FrozenList((
+            RuleTool(id=tool),
+            _file_rule(keys, LONG),
+            RuleCode(symbol=code),
+        )),
+    )
+    unit = Unit(check=_check(keys, rule), subject=_in(keys, "a.py"))
+    return entry(keys.unit_keys((unit,)), unit)
+
+
+def test_a_grouped_rule_keys_on_its_tool_rule_file_and_code_dependencies() -> (
+    None
+):
+    baseline = _grouped(_keys())
+    assert _grouped(_keys(), tool="format") != baseline
+    assert _grouped(_keys((LONG, "id: long\nseverity: error\n"))) != baseline
+    assert _grouped(_keys((CODE, _code("return 9", "return 2")))) != baseline
+    assert _grouped(_keys((CODE, _code("return 1", "return 9")))) == baseline
 
 
 def _tooled(keys: Keys, rule: str) -> UnitKey:

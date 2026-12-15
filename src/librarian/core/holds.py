@@ -55,6 +55,7 @@ from librarian.core.units import (
     Recorded,
     RuleCode,
     RuleFile,
+    RuleGroup,
     RuleTool,
     TestCase,
     Unit,
@@ -442,6 +443,11 @@ def _rule(rule: Rule) -> FrozenList[str]:
             return FrozenList(("code", str(symbol.id)))
         case RuleTool(id=rule_id):
             return FrozenList(("tool", rule_id))
+        case RuleGroup(rules=rules):
+            return FrozenList((
+                "group",
+                *(entry for each in rules for entry in _rule(each)),
+            ))
         case _:
             assert_never(rule)
 
