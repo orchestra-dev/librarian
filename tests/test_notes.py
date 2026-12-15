@@ -13,6 +13,7 @@ from pygit2 import (
     RemoteCallbacks,
     Repository,
     Signature,
+    Tree,
     TreeBuilder,
     UserPass,
     init_repository,
@@ -210,6 +211,18 @@ def test_a_log_keeps_every_value_added(clones: Clones) -> None:
     assert log.get(about) == FrozenList((1, 2))
 
 
+def _notes_tree(repository: Repository, *, kind: Kind) -> Tree:
+    return repository.references[f"refs/notes/librarian-{kind.name}"].peel(Tree)
+
+
+def test_new_notes_live_under_digest_prefixes(clones: Clones) -> None:
+    about = _about(clones.ours, "first")
+    _latest(clones.ours).put(about, value=1)
+    tree = _notes_tree(clones.ours, kind=LATEST)
+    assert FrozenList(entry.name for entry in tree) == (about[:2],)
+    assert _latest(clones.ours).get(about) == 1
+
+
 def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
     shared = _about(clones.ours, "shared")
     ours = _about(clones.ours, "ours")
@@ -230,6 +243,8 @@ def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
     )
     assert _latest(clones.theirs).get(ours) == THREE
     assert _runs(clones.theirs).get(shared) == FrozenList((4, 5))
+    notes = _notes_tree(clones.remote, kind=RUNS)
+    assert all(isinstance(entry, Tree) for entry in notes)
 
 
 def test_a_push_the_moved_remote_rejects_is_retried(clones: Clones) -> None:
@@ -528,6 +543,21 @@ def _noted_in_bulk(repository: Repository, keys: Sequence[Key]) -> None:
     )
 
 
+def test_sync_publishes_legacy_notes_under_prefixes(clones: Clones) -> None:
+    keys = _many("a", MANY_KEYS)
+    _noted_in_bulk(clones.ours, keys)
+    kinds = FrozenList((OUTCOMES,))
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    tree = _notes_tree(clones.remote, kind=OUTCOMES)
+    assert all(isinstance(entry, Tree) for entry in tree)
+    assert all(
+        observed == PASSED
+        for observed in Outcomes(repository=clones.remote).noted(keys).values()
+    )
+
+
 def test_the_outcomes_of_many_keys_read_back_in_one_pass(
     clones: Clones,
 ) -> None:
@@ -547,6 +577,8 @@ def test_the_outcomes_of_many_keys_read_back_in_one_pass(
         observed=FrozenList((FAILED, PASSED))
     )
     assert found.get(unknown) is None
+    notes = _notes_tree(clones.ours, kind=OUTCOMES)
+    assert all(isinstance(entry, Tree) for entry in notes)
 
 
 def test_a_reader_observes_changes_to_the_outcomes_ref(clones: Clones) -> None:

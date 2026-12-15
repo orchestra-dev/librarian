@@ -45,6 +45,8 @@ from librarian.core.outcomes import agreed
 from librarian.core.recordings import case_names, module_name
 from librarian.shell.infrastructure.notes.data import (
     ATTEMPTS,
+    FANOUT,
+    _subtree,
     RECORDER,
     TOKENS,
     about_key,
@@ -474,19 +476,17 @@ def _noted_once(
         changed = notes(_texts(found))
         if not changed:
             return
-        tree = (
-            repository.TreeBuilder(noted)
-            if noted is not None
-            else repository.TreeBuilder()
+        blobs = FrozenOrderedDict(
+            (about, repository.create_blob(text))
+            for about, text in changed.items()
         )
-        for about, text in changed.items():
-            tree.insert(about, repository.create_blob(text), FileMode.BLOB)
+        tree = _fanned_tree(repository, previous=noted, blobs=blobs)
         commit = repository.create_commit(
             None,
             RECORDER,
             RECORDER,
             f"Note {kind.name}",
-            tree.write(),
+            tree,
             list[Oid]((tip,) if target is None and tip is not None else ()),
         )
         moving.set_target(ref, commit)
@@ -651,6 +651,68 @@ def _leaves(tree: Tree, *, prefix: str) -> Iterator[tuple[str, Object]]:
                 yield path, entry
 
 
+def _blobs(tree: Tree, *, prefix: str = "") -> FrozenOrderedDict[str, Oid]:
+    return FrozenOrderedDict(
+        (about, entry.id) for about, entry in _leaves(tree, prefix=prefix)
+    )
+
+
+def _fanned(tree: Tree) -> bool:
+    return all(
+        len(entry.name or "") == FANOUT and isinstance(entry, Tree)
+        for entry in tree
+    )
+
+
+def _bucket_with_notes(
+    repository: Repository,
+    *,
+    previous: Tree | None,
+    blobs: OrderedSet[tuple[str, Oid]],
+) -> Oid:
+    if previous is not None and not any(
+        isinstance(entry, Tree) for entry in previous
+    ):
+        bucket = repository.TreeBuilder(previous)
+    else:
+        bucket = repository.TreeBuilder()
+        if previous is not None:
+            for about, blob in _blobs(previous).items():
+                bucket.insert(about, blob, FileMode.BLOB)
+    for about, blob in blobs:
+        bucket.insert(about, blob, FileMode.BLOB)
+    return bucket.write()
+
+
+def _fanned_tree(
+    repository: Repository,
+    *,
+    previous: Tree | None,
+    blobs: Mapping[str, Oid],
+) -> Oid:
+    if previous is not None and not _fanned(previous):
+        return _fanned_tree(
+            repository, previous=None, blobs=_blobs(previous) | blobs
+        )
+    root = (
+        repository.TreeBuilder(previous)
+        if previous is not None
+        else repository.TreeBuilder()
+    )
+    buckets = group(
+        FrozenList(
+            (about[:FANOUT], (about[FANOUT:], blob))
+            for about, blob in blobs.items()
+        )
+    )
+    for head, notes in buckets.items():
+        found = _bucket_with_notes(
+            repository, previous=_subtree(previous, head=head), blobs=notes
+        )
+        root.insert(head, found, FileMode.TREE)
+    return root.write()
+
+
 def _entries(tree: Tree, *, prefix: str) -> Iterator[tuple[str, str]]:
     return (
         (path, entry.peel(Blob).data.decode())
@@ -686,22 +748,25 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     base = _notes(repository, at=repository.merge_base(ours, incoming))
     mine = _notes(repository, at=ours)
     theirs = _notes(repository, at=incoming)
-    tree = repository.TreeBuilder()
-    for about in FrozenOrderedSet((*mine, *theirs)):
-        note = merged(
-            kind.merge,
-            base=base.get(about),
-            ours=mine.get(about),
-            theirs=theirs.get(about),
+    blobs = FrozenOrderedDict(
+        (about, repository.create_blob(note))
+        for about in FrozenOrderedSet((*mine, *theirs))
+        if (
+            note := merged(
+                kind.merge,
+                base=base.get(about),
+                ours=mine.get(about),
+                theirs=theirs.get(about),
+            )
         )
-        if note is not None:
-            tree.insert(about, repository.create_blob(note), FileMode.BLOB)
+        is not None
+    )
     commit = repository.create_commit(
         None,
         RECORDER,
         RECORDER,
         MERGED,
-        tree.write(),
+        _fanned_tree(repository, previous=None, blobs=blobs),
         list[Oid]((ours, incoming)),
     )
     _advanced(repository, ref=ref, at=ours, to=commit)
@@ -767,7 +832,11 @@ def _squashed_once(
             RECORDER,
             RECORDER,
             SQUASHED,
-            noted.id,
+            noted.id
+            if _fanned(noted)
+            else _fanned_tree(
+                repository, previous=noted, blobs=FrozenOrderedDict()
+            ),
             list[Oid]((onto,) if onto is not None else ()),
         )
         moving.set_target(ref, commit)
