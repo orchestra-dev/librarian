@@ -154,12 +154,15 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
         (UNCHANGED, PASSED),
         (NEW, PASSED),
     ))
-    assert outcomes_at(
-        repository,
-        environment=FrozenOrderedDict[str, str]((
-            ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
-        )),
-    ).noted((NEW,))[NEW] is None
+    assert (
+        outcomes_at(
+            repository,
+            environment=FrozenOrderedDict[str, str]((
+                ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
+            )),
+        ).noted((NEW,))[NEW]
+        is None
+    )
 
     remote.references.delete(pr_ref(12))
     assert isinstance(
@@ -182,7 +185,9 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
     assert remote.lookup_reference(REF).target == legacy
 
 
-def test_staged_outcomes_stay_in_their_scope_and_revision(tmp_path: Path) -> None:
+def test_staged_outcomes_stay_in_their_scope_and_revision(
+    tmp_path: Path,
+) -> None:
     repository = init_repository(tmp_path)
     revision = _revision(repository, parents=FrozenList())
     environment = FrozenOrderedDict[str, str]((
@@ -211,12 +216,15 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(tmp_path: Path) -> Non
         ).noted((CONFLICT,))[CONFLICT]
         is None
     )
-    assert outcomes_at(
-        repository,
-        environment=FrozenOrderedDict[str, str]((
-            ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
-        )),
-    ).noted((CONFLICT,))[CONFLICT] is None
+    assert (
+        outcomes_at(
+            repository,
+            environment=FrozenOrderedDict[str, str]((
+                ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
+            )),
+        ).noted((CONFLICT,))[CONFLICT]
+        is None
+    )
     _ = _revision(repository, parents=FrozenList((revision,)))
     assert (
         outcomes_at(repository, environment=environment).noted((CONFLICT,))[
