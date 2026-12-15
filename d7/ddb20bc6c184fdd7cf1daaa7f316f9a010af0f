@@ -1,0 +1,1 @@
+python lint tests/fakes.py::FakeGraph.index_stamp

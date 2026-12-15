@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_settings.py::test_an_unreadable_config_is_one_setting_of_its_content

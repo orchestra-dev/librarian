@@ -1,0 +1,1 @@
+python structure src/librarian/shell/wire.py::ListedSchema.__call__

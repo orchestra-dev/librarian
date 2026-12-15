@@ -1,0 +1,1 @@
+python guarded-vendor-calls src/librarian/core/lockfiles.py::third_party_paths

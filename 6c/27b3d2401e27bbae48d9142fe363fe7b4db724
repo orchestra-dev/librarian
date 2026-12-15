@@ -1,0 +1,1 @@
+python purity tests/test_locked.py::test_an_import_of_no_installed_distribution_reads_nothing

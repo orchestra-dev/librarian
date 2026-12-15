@@ -1,0 +1,1 @@
+python purity tests/test_scip.py::test_edited_file_keeps_exact_edges_for_untouched_symbols

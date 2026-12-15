@@ -1,0 +1,1 @@
+python purity tests/test_notes.py::test_many_outcomes_observed_at_once_write_one_notes_commit

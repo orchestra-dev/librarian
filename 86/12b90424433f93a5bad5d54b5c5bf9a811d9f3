@@ -1,0 +1,1 @@
+python lint src/librarian/core/scip.py::_implementation_edges

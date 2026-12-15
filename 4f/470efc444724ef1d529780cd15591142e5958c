@@ -1,0 +1,1 @@
+python types tests/test_core_implicit.py::test_an_attribute_receiver_is_named_by_its_attribute

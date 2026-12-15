@@ -1,0 +1,1 @@
+python lint tests/test_codemap_render.py::test_the_summary_names_each_kind_of_change

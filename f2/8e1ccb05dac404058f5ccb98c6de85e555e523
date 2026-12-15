@@ -1,0 +1,1 @@
+python purity tests/test_core_write_edits.py::TEXT

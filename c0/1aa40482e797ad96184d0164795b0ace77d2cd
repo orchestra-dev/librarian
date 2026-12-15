@@ -1,0 +1,1 @@
+python purity tests/test_test_keys.py::test_a_class_attribute_rekeys_the_tests_that_ran_its_methods

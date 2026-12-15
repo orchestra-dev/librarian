@@ -1,0 +1,1 @@
+python types tests/test_symbol_extraction.py::test_later_declarator_spans_only_itself

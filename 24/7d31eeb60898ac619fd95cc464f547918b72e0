@@ -1,0 +1,1 @@
+python purity tests/test_implicit_calls.py::test_a_name_whose_value_has_no_declared_type_links_nothing

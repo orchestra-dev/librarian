@@ -1,0 +1,1 @@
+python structure tests/test_pilot.py::test_a_given_ruff_config_governs_every_file

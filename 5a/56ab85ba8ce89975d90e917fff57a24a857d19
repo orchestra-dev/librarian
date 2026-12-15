@@ -1,0 +1,1 @@
+python lint tests/test_symbol_selection.py::test_a_closure_of_used_by_follows_edges_backwards

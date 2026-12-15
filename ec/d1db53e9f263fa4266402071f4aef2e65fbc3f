@@ -1,0 +1,1 @@
+python types tests/test_mcp_tools.py::test_symbols_are_listed_for_the_relative_path

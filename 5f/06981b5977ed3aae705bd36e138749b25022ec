@@ -1,0 +1,1 @@
+python lint tests/test_scip_decode.py::test_an_index_reads_only_its_documents

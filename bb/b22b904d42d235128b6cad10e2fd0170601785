@@ -1,0 +1,1 @@
+python purity tests/test_vitest.py::test_vitest_setup_names_the_setup_file

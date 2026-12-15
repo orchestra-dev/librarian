@@ -1,0 +1,1 @@
+python purity tests/test_core_implicit.py::test_a_receiver_takes_the_classes_its_declared_type_names

@@ -1,0 +1,1 @@
+python types tests/test_cli.py::test_the_repository_opens_with_the_environment

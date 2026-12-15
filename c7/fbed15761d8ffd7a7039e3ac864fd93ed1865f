@@ -1,0 +1,1 @@
+python structure tests/test_index_files.py::test_contents_decode_the_index_with_its_meta

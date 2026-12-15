@@ -1,0 +1,1 @@
+python lint tools/pilot.py::_check_keys

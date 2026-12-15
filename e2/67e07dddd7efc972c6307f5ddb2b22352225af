@@ -1,0 +1,1 @@
+python structure tests/test_reindex.py::test_index_built_by_other_indexers_is_stale

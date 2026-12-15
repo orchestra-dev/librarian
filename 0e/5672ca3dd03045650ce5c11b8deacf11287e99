@@ -1,0 +1,1 @@
+python structure src/librarian/core/lockfiles.py::Configs.digest_of

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_packages.py::test_package_json_entries_prefer_types_then_import_then_default

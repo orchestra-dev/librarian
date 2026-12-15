@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_symbol_extraction.py::test_python_symbols_have_exact_spans_and_hashes

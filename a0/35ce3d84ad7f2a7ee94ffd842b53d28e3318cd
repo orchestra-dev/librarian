@@ -1,0 +1,1 @@
+python structure tests/test_core_edges.py::test_each_language_parses_its_own_grammar

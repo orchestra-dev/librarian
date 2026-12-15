@@ -1,0 +1,1 @@
+python purity tests/test_core_implicit.py::test_an_attribute_is_declared_at_its_name

@@ -1,0 +1,1 @@
+python immutability tests/test_locked.py::test_a_closure_reaching_no_registry_package_reads_only_code

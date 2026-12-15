@@ -1,0 +1,1 @@
+python purity tests/test_symbol_selection.py::test_uses_takes_one_step

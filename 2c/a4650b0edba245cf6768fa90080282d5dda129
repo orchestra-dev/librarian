@@ -1,0 +1,1 @@
+python purity tests/test_core_implicit.py::test_a_name_scip_does_not_define_is_undeclared

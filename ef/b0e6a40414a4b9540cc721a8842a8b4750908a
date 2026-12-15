@@ -1,0 +1,1 @@
+python purity tests/test_replay.py::test_failed_files_come_from_the_short_summary

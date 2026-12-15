@@ -1,0 +1,1 @@
+python unused-tests tests/test_selection.py::test_a_selection_minus_itself_is_empty

@@ -1,0 +1,1 @@
+python immutability tests/test_graph_core.py::test_name_edges_point_from_the_symbol_to_each_other_target

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_notes.py::test_a_fetch_from_a_remote_without_notes_changes_nothing

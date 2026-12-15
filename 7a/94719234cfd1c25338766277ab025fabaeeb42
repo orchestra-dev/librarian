@@ -1,0 +1,1 @@
+python purity tests/test_core_implicit.py::test_a_declared_name_takes_the_class_scip_resolves_its_type_to

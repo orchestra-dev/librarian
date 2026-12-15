@@ -1,0 +1,1 @@
+python unused-tests tests/test_selection.py::test_a_module_imports_its_own_package_init

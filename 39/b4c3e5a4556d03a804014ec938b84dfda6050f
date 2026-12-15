@@ -1,0 +1,1 @@
+python unused src/librarian/shell/interfaces/rebuild.py::Application.build_index

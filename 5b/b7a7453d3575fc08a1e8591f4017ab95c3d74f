@@ -1,0 +1,1 @@
+python lint tests/fakes.py::FakeOutcomes.__init__

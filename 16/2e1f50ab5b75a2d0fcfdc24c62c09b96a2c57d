@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_selection.py::test_the_package_inits_stop_at_the_first_directory_without_one

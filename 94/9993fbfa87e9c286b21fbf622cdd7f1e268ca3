@@ -1,0 +1,1 @@
+python purity tests/test_graph_store.py::test_a_store_reparses_only_changed_files_and_drops_removed_ones

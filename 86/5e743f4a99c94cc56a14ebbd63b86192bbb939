@@ -1,0 +1,1 @@
+python lint tests/support.py::symbols

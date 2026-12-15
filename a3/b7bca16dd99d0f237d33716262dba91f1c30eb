@@ -1,0 +1,1 @@
+python purity tests/test_tree.py::test_a_checkout_builds_the_tree_of_its_tracked_files

@@ -1,0 +1,1 @@
+python purity tests/test_mcp.py::test_a_read_without_an_aspect_is_refused_before_claiming

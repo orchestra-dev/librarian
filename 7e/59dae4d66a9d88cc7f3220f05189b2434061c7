@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_settings.py::test_a_negated_entry_applies_to_every_file

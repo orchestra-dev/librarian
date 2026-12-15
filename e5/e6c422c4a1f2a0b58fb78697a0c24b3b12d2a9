@@ -1,0 +1,1 @@
+python purity tests/test_application.py::test_an_index_build_leaves_a_current_index_alone

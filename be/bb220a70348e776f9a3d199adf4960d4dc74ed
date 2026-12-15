@@ -1,0 +1,1 @@
+python purity tests/test_hold_store.py::test_a_hold_on_a_setting_reads_back_as_that_setting

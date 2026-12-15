@@ -1,0 +1,1 @@
+python purity tests/test_core_sync.py::test_new_files_and_files_whose_stat_moved_are_read

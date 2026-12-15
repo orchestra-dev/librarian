@@ -1,0 +1,1 @@
+python lint src/librarian/core/symbols.py::RUST_TYPE_WRAPPERS

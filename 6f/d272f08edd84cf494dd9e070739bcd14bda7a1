@@ -1,0 +1,1 @@
+python lint tests/test_core_write_edits.py::test_the_payload_cwd_wins_over_the_hook_cwd

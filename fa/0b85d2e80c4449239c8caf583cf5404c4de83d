@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/recorded.py::RECORDED_STAMP

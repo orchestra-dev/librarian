@@ -1,0 +1,1 @@
+python types tests/test_test_keys.py::test_a_symbol_is_covered_by_the_tests_recorded_running_it

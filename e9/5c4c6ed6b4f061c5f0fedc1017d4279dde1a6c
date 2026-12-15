@@ -1,0 +1,1 @@
+python purity tools/recordings.py::repo_digest

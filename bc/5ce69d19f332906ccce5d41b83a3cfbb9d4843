@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_shared_indexers.py::test_a_lost_rename_uses_the_winners_install

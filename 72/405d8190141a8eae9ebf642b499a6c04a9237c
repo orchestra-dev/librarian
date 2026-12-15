@@ -1,0 +1,1 @@
+python lint tests/fakes.py::FakeOpener.__call__

@@ -1,0 +1,1 @@
+python types src/librarian/shell/interfaces/hook.py::Application.check_write

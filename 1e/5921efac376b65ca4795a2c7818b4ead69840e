@@ -1,0 +1,1 @@
+python purity tests/test_symbol_selection.py::test_a_closure_of_uses_stays_inside_a_directory_of_another_tree

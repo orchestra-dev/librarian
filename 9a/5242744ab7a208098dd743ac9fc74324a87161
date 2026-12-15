@@ -1,0 +1,1 @@
+python lint tests/test_check_hook_gate.py::test_hook_ignores_malformed_payloads

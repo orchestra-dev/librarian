@@ -1,0 +1,1 @@
+python purity tests/fakes.py::FakeIndex.build

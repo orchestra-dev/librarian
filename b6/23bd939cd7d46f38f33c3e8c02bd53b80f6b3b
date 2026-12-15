@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_dependencies.py::test_refreshing_an_unchanged_repository_indexes_it_once

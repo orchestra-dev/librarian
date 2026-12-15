@@ -1,0 +1,1 @@
+python immutability tests/test_rebuild.py::test_rebuild_builds_the_named_repository

@@ -1,0 +1,1 @@
+python immutability src/librarian/core/globs.py::ANY_DEPTH

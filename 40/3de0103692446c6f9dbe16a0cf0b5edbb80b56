@@ -1,0 +1,1 @@
+python purity tests/test_pilot.py::test_an_outcome_holds_only_when_exactly_the_expected_subjects_changed

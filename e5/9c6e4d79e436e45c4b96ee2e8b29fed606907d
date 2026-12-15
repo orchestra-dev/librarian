@@ -1,0 +1,1 @@
+python types tests/test_symbol_selection.py::RUN

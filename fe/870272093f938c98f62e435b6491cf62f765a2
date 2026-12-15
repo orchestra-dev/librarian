@@ -1,0 +1,1 @@
+python purity tests/test_symbol_selection.py::EVERYTHING

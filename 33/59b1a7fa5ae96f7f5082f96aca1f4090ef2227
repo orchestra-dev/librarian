@@ -1,0 +1,1 @@
+python lint src/librarian/core/scip.py::RUST_TRAIT_IMPL

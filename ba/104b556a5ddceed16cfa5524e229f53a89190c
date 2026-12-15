@@ -1,0 +1,1 @@
+python lint tests/test_symbols_and_diff.py::test_method_edit_does_not_touch_its_class

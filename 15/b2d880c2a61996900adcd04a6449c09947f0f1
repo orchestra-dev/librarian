@@ -1,0 +1,1 @@
+python structure tests/test_index_files.py::test_an_index_needs_both_its_data_and_its_meta

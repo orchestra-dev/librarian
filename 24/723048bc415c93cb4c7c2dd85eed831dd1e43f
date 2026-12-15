@@ -1,0 +1,1 @@
+python rules tests/test_vitest.py

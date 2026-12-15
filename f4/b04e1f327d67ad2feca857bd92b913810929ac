@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_typescript_rust.py::test_ts_method_decorator_is_part_of_its_signature

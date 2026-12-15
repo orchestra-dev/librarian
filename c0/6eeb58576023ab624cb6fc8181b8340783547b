@@ -1,0 +1,1 @@
+python lint src/librarian/core/resync.py::_files

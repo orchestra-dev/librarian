@@ -1,0 +1,1 @@
+python unused-tests tests/test_core_sync.py::test_stored_files_missing_from_disk_are_removed

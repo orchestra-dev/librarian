@@ -1,0 +1,1 @@
+python lint tests/test_index_files.py::test_a_rebuild_launches_the_rebuild_module_with_its_log

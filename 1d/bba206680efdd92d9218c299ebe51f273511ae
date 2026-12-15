@@ -1,0 +1,1 @@
+python types tests/fakes.py::FakeWorktree.read_revision

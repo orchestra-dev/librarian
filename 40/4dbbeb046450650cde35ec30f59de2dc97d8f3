@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_settings.py::test_a_json_config_digests_its_values_whatever_their_order

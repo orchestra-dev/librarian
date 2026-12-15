@@ -1,0 +1,1 @@
+python purity tests/test_graph_core.py::test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root

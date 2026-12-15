@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_imports.py::test_script_and_rust_imports_bind_names_or_reach_the_module

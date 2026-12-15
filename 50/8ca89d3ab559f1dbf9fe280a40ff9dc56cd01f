@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_cli.py::test_map_marks_changes_since_the_base

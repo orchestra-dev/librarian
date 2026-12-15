@@ -1,0 +1,1 @@
+python immutability tests/test_scip_decode.py::test_a_typed_range_defaults_missing_fields_to_zero

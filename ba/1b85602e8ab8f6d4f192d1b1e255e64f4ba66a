@@ -1,0 +1,1 @@
+python types src/librarian/shell/interfaces/library.py::Opener.__call__

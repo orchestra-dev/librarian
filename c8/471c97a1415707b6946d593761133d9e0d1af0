@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_codemap_render.py::test_embedded_data_is_compact_with_lowercase_escapes

@@ -1,0 +1,1 @@
+python lint src/librarian/shell/application.py::Librarian._linked

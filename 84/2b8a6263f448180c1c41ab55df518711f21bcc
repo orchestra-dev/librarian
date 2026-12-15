@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_selection.py::test_a_package_init_does_not_import_itself

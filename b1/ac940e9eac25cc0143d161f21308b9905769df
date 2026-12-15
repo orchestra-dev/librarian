@@ -1,0 +1,1 @@
+python structure tests/test_check_hook_gate.py::test_hook_asks_the_application_and_allows

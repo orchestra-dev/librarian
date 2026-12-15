@@ -1,0 +1,1 @@
+python immutability tests/test_index_files.py::test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout

@@ -1,0 +1,1 @@
+python purity tests/test_observations.py::test_an_accumulate_conflict_keeps_every_line_once_in_order

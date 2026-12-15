@@ -1,0 +1,1 @@
+python purity tests/test_settings.py::test_a_key_path_names_tables_items_and_quoted_keys

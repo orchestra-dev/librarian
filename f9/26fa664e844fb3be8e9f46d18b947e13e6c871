@@ -1,0 +1,1 @@
+python purity tests/test_narrowed_receivers.py::test_a_call_on_a_typed_receiver_links_its_method

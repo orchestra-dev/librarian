@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_codemap.py::test_the_page_pins_the_renderer_and_embeds_the_map

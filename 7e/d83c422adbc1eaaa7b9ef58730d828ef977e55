@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_locked.py::test_only_imports_resolving_to_no_tracked_file_are_third_party

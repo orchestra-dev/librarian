@@ -1,0 +1,1 @@
+python purity tests/test_typescript_rust.py::test_rust_struct_field_is_a_contract_change

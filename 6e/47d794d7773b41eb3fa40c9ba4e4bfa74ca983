@@ -1,0 +1,1 @@
+python structure tests/fakes.py::FakeOutcomes.__init__

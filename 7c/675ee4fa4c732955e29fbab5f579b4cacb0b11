@@ -1,0 +1,1 @@
+python lint tests/test_hold_store.py::test_release_drops_the_named_symbols_then_the_rest

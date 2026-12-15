@@ -1,0 +1,1 @@
+python unused-tests tests/test_scip.py::test_rust_trait_impl_derived_from_symbol_names

@@ -1,0 +1,1 @@
+python types tests/test_symbol_selection.py::test_named_selects_the_symbol_its_module_and_qualname_name

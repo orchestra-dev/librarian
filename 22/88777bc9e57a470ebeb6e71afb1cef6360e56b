@@ -1,0 +1,1 @@
+python types tests/test_notes.py::test_a_push_the_moved_remote_rejects_is_retried

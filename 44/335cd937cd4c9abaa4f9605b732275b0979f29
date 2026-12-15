@@ -1,0 +1,1 @@
+python structure tests/test_symbol_extraction.py::test_a_name_may_hold_the_id_separator

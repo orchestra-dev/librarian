@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_writes.py::test_a_subagent_is_named_by_its_session_and_its_id

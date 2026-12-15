@@ -1,0 +1,1 @@
+python types tests/test_scip_decode.py::test_a_document_reads_path_occurrences_and_implementations

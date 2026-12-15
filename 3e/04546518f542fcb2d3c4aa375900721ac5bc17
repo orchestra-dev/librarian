@@ -1,0 +1,1 @@
+python structure tests/test_codemap.py::test_embedded_data_cannot_close_its_script

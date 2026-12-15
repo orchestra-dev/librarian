@@ -1,0 +1,1 @@
+python purity tests/test_cli.py::test_parser_reads_every_command

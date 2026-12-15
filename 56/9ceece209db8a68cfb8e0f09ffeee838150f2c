@@ -1,0 +1,1 @@
+python types src/librarian/shell/interfaces/recording.py::pytest_make_collect_report

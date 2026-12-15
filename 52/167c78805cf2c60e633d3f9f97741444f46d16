@@ -1,0 +1,1 @@
+python structure tests/test_symbol_selection.py::test_one_selects_the_current_symbol_with_its_id

@@ -1,0 +1,1 @@
+python purity tests/test_settings.py::test_entries_sharing_a_name_are_one_setting

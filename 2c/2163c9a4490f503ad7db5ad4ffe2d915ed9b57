@@ -1,0 +1,1 @@
+python lint src/librarian/shell/interfaces/cli.py::build_parser

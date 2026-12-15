@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_shared_indexers.py::CountingInstaller.__call__

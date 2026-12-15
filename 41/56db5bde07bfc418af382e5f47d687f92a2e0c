@@ -1,0 +1,1 @@
+python purity tests/test_setting_holds.py::test_a_config_edit_that_drops_a_table_claims_its_settings

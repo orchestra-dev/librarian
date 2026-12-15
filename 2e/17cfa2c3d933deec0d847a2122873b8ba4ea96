@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_pilot.py::test_the_first_integer_under_tool_ruff_is_bumped

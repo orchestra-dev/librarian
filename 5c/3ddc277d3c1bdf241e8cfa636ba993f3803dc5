@@ -1,0 +1,1 @@
+python types tests/test_typescript_rust.py::test_ts_symbols

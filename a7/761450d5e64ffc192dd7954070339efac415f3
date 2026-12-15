@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_cli.py::_help

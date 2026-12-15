@@ -1,0 +1,1 @@
+python purity tests/test_pilot.py::test_the_nearest_pyproject_at_or_above_a_file_governs_it

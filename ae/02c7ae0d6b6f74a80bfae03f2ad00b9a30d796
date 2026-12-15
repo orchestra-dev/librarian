@@ -1,0 +1,1 @@
+python purity tests/test_graph_core.py::test_a_walk_of_depth_zero_goes_nowhere

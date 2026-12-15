@@ -1,0 +1,1 @@
+python structure tests/test_core_implicit.py::test_a_converter_in_annotated_metadata_renders_the_annotated_type

@@ -1,0 +1,1 @@
+python lint tests/test_mcp.py::test_every_tool_reaches_the_application_through_the_server

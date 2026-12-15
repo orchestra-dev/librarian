@@ -1,0 +1,1 @@
+python types tests/test_reindex.py::test_nothing_is_stale_without_an_indexer

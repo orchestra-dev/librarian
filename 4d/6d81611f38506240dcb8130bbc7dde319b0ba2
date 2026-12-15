@@ -1,0 +1,1 @@
+python purity tests/test_cli.py::test_gate_names_the_claude_code_session_without_an_agent

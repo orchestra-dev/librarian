@@ -1,0 +1,1 @@
+python structure tests/test_dependencies.py::test_only_installed_sources_of_git_and_local_packages_are_indexed

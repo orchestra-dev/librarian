@@ -1,0 +1,1 @@
+python purity tests/test_index_files.py::test_rust_analyzer_is_installed_into_the_stable_toolchain_first

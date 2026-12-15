@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_cli.py::test_a_command_is_required

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_application.py::test_two_subagents_of_one_session_conflict_across_worktrees

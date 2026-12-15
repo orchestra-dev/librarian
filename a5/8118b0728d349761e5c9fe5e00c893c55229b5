@@ -1,0 +1,1 @@
+python structure tests/test_fixtures.py::test_fixtures_that_request_each_other_link_once_each_way

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_settings.py::test_by_path_keeps_a_table_without_entries

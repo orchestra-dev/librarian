@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_dependencies.py::test_a_lock_keeps_git_and_local_sources_and_drops_the_registry

@@ -1,0 +1,1 @@
+python structure src/librarian/shell/interfaces/recorder.py::Recorder._stop

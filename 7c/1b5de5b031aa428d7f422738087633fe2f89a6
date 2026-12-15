@@ -1,0 +1,1 @@
+python purity tests/test_application.py::test_free_symbol_is_auto_claimed

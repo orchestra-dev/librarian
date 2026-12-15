@@ -1,0 +1,1 @@
+python unused-tests tests/test_core_implicit.py::test_a_constructed_receiver_has_the_constructed_class

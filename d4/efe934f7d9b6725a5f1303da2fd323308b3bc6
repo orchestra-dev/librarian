@@ -1,0 +1,1 @@
+python purity tests/test_core_edges.py::test_a_path_picks_the_language_of_its_suffix

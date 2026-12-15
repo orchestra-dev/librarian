@@ -1,0 +1,1 @@
+python purity tests/test_core_plans.py::test_name_uses_point_at_the_symbol_from_their_path

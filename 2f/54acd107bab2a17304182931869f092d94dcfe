@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_locked.py::test_locked_selects_the_lock_entries_of_imported_distributions

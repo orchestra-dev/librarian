@@ -1,0 +1,1 @@
+python immutability tests/test_symbol_selection.py::test_a_refreshed_repo_selects_what_its_functions_call

@@ -1,0 +1,1 @@
+python lint src/librarian/shell/infrastructure/graph.py::_update_stats

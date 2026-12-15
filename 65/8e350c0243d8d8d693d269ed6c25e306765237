@@ -1,0 +1,1 @@
+python purity tests/test_scip.py::test_scip_graph_is_exact

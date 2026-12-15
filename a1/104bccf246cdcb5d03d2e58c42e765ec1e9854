@@ -1,0 +1,1 @@
+python types tests/test_check_hook_gate.py::test_hook_allows_what_the_application_does_not_judge

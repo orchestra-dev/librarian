@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_scip_decode.py::test_the_last_symbol_and_roles_win

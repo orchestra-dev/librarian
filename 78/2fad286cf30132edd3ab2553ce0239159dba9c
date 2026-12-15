@@ -1,0 +1,1 @@
+python purity tests/test_shared_indexers.py::_repo_indexer

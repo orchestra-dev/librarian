@@ -1,0 +1,1 @@
+python immutability tests/test_pilot.py::test_without_a_given_config_the_nearest_ruff_table_governs

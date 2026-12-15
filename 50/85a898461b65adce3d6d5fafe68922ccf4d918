@@ -1,0 +1,1 @@
+python types tests/test_core_sync.py::test_a_parsed_file_lists_its_symbols_and_the_names_they_use

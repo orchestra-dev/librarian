@@ -1,0 +1,1 @@
+python purity tests/test_notes.py::test_two_clones_with_the_same_outcome_agree_on_one_observation

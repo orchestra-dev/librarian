@@ -1,0 +1,1 @@
+python purity tests/test_application.py::test_edge_kinds_filter_the_graph

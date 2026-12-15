@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_callers.py::test_without_a_state_folder_the_store_lives_under_home

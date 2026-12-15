@@ -1,0 +1,1 @@
+python structure tests/test_keys.py::test_checks_scopes_parts_pins_and_inputs_separate_keys

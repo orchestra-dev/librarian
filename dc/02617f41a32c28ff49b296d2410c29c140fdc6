@@ -1,0 +1,1 @@
+python unused-tests tests/test_scip_decode.py::test_an_unknown_wire_type_is_unsupported

@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_record_indexes.py::test_every_recording_matches_its_repo

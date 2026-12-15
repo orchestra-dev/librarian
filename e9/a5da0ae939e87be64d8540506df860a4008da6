@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_symbol_extraction.py::test_a_line_of_a_file_without_a_language_belongs_to_the_whole_file

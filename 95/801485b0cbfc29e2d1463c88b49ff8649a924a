@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_tree.py::test_directory_finds_a_tracked_directory

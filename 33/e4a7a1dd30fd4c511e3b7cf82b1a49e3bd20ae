@@ -1,0 +1,1 @@
+python purity tests/test_keys.py::test_changing_an_unselected_file_keeps_the_key

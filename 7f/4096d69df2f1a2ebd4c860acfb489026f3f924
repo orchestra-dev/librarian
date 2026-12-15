@@ -1,0 +1,1 @@
+python lint tests/test_scip_edges.py::test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses

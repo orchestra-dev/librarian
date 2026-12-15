@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_mcp_tools.py::test_who_owns_asks_for_the_symbol

@@ -1,0 +1,1 @@
+python immutability tests/test_fixtures.py::test_sites_name_fixtures_and_the_parameters_of_tests

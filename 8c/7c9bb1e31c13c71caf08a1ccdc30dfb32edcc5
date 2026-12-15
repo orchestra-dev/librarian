@@ -1,0 +1,1 @@
+python immutability src/librarian/core/lockfiles.py::third_party_paths

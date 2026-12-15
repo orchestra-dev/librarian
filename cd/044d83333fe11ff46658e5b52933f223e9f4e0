@@ -1,0 +1,1 @@
+python unused-tests tests/test_index_files.py::test_a_missing_index_file_is_rebuilt

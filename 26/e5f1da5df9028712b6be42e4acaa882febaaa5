@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_symbol_extraction.py::test_namespace_statement_is_a_class_scope

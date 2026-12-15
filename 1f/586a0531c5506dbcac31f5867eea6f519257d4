@@ -1,0 +1,1 @@
+python purity tests/test_index_files.py::test_side_files_are_named_after_the_index

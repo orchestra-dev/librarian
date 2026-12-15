@@ -1,0 +1,1 @@
+python lint src/librarian/core/symbols.py::_bindings

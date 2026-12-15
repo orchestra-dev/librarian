@@ -1,0 +1,1 @@
+python lint tests/test_mcp.py::test_outside_any_repository_every_tool_says_so

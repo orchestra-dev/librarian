@@ -1,0 +1,1 @@
+python lint tests/test_check_hook_gate.py::test_hook_judges_relative_paths_from_the_working_directory

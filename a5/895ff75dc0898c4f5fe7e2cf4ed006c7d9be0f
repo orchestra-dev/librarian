@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_hold_tests.py::test_a_hold_on_a_symbol_no_test_runs_names_no_recorded_test

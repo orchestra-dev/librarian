@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_selection.py::test_union_selects_the_files_of_every_part

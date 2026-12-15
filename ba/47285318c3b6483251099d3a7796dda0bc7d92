@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_views.py::test_symbol_views_list_declarations_only

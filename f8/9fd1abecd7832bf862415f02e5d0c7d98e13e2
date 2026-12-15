@@ -1,0 +1,1 @@
+python purity src/librarian/core/symbols.py::QualName.__str__

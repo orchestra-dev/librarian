@@ -1,0 +1,1 @@
+python immutability tests/test_scip_decode.py::test_an_implementation_of_an_empty_symbol_is_kept

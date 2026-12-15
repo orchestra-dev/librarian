@@ -1,0 +1,1 @@
+python structure tests/test_test_keys.py::test_keying_many_symbols_gives_each_the_key_it_gets_alone

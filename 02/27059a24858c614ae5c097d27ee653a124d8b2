@@ -1,0 +1,1 @@
+python structure src/librarian/shell/infrastructure/graph.py::GraphStore.is_exact

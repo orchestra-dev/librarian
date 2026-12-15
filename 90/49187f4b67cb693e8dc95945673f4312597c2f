@@ -1,0 +1,1 @@
+python structure tests/test_mcp_tools.py::test_notices_are_read_for_the_named_agent

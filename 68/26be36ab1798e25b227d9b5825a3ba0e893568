@@ -1,0 +1,1 @@
+python immutability tests/test_record_indexes.py::test_a_changed_repo_fails_with_the_rerecord_command

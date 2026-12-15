@@ -1,0 +1,1 @@
+python purity tests/test_symbol_extraction.py::RUST_SLICE_IMPL

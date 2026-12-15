@@ -1,0 +1,1 @@
+python types tests/test_application.py::test_unknown_symbols_are_refused

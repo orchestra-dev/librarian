@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_rebuild.py::test_rebuild_needs_one_repository

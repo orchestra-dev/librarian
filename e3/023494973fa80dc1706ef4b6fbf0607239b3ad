@@ -1,0 +1,1 @@
+python immutability tests/test_pilot.py::test_a_ruff_setting_changes_every_ruff_key_and_no_type_key

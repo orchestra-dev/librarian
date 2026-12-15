@@ -1,0 +1,1 @@
+python lint tests/test_scip.py::test_edited_definition_file_still_maps_through_snapshot

@@ -1,0 +1,1 @@
+python purity tests/test_application.py::AMOUNT

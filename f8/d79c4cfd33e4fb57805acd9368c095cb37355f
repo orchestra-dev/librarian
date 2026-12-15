@@ -1,0 +1,1 @@
+python structure tests/test_imports.py::test_rust_uses_resolve_against_the_crate_and_its_modules

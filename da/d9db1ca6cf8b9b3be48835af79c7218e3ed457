@@ -1,0 +1,1 @@
+python rules tests/test_symbols_and_diff.py

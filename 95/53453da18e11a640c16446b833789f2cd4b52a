@@ -1,0 +1,1 @@
+python structure tests/test_hold_store.py::test_a_file_body_write_holds_every_symbol_in_it

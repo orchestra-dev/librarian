@@ -1,0 +1,1 @@
+python types tests/test_settings.py::test_the_environment_is_reread_only_when_its_listing_changes

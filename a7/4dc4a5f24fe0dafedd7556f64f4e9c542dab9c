@@ -1,0 +1,1 @@
+python types tests/test_scip_decode.py::test_an_empty_occurrence_has_no_symbol_roles_or_range

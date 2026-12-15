@@ -1,0 +1,1 @@
+python lint tests/test_scip_edges.py::test_only_indexed_snapshots_in_known_languages_give_edges

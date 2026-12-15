@@ -1,0 +1,1 @@
+python structure tests/test_symbol_selection.py::test_a_closure_from_a_name_keys_like_the_closure_from_its_symbol

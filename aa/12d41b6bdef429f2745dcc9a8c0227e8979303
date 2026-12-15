@@ -1,0 +1,1 @@
+python purity tests/test_dependencies.py::test_a_second_repository_reuses_the_cached_dependency_index

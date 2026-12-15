@@ -1,0 +1,1 @@
+python purity tests/test_packages.py::test_a_malformed_manifest_declares_nothing

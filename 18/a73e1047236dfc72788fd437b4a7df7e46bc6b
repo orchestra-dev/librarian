@@ -1,0 +1,1 @@
+python lint tests/test_symbols_and_diff.py::test_a_module_constant_type_is_its_signature

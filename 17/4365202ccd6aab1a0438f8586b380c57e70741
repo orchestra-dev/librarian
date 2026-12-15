@@ -1,0 +1,1 @@
+python purity tests/test_core_decisions.py::test_an_error_blocks_with_the_error

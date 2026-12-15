@@ -1,0 +1,1 @@
+python purity tests/test_settings.py::test_a_path_inside_a_value_selects_the_value

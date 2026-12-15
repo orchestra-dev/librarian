@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_shared_indexers.py::test_two_repositories_with_the_same_pins_install_once

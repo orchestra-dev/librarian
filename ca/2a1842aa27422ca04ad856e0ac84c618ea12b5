@@ -1,0 +1,1 @@
+python immutability src/librarian/shell/infrastructure/holds.py::WireNamed.identity

@@ -1,0 +1,1 @@
+python lint tools/record_indexes.py::_texts

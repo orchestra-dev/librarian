@@ -1,0 +1,1 @@
+python lint tests/test_symbol_extraction.py::test_unknown_language_is_one_whole_file_symbol

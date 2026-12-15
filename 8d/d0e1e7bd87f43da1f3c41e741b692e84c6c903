@@ -1,0 +1,1 @@
+python lint tests/test_rebuild.py::test_rebuild_names_each_missing_indexer

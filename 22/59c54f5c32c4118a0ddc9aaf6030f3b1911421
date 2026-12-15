@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_rebuild.py::test_rebuild_outside_a_repository_is_refused

@@ -1,0 +1,1 @@
+python unused-tests tests/test_typescript_rust.py::test_ts_interface_edit_is_a_contract_change

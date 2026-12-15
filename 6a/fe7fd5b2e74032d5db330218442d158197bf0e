@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_selection.py::test_a_closure_of_imports_follows_imports_transitively

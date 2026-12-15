@@ -1,0 +1,1 @@
+python structure tests/test_graph_store.py::test_an_impact_of_depth_zero_reaches_nothing

@@ -1,0 +1,1 @@
+python structure tests/test_cli.py::test_outside_a_repository_is_refused

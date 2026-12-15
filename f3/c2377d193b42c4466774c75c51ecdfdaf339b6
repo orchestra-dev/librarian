@@ -1,0 +1,1 @@
+python purity tests/test_symbol_selection.py::test_a_closure_of_uses_follows_edges_of_the_kinds_transitively

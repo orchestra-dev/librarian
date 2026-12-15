@@ -1,0 +1,1 @@
+python lint tools/vitest_proof.py::DevDependencies

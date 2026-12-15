@@ -1,0 +1,1 @@
+python structure src/librarian/core/settings.py::Named.__str__

@@ -1,0 +1,1 @@
+python structure src/librarian/shell/infrastructure/callers.py::CallerStore.record_caller

@@ -1,0 +1,1 @@
+python purity tests/test_views.py::test_a_claim_view_carries_the_result

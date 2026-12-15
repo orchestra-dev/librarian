@@ -1,0 +1,1 @@
+python types tests/test_cli.py::test_map_writes_the_page

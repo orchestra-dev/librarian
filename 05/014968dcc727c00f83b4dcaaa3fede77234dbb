@@ -1,0 +1,1 @@
+python structure tests/test_selection.py::test_the_graph_skips_imports_of_paths_that_do_not_parse

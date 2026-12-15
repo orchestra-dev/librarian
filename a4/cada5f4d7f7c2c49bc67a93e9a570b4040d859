@@ -1,0 +1,1 @@
+python lint tests/test_scip_decode.py::test_fields_read_each_wire_type_in_order

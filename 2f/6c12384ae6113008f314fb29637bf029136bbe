@@ -1,0 +1,1 @@
+python lint tests/test_core_implicit.py::test_a_function_declares_its_return_annotation

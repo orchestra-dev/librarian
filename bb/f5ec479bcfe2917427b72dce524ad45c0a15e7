@@ -1,0 +1,1 @@
+python unused-tests tests/test_dependencies.py::test_registry_and_editable_packages_are_not_indexed

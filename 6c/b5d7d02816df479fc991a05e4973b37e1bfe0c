@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_notes.py::test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone

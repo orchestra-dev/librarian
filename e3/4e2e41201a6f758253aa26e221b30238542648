@@ -1,0 +1,1 @@
+python lint tests/test_reindex.py::test_index_from_an_unknown_commit_is_stale

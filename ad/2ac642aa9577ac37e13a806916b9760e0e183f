@@ -1,0 +1,1 @@
+python unused-tests tests/test_typescript_rust.py::test_rust_derive_attribute_is_part_of_the_struct

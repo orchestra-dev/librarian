@@ -1,0 +1,1 @@
+python guarded-vendor-calls tools/record_indexes.py::main

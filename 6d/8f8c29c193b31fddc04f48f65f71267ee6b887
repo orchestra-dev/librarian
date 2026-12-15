@@ -1,0 +1,1 @@
+python types tests/test_settings.py::test_editing_a_star_entry_changes_keys_of_files_in_nested_folders

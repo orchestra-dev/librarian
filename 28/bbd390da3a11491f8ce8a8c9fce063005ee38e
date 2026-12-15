@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_uv_workspace.py::test_a_module_imported_from_its_package_links_it_and_its_packages

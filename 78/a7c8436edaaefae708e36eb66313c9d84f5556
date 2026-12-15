@@ -1,0 +1,1 @@
+python guarded-vendor-calls tools/replay_recorder.py::Dump.__call__

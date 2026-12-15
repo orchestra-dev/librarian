@@ -1,0 +1,1 @@
+python structure tests/test_graph_core.py::test_the_inferred_tsconfig_allows_javascript_only_without_typescript

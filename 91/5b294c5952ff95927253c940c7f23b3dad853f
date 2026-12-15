@@ -1,0 +1,1 @@
+python purity tests/test_shared_indexers.py::test_bumping_one_pin_installs_only_that_one

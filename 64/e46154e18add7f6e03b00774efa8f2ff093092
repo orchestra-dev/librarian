@@ -1,0 +1,1 @@
+python purity tests/test_symbols_and_diff.py::test_a_getter_edit_with_a_setter_is_a_body_change

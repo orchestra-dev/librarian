@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_holds.py::test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature

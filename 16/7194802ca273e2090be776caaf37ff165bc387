@@ -1,0 +1,1 @@
+python purity tests/test_symbol_extraction.py::test_rust_impl_names_unwrap_generic_reference_and_scoped_types

@@ -1,0 +1,1 @@
+python purity tests/test_holds.py::test_writes_to_one_symbol_conflict_when_their_aspects_clash

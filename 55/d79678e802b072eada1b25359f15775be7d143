@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_reindex.py::test_empty_index_without_indexed_changes_is_fresh

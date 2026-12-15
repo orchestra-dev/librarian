@@ -1,0 +1,1 @@
+python immutability tests/test_uv_workspace.py::test_python_index_links_calls_between_workspace_packages

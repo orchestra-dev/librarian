@@ -1,0 +1,1 @@
+python lint src/librarian/core/sync.py::_parsed

@@ -1,0 +1,1 @@
+python structure tests/test_core_sync.py::test_a_parsed_file_derives_everything_from_one_parse

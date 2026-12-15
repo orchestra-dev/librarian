@@ -1,0 +1,1 @@
+python purity tests/test_core_implicit.py::test_str_of_a_union_links_every_members_str

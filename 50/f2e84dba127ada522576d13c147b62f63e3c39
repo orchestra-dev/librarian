@@ -1,0 +1,1 @@
+python guarded-vendor-calls tests/test_typescript_rust.py::test_rust_references_are_attributed_by_column

@@ -1,0 +1,1 @@
+python immutability tests/test_index_files.py::test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir

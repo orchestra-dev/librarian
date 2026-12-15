@@ -1,0 +1,1 @@
+python structure tests/test_scip.py::test_an_edited_file_serves_names_only_from_its_changed_symbols

@@ -1,0 +1,1 @@
+python purity tests/test_dependencies.py::test_writing_an_installed_dependency_file_is_refused

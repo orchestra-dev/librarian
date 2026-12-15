@@ -1,0 +1,1 @@
+python purity tests/test_pilot.py::test_the_only_ruff_table_governs_files_with_none_above

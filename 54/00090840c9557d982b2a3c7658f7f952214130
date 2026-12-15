@@ -1,0 +1,1 @@
+python lint src/librarian/core/fixtures.py::NO_SITES

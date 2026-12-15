@@ -1,0 +1,1 @@
+python structure tests/test_graph_core.py::test_python_reads_its_environment_only_in_the_uv_environment

@@ -1,0 +1,1 @@
+python lint tests/test_selection.py::test_union_does_not_depend_on_the_order_of_its_parts

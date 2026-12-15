@@ -1,0 +1,1 @@
+python types tests/test_symbol_extraction.py::test_a_declaration_contains_both_ends

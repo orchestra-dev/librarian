@@ -1,0 +1,1 @@
+python purity tests/test_settings.py::test_reformatting_a_config_changes_no_setting
