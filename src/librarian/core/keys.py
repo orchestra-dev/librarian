@@ -1,4 +1,4 @@
-from dataclasses import field, replace
+from dataclasses import replace
 from typing import Final, NewType, final, override
 lazy from collections.abc import Mapping, Sequence
 
@@ -163,9 +163,7 @@ class Snapshot:
     lock: Lock = NO_LOCK
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
     syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS
-    indexed_sources: FrozenOrderedSet[RepoPath] = field(
-        default_factory=FrozenOrderedSet
-    )
+    indexed_sources: FrozenOrderedSet[RepoPath] = FrozenOrderedSet[RepoPath]()
     literals: Literals = NO_LITERALS
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS

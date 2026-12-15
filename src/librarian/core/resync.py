@@ -1,4 +1,4 @@
-from dataclasses import field, replace
+from dataclasses import replace
 from itertools import chain
 from typing import final
 lazy from collections.abc import Container, Mapping, Sequence
@@ -12,7 +12,7 @@ from librarian.core.keys import Snapshot
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.selection import ImportGraph, import_edges, modules_of
 from librarian.core.settings import ConfigFiles, config_paths
-from librarian.core.tree import File, InvalidPath, parse_paths
+from librarian.core.tree import File, InvalidPath, RepoPath, parse_paths
 lazy from librarian.core.declarations import Literals
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
@@ -20,7 +20,7 @@ lazy from librarian.core.keys import Lock, Pins
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.selection import Graph, ImportRows
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.tree import FileTree, RepoPath
+lazy from librarian.core.tree import FileTree
 
 
 @final
@@ -176,9 +176,7 @@ class Current:
     files: FrozenOrderedDict[RepoPath, FileDigest]
     pins: Pins
     lock: Lock
-    indexed_sources: FrozenOrderedSet[RepoPath] = field(
-        default_factory=FrozenOrderedSet
-    )
+    indexed_sources: FrozenOrderedSet[RepoPath] = FrozenOrderedSet[RepoPath]()
 
 
 def resynced(
