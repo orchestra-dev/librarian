@@ -375,14 +375,15 @@ def test_sync_reuses_the_published_snapshot_for_identical_run_lines(
     ) == Synced(kinds=kinds)
     published = _tip(clones.remote, RUNS)
     assert published is not None
-    _ = clones.ours.create_commit(
-        "refs/notes/librarian-runs",
+    detached = clones.ours.create_commit(
+        None,
         WRITER,
         WRITER,
         "Same run lines, different snapshot",
         clones.ours[published].peel(Commit).tree_id,
         [],
     )
+    clones.ours.references["refs/notes/librarian-runs"].set_target(detached)
     assert sync(
         clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
     ) == Synced(kinds=kinds)
