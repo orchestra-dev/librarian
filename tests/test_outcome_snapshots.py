@@ -17,6 +17,7 @@ from librarian.core.outcomes import (
 from librarian.shell.infrastructure.notes import (
     OUTCOMES,
     Outcomes,
+    clear_published_staging,
     fetched,
     outcomes_at,
     staged_tip,
@@ -256,3 +257,63 @@ def test_merge_scope_reads_only_included_remote_outcomes(
         is None
     )
     assert not repository.references.get(REF)
+
+
+def test_published_staging_keeps_unpublished_and_newer_observations(
+    tmp_path: Path,
+) -> None:
+    repository = init_repository(tmp_path)
+    revision = _revision(repository, parents=[])
+    scope = {"LIBRARIAN_OUTCOME_SCOPE": "main"}
+    scoped = outcomes_at(repository, environment=scope)
+    scoped.put(FrozenOrderedDict(((NEW, PASSED),)))
+    prior = staged_tip(repository, revision=revision, environment=scope)
+    assert prior is not None
+
+    scoped.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
+    current = staged_tip(repository, revision=revision, environment=scope)
+    assert current is not None and current != prior
+    assert not repository[current].peel(Commit).parents
+    assert not clear_published_staging(
+        repository,
+        revision=revision,
+        environment=scope,
+        staged=prior,
+        keys=(NEW, CONFLICT),
+    )
+    assert not clear_published_staging(
+        repository,
+        revision=revision,
+        environment=scope,
+        staged=current,
+        keys=(NEW,),
+    )
+    assert scoped.noted((NEW, CONFLICT)) == {NEW: PASSED, CONFLICT: FAILED}
+    assert clear_published_staging(
+        repository,
+        revision=revision,
+        environment=scope,
+        staged=current,
+        keys=(NEW, CONFLICT),
+    )
+    assert staged_tip(repository, revision=revision, environment=scope) is None
+
+
+def test_legacy_sync_does_not_recreate_a_retired_outcomes_ref(
+    tmp_path: Path,
+) -> None:
+    remote = init_repository(tmp_path / "remote", bare=True)
+    repository = init_repository(tmp_path / "checkout")
+    _ = repository.remotes.create("origin", remote.path)
+    outcomes = Outcomes(repository=repository)
+    outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
+    tip = materialize(remote, keys=(), sources=())
+    _ = remote.references.create(MAIN_REF, tip)
+
+    refused = sync(
+        repository, kinds=(OUTCOMES,), remote="origin", environment={}
+    )
+
+    assert isinstance(refused, Refused)
+    assert "LIBRARIAN_OUTCOME_SCOPE" in refused.reason
+    assert not remote.references.get(REF)

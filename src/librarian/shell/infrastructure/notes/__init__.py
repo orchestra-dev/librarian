@@ -3,7 +3,7 @@ from hashlib import sha1
 from json import dumps
 from re import fullmatch
 from time import monotonic, sleep
-from typing import Final, Protocol, final
+from typing import Final, Protocol, final, override
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -28,7 +28,9 @@ from pygit2 import (
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from pygit2.remotes import Remote
+lazy from pygit2.credentials import Keypair, Username
+lazy from pygit2.enums import CredentialType
+lazy from pygit2.remotes import PushUpdate, Remote
 lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
@@ -69,7 +71,7 @@ lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import CaseName, ModuleName, Recording
 lazy from librarian.shell.infrastructure.notes.snapshots import noted
-lazy from librarian.shell.infrastructure.notes.transport import SnapshotRemote
+lazy from librarian.shell.infrastructure.notes.transport import MAIN_REF, SnapshotRemote
 lazy from librarian.shell.wire import WireObserved
 
 CONTENDED_SECONDS: Final = 60.0
@@ -242,6 +244,35 @@ def staged_tip(
     if scope is None or not scope.writable:
         return None
     return _tip(repository, ref=scope.staged_ref(revision))
+
+
+def clear_published_staging(
+    repository: Repository,
+    *,
+    revision: Oid,
+    environment: Mapping[str, str],
+    staged: Oid,
+    keys: Iterable[Key],
+) -> bool:
+    scope = outcome_scope(environment)
+    if scope is None or not scope.writable:
+        return False
+    tree = _noted_tree(repository, tip=staged)
+    published = FrozenOrderedSet(about_key(key) for key in keys)
+    if tree is None or any(
+        about not in published for about, _ in _leaves(tree, prefix="")
+    ):
+        return False
+    ref = scope.staged_ref(revision)
+    try:
+        with repository.transaction() as updating:
+            updating.lock_ref(ref)
+            if _tip(repository, ref=ref) != staged:
+                return False
+            updating.remove(ref)
+    except (GitError, OSError):
+        return False
+    return True
 
 
 def outcomes_at(
@@ -452,7 +483,7 @@ def _noted_once(
             RECORDER,
             f"Note {kind.name}",
             tree.write(),
-            list[Oid]((tip,) if tip is not None else ()),
+            list[Oid]((tip,) if target is None and tip is not None else ()),
         )
         moving.set_target(ref, commit)
 
@@ -563,10 +594,38 @@ def _advertised(connection: Connection, *, ref: str) -> Oid | None:
     return next((head.oid for head in heads if head.name == ref), None)
 
 
+@final
+class _LeaseCallbacks(RemoteCallbacks):
+    def __init__(self, callbacks: RemoteCallbacks, *, at: Oid | None) -> None:
+        super().__init__(certificate_check=callbacks.certificate_check)
+        self._callbacks: Final = callbacks
+        self._at: Final = at or Oid(hex="0" * 40)
+
+    @override
+    def credentials(
+        self,
+        url: str,
+        username_from_url: str | None,
+        allowed_types: CredentialType,
+    ) -> Username | UserPass | Keypair:
+        return self._callbacks.credentials(url, username_from_url, allowed_types)
+
+    @override
+    def push_negotiation(self, updates: list[PushUpdate]) -> None:
+        if any(update.src != self._at for update in updates):
+            raise GitError("the remote outcomes ref moved during publication")
+
+
 def pushed(connection: Connection, *, ref: str, tip: Oid) -> Rejected | None:
+    return _pushed(connection, ref=ref, tip=tip, callbacks=connection.callbacks)
+
+
+def _pushed(
+    connection: Connection, *, ref: str, tip: Oid, callbacks: RemoteCallbacks
+) -> Rejected | None:
     try:
         connection.fresh_remote().push(
-            list[str]((f"{ref}:{ref}",)), callbacks=connection.callbacks
+            list[str]((f"{ref}:{ref}",)), callbacks=callbacks
         )
         kept = _advertised(connection, ref=ref)
     except GitError as failed:
@@ -645,7 +704,13 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
 def _fetched(
     repository: Repository, *, connection: Connection, kind: Kind
 ) -> Oid | None:
-    if _advertised(connection, ref=_ref(kind)) is None:
+    heads = connection.fresh_remote().list_heads(callbacks=connection.callbacks)
+    names = FrozenOrderedSet(head.name for head in heads)
+    if _ref(kind) not in names:
+        if kind == OUTCOMES and MAIN_REF in names:
+            raise GitError(
+                f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
+            )
         return None
     incoming = _incoming(kind)
     _ = connection.fresh_remote().fetch(
@@ -730,7 +795,17 @@ def _shared(
     tip = _tip(repository, ref=_ref(kind))
     if tip is None:
         return None
-    match push(connection, ref=_ref(kind), tip=tip):
+    rejected = (
+        _pushed(
+            connection,
+            ref=_ref(kind),
+            tip=tip,
+            callbacks=_LeaseCallbacks(connection.callbacks, at=remote),
+        )
+        if kind == OUTCOMES and push is pushed
+        else push(connection, ref=_ref(kind), tip=tip)
+    )
+    match rejected:
         case None:
             return None
         case Rejected(reason=reason) if attempts <= 1:
