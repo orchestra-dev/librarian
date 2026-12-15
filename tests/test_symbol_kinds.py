@@ -213,8 +213,7 @@ class Later:
         parse("Later", mode="eval").body, owner=owner
     )
     resolved_decorator = kinds.resolve(decorator, module=owner.module)
-    assert generic is not None
-    assert generic.kind is SymbolKind.TYPE_PARAMETER
+    assert _kind(generic) is SymbolKind.TYPE_PARAMETER
     assert later is not None
     assert (later.file, later.name) == (source, "Later")
     assert resolved_decorator is not None
@@ -232,5 +231,4 @@ def test_resolving_an_alias_target_preserves_its_type_parameter_scope(
     assert definition is not None
     assert isinstance(definition.node, TypeAlias)
     parameter = kinds.resolve_annotation(definition.node.value, owner=alias)
-    assert parameter is not None
-    assert parameter.kind is SymbolKind.TYPE_PARAMETER
+    assert _kind(parameter) is SymbolKind.TYPE_PARAMETER
