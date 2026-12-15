@@ -516,6 +516,14 @@ def _indexed(built: IndexMeta | None) -> Indexed | NoIndex:
             return Indexed(commands=built.commands)
 
 
+def _indexed_sources(built: IndexMeta | None) -> FrozenOrderedSet[RepoPath]:
+    return (
+        FrozenOrderedSet(row.path for row in built.files)
+        if built is not None
+        else FrozenOrderedSet()
+    )
+
+
 def _start(code: Code, *, path: RepoPath) -> Start:
     if code.co_name == MODULE_CODE:
         return ModuleStart(path=path)
@@ -846,6 +854,7 @@ class Librarian:
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             ),
+            indexed_sources=_indexed_sources(built),
             literals=mentions.literals,
             position_readers=mentions.position_readers,
         )
@@ -993,6 +1002,7 @@ class Librarian:
                         files=FrozenOrderedDict.of(digests),
                         pins=self._pins(digests),
                         lock=lock_of(self._locked()),
+                        indexed_sources=_indexed_sources(self.index.built()),
                     ),
                     configs=configs,
                     environment=environment,

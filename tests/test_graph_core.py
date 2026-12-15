@@ -14,6 +14,7 @@ from librarian.core.indexers import (
     TypescriptConfig,
     command_for,
     environment_command,
+    indexed,
     plan,
     pyright_config,
     typescript_config,
@@ -111,7 +112,11 @@ def test_indexers_match_by_suffix_or_file_name() -> None:
 def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
     None
 ):
-    tree = ("src/a.py", "tests/data/repos/imports-rs/Cargo.toml")
+    tree = (
+        "src/a.py",
+        "tests/data/repos/imports-rs/Cargo.toml",
+        "tests/data/repos/imports-rs/src/lib.rs",
+    )
     assert plan(
         tree, project="app", has_tsconfig=True, has_uv_lock=False
     ) == IndexPlan(
@@ -123,6 +128,14 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
         tsconfig=None,
     )
     assert wanted(("rust/Cargo.toml",)) == FrozenList((RUST,))
+
+
+def test_rust_source_is_covered_without_starting_a_project() -> None:
+    source = "example.rs"
+    assert indexed(source)
+    assert not wanted((source,))
+    assert wanted((source, "app.ts")) == FrozenList((TYPESCRIPT,))
+    assert wanted((source, "Cargo.toml")) == FrozenList((RUST,))
 
 
 def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:

@@ -1,9 +1,10 @@
+from dataclasses import replace
 from functools import partial
 from typing import Final
 lazy from collections.abc import Iterator, Mapping
 lazy from pathlib import Path
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.keys import Snapshot, Version, without_names
 from librarian.core.reaches import Unindexed, unit_keys
@@ -150,3 +151,14 @@ def test_a_file_without_an_index_leaves_its_interface_unkeyable(
             Unindexed(path=repo_path(CALLER)),
         ),
     ))
+
+
+def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
+    sources = FrozenOrderedDict((*repo_sources(REPO).items(), *CALLING.items()))
+    snapshot = _snapshot(tmp_path / "graph.db", sources)
+    path = repo_path(CALLER)
+    file = snapshot.tree.file(path)
+    assert isinstance(file, File)
+    indexed = replace(snapshot, indexed_sources=FrozenOrderedSet((path,)))
+    unit = Unit(check=INTERFACE, subject=InFile(file=file))
+    assert isinstance(unit_keys((unit,), snapshot=indexed)[unit], str)

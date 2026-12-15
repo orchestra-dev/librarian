@@ -45,6 +45,7 @@ from librarian.core.implicit import (
     implicit_calls,
     module_names,
 )
+from librarian.core.indexers import rust_source_version
 from librarian.core.languages import Grammar, spec_for
 from librarian.core.symbols import (
     Alias,
@@ -227,6 +228,7 @@ class IndexMeta:
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
     syntax_errors: FrozenList[RepoPath] = FrozenList()
+    rust_source_version: int = 0
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
@@ -622,13 +624,17 @@ def index_meta(
         ),
         commands=FrozenList(commands),
         syntax_errors=FrozenList(errors),
+        rust_source_version=rust_source_version(commands),
     )
 
 
 def unchanged(
     meta: IndexMeta, *, commands: Sequence[str], sources: Mapping[str, bytes]
 ) -> bool:
-    return meta.commands == FrozenList(commands) and FrozenOrderedDict(
+    return (meta.commands, meta.rust_source_version) == (
+        FrozenList(commands),
+        rust_source_version(commands),
+    ) and FrozenOrderedDict(
         (path, snap.hash) for path, snap in meta.snapshots().items()
     ) == FrozenOrderedDict(
         (text, blob_id(source))

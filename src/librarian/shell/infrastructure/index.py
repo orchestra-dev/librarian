@@ -295,6 +295,7 @@ class WireIndexMeta:
     files: Listed[WireSnapshot]
     commands: Listed[str]
     syntax_errors: Listed[WirePath]
+    rust_source_version: int = 0
 
     @property
     def meta(self) -> IndexMeta:
@@ -303,6 +304,7 @@ class WireIndexMeta:
             files=FrozenList(each.snapshot for each in self.files),
             commands=self.commands,
             syntax_errors=self.syntax_errors,
+            rust_source_version=self.rust_source_version,
         )
 
 
@@ -312,6 +314,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         files=FrozenList(map(_wire_snapshot, meta.files)),
         commands=meta.commands,
         syntax_errors=meta.syntax_errors,
+        rust_source_version=meta.rust_source_version,
     )
 
 

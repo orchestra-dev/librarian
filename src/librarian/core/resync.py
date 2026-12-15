@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import field, replace
 from itertools import chain
 from typing import final
 lazy from collections.abc import Container, Mapping, Sequence
@@ -176,6 +176,9 @@ class Current:
     files: FrozenOrderedDict[RepoPath, FileDigest]
     pins: Pins
     lock: Lock
+    indexed_sources: FrozenOrderedSet[RepoPath] = field(
+        default_factory=FrozenOrderedSet
+    )
 
 
 def resynced(
@@ -236,6 +239,7 @@ def resynced(
         pins=current.pins,
         manifests=configs.manifests,
         syntax_errors=snapshot.syntax_errors,
+        indexed_sources=current.indexed_sources,
         literals=FrozenOrderedDict((
             *(
                 (src, found)

@@ -132,6 +132,21 @@ def test_an_index_missing_a_file_or_holding_a_removed_one_is_behind() -> None:
     )
 
 
+def test_rust_freshness_checks_files_the_project_index_covers() -> None:
+    main = "src/main.rs"
+    fixture = "tests/data/orphan.rs"
+    sources = FrozenOrderedDict(((main, b"fn main() {}\n"),))
+    built = index_meta(None, commands=("rust-analyzer scip",), sources=sources)
+    with_fixture = sources | FrozenOrderedDict(((fixture, b"fn demo() {}\n"),))
+    assert index_behind(built, files=_files(with_fixture)) is None
+    edited = with_fixture | FrozenOrderedDict((
+        (main, b"fn main() {demo();}\n"),
+    ))
+    assert index_behind(built, files=_files(edited)) == IndexBehind(
+        paths=FrozenList((repo_path(main),))
+    )
+
+
 def test_an_index_no_indexer_built_is_never_behind() -> None:
     built = index_meta(None, commands=(), sources=FrozenOrderedDict())
     assert index_behind(built, files=_files(SOURCES)) is None
