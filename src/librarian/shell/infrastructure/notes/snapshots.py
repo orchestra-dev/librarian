@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from librarian.core.grouping import group
 from librarian.core.observations import merged
 from librarian.core.outcomes import agreed
-from librarian.shell.infrastructure.notes import (
+from librarian.shell.infrastructure.notes.data import (
     FANOUT,
     OUTCOMES,
     RECORDER,
@@ -22,10 +22,14 @@ lazy from librarian.core.outcomes import Noted
 MAX_LEAVES: Final = 4096
 
 
+def _text(note: Blob | str) -> str:
+    return note.data.decode() if isinstance(note, Blob) else note
+
+
 def _retained(
     repository: Repository, *, keys: FrozenList[str], sources: Iterable[Oid]
-) -> dict[str, Blob]:
-    retained: dict[str, Blob] = {}
+) -> dict[str, Blob | str]:
+    retained: dict[str, Blob | str] = {}
     for source in dict.fromkeys(sources):
         tree = repository[source].peel(Tree)
         for about, entry in found_notes(tree, abouts=keys):
@@ -33,17 +37,15 @@ def _retained(
             earlier = retained.get(about)
             if earlier is None:
                 retained[about] = incoming
-            elif earlier.id != incoming.id:
+            elif not isinstance(earlier, Blob) or earlier.id != incoming.id:
                 note = merged(
                     OUTCOMES.merge,
                     base=None,
-                    ours=earlier.data.decode(),
+                    ours=_text(earlier),
                     theirs=incoming.data.decode(),
                 )
                 if note is not None:
-                    retained[about] = repository[
-                        repository.create_blob(note)
-                    ].peel(Blob)
+                    retained[about] = note
     return retained
 
 
@@ -71,19 +73,29 @@ def _tree(
 
 
 def materialize(
-    repository: Repository, *, keys: Iterable[Key], sources: Iterable[Oid]
+    repository: Repository,
+    *,
+    keys: Iterable[Key],
+    sources: Iterable[Oid],
+    message: str = "Snapshot outcomes",
 ) -> Oid:
     abouts = FrozenList(dict.fromkeys(about_key(key) for key in keys))
     retained = _retained(repository, keys=abouts, sources=sources)
     tree = _tree(
         repository,
         entries=FrozenList(
-            (about, blob.id) for about, blob in retained.items()
+            (
+                about,
+                note.id
+                if isinstance(note, Blob)
+                else repository.create_blob(note),
+            )
+            for about, note in retained.items()
         ),
         fanout=True,
     )
     return repository.create_commit(
-        None, RECORDER, RECORDER, "Snapshot outcomes", tree, []
+        None, RECORDER, RECORDER, message, tree, []
     )
 
 
@@ -97,10 +109,10 @@ def noted(
     return FrozenOrderedDict(
         (
             key,
-            agreed(decode_observations(blob.data.decode()))
-            if blob is not None
+            agreed(decode_observations(_text(note)))
+            if note is not None
             else None,
         )
         for key, about in wanted.items()
-        for blob in (retained.get(about),)
+        for note in (retained.get(about),)
     )

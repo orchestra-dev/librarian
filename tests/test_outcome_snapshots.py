@@ -1,11 +1,12 @@
 from typing import Final
 lazy from pathlib import Path
 
-from pygit2 import Commit, init_repository
+from pygit2 import Commit, Oid, Repository, Signature, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core import holds
 from librarian.core.keys import Key
+from librarian.core.observations import Refused, Synced
 from librarian.core.outcomes import (
     Failed,
     Finding,
@@ -13,8 +14,16 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
-from librarian.shell.infrastructure.notes import Outcomes
+from librarian.shell.infrastructure.notes import (
+    OUTCOMES,
+    Outcomes,
+    fetched,
+    outcomes_at,
+    staged_tip,
+    sync,
+)
 from librarian.shell.infrastructure.notes.snapshots import materialize
+from librarian.shell.infrastructure.notes.transport import MAIN_REF, pr_ref
 from tests.support import repo_path
 
 REF: Final = "refs/notes/librarian-outcomes"
@@ -72,3 +81,178 @@ def test_snapshot_retains_applicable_legacy_observations(
     assert isinstance(before_conflict, NonDeterministic)
     assert isinstance(after_conflict, NonDeterministic)
     assert set(after_conflict.observed) == set(before_conflict.observed)
+
+
+def _revision(repository: Repository, *, parents: list[Oid]) -> Oid:
+    author = Signature("test", "test@example.com")
+    return repository.create_commit(
+        "HEAD",
+        author,
+        author,
+        "tree",
+        repository.TreeBuilder().write(),
+        parents,
+    )
+
+
+def test_worktree_outcome_scope_selects_staged_and_remote_evidence(
+    tmp_path: Path,
+) -> None:
+    remote = init_repository(tmp_path / "remote", bare=True)
+    repository = init_repository(tmp_path / "checkout")
+    revision = _revision(repository, parents=[])
+    _ = repository.remotes.create("origin", remote.path)
+    outcomes = Outcomes(repository=remote)
+    outcomes.put(FrozenOrderedDict(((UNCHANGED, PASSED),)))
+    base = remote.lookup_reference(REF).peel(Commit).id
+    _ = remote.references.create(MAIN_REF, base)
+    outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
+    legacy = remote.lookup_reference(REF).peel(Commit).id
+    _ = remote.references.create(pr_ref(12), legacy)
+    environment = {"LIBRARIAN_OUTCOME_SCOPE": "pr/12"}
+
+    assert isinstance(
+        fetched(
+            repository,
+            kinds=(OUTCOMES,),
+            remote="origin",
+            environment=environment,
+        ),
+        Synced,
+    )
+    scoped = outcomes_at(repository, environment=environment)
+    assert scoped.noted((UNCHANGED, NEW)) == {UNCHANGED: PASSED, NEW: PASSED}
+    scoped.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
+    assert not repository.references.get(REF)
+    assert (
+        staged_tip(repository, revision=revision, environment=environment)
+        is not None
+    )
+    assert (
+        staged_tip(
+            repository,
+            revision=revision,
+            environment={"LIBRARIAN_OUTCOME_SCOPE": "pr/13"},
+        )
+        is None
+    )
+    assert (
+        outcomes_at(repository, environment={}).noted((CONFLICT,))[CONFLICT]
+        is None
+    )
+    assert outcomes_at(
+        repository, environment={"LIBRARIAN_OUTCOME_SCOPE": "pr/13"}
+    ).noted((NEW, CONFLICT)) == {NEW: None, CONFLICT: None}
+    _ = _revision(repository, parents=[revision])
+    assert (
+        outcomes_at(repository, environment=environment).noted((CONFLICT,))[
+            CONFLICT
+        ]
+        is None
+    )
+
+    pinned = outcomes_at(
+        repository,
+        environment=environment
+        | {"LIBRARIAN_OUTCOME_REVISION": str(revision)},
+    )
+    assert pinned.noted((CONFLICT,))[CONFLICT] == FAILED
+
+    remote.references.delete(pr_ref(12))
+    assert isinstance(
+        sync(
+            repository,
+            kinds=(OUTCOMES,),
+            remote="origin",
+            environment=environment,
+        ),
+        Synced,
+    )
+    assert outcomes_at(repository, environment=environment).noted(
+        (UNCHANGED, NEW)
+    ) == {UNCHANGED: PASSED, NEW: None}
+    assert not repository.references.get(REF)
+    assert remote.lookup_reference(REF).target == legacy
+
+
+def test_staged_outcomes_stay_in_the_linked_worktree(tmp_path: Path) -> None:
+    repository = init_repository(tmp_path / "checkout")
+    revision = _revision(repository, parents=[])
+    path = tmp_path / "other"
+    _ = repository.add_worktree("other", str(path))
+    other = Repository(path)
+    scope = {"LIBRARIAN_OUTCOME_SCOPE": "main"}
+    outcomes_at(other, environment=scope).put(
+        FrozenOrderedDict(((NEW, PASSED),))
+    )
+
+    assert staged_tip(other, revision=revision, environment=scope) is not None
+    assert staged_tip(repository, revision=revision, environment=scope) is None
+    assert outcomes_at(other, environment=scope).noted((NEW,))[NEW] == PASSED
+    assert (
+        outcomes_at(repository, environment=scope).noted((NEW,))[NEW] is None
+    )
+
+
+def test_merge_scope_reads_only_included_remote_outcomes(
+    tmp_path: Path,
+) -> None:
+    remote = init_repository(tmp_path / "remote", bare=True)
+    repository = init_repository(tmp_path / "checkout")
+    revision = _revision(repository, parents=[])
+    _ = repository.remotes.create("origin", remote.path)
+    outcomes = Outcomes(repository=remote)
+    outcomes.put(
+        FrozenOrderedDict(
+            (
+                (UNCHANGED, PASSED),
+                (NEW, PASSED),
+                (EDITED, PASSED),
+                (REMOVED, PASSED),
+            )
+        )
+    )
+    legacy = remote.lookup_reference(REF).peel(Commit).id
+    environment = {"LIBRARIAN_OUTCOME_SCOPE": "merge/12,13"}
+    fetched_before_migration = fetched(
+        repository, kinds=(OUTCOMES,), remote="origin", environment=environment
+    )
+    assert isinstance(fetched_before_migration, Refused)
+    assert (
+        outcomes_at(repository, environment=environment).noted((UNCHANGED,))[
+            UNCHANGED
+        ]
+        is None
+    )
+
+    for ref, key in (
+        (MAIN_REF, UNCHANGED),
+        (pr_ref(12), NEW),
+        (pr_ref(13), EDITED),
+        (pr_ref(14), REMOVED),
+    ):
+        tip = materialize(remote, keys=(key,), sources=(legacy,))
+        _ = remote.references.create(ref, tip)
+    assert isinstance(
+        fetched(
+            repository,
+            kinds=(OUTCOMES,),
+            remote="origin",
+            environment=environment,
+        ),
+        Synced,
+    )
+    merged = outcomes_at(repository, environment=environment)
+    merged.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
+    assert merged.noted((UNCHANGED, NEW, EDITED, REMOVED, CONFLICT)) == {
+        UNCHANGED: PASSED,
+        NEW: PASSED,
+        EDITED: PASSED,
+        REMOVED: None,
+        CONFLICT: None,
+    }
+    assert (
+        staged_tip(repository, revision=revision, environment=environment)
+        is None
+    )
+    assert not repository.references.get(REF)

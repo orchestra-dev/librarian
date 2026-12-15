@@ -54,8 +54,33 @@ def _indexes(arguments: Sequence[object]) -> bool:
             return False
 
 
+def _transports_outcomes(arguments: Sequence[object]) -> bool:
+    current = environ.get(CURRENT, "")
+    match arguments:
+        case (str(git), command, *_) if isinstance(command, Iterable):
+            words = FrozenList(map(str, command))
+        case _:
+            return False
+    match words:
+        case [_, git_dir, "ls-remote" | "fetch" | "push", *_]:
+            return (
+                current.startswith((
+                    "tests/test_outcome_transport.py::",
+                    "tests/test_outcome_snapshots.py::",
+                ))
+                and Path(git).name in {"git", "git.exe"}
+                and git_dir.startswith("--git-dir=")
+            )
+        case _:
+            return False
+
+
 def _refuse(event: str, arguments: Sequence[object]) -> None:
-    if event in SPAWNS and not (_records(arguments) or _indexes(arguments)):
+    if event in SPAWNS and not (
+        _records(arguments)
+        or _indexes(arguments)
+        or _transports_outcomes(arguments)
+    ):
         pytest.fail(f"a test started a process: {event}")
 
 
