@@ -1341,70 +1341,6 @@ def _recorded(db: Connection, *, row: RecordingRow) -> Recording:
     )
 
 
-def _merge_index(db: Connection, *, loaded: IndexContents) -> None:
-    _ = db.execute(
-        "CREATE TEMP TABLE next_edges AS SELECT * FROM graph_edges LIMIT 0"
-    )
-    _ = db.execute(
-        "CREATE UNIQUE INDEX next_edge_key ON next_edges(src, dst, kind, path)"
-    )
-    _ = db.executemany(
-        "INSERT OR IGNORE INTO next_edges VALUES (?, ?, ?, ?, ?)",
-        (
-            (
-                str(edge.src),
-                str(edge.dst),
-                edge.kind.value,
-                str(edge.path),
-                edge.site.value,
-            )
-            for edge in loaded.edges
-        ),
-    )
-    _ = db.execute(
-        "DELETE FROM graph_edges WHERE NOT EXISTS (SELECT 1 FROM next_edges n WHERE (n.src, n.dst, n.kind, n.path) = (graph_edges.src, graph_edges.dst, graph_edges.kind, graph_edges.path))"
-    )
-    _ = db.execute(
-        "INSERT OR REPLACE INTO graph_edges SELECT * FROM next_edges EXCEPT SELECT * FROM graph_edges"
-    )
-    _ = db.execute(
-        "CREATE TEMP TABLE next_indexed AS SELECT * FROM graph_indexed LIMIT 0"
-    )
-    _ = db.execute("CREATE UNIQUE INDEX next_symbol_key ON next_indexed(id)")
-    _ = db.executemany(
-        "INSERT OR REPLACE INTO next_indexed VALUES (?, ?, ?)",
-        (
-            (str(item.id), item.signature, item.body)
-            for item in indexed_hashes(loaded.meta)
-        ),
-    )
-    _ = db.execute(
-        "DELETE FROM graph_indexed WHERE id NOT IN (SELECT id FROM next_indexed)"
-    )
-    _ = db.execute(
-        "INSERT OR REPLACE INTO graph_indexed SELECT * FROM next_indexed EXCEPT SELECT * FROM graph_indexed"
-    )
-    _ = db.execute("""
-        CREATE TEMP TABLE changed_exact AS
-        SELECT s.id, s.path, i.id IS NOT NULL AS exact
-        FROM graph_symbols s LEFT JOIN graph_indexed i
-          ON i.id = s.id AND i.header_hash = s.header_hash AND i.body_hash = s.body_hash
-        WHERE s.exact != (i.id IS NOT NULL)
-        """)
-    _ = db.execute(
-        "UPDATE graph_symbols SET exact = c.exact FROM changed_exact c WHERE graph_symbols.id = c.id"
-    )
-    _ = db.execute(
-        "DELETE FROM graph_resolved WHERE path IN (SELECT path FROM changed_exact)"
-    )
-    _ = db.execute(
-        "DELETE FROM graph_file_imports WHERE path IN (SELECT path FROM changed_exact)"
-    )
-    _ = db.execute(
-        "DELETE FROM graph_third_party WHERE path IN (SELECT path FROM changed_exact)"
-    )
-
-
 @final
 @record
 class GraphStore:
@@ -1423,14 +1359,44 @@ class GraphStore:
                 return False
         loaded = contents()
         with transaction(self.path) as db:
-            if _meta(db, key="stamp") == stamp:
-                return False
-            _merge_index(db, loaded=loaded)
-            _set_meta(db, key="stamp", value=stamp)
+            _ = db.execute("DELETE FROM graph_edges")
+            _ = db.execute("DELETE FROM graph_indexed")
+            _ = db.executemany(
+                "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?, ?)",
+                (
+                    (
+                        str(edge.src),
+                        str(edge.dst),
+                        edge.kind.value,
+                        str(edge.path),
+                        edge.site.value,
+                    )
+                    for edge in loaded.edges
+                ),
+            )
+            _ = db.executemany(
+                "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
+                (
+                    (str(hashes.id), hashes.signature, hashes.body)
+                    for hashes in indexed_hashes(loaded.meta)
+                ),
+            )
+            _ = db.execute(
+                "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)",
+                (stamp,),
+            )
             _set_meta(
                 db,
                 key=GRAMMARS,
                 value=" ".join(indexed_grammars(loaded.meta)),
+            )
+            _unresolve(db)
+            _mark_exact(
+                db,
+                symbols=_hashes(
+                    db,
+                    sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
+                ),
             )
         return True
 

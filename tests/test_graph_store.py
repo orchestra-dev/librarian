@@ -23,7 +23,6 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.tree import FileTree, file_tree
 from librarian.shell.application import share
-from librarian.shell.infrastructure.shared.database import transaction
 from tests.fakes import FakeNotes
 from tests.recorded import (
     RECORDED_STAMP,
@@ -179,24 +178,6 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(REPORT)
-
-
-def test_a_new_stamp_preserves_unchanged_graph_and_import_rows(
-    tmp_path: Path,
-) -> None:
-    graph = _indexed(tmp_path)
-    imports = graph.file_imports(NO_PACKAGES)
-    with transaction(graph.path) as db:
-        for table in ("graph_edges", "graph_indexed", "graph_resolved"):
-            _ = db.execute(
-                f"""CREATE TRIGGER keep_{table} BEFORE DELETE ON {table}
-                BEGIN SELECT RAISE(ABORT, 'unchanged graph row removed'); END"""
-            )
-    assert graph.load_index(
-        "new stamp",
-        contents=partial(recorded_contents, REPO, repo_sources(REPO)),
-    )
-    assert graph.file_imports(NO_PACKAGES) == imports
 
 
 def test_a_refreshed_test_uses_the_fixture_its_parameter_names(

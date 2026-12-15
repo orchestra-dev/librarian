@@ -3,6 +3,7 @@ from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
 from hashlib import sha256
+from logging import getLogger
 from os import (
     O_APPEND,
     O_CREAT,
@@ -19,6 +20,7 @@ from os import (
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from shutil import rmtree
+from sqlite3 import DatabaseError
 from subprocess import SubprocessError
 from sys import executable
 from tempfile import mkdtemp
@@ -104,57 +106,47 @@ lazy from librarian.core.indexers import (
 lazy from librarian.core.keys import Version
 lazy from librarian.core.tree import RepoPath
 
+type DocumentReader = Callable[[bytes], Decoded[Document]]
+
 DOCUMENT: Final = TypeAdapter(Document)
 PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
 TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
 
 
-def _cached_document(row: tuple[bytes]) -> Document | None:
-    (payload,) = row
+def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
     try:
+        row = PAYLOAD.validate_python(
+            db.execute(
+                "SELECT payload FROM scip_documents_v1 WHERE digest = ?",
+                (digest,),
+            ).fetchone()
+        )
+        if row is None:
+            return None
+        (payload,) = row
         return DOCUMENT.validate_json(payload)
-    except ValidationError:
+    except ValidationError as invalid:
+        getLogger(__name__).warning(
+            "Rebuilding invalid cached SCIP document: %s",
+            invalid.errors(include_input=False, include_url=False),
+        )
         return None
 
 
-def _read_document(data: bytes, *, db: Connection) -> Decoded[Document]:
-    key = (sha256(data).digest(),)
-    _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", key)
-    row = PAYLOAD.validate_python(
-        db.execute(
-            "SELECT payload FROM scip_documents_v1 WHERE digest = ?", key
-        ).fetchone()
-    )
-    if row is not None and (cached := _cached_document(row)):
+def _read_document(
+    data: bytes, *, db: Connection, decode: DocumentReader
+) -> Decoded[Document]:
+    digest = sha256(data).digest()
+    _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", (digest,))
+    if cached := _cached_document(db, digest=digest):
         return Ok(cached)
-    found = document(data)
+    found = decode(data)
     if isinstance(found, Ok):
         _ = db.execute(
             "INSERT OR REPLACE INTO scip_documents_v1 VALUES (?, ?)",
-            (*key, DOCUMENT.dump_json(found.value)),
+            (digest, DOCUMENT.dump_json(found.value)),
         )
     return found
-
-
-@contextmanager
-def _document_reader(
-    path: Path | None,
-) -> Generator[Callable[[bytes], Decoded[Document]]]:
-    if path is None:
-        yield document
-        return
-    with transaction(path) as db:
-        _ = db.execute(TABLE)
-        _ = db.execute(
-            "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
-        )
-
-        try:
-            yield partial(_read_document, db=db)
-        finally:
-            _ = db.execute(
-                "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
-            )
 
 
 @final
@@ -527,9 +519,7 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
             assert_never(decoded)
 
 
-def _documents(
-    data: bytes, *, read: Callable[[bytes], Decoded[Document]]
-) -> FrozenList[Document]:
+def _documents(data: bytes, *, read: DocumentReader) -> FrozenList[Document]:
     return FrozenList(
         unwrapped(read(blob)) for blob in unwrapped(document_blobs(data))
     )
@@ -881,6 +871,18 @@ def _installed(dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
 
 @final
 @record
+class IndexDocuments:
+    documents: FrozenList[Document]
+    meta: IndexMeta
+
+    def contents(self) -> IndexContents:
+        return IndexContents(
+            edges=scip_edges(self.documents, meta=self.meta), meta=self.meta
+        )
+
+
+@final
+@record
 class Mounted:
     dependency: Dependency
     documents: FrozenList[Document]
@@ -926,7 +928,7 @@ class DependencyIndexes:
         self,
         dependency: Dependency,
         *,
-        read: Callable[[bytes], Decoded[Document]] = document,
+        read: DocumentReader = document,
     ) -> Mounted | None:
         entry = self.entry(dependency)
         match self._current(dependency), read_optional(entry / INDEX):
@@ -1013,12 +1015,14 @@ class IndexFiles:
     def beside(
         cls, database: Path, *, override: str | None, cache: Path
     ) -> IndexFiles:
+        path = Path(override) if override else database.with_name("index.scip")
+        documents = database.with_suffix(".scip-documents.db")
         return cls(
-            path=Path(override)
-            if override
-            else database.with_name("index.scip"),
+            path=path,
             cache=DependencyIndexes(path=cache),
-            documents_db=database.with_suffix(".scip-documents.db"),
+            documents_db=None
+            if path.resolve() == documents.resolve()
+            else documents,
         )
 
     @property
@@ -1114,24 +1118,57 @@ class IndexFiles:
             )
         )
 
-    def contents(self) -> IndexContents:
+    def contents(self, *, decode: DocumentReader = document) -> IndexContents:
         data = read_optional(self.path)
         if data is None:
             return NO_CONTENTS
-        meta = self.meta()
-        with _document_reader(self.documents_db) as read:
-            found = FrozenList(
-                each
-                for dependency in self.dependencies()
-                if (each := self.cache.mounted(dependency, read=read))
-                is not None
-            )
-            documents = FrozenList((
-                *_documents(data, read=read),
-                *(doc for each in found for doc in each.documents),
-            ))
-        full = merged(meta, mounted=FrozenList(each.meta for each in found))
-        return IndexContents(edges=scip_edges(documents, meta=full), meta=full)
+        return self._read_index(
+            data, meta=self.meta(), decode=decode
+        ).contents()
+
+    def _read_index(
+        self, data: bytes, *, meta: IndexMeta, decode: DocumentReader
+    ) -> IndexDocuments:
+        if self.documents_db is not None:
+            try:
+                with transaction(self.documents_db) as db:
+                    _ = db.execute(TABLE)
+                    _ = db.execute(
+                        "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
+                    )
+                    loaded = self._load_documents(
+                        data,
+                        meta=meta,
+                        read=partial(_read_document, db=db, decode=decode),
+                    )
+                    _ = db.execute(
+                        "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
+                    )
+                    return loaded
+            except DatabaseError as error:
+                getLogger(__name__).warning(
+                    "Unable to use SCIP document cache %s: %s",
+                    self.documents_db,
+                    error,
+                )
+        return self._load_documents(data, meta=meta, read=decode)
+
+    def _load_documents(
+        self, data: bytes, *, meta: IndexMeta, read: DocumentReader
+    ) -> IndexDocuments:
+        found = FrozenList(
+            each
+            for dependency in self.dependencies()
+            if (each := self.cache.mounted(dependency, read=read)) is not None
+        )
+        documents = FrozenList((
+            *_documents(data, read=read),
+            *(doc for each in found for doc in each.documents),
+        ))
+        return IndexDocuments(
+            documents=documents,
+            meta=merged(meta, mounted=FrozenList(each.meta for each in found)),
+        )
 
     def documents(self) -> FrozenList[Document]:
         return unwrapped(decode_index(self.path.read_bytes()))

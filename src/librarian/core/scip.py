@@ -1,9 +1,9 @@
 import re
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
-from itertools import accumulate, chain, takewhile
+from itertools import accumulate, batched, chain, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -65,6 +65,7 @@ from librarian.core.symbols import (
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.symbols import Symbol
 
+DECLARATIONS_PER_BLOCK: Final = 16
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
 INDEX_DOCUMENTS: Final = 2
@@ -261,20 +262,17 @@ class Target:
 
 @final
 @record
-class Region:
-    line: int
+class DeclarationBlock:
+    first: int
+    last: int
     declarations: FrozenList[Declaration]
-
-
-def _line(region: Region) -> int:
-    return region.line
 
 
 @final
 @record
 class Container:
     path: RepoPath
-    regions: FrozenList[Region]
+    blocks: FrozenList[DeclarationBlock]
     named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
@@ -289,12 +287,12 @@ class Container:
                 return Site.SIGNATURE
 
     def declarations_at(self, at: Position) -> FrozenList[Declaration]:
-        stop = bisect_right(self.regions, at.line, key=_line)
-        match self.regions[stop - 1 : stop]:
-            case [Region(declarations=found)]:
-                return found
-            case _:
-                return FrozenList()
+        return FrozenList(
+            symbol
+            for block in self.blocks
+            if block.first <= at.line <= block.last
+            for symbol in block.declarations
+        )
 
     def owners(self, at: Position) -> FrozenList[SymbolId]:
         candidates = self.declarations_at(at)
@@ -715,33 +713,14 @@ def _indexed(
     return snapshots.get(path) if spec_for(path) is not None else None
 
 
-def _regions(symbols: Sequence[Declaration]) -> FrozenList[Region]:
-    lines = sorted(
-        FrozenOrderedSet(
-            line
-            for symbol in symbols
-            for line in (symbol.span.start.line, symbol.span.end.line + 1)
-        )
-    )
-    covering = group(
-        FrozenList(
-            (line, (index, symbol))
-            for index, symbol in enumerate(symbols)
-            for line in lines[
-                bisect_left(lines, symbol.span.start.line) : bisect_right(
-                    lines, symbol.span.end.line
-                )
-            ]
-        )
-    )
+def _blocks(symbols: Sequence[Declaration]) -> FrozenList[DeclarationBlock]:
     return FrozenList(
-        Region(
-            line=line,
-            declarations=FrozenList(
-                symbol for _, symbol in covering.get(line, ())
-            ),
+        DeclarationBlock(
+            first=min(symbol.span.start.line for symbol in block),
+            last=max(symbol.span.end.line for symbol in block),
+            declarations=FrozenList(block),
         )
-        for line in lines
+        for block in batched(symbols, DECLARATIONS_PER_BLOCK, strict=False)
     )
 
 
@@ -754,7 +733,7 @@ def _container(snap: Snapshot) -> Container | None:
             )
             return Container(
                 path=snap.path,
-                regions=_regions(symbols),
+                blocks=_blocks(symbols),
                 named=named,
                 toplevel=toplevel,
                 snapshot=snap,
