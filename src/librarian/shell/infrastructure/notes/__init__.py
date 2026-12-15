@@ -161,11 +161,11 @@ class Log[T]:
         return _lines(self.wire, text=found)
 
 
-def _about_key(key: Key) -> Digest:
+def about_key(key: Key) -> Digest:
     return Digest(sha1(key.encode(), usedforsecurity=False).hexdigest())
 
 
-def _observed(text: str) -> FrozenList[Observed]:
+def decode_observations(text: str) -> FrozenList[Observed]:
     noted = _lines(OBSERVED_WIRE, text=text)
     return FrozenList(each.observed for each in noted)
 
@@ -184,7 +184,7 @@ def _subtree(tree: Tree | None, *, head: str) -> Tree | None:
             return None
 
 
-def _found(
+def found_notes(
     tree: Tree | None, *, abouts: Sequence[str]
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
@@ -200,7 +200,7 @@ def _found(
         )
     )
     for head, rests in heads.items():
-        below = _found(_subtree(tree, head=head), abouts=FrozenList(rests))
+        below = found_notes(_subtree(tree, head=head), abouts=FrozenList(rests))
         for rest, entry in below:
             yield f"{head}{rest}", entry
 
@@ -227,7 +227,7 @@ class Outcomes:
     def put(self, observed: Mapping[Key, Observed]) -> None:
         self._log.add(
             FrozenOrderedDict(
-                (_about_key(key), wire_observed(seen))
+                (about_key(key), wire_observed(seen))
                 for key, seen in observed.items()
             ),
             known=_same_outcome,
@@ -236,16 +236,16 @@ class Outcomes:
     def noted(
         self, keys: Iterable[Key]
     ) -> FrozenOrderedDict[Key, Noted | None]:
-        wanted = FrozenOrderedDict((key, _about_key(key)) for key in keys)
+        wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
         tip = _tip(self.repository, ref=_ref(OUTCOMES))
         texts = _texts(
-            _found(
+            found_notes(
                 _noted_tree(self.repository, tip=tip),
                 abouts=FrozenList(wanted.values()),
             )
         )
         return FrozenOrderedDict(
-            (key, agreed(_observed(texts.get(about, ""))))
+            (key, agreed(decode_observations(texts.get(about, ""))))
             for key, about in wanted.items()
         )
 
@@ -361,7 +361,7 @@ def _noted_once(
         moving.lock_ref(ref)
         tip = _tip(repository, ref=ref)
         noted = _noted_tree(repository, tip=tip)
-        found = FrozenList(_found(noted, abouts=FrozenList(abouts)))
+        found = FrozenList(found_notes(noted, abouts=FrozenList(abouts)))
         changed = notes(_texts(found))
         if not changed:
             return
