@@ -26,12 +26,14 @@ from librarian.core.packages import PackageName
 from librarian.core.probes import Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import (
+    Exactly,
     FileImport,
     Graph,
+    Settings,
     Unparsed,
     import_graph,
 )
-from librarian.core.settings import config_settings
+from librarian.core.settings import ROOT_KEY, config_settings
 from librarian.core.symbols import extract
 from librarian.core.tree import FileTree, file_tree
 from librarian.core.units import (
@@ -44,6 +46,8 @@ from librarian.core.units import (
     Mutation,
     NamedTest,
     Recorded,
+    RuleCode,
+    RuleGroup,
     RuleTool,
     Tool,
     ToolName,
@@ -771,6 +775,75 @@ def _tripled(snapshot: Snapshot) -> MutantKeys:
     keys = entry(mutant_keys((unit,), snapshot=snapshot), unit)
     assert isinstance(keys, MutantKeys)
     return keys
+
+
+def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
+    snapshot = _snapshot(*edits)
+    config = Settings(
+        of=Exactly(file=tracked_file(snapshot.tree, PYPROJECT)),
+        under=ROOT_KEY,
+    )
+    unit = _mutant(snapshot)
+    unit = replace(
+        unit, check=replace(unit.check, config=FrozenList((config,)))
+    )
+    result = entry(mutant_keys((unit,), snapshot=snapshot), unit)
+    assert isinstance(result, MutantKeys)
+    return result
+
+
+def test_mutation_settings_rekey_exact_kills_and_survivors() -> None:
+    default = _configured_mutant()
+    edited = _configured_mutant((PYPROJECT, PYPROJECT_TEXT.replace("80", "90")))
+    assert default.full != edited.full
+    assert default.kills
+    assert edited.kills
+    assert set(default.kills.values()).isdisjoint(edited.kills.values())
+
+
+def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
+    None
+):
+    def keyed(*edits: tuple[str, str]) -> MutantKeys:
+        snapshot = _snapshot(*edits)
+        mutator = entry(snapshot.graph.by_id, symbol("mutator.py::run"))
+        tester = entry(snapshot.graph.by_id, symbol("tester.py::run"))
+        test_check = replace(
+            PYTEST,
+            rule=RuleGroup(
+                rules=FrozenList((
+                    RuleTool(id="pytest"),
+                    RuleCode(symbol=tester),
+                ))
+            ),
+        )
+        unit = _mutant(snapshot)
+        adapted = replace(
+            unit.check,
+            rule=RuleGroup(
+                rules=FrozenList((
+                    RuleTool(id="mutmut"),
+                    RuleCode(symbol=mutator),
+                ))
+            ),
+            reach=Composed(by=test_check),
+        )
+        unit = replace(unit, check=adapted)
+        found = entry(mutant_keys((unit,), snapshot=snapshot), unit)
+        assert isinstance(found, MutantKeys)
+        return found
+
+    source = "def run():\n    return 1\n"
+    changed = source.replace("1", "2")
+    before = keyed(("mutator.py", source), ("tester.py", source))
+    for after in (
+        keyed(("mutator.py", changed), ("tester.py", source)),
+        keyed(("mutator.py", source), ("tester.py", changed)),
+    ):
+        assert before.full != after.full
+        assert before.kills
+        assert after.kills
+        assert set(before.kills.values()).isdisjoint(after.kills.values())
 
 
 def _kept(
