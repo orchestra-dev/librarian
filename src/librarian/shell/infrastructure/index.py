@@ -2,6 +2,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
+from hashlib import sha256
+from logging import getLogger
 from os import (
     O_APPEND,
     O_CREAT,
@@ -18,11 +20,13 @@ from os import (
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from shutil import rmtree
+from sqlite3 import DatabaseError
 from subprocess import SubprocessError
 from sys import executable
 from tempfile import mkdtemp
 from typing import Final, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
+lazy from sqlite3 import Connection
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 from pydantic.alias_generators import to_camel
@@ -70,6 +74,8 @@ from librarian.core.scip import (
     IndexMeta,
     Snapshot,
     decode_index,
+    document,
+    document_blobs,
     index_meta,
     indexable,
     scip_edges,
@@ -77,6 +83,7 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.core.symbols import Span
+from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
     read_optional,
@@ -98,6 +105,48 @@ lazy from librarian.core.indexers import (
 )
 lazy from librarian.core.keys import Version
 lazy from librarian.core.tree import RepoPath
+
+type DocumentReader = Callable[[bytes], Decoded[Document]]
+
+DOCUMENT: Final = TypeAdapter(Document)
+PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
+TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
+
+
+def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
+    try:
+        row = PAYLOAD.validate_python(
+            db.execute(
+                "SELECT payload FROM scip_documents_v1 WHERE digest = ?",
+                (digest,),
+            ).fetchone()
+        )
+        if row is None:
+            return None
+        (payload,) = row
+        return DOCUMENT.validate_json(payload)
+    except ValidationError as invalid:
+        getLogger(__name__).warning(
+            "Rebuilding invalid cached SCIP document: %s",
+            invalid.errors(include_input=False, include_url=False),
+        )
+        return None
+
+
+def _read_document(
+    data: bytes, *, db: Connection, decode: DocumentReader
+) -> Decoded[Document]:
+    digest = sha256(data).digest()
+    _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", (digest,))
+    if cached := _cached_document(db, digest=digest):
+        return Ok(cached)
+    found = decode(data)
+    if isinstance(found, Ok):
+        _ = db.execute(
+            "INSERT OR REPLACE INTO scip_documents_v1 VALUES (?, ?)",
+            (digest, DOCUMENT.dump_json(found.value)),
+        )
+    return found
 
 
 @final
@@ -470,6 +519,12 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
             assert_never(decoded)
 
 
+def _documents(data: bytes, *, read: DocumentReader) -> FrozenList[Document]:
+    return FrozenList(
+        unwrapped(read(blob)) for blob in unwrapped(document_blobs(data))
+    )
+
+
 @contextmanager
 def _exclusive(lock: Path) -> Generator[bool]:
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -816,6 +871,18 @@ def _installed(dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
 
 @final
 @record
+class IndexDocuments:
+    documents: FrozenList[Document]
+    meta: IndexMeta
+
+    def contents(self) -> IndexContents:
+        return IndexContents(
+            edges=scip_edges(self.documents, meta=self.meta), meta=self.meta
+        )
+
+
+@final
+@record
 class Mounted:
     dependency: Dependency
     documents: FrozenList[Document]
@@ -857,14 +924,20 @@ class DependencyIndexes:
         found = stat_optional(self.entry(dependency) / META_FILE)
         return _stat_stamp(found) if found is not None else NO_INDEX
 
-    def mounted(self, dependency: Dependency) -> Mounted | None:
+    def mounted(
+        self,
+        dependency: Dependency,
+        *,
+        read: DocumentReader = document,
+    ) -> Mounted | None:
         entry = self.entry(dependency)
         match self._current(dependency), read_optional(entry / INDEX):
             case IndexMeta() as meta, bytes() as data:
                 return Mounted(
                     dependency=dependency,
                     documents=mounted(
-                        unwrapped(decode_index(data)), dependency=dependency
+                        _documents(data, read=read),
+                        dependency=dependency,
                     ),
                     meta=meta,
                 )
@@ -936,16 +1009,20 @@ class IndexFiles:
     path: Path
     cache: DependencyIndexes
     launch: Launch = launch_detached
+    documents_db: Path | None = None
 
     @classmethod
     def beside(
         cls, database: Path, *, override: str | None, cache: Path
     ) -> IndexFiles:
+        path = Path(override) if override else database.with_name("index.scip")
+        documents = database.with_suffix(".scip-documents.db")
         return cls(
-            path=Path(override)
-            if override
-            else database.with_name("index.scip"),
+            path=path,
             cache=DependencyIndexes(path=cache),
+            documents_db=None
+            if path.resolve() == documents.resolve()
+            else documents,
         )
 
     @property
@@ -1041,22 +1118,58 @@ class IndexFiles:
             )
         )
 
-    def contents(self) -> IndexContents:
+    def contents(self, *, decode: DocumentReader = document) -> IndexContents:
         data = read_optional(self.path)
         if data is None:
             return NO_CONTENTS
-        meta = self.meta()
+        return self._read_index(
+            data, meta=self.meta(), decode=decode
+        ).contents()
+
+    def _read_index(
+        self, data: bytes, *, meta: IndexMeta, decode: DocumentReader
+    ) -> IndexDocuments:
+        if self.documents_db is None:
+            return self._load_documents(data, meta=meta, read=decode)
+        try:
+            with transaction(self.documents_db) as db:
+                _ = db.execute(TABLE)
+                _ = db.execute(
+                    "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
+                )
+                loaded = self._load_documents(
+                    data,
+                    meta=meta,
+                    read=partial(_read_document, db=db, decode=decode),
+                )
+                _ = db.execute(
+                    "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
+                )
+                return loaded
+        except DatabaseError as error:
+            getLogger(__name__).warning(
+                "Unable to use SCIP document cache %s: %s",
+                self.documents_db,
+                error,
+            )
+            return self._load_documents(data, meta=meta, read=decode)
+
+    def _load_documents(
+        self, data: bytes, *, meta: IndexMeta, read: DocumentReader
+    ) -> IndexDocuments:
         found = FrozenList(
             each
             for dependency in self.dependencies()
-            if (each := self.cache.mounted(dependency)) is not None
+            if (each := self.cache.mounted(dependency, read=read)) is not None
         )
-        full = merged(meta, mounted=FrozenList(each.meta for each in found))
         documents = FrozenList((
-            *unwrapped(decode_index(data)),
+            *_documents(data, read=read),
             *(doc for each in found for doc in each.documents),
         ))
-        return IndexContents(edges=scip_edges(documents, meta=full), meta=full)
+        return IndexDocuments(
+            documents=documents,
+            meta=merged(meta, mounted=FrozenList(each.meta for each in found)),
+        )
 
     def documents(self) -> FrozenList[Document]:
         return unwrapped(decode_index(self.path.read_bytes()))

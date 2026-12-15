@@ -1,6 +1,6 @@
-from functools import partial, reduce
+from functools import lru_cache, partial, reduce
 from itertools import accumulate, compress, pairwise, repeat
-from typing import final
+from typing import Final, final
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -15,6 +15,8 @@ lazy from std.collections import OrderedCollection
 from librarian.core.grouping import group
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
+
+DIRECTIONS: Final = 2
 
 type Links = Callable[[SymbolId], Iterable[SymbolId]]
 type Masks = FrozenOrderedDict[int, int]
@@ -51,6 +53,14 @@ def _fixed(start: Masks, *, step: Callable[[Masks], Masks]) -> Masks:
     return next(after for before, after in pairwise(rounds) if before == after)
 
 
+@lru_cache(maxsize=DIRECTIONS)
+def _masks(successors: Mapping[int, FrozenList[int]]) -> Masks:
+    return _fixed(
+        FrozenOrderedDict((bit, 1 << bit) for bit in successors),
+        step=lambda masks: _round(masks, successors=successors),
+    )
+
+
 def closures(order: Sequence[SymbolId], *, links: Links) -> Closures:
     at = FrozenOrderedDict((symbol, bit) for bit, symbol in enumerate(order))
     successors = FrozenOrderedDict(
@@ -64,10 +74,7 @@ def closures(order: Sequence[SymbolId], *, links: Links) -> Closures:
         )
         for symbol, bit in at.items()
     )
-    masks = _fixed(
-        FrozenOrderedDict((bit, 1 << bit) for bit in at.values()),
-        step=lambda masks: _round(masks, successors=successors),
-    )
+    masks = _masks(successors)
     return Closures(
         order=FrozenList(at),
         bits=FrozenOrderedDict(
