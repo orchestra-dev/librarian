@@ -290,9 +290,9 @@ def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     _ = files.contents()
     with transaction(database) as db:
         _ = db.execute(
-            "CREATE TRIGGER keep_document BEFORE INSERT ON scip_documents_v1 "
-            "WHEN EXISTS (SELECT 1 FROM scip_documents_v1 WHERE digest = NEW.digest) "
-            "BEGIN SELECT RAISE(ABORT, 'decoded an unchanged document'); END"
+            """CREATE TRIGGER keep_document BEFORE INSERT ON scip_documents_v1
+            WHEN EXISTS (SELECT 1 FROM scip_documents_v1 WHERE digest = NEW.digest)
+            BEGIN SELECT RAISE(ABORT, 'decoded an unchanged document'); END"""
         )
     _ = files.path.write_bytes(ONE + TWO)
     assert files.contents() == replace(files, documents_db=None).contents()

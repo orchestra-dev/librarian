@@ -189,8 +189,8 @@ def test_a_new_stamp_preserves_unchanged_graph_and_import_rows(
     with transaction(graph.path) as db:
         for table in ("graph_edges", "graph_indexed", "graph_resolved"):
             _ = db.execute(
-                f"CREATE TRIGGER keep_{table} BEFORE DELETE ON {table} "
-                "BEGIN SELECT RAISE(ABORT, 'unchanged graph row removed'); END"
+                f"""CREATE TRIGGER keep_{table} BEFORE DELETE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'unchanged graph row removed'); END"""
             )
     assert graph.load_index(
         "new stamp",

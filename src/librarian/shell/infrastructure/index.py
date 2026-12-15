@@ -71,6 +71,7 @@ from librarian.core.scip import (
     Snapshot,
     decode_index,
     document,
+    document_blobs,
     index_meta,
     indexable,
     scip_edges,
@@ -472,6 +473,14 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
             assert_never(decoded)
 
 
+def _documents(
+    data: bytes, *, read: Callable[[bytes], Decoded[Document]]
+) -> FrozenList[Document]:
+    return FrozenList(
+        unwrapped(read(blob)) for blob in unwrapped(document_blobs(data))
+    )
+
+
 @contextmanager
 def _exclusive(lock: Path) -> Generator[bool]:
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -871,7 +880,7 @@ class DependencyIndexes:
                 return Mounted(
                     dependency=dependency,
                     documents=mounted(
-                        unwrapped(decode_index(data, read=read)),
+                        _documents(data, read=read),
                         dependency=dependency,
                     ),
                     meta=meta,
@@ -1064,7 +1073,7 @@ class IndexFiles:
                 is not None
             )
             documents = FrozenList((
-                *unwrapped(decode_index(data, read=read)),
+                *_documents(data, read=read),
                 *(doc for each in found for doc in each.documents),
             ))
         full = merged(meta, mounted=FrozenList(each.meta for each in found))

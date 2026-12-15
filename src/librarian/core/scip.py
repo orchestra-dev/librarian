@@ -282,15 +282,19 @@ class Container:
     def site(self, at: Position) -> Site:
         bodies = self.snapshot.bodies
         started = bisect_right(bodies, at, key=_starts)
-        match bodies[started - 1] if started else None:
-            case Span(end=end) if at <= end:
+        match bodies[started - 1 : started]:
+            case [Span(end=end)] if at <= end:
                 return Site.BODY
             case _:
                 return Site.SIGNATURE
 
     def declarations_at(self, at: Position) -> FrozenList[Declaration]:
         stop = bisect_right(self.regions, at.line, key=_line)
-        return self.regions[stop - 1].declarations if stop else FrozenList()
+        match self.regions[stop - 1 : stop]:
+            case [Region(declarations=found)]:
+                return found
+            case _:
+                return FrozenList()
 
     def owners(self, at: Position) -> FrozenList[SymbolId]:
         candidates = self.declarations_at(at)
@@ -583,14 +587,17 @@ def document(buf: bytes) -> Decoded[Document]:
     return _then(fields(buf), step=_document)
 
 
-def decode_index(
-    data: bytes, *, read: Callable[[bytes], Decoded[Document]] = document
-) -> Decoded[FrozenList[Document]]:
+def document_blobs(data: bytes) -> Decoded[FrozenList[bytes]]:
     return _then(
         fields(data),
-        step=lambda found: collected(
-            read(blob) for blob in _blobs(found, number=INDEX_DOCUMENTS)
-        ),
+        step=lambda found: Ok(_blobs(found, number=INDEX_DOCUMENTS)),
+    )
+
+
+def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
+    return _then(
+        document_blobs(data),
+        step=lambda blobs: collected(document(blob) for blob in blobs),
     )
 
 
@@ -718,7 +725,7 @@ def _regions(symbols: Sequence[Declaration]) -> FrozenList[Region]:
     )
     covering = group(
         FrozenList(
-            (line, index)
+            (line, (index, symbol))
             for index, symbol in enumerate(symbols)
             for line in lines[
                 bisect_left(lines, symbol.span.start.line) : bisect_right(
@@ -730,7 +737,9 @@ def _regions(symbols: Sequence[Declaration]) -> FrozenList[Region]:
     return FrozenList(
         Region(
             line=line,
-            declarations=FrozenList(symbols[i] for i in covering.get(line, ())),
+            declarations=FrozenList(
+                symbol for _, symbol in covering.get(line, ())
+            ),
         )
         for line in lines
     )
