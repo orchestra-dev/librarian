@@ -61,8 +61,7 @@ def _present(
     )
 
 
-def _copied(clone: Path) -> OrderedSequence[str]:
-    repository = _under_test()
+def _copied(clone: Path, *, repository: Repository) -> OrderedSequence[str]:
     source = Path(repository.workdir)
     paths = _present(source, entries=repository.index)
     for path in paths:
@@ -85,11 +84,11 @@ def _committed(clone: Path, *, paths: Iterable[str]) -> Path:
 
 
 def _kept(clone: Path) -> Path:
-    return _committed(clone, paths=_copied(clone))
+    return _committed(clone, paths=_copied(clone, repository=_under_test()))
 
 
-def _moved(clone: Path) -> Path:
-    paths = _copied(clone)
+def _moved(clone: Path, *, source: Path) -> Path:
+    paths = _copied(clone, repository=Repository(source))
     readme = clone / README
     _ = readme.write_text(f"{readme.read_text()}\nMoved.\n")
     _ = _committed(clone, paths=paths)
@@ -167,11 +166,11 @@ def test_librarian_keys_change_only_inside_their_supports(
     tmp_path: Path,
 ) -> None:
     clone = _kept(tmp_path / "kept" / "librarian")
+    moved = _moved(tmp_path / "moved" / "renamed", source=clone)
     built = _environment(tmp_path, "kept", extra=KEPT)
     kept = _keyed(clone, built)
     reused = _keyed(clone, built)
     bare = _keyed(clone, _environment(tmp_path, "bare", extra=KEPT))
-    moved = _moved(tmp_path / "moved" / "renamed")
     environment = _environment(tmp_path, "moved", extra=MOVED)
     before = _keyed(moved, environment)
     _widened(moved)
