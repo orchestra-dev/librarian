@@ -1,10 +1,17 @@
+from enum import Enum, auto
 from functools import reduce
 from typing import Final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from pygit2 import Blob, Oid, Repository, Tree
 from pygit2.enums import FileMode
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 
 from librarian.core.grouping import group
 from librarian.core.observations import merged
@@ -45,10 +52,13 @@ def _combined(earlier: Blob | str | None, *, incoming: Blob) -> Blob | str:
 
 
 def _retained(
-    repository: Repository, *, keys: Sequence[str], sources: Iterable[Oid]
+    repository: Repository,
+    *,
+    keys: OrderedSequence[str],
+    sources: Iterable[Oid],
 ) -> FrozenOrderedDict[str, Blob | str]:
     def accumulated(
-        retained: Mapping[str, Blob | str], tree: Tree
+        retained: OrderedMapping[str, Blob | str], tree: Tree
     ) -> FrozenOrderedDict[str, Blob | str]:
         incoming = FrozenOrderedDict(
             (about, _combined(retained.get(about), incoming=entry.peel(Blob)))
@@ -66,14 +76,19 @@ def _retained(
     )
 
 
+class _TreeLayout(Enum):
+    FANOUT = auto()
+    FLAT = auto()
+
+
 def _tree(
     repository: Repository,
     *,
-    entries: Sequence[tuple[str, Oid]],
-    fanout: bool,
+    entries: OrderedSequence[tuple[str, Oid]],
+    layout: _TreeLayout,
 ) -> Oid:
     tree = repository.TreeBuilder()
-    if fanout or len(entries) > MAX_LEAVES:
+    if layout is _TreeLayout.FANOUT or len(entries) > MAX_LEAVES:
         grouped = group(
             FrozenList(
                 (about[:FANOUT], (about[FANOUT:], blob))
@@ -81,7 +96,9 @@ def _tree(
             )
         )
         for prefix, leaves in grouped.items():
-            child = _tree(repository, entries=FrozenList(leaves), fanout=False)
+            child = _tree(
+                repository, entries=FrozenList(leaves), layout=_TreeLayout.FLAT
+            )
             tree.insert(prefix, child, FileMode.TREE)
     else:
         for about, blob in entries:
@@ -109,14 +126,14 @@ def materialize(
             )
             for about, note in retained.items()
         ),
-        fanout=True,
+        layout=_TreeLayout.FANOUT,
     )
     return repository.create_commit(None, RECORDER, RECORDER, message, tree, [])
 
 
 def noted(
     repository: Repository, *, keys: Iterable[Key], sources: Iterable[Oid]
-) -> FrozenOrderedDict[Key, Noted | None]:
+) -> OrderedMapping[Key, Noted | None]:
     wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
     retained = _retained(
         repository, keys=FrozenList(wanted.values()), sources=sources

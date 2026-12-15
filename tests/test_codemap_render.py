@@ -1,8 +1,7 @@
 from typing import Final
-lazy from collections.abc import Sequence
 
 from hypothesis import given, strategies
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
 
 from librarian.core.codemap import (
     CYTOSCAPE,
@@ -11,7 +10,10 @@ from librarian.core.codemap import (
     STYLE,
     CodeMap,
     MapData,
+    MapFile,
+    MapRole,
     MapSymbol,
+    MapSymbolId,
     embedded,
     groups,
     map_data,
@@ -104,7 +106,7 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
     ),
 )
 def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
-    path: str, names: Sequence[str]
+    path: str, names: OrderedSequence[str]
 ) -> None:
     qualname = QualName(parts=FrozenList(Name(name) for name in names))
     model = class_named("a.py::Model")
@@ -128,11 +130,11 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
         groups=groups((path,)),
         symbols=FrozenList((
             MapSymbol(
-                id=str(found.id),
+                id=MapSymbolId(str(found.id)),
                 name=".".join(names),
-                file=path,
+                file=MapFile(path),
                 kind="class",
-                test=False,
+                role=MapRole.CODE,
             ),
         )),
         edges=FrozenList(),

@@ -2,7 +2,7 @@ from os import environ, fspath
 from pathlib import Path
 from sys import prefix
 from typing import Final
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Iterable
 
 from pygit2 import (
     IndexEntry,
@@ -12,6 +12,7 @@ from pygit2 import (
     init_repository,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
 from librarian.core.units import EveryMutation, InFile, Mutant, Unit
@@ -31,10 +32,10 @@ COMMAND_FOR: Final = symbol(f"{INDEXERS}::command_for")
 GRAPH_CORE: Final = "tests/test_graph_core.py"
 IN_UV: Final = "test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"
 CALLER: Final = symbol(f"{GRAPH_CORE}::{IN_UV}")
-SIGNATURE: Final = "has_uv_lock: bool\n) -> str:"
-WIDENED: Final = 'has_uv_lock: bool, lead: str = ""\n) -> str:'
-BODY: Final = "return prefix + indexer.command"
-LED: Final = "return lead + prefix + indexer.command"
+SIGNATURE: Final = "has_uv_lock: UvLockPresence,\n) -> str:"
+WIDENED: Final = 'has_uv_lock: UvLockPresence,\n    lead: str = "",\n) -> str:'
+BODY: Final = "return prefix + indexer.command + environment + tsconfig"
+LED: Final = "return lead + prefix + indexer.command + environment + tsconfig"
 MOVED: Final = FrozenOrderedDict[str, str]((
     ("TZ", "Asia/Tokyo"),
     ("LIBRARIAN_FIXTURE", "moved"),
@@ -49,7 +50,9 @@ def _under_test() -> Repository:
     return Repository(found)
 
 
-def _present(source: Path, *, entries: Iterable[object]) -> FrozenList[str]:
+def _present(
+    source: Path, *, entries: Iterable[object]
+) -> OrderedSequence[str]:
     return FrozenList(
         path
         for each in entries
@@ -58,7 +61,7 @@ def _present(source: Path, *, entries: Iterable[object]) -> FrozenList[str]:
     )
 
 
-def _copied(clone: Path) -> FrozenList[str]:
+def _copied(clone: Path) -> OrderedSequence[str]:
     repository = _under_test()
     source = Path(repository.workdir)
     paths = _present(source, entries=repository.index)
@@ -106,7 +109,7 @@ def _widened(clone: Path) -> None:
 
 
 def _environment(
-    base: Path, name: str, *, extra: Mapping[str, str]
+    base: Path, name: str, *, extra: OrderedMapping[str, str]
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
     environment = FrozenOrderedDict((
@@ -148,7 +151,7 @@ def _sample(keys: Keys) -> FrozenOrderedDict[str, Unit]:
     ))
 
 
-def _keyed(clone: Path, environment: Mapping[str, str]) -> Keyed:
+def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     librarian = Librarian.at(clone, environment=environment)
     assert librarian is not None
     keys = Keys.opened(librarian)

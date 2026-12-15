@@ -1,7 +1,18 @@
+from enum import Enum, auto
 from typing import final
 lazy from pathlib import Path
 
 from std.record import record
+
+
+class MigrationRequest(Enum):
+    SKIP = auto()
+    MIGRATE = auto()
+
+
+class LegacyNotes(Enum):
+    KEEP = auto()
+    RETIRE = auto()
 
 
 @final
@@ -10,6 +21,6 @@ class Publication:
     path: Path
     pr: int | None
     promote: int | None
-    migrate: bool
-    retire_legacy: bool
+    migrate: MigrationRequest
+    retire_legacy: LegacyNotes
     merge_plan: Path | None = None

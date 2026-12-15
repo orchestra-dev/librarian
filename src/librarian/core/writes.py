@@ -1,12 +1,12 @@
 from functools import reduce
 from pathlib import PurePath
-from typing import Final, final, override
-lazy from collections.abc import Sequence
+from typing import Final, NewType, final, override
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.agents import ToolUseId, identity
+from librarian.core.agents import SessionId, ToolUseId, identity
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
 
@@ -15,12 +15,34 @@ ALLOWED: Final = 0
 BLOCKED: Final = 2
 
 
+HookPath = NewType("HookPath", str)
+SubagentId = NewType("SubagentId", str)
+
+
+@final
+@record
+class ReplaceFirst:
+    pass
+
+
+@final
+@record
+class ReplaceAll:
+    pass
+
+
+type Replacement = ReplaceFirst | ReplaceAll
+
+REPLACE_FIRST: Final = ReplaceFirst()
+REPLACE_ALL: Final = ReplaceAll()
+
+
 @final
 @record
 class EditInput:
     old_string: str | None = None
     new_string: str | None = None
-    replace_all: bool = False
+    replacement: Replacement = REPLACE_FIRST
 
 
 @final
@@ -28,8 +50,8 @@ class EditInput:
 class ToolInput:
     old_string: str | None = None
     new_string: str | None = None
-    replace_all: bool = False
-    file_path: str | None = None
+    replacement: Replacement = REPLACE_FIRST
+    file_path: HookPath | None = None
     content: str | None = None
     edits: FrozenList[EditInput] | None = None
 
@@ -39,10 +61,10 @@ class ToolInput:
 class ToolCall:
     tool_name: str | None = None
     tool_input: ToolInput | None = None
-    cwd: str | None = None
-    session_id: str | None = None
-    agent_id: str | None = None
-    tool_use_id: str | None = None
+    cwd: HookPath | None = None
+    session_id: SessionId | None = None
+    agent_id: SubagentId | None = None
+    tool_use_id: ToolUseId | None = None
 
 
 WRITE: Final = "Write"
@@ -111,19 +133,21 @@ def _apply(text: str | None, edit: EditInput) -> str | None:
         case str(), EditInput(
             old_string=str() as old, new_string=str() as new
         ) if old in text:
-            return text.replace(old, new, -1 if edit.replace_all else 1)
+            return text.replace(
+                old, new, -1 if isinstance(edit.replacement, ReplaceAll) else 1
+            )
         case _:
             return None
 
 
-def _edits(tool: str, *, tool_input: ToolInput) -> Sequence[EditInput]:
+def _edits(tool: str, *, tool_input: ToolInput) -> Iterable[EditInput]:
     if tool == MULTI_EDIT:
         return tool_input.edits or ()
     return (
         EditInput(
             old_string=tool_input.old_string,
             new_string=tool_input.new_string,
-            replace_all=tool_input.replace_all,
+            replacement=tool_input.replacement,
         ),
     )
 

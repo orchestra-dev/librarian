@@ -1,10 +1,10 @@
 from dataclasses import replace
 from typing import Final, NewType, final, override
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import symbols
 from librarian.core.collection import DEFAULT_COLLECTION
@@ -115,7 +115,7 @@ class IndexerMissing:
         return f"the pinned indexers did not index this checkout: {listed}"
 
 
-def _failed(last: Build | None, *, planned: Sequence[str]) -> bool:
+def _failed(last: Build | None, *, planned: Iterable[str]) -> bool:
     match last:
         case FailedBuild(commands=commands):
             return commands == FrozenList(planned)
@@ -124,7 +124,7 @@ def _failed(last: Build | None, *, planned: Sequence[str]) -> bool:
 
 
 def unindexed(
-    index: Indexed | NoIndex, *, planned: Sequence[str], last: Build | None
+    index: Indexed | NoIndex, *, planned: Iterable[str], last: Build | None
 ) -> NoIndex | IndexerMissing | None:
     wanted = FrozenList(planned)
     match index:
@@ -198,13 +198,13 @@ class Snapshot:
                 return held if held is not None else Untracked(path=file.path)
 
 
-type Edges = Mapping[SymbolId, OrderedSet[Edge]]
+type Edges = OrderedMapping[SymbolId, FrozenOrderedSet[Edge]]
 
 
 def _resolved(
     edges: Edges,
-) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]:
-    return FrozenOrderedDict(
+) -> Iterator[tuple[SymbolId, FrozenOrderedSet[Edge]]]:
+    yield from (
         (symbol, kept)
         for symbol, found in edges.items()
         if (
@@ -220,7 +220,9 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     return replace(
         snapshot,
         graph=replace(
-            graph, uses=_resolved(graph.uses), users=_resolved(graph.users)
+            graph,
+            uses=FrozenOrderedDict(_resolved(graph.uses)),
+            users=FrozenOrderedDict(_resolved(graph.users)),
         ),
     )
 
@@ -232,7 +234,7 @@ def _indexed(path: RepoPath) -> bool:
 
 
 def index_behind(
-    built: IndexMeta, *, files: Mapping[RepoPath, FileDigest]
+    built: IndexMeta, *, files: OrderedMapping[RepoPath, FileDigest]
 ) -> IndexBehind | None:
     if not built.commands:
         return None
@@ -249,17 +251,18 @@ def index_behind(
     return IndexBehind(paths=behind) if behind else None
 
 
-def lock_of(locked: Sequence[Locked]) -> Lock:
+def lock_of(locked: Iterable[Locked]) -> Lock:
+    listed = FrozenList(locked)
     versions = group(
         FrozenList(
             (each.name, Version(each.version))
-            for each in locked
+            for each in listed
             if each.version is not None
         )
     )
     return FrozenOrderedDict(
         (name, versions.get(name, NO_VERSIONS))
-        for name in FrozenOrderedSet(each.name for each in locked)
+        for name in FrozenOrderedSet(each.name for each in listed)
     )
 
 
@@ -281,7 +284,7 @@ def _unlocked(installed: Installed, *, lock: Lock) -> Unlocked | None:
 def _activated(
     active: OrderedSet[tuple[PackageName, str | None]],
     *,
-    requires: Sequence[Requires],
+    requires: OrderedSequence[Requires],
 ) -> FrozenOrderedSet[tuple[PackageName, str | None]]:
     grown = FrozenOrderedSet(active) | FrozenOrderedSet(
         each
@@ -298,7 +301,7 @@ def _activated(
 
 
 def _missing(
-    installed: Sequence[Installed], *, applying: LockGraph
+    installed: Iterable[Installed], *, applying: LockGraph
 ) -> Unlocked | None:
     present = FrozenOrderedSet(
         distribution_name(each.name) for each in installed
@@ -322,12 +325,13 @@ def _missing(
 
 
 def unlocked(
-    installed: Sequence[Installed], *, lock: Lock, applying: LockGraph
+    installed: Iterable[Installed], *, lock: Lock, applying: LockGraph
 ) -> Unlocked | None:
-    found = (_unlocked(each, lock=lock) for each in installed)
+    listed = FrozenList(installed)
+    found = (_unlocked(each, lock=lock) for each in listed)
     return next(
         (each for each in found if each is not None),
-        _missing(installed, applying=applying),
+        _missing(listed, applying=applying),
     )
 
 

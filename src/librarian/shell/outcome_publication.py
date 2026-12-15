@@ -3,13 +3,14 @@ from os import environ
 from pathlib import Path
 from re import fullmatch
 from shutil import which
-from subprocess import run
 from typing import Final, Literal, final
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import Commit, Oid, Repository
 from std.collections import FrozenList, FrozenOrderedDict
+from std.command import executed
 from std.record import record
+from std.result import Err, catching, raised
 
 from librarian.core.keys import Key
 from librarian.shell.infrastructure.notes import (
@@ -34,7 +35,12 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     publish_pr,
     retire_pr,
 )
-from librarian.shell.outcome_request import Publication
+from librarian.shell.outcome_request import (
+    LegacyNotes,
+    MigrationRequest,
+    Publication,
+)
+from librarian.shell.runtime import run
 
 
 @final
@@ -100,36 +106,40 @@ def _project(repository: Repository) -> str:
 def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
     if number < 1:
         raise InvalidPlanError(reason="expected a positive pull request number")
-    environment = FrozenOrderedDict.of(environ) | remote.environment
+    environment = FrozenOrderedDict.of(environ) | FrozenOrderedDict(
+        remote.environment.items()
+    )
     executable = which("gh", path=environment.get("PATH"))
     if executable is None:
         raise InvalidPlanError(
             reason="GitHub CLI is required for PR publication"
         )
-    result = run(
-        (
-            executable,
-            "api",
-            "--hostname",
-            "github.com",
-            "--jq",
-            PULL_FIELDS,
-            f"repos/{_project(remote.repository)}/pulls/{number}",
-        ),
-        env=environment,
-        capture_output=True,
-        check=False,
+    result = raised(
+        run(
+            executed(
+                (
+                    executable,
+                    "api",
+                    "--hostname",
+                    "github.com",
+                    "--jq",
+                    PULL_FIELDS,
+                    f"repos/{_project(remote.repository)}/pulls/{number}",
+                ),
+                env=environment,
+            )
+        )
     )
-    if result.returncode:
+    if result.status:
         raise InvalidPlanError(
             reason=f"GitHub could not confirm the state of PR {number}"
         )
-    try:
-        pull = PULL.validate_json(result.stdout)
-    except ValidationError:
+    decoded = catching(ValidationError)(PULL.validate_json)(result.stdout)
+    if isinstance(decoded, Err):
         raise InvalidPlanError(
             reason="GitHub returned an invalid pull request"
         ) from None
+    pull = decoded.value
     if pull.base != "main":
         raise InvalidPlanError(reason=f"PR {number} must target main")
     return pull
@@ -140,9 +150,10 @@ def _open_head(remote: SnapshotRemote, *, number: int) -> Oid | None:
     return outcome_oid(pull.head) if isinstance(pull, OpenPull) else None
 
 
-def _closed(remote: SnapshotRemote, *, number: int, merged: bool) -> bool:
-    pull = _pull(remote, number=number)
-    return isinstance(pull, MergedPull if merged else ClosedPull)
+def _closed(
+    remote: SnapshotRemote, *, number: int, state: type[ClosedPull | MergedPull]
+) -> bool:
+    return isinstance(_pull(remote, number=number), state)
 
 
 def _merged(remote: SnapshotRemote, *, number: int, revision: str) -> bool:
@@ -156,9 +167,11 @@ def _main_head(remote: SnapshotRemote) -> Oid | None:
 
 def _validate_request(request: Publication) -> None:
     match request:
-        case Publication(retire_legacy=True, migrate=False):
+        case Publication(
+            retire_legacy=LegacyNotes.RETIRE, migrate=MigrationRequest.SKIP
+        ):
             reason = "--retire-legacy requires --migrate"
-        case Publication(migrate=True) if (
+        case Publication(migrate=MigrationRequest.MIGRATE) if (
             request.promote is not None or request.pr is not None
         ):
             reason = "migration requires the main scope"
@@ -192,11 +205,15 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
             reason="the plan revision must match the checked-out commit"
         )
     scope = f"pr/{request.pr}" if request.pr is not None else "main"
-    environment = FrozenOrderedDict.of(remote.environment) | FrozenOrderedDict((
-        ("LIBRARIAN_OUTCOME_SCOPE", scope),
-    ))
+    environment = FrozenOrderedDict(
+        remote.environment.items()
+    ) | FrozenOrderedDict((("LIBRARIAN_OUTCOME_SCOPE", scope),))
     staged = staged_tip(repository, revision=revision, environment=environment)
-    legacy = _legacy_tip(repository) if request.migrate else None
+    legacy = (
+        _legacy_tip(repository)
+        if request.migrate is MigrationRequest.MIGRATE
+        else None
+    )
     plan = SnapshotPlan(
         revision=revision,
         keys=FrozenList(Key(key) for key in manifest.keys),
@@ -240,17 +257,23 @@ def _publish(
             number=request.pr,
             plan=plan,
             current=partial(_open_head, remote, number=request.pr),
-            merged=partial(_closed, remote, number=request.pr, merged=True),
+            merged=partial(
+                _closed, remote, number=request.pr, state=MergedPull
+            ),
         )
+
+    def current() -> Oid | None:
+        return (
+            _main_head(remote)
+            if _checked_out(remote.repository, plan.revision)
+            else None
+        )
+
     migration = _migration(request)
     return publish_main(
         remote,
         plan=plan,
-        current=lambda: (
-            _main_head(remote)
-            if _checked_out(remote.repository, plan.revision)
-            else None
-        ),
+        current=current,
         promotion=_promotion(remote, request=request),
         migration=migration,
     )
@@ -274,11 +297,11 @@ def _promotion(
 
 
 def _migration(request: Publication) -> Migration | None:
-    if not request.migrate:
+    if request.migrate is MigrationRequest.SKIP:
         return None
     return (
         Migration.RETIRE_LEGACY
-        if request.retire_legacy
+        if request.retire_legacy is LegacyNotes.RETIRE
         else Migration.RETAIN_LEGACY
     )
 
@@ -287,5 +310,5 @@ def retire(remote: SnapshotRemote, *, number: int) -> bool:
     return retire_pr(
         remote,
         number=number,
-        closed=partial(_closed, remote, number=number, merged=False),
+        closed=partial(_closed, remote, number=number, state=ClosedPull),
     )

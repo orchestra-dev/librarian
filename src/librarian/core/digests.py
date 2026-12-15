@@ -1,10 +1,16 @@
 from enum import StrEnum, auto
 from functools import lru_cache
 from hashlib import sha1, sha256
+from operator import attrgetter
 from typing import Final, NewType, assert_never, final
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
 from std.record import record
 
 from librarian.core.grouping import group
@@ -12,6 +18,7 @@ from librarian.core.tree import ROOT, RepoPath, Segment
 
 Digest = NewType("Digest", str)
 TreeId = NewType("TreeId", str)
+TreeEntryOrder = NewType("TreeEntryOrder", str)
 
 SNAPSHOTS: Final = 2
 
@@ -63,10 +70,10 @@ TREE_MODE: Final = "40000"
 @final
 @record
 class _Entry:
-    order: str
+    order: TreeEntryOrder
     mode: str
     name: Segment
-    id: str
+    id: Digest | TreeId
 
 
 @final
@@ -79,7 +86,7 @@ class _Listing:
 def _tree_id(entries: Iterable[_Entry]) -> TreeId:
     data = b"".join(
         f"{entry.mode} {entry.name}\0".encode() + bytes.fromhex(entry.id)
-        for entry in sorted(entries, key=lambda entry: entry.order)
+        for entry in sorted(entries, key=attrgetter("order"))
     )
     header = f"tree {len(data)}\0".encode()
     return TreeId(sha1(header + data, usedforsecurity=False).hexdigest())
@@ -95,7 +102,9 @@ def _trees(
         for found in _trees(child, listing=listing).items()
     )
     subtrees = FrozenList(
-        _Entry(order=f"{name}/", mode=TREE_MODE, name=name, id=tree)
+        _Entry(
+            order=TreeEntryOrder(f"{name}/"), mode=TREE_MODE, name=name, id=tree
+        )
         for child in children
         if (name := child.name) is not None
         and (tree := below.get(child)) is not None
@@ -106,14 +115,14 @@ def _trees(
 
 @lru_cache(maxsize=SNAPSHOTS)
 def tree_ids(
-    files: Mapping[RepoPath, FileDigest],
+    files: OrderedMapping[RepoPath, FileDigest],
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
     entries = group(
         FrozenList(
             (
                 path.parent,
                 _Entry(
-                    order=name,
+                    order=TreeEntryOrder(name),
                     mode=file.mode.git,
                     name=name,
                     id=file.content,
@@ -131,12 +140,14 @@ def tree_ids(
     return _trees(
         ROOT,
         listing=_Listing(
-            files=entries,
-            directories=group(
-                FrozenList(
-                    (directory.parent, directory)
-                    for directory in directories
-                    if directory.parts
+            files=FrozenOrderedDict.of(entries),
+            directories=FrozenOrderedDict.of(
+                group(
+                    FrozenList(
+                        (directory.parent, directory)
+                        for directory in directories
+                        if directory.parts
+                    )
                 )
             ),
         ),

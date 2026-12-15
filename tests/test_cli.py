@@ -1,17 +1,16 @@
 from io import StringIO
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 
 from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
-from librarian.core.check import Decision
+from librarian.core.check import Decision, DecisionStatus
 from librarian.core.codemap import CodeMap, NoMergeBase, page, summary
 from librarian.core.holds import AgentName
 from librarian.core.writes import Caller
-from librarian.shell.application import callers_at
+from librarian.shell.application import Notification, callers_at
 from librarian.shell.interfaces.cli import (
     NO_AGENT,
     NOT_A_REPOSITORY,
@@ -20,6 +19,7 @@ from librarian.shell.interfaces.cli import (
     GateCommand,
     HookCommand,
     MapCommand,
+    MapOutput,
     McpCommand,
     main,
     parse,
@@ -27,11 +27,11 @@ from librarian.shell.interfaces.cli import (
 from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener, call
 
 QUIET: Final = FrozenOrderedDict[str, str]()
-NOTIFY: Final = True
-SILENT: Final = False
+NOTIFY: Final = Notification.SEND
+SILENT: Final = Notification.SKIP
 AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
 BLOCKED: Final = Decision(
-    allowed=False,
+    status=DecisionStatus.BLOCKED,
     changes=FrozenList(),
     conflicts=FrozenList(),
     message="billing.py::total: you write its body, b writes its body",
@@ -57,7 +57,9 @@ def _help(capsys: pytest.CaptureFixture[str], *argv: str) -> str:
 
 
 def _run(
-    application: FakeApplication, environment: Mapping[str, str], *argv: str
+    application: FakeApplication,
+    environment: OrderedMapping[str, str],
+    *argv: str,
 ) -> int:
     return main(
         FrozenList(("--repo", "r", *argv)),
@@ -96,14 +98,14 @@ def test_parser_reads_every_command() -> None:
     assert parse(("mcp",)) == McpCommand(repo=".")
     assert parse(("hook",)) == HookCommand(repo=".")
     assert parse(("--repo", "r", "gate")) == GateCommand(
-        repo="r", agent=None, no_notify=False
+        repo="r", notify=Notification.SEND
     )
     assert parse(("gate", "--agent", "a", "--no-notify")) == GateCommand(
-        repo=".", agent="a", no_notify=True
+        repo=".", agent="a", notify=Notification.SKIP
     )
-    assert parse(("map",)) == MapCommand(repo=".", base=None, summary=False)
+    assert parse(("map",)) == MapCommand(repo=".", output=MapOutput.HTML)
     assert parse(("map", "--base", "HEAD", "--summary")) == MapCommand(
-        repo=".", base="HEAD", summary=True
+        repo=".", base="HEAD", output=MapOutput.MARKDOWN
     )
 
 
@@ -164,7 +166,7 @@ def test_gate_takes_the_agent_from_the_environment() -> None:
     ))
 
 
-def _in_session(tmp_path: Path) -> Mapping[str, str]:
+def _in_session(tmp_path: Path) -> OrderedMapping[str, str]:
     return FrozenOrderedDict((
         ("CLAUDE_CODE_SESSION_ID", "s"),
         ("XDG_STATE_HOME", str(tmp_path / "state")),

@@ -1,6 +1,11 @@
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 
 from librarian.core import units
 from librarian.core.collection import (
@@ -122,7 +127,7 @@ def _snapshot(pyproject: str) -> Snapshot:
     return Snapshot(
         tree=tree,
         graph=Graph.of(
-            import_graph((), tree=tree),
+            import_graph(FrozenList(), tree=tree),
             symbols=found,
             edges=FrozenList(map(_call, CALLERS)),
         ),
@@ -134,7 +139,7 @@ def _snapshot(pyproject: str) -> Snapshot:
     )
 
 
-def _candidates(pyproject: str) -> FrozenList[str]:
+def _candidates(pyproject: str) -> OrderedSequence[str]:
     snapshot = _snapshot(pyproject)
     double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
     return FrozenList(

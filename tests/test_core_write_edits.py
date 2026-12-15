@@ -5,7 +5,10 @@ from std.collections import FrozenList
 
 from librarian.core.agents import Session, SessionId
 from librarian.core.writes import (
+    REPLACE_ALL,
+    REPLACE_FIRST,
     EditInput,
+    HookPath,
     ToolCall,
     ToolInput,
     WriteRequest,
@@ -17,8 +20,10 @@ TEXT: Final = b"x x x\n"
 
 
 def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
-    tool_input = ToolInput(file_path="a.py", content="x")
-    payload = ToolCall(tool_name="Write", tool_input=tool_input, cwd="/repo")
+    tool_input = ToolInput(file_path=HookPath("a.py"), content="x")
+    payload = ToolCall(
+        tool_name="Write", tool_input=tool_input, cwd=HookPath("/repo")
+    )
     request = hook_request(payload, named="agent", cwd="/hook")
     assert isinstance(request, WriteRequest)
     assert request.target == PurePath("/repo/a.py")
@@ -28,9 +33,9 @@ def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
 def test_an_empty_payload_cwd_falls_back_to_the_hook_cwd() -> None:
     payload = ToolCall(
         tool_name="MultiEdit",
-        tool_input=ToolInput(file_path="a.py"),
-        cwd="",
-        session_id="s",
+        tool_input=ToolInput(file_path=HookPath("a.py")),
+        cwd=HookPath(""),
+        session_id=SessionId("s"),
     )
     request = hook_request(payload, named=None, cwd="/hook")
     assert isinstance(request, WriteRequest)
@@ -39,8 +44,8 @@ def test_an_empty_payload_cwd_falls_back_to_the_hook_cwd() -> None:
 
 
 def test_a_single_edit_replaces_one_match_or_every_match() -> None:
-    once = ToolInput(old_string="x", new_string="y", replace_all=False)
-    every = ToolInput(old_string="x", new_string="y", replace_all=True)
+    once = ToolInput(old_string="x", new_string="y", replacement=REPLACE_FIRST)
+    every = ToolInput(old_string="x", new_string="y", replacement=REPLACE_ALL)
     assert new_content("Edit", tool_input=once, current=TEXT) == b"y x x\n"
     assert new_content("Edit", tool_input=every, current=TEXT) == b"y y y\n"
 
@@ -48,7 +53,7 @@ def test_a_single_edit_replaces_one_match_or_every_match() -> None:
 def test_multi_edit_replaces_one_match_or_every_match() -> None:
     edits = FrozenList((
         EditInput(old_string="x", new_string="y"),
-        EditInput(old_string="x", new_string="z", replace_all=True),
+        EditInput(old_string="x", new_string="z", replacement=REPLACE_ALL),
     ))
     assert (
         new_content(

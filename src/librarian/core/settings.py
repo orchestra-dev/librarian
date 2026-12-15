@@ -6,12 +6,16 @@ from hashlib import sha256
 from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
-lazy from collections.abc import Mapping, Sequence
 lazy from re import Match
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.codec import json, toml
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
-from std.schema import JsonValue, TomlValue
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
@@ -49,7 +53,7 @@ LOCKFILES: Final = FrozenOrderedDict[str, Ecosystem]((
     ("package-lock.json", Ecosystem.NPM),
 ))
 
-type ConfigValue = TomlValue | JsonValue
+type ConfigValue = toml.Value | json.Value
 
 
 @final
@@ -173,7 +177,7 @@ def config_format(path: RepoPath) -> ConfigFormat | None:
             return FORMATS.get(suffix)
 
 
-def config_paths(tree: FileTree) -> FrozenList[RepoPath]:
+def config_paths(tree: FileTree) -> OrderedSequence[RepoPath]:
     return FrozenList(
         node.path
         for node in tree.nodes.values()
@@ -185,9 +189,7 @@ def _isoformat(value: date | time) -> str:
     return value.isoformat()
 
 
-def _digest(
-    value: ConfigValue | Sequence[ConfigValue] | Mapping[str, ConfigValue],
-) -> Digest:
+def _digest(value: object) -> Digest:
     canonical = dumps(
         value,
         sort_keys=True,
@@ -207,8 +209,8 @@ def _entry_name(entry: ConfigValue) -> ConfigKey | None:
 
 
 def _items(
-    values: Sequence[ConfigValue],
-) -> FrozenOrderedDict[ConfigKey, FrozenList[ConfigValue]] | None:
+    values: OrderedSequence[ConfigValue],
+) -> OrderedMapping[ConfigKey, OrderedSequence[ConfigValue]] | None:
     named = FrozenList(
         (name, entry)
         for entry in values
@@ -234,28 +236,34 @@ def _items(
 
 
 def _tables(
-    values: Sequence[ConfigValue],
-) -> FrozenList[Mapping[str, ConfigValue]] | None:
-    tables = FrozenList(entry for entry in values if isinstance(entry, Mapping))
+    values: OrderedSequence[ConfigValue],
+) -> OrderedSequence[Entry] | None:
+    tables = FrozenList(
+        found for value in values if (found := _entry(value)) is not None
+    )
     if not values or len(tables) != len(values):
         return None
     return tables
 
 
-def _entry(table: Mapping[str, ConfigValue]) -> Entry:
-    return Entry(
-        digest=_digest(table),
-        fields=FrozenOrderedDict(
-            (ConfigKey(key), value)
-            for key, value in table.items()
-            if isinstance(value, str)
-        ),
-    )
+def _entry(value: ConfigValue) -> Entry | None:
+    match value:
+        case {**table}:
+            return Entry(
+                digest=_digest(table),
+                fields=FrozenOrderedDict(
+                    (ConfigKey(key), field)
+                    for key, field in table.items()
+                    if isinstance(field, str)
+                ),
+            )
+        case _:
+            return None
 
 
 def _entries(
-    path: KeyPath, *, entries: Sequence[ConfigValue]
-) -> FrozenList[tuple[KeyPath, Digest]]:
+    path: KeyPath, *, entries: OrderedSequence[ConfigValue]
+) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match entries:
         case [only]:
             return _below(path, value=only)
@@ -265,19 +273,19 @@ def _entries(
 
 def _below(
     path: KeyPath, *, value: ConfigValue
-) -> FrozenList[tuple[KeyPath, Digest]]:
+) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match value:
-        case Mapping() if value:
+        case {**values} if values:
             return FrozenList(
                 found
-                for key, child in value.items()
+                for key, child in values.items()
                 for found in _below(
                     path.child(Named(name=ConfigKey(key))), value=child
                 )
             )
         case str():
             return FrozenList(((path, _digest(value)),))
-        case Sequence() if (items := _items(value)) is not None:
+        case [*values] if (items := _items(FrozenList(values))) is not None:
             return FrozenList(
                 found
                 for name, entries in items.items()
@@ -285,10 +293,9 @@ def _below(
                     path.child(Item(name=name)), entries=entries
                 )
             )
-        case Sequence() if (tables := _tables(value)) is not None:
+        case [*values] if (tables := _tables(FrozenList(values))) is not None:
             return FrozenList(
-                (path.child(entry), entry.digest)
-                for entry in map(_entry, tables)
+                (path.child(entry), entry.digest) for entry in tables
             )
         case _:
             return FrozenList(((path, _digest(value)),))
@@ -306,7 +313,7 @@ def config_settings(
 
 def changed_settings(
     before: SettingDigests, *, after: SettingDigests
-) -> FrozenList[KeyPath]:
+) -> OrderedSequence[KeyPath]:
     return FrozenList(
         path
         for path in (*before, *(path for path in after if path not in before))

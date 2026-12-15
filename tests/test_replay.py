@@ -1,5 +1,6 @@
+from pathlib import PurePosixPath
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -42,14 +43,15 @@ ERROR tests/test_b.py - ImportError: no module
 def _replayed(
     commit: str,
     ran: int,
-    failed: Sequence[str],
-    missed: Sequence[str],
+    failed: Iterable[str],
+    missed: Iterable[str],
     keyed_status: int = 0,
 ) -> Replayed:
+    failures = FrozenOrderedSet(failed)
     return Replayed(
         commit=commit,
         keyed_status=keyed_status,
-        full_status=1 if failed else 0,
+        full_status=1 if failures else 0,
         tests=4,
         ran=FrozenOrderedSet(
             f"tests/test_{each}.py::test_x" for each in range(ran)
@@ -57,12 +59,14 @@ def _replayed(
         keyed_seconds=2.0,
         full_seconds=10.0,
         timings=Timings(rebuild=3.0, refresh=1.0, keying=0.5),
-        failed=FrozenOrderedSet(failed),
+        failed=failures,
         missed=FrozenOrderedSet(missed),
-        keyed_files=FrozenOrderedDict((("tests/test_0.py", 1.5),)),
+        keyed_files=FrozenOrderedDict((
+            (PurePosixPath("tests/test_0.py"), 1.5),
+        )),
         full_files=FrozenOrderedDict((
-            ("tests/test_0.py", 2.0),
-            ("tests/test_9.py", 4.0),
+            (PurePosixPath("tests/test_0.py"), 2.0),
+            (PurePosixPath("tests/test_9.py"), 4.0),
         )),
     )
 
@@ -168,7 +172,10 @@ def test_summary_tallies_runs_times_and_misses() -> None:
             _replayed("aaaaaaaaa", 4, ("tests/test_x.py",), ()),
             Skipped(commit="bbbbbbbbb", reason="suite exited 2"),
             _replayed(
-                "ccccccccc", 1, ("tests/test_y.py",), ("tests/test_y.py",)
+                "ccccccccc",
+                1,
+                ("tests/test_y.py",),
+                ("tests/test_y.py",),
             ),
             _replayed("ddddddddd", 2, (), ()),
         )),
@@ -195,6 +202,6 @@ def test_file_seconds_sum_each_files_phases() -> None:
 1 passed in 0.10s
 """
     assert file_seconds(output) == FrozenOrderedDict((
-        ("tests/test_a.py", 1.0),
-        ("tests/test_b.py", 0.5),
+        (PurePosixPath("tests/test_a.py"), 1.0),
+        (PurePosixPath("tests/test_b.py"), 0.5),
     ))

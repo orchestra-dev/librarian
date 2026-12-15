@@ -1,7 +1,12 @@
+from operator import attrgetter
 from typing import assert_never, final
-lazy from collections.abc import Mapping
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
 from std.record import record
 
 from librarian.core.symbols import (
@@ -87,8 +92,10 @@ def _change(
             return _modified(sid, before=before, after=after)
 
 
-def diff_symbols(
-    old: Mapping[SymbolId, Symbol], *, new: Mapping[SymbolId, Symbol]
+def diff_symbols[O: Symbol, N: Symbol](
+    old: OrderedMapping[SymbolId, O],
+    *,
+    new: OrderedMapping[SymbolId, N],
 ) -> FrozenList[Change]:
     changes = (
         _change(sid, before=old.get(sid), after=new.get(sid))
@@ -97,14 +104,14 @@ def diff_symbols(
     return FrozenList(
         sorted(
             (change for change in changes if change is not None),
-            key=lambda change: change.symbol_id,
+            key=attrgetter("symbol_id"),
         )
     )
 
 
 def source_symbols(
     path: RepoPath, *, source: bytes | None
-) -> Mapping[SymbolId, Symbol]:
+) -> OrderedMapping[SymbolId, Symbol]:
     return (
         extract(path, source=source)
         if source is not None

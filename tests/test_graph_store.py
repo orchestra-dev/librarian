@@ -1,9 +1,14 @@
 from functools import partial
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
@@ -26,6 +31,7 @@ from librarian.shell.application import share
 from tests.fakes import FakeNotes
 from tests.recorded import (
     RECORDED_STAMP,
+    RecordedIndexState,
     present,
     recorded_contents,
     recorded_repo,
@@ -68,7 +74,9 @@ def _no_contents() -> IndexContents:
 
 
 def _named(tmp_path: Path) -> GraphStore:
-    return recorded_repo(REPO, tmp_path / "graph.db", indexed=False).graph
+    return recorded_repo(
+        REPO, tmp_path / "graph.db", index=RecordedIndexState.OMITTED
+    ).graph
 
 
 def _indexed(tmp_path: Path, name: str = REPO) -> GraphStore:
@@ -217,7 +225,7 @@ def _body(graph: GraphStore, test: str) -> Digest:
 
 def _ran(
     graph: GraphStore, test: str, *ran: str, body: Digest | None = None
-) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
+) -> OrderedMapping[str, FrozenOrderedSet[str]]:
     notes = FakeNotes()
     graph.record(
         "run",
@@ -269,14 +277,17 @@ def test_recording_a_file_drops_cases_of_tests_gone_or_edited_since(
     assert recorded.ran == FrozenList[SymbolId]()
 
 
-def _store(db: Path, sources: Mapping[str, bytes]) -> GraphStore:
+def _store(db: Path, sources: OrderedMapping[str, bytes]) -> GraphStore:
     graph = GraphStore.open(db)
     _ = stored(graph, sources)
     return graph
 
 
 def _warm(
-    tmp_path: Path, sources: Mapping[str, bytes], *, packages: PackageGraph
+    tmp_path: Path,
+    sources: OrderedMapping[str, bytes],
+    *,
+    packages: PackageGraph,
 ) -> GraphStore:
     graph = _store(tmp_path / "warm.db", sources)
     _ = graph.file_imports(packages)
@@ -284,7 +295,10 @@ def _warm(
 
 
 def _fresh_imports(
-    tmp_path: Path, sources: Mapping[str, bytes], *, packages: PackageGraph
+    tmp_path: Path,
+    sources: OrderedMapping[str, bytes],
+    *,
+    packages: PackageGraph,
 ) -> ImportRows:
     return _store(tmp_path / "fresh.db", sources).file_imports(packages)
 
@@ -367,7 +381,7 @@ def test_import_rows_under_new_packages_match_a_fresh_build(
     assert graph.file_imports(packages) != graph.file_imports(NO_PACKAGES)
 
 
-def _scanned(listing: Sequence[str]) -> Environment:
+def _scanned(listing: Iterable[str]) -> Environment:
     return Environment(
         listing=FrozenList(listing),
         modules=FrozenOrderedDict(

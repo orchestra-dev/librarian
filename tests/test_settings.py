@@ -1,10 +1,11 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import Digest
 from librarian.core.holds import (
@@ -69,6 +70,7 @@ from tests.fakes import (
     FakeOutcomes,
     FakeTree,
     FakeWorktree,
+    IndexPresence,
 )
 from tests.support import PINS, regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
@@ -139,9 +141,9 @@ def _snapshot(text: str) -> Snapshot:
     return Snapshot(
         tree=TREE,
         graph=Graph.of(
-            import_graph((), tree=TREE),
-            symbols=(),
-            edges=(),
+            import_graph(FrozenList(), tree=TREE),
+            symbols=FrozenList(),
+            edges=FrozenList(),
             configs=_configs(((repo_path(PYPROJECT), _settings(text)),)),
         ),
         files=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
@@ -362,7 +364,8 @@ def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
 def test_a_checkout_without_an_index_refuses_to_key() -> None:
     worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.md", ""),)))
     unindexed = replace(
-        _librarian(worktree), index=FakeIndex(stored=NO_CONTENTS, present=False)
+        _librarian(worktree),
+        index=FakeIndex(stored=NO_CONTENTS, presence=IndexPresence.MISSING),
     )
     assert unindexed.keys() == NoIndex()
 
@@ -523,7 +526,7 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
         NO_CONTENTS,
         meta=index_meta(
             None,
-            commands=("scip-python index",),
+            commands=FrozenList(("scip-python index",)),
             sources=FrozenOrderedDict((("a.py", b"old = 1\n"),)),
         ),
     )
@@ -539,7 +542,7 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
         built,
         meta=index_meta(
             None,
-            commands=("scip-python index",),
+            commands=FrozenList(("scip-python index",)),
             sources=FrozenOrderedDict((("a.py", b""),)),
         ),
     )
@@ -582,9 +585,9 @@ def _ignores_session(text: str) -> Snapshot:
     return Snapshot(
         tree=IGNORED_TREE,
         graph=Graph.of(
-            import_graph((), tree=IGNORED_TREE),
-            symbols=(),
-            edges=(),
+            import_graph(FrozenList(), tree=IGNORED_TREE),
+            symbols=FrozenList(),
+            edges=FrozenList(),
             configs=_configs(
                 (repo_path(path), _settings(text, path))
                 for path in (PYPROJECT, NESTED)
@@ -607,7 +610,9 @@ def _by_path(file: str, *, config: str = PYPROJECT) -> ByPath:
     )
 
 
-def _entries(selection: Selection, *, snapshot: Snapshot) -> FrozenList[str]:
+def _entries(
+    selection: Selection, *, snapshot: Snapshot
+) -> OrderedSequence[str]:
     return FrozenList(
         str(node.path)
         for node in select(selection, tree=snapshot.tree, graph=snapshot.graph)
@@ -638,7 +643,7 @@ def _ignores_key(file: str, *, snapshot: Snapshot) -> Key:
     )),
 )
 def test_path_keyed_entries_apply_to_the_files_their_globs_match(
-    file: str, config: str, entries: Sequence[str]
+    file: str, config: str, entries: OrderedSequence[str]
 ) -> None:
     found = _entries(
         _by_path(file, config=config), snapshot=_ignores_session(IGNORES)
@@ -707,9 +712,9 @@ def _exceptions_session(text: str) -> Snapshot:
     return Snapshot(
         tree=EXCEPTION_TREE,
         graph=Graph.of(
-            import_graph((), tree=EXCEPTION_TREE),
-            symbols=(),
-            edges=(),
+            import_graph(FrozenList(), tree=EXCEPTION_TREE),
+            symbols=FrozenList(),
+            edges=FrozenList(),
             configs=_configs((
                 (repo_path(EXCEPTIONS_FILE), _settings(text, EXCEPTIONS_FILE)),
             )),
@@ -730,7 +735,7 @@ def _by_field(file: str) -> ByField:
     )
 
 
-def _field_paths(file: str, *, text: str) -> FrozenList[str | None]:
+def _field_paths(file: str, *, text: str) -> OrderedSequence[str | None]:
     snapshot = _exceptions_session(text)
     return FrozenList(
         part.fields.get(ConfigKey("path"))
@@ -764,7 +769,7 @@ def _exception_key(file: str, *, text: str) -> Key:
     )),
 )
 def test_field_keyed_entries_apply_to_the_files_their_paths_match(
-    file: str, paths: Sequence[str]
+    file: str, paths: OrderedSequence[str]
 ) -> None:
     assert _field_paths(file, text=EXCEPTIONS) == FrozenList(paths)
 

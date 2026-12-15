@@ -1,8 +1,10 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Final
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
 from librarian.core.digests import Digest
@@ -10,7 +12,7 @@ from librarian.core.edges import Edge, EdgeKind
 from librarian.core.fixtures import fixture_edges, fixture_sites
 from librarian.core.holds import Commit
 from librarian.core.imports import Ecosystem, ThirdParty, UsedBy
-from librarian.core.keys import Snapshot, Version
+from librarian.core.keys import Key, Snapshot, Version
 from librarian.core.lockfiles import Configs, Environment
 from librarian.core.mutants import (
     Killed,
@@ -29,6 +31,7 @@ from librarian.core.selection import (
     Exactly,
     FileImport,
     Graph,
+    ImportPath,
     Settings,
     Unparsed,
     import_graph,
@@ -48,6 +51,7 @@ from librarian.core.units import (
     Recorded,
     RuleCode,
     RuleGroup,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -65,6 +69,7 @@ from tests.support import (
     written,
 )
 lazy from librarian.core.mutants import Fate, Kept
+lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import UnitKey
 
 PYPROJECT: Final = "pyproject.toml"
@@ -116,10 +121,7 @@ def test_double(value):
 def test_box():
     assert Box().size() == 1
 """
-PYPROJECT_TEXT: Final = (
-    '[tool.pytest.ini_options]\naddopts = "-q"\n\n'
-    "[tool.ruff]\nline-length = 80\n"
-)
+PYPROJECT_TEXT: Final = '[tool.pytest.ini_options]\naddopts = "-q"\n\n[tool.ruff]\nline-length = 80\n'
 UV_LOCK: Final = "uv.lock"
 UV_LOCK_TEXT: Final = """\
 [[package]]
@@ -278,16 +280,16 @@ EDGES: Final = (
     _edge(f"{CONFTEST}::SEED", f"{CALC}::triple", kind=EdgeKind.CALL),
     _edge(f"{READY}::N_READY", f"{READY}::ready", kind=EdgeKind.CALL),
 )
-IMPORTS: Final = (
-    FileImport(path=TESTS, target=CALC),
-    FileImport(path=CALC, target=READY),
-    FileImport(path=CALC, target=EFFECTS),
-)
+IMPORTS: Final = FrozenList((
+    FileImport(path=ImportPath(TESTS), target=CALC),
+    FileImport(path=ImportPath(CALC), target=READY),
+    FileImport(path=ImportPath(CALC), target=EFFECTS),
+))
 
 
 def _fixture_uses(
-    texts: Mapping[str, str], *, tree: FileTree
-) -> FrozenList[Edge]:
+    texts: OrderedMapping[str, str], *, tree: FileTree
+) -> OrderedSequence[Edge]:
     sites = FrozenList(
         fixture_sites(source_of(path, source=text.encode()))
         for path, text in texts.items()
@@ -303,7 +305,7 @@ def _fixture_uses(
 
 
 def _snapshot(
-    *edits: tuple[str, str], imports: Sequence[FileImport] = IMPORTS
+    *edits: tuple[str, str], imports: OrderedSequence[FileImport] = IMPORTS
 ) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
@@ -316,7 +318,7 @@ def _snapshot(
     graph = Graph.of(
         import_graph(imports, tree=tree),
         symbols=found,
-        edges=(*EDGES, *_fixture_uses(texts, tree=tree)),
+        edges=FrozenList((*EDGES, *_fixture_uses(texts, tree=tree))),
         configs=Configs.of(
             FrozenOrderedDict(
                 (
@@ -365,7 +367,7 @@ def _snapshot(
 def _tool(name: str) -> Check:
     return Check(
         tool=Tool(name=ToolName(name), version=Version("1.0.0")),
-        rule=RuleTool(id=name),
+        rule=RuleTool(id=RuleId(name)),
         config=FrozenList(),
         reach=Recorded(),
     )
@@ -380,7 +382,7 @@ def _test(snapshot: Snapshot, name: str) -> Unit:
     return Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
 
 
-def _test_keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+def _test_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
     found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
     return FrozenOrderedDict(
@@ -388,7 +390,7 @@ def _test_keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
     )
 
 
-def _rekeyed(*edits: tuple[str, str]) -> FrozenList[str]:
+def _rekeyed(*edits: tuple[str, str]) -> OrderedSequence[str]:
     before, after = _test_keys(_snapshot()), _test_keys(_snapshot(*edits))
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
@@ -418,7 +420,7 @@ def test_test_functions_key_alike_over_unchanged_files() -> None:
     assert keys == _test_keys(_snapshot())
 
 
-def _broken(path: str) -> FrozenOrderedDict[str, UnitKey]:
+def _broken(path: str) -> OrderedMapping[str, UnitKey]:
     errors = FrozenOrderedSet((repo_path(path),))
     return _test_keys(replace(_snapshot(), syntax_errors=errors))
 
@@ -459,26 +461,28 @@ def test_a_lazy_import_added_to_a_reached_module_rekeys_nothing() -> None:
 
 
 def _imported(
-    *added: FileImport, edits: Sequence[tuple[str, str]] = ()
-) -> FrozenList[str]:
+    *added: FileImport, edits: Iterable[tuple[str, str]] = ()
+) -> OrderedSequence[str]:
     before = _test_keys(_snapshot(*edits))
-    after = _test_keys(_snapshot(*edits, imports=(*IMPORTS, *added)))
+    after = _test_keys(
+        _snapshot(*edits, imports=FrozenList((*IMPORTS, *added)))
+    )
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
 
 def test_importing_a_module_the_tests_already_run_rekeys_nothing() -> None:
-    assert _imported(FileImport(path=TESTS, target=READY)) == ()
+    assert _imported(FileImport(path=ImportPath(TESTS), target=READY)) == ()
 
 
 def test_importing_a_module_with_an_empty_top_level_rekeys_nothing() -> None:
-    assert _imported(FileImport(path=CALC, target="other.py")) == ()
+    assert _imported(FileImport(path=ImportPath(CALC), target="other.py")) == ()
 
 
 def test_importing_a_module_with_loose_code_rekeys_its_importers() -> None:
     loose = ("other.py", 'def unrelated():\n    return 0\n\n\nprint("on")\n')
-    imported = FileImport(path=CALC, target="other.py")
+    imported = FileImport(path=ImportPath(CALC), target="other.py")
     assert _imported(imported, edits=(loose,)) == TESTED
 
 
@@ -558,7 +562,7 @@ def test_a_setting_pytest_does_not_read_rekeys_no_test() -> None:
     assert _rekeyed((PYPROJECT, edited)) == ()
 
 
-def _setup_keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+def _setup_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict(
         (
             name,
@@ -577,7 +581,7 @@ def _setup_keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
     )
 
 
-def _setup_rekeyed(path: str, old: str, new: str) -> FrozenList[str]:
+def _setup_rekeyed(path: str, old: str, new: str) -> OrderedSequence[str]:
     text = entry(TEXTS, path)
     assert old in text
     before = _setup_keys(_snapshot())
@@ -617,7 +621,7 @@ def test_a_conftest_hook_rekeys_every_test_under_it() -> None:
     assert edited == UNDER_SETUP
 
 
-def _setup_added(path: str) -> FrozenList[str]:
+def _setup_added(path: str) -> OrderedSequence[str]:
     assert path not in TEXTS
     before = _setup_keys(_snapshot())
     after = _setup_keys(_snapshot((path, "")))
@@ -784,10 +788,10 @@ def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
         under=ROOT_KEY,
     )
     unit = _mutant(snapshot)
-    unit = replace(
+    configured = replace(
         unit, check=replace(unit.check, config=FrozenList((config,)))
     )
-    result = entry(mutant_keys((unit,), snapshot=snapshot), unit)
+    result = entry(mutant_keys((configured,), snapshot=snapshot), configured)
     assert isinstance(result, MutantKeys)
     return result
 
@@ -798,7 +802,9 @@ def test_mutation_settings_rekey_exact_kills_and_survivors() -> None:
     assert default.full != edited.full
     assert default.kills
     assert edited.kills
-    assert set(default.kills.values()).isdisjoint(edited.kills.values())
+    assert not FrozenOrderedSet(default.kills.values()) & FrozenOrderedSet(
+        edited.kills.values()
+    )
 
 
 def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
@@ -812,7 +818,7 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
             PYTEST,
             rule=RuleGroup(
                 rules=FrozenList((
-                    RuleTool(id="pytest"),
+                    RuleTool(id=RuleId("pytest")),
                     RuleCode(symbol=tester),
                 ))
             ),
@@ -822,14 +828,16 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
             unit.check,
             rule=RuleGroup(
                 rules=FrozenList((
-                    RuleTool(id="mutmut"),
+                    RuleTool(id=RuleId("mutmut")),
                     RuleCode(symbol=mutator),
                 ))
             ),
             reach=Composed(by=test_check),
         )
-        unit = replace(unit, check=adapted)
-        found = entry(mutant_keys((unit,), snapshot=snapshot), unit)
+        adapted_unit = replace(unit, check=adapted)
+        found = entry(
+            mutant_keys((adapted_unit,), snapshot=snapshot), adapted_unit
+        )
         assert isinstance(found, MutantKeys)
         return found
 
@@ -843,7 +851,9 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
         assert before.full != after.full
         assert before.kills
         assert after.kills
-        assert set(before.kills.values()).isdisjoint(after.kills.values())
+        assert not FrozenOrderedSet(before.kills.values()) & FrozenOrderedSet(
+            after.kills.values()
+        )
 
 
 def _kept(
@@ -854,7 +864,10 @@ def _kept(
         FrozenOrderedDict(((_tripled(before), fate(before)),)),
         commit=Commit("c1"),
     )
-    return kept(_tripled(_snapshot(*edits)), noted=noted)
+    return kept(
+        _tripled(_snapshot(*edits)),
+        noted=FrozenOrderedDict[Key, Noted | None](noted.items()),
+    )
 
 
 def _killed(snapshot: Snapshot) -> Fate:

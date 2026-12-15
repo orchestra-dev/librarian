@@ -1,7 +1,12 @@
 from typing import final
-lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 lazy from std.collections import OrderedSet
 
@@ -27,8 +32,8 @@ class RecordedTest:
 
 
 def granted_writes(
-    granted: Sequence[Held], *, snapshot: Snapshot
-) -> FrozenOrderedSet[SymbolId]:
+    granted: OrderedSequence[Held], *, snapshot: Snapshot
+) -> OrderedSet[SymbolId]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedSet(
         write.subject
@@ -43,7 +48,7 @@ def granted_writes(
 def _static_test(
     node: File | Directory,
     *,
-    recorded: Mapping[RepoPath, RecordedTest],
+    recorded: OrderedMapping[RepoPath, RecordedTest],
     writes: OrderedSet[SymbolId],
     snapshot: Snapshot,
 ) -> bool:
@@ -70,7 +75,7 @@ def _reaches(
 def hold_tests(
     writes: OrderedSet[SymbolId],
     *,
-    recorded: Sequence[RecordedTest],
+    recorded: OrderedSequence[RecordedTest],
     snapshot: Snapshot,
 ) -> FrozenList[RepoPath]:
     current = FrozenOrderedDict(

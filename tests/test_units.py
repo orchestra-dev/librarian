@@ -1,9 +1,10 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units
 from librarian.core.digests import Digest
@@ -12,6 +13,7 @@ from librarian.core.holds import Commit
 from librarian.core.keys import Part, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
+from librarian.core.python_bindings import ModuleName
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -38,6 +40,7 @@ from librarian.core.units import (
     RuleCode,
     RuleFile,
     RuleGroup,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -135,7 +138,9 @@ EDGES: Final = (
 NO_EDGES: Final = FrozenList[Edge]()
 
 
-def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
+def _graph(
+    texts: OrderedMapping[str, str], *, edges: OrderedSequence[Edge]
+) -> Graph:
     tree = file_tree(FrozenList(map(repo_path, texts)))
     found = FrozenList(
         each
@@ -145,9 +150,9 @@ def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
         ).values()
     )
     return Graph.of(
-        import_graph((), tree=tree),
+        import_graph(FrozenList(), tree=tree),
         symbols=found,
-        edges=(*EDGES, *edges),
+        edges=FrozenList((*EDGES, *edges)),
         configs=Configs.of(
             FrozenOrderedDict((
                 (
@@ -165,9 +170,9 @@ def _graph(texts: Mapping[str, str], *, edges: Sequence[Edge]) -> Graph:
 
 
 def _snapshot(
-    texts: Mapping[str, str],
+    texts: OrderedMapping[str, str],
     *,
-    edges: Sequence[Edge],
+    edges: OrderedSequence[Edge],
     syntax_errors: Iterable[str] = (),
 ) -> Snapshot:
     return Snapshot(
@@ -183,7 +188,7 @@ def _snapshot(
 
 def _keys(
     *edits: tuple[str, str],
-    edges: Sequence[Edge] = NO_EDGES,
+    edges: OrderedSequence[Edge] = NO_EDGES,
     outcomes: FakeOutcomes | None = None,
     syntax_errors: Iterable[str] = (),
 ) -> Keys:
@@ -232,7 +237,7 @@ def _in(keys: Keys, path: str) -> InFile:
     return InFile(file=tracked_file(keys.tree, path))
 
 
-def _units(keys: Keys) -> FrozenList[Unit]:
+def _units(keys: Keys) -> OrderedSequence[Unit]:
     return FrozenList(
         Unit(
             check=_check(keys, _file_rule(keys, rule)), subject=_in(keys, path)
@@ -373,7 +378,7 @@ def _grouped(keys: Keys, *, tool: str = "lint") -> UnitKey:
     code = entry(keys.session.graph.by_id, symbol("checks.py::rule"))
     rule = RuleGroup(
         rules=FrozenList((
-            RuleTool(id=tool),
+            RuleTool(id=RuleId(tool)),
             _file_rule(keys, LONG),
             RuleCode(symbol=code),
         )),
@@ -394,7 +399,7 @@ def test_a_grouped_rule_keys_on_its_tool_rule_file_and_code_dependencies() -> (
 
 def _tooled(keys: Keys, rule: str) -> UnitKey:
     unit = Unit(
-        check=_check(keys, RuleTool(id=rule)), subject=_in(keys, "a.py")
+        check=_check(keys, RuleTool(id=RuleId(rule))), subject=_in(keys, "a.py")
     )
     return entry(keys.unit_keys((unit,)), unit)
 
@@ -451,7 +456,9 @@ def test_a_local_whole_unit_keys_alike_over_unchanged_files() -> None:
 
 def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
     keys = _keys()
-    missing = Named(module="nowhere", qualname=symbol("a.py::f").qualname)
+    missing = Named(
+        module=ModuleName("nowhere"), qualname=symbol("a.py::f").qualname
+    )
     under = key_path("tool.ruff")
     assert isinstance(under, KeyPath)
     check = replace(
@@ -465,7 +472,7 @@ def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
 
 def _pytest(keys: Keys) -> Check:
     return replace(
-        _check(keys, RuleTool(id="pytest")),
+        _check(keys, RuleTool(id=RuleId("pytest"))),
         tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
         reach=Recorded(),
     )
@@ -477,7 +484,7 @@ def _mutant(
     found = entry(keys.session.graph.by_id, symbol(f"checks.py::{mutated}"))
     return Unit(
         check=replace(
-            _check(keys, RuleTool(id="mutmut")),
+            _check(keys, RuleTool(id=RuleId("mutmut"))),
             tool=Tool(name=ToolName("mutmut"), version=Version("3.0.0")),
             reach=Composed(by=_pytest(keys)),
         ),
@@ -543,7 +550,9 @@ def test_a_mutant_whose_covering_test_is_unsupported_comes_back_so() -> None:
 
 def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
     keys = _keys()
-    missing = Named(module="nowhere", qualname=symbol("a.py::f").qualname)
+    missing = Named(
+        module=ModuleName("nowhere"), qualname=symbol("a.py::f").qualname
+    )
     under = key_path("tool.ruff")
     assert isinstance(under, KeyPath)
     by = replace(
@@ -556,7 +565,8 @@ def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
 def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
     keys = _keys()
     check = replace(
-        _check(keys, RuleTool(id="mutmut")), reach=Composed(by=_pytest(keys))
+        _check(keys, RuleTool(id=RuleId("mutmut"))),
+        reach=Composed(by=_pytest(keys)),
     )
     unit = Unit(check=check, subject=_in(keys, "a.py"))
     assert keys.unit_keys((unit,)) == FrozenOrderedDict((
@@ -564,7 +574,7 @@ def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
     ))
 
 
-def _interfaced(keys: Keys) -> FrozenOrderedDict[str, UnitKey]:
+def _interfaced(keys: Keys) -> OrderedMapping[str, UnitKey]:
     check = _check(keys, _file_rule(keys, LONG), reach=Interface())
     wanted = FrozenOrderedDict(
         (path, Unit(check=check, subject=_in(keys, path)))
@@ -589,14 +599,14 @@ def test_units_reading_a_file_with_a_syntax_error_are_unparsed() -> None:
 def test_a_syntax_error_outside_a_units_support_leaves_its_key() -> None:
     clean = _interfaced(_keys())
     broken = _interfaced(_keys(syntax_errors=(APP,)))
-    assert broken == clean | FrozenOrderedDict((
+    assert broken == FrozenOrderedDict(clean.items()) | FrozenOrderedDict((
         (APP, Unparsed(path=repo_path(APP))),
     ))
 
 
 def _changed(
-    *edits: tuple[str, str], edges: Sequence[Edge] = NO_EDGES
-) -> FrozenOrderedSet[str]:
+    *edits: tuple[str, str], edges: OrderedSequence[Edge] = NO_EDGES
+) -> OrderedSet[str]:
     before = _interfaced(_keys())
     after = _interfaced(_keys(*edits, edges=edges))
     return FrozenOrderedSet(
@@ -616,7 +626,9 @@ def test_a_call_added_in_a_body_changes_the_interface_keys_of_its_file() -> (
     call = _edge(
         "mid.py::wrap", "checks.py::helper", kind=EdgeKind.CALL, site=Site.BODY
     )
-    assert _changed((MID, edited), edges=(call,)) == FrozenOrderedSet((MID,))
+    assert _changed(
+        (MID, edited), edges=FrozenList((call,))
+    ) == FrozenOrderedSet((MID,))
 
 
 def test_a_signature_edit_changes_the_interface_keys_of_its_importers() -> None:

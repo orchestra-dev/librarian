@@ -1,7 +1,8 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedSequence
 
 from librarian.core.check import Proposed, config_proposed
 from librarian.core.claims import (
@@ -67,9 +68,9 @@ def _settings(text: str) -> SettingDigests:
 
 def _graph(text: str) -> Graph:
     return Graph.of(
-        import_graph((), tree=TREE),
-        symbols=(),
-        edges=(),
+        import_graph(FrozenList(), tree=TREE),
+        symbols=FrozenList(),
+        edges=FrozenList(),
         configs=Configs.of(
             FrozenOrderedDict(((repo_path(PYPROJECT), _settings(text)),))
         ),
@@ -96,7 +97,10 @@ def _setting(text: str) -> Setting:
 
 
 def _claim(
-    agent: str, *, writes: Sequence[str] = (), reads: Sequence[str] = ()
+    agent: str,
+    *,
+    writes: Iterable[str] = (),
+    reads: Iterable[str] = (),
 ) -> Claim:
     return claim_of(
         AgentName(agent),
@@ -158,7 +162,8 @@ def test_a_config_symbol_id_names_a_setting_by_its_key_path() -> None:
 
 def test_two_writes_to_one_setting_conflict() -> None:
     assert _conflicts(
-        _claim("b", writes=("tool.ruff",)), _claim("a", writes=("tool.ruff",))
+        _claim("b", writes=("tool.ruff",)),
+        _claim("a", writes=("tool.ruff",)),
     ) == FrozenList((
         "pyproject.toml::tool.ruff: you write its value, a writes its value (intent: 'tidy')",
     ))
@@ -198,11 +203,12 @@ def test_a_read_of_a_setting_conflicts_with_a_held_write_below_it() -> None:
 
 def test_reads_of_one_setting_do_not_conflict() -> None:
     assert not _conflicts(
-        _claim("b", reads=("tool.ruff",)), _claim("a", reads=("tool.ruff",))
+        _claim("b", reads=("tool.ruff",)),
+        _claim("a", reads=("tool.ruff",)),
     )
 
 
-def _edited(before: str, after: str) -> FrozenList[str]:
+def _edited(before: str, after: str) -> OrderedSequence[str]:
     proposal = config_proposed(
         Proposed(changes=FrozenList(), edits=FrozenList()),
         path=repo_path(PYPROJECT),
@@ -260,7 +266,8 @@ def test_a_presence_read_of_settings_keys_which_exist_and_not_their_values() -> 
 
 def test_a_write_below_a_presence_read_of_settings_conflicts() -> None:
     assert _conflicts(
-        _claim("b", writes=("tool.ruff.line-length",)), _ruff(Aspect.PRESENCE)
+        _claim("b", writes=("tool.ruff.line-length",)),
+        _ruff(Aspect.PRESENCE),
     ) == FrozenList((
         "pyproject.toml::tool.ruff.line-length: you change its value, which a reads (intent: 'tidy')",
     ))

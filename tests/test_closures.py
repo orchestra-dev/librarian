@@ -19,9 +19,13 @@ LINKS: Final = FrozenOrderedDict((
     (symbol("b.py::h"), symbols("a.py::f")),
     (symbol("c.py::outside"), symbols("b.py::h")),
 ))
-CLOSURES: Final = closures(
-    ORDER, links=lambda each: LINKS.get(each, FrozenList())
-)
+
+
+def _links(each: SymbolId) -> FrozenList[SymbolId]:
+    return LINKS.get(each, FrozenList())
+
+
+CLOSURES: Final = closures(ORDER, links=_links)
 
 
 def _reached(*seeds: str) -> FrozenList[SymbolId]:
@@ -50,7 +54,11 @@ def test_a_changed_edge_changes_reach_for_the_same_symbol_order() -> None:
     links = LINKS | FrozenOrderedDict.of({
         symbol("b.py::h"): symbols("b.py::k")
     })
-    changed = closures(ORDER, links=lambda each: links.get(each, FrozenList()))
+
+    def changed_links(each: SymbolId) -> FrozenList[SymbolId]:
+        return links.get(each, FrozenList())
+
+    changed = closures(ORDER, links=changed_links)
     assert members(
         closure(symbols("b.py::h"), closures=changed), closures=changed
     ) == symbols("b.py::h", "b.py::k")

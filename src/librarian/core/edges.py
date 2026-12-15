@@ -1,8 +1,8 @@
 from enum import StrEnum, auto
+from operator import attrgetter
 from typing import Final, assert_never, final
-lazy from collections.abc import Sequence
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 from std.record import record
 
 from librarian.core.symbols import (
@@ -67,12 +67,12 @@ def kind_for_target(target: Symbol | None) -> EdgeKind:
 
 
 def of_kinds(
-    edges: Sequence[Edge], *, kinds: Sequence[EdgeKind] | None
+    edges: OrderedSequence[Edge], *, kinds: OrderedSequence[EdgeKind] | None
 ) -> FrozenList[Edge]:
     wanted = FrozenOrderedSet(kinds) if kinds is not None else None
     return FrozenList(
         sorted(
             (edge for edge in edges if wanted is None or edge.kind in wanted),
-            key=lambda edge: (edge.src, edge.dst, edge.kind),
+            key=attrgetter("src", "dst", "kind"),
         )
     )

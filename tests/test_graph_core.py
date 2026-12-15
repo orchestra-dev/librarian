@@ -10,8 +10,13 @@ from librarian.core.indexers import (
     CompilerOptions,
     IndexPlan,
     InferredTsconfig,
+    JavaScript,
     PyrightConfig,
+    PythonSearchPath,
+    PythonSourcePath,
+    TsconfigPresence,
     TypescriptConfig,
+    UvLockPresence,
     command_for,
     environment_command,
     indexed,
@@ -68,7 +73,9 @@ def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
         model,
         helper,
     ))
-    calls = edges_from_names(run, targets=targets, kinds=(EdgeKind.CALL,))
+    calls = edges_from_names(
+        run, targets=targets, kinds=FrozenList((EdgeKind.CALL,))
+    )
     assert calls == FrozenList((helper,))
 
 
@@ -89,7 +96,9 @@ def test_a_step_reaches_new_users_and_remembers_them() -> None:
             )),
         ),
     ))
-    walk = step(start_walk((a, z), depth=None), uses=uses, depth=None)
+    walk = step(
+        start_walk(FrozenList((a, z)), depth=None), uses=uses, depth=None
+    )
     assert walk.reached == FrozenOrderedDict(((b, 1),))
     assert walk.seen == FrozenOrderedSet((a, z, b))
     assert walk.frontier == FrozenList((b,))
@@ -102,11 +111,14 @@ def test_the_path_ends_at_the_first_separator() -> None:
 
 
 def test_indexers_match_by_suffix_or_file_name() -> None:
-    assert wanted(("src/a.py", "Cargo.toml")) == FrozenList((PYTHON, RUST))
-    assert wanted(("app.ts",)) == FrozenList((TYPESCRIPT,))
-    assert wanted(("app.mjs",)) == FrozenList((TYPESCRIPT,))
-    assert wanted(("app.cjs",)) == FrozenList((TYPESCRIPT,))
-    assert not wanted(("README.md",))
+    assert wanted(FrozenList(("src/a.py", "Cargo.toml"))) == FrozenList((
+        PYTHON,
+        RUST,
+    ))
+    assert wanted(FrozenList(("app.ts",))) == FrozenList((TYPESCRIPT,))
+    assert wanted(FrozenList(("app.mjs",))) == FrozenList((TYPESCRIPT,))
+    assert wanted(FrozenList(("app.cjs",))) == FrozenList((TYPESCRIPT,))
+    assert not wanted(FrozenList(("README.md",)))
 
 
 def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
@@ -118,90 +130,128 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
         "tests/data/repos/imports-rs/src/lib.rs",
     )
     assert plan(
-        tree, project="app", has_tsconfig=True, has_uv_lock=False
+        tree,
+        project="app",
+        has_tsconfig=TsconfigPresence.PRESENT,
+        has_uv_lock=UvLockPresence.ABSENT,
     ) == IndexPlan(
-        python_files=FrozenList(("src/a.py",)),
+        python_files=FrozenList((PythonSourcePath("src/a.py"),)),
         project="app",
         setup=FrozenList(),
         commands=FrozenList((PYTHON.command,)),
         environment=None,
         tsconfig=None,
     )
-    assert wanted(("rust/Cargo.toml",)) == FrozenList((RUST,))
+    assert wanted(FrozenList(("rust/Cargo.toml",))) == FrozenList((RUST,))
 
 
 def test_rust_source_is_covered_without_starting_a_project() -> None:
     source = "example.rs"
     assert indexed(source)
-    assert not wanted((source,))
-    assert wanted((source, "app.ts")) == FrozenList((TYPESCRIPT,))
-    assert wanted((source, "Cargo.toml")) == FrozenList((RUST,))
+    assert not wanted(FrozenList((source,)))
+    assert wanted(FrozenList((source, "app.ts"))) == FrozenList((TYPESCRIPT,))
+    assert wanted(FrozenList((source, "Cargo.toml"))) == FrozenList((RUST,))
 
 
 def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:
     assert (
-        command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=False)
+        command_for(
+            TYPESCRIPT,
+            has_tsconfig=TsconfigPresence.PRESENT,
+            has_uv_lock=UvLockPresence.ABSENT,
+        )
         == TYPESCRIPT.command
     )
-    assert command_for(TYPESCRIPT, has_tsconfig=False, has_uv_lock=False) == (
-        f"{TYPESCRIPT.command} {{workdir}}/tsconfig.json"
-    )
+    assert command_for(
+        TYPESCRIPT,
+        has_tsconfig=TsconfigPresence.ABSENT,
+        has_uv_lock=UvLockPresence.ABSENT,
+    ) == (f"{TYPESCRIPT.command} {{workdir}}/tsconfig.json")
     assert (
-        command_for(PYTHON, has_tsconfig=False, has_uv_lock=False)
+        command_for(
+            PYTHON,
+            has_tsconfig=TsconfigPresence.ABSENT,
+            has_uv_lock=UvLockPresence.ABSENT,
+        )
         == PYTHON.command
     )
 
 
-def _tsconfig(*files: str, has_tsconfig: bool) -> InferredTsconfig | None:
+def _tsconfig(
+    *files: str, has_tsconfig: TsconfigPresence
+) -> InferredTsconfig | None:
     return plan(
-        files, project="app", has_tsconfig=has_tsconfig, has_uv_lock=False
+        files,
+        project="app",
+        has_tsconfig=has_tsconfig,
+        has_uv_lock=UvLockPresence.ABSENT,
     ).tsconfig
 
 
 def test_the_inferred_tsconfig_allows_javascript_only_without_typescript() -> (
     None
 ):
-    assert _tsconfig("web/app.js", has_tsconfig=False) == InferredTsconfig(
-        allow_js=True
-    )
     assert _tsconfig(
-        "web/app.js", "web/types.d.ts", has_tsconfig=False
-    ) == InferredTsconfig(allow_js=False)
-    assert _tsconfig("web/app.ts", has_tsconfig=True) is None
-    assert _tsconfig("a.py", has_tsconfig=False) is None
+        "web/app.js", has_tsconfig=TsconfigPresence.ABSENT
+    ) == InferredTsconfig(allow_js=JavaScript.ALLOWED)
+    assert _tsconfig(
+        "web/app.js", "web/types.d.ts", has_tsconfig=TsconfigPresence.ABSENT
+    ) == InferredTsconfig(allow_js=JavaScript.DISALLOWED)
+    assert (
+        _tsconfig("web/app.ts", has_tsconfig=TsconfigPresence.PRESENT) is None
+    )
+    assert _tsconfig("a.py", has_tsconfig=TsconfigPresence.ABSENT) is None
 
 
 def test_the_workdir_tsconfig_includes_the_checkout_and_its_types() -> None:
     assert typescript_config(
-        PurePosixPath("/repo"), inferred=InferredTsconfig(allow_js=True)
+        PurePosixPath("/repo"),
+        inferred=InferredTsconfig(allow_js=JavaScript.ALLOWED),
     ) == TypescriptConfig(
         compiler_options=CompilerOptions(
-            allow_js=True, type_roots=FrozenList(("/repo/node_modules/@types",))
+            allow_js=JavaScript.ALLOWED,
+            type_roots=FrozenList(("/repo/node_modules/@types",)),
         ),
         include=FrozenList(("/repo/**/*",)),
     )
 
 
 def test_python_runs_in_the_uv_environment_only_beside_a_uv_lock() -> None:
-    assert command_for(PYTHON, has_tsconfig=True, has_uv_lock=True) == (
+    assert command_for(
+        PYTHON,
+        has_tsconfig=TsconfigPresence.PRESENT,
+        has_uv_lock=UvLockPresence.PRESENT,
+    ) == (
         f"uv run --frozen --all-packages {PYTHON.command}"
         " --environment {workdir}/environment.json"
     )
     assert (
-        command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=True)
+        command_for(
+            TYPESCRIPT,
+            has_tsconfig=TsconfigPresence.PRESENT,
+            has_uv_lock=UvLockPresence.PRESENT,
+        )
         == TYPESCRIPT.command
     )
     assert (
-        command_for(RUST, has_tsconfig=True, has_uv_lock=True) == RUST.command
+        command_for(
+            RUST,
+            has_tsconfig=TsconfigPresence.PRESENT,
+            has_uv_lock=UvLockPresence.PRESENT,
+        )
+        == RUST.command
     )
 
 
 def test_every_language_in_the_checkout_plans_its_pinned_indexer() -> None:
     files = ("src/a.py", "app.ts", "Cargo.toml")
     assert plan(
-        files, project="app", has_tsconfig=True, has_uv_lock=False
+        files,
+        project="app",
+        has_tsconfig=TsconfigPresence.PRESENT,
+        has_uv_lock=UvLockPresence.ABSENT,
     ) == IndexPlan(
-        python_files=FrozenList(("src/a.py",)),
+        python_files=FrozenList((PythonSourcePath("src/a.py"),)),
         project="app",
         setup=RUST.setup,
         commands=FrozenList((
@@ -215,11 +265,16 @@ def test_every_language_in_the_checkout_plans_its_pinned_indexer() -> None:
 
 
 def test_python_reads_its_environment_only_in_the_uv_environment() -> None:
-    assert environment_command((RUST, PYTHON), has_uv_lock=True) == (
-        f"uv run --frozen --all-packages {PYTHON_ENVIRONMENT}"
+    assert environment_command(
+        (RUST, PYTHON), has_uv_lock=UvLockPresence.PRESENT
+    ) == (f"uv run --frozen --all-packages {PYTHON_ENVIRONMENT}")
+    assert (
+        environment_command((PYTHON,), has_uv_lock=UvLockPresence.ABSENT)
+        is None
     )
-    assert environment_command((PYTHON,), has_uv_lock=False) is None
-    assert environment_command((RUST,), has_uv_lock=True) is None
+    assert (
+        environment_command((RUST,), has_uv_lock=UvLockPresence.PRESENT) is None
+    )
 
 
 def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
@@ -235,7 +290,9 @@ def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
     ) == PyrightConfig(
         python_version="3.12",
         include=FrozenList(("checkout",)),
-        extra_paths=FrozenList(("checkout", "checkout/packages/a/src")),
+        extra_paths=FrozenList(
+            map(PythonSearchPath, ("checkout", "checkout/packages/a/src"))
+        ),
     )
 
 

@@ -1,16 +1,18 @@
 from typing import assert_never, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.holds import digested, unit_keyer
 from librarian.core.outcomes import Failed, Observed, Passed
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Mutation
-lazy from librarian.core.holds import Commit, UnitKeyer
+lazy from librarian.core.holds import Commit, Read, UnitKeyer
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.outcomes import Finding, Noted
+lazy from librarian.core.probes import Lookup
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.units import Change, Unit
 
@@ -52,10 +54,11 @@ type Kept = Killed | Survived
 type Fate = Kept | TimedOut
 
 
-def mutations(changes: Sequence[Change]) -> FrozenList[Mutation]:
+def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
+    listed = FrozenList(changes)
     return FrozenList(
-        Mutation(change=change, occurrence=changes[:index].count(change))
-        for index, change in enumerate(changes)
+        Mutation(change=change, occurrence=listed[:index].count(change))
+        for index, change in enumerate(listed)
     )
 
 
@@ -68,7 +71,9 @@ def _killing(noted: Noted | None) -> bool:
 
 
 def _killer(
-    kills: Mapping[Unit, Key], *, noted: Mapping[Key, Noted | None]
+    kills: OrderedMapping[Unit, Key],
+    *,
+    noted: OrderedMapping[Key, Noted | None],
 ) -> Unit | None:
     return next(
         (test for test, key in kills.items() if _killing(noted.get(key))),
@@ -77,7 +82,7 @@ def _killer(
 
 
 def _survived(
-    full: UnitKey, *, noted: Mapping[Key, Noted | None]
+    full: UnitKey, *, noted: OrderedMapping[Key, Noted | None]
 ) -> Kept | None:
     match noted.get(full) if isinstance(full, str) else None:
         case Observed(outcome=Failed(first=first)):
@@ -86,7 +91,9 @@ def _survived(
             return None
 
 
-def kept(keys: MutantKeys, *, noted: Mapping[Key, Noted | None]) -> Kept | None:
+def kept(
+    keys: MutantKeys, *, noted: OrderedMapping[Key, Noted | None]
+) -> Kept | None:
     match _killer(keys.kills, noted=noted):
         case None:
             return _survived(keys.full, noted=noted)
@@ -110,8 +117,8 @@ def _noting(
 
 
 def noting(
-    fates: Mapping[MutantKeys, Fate], *, commit: Commit
-) -> FrozenOrderedDict[Key, Observed]:
+    fates: OrderedMapping[MutantKeys, Fate], *, commit: Commit
+) -> OrderedMapping[Key, Observed]:
     return FrozenOrderedDict(
         pair
         for keys, fate in fates.items()
@@ -120,10 +127,15 @@ def noting(
 
 
 def _mutant_keys(
-    unit: Unit, *, full: UnitKey, keyed: Keyed, key_for: UnitKeyer
+    unit: Unit,
+    *,
+    full: UnitKey,
+    found: OrderedSequence[Read | Lookup] | Unkeyable,
+    keyed: Keyed,
+    key_for: UnitKeyer,
 ) -> MutantKeys | Unkeyable:
-    match keyed.found[unit]:
-        case FrozenList() as reads:
+    match found:
+        case OrderedSequence() as reads:
             inputs = key_for(unit, reads=digested(reads, digests=keyed.digests))
             return MutantKeys(
                 full=full,
@@ -142,11 +154,17 @@ def _mutant_keys(
 
 
 def mutant_keys(
-    units: Sequence[Unit], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
+    units: Iterable[Unit], *, snapshot: Snapshot
+) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
     keyed = keyed_units(units, snapshot=snapshot)
     key_for = unit_keyer(snapshot.pins)
     return FrozenOrderedDict(
-        (unit, _mutant_keys(unit, full=full, keyed=keyed, key_for=key_for))
+        (
+            unit,
+            _mutant_keys(
+                unit, full=full, found=found, keyed=keyed, key_for=key_for
+            ),
+        )
         for unit, full in keyed.keys.items()
+        if (found := keyed.found.get(unit)) is not None
     )

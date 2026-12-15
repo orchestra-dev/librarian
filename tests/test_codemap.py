@@ -1,5 +1,3 @@
-from dataclasses import asdict
-from json import dumps
 from typing import Final
 
 from pydantic import JsonValue, TypeAdapter
@@ -11,9 +9,14 @@ from librarian.core.codemap import (
     MapChange,
     MapData,
     MapEdge,
+    MapFile,
     MapGroup,
+    MapGroupId,
     MapHop,
+    MapLink,
+    MapRole,
     MapSymbol,
+    MapSymbolId,
     drawn_edges,
     embedded,
     groups,
@@ -66,10 +69,12 @@ PLAIN: Final = CodeMap(
 
 def test_files_are_grouped_under_each_of_their_directories() -> None:
     assert groups(("a/b/c.py", "d.py")) == FrozenList((
-        MapGroup(id="a", name="a", parent=None),
-        MapGroup(id="a/b", name="b", parent="a"),
-        MapGroup(id="a/b/c.py", name="c.py", parent="a/b"),
-        MapGroup(id="d.py", name="d.py", parent=None),
+        MapGroup(id=MapGroupId("a"), name="a", parent=None),
+        MapGroup(id=MapGroupId("a/b"), name="b", parent=MapGroupId("a")),
+        MapGroup(
+            id=MapGroupId("a/b/c.py"), name="c.py", parent=MapGroupId("a/b")
+        ),
+        MapGroup(id=MapGroupId("d.py"), name="d.py", parent=None),
     ))
 
 
@@ -86,41 +91,41 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
         groups=groups(("a/b.py", "tests/t.py")),
         symbols=FrozenList((
             MapSymbol(
-                id="a/b.py::total",
+                id=MapSymbolId("a/b.py::total"),
                 name="total",
-                file="a/b.py",
+                file=MapFile("a/b.py"),
                 kind="function",
-                test=False,
+                role=MapRole.CODE,
             ),
             MapSymbol(
-                id="tests/t.py::test_total",
+                id=MapSymbolId("tests/t.py::test_total"),
                 name="test_total",
-                file="tests/t.py",
+                file=MapFile("tests/t.py"),
                 kind="function",
-                test=True,
+                role=MapRole.TEST,
             ),
         )),
         edges=FrozenList((
             MapEdge(
-                src="tests/t.py::test_total",
-                dst="a/b.py::total",
+                src=MapSymbolId("tests/t.py::test_total"),
+                dst=MapSymbolId("a/b.py::total"),
                 kind="call",
-                exact=True,
+                link=MapLink.EXACT,
             ),
             MapEdge(
-                src="a/b.py::total",
-                dst="tests/t.py::test_total",
+                src=MapSymbolId("a/b.py::total"),
+                dst=MapSymbolId("tests/t.py::test_total"),
                 kind="ref",
-                exact=False,
+                link=MapLink.NAMED,
             ),
         )),
         changes=FrozenList((
-            MapChange(symbol="a/b.py::total", kind="signature"),
+            MapChange(symbol=MapSymbolId("a/b.py::total"), kind="signature"),
         )),
         dependents=FrozenList((
-            MapHop(symbol="tests/t.py::test_total", hops=1),
+            MapHop(symbol=MapSymbolId("tests/t.py::test_total"), hops=1),
         )),
-        tests=FrozenList(("tests/t.py::test_total",)),
+        tests=FrozenList((MapSymbolId("tests/t.py::test_total"),)),
     )
 
 
@@ -133,10 +138,13 @@ def test_embedded_data_cannot_close_its_script() -> None:
         impact=PLAIN.impact,
     )
     found = embedded(map_data(hostile))
-    assert ("<" in found, JSON.validate_json(found)) == (
-        False,
-        JSON.validate_json(dumps(asdict(map_data(hostile)))),
-    )
+    expected = JSON.validate_json(embedded(map_data(PLAIN)))
+    assert isinstance(expected, dict)
+    assert "<" not in found
+    assert JSON.validate_json(found) == FrozenOrderedDict((
+        *expected.items(),
+        ("base", hostile.base),
+    ))
 
 
 def test_the_page_pins_the_renderer_and_embeds_the_map() -> None:

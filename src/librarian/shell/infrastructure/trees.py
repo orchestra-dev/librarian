@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from functools import partial
 from importlib.resources import as_file, files
 from os import fspath
 from pathlib import Path, PurePosixPath
@@ -6,15 +7,24 @@ from shlex import split
 from shutil import copyfile, rmtree
 from stat import S_ISLNK, S_ISREG, S_IXUSR
 from subprocess import SubprocessError
-from tempfile import mkdtemp
 from typing import Final, assert_never, final
-lazy from collections.abc import Generator, Iterable, Mapping
+lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from os import stat_result
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import IndexEntry, Repository
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std import effect
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSet,
+)
+from std.effect import Effect, collected, threaded
+from std.files import allocate_directory
+from std.record import record, stateful
+from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -28,15 +38,18 @@ from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.environment import installed, venv_listing
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
-    lstat_optional,
+    lstat_all,
     read_optional,
+    resolved,
     waiting,
 )
 from librarian.shell.infrastructure.shared.processes import (
     Process,
+    ProcessOutput,
     Start,
     start_process,
 )
+from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.keys import Interpreter
@@ -52,7 +65,7 @@ HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
 @final
 @record
 class Placed:
-    path: str
+    path: PurePosixPath
     stamp: str
 
 
@@ -79,7 +92,7 @@ def _copyable(found: stat_result) -> bool:
     return S_ISREG(found.st_mode) or S_ISLNK(found.st_mode)
 
 
-def _files(entries: Iterable[object]) -> FrozenOrderedSet[str]:
+def _files(entries: Iterable[object]) -> OrderedSet[str]:
     return FrozenOrderedSet(
         fspath(entry.path)
         for entry in entries
@@ -87,68 +100,90 @@ def _files(entries: Iterable[object]) -> FrozenOrderedSet[str]:
     )
 
 
-def _tracked(repository: Repository) -> FrozenOrderedSet[str]:
+def _tracked(repository: Repository) -> OrderedSet[str]:
     index = repository.index
     index.read(force=False)
     return _files(index)
 
 
-def _written(source: Path, *, staging: Path, found: stat_result) -> None:
+@effect.catching(FileNotFoundError)
+async def _written(source: Path, *, staging: Path, found: stat_result) -> None:
     if S_ISLNK(found.st_mode):
-        staging.symlink_to(source.readlink())
+        link = value(await threaded(source.readlink))
+        value(await threaded(partial(staging.symlink_to, link)))
         return
-    _ = copyfile(source, staging)
-    staging.chmod(EXECUTABLE if found.st_mode & S_IXUSR else REGULAR)
+    _ = value(await threaded(partial(copyfile, source, staging)))
+    mode = EXECUTABLE if found.st_mode & S_IXUSR else REGULAR
+    value(await threaded(partial(staging.chmod, mode)))
 
 
-def _placed(
+@effect.effect
+async def _placed(
     source: Path, *, target: Path, staging: Path, found: stat_result
-) -> bool:
-    staging.unlink(missing_ok=True)
-    try:
-        _written(source, staging=staging, found=found)
-    except FileNotFoundError:
-        target.unlink(missing_ok=True)
-        return False
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _ = staging.replace(target)
-    return True
+) -> Ok[Path | None]:
+    value(await threaded(partial(staging.unlink, missing_ok=True)))
+    written = await _written(source, staging=staging, found=found)
+    if isinstance(written, Err):
+        value(await threaded(partial(target.unlink, missing_ok=True)))
+        return Ok(None)
+    value(
+        await threaded(
+            partial(target.parent.mkdir, parents=True, exist_ok=True)
+        )
+    )
+    return Ok(value(await threaded(partial(staging.replace, target))))
 
 
-def _emptied(folder: Path) -> bool:
-    try:
-        folder.rmdir()
-    except OSError:
-        return False
-    return True
+def _empty(folder: Path) -> Effect[None, OSError]:
+    return threaded(folder.rmdir, catching=OSError)
 
 
-def _removed(root: Path, *, path: str) -> None:
-    (root / path).unlink(missing_ok=True)
-    for parent in PurePosixPath(path).parents[:-1]:
-        if not _emptied(root / parent):
-            return
+@effect.effect
+async def _removed(root: Path, *, paths: Iterable[str]) -> Ok[None]:
+    for path in paths:
+        value(await threaded(partial((root / path).unlink, missing_ok=True)))
+        for parent in PurePosixPath(path).parents[:-1]:
+            if isinstance(await _empty(root / parent), Err):
+                break
+    return Ok(None)
 
 
-def _has_hypothesis(venv: Path) -> bool:
-    return any(venv.glob(HYPOTHESIS))
+def _has_hypothesis(glob: Callable[[str], Iterator[Path]]) -> bool:
+    return any(glob(HYPOTHESIS))
 
 
 @contextmanager
 def _scratch(runs: Path) -> Generator[Scratch]:
-    runs.mkdir(parents=True, exist_ok=True)
-    folder = Path(mkdtemp(dir=runs))
+    folder = raised(
+        run(
+            threaded(partial(runs.mkdir, parents=True, exist_ok=True))
+            >> allocate_directory(prefix="tmp", inside=runs)
+        )
+    )
     scratch = Scratch.within(PurePosixPath(folder))
     try:
-        for each in scratch.folders():
-            Path(each).mkdir()
+        _ = value(
+            run(
+                collected(
+                    (
+                        threaded(Path(folder).mkdir)
+                        for folder in scratch.folders()
+                    ),
+                    at_once=1,
+                )
+            )
+        )
         yield scratch
     finally:
-        rmtree(folder, ignore_errors=True)
+        _clean(folder)
+
+
+def _clean(folder: Path) -> None:
+    value(run(threaded(partial(rmtree, folder, ignore_errors=True))))
 
 
 @final
-@record
+@stateful
 class TrackedTree:
     repository: Repository
     path: Path
@@ -158,7 +193,7 @@ class TrackedTree:
     def of(cls, repository: Repository) -> TrackedTree:
         return cls(
             repository=repository,
-            path=Path(repository.path).resolve() / STATE_DIR / TREE,
+            path=resolved(Path(repository.path)) / STATE_DIR / TREE,
         )
 
     @property
@@ -176,90 +211,108 @@ class TrackedTree:
         python = self.venv / "bin" / "python"
         if not python.exists():
             return None
-        try:
-            printed = self.start(
-                Process(
-                    arguments=FrozenList((
-                        str(python),
-                        "-I",
-                        "-S",
-                        "-c",
-                        INTERPRETER_PROBE,
-                    )),
-                    cwd=self.path,
-                    environment=FrozenOrderedDict(),
-                    captured=True,
-                )
+        printed = catching(OSError, SubprocessError)(self.start)(
+            Process(
+                arguments=FrozenList((
+                    str(python),
+                    "-I",
+                    "-S",
+                    "-c",
+                    INTERPRETER_PROBE,
+                )),
+                cwd=self.path,
+                environment=FrozenOrderedDict(),
+                output=ProcessOutput.CAPTURE,
             )
-        except OSError, SubprocessError:
-            return None
-        return interpreter_of(printed)
+        )
+        return (
+            interpreter_of(printed.value) if isinstance(printed, Ok) else None
+        )
 
     @property
     def _manifest(self) -> Path:
         return self.path / "tree.json"
 
-    def _known(self) -> FrozenOrderedDict[str, str]:
+    def _known(self) -> OrderedMapping[str, str]:
         data = read_optional(self._manifest)
         if data is None:
             return FrozenOrderedDict()
-        try:
-            placed = MANIFEST.validate_json(data)
-        except ValidationError:
+        placed = _read_manifest(data)
+        if isinstance(placed, Err):
             return FrozenOrderedDict()
-        return FrozenOrderedDict((each.path, each.stamp) for each in placed)
+        return FrozenOrderedDict(
+            (str(each.path), each.stamp) for each in placed.value
+        )
 
-    def _recorded(self, placed: Mapping[str, str]) -> None:
+    def _recorded(self, placed: OrderedMapping[str, str]) -> None:
         staging = self.path / "tree.json.tmp"
         _ = staging.write_bytes(
             MANIFEST.dump_json(
                 FrozenList(
-                    Placed(path=path, stamp=stamp)
+                    Placed(path=PurePosixPath(path), stamp=stamp)
                     for path, stamp in placed.items()
                 )
             )
         )
         _ = staging.replace(self._manifest)
 
-    def _current(self) -> FrozenOrderedDict[str, stat_result]:
+    def _current(self) -> OrderedMapping[str, stat_result]:
         workdir = Path(self.repository.workdir)
         return FrozenOrderedDict(
             (path, found)
-            for path in _tracked(self.repository)
-            if (found := lstat_optional(workdir / path)) is not None
-            and _copyable(found)
+            for path, found in lstat_all(
+                workdir, _tracked(self.repository)
+            ).items()
+            if _copyable(found)
         )
 
-    def _copied(self, path: str, *, found: stat_result) -> Placed | None:
-        placed = _placed(
-            Path(self.repository.workdir) / path,
+    @effect.effect
+    async def _copied(
+        self, path: str, *, workdir: Path, found: stat_result
+    ) -> Ok[Placed | None]:
+        placed = await _placed(
+            workdir / path,
             target=self.root / path,
             staging=self.path / "staging",
             found=found,
         )
-        return Placed(path=path, stamp=_stamp(found)) if placed else None
+        return Ok(
+            Placed(path=PurePosixPath(path), stamp=_stamp(found))
+            if value(placed) is not None
+            else None
+        )
 
     def _synced(self) -> TreeSync:
         known = self._known()
         if not known:
-            rmtree(self.root, ignore_errors=True)
+            _clean(self.root)
         current = self._current()
         gone = FrozenList(path for path in known if path not in current)
-        for path in gone:
-            _removed(self.root, path=path)
-        changed = FrozenList(
-            copied
-            for path, found in current.items()
-            if known.get(path) != _stamp(found)
-            and (copied := self._copied(path, found=found)) is not None
+        if gone:
+            value(run(_removed(self.root, paths=gone)))
+        workdir = Path(self.repository.workdir)
+        copied = value(
+            run(
+                collected(
+                    (
+                        self._copied(path, workdir=workdir, found=found)
+                        for path, found in current.items()
+                        if known.get(path) != _stamp(found)
+                    ),
+                    at_once=1,
+                )
+            )
         )
+        changed = FrozenList(each for each in copied if each is not None)
         kept = FrozenOrderedDict(
             (path, stamp) for path, stamp in known.items() if path in current
         )
         if gone or changed:
             self._recorded(
                 kept
-                | FrozenOrderedDict((each.path, each.stamp) for each in changed)
+                | FrozenOrderedDict(
+                    (str(each.path), each.stamp) for each in changed
+                )
             )
         return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
 
@@ -270,20 +323,21 @@ class TrackedTree:
 
     def _environment(self) -> Path | EnvironmentFailed:
         arguments = FrozenList(split(UV_SYNC))
-        try:
-            _ = self.start(
-                Process(
-                    arguments=arguments,
-                    cwd=self.root,
-                    environment=FrozenOrderedDict((
-                        (UV_ENVIRONMENT, str(self.venv)),
-                    )),
-                    captured=True,
-                )
+        synced = catching(OSError, SubprocessError)(self.start)(
+            Process(
+                arguments=arguments,
+                cwd=self.root,
+                environment=FrozenOrderedDict((
+                    (UV_ENVIRONMENT, str(self.venv)),
+                )),
+                output=ProcessOutput.CAPTURE,
             )
-        except OSError, SubprocessError:
-            return EnvironmentFailed(command=arguments)
-        return self.venv
+        )
+        return (
+            self.venv
+            if isinstance(synced, Ok)
+            else EnvironmentFailed(command=arguments)
+        )
 
     @contextmanager
     def run(self) -> Generator[TreeRun | Unrunnable]:
@@ -299,10 +353,17 @@ class TrackedTree:
                         venv=PurePosixPath(venv),
                         scratch=scratch,
                         plugins=PurePosixPath(plugins)
-                        if _has_hypothesis(venv)
+                        if value(
+                            run(threaded(partial(_has_hypothesis, venv.glob)))
+                        )
                         else None,
                     )
             case EnvironmentFailed() as failed:
                 yield failed
             case _:
                 assert_never(ready)
+
+
+@catching(ValidationError)
+def _read_manifest(data: bytes) -> FrozenList[Placed]:
+    return MANIFEST.validate_json(data)

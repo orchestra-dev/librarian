@@ -4,10 +4,16 @@ from functools import total_ordering
 from hashlib import sha256
 from itertools import chain, pairwise
 from typing import Final, NewType, assert_never, final, override
-lazy from collections.abc import Callable, Iterator, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
+from std.record import record, stateful
 from tree_sitter import Node
 lazy from std.collections import OrderedSet
 
@@ -245,7 +251,7 @@ type Build = Callable[[Declaring], FrozenList[Symbol]]
 
 
 @final
-@record
+@stateful
 class DeclarationSyntax:
     name: Name
     child_prefix: Name
@@ -256,7 +262,7 @@ class DeclarationSyntax:
 
 
 @final
-@record
+@stateful
 class Declaring:
     scope: Scope
     syntax: DeclarationSyntax
@@ -269,7 +275,7 @@ class Declaring:
 
 
 @final
-@record
+@stateful
 class Run:
     lead: FrozenList[Node]
     node: Node
@@ -441,11 +447,13 @@ def _normalized(
     )
 
 
-def _joined(digests: Sequence[Digest]) -> Digest:
+def _joined(digests: Iterable[Digest]) -> Digest:
     return _hash("\n".join(digests).encode())
 
 
-def _spanning(definitions: Sequence[Symbol], *, last: Declaration) -> Span:
+def _spanning(
+    definitions: OrderedSequence[Symbol], *, last: Declaration
+) -> Span:
     return Span(
         start=next(
             (found.span.start for found in declarations(definitions)),
@@ -455,7 +463,7 @@ def _spanning(definitions: Sequence[Symbol], *, last: Declaration) -> Span:
     )
 
 
-def _folded(definitions: Sequence[Symbol]) -> Symbol:
+def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
     *earlier, last = definitions
     if not earlier:
         return last
@@ -483,7 +491,7 @@ def _folded(definitions: Sequence[Symbol]) -> Symbol:
             assert_never(last)
 
 
-def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
+def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
     return FrozenOrderedDict(
         (sid, _folded(FrozenList(definitions)))
         for sid, definitions in group(
@@ -493,7 +501,7 @@ def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
 
 
 @final
-@record
+@stateful
 class ParsedSource:
     path: RepoPath
     spec: LanguageSpec
@@ -510,7 +518,7 @@ def parsed_source(
     root = parsers(spec.grammar).parse(source).root_node
     found = _scope(
         Scope(path=path, prefix=MODULE, parent=None),
-        children=root.children,
+        children=FrozenList(root.children),
         spec=spec,
         source=source,
     )
@@ -525,16 +533,18 @@ def parsed_source(
         path=path,
         spec=spec,
         root=root,
-        symbols=_bound(
-            symbols,
-            binds=_bindings_of(
-                root, symbols=symbols, toplevel=toplevel.id, spec=spec
-            ),
+        symbols=FrozenOrderedDict.of(
+            _bound(
+                symbols,
+                binds=_bindings_of(
+                    root, symbols=symbols, toplevel=toplevel.id, spec=spec
+                ),
+            )
         ),
     )
 
 
-def _imports(root: Node, *, spec: LanguageSpec) -> FrozenList[Node]:
+def _imports(root: Node, *, spec: LanguageSpec) -> OrderedSequence[Node]:
     return FrozenList(
         child for child in root.children if child.type in spec.import_types
     )
@@ -557,7 +567,7 @@ def bound_name(name: Node) -> str:
 
 def _import_bindings(
     node: Node, *, spec: LanguageSpec
-) -> FrozenList[tuple[str, bytes]]:
+) -> OrderedSequence[tuple[str, bytes]]:
     module = node.child_by_field_name("module_name")
     source = (module.text or b"") if module is not None else b""
     match node.children_by_field_name("name"):
@@ -575,8 +585,8 @@ def _import_bindings(
 
 
 def _imported_names(
-    imports: Sequence[Node], *, spec: LanguageSpec
-) -> FrozenOrderedDict[str, FrozenOrderedSet[bytes]]:
+    imports: OrderedSequence[Node], *, spec: LanguageSpec
+) -> OrderedMapping[str, FrozenOrderedSet[bytes]]:
     return group(
         FrozenList(
             binding
@@ -586,7 +596,7 @@ def _imported_names(
     )
 
 
-def _inside(node: Node, *, imports: Sequence[Node]) -> bool:
+def _inside(node: Node, *, imports: OrderedSequence[Node]) -> bool:
     return any(
         each.start_byte <= node.start_byte < each.end_byte for each in imports
     )
@@ -595,8 +605,8 @@ def _inside(node: Node, *, imports: Sequence[Node]) -> bool:
 def _uses_import(
     node: Node,
     *,
-    names: Mapping[str, OrderedSet[bytes]],
-    imports: Sequence[Node],
+    names: OrderedMapping[str, FrozenOrderedSet[bytes]],
+    imports: OrderedSequence[Node],
     spec: LanguageSpec,
 ) -> bool:
     return (
@@ -607,23 +617,25 @@ def _uses_import(
 
 
 def _owner(
-    node: Node, *, declared: Sequence[Declaration], toplevel: SymbolId
+    node: Node, *, declared: OrderedSequence[Declaration], toplevel: SymbolId
 ) -> SymbolId:
     found = innermost(declared, position=start_of(node))
     return found.id if found is not None else toplevel
 
 
-def _binds(used: OrderedSet[bytes], *, everywhere: Sequence[bytes]) -> Digest:
+def _binds(
+    used: OrderedSet[bytes], *, everywhere: OrderedSequence[bytes]
+) -> Digest:
     return _hash(b"\n".join((*sorted(used), *everywhere)))
 
 
 def _bindings_of(
     root: Node,
     *,
-    symbols: Mapping[SymbolId, Symbol],
+    symbols: OrderedMapping[SymbolId, Symbol],
     toplevel: SymbolId,
     spec: LanguageSpec,
-) -> FrozenOrderedDict[SymbolId, Digest]:
+) -> OrderedMapping[SymbolId, Digest]:
     imports = _imports(root, spec=spec)
     names = _imported_names(imports, spec=spec)
     declared = declarations(FrozenList(symbols.values()))
@@ -646,10 +658,10 @@ def _bindings_of(
 
 
 def _bound(
-    symbols: Mapping[SymbolId, Symbol],
+    symbols: OrderedMapping[SymbolId, Symbol],
     *,
-    binds: Mapping[SymbolId, Digest],
-) -> FrozenOrderedDict[SymbolId, Symbol]:
+    binds: OrderedMapping[SymbolId, Digest],
+) -> OrderedMapping[SymbolId, Symbol]:
     return FrozenOrderedDict(
         (symbol_id, _with_binds(symbol, binds=binds.get(symbol_id)))
         for symbol_id, symbol in symbols.items()
@@ -679,7 +691,9 @@ def extract(
         case ParsedSource(symbols=symbols):
             return symbols
         case None:
-            return keyed((File(path=path, content=_hash(source)),))
+            return FrozenOrderedDict.of(
+                keyed((File(path=path, content=_hash(source)),))
+            )
 
 
 def _contains(declaration: Declaration, *, position: Position) -> bool:
@@ -694,7 +708,7 @@ def _size(declaration: Declaration) -> Position:
 
 
 def innermost(
-    symbols: Sequence[Declaration], *, position: Position
+    symbols: OrderedSequence[Declaration], *, position: Position
 ) -> Declaration | None:
     return min(
         (symbol for symbol in symbols if _contains(symbol, position=position)),
@@ -713,7 +727,9 @@ def _declaration(symbol: Symbol) -> Declaration | None:
             assert_never(symbol)
 
 
-def declarations(symbols: Sequence[Symbol]) -> FrozenList[Declaration]:
+def declarations(
+    symbols: OrderedSequence[Symbol],
+) -> OrderedSequence[Declaration]:
     return FrozenList(
         declaration
         for symbol in symbols
@@ -725,7 +741,7 @@ def _holds_line(declaration: Declaration, *, line: int) -> bool:
     return declaration.span.start.line <= line <= declaration.span.end.line
 
 
-def owner_of(symbols: Sequence[Symbol], *, line: int) -> Symbol | None:
+def owner_of(symbols: OrderedSequence[Symbol], *, line: int) -> Symbol | None:
     match min(
         (
             found
@@ -765,7 +781,7 @@ def _bodies(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
             yield body
 
 
-def body_spans(path: RepoPath, *, source: bytes) -> FrozenList[Span]:
+def body_spans(path: RepoPath, *, source: bytes) -> OrderedSequence[Span]:
     spec = spec_for(str(path))
     if spec is None:
         return FrozenList()
@@ -775,7 +791,7 @@ def body_spans(path: RepoPath, *, source: bytes) -> FrozenList[Span]:
     )
 
 
-def import_lines(path: RepoPath, *, source: bytes) -> FrozenOrderedSet[int]:
+def import_lines(path: RepoPath, *, source: bytes) -> OrderedSet[int]:
     spec = spec_for(str(path))
     if spec is None:
         return FrozenOrderedSet()
@@ -787,13 +803,13 @@ def import_lines(path: RepoPath, *, source: bytes) -> FrozenOrderedSet[int]:
     )
 
 
-def _run_of(segment: Sequence[Node]) -> Run:
+def _run_of(segment: Iterable[Node]) -> Run:
     *lead, node = segment
     return Run(lead=FrozenList(lead), node=node)
 
 
 def _runs(
-    children: Sequence[Node], *, spec: LanguageSpec
+    children: OrderedSequence[Node], *, spec: LanguageSpec
 ) -> tuple[FrozenList[Run], FrozenList[Node]]:
     ends = FrozenList(
         index + 1
@@ -806,7 +822,11 @@ def _runs(
 
 
 def _scope(
-    scope: Scope, *, children: Sequence[Node], spec: LanguageSpec, source: bytes
+    scope: Scope,
+    *,
+    children: OrderedSequence[Node],
+    spec: LanguageSpec,
+    source: bytes,
 ) -> Found:
     runs, trailing = _runs(children, spec=spec)
     found = FrozenList(
@@ -930,7 +950,7 @@ def _members(declaring: Declaring) -> Found:
     )
     return _scope(
         nested,
-        children=body.children,
+        children=FrozenList(body.children),
         spec=declaring.spec,
         source=declaring.source,
     )
@@ -1003,7 +1023,9 @@ def _alias(declaring: Declaring) -> FrozenList[Symbol]:
     ))
 
 
-def _bound_names(node: Node | None, *, spec: LanguageSpec) -> FrozenList[Node]:
+def _bound_names(
+    node: Node | None, *, spec: LanguageSpec
+) -> OrderedSequence[Node]:
     match node:
         case Node(type=kind) if kind in spec.identifier_types:
             return FrozenList((node,))
@@ -1074,7 +1096,7 @@ def _builder(node: Node, *, spec: LanguageSpec, scope: Scope) -> Build | None:
 
 def _declarations(
     scope: Scope, *, child: Node, spec: LanguageSpec, source: bytes
-) -> FrozenList[DeclarationSyntax]:
+) -> OrderedSequence[DeclarationSyntax]:
     definition = _definition(child, spec=spec)
     build = _builder(definition, spec=spec, scope=scope)
     if build is None:
@@ -1134,7 +1156,7 @@ def _rust_type_name(node: Node | None) -> str:
     return _rust_type_name(node.child_by_field_name(inner))
 
 
-def _declarators(node: Node, *, spec: LanguageSpec) -> FrozenList[Node]:
+def _declarators(node: Node, *, spec: LanguageSpec) -> OrderedSequence[Node]:
     if node.type in spec.var_decl_types:
         return FrozenList(
             child
@@ -1148,7 +1170,7 @@ def _declarators(node: Node, *, spec: LanguageSpec) -> FrozenList[Node]:
 
 def _bound_functions(
     node: Node, *, spec: LanguageSpec, source: bytes
-) -> FrozenList[DeclarationSyntax]:
+) -> OrderedSequence[DeclarationSyntax]:
     return FrozenList(
         found
         for declarator in _declarators(node, spec=spec)

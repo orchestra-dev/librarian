@@ -1,7 +1,13 @@
-from typing import final
-lazy from collections.abc import Mapping, Sequence
+from enum import Enum, auto
+from typing import NewType, final
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 
 from librarian.core.digests import blob_id
@@ -39,10 +45,13 @@ class WorktreeStatus:
     edited: FrozenOrderedSet[str]
 
 
+WorktreePath = NewType("WorktreePath", str)
+
+
 @final
 @record
 class StoredFile:
-    path: str
+    path: WorktreePath
     hash: str
     mtime_ns: int
     size: int
@@ -55,7 +64,7 @@ class StoredFile:
 @final
 @record
 class ReadFile:
-    path: str
+    path: WorktreePath
     hash: str
     stat: FileStat
     data: bytes
@@ -89,36 +98,53 @@ class SyncReport:
     removed: int
 
 
+class IndexRefresh(Enum):
+    UNCHANGED = auto()
+    PERFORMED = auto()
+
+
 @final
 @record
 class Refresh:
     files: SyncReport
-    reindexed: bool
+    index: IndexRefresh
+
+    @property
+    def reindexed(self) -> bool:
+        return self.index is IndexRefresh.PERFORMED
 
 
-def graphed(paths: Sequence[str]) -> FrozenList[str]:
+def graphed(paths: OrderedSequence[str]) -> OrderedSequence[str]:
     return FrozenList(path for path in paths if spec_for(path) is not None)
 
 
 def read_files(
-    stale: Mapping[str, FileStat], *, contents: Mapping[str, bytes]
-) -> FrozenList[ReadFile]:
+    stale: OrderedMapping[str, FileStat],
+    *,
+    contents: OrderedMapping[str, bytes],
+) -> OrderedSequence[ReadFile]:
     return FrozenList(
-        ReadFile(path=path, hash=blob_id(data), stat=stat, data=data)
+        ReadFile(
+            path=WorktreePath(path), hash=blob_id(data), stat=stat, data=data
+        )
         for path, stat in stale.items()
         if (data := contents.get(path)) is not None
     )
 
 
 def removed(
-    stored: Mapping[str, StoredFile], *, present: Mapping[str, FileStat]
-) -> FrozenList[str]:
+    stored: OrderedMapping[str, StoredFile],
+    *,
+    present: OrderedMapping[str, FileStat],
+) -> OrderedSequence[str]:
     return FrozenList(path for path in stored if path not in present)
 
 
 def to_read(
-    stored: Mapping[str, StoredFile], *, present: Mapping[str, FileStat]
-) -> FrozenOrderedDict[str, FileStat]:
+    stored: OrderedMapping[str, StoredFile],
+    *,
+    present: OrderedMapping[str, FileStat],
+) -> OrderedMapping[str, FileStat]:
     return FrozenOrderedDict(
         (path, stat)
         for path, stat in present.items()
@@ -127,8 +153,8 @@ def to_read(
 
 
 def changed(
-    stored: Mapping[str, StoredFile], *, read: Sequence[ReadFile]
-) -> FrozenList[ReadFile]:
+    stored: OrderedMapping[str, StoredFile], *, read: OrderedSequence[ReadFile]
+) -> OrderedSequence[ReadFile]:
     return FrozenList(
         file
         for file in read
@@ -137,8 +163,8 @@ def changed(
 
 
 def touched(
-    stored: Mapping[str, StoredFile], *, read: Sequence[ReadFile]
-) -> FrozenList[ReadFile]:
+    stored: OrderedMapping[str, StoredFile], *, read: OrderedSequence[ReadFile]
+) -> OrderedSequence[ReadFile]:
     return FrozenList(
         file
         for file in read
@@ -157,8 +183,8 @@ def _parsed(found: ParsedSource) -> ParsedFile:
             for name in names
         ),
         literals=literals(found),
-        position_readers=position_readers(found),
-        imports=imported_paths(found),
+        position_readers=FrozenOrderedSet(position_readers(found)),
+        imports=FrozenList(imported_paths(found)),
         fixtures=sites.fixtures,
         requests=sites.requests,
     )

@@ -1,8 +1,14 @@
+from enum import Enum
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 
 from librarian.core.agents import Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
@@ -23,11 +29,12 @@ from librarian.core.scip import (
 )
 from librarian.core.symbols import body_of, extract
 from librarian.core.units import UnknownTest
-from librarian.core.writes import WRITE, ToolInput, WriteRequest
+from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import (
     CaseRun,
     Librarian,
     ModuleRun,
+    Notification,
     RunRecordings,
     SessionRuns,
     recorded,
@@ -44,6 +51,7 @@ from tests.fakes import (
     FakeOutcomes,
     FakeTree,
     FakeWorktree,
+    IndexPresence,
     call,
 )
 from tests.scip_fixtures import CALLER, billing_index
@@ -129,7 +137,7 @@ MODULE_CODE: Final = "<module>"
 def _billing_contents() -> IndexContents:
     meta = index_meta(
         None,
-        commands=(),
+        commands=FrozenList(),
         sources=FrozenOrderedDict(
             (path, text.encode()) for path, text in FILES.items()
         ),
@@ -147,7 +155,7 @@ def _billing_contents() -> IndexContents:
 def _librarian(
     worktree: FakeWorktree,
     index: FakeIndex | None = None,
-    commands: Sequence[str] = (),
+    commands: Iterable[str] = (),
     holds: FakeHolds | None = None,
 ) -> Librarian:
     return Librarian(
@@ -183,7 +191,7 @@ def _claim(
     agent: Identity | str,
     aspect: Aspect,
     *symbol_ids: SymbolId,
-    reads: Sequence[SymbolId] = (),
+    reads: Iterable[SymbolId] = (),
     read_as: Aspect = Aspect.SIGNATURE,
 ) -> ClaimResult:
     targets = found.resolve(FrozenList(symbol_ids))
@@ -228,7 +236,9 @@ def _edit(
             tool=WRITE,
             target=target,
             agent=_identity(agent),
-            tool_input=ToolInput(file_path=str(target), content=new.decode()),
+            tool_input=ToolInput(
+                file_path=HookPath(str(target)), content=new.decode()
+            ),
         )
     )
     assert decision is not None
@@ -264,7 +274,7 @@ def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
     worktree, found = _billing()
     assert _claim(found, "a", Aspect.SIGNATURE, TOTAL).ok
     _staged(worktree, BODY_EDIT)
-    assert found.gate(Named(name=AGENT_A), notify=False).allowed
+    assert found.gate(Named(name=AGENT_A), notify=Notification.SKIP).allowed
     assert len(found.held(AGENT_A)) == 1
 
 
@@ -307,7 +317,7 @@ def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
     worktree, found = _billing()
     assert _read(found, "b", MODULE, aspect=Aspect.BODY).ok
     _staged(worktree, BODY_EDIT)
-    assert found.gate(Named(name=AGENT_A), notify=True).allowed
+    assert found.gate(Named(name=AGENT_A), notify=Notification.SEND).allowed
     (notice,) = found.notices(AGENT_B)
     assert notice.message.startswith(
         f"a changed the body of {TOTAL}. Your hold "
@@ -348,7 +358,7 @@ def test_gate_checks_staged_changes() -> None:
     worktree, found = _billing()
     _staged(worktree, SIG_EDIT)
     assert _read(found, "reader", TOTAL).ok
-    decision = found.gate(Named(name=AGENT_A), notify=True)
+    decision = found.gate(Named(name=AGENT_A), notify=Notification.SEND)
     assert not decision.allowed
     assert "you change its signature, which reader reads" in decision.message
 
@@ -356,7 +366,7 @@ def test_gate_checks_staged_changes() -> None:
 def test_a_passed_commit_leaves_no_hold_on_what_it_changed() -> None:
     worktree, found = _billing()
     _staged(worktree, BODY_EDIT)
-    assert found.gate(Named(name=AGENT_B), notify=True).allowed
+    assert found.gate(Named(name=AGENT_B), notify=Notification.SEND).allowed
     assert not found.who_owns(TOTAL)
     assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
 
@@ -366,7 +376,7 @@ def test_gate_admits_a_commit_over_the_hold_cap() -> None:
     functions = (f"def f{n}():\n    return {n}\n\n" for n in range(210))
     worktree.write("many.py", "".join(functions).encode())
     worktree.stage()
-    assert found.gate(Named(name=AGENT_A), notify=False).allowed
+    assert found.gate(Named(name=AGENT_A), notify=Notification.SKIP).allowed
 
 
 def test_renew_leaves_the_write_hooks_holds_to_expire() -> None:
@@ -380,7 +390,7 @@ def test_gate_without_notify_posts_nothing() -> None:
     worktree, found = _billing()
     assert _read(found, "b", MODULE).ok
     _staged(worktree, SIG_EDIT)
-    assert found.gate(Named(name=AGENT_A), notify=False).allowed
+    assert found.gate(Named(name=AGENT_A), notify=Notification.SKIP).allowed
     assert not found.notices(AGENT_B)
 
 
@@ -514,7 +524,9 @@ def test_the_map_without_a_base_has_no_changes() -> None:
 
 
 def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
-    index = FakeIndex(stored=_billing_contents(), present=False)
+    index = FakeIndex(
+        stored=_billing_contents(), presence=IndexPresence.MISSING
+    )
     found = _librarian(FakeWorktree(ROOT, FILES), index, INDEX)
     _ = found.impact(())
     assert index.log.calls == FrozenList((call("rebuild", ROOT),))
@@ -524,7 +536,11 @@ def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() ->
     None
 ):
     failed = FailedBuild(commit="0", commands=FrozenList(("index",)))
-    index = FakeIndex(stored=_billing_contents(), present=False, failed=failed)
+    index = FakeIndex(
+        stored=_billing_contents(),
+        presence=IndexPresence.MISSING,
+        failed=failed,
+    )
     worktree = FakeWorktree(ROOT, FILES)
     found = _librarian(worktree, index, INDEX)
     _ = found.impact(())
@@ -539,7 +555,7 @@ def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() ->
 def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
     None
 ):
-    index = FakeIndex(stored=NO_CONTENTS, present=False)
+    index = FakeIndex(stored=NO_CONTENTS, presence=IndexPresence.MISSING)
     worktree = FakeWorktree(
         ROOT, FrozenOrderedDict((*FILES.items(), ("README.md", "# billing\n")))
     )
@@ -575,7 +591,7 @@ def test_the_index_names_the_project_from_its_pyproject() -> None:
 def test_an_index_build_leaves_a_current_index_alone() -> None:
     current = index_meta(
         "0",
-        commands=("index",),
+        commands=FrozenList(("index",)),
         sources=FrozenOrderedDict(
             (path, text.encode()) for path, text in FILES.items()
         ),
@@ -588,7 +604,7 @@ def test_an_index_build_leaves_a_current_index_alone() -> None:
 def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
     current = index_meta(
         "0",
-        commands=("index",),
+        commands=FrozenList(("index",)),
         sources=FrozenOrderedDict(
             (path, text.encode()) for path, text in FILES.items()
         ),
@@ -624,7 +640,7 @@ def test_rust_holds_across_agents() -> None:
     ).allowed
 
 
-def _codes(path: str, *codes: tuple[str, int]) -> FrozenList[FakeCode]:
+def _codes(path: str, *codes: tuple[str, int]) -> OrderedSequence[FakeCode]:
     return FrozenList(
         FakeCode(
             co_filename=str(ROOT / path), co_name=name, co_firstlineno=line
@@ -646,19 +662,30 @@ def _calc() -> tuple[FakeWorktree, Librarian]:
     return worktree, _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
 
 
+class ModuleRunState(Enum):
+    INCLUDED = "included"
+    OMITTED = "omitted"
+
+
 def _runs(
-    codes: Sequence[FakeCode],
+    codes: Iterable[FakeCode],
     *,
     test: str,
-    opened: Sequence[Path] = (),
-    module: bool = True,
+    opened: Iterable[Path] = (),
+    module: ModuleRunState = ModuleRunState.INCLUDED,
 ) -> SessionRuns:
     path = ROOT / "test_calc.py"
     imported = _codes("test_calc.py", (MODULE_CODE, 1))
     return SessionRuns(
         modules=FrozenList(
-            (ModuleRun(path=path, codes=imported, opened=FrozenOrderedSet()),)
-            if module
+            (
+                ModuleRun(
+                    path=path,
+                    codes=FrozenList(imported),
+                    opened=FrozenOrderedSet(),
+                ),
+            )
+            if module is ModuleRunState.INCLUDED
             else ()
         ),
         cases=FrozenList((
@@ -675,10 +702,10 @@ def _runs(
 
 def _recorded(
     found: Librarian,
-    codes: Sequence[FakeCode],
+    codes: Iterable[FakeCode],
     *,
     test: str,
-    opened: Sequence[Path] = (),
+    opened: Iterable[Path] = (),
 ) -> CaseRecording:
     ran = recorded(found, runs=_runs(codes, test=test, opened=opened))
     assert ran.unrecorded == FrozenList()
@@ -701,7 +728,8 @@ def test_a_run_reports_each_test_it_could_not_record() -> None:
     missing = recorded(found, runs=_runs(ran, test="test_missing"))
     unparsable = recorded(found, runs=_runs(ran, test="a..b"))
     unimported = recorded(
-        found, runs=_runs(ran, test="test_double", module=False)
+        found,
+        runs=_runs(ran, test="test_double", module=ModuleRunState.OMITTED),
     )
     assert missing.unrecorded == FrozenList((
         UnknownTest(test=symbol(f"{TEST_FILE}::test_missing")),
@@ -825,8 +853,10 @@ def test_a_claim_named_by_the_committing_session_admits_its_commit() -> None:
     named = Named(name=AgentName("issue-263"), session=SESSION_S)
     assert _claim(found, named, Aspect.BODY, TOTAL).ok
     _staged(worktree, BODY_EDIT)
-    assert found.gate(Session(id=SESSION_S), notify=False).allowed
-    assert not found.gate(Session(id=SessionId("t")), notify=False).allowed
+    assert found.gate(Session(id=SESSION_S), notify=Notification.SKIP).allowed
+    assert not found.gate(
+        Session(id=SessionId("t")), notify=Notification.SKIP
+    ).allowed
 
 
 def test_a_sessions_commit_is_blocked_only_by_holds_outside_its_worktree() -> (
@@ -838,7 +868,7 @@ def test_a_sessions_commit_is_blocked_only_by_holds_outside_its_worktree() -> (
     assert _read(x, LANE_X, TOTAL).ok
     assert _read(y, LANE_Y, TOTAL).ok
     _staged(first, SIG_EDIT)
-    decision = x.gate(Session(id=SESSION_S), notify=True)
+    decision = x.gate(Session(id=SESSION_S), notify=Notification.SEND)
     assert not decision.allowed
     assert "which s/y reads" in decision.message
     assert "s/x" not in decision.message

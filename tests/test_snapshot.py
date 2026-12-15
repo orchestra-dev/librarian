@@ -1,8 +1,8 @@
 from dataclasses import replace
 from typing import Final
-lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core.dependencies import (
     Dependency,
@@ -43,6 +43,7 @@ from librarian.core.keys import (
     unindexed,
     unlocked,
 )
+from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import index_meta
 from librarian.core.tree import RepoPath, Segment
@@ -89,8 +90,8 @@ LOCK: Final = lock_of(
 
 
 def _files(
-    sources: Mapping[str, bytes],
-) -> FrozenOrderedDict[RepoPath, FileDigest]:
+    sources: OrderedMapping[str, bytes],
+) -> OrderedMapping[RepoPath, FileDigest]:
     return FrozenOrderedDict(
         (repo_path(path), regular(blob_id(data)))
         for path, data in sources.items()
@@ -108,12 +109,12 @@ def _installed(name: str, version: str) -> Installed:
 
 
 def test_an_index_of_the_same_files_is_current() -> None:
-    built = index_meta(None, commands=INDEXED, sources=SOURCES)
+    built = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
     assert index_behind(built, files=_files(SOURCES)) is None
 
 
 def test_an_index_of_an_older_file_is_behind_at_that_file() -> None:
-    built = index_meta(None, commands=INDEXED, sources=SOURCES)
+    built = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
     edited = SOURCES | FrozenOrderedDict((("src/b.py", b"B = 2\n"),))
     assert index_behind(built, files=_files(edited)) == IndexBehind(
         paths=FrozenList((repo_path("src/b.py"),))
@@ -123,7 +124,7 @@ def test_an_index_of_an_older_file_is_behind_at_that_file() -> None:
 def test_an_index_missing_a_file_or_holding_a_removed_one_is_behind() -> None:
     built = index_meta(
         None,
-        commands=INDEXED,
+        commands=FrozenList(INDEXED),
         sources=FrozenOrderedDict(FrozenList(SOURCES.items())[:2]),
     )
     removed = FrozenOrderedDict(FrozenList(SOURCES.items())[1:])
@@ -136,7 +137,9 @@ def test_rust_freshness_checks_files_the_project_index_covers() -> None:
     main = "src/main.rs"
     fixture = "tests/data/orphan.rs"
     sources = FrozenOrderedDict[str, bytes](((main, b"fn main() {}\n"),))
-    built = index_meta(None, commands=("rust-analyzer scip",), sources=sources)
+    built = index_meta(
+        None, commands=FrozenList(("rust-analyzer scip",)), sources=sources
+    )
     with_fixture = sources | FrozenOrderedDict(((fixture, b"fn demo() {}\n"),))
     assert index_behind(built, files=_files(with_fixture)) is None
     edited = with_fixture | FrozenOrderedDict((
@@ -148,7 +151,7 @@ def test_rust_freshness_checks_files_the_project_index_covers() -> None:
 
 
 def test_an_index_no_indexer_built_is_never_behind() -> None:
-    built = index_meta(None, commands=(), sources=FrozenOrderedDict())
+    built = index_meta(None, commands=FrozenList(), sources=FrozenOrderedDict())
     assert index_behind(built, files=_files(SOURCES)) is None
 
 
@@ -173,32 +176,34 @@ def test_a_failed_build_by_the_pinned_indexers_refuses_to_key() -> None:
 
 
 def test_mounted_dependency_files_are_outside_the_index_check() -> None:
-    built = index_meta(None, commands=INDEXED, sources=SOURCES)
+    built = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
     mounted = SOURCES | FrozenOrderedDict((("@deps/std/std/base.py", b""),))
     assert index_behind(built, files=_files(mounted)) is None
 
 
-def _std(files: Mapping[str, bytes]) -> Dependency:
+def _std(files: OrderedMapping[str, bytes]) -> Dependency:
     return Dependency(
         name=STD,
         version="0.1.0",
         pin=PINNED,
         location="/venv",
-        files=FrozenList(files),
+        files=FrozenList(map(DistributionFile, files)),
         environment="env",
     )
 
 
-def _std_index(files: Mapping[str, bytes]) -> IndexedDependencies:
+def _std_index(files: OrderedMapping[str, bytes]) -> IndexedDependencies:
     mounted = FrozenOrderedDict(
         (f"@deps/std/{path}", data) for path, data in files.items()
     )
     return FrozenOrderedDict((
-        (STD, index_meta(None, commands=INDEXED, sources=mounted)),
+        (STD, index_meta(None, commands=FrozenList(INDEXED), sources=mounted)),
     ))
 
 
-def _mounted(files: Mapping[str, bytes]) -> FrozenOrderedDict[str, bytes]:
+def _mounted(
+    files: OrderedMapping[str, bytes],
+) -> FrozenOrderedDict[str, bytes]:
     return SOURCES | FrozenOrderedDict(
         (f"@deps/std/{path}", data) for path, data in files.items()
     )
@@ -206,7 +211,7 @@ def _mounted(files: Mapping[str, bytes]) -> FrozenOrderedDict[str, bytes]:
 
 def test_a_dependency_indexed_from_its_installed_files_is_current() -> None:
     found = dependency_refused(
-        (_std(STD_FILES),),
+        FrozenList((_std(STD_FILES),)),
         indexes=_std_index(STD_FILES),
         files=_files(_mounted(STD_FILES)),
     )
@@ -215,7 +220,7 @@ def test_a_dependency_indexed_from_its_installed_files_is_current() -> None:
 
 def test_a_locked_dependency_without_an_index_is_named() -> None:
     found = dependency_refused(
-        (_std(STD_FILES),),
+        FrozenList((_std(STD_FILES),)),
         indexes=FrozenOrderedDict(),
         files=_files(_mounted(STD_FILES)),
     )
@@ -225,7 +230,7 @@ def test_a_locked_dependency_without_an_index_is_named() -> None:
 def test_a_dependency_indexed_from_other_contents_is_behind() -> None:
     edited = FrozenOrderedDict[str, bytes]((("std/a.py", b"A = 2\n"),))
     found = dependency_refused(
-        (_std(STD_FILES),),
+        FrozenList((_std(STD_FILES),)),
         indexes=_std_index(STD_FILES),
         files=_files(_mounted(edited)),
     )
@@ -240,7 +245,7 @@ def test_a_dependency_indexed_from_other_contents_is_behind() -> None:
 
 def test_mounted_files_of_a_dependency_the_lock_dropped_are_behind() -> None:
     found = dependency_refused(
-        (),
+        FrozenList(),
         indexes=FrozenOrderedDict(),
         files=_files(_mounted(STD_FILES)),
     )
@@ -252,13 +257,13 @@ def test_mounted_files_of_a_dependency_the_lock_dropped_are_behind() -> None:
 
 def test_a_package_installed_from_its_locked_source_is_kept() -> None:
     installed = replace(_installed("std", "0.1.0"), source=Git(commit=PINNED))
-    assert reinstalled((installed,), locked=STD_LOCK) is None
+    assert reinstalled(FrozenList((installed,)), locked=STD_LOCK) is None
 
 
 def test_a_package_installed_from_another_source_is_named() -> None:
     elsewhere = replace(_installed("std", "0.1.0"), source=Git(commit="b" * 40))
     found = reinstalled(
-        (elsewhere, _installed("ruff", "0.9.1")), locked=STD_LOCK
+        FrozenList((elsewhere, _installed("ruff", "0.9.1"))), locked=STD_LOCK
     )
     assert found == Reinstalled(
         package=STD,
@@ -266,7 +271,9 @@ def test_a_package_installed_from_another_source_is_named() -> None:
         source=Git(commit="b" * 40),
         locked=FrozenOrderedSet((Git(commit=PINNED),)),
     )
-    from_index = reinstalled((_installed("std", "0.1.0"),), locked=STD_LOCK)
+    from_index = reinstalled(
+        FrozenList((_installed("std", "0.1.0"),)), locked=STD_LOCK
+    )
     assert str(from_index) == (
         f"std 0.1.0 is installed from a package index but the lock pins it"
         f" from git {PINNED}"

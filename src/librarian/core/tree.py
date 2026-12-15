@@ -1,12 +1,17 @@
+from collections.abc import Iterable
 from enum import StrEnum, auto
 from fnmatch import fnmatchcase
 from functools import reduce
 from itertools import dropwhile, islice
 from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
-lazy from collections.abc import Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 from std.record import record
 
 from librarian.core.grouping import group
@@ -147,7 +152,7 @@ class RepoPath:
 ROOT: Final = RepoPath(parts=FrozenList())
 
 
-def _step(parts: Sequence[str], part: str) -> FrozenList[str]:
+def _step(parts: OrderedSequence[str], part: str) -> FrozenList[str]:
     match (part, parts):
         case ("." | "", _):
             return FrozenList(parts)
@@ -250,7 +255,9 @@ def parse_path(text: str) -> RepoPath | InvalidPath:
             )
 
 
-def parse_paths(texts: Sequence[str]) -> FrozenList[RepoPath] | InvalidPath:
+def parse_paths(
+    texts: Iterable[str],
+) -> OrderedSequence[RepoPath] | InvalidPath:
     parsed = FrozenList(parse_path(text) for text in texts)
     match FrozenList(
         found for found in parsed if isinstance(found, InvalidPath)
@@ -275,8 +282,11 @@ def _test_name(name: Segment) -> bool:
     return any(fnmatchcase(name, pattern) for pattern in TEST_NAMES)
 
 
-def _test_data(directories: Sequence[Segment]) -> bool:
-    below = dropwhile(lambda name: name not in TEST_DIRECTORIES, directories)
+def _test_data(directories: Iterable[Segment]) -> bool:
+    def outside_tests(name: Segment) -> bool:
+        return name not in TEST_DIRECTORIES
+
+    below = dropwhile(outside_tests, directories)
     return not DATA_DIRECTORIES.isdisjoint(islice(below, 1, None))
 
 
@@ -310,7 +320,7 @@ def classify(path: RepoPath) -> File:
     )
 
 
-def _node(path: RepoPath, *, files: Sequence[File]) -> Directory | File:
+def _node(path: RepoPath, *, files: OrderedSequence[File]) -> Directory | File:
     match files:
         case [File(path=found) as only] if found == path:
             return only
@@ -318,7 +328,7 @@ def _node(path: RepoPath, *, files: Sequence[File]) -> Directory | File:
             return _directory(path, files=files)
 
 
-def _directory(path: RepoPath, *, files: Sequence[File]) -> Directory:
+def _directory(path: RepoPath, *, files: OrderedSequence[File]) -> Directory:
     depth = len(path.parts)
     groups = group(
         FrozenList(
@@ -345,7 +355,7 @@ def _nodes(node: Directory | File) -> FrozenList[Directory | File]:
             return FrozenList((node,))
 
 
-def file_tree(paths: Sequence[RepoPath]) -> FileTree:
+def file_tree(paths: OrderedSequence[RepoPath]) -> FileTree:
     root = _directory(
         ROOT,
         files=FrozenList(
@@ -358,7 +368,7 @@ def file_tree(paths: Sequence[RepoPath]) -> FileTree:
     )
 
 
-def with_files(tree: FileTree, *, paths: Sequence[RepoPath]) -> FileTree:
+def with_files(tree: FileTree, *, paths: OrderedSequence[RepoPath]) -> FileTree:
     if not paths:
         return tree
     present = (

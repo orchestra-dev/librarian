@@ -1,9 +1,14 @@
+from enum import Enum
 from functools import partial
 from typing import Final, final
-lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
 from std.record import record
 
 from librarian.core.lockfiles import Configs, third_party_paths
@@ -27,7 +32,7 @@ lazy from librarian.core.selection import Selection
 RECORDED_STAMP: Final = "recorded"
 
 
-def repo_sources(name: str) -> FrozenOrderedDict[str, bytes]:
+def repo_sources(name: str) -> OrderedMapping[str, bytes]:
     root = REPOS / name
     return FrozenOrderedDict(
         (path.relative_to(root).as_posix(), path.read_bytes())
@@ -35,7 +40,9 @@ def repo_sources(name: str) -> FrozenOrderedDict[str, bytes]:
     )
 
 
-def recorded_contents(name: str, sources: Mapping[str, bytes]) -> IndexContents:
+def recorded_contents(
+    name: str, sources: OrderedMapping[str, bytes]
+) -> IndexContents:
     recording = recorded(name)
     documents = unwrapped(decode_index(recording.index))
     meta = index_meta(
@@ -51,8 +58,8 @@ def recorded_contents(name: str, sources: Mapping[str, bytes]) -> IndexContents:
 
 
 def present(
-    sources: Mapping[str, bytes], mtime_ns: int = 0
-) -> FrozenOrderedDict[str, FileStat]:
+    sources: OrderedMapping[str, bytes], mtime_ns: int = 0
+) -> OrderedMapping[str, FileStat]:
     kept = FrozenOrderedSet(graphed(FrozenList(sources)))
     return FrozenOrderedDict(
         (path, FileStat(mtime_ns=mtime_ns, size=len(data)))
@@ -62,7 +69,7 @@ def present(
 
 
 def stored(
-    graph: GraphStore, sources: Mapping[str, bytes], mtime_ns: int = 0
+    graph: GraphStore, sources: OrderedMapping[str, bytes], mtime_ns: int = 0
 ) -> SyncReport:
     found = present(sources, mtime_ns)
     return graph.store(
@@ -93,10 +100,20 @@ class RecordedRepo:
         )
 
 
-def recorded_repo(name: str, db: Path, *, indexed: bool = True) -> RecordedRepo:
+class RecordedIndexState(Enum):
+    INCLUDED = "included"
+    OMITTED = "omitted"
+
+
+def recorded_repo(
+    name: str,
+    db: Path,
+    *,
+    index: RecordedIndexState = RecordedIndexState.INCLUDED,
+) -> RecordedRepo:
     sources = repo_sources(name)
     graph = GraphStore.open(db)
-    if indexed:
+    if index is RecordedIndexState.INCLUDED:
         _ = graph.load_index(
             RECORDED_STAMP, contents=partial(recorded_contents, name, sources)
         )

@@ -2,21 +2,21 @@ import sqlite3
 from contextlib import contextmanager
 from sqlite3 import Connection, Cursor, Row
 from typing import Final
-lazy from collections.abc import Generator, Sequence
+lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList
 lazy from pydantic import TypeAdapter
 
-type Parameters = Sequence[str | int | float | None]
+type Parameters = Iterable[str | int | float | None]
 TIMEOUT: Final = 60
 
 
 @contextmanager
 def connect(path: Path) -> Generator[Connection]:
     db = sqlite3.connect(path, isolation_level=None, timeout=TIMEOUT)
-    _ = db.execute("PRAGMA journal_mode=WAL").fetchall()
     try:
+        _ = db.execute("PRAGMA journal_mode=WAL").fetchall()
         yield db
     finally:
         db.close()
@@ -24,17 +24,12 @@ def connect(path: Path) -> Generator[Connection]:
 
 @contextmanager
 def transaction(path: Path) -> Generator[Connection]:
-    with connect(path) as db:
+    with connect(path) as db, db:
         _ = db.execute("BEGIN IMMEDIATE")
-        try:
-            yield db
-        except BaseException:
-            _ = db.execute("ROLLBACK")
-            raise
-        _ = db.execute("COMMIT")
+        yield db
 
 
-def _fetched(cursor: Cursor) -> Sequence[Sequence[object]]:
+def _fetched(cursor: Cursor) -> Iterable[Iterable[object]]:
     return cursor.fetchall()
 
 
@@ -45,7 +40,7 @@ def fetch[T](
     sql: str,
     parameters: Parameters = (),
 ) -> FrozenList[T]:
-    cursor = db.execute(sql, parameters)
+    cursor = db.execute(sql, FrozenList(parameters))
     rows = (Row(cursor, FrozenList(row)) for row in _fetched(cursor))
     return adapter.validate_python(FrozenList(map(dict, rows)))
 

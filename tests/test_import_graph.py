@@ -3,6 +3,7 @@ lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList
+lazy from std.collections import OrderedSequence
 
 from librarian.core.selection import (
     Closure,
@@ -14,7 +15,7 @@ from librarian.core.selection import (
     Union,
 )
 from librarian.core.tree import File, FileTree, Role
-from tests.recorded import RecordedRepo, recorded_repo
+from tests.recorded import RecordedIndexState, recorded_repo
 from tests.support import tracked_file
 
 LANGUAGES: Final = ("py", "ts", "rs")
@@ -22,24 +23,22 @@ RUST: Final = "rs"
 CRATE_ROOT: Final = "lib"
 
 
-def _opened(root: Path, language: str, *, indexed: bool) -> RecordedRepo:
-    return recorded_repo(
-        f"imports-{language}", root / "graph.db", indexed=indexed
-    )
-
-
-def _files(tree: FileTree, language: str, *names: str) -> FrozenList[File]:
+def _files(tree: FileTree, language: str, *names: str) -> OrderedSequence[File]:
     return FrozenList(
         tracked_file(tree, f"{name}.{language}") for name in names
     )
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-@pytest.mark.parametrize("indexed", FrozenList((True, False)))
+@pytest.mark.parametrize("index_state", RecordedIndexState)
 def test_imports_follow_imports_in_every_language(
-    tmp_path: Path, language: str, *, indexed: bool
+    tmp_path: Path, language: str, *, index_state: RecordedIndexState
 ) -> None:
-    found = _opened(tmp_path, language, indexed=indexed)
+    found = recorded_repo(
+        f"imports-{language}",
+        tmp_path / "graph.db",
+        index=index_state,
+    )
     tree = found.tree
     first = Exactly(file=tracked_file(tree, f"a.{language}"))
     everything = Under(directory=tree.root)
@@ -62,7 +61,9 @@ def test_imports_follow_imports_in_every_language(
 
 
 def test_a_name_links_only_to_files_the_caller_imports(tmp_path: Path) -> None:
-    found = recorded_repo("names", tmp_path / "graph.db", indexed=False)
+    found = recorded_repo(
+        "names", tmp_path / "graph.db", index=RecordedIndexState.OMITTED
+    )
     tree = found.tree
     assert found.selected(
         Imports(

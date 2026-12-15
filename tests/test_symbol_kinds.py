@@ -2,15 +2,16 @@ from ast import ClassDef, Expr, Module, TypeAlias, expr, parse, walk
 from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedSet
+lazy from std.collections import OrderedSequence
 
-from librarian.core.python_bindings import ModuleSource, SymbolFact
+from librarian.core.python_bindings import ModuleName, ModuleSource, SymbolFact
 from librarian.core.symbol_kinds import SymbolKinds
 from librarian.core.symbols import SymbolKind
 from librarian.shell.python_symbols import symbol_kinds
 from tests.fakes import CallLog, call
 
 
-def _expressions(tree: Module) -> FrozenList[expr]:
+def _expressions(tree: Module) -> OrderedSequence[expr]:
     return FrozenList(
         statement.value
         for statement in walk(tree)
@@ -168,14 +169,14 @@ def test_lookup_reads_each_referenced_module_once(tmp_path: Path) -> None:
     def read(name: str) -> ModuleSource:
         reads.add("read", name)
         return ModuleSource(
-            module=name,
+            module=ModuleName(name),
             file=tmp_path / "widgets.py",
             tree=parse("class lower: pass\ntype item = int\n"),
         )
 
     tree = parse("from widgets import lower as first, lower as second, item\n")
     source = ModuleSource(
-        module="consumer", file=tmp_path / "consumer.py", tree=tree
+        module=ModuleName("consumer"), file=tmp_path / "consumer.py", tree=tree
     )
     kinds = SymbolKinds(source, read=read)
     assert kinds.bound("first") == kinds.bound("second")

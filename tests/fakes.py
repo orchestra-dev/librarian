@@ -1,17 +1,24 @@
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import field, replace
+from enum import Enum
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
-from typing import Final, final
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Final, final, override
+lazy from collections.abc import Callable, Iterable
 lazy from pathlib import PurePath
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
+from std.record import record, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core.affects import RecordedTest
-from librarian.core.check import Decision
+from librarian.core.check import Decision, DecisionStatus
 from librarian.core.claims import (
     DEFAULT_MAX_PER_AGENT,
     DEFAULT_TTL,
@@ -29,11 +36,12 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
-from librarian.core.resync import ChangedRows, Mentions, Synced
+from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
     FileStat,
+    IndexRefresh,
     Refresh,
     SyncReport,
     WorktreeStatus,
@@ -49,6 +57,8 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
+from librarian.shell.application import Notification
+from librarian.shell.infrastructure.notes import OutcomeValues
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
@@ -73,9 +83,13 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import WriteRequest
+lazy from librarian.shell.process_environment import EnvironmentVariables
 
 ALLOWED: Final = Decision(
-    allowed=True, changes=FrozenList(), conflicts=FrozenList(), message=""
+    status=DecisionStatus.ALLOWED,
+    changes=FrozenList(),
+    conflicts=FrozenList(),
+    message="",
 )
 NO_IMPACT: Final = Impact(reach=FrozenOrderedDict(), tests=FrozenList())
 EMPTY_MAP: Final = CodeMap(
@@ -96,7 +110,7 @@ NO_PLAN: Final = IndexPlan(
     tsconfig=None,
 )
 REFRESHED: Final = Refresh(
-    files=SyncReport(files=0, parsed=0, removed=0), reindexed=False
+    files=SyncReport(files=0, parsed=0, removed=0), index=IndexRefresh.UNCHANGED
 )
 NOTHING_SYNCED: Final = Synced(index=None, files=FrozenOrderedDict())
 HEAD: Final = "HEAD"
@@ -107,10 +121,22 @@ UNTRACKED: Final = InvalidPath(
 
 
 @final
-@record
+@stateful
 class Call:
     method: str
     arguments: FrozenList[object]
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Call)
+            and self.method == other.method
+            and self.arguments == other.arguments
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash((self.method, self.arguments))
 
 
 def call(method: str, *arguments: object) -> Call:
@@ -133,8 +159,10 @@ class CallLog:
 
 
 def _recorded_tests(
-    recordings: Mapping[RepoPath, Recording], *, symbol_ids: Iterable[SymbolId]
-) -> FrozenList[RecordedTest]:
+    recordings: OrderedMapping[RepoPath, Recording],
+    *,
+    symbol_ids: Iterable[SymbolId],
+) -> OrderedSequence[RecordedTest]:
     wanted = FrozenOrderedSet(symbol_ids)
     return FrozenList(
         RecordedTest(
@@ -154,7 +182,7 @@ def _recorded_tests(
 
 
 @final
-@record
+@stateful
 class FakeRecordings:
     log: CallLog
     found: FrozenOrderedDict[RepoPath, Recording]
@@ -166,9 +194,10 @@ class FakeRecordings:
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
-    ) -> FrozenList[RecordedTest]:
-        self.log.add("recorded_tests", FrozenList(symbol_ids))
-        return _recorded_tests(self.found, symbol_ids=symbol_ids)
+    ) -> OrderedSequence[RecordedTest]:
+        wanted = FrozenList(symbol_ids)
+        self.log.add("recorded_tests", wanted)
+        return _recorded_tests(self.found, symbol_ids=wanted)
 
     def synced(self) -> Synced:
         self.log.add("synced")
@@ -186,7 +215,7 @@ class FakeNotes:
     def shared(self) -> FrozenList[Recording]:
         return self._shared
 
-    def put(self, recordings: Sequence[Recording]) -> None:
+    def put(self, recordings: Iterable[Recording]) -> None:
         self._shared = FrozenList((*self._shared, *recordings))
 
 
@@ -197,12 +226,10 @@ class FakeOutcomes:
     def __init__(self) -> None:
         self._observed = FrozenOrderedDict[Key, Observed]()
 
-    def put(self, observed: Mapping[Key, Observed]) -> None:
-        self._observed |= FrozenOrderedDict.of(observed)
+    def put(self, observed: OutcomeValues) -> None:
+        self._observed |= FrozenOrderedDict(observed.items())
 
-    def noted(
-        self, keys: Iterable[Key]
-    ) -> FrozenOrderedDict[Key, Noted | None]:
+    def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
         return FrozenOrderedDict((key, self._observed.get(key)) for key in keys)
 
 
@@ -232,7 +259,7 @@ class FakeTree:
 
 
 @final
-@record
+@stateful
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
@@ -284,7 +311,7 @@ class FakeApplication:
         self._called("check_write", request)
         return self.checked
 
-    def gate(self, committer: Identity, *, notify: bool) -> Decision:
+    def gate(self, committer: Identity, *, notify: Notification) -> Decision:
         self._called("gate", committer, notify)
         return self.decision
 
@@ -297,7 +324,7 @@ class FakeApplication:
         return path.name
 
     def resolve(
-        self, symbols: Sequence[SymbolId]
+        self, symbols: Iterable[SymbolId]
     ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
         self._called("resolve", FrozenList(symbols))
         return self.targets
@@ -310,7 +337,7 @@ class FakeApplication:
         self._called("renew", agent)
         return self.count
 
-    def release(self, agent: AgentName, *, symbols: Sequence[SymbolId]) -> int:
+    def release(self, agent: AgentName, *, symbols: Iterable[SymbolId]) -> int:
         self._called("release", agent, FrozenList(symbols))
         return self.count
 
@@ -331,19 +358,19 @@ class FakeApplication:
         return self.listed
 
     def dependents(
-        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
     ) -> FrozenList[Edge]:
         self._called("dependents", symbol, kinds)
         return self.edges
 
     def dependencies(
-        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
     ) -> FrozenList[Edge]:
         self._called("dependencies", symbol, kinds)
         return self.edges
 
     def impact(
-        self, symbols: Sequence[SymbolId], *, depth: int | None
+        self, symbols: Iterable[SymbolId], *, depth: int | None
     ) -> Impact:
         self._called("impact", FrozenList(symbols), depth)
         return self.reached
@@ -354,7 +381,7 @@ class FakeApplication:
 
 
 @final
-@record
+@stateful
 class FakeOpener:
     application: FakeApplication | None
     log: CallLog = field(default_factory=CallLog)
@@ -364,14 +391,14 @@ class FakeOpener:
         return self.log.calls
 
     def __call__(
-        self, start: Path, *, environment: Mapping[str, str]
+        self, start: Path, *, environment: EnvironmentVariables
     ) -> FakeApplication | None:
         self.log.add("open", start, environment)
         return self.application
 
 
 @final
-@record
+@stateful
 class FakeWorktrees:
     found: FrozenOrderedDict[Path, FakeApplication] = field(
         default_factory=FrozenOrderedDict["Path", FakeApplication]
@@ -395,7 +422,7 @@ def _digest(data: bytes | None) -> Digest | None:
 class FakeWorktree:
     __slots__ = ("_commits", "_files", "_staged", "read_paths", "root")
 
-    def __init__(self, root: Path, files: Mapping[str, str]) -> None:
+    def __init__(self, root: Path, files: OrderedMapping[str, str]) -> None:
         self.root = root
         encoded = FrozenOrderedDict(
             (path, text.encode()) for path, text in files.items()
@@ -434,7 +461,7 @@ class FakeWorktree:
     def read_staged(self, path: str) -> bytes | None:
         return self._staged.get(path)
 
-    def staged_paths(self) -> FrozenList[str]:
+    def staged_paths(self) -> OrderedSequence[str]:
         head = self._revision(HEAD)
         return FrozenList(
             path
@@ -460,15 +487,16 @@ class FakeWorktree:
     ) -> FrozenList[str]:
         return FrozenList(self._files if status is not None else self._staged)
 
-    def contents(self, paths: Sequence[str]) -> FrozenOrderedDict[str, bytes]:
-        self.read_paths = FrozenList((*self.read_paths, *paths))
+    def contents(self, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
+        wanted = FrozenList(paths)
+        self.read_paths = FrozenList((*self.read_paths, *wanted))
         return FrozenOrderedDict(
             (path, data)
-            for path in paths
+            for path in wanted
             if (data := self._files.get(path)) is not None
         )
 
-    def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
+    def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]:
         return FrozenOrderedDict(
             (path, FileStat(mtime_ns=_stamp(data), size=len(data)))
             for path, data in self.contents(paths).items()
@@ -483,7 +511,7 @@ class FakeWorktree:
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
-    ) -> FrozenOrderedDict[RepoPath, FileDigest]:
+    ) -> OrderedMapping[RepoPath, FileDigest]:
         return FrozenOrderedDict(
             (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
             for node in tree.nodes.values()
@@ -509,7 +537,7 @@ class FakeWorktree:
     def merge_base(self, revision: str) -> str | NoMergeBase:
         return str(len(self._commits) - 1) if revision == HEAD else revision
 
-    def changed_paths(self, base: str) -> FrozenList[str]:
+    def changed_paths(self, base: str) -> OrderedSequence[str]:
         old = self._revision(base)
         new = self._revision(HEAD)
         return FrozenList(
@@ -518,7 +546,7 @@ class FakeWorktree:
             if old.get(path) != new.get(path)
         )
 
-    def changed_since(self, commit: str | None) -> FrozenList[str] | None:
+    def changed_since(self, commit: str | None) -> OrderedSequence[str] | None:
         return self.changed_paths(commit) if commit is not None else None
 
 
@@ -581,7 +609,7 @@ class FakeHolds:
         self._holds = kept
         return released
 
-    def holds_for(self, agent: AgentName) -> FrozenList[Held]:
+    def holds_for(self, agent: AgentName) -> OrderedSequence[Held]:
         return FrozenList(held for held in self._holds if held.agent == agent)
 
     def active(self) -> FrozenList[Held]:
@@ -643,8 +671,8 @@ class FakeGraph:
         return True
 
     def stale(
-        self, present: Mapping[str, FileStat]
-    ) -> FrozenOrderedDict[str, FileStat]:
+        self, present: OrderedMapping[str, FileStat]
+    ) -> OrderedMapping[str, FileStat]:
         return FrozenOrderedDict(
             (path, stat)
             for path, stat in present.items()
@@ -652,7 +680,10 @@ class FakeGraph:
         )
 
     def store(
-        self, present: Mapping[str, FileStat], *, read: Sequence[ReadFile]
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        read: Iterable[ReadFile],
     ) -> SyncReport:
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(
@@ -662,7 +693,7 @@ class FakeGraph:
         )
         return SyncReport(files=len(present), parsed=len(fresh), removed=0)
 
-    def symbols(self) -> FrozenList[Symbol]:
+    def symbols(self) -> OrderedSequence[Symbol]:
         return FrozenList(
             symbol
             for file in self._files.values()
@@ -671,11 +702,11 @@ class FakeGraph:
         )
 
     def stored_symbols(self) -> FrozenList[Symbol]:
-        return self.symbols()
+        return FrozenList(self.symbols())
 
     def symbols_by_id(
-        self, symbol_ids: Sequence[SymbolId]
-    ) -> FrozenOrderedDict[SymbolId, Symbol]:
+        self, symbol_ids: Iterable[SymbolId]
+    ) -> OrderedMapping[SymbolId, Symbol]:
         wanted = FrozenOrderedSet(symbol_ids)
         return FrozenOrderedDict(
             (symbol.id, symbol)
@@ -712,16 +743,18 @@ class FakeGraph:
         )
         return import_rows(
             imported,
-            names=(),
+            names=FrozenList(),
             files=FrozenList(file.path for file in self._files.values()),
             packages=packages,
         )
 
     def environment(
-        self, listing: Sequence[str], *, scan: Callable[[], Environment]
+        self, listing: Iterable[str], *, scan: Callable[[], Environment]
     ) -> Environment:
         match self._environment:
-            case Environment(listing=kept) as found if kept == listing:
+            case Environment(listing=kept) as found if kept == FrozenList(
+                listing
+            ):
                 return found
             case _:
                 scanned = scan()
@@ -732,7 +765,8 @@ class FakeGraph:
         return Synced(
             index=self._stamp,
             files=FrozenOrderedDict(
-                (path, file.hash) for path, file in self._files.items()
+                (SyncedFilePath(path), Digest(file.hash))
+                for path, file in self._files.items()
             ),
         )
 
@@ -778,37 +812,43 @@ class FakeGraph:
         )
 
     def edges_to(
-        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
-    ) -> FrozenList[Edge]:
+        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+    ) -> OrderedSequence[Edge]:
+        allowed = FrozenOrderedSet(kinds) if kinds is not None else None
         return FrozenList(
             edge
             for edge in self._edges
-            if edge.dst == symbol_id and (kinds is None or edge.kind in kinds)
+            if edge.dst == symbol_id
+            and (allowed is None or edge.kind in allowed)
         )
 
     def edges_from(
-        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
-    ) -> FrozenList[Edge]:
+        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+    ) -> OrderedSequence[Edge]:
+        allowed = FrozenOrderedSet(kinds) if kinds is not None else None
         return FrozenList(
             edge
             for edge in self._edges
-            if edge.src == symbol_id and (kinds is None or edge.kind in kinds)
+            if edge.src == symbol_id
+            and (allowed is None or edge.kind in allowed)
         )
 
     def _walked(self, walk: Walk, depth: int | None) -> Walk:
         if not walk.frontier:
             return walk
         reached = FrozenOrderedDict(
-            (each, self.edges_to(each)) for each in walk.frontier
+            (each, FrozenList(self.edges_to(each))) for each in walk.frontier
         )
         return self._walked(step(walk, uses=reached, depth=depth), depth)
 
     def impact(
-        self, symbol_ids: Sequence[SymbolId], *, depth: int | None = None
+        self, symbol_ids: Iterable[SymbolId], *, depth: int | None = None
     ) -> FrozenOrderedDict[SymbolId, int]:
-        return self._walked(start_walk(symbol_ids, depth=depth), depth).reached
+        return self._walked(
+            start_walk(FrozenList(symbol_ids), depth=depth), depth
+        ).reached
 
-    def record(self, _run: str, /, *, recordings: Sequence[Recording]) -> None:
+    def record(self, _run: str, /, *, recordings: Iterable[Recording]) -> None:
         self._recordings = FrozenOrderedDict((
             *self._recordings.items(),
             *((each.test, each) for each in recordings),
@@ -825,7 +865,7 @@ class FakeGraph:
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
-    ) -> FrozenList[RecordedTest]:
+    ) -> OrderedSequence[RecordedTest]:
         return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
@@ -848,11 +888,16 @@ class RecordedIndex:
 EMPTY_INDEX: Final = RecordedIndex(data=b"")
 
 
+class IndexPresence(Enum):
+    PRESENT = "present"
+    MISSING = "missing"
+
+
 @final
-@record
+@stateful
 class FakeIndex:
     stored: IndexContents
-    present: bool = True
+    presence: IndexPresence = IndexPresence.PRESENT
     stamped: str = INDEX_STAMP
     failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
@@ -868,7 +913,7 @@ class FakeIndex:
         return self.mounted
 
     def dependency_indexes(
-        self, dependencies: Sequence[Dependency], /
+        self, dependencies: Iterable[Dependency], /
     ) -> IndexedDependencies:
         return FrozenOrderedDict(
             (each.name, meta)
@@ -877,7 +922,9 @@ class FakeIndex:
         )
 
     def built(self) -> IndexMeta | None:
-        return self.stored.meta if self.present else None
+        return (
+            self.stored.meta if self.presence is IndexPresence.PRESENT else None
+        )
 
     def contents(self) -> IndexContents:
         return self.stored

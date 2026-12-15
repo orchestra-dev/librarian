@@ -6,11 +6,15 @@ lazy from collections.abc import Callable
 from pydantic import TypeAdapter
 from pygit2 import Repository, discover_repository
 from std.collections import FrozenList
+from std.effect import threaded
 from std.record import record
+from std.result import value
 
+from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
+from tools._files import glob_paths
 
-ROOT: Final = Path(__file__).resolve().parent.parent
+ROOT: Final = value(run(threaded(Path(__file__).resolve))).parent.parent
 REPOS: Final = ROOT / "tests/data/repos"
 INDEXES: Final = ROOT / "tests/data/indexes"
 RERECORD: Final = "uv run python -m tools.record_indexes"
@@ -49,23 +53,32 @@ def _ignored(repo: Path) -> Callable[[Path], bool]:
     match discover_repository(str(repo)):
         case str(found):
             repository = Repository(found)
-            return lambda path: repository.path_is_ignored(
-                path.relative_to(repo).as_posix()
-            )
+
+            def ignored(path: Path) -> bool:
+                return repository.path_is_ignored(
+                    path.relative_to(repo).as_posix()
+                )
+
+            return ignored
         case _:
-            return lambda _: False
+
+            def no_ignored(_: Path) -> bool:
+                return False
+
+            return no_ignored
 
 
 def repo_files(repo: Path) -> FrozenList[Path]:
     ignored = _ignored(repo)
+    paths = value(run(glob_paths(repo, "**/*")))
+
+    def relative(path: Path) -> str:
+        return path.relative_to(repo).as_posix()
+
     return FrozenList(
         sorted(
-            (
-                path
-                for path in repo.rglob("*")
-                if path.is_file() and not ignored(path)
-            ),
-            key=lambda path: path.relative_to(repo).as_posix(),
+            (path for path in paths if path.is_file() and not ignored(path)),
+            key=relative,
         )
     )
 

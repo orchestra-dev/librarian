@@ -3,16 +3,17 @@ from hashlib import sha256
 from itertools import accumulate
 from json import dumps
 from typing import Final, assert_never, final
-lazy from collections.abc import Container, Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.imports import CURRENT, search_roots
 from librarian.core.keys import Key
 from librarian.core.selection import PACKAGE_INIT
 from librarian.core.tree import ROOT, Directory, RepoPath, Segment
+lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.imports import ModuleLayout
 lazy from librarian.core.keys import Snapshot
 
@@ -58,7 +59,7 @@ class Presence(StrEnum):
     ABSENT = auto()
 
 
-def _upward(directory: RepoPath) -> FrozenList[RepoPath]:
+def _upward(directory: RepoPath) -> OrderedSequence[RepoPath]:
     return FrozenList(
         RepoPath(parts=FrozenList(directory.parts[:depth]))
         for depth in range(len(directory.parts), -1, -1)
@@ -122,6 +123,10 @@ def _forms(path: RepoPath) -> FrozenList[RepoPath]:
     ))
 
 
+def _depth(path: RepoPath) -> int:
+    return len(path.parts)
+
+
 def _shadows(
     importer: RepoPath, *, target: RepoPath, layout: ModuleLayout
 ) -> FrozenList[RepoPath]:
@@ -131,7 +136,7 @@ def _shadows(
     matched = FrozenList(root for root in roots if _under(target, root=root))
     if not matched:
         return FrozenList()
-    root = max(matched, key=lambda each: len(each.parts))
+    root = max(matched, key=_depth)
     module = _module(target, root=root)
     if not module:
         return FrozenList()
@@ -150,7 +155,7 @@ def _shadows(
 
 def _import_shadows(
     importer: RepoPath, *, snapshot: Snapshot
-) -> FrozenOrderedDict[RepoPath, FrozenList[RepoPath]]:
+) -> OrderedMapping[RepoPath, FrozenList[RepoPath]]:
     files = snapshot.graph.files
     return FrozenOrderedDict(
         (target, _shadows(importer, target=target, layout=files.modules))
@@ -159,10 +164,10 @@ def _import_shadows(
 
 
 def _observed(
-    shadows: Mapping[RepoPath, FrozenList[RepoPath]],
+    shadows: OrderedMapping[RepoPath, FrozenList[RepoPath]],
     *,
-    observed: Container[RepoPath],
-) -> FrozenList[RepoPath]:
+    observed: OrderedSet[RepoPath],
+) -> OrderedSequence[RepoPath]:
     return FrozenList(
         path
         for target, paths in shadows.items()
@@ -172,7 +177,10 @@ def _observed(
 
 
 def _presence(
-    path: RepoPath, *, files: Container[RepoPath], trees: Container[RepoPath]
+    path: RepoPath,
+    *,
+    files: OrderedMapping[RepoPath, FileDigest],
+    trees: OrderedSet[RepoPath],
 ) -> Presence:
     if path in files:
         return Presence.FILE
@@ -192,7 +200,9 @@ def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
 def _probe(
     lookup: Lookup,
     *,
-    shadows: Mapping[RepoPath, Mapping[RepoPath, FrozenList[RepoPath]]],
+    shadows: OrderedMapping[
+        RepoPath, OrderedMapping[RepoPath, FrozenList[RepoPath]]
+    ],
     snapshot: Snapshot,
 ) -> Probe:
     match lookup:
@@ -217,8 +227,10 @@ def _probe(
 def _lookup_digest(
     lookup: Lookup,
     *,
-    shadows: Mapping[RepoPath, Mapping[RepoPath, FrozenList[RepoPath]]],
-    trees: Container[RepoPath],
+    shadows: OrderedMapping[
+        RepoPath, OrderedMapping[RepoPath, FrozenList[RepoPath]]
+    ],
+    trees: OrderedSet[RepoPath],
     snapshot: Snapshot,
 ) -> Key:
     found = sorted(
@@ -230,8 +242,8 @@ def _lookup_digest(
 
 
 def lookup_digests(
-    lookups: Sequence[Lookup], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Lookup, Key]:
+    lookups: Iterable[Lookup], *, snapshot: Snapshot
+) -> OrderedMapping[Lookup, Key]:
     unique = FrozenOrderedSet(lookups)
     importers = FrozenOrderedSet(
         importer
@@ -243,7 +255,7 @@ def lookup_digests(
         (importer, _import_shadows(importer, snapshot=snapshot))
         for importer in importers
     )
-    trees = snapshot.trees
+    trees = snapshot.trees.keys()
     return FrozenOrderedDict(
         (
             lookup,

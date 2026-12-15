@@ -1,12 +1,14 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core.graph import SymbolImport, file_imports
 from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
     ImportedPath,
+    ImportFilePath,
     ImportUsers,
     UsedBy,
     imported_paths,
@@ -14,7 +16,7 @@ from librarian.core.imports import (
 )
 from librarian.core.languages import parser_for
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
-from librarian.core.selection import FileImport
+from librarian.core.selection import FileImport, ImportPath
 from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
 from tests.support import manifest_of, repo_path, source_of, symbol
@@ -212,9 +214,9 @@ def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
     reach = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
         ("a.py", FrozenOrderedSet[str](("b.py",))),
     ))
-    assert file_imports(names, reach=reach) == FrozenList((
-        FileImport(path="a.py", target="a.py"),
-        FileImport(path="a.py", target="b.py"),
+    assert file_imports(FrozenList(names), reach=reach) == FrozenList((
+        FileImport(path=ImportPath("a.py"), target="a.py"),
+        FileImport(path=ImportPath("a.py"), target="b.py"),
     ))
 
 
@@ -235,12 +237,12 @@ def test_aliased_module_imports_link_their_module_files() -> None:
         files=FILES,
         packages=NO_PACKAGES,
     ).reach
-    assert file_imports((), reach=reach) == FrozenList((
-        FileImport(path=path, target="pkg/src/pkg/__init__.py"),
-        FileImport(path=path, target="pkg/src/pkg/a.py"),
-        FileImport(path=path, target="pkg/src/pkg/b.py"),
-        FileImport(path=path, target="pkg/src/pkg/sub/__init__.py"),
-        FileImport(path=path, target="pkg/src/pkg/sub/c.py"),
+    assert file_imports(FrozenList(), reach=reach) == FrozenList((
+        FileImport(path=ImportPath(path), target="pkg/src/pkg/__init__.py"),
+        FileImport(path=ImportPath(path), target="pkg/src/pkg/a.py"),
+        FileImport(path=ImportPath(path), target="pkg/src/pkg/b.py"),
+        FileImport(path=ImportPath(path), target="pkg/src/pkg/sub/__init__.py"),
+        FileImport(path=ImportPath(path), target="pkg/src/pkg/sub/c.py"),
     ))
 
 
@@ -249,10 +251,13 @@ def test_imported_paths_name_each_candidate_once() -> None:
     users = UsedBy(symbols=FrozenOrderedSet((symbol("a.py::<toplevel>"),)))
     assert found == FrozenList((
         ImportedPath(
-            path="a.py", target="b.py", anchor=Anchor.SOURCES, users=users
+            path=ImportFilePath("a.py"),
+            target="b.py",
+            anchor=Anchor.SOURCES,
+            users=users,
         ),
         ImportedPath(
-            path="a.py",
+            path=ImportFilePath("a.py"),
             target="b/__init__.py",
             anchor=Anchor.SOURCES,
             users=users,
@@ -296,7 +301,7 @@ fn plain() {}
 """
 
 
-def _users(path: str, source: str) -> FrozenOrderedDict[str, ImportUsers]:
+def _users(path: str, source: str) -> OrderedMapping[str, ImportUsers]:
     return FrozenOrderedDict(
         (found.target, found.users)
         for found in imported_paths(source_of(path, source=source.encode()))

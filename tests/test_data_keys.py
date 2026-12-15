@@ -1,7 +1,13 @@
 from dataclasses import replace
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 
 from librarian.core import units
 from librarian.core.declarations import (
@@ -25,6 +31,7 @@ from librarian.core.units import (
     EveryMutation,
     Mutant,
     Recorded,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -137,7 +144,11 @@ def _snapshot(
     )
     return Snapshot(
         tree=tree,
-        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=EDGES),
+        graph=Graph.of(
+            import_graph(FrozenList(), tree=tree),
+            symbols=found,
+            edges=FrozenList(EDGES),
+        ),
         files=FrozenOrderedDict(
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
@@ -153,7 +164,7 @@ def _snapshot(
 
 PYTEST: Final = Check(
     tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
-    rule=RuleTool(id="pytest"),
+    rule=RuleTool(id=RuleId("pytest")),
     config=FrozenList(),
     reach=Recorded(),
 )
@@ -169,7 +180,7 @@ def _test(snapshot: Snapshot, name: str) -> Unit:
     return Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
 
 
-def _keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
     found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
     return FrozenOrderedDict(
@@ -179,7 +190,7 @@ def _keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
 
 def _rekeyed(
     *edits: tuple[str, str], declarations: Declarations = DECLARED
-) -> FrozenList[str]:
+) -> OrderedSequence[str]:
     before = _keys(_snapshot(declarations=declarations))
     after = _keys(_snapshot(*edits, declarations=declarations))
     return FrozenList(

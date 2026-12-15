@@ -1,5 +1,5 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 import pytest
 from hypothesis import example, given, strategies
@@ -19,13 +19,18 @@ from librarian.core.tree import InvalidPath, RepoPath, Segment
 from librarian.shell.wire import WireId
 from tests.support import repo_path, symbol
 
+
+def _is_segment(text: str) -> bool:
+    return text not in {".", ".."}
+
+
 SURROGATES: Final = ("Cs",)
 SEGMENTS: Final = strategies.text(
     strategies.characters(
         exclude_characters="/:", exclude_categories=SURROGATES
     ),
     min_size=1,
-).filter(lambda text: text not in {".", ".."})
+).filter(_is_segment)
 NAMES: Final = strategies.text(
     strategies.one_of(
         strategies.just(":"),
@@ -38,7 +43,7 @@ NAMES: Final = strategies.text(
 IDS: Final = TypeAdapter(WireId)
 
 
-def _id(segments: Sequence[str], names: Sequence[str]) -> SymbolId:
+def _id(segments: Iterable[str], names: Iterable[str]) -> SymbolId:
     return SymbolId(
         path=RepoPath(
             parts=FrozenList(Segment(segment) for segment in segments)
@@ -53,7 +58,7 @@ def _id(segments: Sequence[str], names: Sequence[str]) -> SymbolId:
 @example(FrozenList(("a.py",)), FrozenList((":b",)))
 @example(FrozenList(("a.py",)), FrozenList())
 def test_a_symbol_id_prints_and_parses_back(
-    segments: Sequence[str], names: Sequence[str]
+    segments: Iterable[str], names: Iterable[str]
 ) -> None:
     found = _id(segments, names)
     assert parse_symbol_id(str(found)) == found

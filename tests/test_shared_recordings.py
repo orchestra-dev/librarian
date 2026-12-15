@@ -1,11 +1,11 @@
 from dataclasses import replace
 from typing import Final
-lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSequence
 
 from librarian.core import units
 from librarian.core.keys import Version
@@ -14,6 +14,7 @@ from librarian.core.units import (
     Check,
     Composed,
     Recorded,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -28,7 +29,7 @@ from librarian.shell.application import (
 )
 from librarian.shell.infrastructure.notes import KINDS, sync
 from librarian.shell.interfaces.library import Keys
-from tests.program import librarian_at, make_repo, write_index
+from tests.program import RepoIndex, librarian_at, make_repo, write_index
 from tests.scip_fixtures import billing_index
 from tests.support import FakeCode, commit, entry, symbol
 lazy from librarian.core.reaches import UnitKey
@@ -38,13 +39,13 @@ HEADS: Final = "refs/heads/*:refs/heads/*"
 TEST_FILE: Final = "tests/test_billing.py"
 PYTEST: Final = Check(
     tool=Tool(name=ToolName("pytest"), version=Version("9")),
-    rule=RuleTool(id="pytest"),
+    rule=RuleTool(id=RuleId("pytest")),
     config=FrozenList(),
     reach=Recorded(),
 )
 MUTMUT: Final = Check(
     tool=Tool(name=ToolName("mutmut"), version=Version("3")),
-    rule=RuleTool(id="mutmut"),
+    rule=RuleTool(id=RuleId("mutmut")),
     config=FrozenList(),
     reach=Composed(by=PYTEST),
 )
@@ -61,13 +62,15 @@ RAN: Final = FrozenList((
 SHARED_REMOTE: Final = "shared"
 
 
-def _codes(repo: Path, ran: Sequence[FakeCode]) -> FrozenList[FakeCode]:
+def _codes(
+    repo: Path, ran: OrderedSequence[FakeCode]
+) -> OrderedSequence[FakeCode]:
     return FrozenList(
         replace(code, co_filename=str(repo / code.co_filename)) for code in ran
     )
 
 
-def _record(repo: Path, ran: Sequence[FakeCode] = RAN) -> None:
+def _record(repo: Path, ran: OrderedSequence[FakeCode] = RAN) -> None:
     librarian = librarian_at(repo)
     found = recorded(
         librarian,
@@ -75,7 +78,7 @@ def _record(repo: Path, ran: Sequence[FakeCode] = RAN) -> None:
             modules=FrozenList((
                 ModuleRun(
                     path=repo / TEST_FILE,
-                    codes=_codes(repo, IMPORTED),
+                    codes=FrozenList(_codes(repo, IMPORTED)),
                     opened=FrozenOrderedSet(),
                 ),
             )),
@@ -84,7 +87,7 @@ def _record(repo: Path, ran: Sequence[FakeCode] = RAN) -> None:
                     path=repo / TEST_FILE,
                     test="test_amount",
                     case=None,
-                    codes=_codes(repo, ran),
+                    codes=FrozenList(_codes(repo, ran)),
                     opened=FrozenOrderedSet(),
                 ),
             )),
@@ -136,7 +139,7 @@ def _synced(repo: Path) -> None:
 def test_recording_and_sharing_runs_changes_no_key(
     repo: Path, tmp_path: Path
 ) -> None:
-    commit(make_repo(repo, with_index=False), "tests")
+    commit(make_repo(repo, index=RepoIndex.OMITTED), "tests")
     shared = tmp_path / "shared.git"
     _ = init_repository(shared, bare=True)
     ours = _sharing(_clone(repo, tmp_path / "ours"), shared=shared)

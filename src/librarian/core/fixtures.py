@@ -1,7 +1,14 @@
+from enum import Enum, auto
 from typing import Final, final
-lazy from collections.abc import Iterator, Mapping, Sequence
+lazy from collections.abc import Iterator
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 from tree_sitter import Node
 
@@ -58,10 +65,15 @@ class FixtureSites:
 
 
 @final
-@record
 class FunctionSyntax:
-    symbol: Function
-    node: Node
+    def __init__(self, *, symbol: Function, node: Node) -> None:
+        self.symbol = symbol
+        self.node = node
+
+
+class FixtureUse(Enum):
+    REQUESTED = auto()
+    AUTOMATIC = auto()
 
 
 @final
@@ -69,7 +81,7 @@ class FunctionSyntax:
 class Declared:
     fixture: Fixture
     scope: SymbolId
-    autouse: bool
+    use: FixtureUse
 
 
 NO_SITES: Final = FixtureSites(fixtures=FrozenList(), requests=FrozenList())
@@ -83,7 +95,7 @@ def _expression(decorator: Node) -> Node | None:
             return None
 
 
-def _decorations(definition: Node) -> FrozenList[Node]:
+def _decorations(definition: Node) -> OrderedSequence[Node]:
     match definition.parent:
         case Node(type=kind) as parent if kind == DECORATED:
             return FrozenList(
@@ -127,7 +139,7 @@ def _keyword(argument: Node) -> tuple[str, Node] | None:
             return None
 
 
-def _keywords(expression: Node) -> FrozenOrderedDict[str, Node]:
+def _keywords(expression: Node) -> OrderedMapping[str, Node]:
     return FrozenOrderedDict(
         found
         for argument in _arguments(expression)
@@ -147,7 +159,7 @@ def _string(node: Node | None) -> str | None:
             return None
 
 
-def _marked(expressions: Sequence[Node]) -> FrozenList[str]:
+def _marked(expressions: OrderedSequence[Node]) -> OrderedSequence[str]:
     return FrozenList(
         name
         for expression in expressions
@@ -183,7 +195,7 @@ def _parameter_name(parameter: Node) -> str | None:
             return None
 
 
-def _parameters(function: Node) -> FrozenList[str]:
+def _parameters(function: Node) -> OrderedSequence[str]:
     parameters = function.child_by_field_name("parameters")
     if parameters is None:
         return FrozenList()
@@ -195,7 +207,7 @@ def _parameters(function: Node) -> FrozenList[str]:
 
 
 def _definitions(
-    root: Node, *, kind: str, named: Mapping[Position, Symbol]
+    root: Node, *, kind: str, named: OrderedMapping[Position, Function | Class]
 ) -> Iterator[tuple[Node, Symbol]]:
     return (
         (node, found)
@@ -205,7 +217,9 @@ def _definitions(
     )
 
 
-def _named(node: Node, *, named: Mapping[Position, Symbol]) -> Symbol | None:
+def _named(
+    node: Node, *, named: OrderedMapping[Position, Function | Class]
+) -> Symbol | None:
     name = node.child_by_field_name("name")
     return named.get(start_of(name)) if name is not None else None
 
@@ -224,7 +238,9 @@ def _declared(function: FunctionSyntax, *, decorator: Node) -> Declared:
             name=_string(keywords.get("name")) or found.id.name,
         ),
         scope=_scope(found),
-        autouse=autouse is not None and text(autouse) == "True",
+        use=FixtureUse.AUTOMATIC
+        if autouse is not None and text(autouse) == "True"
+        else FixtureUse.REQUESTED,
     )
 
 
@@ -236,7 +252,7 @@ def _is_hook(function: Function) -> bool:
             return False
 
 
-def _module_marks(root: Node) -> FrozenList[str]:
+def _module_marks(root: Node) -> OrderedSequence[str]:
     return _marked(
         FrozenList(
             node for marks in _marks_assigned(root) for node in preorder(marks)
@@ -266,7 +282,7 @@ def _assigned_marks(assignment: Node) -> Node | None:
 
 
 def _enclosing(
-    scope: SymbolId | None, *, symbols: Mapping[SymbolId, Symbol]
+    scope: SymbolId | None, *, symbols: OrderedMapping[SymbolId, Symbol]
 ) -> FrozenList[SymbolId]:
     match symbols.get(scope) if scope is not None else None:
         case Class(id=found, parent=parent):
@@ -276,17 +292,17 @@ def _enclosing(
 
 
 def _applied(
-    declared: Sequence[Declared],
+    declared: OrderedSequence[Declared],
     *,
     scope: SymbolId,
-    marks: Sequence[str],
+    marks: OrderedSequence[str],
 ) -> FrozenList[str]:
     return FrozenList((
         *marks,
         *(
             each.fixture.name
             for each in declared
-            if each.autouse and each.scope == scope
+            if each.use is FixtureUse.AUTOMATIC and each.scope == scope
         ),
     ))
 
@@ -294,8 +310,8 @@ def _applied(
 def _requested(
     function: FunctionSyntax,
     *,
-    applied: Mapping[SymbolId, Sequence[str]],
-    symbols: Mapping[SymbolId, Symbol],
+    applied: OrderedMapping[SymbolId, FrozenList[str]],
+    symbols: OrderedMapping[SymbolId, Symbol],
 ) -> FrozenList[str]:
     found = function.symbol
     if not found.id.name.startswith(TEST_FUNCTION):
@@ -389,7 +405,7 @@ def _resolution(
 def _resolved(
     request: FixtureRequest,
     *,
-    defined: Mapping[tuple[RepoPath, str], SymbolId],
+    defined: OrderedMapping[tuple[RepoPath, str], SymbolId],
     tree: FileTree,
 ) -> SymbolId | None:
     return next(
@@ -406,11 +422,11 @@ def _resolved(
 
 
 def fixture_edges(
-    requests: Sequence[FixtureRequest],
+    requests: OrderedSequence[FixtureRequest],
     *,
-    fixtures: Sequence[Fixture],
+    fixtures: OrderedSequence[Fixture],
     tree: FileTree,
-) -> FrozenList[Edge]:
+) -> OrderedSequence[Edge]:
     defined = FrozenOrderedDict(
         ((fixture.id.path, fixture.name), fixture.id) for fixture in fixtures
     )

@@ -1,8 +1,12 @@
 from typing import assert_never, final
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 lazy from std.collections import OrderedSet
 
 from librarian.core.closures import (
@@ -120,7 +124,7 @@ def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
 
 def _declared_targets(
     reached: Iterable[SymbolId], *, snapshot: Snapshot
-) -> FrozenOrderedSet[Target]:
+) -> OrderedSet[Target]:
     declared = snapshot.declarations.reads
     return FrozenOrderedSet(
         target for symbol in reached for target in declared.get(symbol, ())
@@ -176,7 +180,7 @@ def _data_probe(
     )
 
 
-def _anchors(directory: RepoPath) -> FrozenList[RepoPath]:
+def _anchors(directory: RepoPath) -> OrderedSequence[RepoPath]:
     parts = directory.parts
     return FrozenList(
         RepoPath(parts=FrozenList(parts[:end])) for end in range(len(parts) + 1)
@@ -212,7 +216,7 @@ def _below(node: Directory | File) -> FrozenList[Directory | File]:
             assert_never(node)
 
 
-def _data_names(snapshot: Snapshot) -> FrozenOrderedSet[str]:
+def _data_names(snapshot: Snapshot) -> OrderedSet[str]:
     nodes = snapshot.tree.nodes
     return FrozenOrderedSet(
         str(name)
@@ -234,7 +238,7 @@ def _quoted(literals: Iterable[str], *, names: OrderedSet[str]) -> bool:
 
 def _literal_pairs(
     reached: Iterable[SymbolId], *, reach: Reach
-) -> FrozenOrderedSet[tuple[RepoPath, str]]:
+) -> OrderedSet[tuple[RepoPath, str]]:
     literals, names = reach.snapshot.literals, reach.names
     return FrozenOrderedSet(
         (RepoPath(parts=FrozenList(symbol.path.parts[:-1])), literal)
@@ -245,18 +249,46 @@ def _literal_pairs(
 
 
 @final
-@record
 class Reach:
-    snapshot: Snapshot
-    forward: Closures
-    backward: Closures
-    paths: FrozenOrderedDict[RepoPath, int]
-    names: FrozenOrderedSet[str]
-    declaring: int
-    quoting: int
-    covering: FrozenOrderedDict[Target, int]
-    modules: int
-    running: int
+    def __init__(self, snapshot: Snapshot) -> None:
+        tree, graph = snapshot.tree, snapshot.graph
+        order = FrozenList(stored_ids(graph))
+        forward = closures(
+            order, links=relation_links(Followed(), tree=tree, graph=graph)
+        )
+        names = _data_names(snapshot)
+        declared = snapshot.declarations.reads
+        self.snapshot = snapshot
+        self.forward = forward
+        self.backward = closures(order, links=preceding(graph))
+        self.paths = by_path(forward)
+        self.names = names
+        self.declaring = own(declared, closures=forward)
+        self.quoting = own(
+            FrozenList(
+                symbol
+                for symbol, literals in snapshot.literals.items()
+                if _quoted(literals, names=names)
+            ),
+            closures=forward,
+        )
+        self.covering = FrozenOrderedDict(
+            (target, _covered(target, closures=forward))
+            for targets in declared.values()
+            for target in targets
+        )
+        self.modules = own(
+            FrozenList(each for each in order if each.qualname == TOPLEVEL),
+            closures=forward,
+        )
+        self.running = own(
+            FrozenList(
+                each.id
+                for each in graph.by_id.values()
+                if isinstance(each, TopLevel) and each.body != NO_CODE
+            ),
+            closures=forward,
+        )
 
 
 def _covered(target: Target, *, closures: Closures) -> int:
@@ -275,58 +307,14 @@ def _covered(target: Target, *, closures: Closures) -> int:
             )
 
 
-def reach_of(snapshot: Snapshot) -> Reach:
-    tree, graph = snapshot.tree, snapshot.graph
-    order = FrozenList(stored_ids(graph))
-    forward = closures(
-        order, links=relation_links(Followed(), tree=tree, graph=graph)
-    )
-    paths = by_path(forward)
-    names = _data_names(snapshot)
-    declared = snapshot.declarations.reads
-    return Reach(
-        snapshot=snapshot,
-        forward=forward,
-        backward=closures(order, links=preceding(graph)),
-        paths=paths,
-        names=names,
-        declaring=own(declared, closures=forward),
-        quoting=own(
-            FrozenList(
-                symbol
-                for symbol, literals in snapshot.literals.items()
-                if _quoted(literals, names=names)
-            ),
-            closures=forward,
-        ),
-        covering=FrozenOrderedDict(
-            (target, _covered(target, closures=forward))
-            for targets in declared.values()
-            for target in targets
-        ),
-        modules=own(
-            FrozenList(each for each in order if each.qualname == TOPLEVEL),
-            closures=forward,
-        ),
-        running=own(
-            FrozenList(
-                each.id
-                for each in graph.by_id.values()
-                if isinstance(each, TopLevel) and each.body != NO_CODE
-            ),
-            closures=forward,
-        ),
-    )
-
-
-def closure_paths(mask: int, *, reach: Reach) -> FrozenOrderedSet[RepoPath]:
+def closure_paths(mask: int, *, reach: Reach) -> OrderedSet[RepoPath]:
     return FrozenOrderedSet(
         path for path, symbols in reach.paths.items() if symbols & mask
     )
 
 
 def test_reads(
-    seeds: Sequence[Selection], *, reach: Reach
+    seeds: OrderedSequence[Selection], *, reach: Reach
 ) -> FrozenList[Read | ImportProbes | Probe]:
     snapshot = reach.snapshot
     grown, mask = _reached(FrozenOrderedSet(seeds), reach=reach)
@@ -354,8 +342,10 @@ def test_reads(
             aspect=Aspect.BODY,
         ),
         ImportProbes(
-            importers=closure_paths(mask, reach=reach),
-            observed=closure_paths(mask & ~silent, reach=reach),
+            importers=FrozenOrderedSet(closure_paths(mask, reach=reach)),
+            observed=FrozenOrderedSet(
+                closure_paths(mask & ~silent, reach=reach)
+            ),
         ),
         _data_probe(pairs, found=named, snapshot=snapshot),
         *(

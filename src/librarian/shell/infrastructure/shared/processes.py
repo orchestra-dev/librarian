@@ -1,13 +1,26 @@
+from asyncio import create_subprocess_exec
+from enum import Enum, auto
+from locale import getpreferredencoding
 from os import environ
-from subprocess import PIPE, run
+from subprocess import PIPE, CalledProcessError
 from typing import Final, final
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import effect
 from std.record import record
+from std.result import Ok, value
+
+from librarian.shell.runtime import run
 
 DIAGNOSTIC_FD: Final = 2
+
+
+@final
+class ProcessOutput(Enum):
+    CAPTURE = auto()
+    DIAGNOSTIC = auto()
 
 
 @final
@@ -16,23 +29,42 @@ class Process:
     arguments: FrozenList[str]
     cwd: Path
     environment: FrozenOrderedDict[str, str]
-    captured: bool
+    output: ProcessOutput
 
     @property
     def stdout(self) -> int:
-        return PIPE if self.captured else DIAGNOSTIC_FD
+        return PIPE if self.output is ProcessOutput.CAPTURE else DIAGNOSTIC_FD
 
 
 type Start = Callable[[Process], str]
 
 
-def start_process(process: Process) -> str:
-    finished = run(
-        process.arguments,
+@effect
+async def _start(process: Process) -> Ok[str]:
+    child = await create_subprocess_exec(
+        *process.arguments,
         cwd=process.cwd,
-        check=True,
         stdout=process.stdout,
-        text=True,
         env=FrozenOrderedDict.of(environ) | process.environment,
     )
-    return finished.stdout or ""
+    try:
+        stdout, _ = await child.communicate()
+    finally:
+        if child.returncode is None:
+            child.kill()
+            _ = await child.wait()
+    output = (
+        stdout
+        .decode(getpreferredencoding(do_setlocale=False))
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        if process.output is ProcessOutput.CAPTURE
+        else None
+    )
+    if status := child.returncode:
+        raise CalledProcessError(status, process.arguments, output=output)
+    return Ok(output or "")
+
+
+def start_process(process: Process) -> str:
+    return value(run(_start(process)))

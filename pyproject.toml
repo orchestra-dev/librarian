@@ -118,7 +118,11 @@ ignore_imports = [
 ]
 
 [tool.standards]
+pure = ["std.codec.json", "std.codec.toml"]
 interfaces = [
+    "librarian.core.digests",
+    "librarian.core.holds",
+    "librarian.shell.interfaces.digests",
     "librarian.shell.interfaces.library",
     "librarian.shell.python_symbols",
     "librarian.core.observations",

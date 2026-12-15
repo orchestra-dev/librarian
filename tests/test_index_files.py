@@ -1,14 +1,16 @@
-from dataclasses import field, replace
+from dataclasses import replace
 from fcntl import LOCK_EX, flock
+from functools import partial
 from os import utime
 from pathlib import Path
 from shlex import join, split
 from sys import executable
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+lazy from std.collections import OrderedMapping
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
@@ -19,6 +21,11 @@ from librarian.core.indexers import (
     BuildSources,
     FailedBuild,
     IndexPlan,
+    JavaScript,
+    PythonSearchPath,
+    PythonSourcePath,
+    TsconfigPresence,
+    UvLockPresence,
     plan,
 )
 from librarian.core.keys import Version
@@ -49,7 +56,10 @@ from librarian.shell.infrastructure.index import (
     TsconfigFile,
     TsconfigOptions,
 )
-from librarian.shell.infrastructure.shared.processes import Process
+from librarian.shell.infrastructure.shared.processes import (
+    Process,
+    ProcessOutput,
+)
 from tests.fakes import CallLog, call
 from tests.scip_fixtures import (
     CALLER,
@@ -82,6 +92,10 @@ class Invoice:
     def total(self, items: Ids) -> int:
         return sum(str(item) for item in items)
 """
+
+
+def _no_sources() -> BuildSources:
+    return NO_SOURCES
 
 
 @final
@@ -127,7 +141,7 @@ def _files(tmp_path: Path) -> IndexFiles:
 
 
 def _starter(
-    tmp_path: Path, replies: Mapping[Process, Reply] | None = None
+    tmp_path: Path, replies: OrderedMapping[Process, Reply] | None = None
 ) -> FakeStarter:
     return FakeStarter(
         replies=FrozenOrderedDict.of(
@@ -171,7 +185,7 @@ def _project(tmp_path: Path) -> Path:
     return root
 
 
-def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
+def _plan(*commands: str, setup: Iterable[str] = ()) -> IndexPlan:
     return IndexPlan(
         project="app",
         setup=FrozenList(setup),
@@ -181,12 +195,16 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
     )
 
 
-def _process(root: Path, *arguments: str, captured: bool = False) -> Process:
+def _process(
+    root: Path,
+    *arguments: str,
+    output: ProcessOutput = ProcessOutput.DIAGNOSTIC,
+) -> Process:
     return Process(
         arguments=FrozenList(arguments),
         cwd=root,
         environment=IN_VENV,
-        captured=captured,
+        output=output,
     )
 
 
@@ -225,9 +243,9 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
 def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
     out = tmp_path / "out"
-    assert files.meta_path == out / "index.scip.json"
-    assert files.lock_path == out / "index.scip.lock"
-    assert files.log_path == out / "index.scip.log"
+    assert files.paths.meta_path == out / "index.scip.json"
+    assert files.paths.lock_path == out / "index.scip.lock"
+    assert files.paths.log_path == out / "index.scip.log"
 
 
 def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
@@ -243,7 +261,7 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     _ = files.path.write_bytes(billing_index())
-    found = files.meta_path.stat()
+    found = files.paths.meta_path.stat()
     assert files.stamp() == f"{found.st_mtime_ns}:{found.st_size}"
     assert files.meta() == meta
     assert files.built() == meta
@@ -254,17 +272,17 @@ def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     data = STORED_META.read_bytes()
-    _ = files.meta_path.write_bytes(data)
+    _ = files.paths.meta_path.write_bytes(data)
     original = files.built()
     assert original is not None
     assert files.meta() is original
     assert _files(tmp_path).meta() is not original
 
-    stamp = files.meta_path.stat()
+    stamp = files.paths.meta_path.stat()
     replacement = tmp_path / "new-meta"
     _ = replacement.write_bytes(data.replace(b'"abc"', b'"xyz"', 1))
     utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    _ = replacement.replace(files.meta_path)
+    _ = replacement.replace(files.paths.meta_path)
     changed = files.built()
     assert changed is not None
     assert changed.commit == "xyz"
@@ -277,14 +295,14 @@ def test_a_reader_recovers_after_metadata_damage_or_removal(
     files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     data = STORED_META.read_bytes()
-    _ = files.meta_path.write_bytes(data)
+    _ = files.paths.meta_path.write_bytes(data)
     original = files.built()
     assert original is not None
-    _ = files.meta_path.write_bytes(b"broken")
+    _ = files.paths.meta_path.write_bytes(b"broken")
     assert files.built() is None
-    files.meta_path.unlink()
+    files.paths.meta_path.unlink()
     assert files.built() is None
-    _ = files.meta_path.write_bytes(data)
+    _ = files.paths.meta_path.write_bytes(data)
     assert files.built() == original
 
 
@@ -296,7 +314,7 @@ def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
         commands=("index",),
         sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
     )
-    assert files.meta_path.read_bytes() == STORED_META.read_bytes()
+    assert files.paths.meta_path.read_bytes() == STORED_META.read_bytes()
     assert files.meta() == meta
 
 
@@ -304,7 +322,7 @@ def test_meta_that_does_not_decode_counts_as_no_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
     files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
-    _ = files.meta_path.write_bytes(b'{"commit": "abc", "files": []}')
+    _ = files.paths.meta_path.write_bytes(b'{"commit": "abc", "files": []}')
     assert files.built() is None
     assert files.meta() == NO_CONTENTS.meta
 
@@ -380,7 +398,7 @@ def test_an_unreadable_document_cache_still_loads_the_index(
 def test_a_held_lock_is_busy(tmp_path: Path) -> None:
     files = _files(tmp_path)
     assert not files.busy()
-    with files.lock_path.open("ab") as other:
+    with files.paths.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
         assert files.busy()
     assert not files.busy()
@@ -411,7 +429,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
             setup=("setup --fast",),
         ),
         indexer=_indexer(tmp_path, starter),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     assert meta is not None
     assert files.built() == meta
@@ -442,7 +460,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         tmp_path,
         FrozenOrderedDict((
             (
-                _process(root, "environment", captured=True),
+                _process(root, "environment", output=ProcessOutput.CAPTURE),
                 Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
             ),
             (
@@ -456,14 +474,17 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         setup=FrozenList(),
         commands=FrozenList(("index {workdir} --output {output}",)),
         environment="environment",
-        python_files=FrozenList(("src/a.py", ".github/tools/bootstrap.py")),
+        python_files=FrozenList((
+            PythonSourcePath("src/a.py"),
+            PythonSourcePath(".github/tools/bootstrap.py"),
+        )),
         tsconfig=None,
     )
     _ = files.build(
         root,
         plan=chosen,
         indexer=_indexer(tmp_path, starter),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     assert _all_started(starter)
     assert (work / "checkout").resolve() == root.resolve()
@@ -476,7 +497,10 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
             "checkout/.github/tools/bootstrap.py",
         )),
         exclude=FrozenList(("**/__pycache__", "**/node_modules")),
-        extra_paths=FrozenList(("checkout", "checkout/src")),
+        extra_paths=FrozenList((
+            PythonSearchPath("checkout"),
+            PythonSearchPath("checkout/src"),
+        )),
     )
     assert (
         PACKAGES.validate_json((work / "environment.json").read_bytes())
@@ -493,7 +517,7 @@ def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
         _project(tmp_path),
         plan=_plan(setup=("setup",)),
         indexer=_indexer(tmp_path, starter),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     assert built == files.built()
     assert built is not None
@@ -522,7 +546,7 @@ def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
         _project(tmp_path),
         plan=_plan("false"),
         indexer=_failing_indexer(tmp_path),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
     assert files.last_build() == failed
@@ -536,7 +560,7 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
         root,
         plan=_plan("false"),
         indexer=_failing_indexer(tmp_path),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     starter = _starter(
         tmp_path,
@@ -551,10 +575,10 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
         root,
         plan=_plan("index --output {output}"),
         indexer=_indexer(tmp_path, starter),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     assert files.last_build() == meta == files.built()
-    assert not files.failed_path.exists()
+    assert not files.paths.failed_path.exists()
 
 
 @final
@@ -572,6 +596,10 @@ class EditingIndex:
         self, _root: Path, /, *, output: Path, **_options: object
     ) -> None:
         _ = output.write_bytes(self.source.read_bytes())
+
+
+def _at_commit(root: Path, *paths: str, commit: str) -> BuildSources:
+    return replace(_taken(root, *paths), commit=commit)
 
 
 def _taken(root: Path, *paths: str) -> BuildSources:
@@ -595,13 +623,13 @@ def test_a_build_records_the_sources_taken_before_it_ran(
         root,
         plan=_plan("index"),
         indexer=EditingIndex(source=root / "billing.py"),
-        snapshot=lambda: _taken(
-            root, "billing.py", "unindexed.py", "Cargo.toml"
+        snapshot=partial(
+            _taken, root, "billing.py", "unindexed.py", "Cargo.toml"
         ),
     )
     assert meta == index_meta(
         "abc",
-        commands=("index",),
+        commands=FrozenList(("index",)),
         sources=FrozenOrderedDict((
             ("billing.py", BILLING.encode()),
             ("Cargo.toml", b"[workspace]"),
@@ -611,9 +639,9 @@ def test_a_build_records_the_sources_taken_before_it_ran(
 
 
 @final
-@record
 class CountingIndex:
-    log: CallLog = field(default_factory=CallLog)
+    def __init__(self) -> None:
+        self.log = CallLog()
 
     def index(
         self, _root: Path, /, *, output: Path, **_options: object
@@ -661,7 +689,7 @@ def test_a_build_records_the_files_its_index_reports_errors_in(
         root,
         plan=_plan("index"),
         indexer=ReportingIndex(reporting="billing.py"),
-        snapshot=lambda: _taken(root, "billing.py", "unindexed.py"),
+        snapshot=partial(_taken, root, "billing.py", "unindexed.py"),
     )
     assert isinstance(built, IndexMeta)
     assert [str(path) for path in built.syntax_errors] == ["billing.py"]
@@ -679,7 +707,7 @@ def _rebuilt(
         root,
         plan=chosen or _plan("index"),
         indexer=indexer,
-        snapshot=lambda: _taken(root, "billing.py"),
+        snapshot=partial(_taken, root, "billing.py"),
     )
 
 
@@ -755,7 +783,7 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
         root,
         plan=_plan("index"),
         indexer=indexer,
-        snapshot=lambda: replace(_taken(root, "billing.py"), commit="def"),
+        snapshot=partial(_at_commit, root, "billing.py", commit="def"),
     )
     assert indexer.starts() == 1
     assert isinstance(first, IndexMeta)
@@ -770,7 +798,7 @@ def _built(
         root,
         plan=chosen,
         indexer=_indexer(tmp_path, starter),
-        snapshot=lambda: NO_SOURCES,
+        snapshot=_no_sources,
     )
     assert _all_started(starter)
     return files.path.read_bytes()
@@ -784,8 +812,8 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     chosen = plan(
         ("pkg/mod.py",),
         project="app",
-        has_tsconfig=False,
-        has_uv_lock=True,
+        has_tsconfig=TsconfigPresence.ABSENT,
+        has_uv_lock=UvLockPresence.PRESENT,
     )
     package = recorded("package").index
     uv = ("uv", "run", "--frozen", "--all-packages")
@@ -805,7 +833,12 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                 Reply(),
             ),
             (
-                _process(root, *uv, *split(PYTHON_ENVIRONMENT), captured=True),
+                _process(
+                    root,
+                    *uv,
+                    *split(PYTHON_ENVIRONMENT),
+                    output=ProcessOutput.CAPTURE,
+                ),
                 Reply(
                     stdout=ENVIRONMENT.dump_json(
                         PythonEnvironment(
@@ -854,8 +887,8 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     chosen = plan(
         ("web/app.ts",),
         project="app",
-        has_tsconfig=False,
-        has_uv_lock=False,
+        has_tsconfig=TsconfigPresence.ABSENT,
+        has_uv_lock=UvLockPresence.ABSENT,
     )
     starter = _starter(
         tmp_path,
@@ -878,7 +911,7 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
         (work / "tsconfig.json").read_bytes()
     ) == TsconfigFile(
         compiler_options=TsconfigOptions(
-            allow_js=False,
+            allow_js=JavaScript.DISALLOWED,
             type_roots=FrozenList((f"{root.resolve()}/node_modules/@types",)),
         ),
         include=FrozenList((f"{root.resolve()}/**/*",)),
@@ -893,8 +926,8 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     chosen = plan(
         ("Cargo.toml",),
         project="app",
-        has_tsconfig=False,
-        has_uv_lock=False,
+        has_tsconfig=TsconfigPresence.ABSENT,
+        has_uv_lock=UvLockPresence.ABSENT,
     )
     starter = _starter(
         tmp_path,
@@ -939,7 +972,7 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
     launcher = FakeLauncher(
         expected=Detached(
             arguments=FrozenList((executable, "-m", REBUILD, str(root))),
-            log=files.log_path,
+            log=files.paths.log_path,
         ),
         marker=marker,
     )

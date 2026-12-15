@@ -1,18 +1,20 @@
+from enum import Enum, auto
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, stateful
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import members, own
 from librarian.core.collection import collected_file
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.declared_reads import (
+    Reach,
     always_runs,
     closed,
     closure_paths,
     declared_reaching,
-    reach_of,
     test_reads,
 )
 from librarian.core.edges import Site
@@ -85,7 +87,6 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-lazy from librarian.core.declared_reads import Reach
 lazy from librarian.core.holds import UnitKeyer
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.probes import Lookup
@@ -107,7 +108,7 @@ PYTEST_CONFIGS: Final = FrozenOrderedSet((
 WHOLE_FILE: Final = ""
 
 
-def _rule_reads(rule: Rule, *, tree: FileTree) -> FrozenList[Read]:
+def _rule_reads(rule: Rule, *, tree: FileTree) -> OrderedSequence[Read]:
     match rule:
         case RuleFile(file=file):
             return FrozenList((
@@ -210,7 +211,7 @@ def _interface(
             assert_never(subject)
 
 
-def _setup_symbols(path: RepoPath, *, graph: Graph) -> FrozenList[Symbol]:
+def _setup_symbols(path: RepoPath, *, graph: Graph) -> OrderedSequence[Symbol]:
     return FrozenList(
         each
         for each in graph.defines.get(path, ())
@@ -229,7 +230,7 @@ def _config_read(file: File) -> Read:
             return Read(selection=Exactly(file=file), aspect=Aspect.BODY)
 
 
-def _pytest_setup(file: File, *, snapshot: Snapshot) -> FrozenList[Read]:
+def _pytest_setup(file: File, *, snapshot: Snapshot) -> OrderedSequence[Read]:
     tree = snapshot.tree
     return FrozenList(
         _config_read(found)
@@ -238,7 +239,7 @@ def _pytest_setup(file: File, *, snapshot: Snapshot) -> FrozenList[Read]:
     )
 
 
-def _runner(file: File, *, snapshot: Snapshot) -> FrozenList[Read]:
+def _runner(file: File, *, snapshot: Snapshot) -> OrderedSequence[Read]:
     tree = snapshot.tree
     return FrozenList(
         Read(
@@ -388,7 +389,7 @@ class _TestFile:
 
 
 @final
-@record
+@stateful
 class Keying:
     reach: Reach
     tests: FrozenList[_TestFile]
@@ -416,7 +417,7 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
 
 
 def keying(snapshot: Snapshot) -> Keying:
-    reach = reach_of(snapshot)
+    reach = Reach(snapshot)
     forward = reach.forward
     tests = FrozenList(
         _test_file(node, reach=reach)
@@ -440,12 +441,19 @@ def keying(snapshot: Snapshot) -> Keying:
     )
 
 
+class TestScope(Enum):
+    REACHED_ONLY = auto()
+    WHOLE_FILE = auto()
+
+
 def _reached_tests(
-    test: _TestFile, *, reached: int, everything: bool, reach: Reach
-) -> FrozenList[TestCase | NamedTest]:
+    test: _TestFile, *, reached: int, include: TestScope, reach: Reach
+) -> OrderedSequence[TestCase | NamedTest]:
     match test.cases:
         case None:
-            hit = everything or bool(test.defined & reached)
+            hit = include is TestScope.WHOLE_FILE or bool(
+                test.defined & reached
+            )
             return FrozenList(
                 (NamedTest(file=test.file, name=WHOLE_FILE),) if hit else ()
             )
@@ -454,7 +462,7 @@ def _reached_tests(
             hits = (
                 each
                 for each, bit in cases.items()
-                if everything or bit & reached
+                if include is TestScope.WHOLE_FILE or bit & reached
             )
             return FrozenList(
                 TestCase(test=found, case=None)
@@ -465,7 +473,7 @@ def _reached_tests(
 
 def candidates(
     symbol: Symbol, *, keying: Keying
-) -> FrozenList[TestCase | NamedTest]:
+) -> OrderedSequence[TestCase | NamedTest]:
     reach = keying.reach
     reached = declared_reaching(symbol.id, reach=reach)
     setup = FrozenOrderedSet(
@@ -478,23 +486,25 @@ def candidates(
         for subject in _reached_tests(
             test,
             reached=reached,
-            everything=not setup.isdisjoint(test.setup),
+            include=TestScope.REACHED_ONLY
+            if setup.isdisjoint(test.setup)
+            else TestScope.WHOLE_FILE,
             reach=reach,
         )
     )
 
 
-def _covering(unit: Unit, *, keying: Keying) -> FrozenList[Unit]:
+def _covering(unit: Unit, *, keying: Keying) -> Iterator[Unit]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
         ):
-            return FrozenList(
+            yield from (
                 Unit(check=by, subject=each)
                 for each in candidates(symbol, keying=keying)
             )
         case _:
-            return FrozenList()
+            return
 
 
 @final
@@ -511,7 +521,7 @@ type Unkeyable = Unreached | UnknownName | Unparsed | Unindexed | AlwaysRuns
 type UnitKey = Key | Unkeyable
 
 
-def _unknown(reads: Sequence[Read], *, graph: Graph) -> UnknownName | None:
+def _unknown(reads: Iterable[Read], *, graph: Graph) -> UnknownName | None:
     unknown = (
         missing
         for read in reads
@@ -538,12 +548,12 @@ def _unparsed_in(read: Read, *, reach: Reach) -> Unparsed | None:
             )
 
 
-def _unparsed(reads: Sequence[Read], *, reach: Reach) -> Unparsed | None:
+def _unparsed(reads: Iterable[Read], *, reach: Reach) -> Unparsed | None:
     unparsed = (_unparsed_in(read, reach=reach) for read in reads)
     return next((found for found in unparsed if found is not None), None)
 
 
-def _stepped(selection: Selection) -> FrozenList[Selection]:
+def _stepped(selection: Selection) -> OrderedSequence[Selection]:
     match selection:
         case Uses(of=of):
             return FrozenList((of, *_stepped(of)))
@@ -557,7 +567,7 @@ def _stepped(selection: Selection) -> FrozenList[Selection]:
 
 def _stepped_paths(
     selection: Selection, *, reach: Reach
-) -> FrozenOrderedSet[RepoPath]:
+) -> OrderedSet[RepoPath]:
     snapshot = reach.snapshot
     match selection:
         case Reached(of=of):
@@ -572,7 +582,7 @@ def _stepped_paths(
             )
 
 
-def _unindexed(reads: Sequence[Read], *, reach: Reach) -> Unindexed | None:
+def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
     found = (
         Unindexed(path=path)
         for read in reads
@@ -606,9 +616,9 @@ def _reads(
 def _keyed(
     unit: Unit,
     *,
-    found: Sequence[Read | Lookup] | Unkeyable,
-    covering: Sequence[UnitKey],
-    digests: Mapping[Read | Lookup, Key],
+    found: Iterable[Read | Lookup] | Unkeyable,
+    covering: Iterable[UnitKey],
+    digests: OrderedMapping[Read | Lookup, Key],
     key_for: UnitKeyer,
 ) -> UnitKey:
     match found:
@@ -647,11 +657,11 @@ class Keyed:
     keys: FrozenOrderedDict[Unit, UnitKey]
 
 
-def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
+def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
     wanted = FrozenOrderedSet(units)
     keyed = keying(snapshot)
     covered = FrozenOrderedDict(
-        (unit, _covering(unit, keying=keyed)) for unit in wanted
+        (unit, FrozenList(_covering(unit, keying=keyed))) for unit in wanted
     )
     tests = FrozenOrderedSet(test for each in covered.values() for test in each)
     found = FrozenOrderedDict(
@@ -716,6 +726,6 @@ def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
 
 
 def unit_keys(
-    units: Sequence[Unit], *, snapshot: Snapshot
+    units: Iterable[Unit], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     return keyed_units(units, snapshot=snapshot).keys

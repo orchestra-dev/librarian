@@ -2,15 +2,20 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import PurePosixPath
 from typing import Final, final, override
-lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 
 from librarian.core.grouping import group
-from librarian.core.lockfiles import distribution_name
+from librarian.core.lockfiles import DistributionFile, distribution_name
 from librarian.core.packages import PackageName
-from librarian.core.scip import Document, IndexMeta
+from librarian.core.scip import Document, IndexMeta, ScipPath
 from librarian.core.tree import (
     DEPENDENCIES,
     SEPARATOR,
@@ -79,7 +84,7 @@ class Installed:
     name: PackageName
     version: str
     location: str
-    files: FrozenList[str]
+    files: FrozenList[DistributionFile]
     source: Source
 
 
@@ -90,13 +95,13 @@ class Dependency:
     version: str
     pin: str
     location: str
-    files: FrozenList[str]
+    files: FrozenList[DistributionFile]
     environment: str
 
     def mounted(self, path: str) -> str:
         return SEPARATOR.join((DEPENDENCIES, self.name, path))
 
-    def mounts(self) -> FrozenOrderedDict[RepoPath, str]:
+    def mounts(self) -> OrderedMapping[RepoPath, str]:
         return FrozenOrderedDict(
             (found, path)
             for path in self.files
@@ -122,7 +127,9 @@ def _shipped(path: str) -> bool:
     )
 
 
-def _sources(files: Sequence[str]) -> FrozenList[str]:
+def _sources(
+    files: OrderedSequence[DistributionFile],
+) -> OrderedSequence[DistributionFile]:
     return FrozenList(
         path
         for path in files
@@ -142,19 +149,19 @@ def _dependency(
         version=installed.version,
         pin=pin,
         location=installed.location,
-        files=files,
+        files=FrozenList(files),
         environment=environment,
     )
 
 
-def environment_digest(installed: Sequence[Installed]) -> str:
+def environment_digest(installed: OrderedSequence[Installed]) -> str:
     listed = sorted(f"{each.name}=={each.version}" for each in installed)
     return sha256("\n".join(listed).encode()).hexdigest()
 
 
 def dependencies(
-    locked: Sequence[Locked], *, installed: Sequence[Installed]
-) -> FrozenList[Dependency]:
+    locked: OrderedSequence[Locked], *, installed: OrderedSequence[Installed]
+) -> OrderedSequence[Dependency]:
     by_name = FrozenOrderedDict(
         (distribution_name(found.name), found) for found in installed
     )
@@ -173,10 +180,12 @@ def dependencies(
 
 
 def mounted(
-    documents: Sequence[Document], *, dependency: Dependency
-) -> FrozenList[Document]:
+    documents: OrderedSequence[Document], *, dependency: Dependency
+) -> OrderedSequence[Document]:
     return FrozenList(
-        replace(doc, relative_path=dependency.mounted(doc.relative_path))
+        replace(
+            doc, relative_path=ScipPath(dependency.mounted(doc.relative_path))
+        )
         for doc in documents
     )
 
@@ -209,7 +218,7 @@ class Reinstalled:
 
 
 def reinstalled(
-    installed: Sequence[Installed], *, locked: Sequence[Locked]
+    installed: OrderedSequence[Installed], *, locked: OrderedSequence[Locked]
 ) -> Reinstalled | None:
     sources = group(
         FrozenList(
@@ -250,10 +259,7 @@ class DependencyBehind:
     @override
     def __str__(self) -> str:
         listed = ", ".join(map(str, self.paths))
-        return (
-            f"the index of {self.package} was built from other contents"
-            f" than {listed}"
-        )
+        return f"the index of {self.package} was built from other contents than {listed}"
 
 
 type DependencyRefused = DependencyUnindexed | DependencyBehind
@@ -269,10 +275,10 @@ def _package(path: RepoPath) -> Segment | None:
 
 
 def dependency_refused(
-    wanted: Sequence[Dependency],
+    wanted: OrderedSequence[Dependency],
     *,
-    indexes: Mapping[PackageName, IndexMeta],
-    files: Mapping[RepoPath, FileDigest],
+    indexes: OrderedMapping[PackageName, IndexMeta],
+    files: OrderedMapping[RepoPath, FileDigest],
 ) -> DependencyRefused | None:
     missing = (
         DependencyUnindexed(package=each.name, pin=each.pin)
@@ -310,7 +316,9 @@ def dependency_refused(
     )
 
 
-def merged(meta: IndexMeta, *, mounted: Sequence[IndexMeta]) -> IndexMeta:
+def merged(
+    meta: IndexMeta, *, mounted: OrderedSequence[IndexMeta]
+) -> IndexMeta:
     return replace(
         meta,
         files=FrozenList((

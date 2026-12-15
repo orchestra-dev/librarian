@@ -1,5 +1,6 @@
 import pytest
 from std.collections import FrozenList, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 
 from librarian.core.symbols import SymbolId
 from tests.recorded import recorded_repo
@@ -18,7 +19,7 @@ def indexed_package(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
     ).graph
 
 
-def _uses(found: GraphStore, qualname: str) -> FrozenOrderedSet[SymbolId]:
+def _uses(found: GraphStore, qualname: str) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(
         edge.dst for edge in found.edges_from(_sid(qualname))
     )

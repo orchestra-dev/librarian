@@ -2,11 +2,11 @@ from concurrent.futures import Future, ProcessPoolExecutor, wait
 from functools import partial
 from time import sleep
 from typing import Final
-lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedSequence
 
 from librarian.core import holds
 from librarian.core.digests import Digest
@@ -42,7 +42,7 @@ def _put_when_told(repo: Path, *, signals: Path) -> None:
 
 
 def _overlapping(
-    _noted: Sequence[WireObserved],
+    _noted: OrderedSequence[WireObserved],
     _value: WireObserved,
     *,
     signals: Path,

@@ -3,12 +3,14 @@ from functools import partial, reduce
 from hashlib import sha256
 from json import dumps
 from typing import Final, final
-lazy from collections.abc import Hashable, Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
     grouped,
 )
 from std.record import record
@@ -17,6 +19,7 @@ from librarian.core.keys import Key
 
 NO_SUCCESSORS: Final = FrozenList[int]()
 BUCKET: Final = 64
+
 
 type _Table[V] = FrozenOrderedDict[int, FrozenOrderedDict[int, V]]
 
@@ -99,7 +102,7 @@ def _lowered(frame: _Frame, *, low: int, at: int) -> _Frame:
 
 
 def _after(
-    members: Sequence[int], *, state: _State, graph: _Graph
+    members: OrderedSequence[int], *, state: _State, graph: _Graph
 ) -> FrozenList[Key]:
     found = FrozenOrderedSet(
         digest
@@ -201,12 +204,12 @@ def _step(state: _State, _: int, *, graph: _Graph) -> _State:
             return _started(state, graph=graph)
 
 
-def merkle[K: Hashable](
-    starts: Sequence[K],
+def merkle[K](
+    starts: OrderedSequence[K],
     *,
-    edges: Mapping[K, FrozenOrderedSet[K]],
-    owns: Mapping[K, str],
-) -> FrozenOrderedDict[K, Key]:
+    edges: OrderedMapping[K, FrozenOrderedSet[K]],
+    owns: OrderedMapping[K, str],
+) -> OrderedMapping[K, Key]:
     nodes = FrozenOrderedSet((
         *starts,
         *edges,

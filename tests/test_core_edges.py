@@ -34,19 +34,21 @@ def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
         path=a,
     )
     edges = (late, typed, called, member)
-    assert of_kinds(edges, kinds=None) == FrozenList((
+    assert of_kinds(FrozenList(edges), kinds=None) == FrozenList((
         member,
         called,
         typed,
         late,
     ))
-    assert of_kinds(edges, kinds=(EdgeKind.CALL,)) == FrozenList((called, late))
-    assert of_kinds(edges, kinds=()) == FrozenList()
+    assert of_kinds(
+        FrozenList(edges), kinds=FrozenList((EdgeKind.CALL,))
+    ) == FrozenList((called, late))
+    assert of_kinds(FrozenList(edges), kinds=FrozenList()) == FrozenList()
 
 
 def test_group_keeps_first_seen_order_and_drops_repeats() -> None:
     pairs = (("b", 1), ("a", 2), ("b", 3), ("b", 1))
-    assert group(pairs) == FrozenOrderedDict((
+    assert group(FrozenList(pairs)) == FrozenOrderedDict((
         ("b", FrozenOrderedSet((1, 3))),
         ("a", FrozenOrderedSet((2,))),
     ))

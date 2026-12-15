@@ -28,6 +28,7 @@ from librarian.shell.interfaces.mcp import (
     SYMBOLS,
     WHO_OWNS,
     AspectItem,
+    ImpactDetail,
     MissingAgentError,
     OutsideRepository,
     Tools,
@@ -158,9 +159,9 @@ def test_explicit_agent_overrides_the_default(callers: CallerStore) -> None:
     tools = _tools(application, callers, fallback=NAMED_A)
     assert _answered(tools.claim(intent="fsum", agent="b")).get("ok")
     assert tools.renew(agent="b") == FrozenOrderedDict((("renewed", 1),))
-    assert tools.release([str(TOTAL)], agent="b") == FrozenOrderedDict((
-        ("released", 1),
-    ))
+    assert tools.release(
+        FrozenList((str(TOTAL),)), agent="b"
+    ) == FrozenOrderedDict((("released", 1),))
     assert tools.my_holds(agent="b") == FrozenList()
     assert tools.my_holds() == FrozenList()
     assert application.log.calls[-4:] == FrozenList((
@@ -273,7 +274,7 @@ def test_impact_honours_depth_and_lists_the_affected(
             FrozenList((str(TOTAL),)), depth=1
         )
     )
-    assert impact == impact_view(reached, tests_only=False)
+    assert impact == impact_view(reached, view=ImpactDetail.ALL)
     assert FrozenList(impact.get("affected", ())) == FrozenList((
         FrozenOrderedDict((("symbol", str(AMOUNT)), ("hops", 1))),
         FrozenOrderedDict((("symbol", str(REPORT)), ("hops", 1))),

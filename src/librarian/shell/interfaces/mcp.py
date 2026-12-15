@@ -1,12 +1,33 @@
+from enum import Enum
 from functools import partial
 from pathlib import Path, PurePath
-from typing import Final, NotRequired, Protocol, TypedDict, final
-lazy from collections.abc import Callable, Sequence
+from typing import (
+    Annotated,
+    Final,
+    Never,
+    NotRequired,
+    Protocol,
+    TypedDict,
+    final,
+)
+lazy from collections.abc import Callable, Iterable
 
-from pydantic import ValidationError
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from pydantic import (
+    BeforeValidator,
+    PlainSerializer,
+    TypeAdapter,
+    ValidationError,
+)
+from std.collections import (
+    FrozenList,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
+from std.record import record, stateful
+from std.result import Err, Ok, catching
 lazy from mcp.server.mcpserver import Context, MCPServer
+lazy from mcp_types import RequestParamsMeta
 
 from librarian.core.agents import Named, ToolUseId, name_of, session_of
 from librarian.core.claims import (
@@ -31,7 +52,13 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import InvalidPath
 from librarian.core.writes import Caller
-from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
+from librarian.shell.wire import (
+    InputItems,
+    Listed,
+    WireIntent,
+    read_symbol_id,
+    wire_intent,
+)
 lazy from librarian.core.agents import Committer, Identity, SessionId
 lazy from librarian.core.check import Decision
 lazy from librarian.core.claims import Held, Owned, Target
@@ -42,6 +69,7 @@ lazy from librarian.core.graph import Impact
 lazy from librarian.core.holds import AgentName
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
+lazy from librarian.shell.application import Notification
 
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
@@ -129,7 +157,7 @@ def _aspect_view(target: Target, *, aspect: Aspect) -> AspectView:
     return AspectView(symbol=str(target_subject(target)), aspect=aspect.value)
 
 
-def hold_views(holds: Sequence[Held]) -> Listed[HoldView]:
+def hold_views(holds: Iterable[Held]) -> Listed[HoldView]:
     return FrozenList(
         HoldView(
             id=held.id,
@@ -163,7 +191,7 @@ def claim_view(result: ClaimResult) -> ClaimView:
     )
 
 
-def symbol_views(symbols: Sequence[Symbol]) -> Listed[SymbolView]:
+def symbol_views(symbols: OrderedSequence[Symbol]) -> Listed[SymbolView]:
     return FrozenList(
         SymbolView(
             id=str(symbol.id),
@@ -174,7 +202,7 @@ def symbol_views(symbols: Sequence[Symbol]) -> Listed[SymbolView]:
     )
 
 
-def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
+def edge_views(edges: Iterable[Edge]) -> Listed[EdgeView]:
     return FrozenList(
         EdgeView(
             src=str(edge.src),
@@ -186,9 +214,14 @@ def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
     )
 
 
-def impact_view(impact: Impact, *, tests_only: bool) -> ImpactView:
+class ImpactDetail(Enum):
+    ALL = False
+    TESTS = True
+
+
+def impact_view(impact: Impact, *, view: ImpactDetail) -> ImpactView:
     tests = FrozenList(str(test) for test in impact.tests)
-    if tests_only:
+    if view is ImpactDetail.TESTS:
         return ImpactView(tests=tests)
     return ImpactView(
         affected=FrozenList(
@@ -207,40 +240,42 @@ class Application(Protocol):
     def relative(self, path: PurePath) -> str: ...
 
     def resolve(
-        self, symbols: Sequence[SymbolId]
-    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
+        self, symbols: Iterable[SymbolId]
+    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
 
     def renew(self, agent: AgentName) -> int: ...
 
     def release(
-        self, agent: AgentName, *, symbols: Sequence[SymbolId]
+        self, agent: AgentName, *, symbols: Iterable[SymbolId]
     ) -> int: ...
 
-    def held(self, agent: AgentName) -> FrozenList[Held]: ...
+    def held(self, agent: AgentName) -> OrderedSequence[Held]: ...
 
-    def who_owns(self, owned: Owned) -> FrozenList[Held]: ...
+    def who_owns(self, owned: Owned) -> OrderedSequence[Held]: ...
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
     def symbols(self, path: str) -> FrozenList[Symbol]: ...
 
     def dependents(
-        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
     ) -> FrozenList[Edge]: ...
 
     def dependencies(
-        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
     ) -> FrozenList[Edge]: ...
 
     def impact(
-        self, symbols: Sequence[SymbolId], *, depth: int | None
+        self, symbols: Iterable[SymbolId], *, depth: int | None
     ) -> Impact: ...
 
     def diff(self, path: str) -> FrozenList[Change]: ...
 
-    def gate(self, committer: Identity, *, notify: bool) -> Decision: ...
+    def gate(
+        self, committer: Identity, *, notify: Notification
+    ) -> Decision: ...
 
     def codemap(self, base: str | None) -> CodeMap | NoMergeBase: ...
 
@@ -264,22 +299,26 @@ class MissingAgentError(ValueError):
         super().__init__(NO_AGENT)
 
 
+@catching(ValueError)
+def _request_meta(context: Context) -> RequestParamsMeta | None:
+    return context.request_context.meta
+
+
 def _tool_use(context: Context | None) -> ToolUseId | None:
     if context is None:
         return None
-    try:
-        meta = context.request_context.meta
-    except ValueError:
+    found = _request_meta(context)
+    if not isinstance(found, Ok) or found.value is None:
         return None
-    match meta and meta.get(TOOL_USE):
-        case str() as found:
-            return ToolUseId(found)
+    match found.value.get(TOOL_USE):
+        case str() as tool_use:
+            return ToolUseId(tool_use)
         case _:
             return None
 
 
 @final
-@record
+@stateful
 class Acting:
     agent: Identity
     librarian: Application
@@ -289,8 +328,8 @@ class Acting:
         return name_of(self.agent)
 
     def resolve(
-        self, symbols: Sequence[str]
-    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
+        self, symbols: Iterable[str]
+    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
         return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
 
 
@@ -312,8 +351,33 @@ def _path(librarian: Application, *, path: str) -> str:
     return librarian.relative(PurePath(path))
 
 
+_BOOLEAN: Final = TypeAdapter(bool)
+_NO_ITEMS: Final = FrozenList[Never]()
+
+
+def _detail(value: object) -> ImpactDetail:
+    if isinstance(value, ImpactDetail):
+        return value
+    return (
+        ImpactDetail.TESTS
+        if _BOOLEAN.validate_python(value)
+        else ImpactDetail.ALL
+    )
+
+
+def _tests_only(view: ImpactDetail) -> bool:
+    return view is ImpactDetail.TESTS
+
+
+type TestsOnly = Annotated[
+    ImpactDetail,
+    BeforeValidator(_detail, json_schema_input_type=bool),
+    PlainSerializer(_tests_only, return_type=bool),
+]
+
+
 @final
-@record
+@stateful
 class Tools:
     callers: Callers
     fallback: Committer | None
@@ -383,9 +447,9 @@ class Tools:
 
     def claim(
         self,
-        writes: Sequence[AspectItem] = (),
+        writes: InputItems[AspectItem] = _NO_ITEMS,
         *,
-        reads: Sequence[AspectItem] = (),
+        reads: InputItems[AspectItem] = _NO_ITEMS,
         intent: str = "",
         agent: str | None = None,
         context: Context | None = None,
@@ -399,30 +463,34 @@ class Tools:
     def renew(
         self, agent: str | None = None, *, context: Context | None = None
     ) -> Renewed | OutsideRepository:
+        def renew_for(acting: Acting) -> Renewed:
+            return Renewed(renewed=acting.librarian.renew(acting.name))
+
         return self._act(
             agent,
             context=context,
-            act=lambda acting: Renewed(
-                renewed=acting.librarian.renew(acting.name)
-            ),
+            act=renew_for,
         )
 
     def release(
         self,
-        symbols: Sequence[str] = (),
+        symbols: InputItems[str] = _NO_ITEMS,
         *,
         agent: str | None = None,
         context: Context | None = None,
     ) -> Released | OutsideRepository:
-        return self._act(
-            agent,
-            context=context,
-            act=lambda acting: Released(
+        def release_for(acting: Acting) -> Released:
+            return Released(
                 released=acting.librarian.release(
                     acting.name,
                     symbols=FrozenList(map(read_symbol_id, symbols)),
                 )
-            ),
+            )
+
+        return self._act(
+            agent,
+            context=context,
+            act=release_for,
         )
 
     def who_owns(
@@ -433,97 +501,116 @@ class Tools:
     def my_holds(
         self, agent: str | None = None, *, context: Context | None = None
     ) -> Listed[HoldView] | OutsideRepository:
+        def held_for(acting: Acting) -> Listed[HoldView]:
+            return hold_views(acting.librarian.held(acting.name))
+
         return self._act(
             agent,
             context=context,
-            act=lambda acting: hold_views(acting.librarian.held(acting.name)),
+            act=held_for,
         )
 
     def notices(
         self, agent: str | None = None, *, context: Context | None = None
     ) -> Listed[str] | OutsideRepository:
+        def messages_for(acting: Acting) -> Listed[str]:
+            return FrozenList(
+                notice.message
+                for notice in acting.librarian.notices(acting.name)
+            )
+
         return self._act(
             agent,
             context=context,
-            act=lambda acting: FrozenList(
-                notice.message
-                for notice in acting.librarian.notices(acting.name)
-            ),
+            act=messages_for,
         )
 
     def symbols(
         self, path: str, *, context: Context | None = None
     ) -> Listed[SymbolView] | OutsideRepository:
+        def symbols_for(librarian: Application) -> Listed[SymbolView]:
+            return symbol_views(librarian.symbols(_path(librarian, path=path)))
+
         return self._answer(
             context,
-            answer=lambda librarian: symbol_views(
-                librarian.symbols(_path(librarian, path=path))
-            ),
+            answer=symbols_for,
         )
 
     def dependents(
         self,
         symbol: str,
         *,
-        kinds: Sequence[EdgeKind] | None = None,
+        kinds: InputItems[EdgeKind] | None = None,
         context: Context | None = None,
     ) -> Listed[EdgeView] | OutsideRepository:
+        def dependents_for(librarian: Application) -> Listed[EdgeView]:
+            return edge_views(
+                librarian.dependents(read_symbol_id(symbol), kinds=kinds)
+            )
+
         return self._answer(
             context,
-            answer=lambda librarian: edge_views(
-                librarian.dependents(read_symbol_id(symbol), kinds=kinds)
-            ),
+            answer=dependents_for,
         )
 
     def dependencies(
         self,
         symbol: str,
         *,
-        kinds: Sequence[EdgeKind] | None = None,
+        kinds: InputItems[EdgeKind] | None = None,
         context: Context | None = None,
     ) -> Listed[EdgeView] | OutsideRepository:
+        def dependencies_for(librarian: Application) -> Listed[EdgeView]:
+            return edge_views(
+                librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
+            )
+
         return self._answer(
             context,
-            answer=lambda librarian: edge_views(
-                librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
-            ),
+            answer=dependencies_for,
         )
 
     def impact(
         self,
-        symbols: Sequence[str],
+        symbols: InputItems[str],
         *,
         depth: int | None = None,
-        tests_only: bool = False,
+        tests_only: TestsOnly = ImpactDetail.ALL,
         context: Context | None = None,
     ) -> ImpactView | OutsideRepository:
-        return self._answer(
-            context,
-            answer=lambda librarian: impact_view(
+        def impact_for(librarian: Application) -> ImpactView:
+            return impact_view(
                 librarian.impact(
                     FrozenList(map(read_symbol_id, symbols)), depth=depth
                 ),
-                tests_only=tests_only,
-            ),
+                view=_detail(tests_only),
+            )
+
+        return self._answer(
+            context,
+            answer=impact_for,
         )
 
     def preview(
         self, path: str, *, context: Context | None = None
     ) -> Listed[str] | OutsideRepository:
-        return self._answer(
-            context,
-            answer=lambda librarian: FrozenList(
+        def preview_for(librarian: Application) -> Listed[str]:
+            return FrozenList(
                 change_line(change)
                 for change in librarian.diff(_path(librarian, path=path))
-            ),
+            )
+
+        return self._answer(
+            context,
+            answer=preview_for,
         )
 
 
 def _claim(
     acting: Acting,
     *,
-    writes: Sequence[AspectItem],
-    reads: Sequence[AspectItem],
+    writes: Iterable[AspectItem],
+    reads: Iterable[AspectItem],
     intent: str,
 ) -> ClaimView:
     match acting.resolve(FrozenList(item.symbol for item in (*writes, *reads))):
@@ -565,6 +652,11 @@ def _who_owns(
             return hold_views(librarian.who_owns(owned))
 
 
+@catching(ValidationError)
+def _server() -> MCPServer:
+    return MCPServer("librarian")
+
+
 def build_server(
     callers: Callers,
     *,
@@ -572,10 +664,10 @@ def build_server(
     start: Path,
     worktree: Callable[[Path], Application | None],
 ) -> MCPServer:
-    try:
-        server = MCPServer("librarian")
-    except ValidationError as invalid:
-        raise ServerSettingsError(invalid) from invalid
+    ready = _server()
+    if isinstance(ready, Err):
+        raise ServerSettingsError(ready.error) from ready.error
+    server = ready.value
     tools = Tools(
         callers=callers, fallback=fallback, start=start, worktree=worktree
     )

@@ -1,10 +1,11 @@
 from hashlib import sha1
 from typing import Final, final
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Iterator
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import GitError, Object, Oid, Signature, Tree
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
+from std.result import Err, Ok, catching
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
@@ -27,21 +28,29 @@ class OutcomeRevisionError(ValueError):
         super().__init__(f"Invalid outcome revision {revision!r}")
 
 
+@catching(GitError, ValueError)
+def _oid(revision: str) -> Oid:
+    return Oid(hex=revision)
+
+
 def outcome_oid(revision: str) -> Oid:
-    try:
-        return Oid(hex=revision)
-    except (GitError, ValueError) as failed:
-        raise OutcomeRevisionError(revision) from failed
+    found = _oid(revision)
+    if isinstance(found, Err):
+        raise OutcomeRevisionError(revision) from found.error
+    return found.value
+
+
+@catching(ValidationError)
+def _decode[T](wire: TypeAdapter[T], *, text: str) -> T:
+    return wire.validate_json(text)
 
 
 def decoded[T](wire: TypeAdapter[T], *, text: str) -> T | None:
-    try:
-        return wire.validate_json(text)
-    except ValidationError:
-        return None
+    found = _decode(wire, text=text)
+    return found.value if isinstance(found, Ok) else None
 
 
-def lines[T](wire: TypeAdapter[T], *, text: str) -> FrozenList[T]:
+def lines[T](wire: TypeAdapter[T], *, text: str) -> OrderedSequence[T]:
     values = (decoded(wire, text=line) for line in text.splitlines())
     return FrozenList(each for each in values if each is not None)
 
@@ -50,7 +59,7 @@ def about_key(key: Key) -> Digest:
     return Digest(sha1(key.encode(), usedforsecurity=False).hexdigest())
 
 
-def decode_observations(text: str) -> FrozenList[Observed]:
+def decode_observations(text: str) -> OrderedSequence[Observed]:
     noted = lines(WIRE_OBSERVATION, text=text)
     return FrozenList(each.observed for each in noted)
 
@@ -64,7 +73,7 @@ def subtree(tree: Tree | None, *, head: str) -> Tree | None:
 
 
 def found_notes(
-    tree: Tree | None, *, abouts: Sequence[str]
+    tree: Tree | None, *, abouts: OrderedSequence[str]
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return
