@@ -25,6 +25,7 @@ CURRENT: Final = "PYTEST_CURRENT_TEST"
 PR_AUTHORIZATION: Final = (
     "tests/test_outcome_publication.py::test_github_state_authorizes"
 )
+BACKUPS: Final = "tests/test_outcome_transport.py::test_fresh_backups"
 INDEXING: Final = "tests/test_own_key_determinism.py::"
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
@@ -87,6 +88,18 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
                         PR_AUTHORIZATION,
                     ))
                 )
+                and Path(git).name in {"git", "git.exe"}
+                and git_dir.startswith("--git-dir=")
+            )
+        case [_, git_dir, "repack", "-ad"] | [
+            _,
+            git_dir,
+            "rev-list",
+            "--count",
+            "--all",
+        ]:
+            return (
+                current.startswith(BACKUPS)
                 and Path(git).name in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")
             )

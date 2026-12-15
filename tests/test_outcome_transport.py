@@ -30,6 +30,10 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     publish_pr,
     retire_pr,
 )
+from librarian.shell.infrastructure.shared.processes import (
+    Process,
+    start_process,
+)
 
 ONLY_PR: Final = Key("only in PR")
 DROPPED: Final = Key("dropped in merge")
@@ -177,6 +181,129 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
         is None
     )
     assert not repos.server.lookup_reference(MAIN_REF).peel(Commit).parents
+
+
+@final
+@record
+class NotesBackup:
+    repository: Repository
+    commits: int
+    packed_bytes: int
+
+
+def _git_at(path: Path, *arguments: str) -> str:
+    return start_process(
+        Process(
+            arguments=FrozenList(("git", f"--git-dir={path}", *arguments)),
+            cwd=path,
+            environment=FrozenOrderedDict(),
+            captured=True,
+        )
+    )
+
+
+def _backup(server: Repository, path: Path) -> NotesBackup:
+    mirror = init_repository(path, bare=True)
+    _ = _git_at(
+        path,
+        "fetch",
+        "--no-tags",
+        server.path,
+        "refs/notes/*:refs/notes/*",
+    )
+    _ = _git_at(path, "repack", "-ad")
+    (pack,) = (path / "objects" / "pack").glob("*.pack")
+    return NotesBackup(
+        repository=mirror,
+        commits=int(_git_at(path, "rev-list", "--count", "--all")),
+        packed_bytes=pack.stat().st_size,
+    )
+
+
+def _observe_current_main(server: Repository, backup: NotesBackup) -> None:
+    reader = SnapshotRemote(
+        repository=backup.repository,
+        remote=server.path,
+        environment=FrozenOrderedDict(),
+    )
+    assert noted(
+        reader.repository, keys=(OLD, ONLY_PR, MERGED), sources=reader.sources()
+    ) == FrozenOrderedDict((
+        (OLD, OBSERVATION),
+        (ONLY_PR, None),
+        (MERGED, None),
+    ))
+
+
+def _open_pr(repos: Repositories, *, revision: Oid, key: Key) -> None:
+    assert publish_pr(
+        repos.transport,
+        number=1,
+        current=lambda: revision,
+        plan=SnapshotPlan(
+            revision=revision, keys=(key,), observations=(repos.observations,)
+        ),
+    )
+
+
+def test_fresh_backups_keep_only_current_outcomes(
+    repos: Repositories,
+    tmp_path: Path,
+) -> None:
+    assert publish_main(
+        repos.transport,
+        current=lambda: repos.main,
+        plan=SnapshotPlan(
+            revision=repos.main, keys=(OLD,), observations=(repos.observations,)
+        ),
+    )
+    baseline = _backup(repos.server, tmp_path / "baseline")
+    assert baseline.commits == 1
+
+    _observe_current_main(repos.server, baseline)
+    _observe_current_main(repos.server, baseline)
+    repeated = _backup(repos.server, tmp_path / "repeated")
+    assert _backup_size(repeated) == _backup_size(baseline)
+    assert repeated.repository.lookup_reference(MAIN_REF).target == (
+        baseline.repository.lookup_reference(MAIN_REF).target
+    )
+
+    prior, current = _refresh_pr_backup(repos, tmp_path, baseline=baseline)
+
+    assert retire_pr(repos.transport, number=1, closed=lambda: True)
+    closed = _backup(repos.server, tmp_path / "closed")
+    assert _backup_size(closed) == _backup_size(baseline)
+    for gone in (prior, current):
+        assert closed.repository.get(gone.id) is None
+        assert closed.repository.get(gone.tree_id) is None
+    _observe_current_main(repos.server, closed)
+
+
+def _backup_size(backup: NotesBackup) -> tuple[int, int]:
+    return backup.commits, backup.packed_bytes
+
+
+def _refresh_pr_backup(
+    repos: Repositories, path: Path, *, baseline: NotesBackup
+) -> tuple[Commit, Commit]:
+    _open_pr(repos, revision=repos.pr_head, key=ONLY_PR)
+    opened = _backup(repos.server, path / "opened")
+    prior = opened.repository.lookup_reference(pr_ref(1)).peel(Commit)
+    assert opened.commits == baseline.commits + 1
+    assert opened.packed_bytes > baseline.packed_bytes
+    _open_pr(repos, revision=repos.updated_pr, key=MERGED)
+    refreshed = _backup(repos.server, path / "refreshed")
+    assert refreshed.commits == opened.commits
+    assert refreshed.repository.get(prior.id) is None
+    assert refreshed.repository.get(prior.tree_id) is None
+    current = refreshed.repository.lookup_reference(pr_ref(1)).peel(Commit)
+    assert noted(
+        refreshed.repository,
+        keys=(ONLY_PR, MERGED),
+        sources=(current.id,),
+    ) == FrozenOrderedDict(((ONLY_PR, None), (MERGED, OBSERVATION)))
+
+    return prior, current
 
 
 def _reply[T](replies: Iterator[Callable[[], T]]) -> T:
