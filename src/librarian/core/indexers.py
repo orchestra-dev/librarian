@@ -122,6 +122,8 @@ INDEXERS: Final = FrozenList((
             ".cts",
             ".js",
             ".jsx",
+            ".mjs",
+            ".cjs",
         )),
         names=FrozenOrderedSet(),
         needs_tsconfig=True,
