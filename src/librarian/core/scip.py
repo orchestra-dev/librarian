@@ -3,7 +3,7 @@ from bisect import bisect_right
 from dataclasses import replace
 from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
-from itertools import accumulate, chain, islice, takewhile
+from itertools import accumulate, batched, chain, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -65,6 +65,7 @@ from librarian.core.symbols import (
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.symbols import Symbol
 
+DECLARATIONS_PER_BLOCK: Final = 16
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
 INDEX_DOCUMENTS: Final = 2
@@ -261,9 +262,17 @@ class Target:
 
 @final
 @record
+class DeclarationBlock:
+    first: int
+    last: int
+    declarations: FrozenList[Declaration]
+
+
+@final
+@record
 class Container:
     path: RepoPath
-    symbols: FrozenList[Declaration]
+    blocks: FrozenList[DeclarationBlock]
     named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
@@ -271,20 +280,29 @@ class Container:
     def site(self, at: Position) -> Site:
         bodies = self.snapshot.bodies
         started = bisect_right(bodies, at, key=_starts)
-        match next(islice(reversed(bodies), len(bodies) - started, None), None):
-            case Span(end=end) if at <= end:
+        match bodies[started - 1 : started]:
+            case [Span(end=end)] if at <= end:
                 return Site.BODY
             case _:
                 return Site.SIGNATURE
 
+    def declarations_at(self, at: Position) -> FrozenList[Declaration]:
+        return FrozenList(
+            symbol
+            for block in self.blocks
+            if block.first <= at.line <= block.last
+            for symbol in block.declarations
+        )
+
     def owners(self, at: Position) -> FrozenList[SymbolId]:
-        match innermost(self.symbols, position=at):
+        candidates = self.declarations_at(at)
+        match innermost(candidates, position=at):
             case None:
                 return FrozenList((self.toplevel.id,))
             case owner:
                 return FrozenList(
                     symbol.id
-                    for symbol in self.symbols
+                    for symbol in candidates
                     if symbol.span == owner.span
                 )
 
@@ -567,12 +585,17 @@ def document(buf: bytes) -> Decoded[Document]:
     return _then(fields(buf), step=_document)
 
 
-def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
+def document_blobs(data: bytes) -> Decoded[FrozenList[bytes]]:
     return _then(
         fields(data),
-        step=lambda found: collected(
-            document(blob) for blob in _blobs(found, number=INDEX_DOCUMENTS)
-        ),
+        step=lambda found: Ok(_blobs(found, number=INDEX_DOCUMENTS)),
+    )
+
+
+def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
+    return _then(
+        document_blobs(data),
+        step=lambda blobs: collected(document(blob) for blob in blobs),
     )
 
 
@@ -690,6 +713,17 @@ def _indexed(
     return snapshots.get(path) if spec_for(path) is not None else None
 
 
+def _blocks(symbols: Sequence[Declaration]) -> FrozenList[DeclarationBlock]:
+    return FrozenList(
+        DeclarationBlock(
+            first=min(symbol.span.start.line for symbol in block),
+            last=max(symbol.span.end.line for symbol in block),
+            declarations=FrozenList(block),
+        )
+        for block in batched(symbols, DECLARATIONS_PER_BLOCK, strict=False)
+    )
+
+
 def _container(snap: Snapshot) -> Container | None:
     match _toplevel(snap.symbols):
         case TopLevel() as toplevel:
@@ -699,7 +733,7 @@ def _container(snap: Snapshot) -> Container | None:
             )
             return Container(
                 path=snap.path,
-                symbols=symbols,
+                blocks=_blocks(symbols),
                 named=named,
                 toplevel=toplevel,
                 snapshot=snap,
@@ -726,7 +760,9 @@ def _definition_target(container: Container, *, found: Occurrence) -> Target:
     named = container.named.get(found.start)
     if named is not None:
         return Target(symbol=named, own=True)
-    owner = innermost(container.symbols, position=found.start)
+    owner = innermost(
+        container.declarations_at(found.start), position=found.start
+    )
     return Target(symbol=owner or container.toplevel, own=False)
 
 

@@ -22,7 +22,14 @@ from librarian.core.indexers import (
     plan,
 )
 from librarian.core.keys import Version
-from librarian.core.scip import NO_CONTENTS, IndexMeta, index_meta
+from librarian.core.scip import (
+    NO_CONTENTS,
+    Decoded,
+    Document,
+    IndexMeta,
+    document,
+    index_meta,
+)
 from librarian.shell import version
 from librarian.shell.infrastructure.index import (
     CONFIG,
@@ -43,7 +50,7 @@ from librarian.shell.infrastructure.index import (
     TsconfigOptions,
 )
 from librarian.shell.infrastructure.shared.processes import Process
-from tests.fakes import CallLog
+from tests.fakes import CallLog, call
 from tests.scip_fixtures import (
     CALLER,
     billing_index,
@@ -192,14 +199,19 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     cache = tmp_path / "deps"
     shared = DependencyIndexes(path=cache)
     default = IndexFiles.beside(database, override=None, cache=cache)
+    documents = database.with_suffix(".scip-documents.db")
     assert default == IndexFiles(
-        path=tmp_path / "db" / "index.scip", cache=shared
+        path=tmp_path / "db" / "index.scip",
+        cache=shared,
+        documents_db=documents,
     )
     assert IndexFiles.beside(database, override="", cache=cache) == default
     chosen = IndexFiles.beside(
         database, override=str(tmp_path / "x.scip"), cache=cache
     )
-    assert chosen == IndexFiles(path=tmp_path / "x.scip", cache=shared)
+    assert chosen == IndexFiles(
+        path=tmp_path / "x.scip", cache=shared, documents_db=documents
+    )
     assert ProcessIndexer.beside(
         database, installs=cache, venv=Path(VENV)
     ) == ProcessIndexer(
@@ -274,6 +286,56 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     contents = files.contents()
     assert contents.meta == meta
     assert contents.edges
+
+
+def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
+    database = tmp_path / "documents.db"
+    files = replace(_files(tmp_path), documents_db=database)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(ONE)
+    log = CallLog()
+
+    def decode(raw: bytes) -> Decoded[Document]:
+        log.add("decode", raw)
+        return document(raw)
+
+    _ = files.contents(decode=decode)
+    _ = files.path.write_bytes(ONE + TWO)
+    assert (
+        files.contents(decode=decode)
+        == replace(files, documents_db=None).contents()
+    )
+    _ = files.path.write_bytes(TWO)
+    _ = files.contents(decode=decode)
+    _ = files.path.write_bytes(ONE)
+    _ = files.contents(decode=decode)
+    assert log.calls == FrozenList((
+        call("decode", field_bytes(1, b"one.py")),
+        call("decode", field_bytes(1, b"two.py")),
+        call("decode", field_bytes(1, b"one.py")),
+    ))
+
+
+def test_a_valid_scip_override_can_use_the_document_cache_filename(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "graph.db"
+    chosen = database.with_suffix(".scip-documents.db")
+    _ = chosen.write_bytes(billing_index())
+    files = IndexFiles.beside(database, override=str(chosen), cache=tmp_path)
+    assert files.contents() == replace(files, documents_db=None).contents()
+    assert chosen.read_bytes() == billing_index()
+
+
+def test_an_unreadable_document_cache_still_loads_the_index(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(billing_index())
+    database = tmp_path / "damaged.db"
+    _ = database.write_bytes(b"invalid SQLite database")
+    assert replace(files, documents_db=database).contents() == files.contents()
 
 
 def test_a_held_lock_is_busy(tmp_path: Path) -> None:
