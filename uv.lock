@@ -444,7 +444,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=26" },
     { name = "pydantic", specifier = ">=2.14" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "std", extras = ["shell"], git = "https://github.com/orchestra-dev/std.git?rev=43a209fc2bfe7894fc526e41e5bdace4b4fc40a3" },
+    { name = "std", extras = ["shell"], git = "https://github.com/orchestra-dev/std.git?rev=8ab8d8a10a9e27c5505078c0b695974a90888497" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -970,7 +970,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=43a209fc2bfe7894fc526e41e5bdace4b4fc40a3#43a209fc2bfe7894fc526e41e5bdace4b4fc40a3" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=8ab8d8a10a9e27c5505078c0b695974a90888497#8ab8d8a10a9e27c5505078c0b695974a90888497" }
 dependencies = [
     { name = "anyio" },
 ]
@@ -979,6 +979,7 @@ dependencies = [
 shell = [
     { name = "pydantic" },
     { name = "tomli-w" },
+    { name = "typing-extensions" },
 ]
 
 [[package]]
