@@ -554,9 +554,12 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
+def _json(document: object) -> str:
+    return dumps(document, separators=(",", ":"))
+
+
 def _sha(document: object) -> Key:
-    encoded = dumps(document, separators=(",", ":")).encode()
-    return Key(sha256(encoded).hexdigest())
+    return Key(sha256(_json(document).encode()).hexdigest())
 
 
 def _digest(document: _ReadDocument | _Document) -> Key:
@@ -813,21 +816,20 @@ class UnitKeyer(Protocol):
 
 
 def unit_keyer(pins: Pins) -> UnitKeyer:
-    pin_digest = _pins_digest(pins)
+    pinned = _json(_pins_digest(pins))
 
     @cache
-    def check_document(check: Check) -> dict[str, object]:
-        return asdict(_unit_check(check))
+    def check_document(check: Check) -> str:
+        return _json(asdict(_unit_check(check)))
 
     def key(unit: Unit, *, reads: Sequence[Key]) -> Key:
-        return _sha(
-            {
-                "check": check_document(unit.check),
-                "subject": _unit_subject(unit.subject),
-                "reads": sorted(set(reads)),
-                "pins": pin_digest,
-            }
+        subject = _json(_unit_subject(unit.subject))
+        digests = _json(sorted(FrozenOrderedSet(reads)))
+        document = (
+            f'{{"check":{check_document(unit.check)},"subject":{subject},'
+            f'"reads":{digests},"pins":{pinned}}}'
         )
+        return Key(sha256(document.encode()).hexdigest())
 
     return key
 
