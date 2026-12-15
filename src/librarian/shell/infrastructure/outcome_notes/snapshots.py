@@ -58,7 +58,10 @@ def _retained(
 
     return reduce(
         accumulated,
-        (repository[source].peel(Tree) for source in FrozenOrderedSet(sources)),
+        (
+            repository.revparse_single(str(source)).peel(Tree)
+            for source in FrozenOrderedSet(sources)
+        ),
         FrozenOrderedDict[str, Blob | str](),
     )
 

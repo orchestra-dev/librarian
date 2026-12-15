@@ -3,7 +3,7 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import holds
 from librarian.core.keys import Key
@@ -73,22 +73,24 @@ def test_snapshot_retains_applicable_legacy_observations(
     tip = materialize(
         repository, keys=(*same_tree, NEW), sources=(legacy.id, observed.id)
     )
-    snapshot = repository[tip].peel(Commit)
+    snapshot = repository.revparse_single(str(tip)).peel(Commit)
     repository.lookup_reference(REF).set_target(tip)
 
     assert not snapshot.parents
     assert all(len(entry.name or "") == 2 for entry in snapshot.tree)
     after = outcomes.noted((*same_tree, NEW, EDITED, REMOVED))
-    assert after[UNCHANGED] == before[UNCHANGED] == PASSED
-    assert after[NEW] == PASSED
-    assert after[EDITED] is after[REMOVED] is after[UNPROVEN] is None
-    _assert_same_conflict(before[CONFLICT], after[CONFLICT])
+    assert after.get(UNCHANGED) == before.get(UNCHANGED) == PASSED
+    assert after.get(NEW) == PASSED
+    assert (
+        after.get(EDITED) is after.get(REMOVED) is after.get(UNPROVEN) is None
+    )
+    _assert_same_conflict(before.get(CONFLICT), after.get(CONFLICT))
 
 
 def _assert_same_conflict(before: Noted | None, after: Noted | None) -> None:
     assert isinstance(before, NonDeterministic)
     assert isinstance(after, NonDeterministic)
-    assert set(after.observed) == set(before.observed)
+    assert FrozenOrderedSet(after.observed) == FrozenOrderedSet(before.observed)
 
 
 def _revision(repository: Repository, *, parents: Sequence[Oid]) -> Oid:
@@ -116,7 +118,7 @@ def test_a_scope_cannot_stage_outcomes_before_the_first_commit(
 
     outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
 
-    assert outcomes.noted((NEW,))[NEW] is None
+    assert outcomes.noted((NEW,)).get(NEW) is None
     assert REF not in repository.references
 
 
@@ -160,7 +162,9 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
             environment=FrozenOrderedDict[str, str]((
                 ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
             )),
-        ).noted((NEW,))[NEW]
+        )
+        .noted((NEW,))
+        .get(NEW)
         is None
     )
 
@@ -211,9 +215,9 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
         is None
     )
     assert (
-        outcomes_at(
-            repository, environment=FrozenOrderedDict[str, str]()
-        ).noted((CONFLICT,))[CONFLICT]
+        outcomes_at(repository, environment=FrozenOrderedDict[str, str]())
+        .noted((CONFLICT,))
+        .get(CONFLICT)
         is None
     )
     assert (
@@ -222,14 +226,16 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
             environment=FrozenOrderedDict[str, str]((
                 ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
             )),
-        ).noted((CONFLICT,))[CONFLICT]
+        )
+        .noted((CONFLICT,))
+        .get(CONFLICT)
         is None
     )
     _ = _revision(repository, parents=FrozenList((revision,)))
     assert (
-        outcomes_at(repository, environment=environment).noted((CONFLICT,))[
-            CONFLICT
-        ]
+        outcomes_at(repository, environment=environment)
+        .noted((CONFLICT,))
+        .get(CONFLICT)
         is None
     )
 
@@ -240,7 +246,7 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
             ("LIBRARIAN_OUTCOME_REVISION", str(revision)),
         )),
     )
-    assert pinned.noted((CONFLICT,))[CONFLICT] == FAILED
+    assert pinned.noted((CONFLICT,)).get(CONFLICT) == FAILED
 
 
 def test_staged_outcomes_stay_in_the_linked_worktree(tmp_path: Path) -> None:
@@ -256,8 +262,13 @@ def test_staged_outcomes_stay_in_the_linked_worktree(tmp_path: Path) -> None:
 
     assert staged_tip(other, revision=revision, environment=scope) is not None
     assert staged_tip(repository, revision=revision, environment=scope) is None
-    assert outcomes_at(other, environment=scope).noted((NEW,))[NEW] == PASSED
-    assert outcomes_at(repository, environment=scope).noted((NEW,))[NEW] is None
+    assert (
+        outcomes_at(other, environment=scope).noted((NEW,)).get(NEW) == PASSED
+    )
+    assert (
+        outcomes_at(repository, environment=scope).noted((NEW,)).get(NEW)
+        is None
+    )
 
 
 def test_merge_scope_reads_only_included_remote_outcomes(
@@ -285,9 +296,9 @@ def test_merge_scope_reads_only_included_remote_outcomes(
     )
     assert isinstance(fetched_before_migration, Refused)
     assert (
-        outcomes_at(repository, environment=environment).noted((UNCHANGED,))[
-            UNCHANGED
-        ]
+        outcomes_at(repository, environment=environment)
+        .noted((UNCHANGED,))
+        .get(UNCHANGED)
         is None
     )
 
@@ -345,7 +356,7 @@ def test_published_staging_keeps_unpublished_and_newer_observations(
     current = staged_tip(repository, revision=revision, environment=scope)
     assert current is not None
     assert current != prior
-    assert not repository[current].peel(Commit).parents
+    assert not repository.revparse_single(str(current)).peel(Commit).parents
     assert not clear_published_staging(
         repository,
         revision=revision,
