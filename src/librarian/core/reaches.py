@@ -23,7 +23,7 @@ from librarian.core.holds import (
     read_digests,
     unit_keyer,
 )
-from librarian.core.indexers import indexed
+from librarian.core.indexers import expected_index_input
 from librarian.core.probes import (
     Probe,
     config_probe,
@@ -577,7 +577,8 @@ def _unindexed(reads: Sequence[Read], *, reach: Reach) -> Unindexed | None:
         Unindexed(path=path)
         for read in reads
         for path in _stepped_paths(read.selection, reach=reach)
-        if not indexed(str(path))
+        if not expected_index_input(str(path))
+        and path not in reach.snapshot.indexed_sources
     )
     return next(found, None)
 
