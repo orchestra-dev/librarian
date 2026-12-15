@@ -106,7 +106,7 @@ def _refuse(event: str, arguments: Sequence[object]) -> None:
         or _indexes(arguments)
         or _transports_outcomes(arguments)
     ):
-        pytest.fail(f"a test started a process: {event}")
+        pytest.fail(f"a test started a process: {event}", pytrace=False)
 
 
 settings.register_profile("fast", max_examples=50)
