@@ -96,6 +96,20 @@ def _revision(repository: Repository, *, parents: list[Oid]) -> Oid:
     )
 
 
+def test_a_scope_cannot_stage_outcomes_before_the_first_commit(
+    tmp_path: Path,
+) -> None:
+    repository = init_repository(tmp_path)
+    outcomes = outcomes_at(
+        repository, environment={"LIBRARIAN_OUTCOME_SCOPE": "pr/27"}
+    )
+
+    outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
+
+    assert outcomes.noted((NEW,))[NEW] is None
+    assert REF not in repository.references
+
+
 def test_worktree_outcome_scope_selects_staged_and_remote_evidence(
     tmp_path: Path,
 ) -> None:

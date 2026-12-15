@@ -283,7 +283,8 @@ def outcomes_at(
         return Outcomes(repository=repository)
     revision = environment.get(OUTCOME_REVISION)
     local = None
-    if scope.writable:
+    has_revision = revision is not None or not repository.head_is_unborn
+    if scope.writable and has_revision:
         tip = (
             repository.head.peel(Commit).id
             if revision is None
