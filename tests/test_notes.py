@@ -61,8 +61,15 @@ from librarian.shell.infrastructure.notes import (
 )
 from librarian.shell.interfaces.cli import OK, REFUSED, main
 from librarian.shell.infrastructure.outcome_notes.transport import (
+    LEGACY_REF,
+    MAIN_BACKUP,
+    MAIN_REF,
+    Migration,
+    SnapshotPlan,
     SnapshotRemote,
+    publish_main,
 )
+from librarian.shell.infrastructure.outcome_notes.snapshots import noted
 from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
 from tests.support import module_ran, repo_path, symbol, symbols
@@ -524,6 +531,131 @@ def test_an_outcome_put_on_one_clone_reads_back_on_a_fresh_clone(
     _synced(clones.ours)
     _synced(clones.theirs)
     assert _outcome(clones.theirs) == FAILED
+
+
+def test_old_style_outcome_sync_fetches_after_legacy_history_is_compacted(
+    clones: Clones,
+) -> None:
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
+    _old_outcome_sync(clones.ours)
+    _old_outcome_sync(clones.theirs)
+    before = clones.theirs.references[LEGACY_REF].target
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, PASSED),)))
+    _old_outcome_sync(clones.ours)
+    assert (
+        len(clones.remote.references[LEGACY_REF].peel(Commit).parent_ids) == 1
+    )
+
+    _synced(clones.ours)
+    assert not clones.remote.references[LEGACY_REF].peel(Commit).parent_ids
+    _ = clones.theirs.references.create(f"{LEGACY_REF}-incoming", before)
+    _old_outcome_sync(clones.theirs)
+    assert _outcome(clones.theirs) == NonDeterministic(
+        observed=FrozenList((FAILED, PASSED))
+    )
+
+
+def _old_outcome_sync(repository: Repository) -> None:
+    kinds = FrozenList((OUTCOMES,))
+    assert synced_through(
+        repository,
+        kinds=kinds,
+        connection=Connection(
+            repository=repository, remote="origin", callbacks=RemoteCallbacks()
+        ),
+        push=pushed,
+    ) == Synced(kinds=kinds)
+
+
+@pytest.mark.parametrize("legacy_exists", (True, False))
+def test_legacy_writer_cannot_recreate_the_ref_during_retirement(
+    clones: Clones, monkeypatch: pytest.MonkeyPatch, *, legacy_exists: bool
+) -> None:
+    if legacy_exists:
+        Outcomes(repository=clones.ours).put(
+            FrozenOrderedDict(((UNIT, FAILED),))
+        )
+        _synced(clones.ours)
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, PASSED),)))
+    replace = SnapshotRemote.replace_refs
+    target = clones.theirs.create_commit(
+        None, WRITER, WRITER, "main", clones.theirs.TreeBuilder().write(), []
+    )
+
+    def retired(
+        remote: SnapshotRemote,
+        *,
+        at: Mapping[str, Oid],
+        updates: Mapping[str, Oid | None],
+    ) -> bool:
+        if remote.repository.path == clones.ours.path and LEGACY_REF in updates:
+            assert publish_main(
+                SnapshotRemote(
+                    repository=clones.theirs,
+                    remote="origin",
+                    environment=NO_ENVIRONMENT,
+                ),
+                plan=SnapshotPlan(
+                    revision=target, keys=(UNIT,), observations=()
+                ),
+                migration=Migration.RETIRE_LEGACY,
+                current=lambda: target,
+            )
+        return replace(remote, at=at, updates=updates)
+
+    monkeypatch.setattr(SnapshotRemote, "replace_refs", retired)
+    result = sync(
+        clones.ours,
+        kinds=(OUTCOMES,),
+        remote="origin",
+        environment=NO_ENVIRONMENT,
+    )
+    assert isinstance(result, Refused)
+    assert "Legacy outcomes were retired" in result.reason
+    assert clones.remote.references.get(LEGACY_REF) is None
+    assert clones.remote.references.get(MAIN_REF) is not None
+
+
+def test_retaining_migration_includes_a_concurrent_legacy_write(
+    clones: Clones, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
+    _synced(clones.ours)
+    Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, PASSED),)))
+    replace = SnapshotRemote.replace_refs
+
+    def interleaved(
+        remote: SnapshotRemote,
+        *,
+        at: Mapping[str, Oid],
+        updates: Mapping[str, Oid | None],
+    ) -> bool:
+        if (
+            remote.repository.path == clones.theirs.path
+            and updates.get(MAIN_BACKUP) is not None
+            and _outcome(clones.remote) == FAILED
+        ):
+            _synced(clones.ours)
+        return replace(remote, at=at, updates=updates)
+
+    monkeypatch.setattr(SnapshotRemote, "replace_refs", interleaved)
+    target = clones.theirs.create_commit(
+        None, WRITER, WRITER, "main", clones.theirs.TreeBuilder().write(), []
+    )
+    assert publish_main(
+        SnapshotRemote(
+            repository=clones.theirs,
+            remote="origin",
+            environment=NO_ENVIRONMENT,
+        ),
+        plan=SnapshotPlan(revision=target, keys=(UNIT,), observations=()),
+        migration=Migration.RETAIN_LEGACY,
+        current=lambda: target,
+    )
+    main_tip = clones.remote.references[MAIN_REF].peel(Commit).id
+    assert noted(clones.remote, keys=(UNIT,), sources=(main_tip,)).get(
+        UNIT
+    ) == (NonDeterministic(observed=FrozenList((FAILED, PASSED))))
 
 
 def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:

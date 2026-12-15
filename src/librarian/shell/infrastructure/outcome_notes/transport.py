@@ -25,6 +25,7 @@ MAIN_REF: Final = "refs/notes/librarian-outcomes-main"
 MAIN_BACKUP: Final = "refs/notes/librarian-outcomes-main-pending"
 NO_PREVIOUS_MAIN: Final = "No previous main outcomes"
 LEGACY_REF: Final = "refs/notes/librarian-outcomes"
+LEGACY_LEASE: Final = "refs/librarian/legacy-outcomes-lease"
 LEASE_SLOTS: Final = 64
 
 
@@ -243,16 +244,24 @@ def _snapshot(
     )
 
 
-def _marker(remote: SnapshotRemote, *, status: str) -> Oid:
+def _empty_marker(remote: SnapshotRemote, *, description: str) -> Oid:
     repository = remote.repository
     return repository.create_commit(
         None,
         RECORDER,
         RECORDER,
-        f"Pull request {status}\n\n{token_hex(16)}",
+        f"{description}\n\n{token_hex(16)}",
         repository.TreeBuilder().write(),
         [],
     )
+
+
+def _marker(remote: SnapshotRemote, *, status: str) -> Oid:
+    return _empty_marker(remote, description=f"Pull request {status}")
+
+
+def legacy_lease(remote: SnapshotRemote) -> Oid:
+    return _empty_marker(remote, description="Legacy outcomes lease")
 
 
 def _retirement_updates(
@@ -308,18 +317,30 @@ def _main_updates(
     migration: Migration | None,
     at: Mapping[str, Oid],
 ) -> FrozenOrderedDict[str, Oid | None]:
-    if promotion is not None:
-        return _retirement_updates(
+    retired = (
+        _retirement_updates(
             number=promotion.number,
             marker=_marker(remote, status="closed"),
             at=at,
         )
+        if promotion is not None
+        else FrozenOrderedDict[str, Oid | None]()
+    )
     legacy = (
         ((LEGACY_REF, None),)
         if migration is Migration.RETIRE_LEGACY and LEGACY_REF in at
         else ()
     )
-    return FrozenOrderedDict(legacy)
+    lease = (
+        ((LEGACY_LEASE, legacy_lease(remote)),)
+        if migration is not None
+        or (
+            LEGACY_REF not in at
+            and _without_baseline(remote, main=_main_baseline(at))
+        )
+        else ()
+    )
+    return retired | FrozenOrderedDict((*legacy, *lease))
 
 
 def _fresh_copy(remote: SnapshotRemote, *, source: Oid | None) -> Oid:
@@ -450,7 +471,7 @@ def _publish_main_once(
         if promotion is not None
         else ()
     )
-    watching = (MAIN_REF, MAIN_BACKUP, LEGACY_REF, *scope)
+    watching = (MAIN_REF, MAIN_BACKUP, LEGACY_REF, LEGACY_LEASE, *scope)
     at = remote.refs(*watching)
     baseline = _main_baseline(at)
     legacy = at.get(LEGACY_REF) if migration is not None else None
