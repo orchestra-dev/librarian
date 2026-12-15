@@ -16,7 +16,7 @@ from librarian.core.declared_reads import (
     test_reads,
 )
 from librarian.core.edges import Site
-from librarian.core.holds import Aspect, Read, digested, read_digests, unit_key
+from librarian.core.holds import Aspect, Read, digested, read_digests, unit_keyer
 from librarian.core.indexers import indexed
 from librarian.core.probes import (
     Probe,
@@ -79,6 +79,7 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core.declared_reads import Reach
+lazy from librarian.core.holds import UnitKeyer
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
@@ -596,7 +597,7 @@ def _keyed(
     found: Sequence[Read | Lookup] | Unkeyable,
     covering: Sequence[UnitKey],
     digests: Mapping[Read | Lookup, Key],
-    snapshot: Snapshot,
+    key_for: UnitKeyer,
 ) -> UnitKey:
     match found:
         case (
@@ -615,13 +616,12 @@ def _keyed(
             )
             if blocked is not None:
                 return blocked
-            return unit_key(
+            return key_for(
                 unit,
                 reads=FrozenList((
                     *digested(reads, digests=digests),
                     *(each for each in covering if isinstance(each, str)),
                 )),
-                pins=snapshot.pins,
             )
 
 
@@ -661,6 +661,7 @@ def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
             snapshot=snapshot,
         ).items(),
     ))
+    key_for = unit_keyer(snapshot.pins)
     tested = FrozenOrderedDict(
         (
             test,
@@ -669,7 +670,7 @@ def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
                 found=reads,
                 covering=(),
                 digests=digests,
-                snapshot=snapshot,
+                key_for=key_for,
             ),
         )
         for test, reads in found.items()
@@ -691,7 +692,7 @@ def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
                         if (key := tested.get(each)) is not None
                     ),
                     digests=digests,
-                    snapshot=snapshot,
+                    key_for=key_for,
                 ),
             )
             for unit, reads in found.items()

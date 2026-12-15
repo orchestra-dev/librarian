@@ -1,8 +1,9 @@
 from dataclasses import asdict, replace
 from enum import StrEnum, auto
+from functools import cache
 from hashlib import sha256
 from json import dumps
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, Protocol, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -407,15 +408,6 @@ class _UnitCheckDocument:
 
 @final
 @record
-class _UnitDocument:
-    check: _UnitCheckDocument
-    subject: FrozenList[str]
-    reads: FrozenList[Key]
-    pins: Key
-
-
-@final
-@record
 class _SettingDocument:
     file: str
     path: str
@@ -567,7 +559,7 @@ def _sha(document: object) -> Key:
     return Key(sha256(encoded).hexdigest())
 
 
-def _digest(document: _ReadDocument | _Document | _UnitDocument) -> Key:
+def _digest(document: _ReadDocument | _Document) -> Key:
     return _sha(asdict(document))
 
 
@@ -816,15 +808,32 @@ def _closure_digest(
     return _sha(FrozenList(sorted(found)))
 
 
-def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
-    return _digest(
-        _UnitDocument(
-            check=_unit_check(unit.check),
-            subject=_unit_subject(unit.subject),
-            reads=FrozenList(sorted(FrozenOrderedSet(reads))),
-            pins=_pins_digest(pins),
+class UnitKeyer(Protocol):
+    def __call__(self, unit: Unit, *, reads: Sequence[Key]) -> Key: ...
+
+
+def unit_keyer(pins: Pins) -> UnitKeyer:
+    pin_digest = _pins_digest(pins)
+
+    @cache
+    def check_document(check: Check) -> dict[str, object]:
+        return asdict(_unit_check(check))
+
+    def key(unit: Unit, *, reads: Sequence[Key]) -> Key:
+        return _sha(
+            {
+                "check": check_document(unit.check),
+                "subject": _unit_subject(unit.subject),
+                "reads": sorted(set(reads)),
+                "pins": pin_digest,
+            }
         )
-    )
+
+    return key
+
+
+def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
+    return unit_keyer(pins)(unit, reads=reads)
 
 
 def read_digests(
