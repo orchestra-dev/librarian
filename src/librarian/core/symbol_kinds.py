@@ -8,7 +8,7 @@ from ast import (
     Lambda,
     Module,
     Name,
-    Nonlocal,
+    TypeAlias,
     expr,
 )
 from dataclasses import replace
@@ -37,6 +37,7 @@ from librarian.core.python_bindings import (
     site,
 )
 from librarian.core.symbols import SymbolKind
+lazy from librarian.core.python_bindings import Directive, Located
 
 TYPE_FACTORIES: Final = FrozenOrderedSet((
     "TypeVar",
@@ -290,19 +291,26 @@ class SymbolKinds:
         )
 
     def _name(
-        self, node: Name, frame: Frame, *, index: ModuleBindings, seen: Visited
+        self,
+        node: Name,
+        frame: Frame,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
+        deferred: bool,
     ) -> Resolved | None:
+        at = None if deferred else point(node)
         for directive in index.directives.get(frame, ()):
             if node.id in directive.node.names:
                 return self._directed(
                     node,
-                    frame,
-                    directive=directive.node,
+                    directive=directive,
                     index=index,
                     seen=seen,
+                    at=at,
                 )
         if found := self._lexical(
-            node.id, frame, index=index, at=point(node), seen=seen
+            node.id, frame, index=index, at=at, seen=seen
         ):
             return found.value
         return self._imported(
@@ -312,18 +320,22 @@ class SymbolKinds:
     def _directed(
         self,
         node: Name,
-        frame: Frame,
         *,
-        directive: Global | Nonlocal,
+        directive: Directive,
         index: ModuleBindings,
         seen: Visited,
+        at: Point | None,
     ) -> Resolved | None:
         here = self._binding(
-            node.id, frame, index=index, at=point(node), seen=seen
+            node.id, directive.frame, index=index, at=at, seen=seen
         )
         if here is not None and here.value is not None:
             return here.value
-        target = index.root if isinstance(directive, Global) else frame.parent
+        target = (
+            index.root
+            if isinstance(directive.node, Global)
+            else directive.frame.parent
+        )
         if target is not None and (
             found := self._lexical(
                 node.id, target, index=index, at=None, seen=seen
@@ -361,24 +373,72 @@ class SymbolKinds:
                 assert_never(owner)
 
     def _expression(
-        self, node: expr, frame: Frame, *, index: ModuleBindings, seen: Visited
+        self,
+        node: expr,
+        frame: Frame,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
+        deferred: bool = False,
     ) -> Resolved | None:
         match node:
             case Name():
-                return self._name(node, frame, index=index, seen=seen)
+                return self._name(
+                    node, frame, index=index, seen=seen, deferred=deferred
+                )
             case Attribute(value=value, attr=name):
-                owner = self._expression(value, frame, index=index, seen=seen)
+                owner = self._expression(
+                    value, frame, index=index, seen=seen, deferred=deferred
+                )
                 return self._attribute(owner, name, seen=seen)
             case _:
                 return None
 
-    def resolve(self, node: expr) -> SymbolFact | None:
-        if use := self._index.uses.get(site(node)):
+    def resolve(
+        self, node: expr, *, module: str | None = None
+    ) -> SymbolFact | None:
+        index = self._module(module) if module is not None else self._index
+        if index is not None and (use := index.uses.get(site(node))):
             resolved = self._expression(
-                use.node, use.frame, index=self._index, seen=FrozenOrderedSet()
+                use.node, use.frame, index=index, seen=FrozenOrderedSet()
             )
             return resolved if isinstance(resolved, SymbolFact) else None
         return None
+
+    def declared(self, node: Located) -> SymbolFact | None:
+        declaration = self._index.definitions.get(point(node))
+        if declaration is not None and isinstance(declaration.binding, Defined):
+            return declaration.binding.fact
+        return None
+
+    def definition(self, fact: SymbolFact) -> Defined | None:
+        index = self._module(fact.module)
+        if index is None or index.source.file != fact.file:
+            return None
+        declaration = index.definitions.get((fact.line, fact.column))
+        if declaration is not None and isinstance(declaration.binding, Defined):
+            return declaration.binding
+        return None
+
+    def resolve_annotation(
+        self, node: expr, *, owner: SymbolFact
+    ) -> SymbolFact | None:
+        index = self._module(owner.module)
+        if index is None or index.source.file != owner.file:
+            return None
+        declaration = index.definitions.get((owner.line, owner.column))
+        if declaration is None or not isinstance(declaration.binding, Defined):
+            return None
+        defining = declaration.binding.node
+        frame = (
+            declaration.frame.child(defining, name=declaration.name)
+            if isinstance(defining, ClassDef | TypeAlias)
+            else declaration.frame
+        )
+        resolved = self._expression(
+            node, frame, index=index, seen=FrozenOrderedSet(), deferred=True
+        )
+        return resolved if isinstance(resolved, SymbolFact) else None
 
     def bound(self, name: str) -> SymbolFact | None:
         found = self._binding(
