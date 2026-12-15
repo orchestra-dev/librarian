@@ -10,6 +10,7 @@ from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from pygit2 import Commit, Oid, Repository
+from std.collections import FrozenList
 from std.record import record
 
 from librarian.shell.infrastructure.notes.data import ATTEMPTS, RECORDER, TOKENS
@@ -118,10 +119,10 @@ class SnapshotRemote:
         tips: Iterable[Oid | None],
         *,
         at: Mapping[str, Oid],
-        watching: tuple[str, ...],
-    ) -> tuple[Oid, ...] | None:
-        present = tuple(tip for tip in tips if tip is not None)
-        missing = tuple(
+        watching: Sequence[str],
+    ) -> FrozenList[Oid] | None:
+        present = FrozenList(tip for tip in tips if tip is not None)
+        missing = FrozenList(
             str(tip) for tip in present if self.repository.get(tip) is None
         )
         if missing:
@@ -142,10 +143,10 @@ class SnapshotRemote:
 
     def sources(
         self, number: int | None = None, *, included: Iterable[int] = ()
-    ) -> tuple[Oid, ...]:
-        scoped = tuple(pr_ref(pr) for pr in dict.fromkeys(included))
+    ) -> FrozenList[Oid]:
+        scoped = FrozenList(pr_ref(pr) for pr in dict.fromkeys(included))
         if number is not None and pr_ref(number) not in scoped:
-            scoped = (pr_ref(number), *scoped)
+            scoped = FrozenList((pr_ref(number), *scoped))
         watching = (MAIN_REF, MAIN_BACKUP, *scoped)
         for _ in range(ATTEMPTS):
             at = self.refs(*watching)
@@ -172,10 +173,12 @@ class SnapshotRemote:
         at: Mapping[str, Oid],
         updates: Mapping[str, Oid | None],
     ) -> bool:
-        leases = tuple(
+        leases = FrozenList(
             f"--force-with-lease={ref}:{at.get(ref, '')}" for ref in updates
         )
-        refspecs = tuple(f"{tip or ''}:{ref}" for ref, tip in updates.items())
+        refspecs = FrozenList(
+            f"{tip or ''}:{ref}" for ref, tip in updates.items()
+        )
         pushed = self._git(
             "push",
             "--atomic",
@@ -349,7 +352,9 @@ def _restore_main(remote: SnapshotRemote, *, attempt: _MainAttempt) -> None:
 
 def _stable_plan(plan: SnapshotPlan) -> SnapshotPlan:
     return replace(
-        plan, keys=tuple(plan.keys), observations=tuple(plan.observations)
+        plan,
+        keys=FrozenList(plan.keys),
+        observations=FrozenList(plan.observations),
     )
 
 

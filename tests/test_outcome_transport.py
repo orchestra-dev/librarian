@@ -3,7 +3,7 @@ lazy from pathlib import Path
 
 import pytest
 from pygit2 import Commit, Oid, init_repository
-from std.collections import FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from pygit2 import Repository
 
@@ -227,7 +227,7 @@ def test_newer_main_publication_wins_against_stale_writer(
     )
     snapshot = repos.server.lookup_reference(MAIN_REF).peel(Commit)
     assert str(repos.merged) in snapshot.message
-    assert not list(snapshot.tree)
+    assert not FrozenList(snapshot.tree)
 
 
 def test_migration_is_explicit_and_makes_legacy_evidence_available(
