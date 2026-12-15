@@ -987,12 +987,12 @@ def _snapshot_sources(
         )
         if not tips:
             raise UnavailableSnapshotError
-        sources = FrozenOrderedDict(zip(refs, tips, strict=False))
-        for ref in refs:
-            if tip := sources.get(ref):
-                updating.set_target(ref, tip)
-            elif _tip(repository, ref=ref) is not None:
-                updating.remove(ref)
+        sources = iter(tips)
+        for destination in refs:
+            if tip := next(sources, None):
+                updating.set_target(destination, tip)
+            elif _tip(repository, ref=destination) is not None:
+                updating.remove(destination)
 
 
 def _snapshot_received(

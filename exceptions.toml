@@ -1,17 +1,9 @@
 [[exception]]
-path = "src/librarian/shell/interfaces/mcp.py"
+path = "src/librarian/shell/**/*.py"
 rule = "unused"
-names = ["Renewed.renewed", "ImpactView.affected"]
-reason = "external-caller: MCP clients read these keys from the tool results"
-
-[[exception]]
-path = "src/librarian/shell/infrastructure/notes.py"
-rule = "unused"
-names = ["_lease_callbacks.LeaseCallbacks.push_negotiation"]
-reason = "external-caller: pygit2 calls this hook before a push"
-
-[[exception]]
-path = "src/librarian/shell/infrastructure/outcome_notes/plans.py"
-rule = "unused"
-names = ["attest_plan", "plan_json"]
-reason = "external-caller: Standards checks outcome-plan writes and attests manifests"
+names = [
+    "Renewed.renewed",
+    "ImpactView.affected",
+    "_lease_callbacks.LeaseCallbacks.push_negotiation",
+]
+reason = "external-caller: MCP clients read both result fields and pygit2 calls the push negotiation hook"
