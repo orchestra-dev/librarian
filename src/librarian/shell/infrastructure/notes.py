@@ -1,4 +1,4 @@
-from functools import partial
+from functools import lru_cache, partial
 from hashlib import sha1
 from json import dumps
 from time import monotonic, sleep
@@ -170,6 +170,7 @@ def _observed(text: str) -> FrozenList[Observed]:
     return FrozenList(each.observed for each in noted)
 
 
+@lru_cache(maxsize=1)
 def _noted_tree(repository: Repository, *, tip: Oid | None) -> Tree | None:
     found = repository.get(tip) if tip is not None else None
     return found.peel(Tree) if found is not None else None

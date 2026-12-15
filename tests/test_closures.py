@@ -46,6 +46,15 @@ def test_a_seed_outside_the_order_reaches_what_its_links_reach() -> None:
     assert _reached("c.py::outside") == ORDER
 
 
+def test_a_changed_edge_changes_reach_for_the_same_symbol_order() -> None:
+    links = LINKS | {symbol("b.py::h"): symbols("b.py::k")}
+    changed = closures(ORDER, links=lambda each: links.get(each, FrozenList()))
+    assert members(
+        closure(symbols("b.py::h"), closures=changed), closures=changed
+    ) == symbols("b.py::h", "b.py::k")
+    assert _reached("b.py::h") == ORDER
+
+
 def test_an_unknown_seed_without_links_reaches_nothing() -> None:
     assert _reached("c.py::nowhere") == FrozenList()
 

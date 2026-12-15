@@ -549,6 +549,17 @@ def test_the_outcomes_of_many_keys_read_back_in_one_pass(
     assert found.get(unknown) is None
 
 
+def test_a_reader_observes_changes_to_the_outcomes_ref(clones: Clones) -> None:
+    outcomes = Outcomes(repository=clones.ours)
+    assert outcomes.noted((UNIT,)).get(UNIT) is None
+    outcomes.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    assert outcomes.noted((UNIT,)).get(UNIT) == PASSED
+    outcomes.put(FrozenOrderedDict(((UNIT, FAILED),)))
+    assert isinstance(outcomes.noted((UNIT,)).get(UNIT), NonDeterministic)
+    clones.ours.references.delete(OUTCOMES_REF)
+    assert outcomes.noted((UNIT,)).get(UNIT) is None
+
+
 def test_no_outcomes_noted_reads_every_key_as_none(clones: Clones) -> None:
     keys = FrozenList((UNIT,))
     assert Outcomes(repository=clones.ours).noted(keys) == FrozenOrderedDict((
