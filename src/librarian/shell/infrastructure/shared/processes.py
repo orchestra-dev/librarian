@@ -1,11 +1,13 @@
 from os import environ
 from subprocess import PIPE, run
-from typing import final
+from typing import Final, final
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+
+DIAGNOSTIC_FD: Final = 2
 
 
 @final
@@ -25,7 +27,7 @@ def start_process(process: Process) -> str:
         process.arguments,
         cwd=process.cwd,
         check=True,
-        stdout=PIPE if process.captured else None,
+        stdout=PIPE if process.captured else DIAGNOSTIC_FD,
         text=True,
         env=FrozenOrderedDict.of(environ) | process.environment,
     )
