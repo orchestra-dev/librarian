@@ -78,6 +78,7 @@ from librarian.core.units import (
     Recorded,
     RuleCode,
     RuleFile,
+    RuleGroup,
     RuleTool,
     TestCase,
     Unit,
@@ -121,6 +122,10 @@ def _rule_reads(rule: Rule, *, tree: FileTree) -> FrozenList[Read]:
             ))
         case RuleTool():
             return FrozenList()
+        case RuleGroup(rules=rules):
+            return FrozenList(
+                read for each in rules for read in _rule_reads(each, tree=tree)
+            )
         case _:
             assert_never(rule)
 
@@ -635,6 +640,7 @@ def _keyed(
 @record
 class Keyed:
     found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
+    digests: FrozenOrderedDict[Read | Lookup, Key]
     covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
@@ -684,6 +690,7 @@ def keyed_units(units: Sequence[Unit], *, snapshot: Snapshot) -> Keyed:
     )
     return Keyed(
         found=found,
+        digests=digests,
         covered=covered,
         tested=tested,
         keys=FrozenOrderedDict(

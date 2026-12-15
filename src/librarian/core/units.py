@@ -40,7 +40,16 @@ class RuleTool:
     id: str
 
 
-type Rule = RuleFile | RuleCode | RuleTool
+type RuleEntry = RuleFile | RuleCode | RuleTool
+
+
+@final
+@record
+class RuleGroup:
+    rules: FrozenList[RuleEntry]
+
+
+type Rule = RuleEntry | RuleGroup
 
 
 @final

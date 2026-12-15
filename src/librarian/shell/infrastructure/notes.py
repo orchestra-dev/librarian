@@ -60,6 +60,13 @@ from librarian.shell.infrastructure.outcome_notes.data import (
     outcome_oid,
     subtree,
 )
+from librarian.shell.infrastructure.outcome_notes.transport import (
+    LEGACY_LEASE,
+    MAIN_BACKUP,
+    MAIN_REF,
+    SnapshotRemote,
+    legacy_lease,
+)
 from librarian.shell.wire import (
     WireCaseRun,
     WireModuleRun,
@@ -72,10 +79,6 @@ lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import CaseName, ModuleName, Recording
 lazy from librarian.shell.infrastructure.outcome_notes.snapshots import noted
-lazy from librarian.shell.infrastructure.outcome_notes.transport import (
-    MAIN_REF,
-    SnapshotRemote,
-)
 lazy from librarian.shell.wire import WireObserved
 
 CONTENDED_SECONDS: Final = 60.0
@@ -804,14 +807,16 @@ def _fetched(
     heads = connection.fresh_remote().list_heads(callbacks=connection.callbacks)
     names = FrozenOrderedSet(head.name for head in heads)
     if _ref(kind) not in names:
-        if kind == OUTCOMES and MAIN_REF in names:
+        if kind == OUTCOMES and (MAIN_REF in names or MAIN_BACKUP in names):
             raise OutcomeGitError(
                 reason=f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
             )
         return None
     incoming = _incoming(kind)
+    force = "+" if kind in KINDS else ""
     _ = connection.fresh_remote().fetch(
-        list[str]((f"{_ref(kind)}:{incoming}",)), callbacks=connection.callbacks
+        list[str]((f"{force}{_ref(kind)}:{incoming}",)),
+        callbacks=connection.callbacks,
     )
     found = _tip(repository, ref=incoming)
     if found is None:
@@ -920,7 +925,7 @@ def _shared(
             )
 
 
-def _runs_snapshot(
+def _notes_snapshot(
     repository: Repository, *, ref: str, published: Oid | None
 ) -> Oid | None:
     tip = _tip(repository, ref=ref)
@@ -957,31 +962,47 @@ def _runs_snapshot(
     return snapshot
 
 
-def _published_runs(remote: SnapshotRemote) -> bool:
-    ref = _ref(RUNS)
-    at = remote.refs(ref)
+def _published_notes(remote: SnapshotRemote, *, kind: Kind) -> bool:
+    ref = _ref(kind)
+    watching = (
+        (ref, MAIN_REF, MAIN_BACKUP, LEGACY_LEASE)
+        if kind == OUTCOMES
+        else (ref,)
+    )
+    at = remote.refs(*watching)
     published = at.get(ref)
-    tips = remote.fetch_tips((published,), at=at, watching=(ref,))
+    if (
+        kind == OUTCOMES
+        and published is None
+        and (MAIN_REF in at or MAIN_BACKUP in at)
+    ):
+        raise OutcomeGitError(
+            reason=f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
+        )
+    tips = remote.fetch_tips((published,), at=at, watching=watching)
     if not isinstance(tips, FrozenList):
         return False
     for incoming in tips:
-        _merge(remote.repository, kind=RUNS, incoming=incoming)
-    tip = _runs_snapshot(remote.repository, ref=ref, published=published)
-    return (
-        tip is None
-        or tip == published
-        or remote.replace_refs(at=at, updates=FrozenOrderedDict(((ref, tip),)))
+        _merge(remote.repository, kind=kind, incoming=incoming)
+    tip = _notes_snapshot(remote.repository, ref=ref, published=published)
+    if tip is None or tip == published:
+        return True
+    lease = ((LEGACY_LEASE, legacy_lease(remote)),) if kind == OUTCOMES else ()
+    return remote.replace_refs(
+        at=at, updates=FrozenOrderedDict(((ref, tip), *lease))
     )
 
 
-def _shared_runs(remote: SnapshotRemote) -> Refused | None:
+def _shared_snapshot(remote: SnapshotRemote, *, kind: Kind) -> Refused | None:
     try:
         for _ in range(ATTEMPTS):
-            if _published_runs(remote):
+            if _published_notes(remote, kind=kind):
                 return None
     except (OSError, GitError) as failed:
-        return Refused(kind=RUNS, reason=str(failed))
-    return Refused(kind=RUNS, reason="the remote runs ref kept changing")
+        return Refused(kind=kind, reason=str(failed))
+    return Refused(
+        kind=kind, reason=f"the remote {kind.name} ref kept changing"
+    )
 
 
 def synced_through(
@@ -990,13 +1011,13 @@ def synced_through(
     kinds: Sequence[Kind],
     connection: Connection,
     push: Push,
-    runs_remote: SnapshotRemote | None = None,
+    snapshot_remote: SnapshotRemote | None = None,
 ) -> Synced | Refused:
     return _outcome(
         kinds,
         refusals=(
-            _shared_runs(runs_remote)
-            if kind == RUNS and runs_remote is not None
+            _shared_snapshot(snapshot_remote, kind=kind)
+            if kind in KINDS and snapshot_remote is not None
             else _shared(
                 repository,
                 connection=connection,
@@ -1098,7 +1119,7 @@ def _communicated(
                     kinds=remaining,
                     connection=connection,
                     push=pushed,
-                    runs_remote=SnapshotRemote(
+                    snapshot_remote=SnapshotRemote(
                         repository=repository,
                         remote=remote,
                         environment=environment,
