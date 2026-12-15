@@ -15,17 +15,12 @@ names = ["librarian.shell.infrastructure.shared.database.connect"]
 reason = "third-party-shape: SQLite requires a connection to be opened and used on the same thread. This context manager gives its synchronous caller the connection, including when that caller already owns an event loop."
 
 [[exception]]
-path = "tools/measure_notes.py"
+path = "tools/measure*.py"
 rule = "cli-main"
-reason = "external-caller: the documented python3 tools/measure_notes.py command measures a Git repository without installing Librarian. Its main guard also lets Python import the measurement functions without running the command."
+reason = "external-caller: the measurement commands run as python -m tools.measure and python3 tools/measure_notes.py. Their guards keep imports side-effect free, including when pytest loads tools.measure as a plugin."
 
 [[exception]]
 path = "tools/measure_notes.py"
 rule = "immutable-literals"
 names = ["measure"]
 reason = "third-party-shape: the standalone script passes a report and its ref counts to the standard library JSON encoder, which uses dictionaries to encode object values."
-
-[[exception]]
-path = "tools/measure.py"
-rule = "cli-main"
-reason = "external-caller: python -m tools.measure runs the measurement command and pytest -p tools.measure imports the same module for its recorder hooks. The main guard keeps those entry points independent."
