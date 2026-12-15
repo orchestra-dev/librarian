@@ -1,16 +1,17 @@
+from functools import reduce
 from typing import Final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from pygit2 import Blob, Oid, Repository, Tree
 from pygit2.enums import FileMode
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.observations import merged
 from librarian.core.outcomes import agreed
 from librarian.shell.infrastructure.notes.data import (
     FANOUT,
-    OUTCOMES,
+    OUTCOME_KIND,
     RECORDER,
     about_key,
     decode_observations,
@@ -26,33 +27,49 @@ def _text(note: Blob | str) -> str:
     return note.data.decode() if isinstance(note, Blob) else note
 
 
+def _combined(earlier: Blob | str | None, *, incoming: Blob) -> Blob | str:
+    if earlier is None or (
+        isinstance(earlier, Blob) and earlier.id == incoming.id
+    ):
+        return incoming
+    match merged(
+        OUTCOME_KIND.merge,
+        base=None,
+        ours=_text(earlier),
+        theirs=incoming.data.decode(),
+    ):
+        case str() as combined:
+            return combined
+        case None:
+            return earlier
+
+
 def _retained(
-    repository: Repository, *, keys: FrozenList[str], sources: Iterable[Oid]
-) -> dict[str, Blob | str]:
-    retained: dict[str, Blob | str] = {}
-    for source in dict.fromkeys(sources):
-        tree = repository[source].peel(Tree)
-        for about, entry in found_notes(tree, abouts=keys):
-            incoming = entry.peel(Blob)
-            earlier = retained.get(about)
-            if earlier is None:
-                retained[about] = incoming
-            elif not isinstance(earlier, Blob) or earlier.id != incoming.id:
-                note = merged(
-                    OUTCOMES.merge,
-                    base=None,
-                    ours=_text(earlier),
-                    theirs=incoming.data.decode(),
-                )
-                if note is not None:
-                    retained[about] = note
-    return retained
+    repository: Repository, *, keys: Sequence[str], sources: Iterable[Oid]
+) -> FrozenOrderedDict[str, Blob | str]:
+    def accumulated(
+        retained: Mapping[str, Blob | str], tree: Tree
+    ) -> FrozenOrderedDict[str, Blob | str]:
+        incoming = FrozenOrderedDict(
+            (about, _combined(retained.get(about), incoming=entry.peel(Blob)))
+            for about, entry in found_notes(tree, abouts=keys)
+        )
+        return FrozenOrderedDict(retained.items()) | incoming
+
+    return reduce(
+        accumulated,
+        (
+            repository[source].peel(Tree)
+            for source in FrozenOrderedSet(sources)
+        ),
+        FrozenOrderedDict[str, Blob | str](),
+    )
 
 
 def _tree(
     repository: Repository,
     *,
-    entries: FrozenList[tuple[str, Oid]],
+    entries: Sequence[tuple[str, Oid]],
     fanout: bool,
 ) -> Oid:
     tree = repository.TreeBuilder()
@@ -79,7 +96,7 @@ def materialize(
     sources: Iterable[Oid],
     message: str = "Snapshot outcomes",
 ) -> Oid:
-    abouts = FrozenList(dict.fromkeys(about_key(key) for key in keys))
+    abouts = FrozenList(FrozenOrderedSet(about_key(key) for key in keys))
     retained = _retained(repository, keys=abouts, sources=sources)
     tree = _tree(
         repository,
@@ -94,7 +111,9 @@ def materialize(
         ),
         fanout=True,
     )
-    return repository.create_commit(None, RECORDER, RECORDER, message, tree, [])
+    return repository.create_commit(
+        None, RECORDER, RECORDER, message, tree, []
+    )
 
 
 def noted(
