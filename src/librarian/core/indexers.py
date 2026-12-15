@@ -335,10 +335,6 @@ class IndexSource:
 
 
 def _outdated(built: Build, *, source: IndexSource) -> bool:
-    if isinstance(
-        built, IndexMeta
-    ) and built.rust_source_version != rust_source_version(source.commands):
-        return True
     match source.changed:
         case None:
             return True
@@ -356,4 +352,11 @@ def stale(built: Build | None, *, source: IndexSource) -> bool:
         case None:
             return bool(source.commands)
         case meta:
-            return bool(source.commands) and _outdated(meta, source=source)
+            return bool(source.commands) and (
+                (
+                    isinstance(meta, IndexMeta)
+                    and meta.rust_source_version
+                    != rust_source_version(source.commands)
+                )
+                or _outdated(meta, source=source)
+            )
