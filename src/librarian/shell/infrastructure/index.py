@@ -63,6 +63,7 @@ from librarian.core.indexers import (
     dependency_identity,
     dependency_plan,
     pyright_config,
+    rust_source_version,
     typescript_config,
 )
 from librarian.core.packages import PackageName
@@ -1194,7 +1195,11 @@ class IndexFiles:
     ) -> IndexMeta:
         return self._recorded_as(
             index_meta(
-                commit, commands=commands, sources=sources, errors=errors
+                commit,
+                commands=commands,
+                sources=sources,
+                errors=errors,
+                rust_source_version=rust_source_version(commands),
             )
         )
 
@@ -1265,8 +1270,12 @@ class IndexFiles:
         taken: BuildSources,
     ) -> Build:
         match self.built():
-            case IndexMeta() as recorded if unchanged(
-                recorded, commands=plan.commands, sources=taken.sources
+            case IndexMeta() as recorded if (
+                recorded.rust_source_version
+                == rust_source_version(plan.commands)
+                and unchanged(
+                    recorded, commands=plan.commands, sources=taken.sources
+                )
             ):
                 return self._kept(
                     root, recorded=recorded, indexer=indexer, taken=taken
