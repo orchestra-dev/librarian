@@ -1,5 +1,5 @@
 from dataclasses import replace
-from os import environ
+from os import defpath, getenv
 from pathlib import Path
 from typing import Final
 lazy from collections.abc import Mapping
@@ -136,17 +136,16 @@ def pending_pull(
     url = "https://github.com/example/repo.git"
     checkout.remotes.set_url("origin", url)
     gh = tmp_path / "gh"
-    _ = gh.write_text(f"""#!/bin/sh
+    _ = gh.write_text("""#!/bin/sh
 [ "$#" -eq 6 ] && [ "$1" = api ] && [ "$3" = github.com ] &&
     [ "$4" = --jq ] && [ "$6" = repos/example/repo/pulls/42 ] || exit 2
 cat <<EOF
-{{"state":"closed","merged":true,"merge_commit_sha":"$MOCK_MERGE_SHA",
-"head":{{"ref":"draft","sha":"{OTHER}"}},"base":{{"ref":"main","sha":"{OTHER}"}}}}
+{"state":"merged","base":"main","revision":"$MOCK_MERGE_SHA"}
 EOF
 """)
     gh.chmod(0o755)
     return FrozenOrderedDict((
-        ("PATH", f"{tmp_path}:{environ['PATH']}"),
+        ("PATH", f"{tmp_path}:{getenv('PATH', defpath)}"),
         ("GIT_CONFIG_COUNT", "1"),
         ("GIT_CONFIG_KEY_0", f"url.{server.path}.insteadOf"),
         ("GIT_CONFIG_VALUE_0", url),

@@ -23,6 +23,7 @@ from pygit2 import (
     RemoteCallbacks,
     Repository,
     Tree,
+    TreeBuilder,
     UserPass,
 )
 from pygit2.enums import FileMode
@@ -55,6 +56,7 @@ from librarian.shell.infrastructure.outcome_notes.data import (
     decoded,
     found_notes,
     lines,
+    outcome_oid,
     subtree,
 )
 from librarian.shell.wire import (
@@ -293,7 +295,7 @@ def outcomes_at(
     has_revision = revision is not None or not repository.head_is_unborn
     if scope.writable and has_revision:
         tip = (
-            Oid(hex=revision)
+            outcome_oid(revision)
             if revision is not None
             else repository.head.peel(Commit).id
         )
@@ -617,7 +619,7 @@ class UnavailableSnapshotError(OSError):
 def _lease_callbacks(
     callbacks: RemoteCallbacks, *, at: Oid | None
 ) -> RemoteCallbacks:
-    expected = at or Oid(hex="0" * 40)
+    expected = str(at) if at is not None else "0" * 40
 
     @final
     class LeaseCallbacks(RemoteCallbacks):
@@ -632,7 +634,7 @@ def _lease_callbacks(
 
         @override
         def push_negotiation(self, updates: list[PushUpdate]) -> None:
-            if any(update.src != expected for update in updates):
+            if any(str(update.src) != expected for update in updates):
                 raise OutcomeGitError(
                     reason="the remote outcomes ref moved during publication"
                 )
@@ -688,18 +690,23 @@ def _bucket_with_notes(
     previous: Tree | None,
     blobs: OrderedSet[tuple[str, Oid]],
 ) -> Oid:
-    if previous is not None and not any(
-        isinstance(entry, Tree) for entry in previous
-    ):
-        bucket = repository.TreeBuilder(previous)
-    else:
-        bucket = repository.TreeBuilder()
-        if previous is not None:
-            for about, blob in _blobs(previous).items():
-                bucket.insert(about, blob, FileMode.BLOB)
+    bucket = _existing_bucket(repository, previous=previous)
     for about, blob in blobs:
         bucket.insert(about, blob, FileMode.BLOB)
     return bucket.write()
+
+
+def _existing_bucket(
+    repository: Repository, *, previous: Tree | None
+) -> TreeBuilder:
+    if previous is None:
+        return repository.TreeBuilder()
+    if not any(isinstance(entry, Tree) for entry in previous):
+        return repository.TreeBuilder(previous)
+    bucket = repository.TreeBuilder()
+    for about, blob in _blobs(previous).items():
+        bucket.insert(about, blob, FileMode.BLOB)
+    return bucket
 
 
 def _fanned_tree(
@@ -973,15 +980,17 @@ def _snapshot_sources(
     with repository.transaction() as updating:
         for ref in refs:
             updating.lock_ref(ref)
-        if scope.included:
-            tips = connection.sources(included=scope.included)
-        else:
-            tips = connection.sources(scope.number)
+        tips = (
+            connection.sources(included=scope.included)
+            if scope.included
+            else connection.sources(scope.number)
+        )
         if not tips:
             raise UnavailableSnapshotError
-        for index, ref in enumerate(refs):
-            if index < len(tips):
-                updating.set_target(ref, tips[index])
+        sources = FrozenOrderedDict(zip(refs, tips, strict=False))
+        for ref in refs:
+            if tip := sources.get(ref):
+                updating.set_target(ref, tip)
             elif _tip(repository, ref=ref) is not None:
                 updating.remove(ref)
 

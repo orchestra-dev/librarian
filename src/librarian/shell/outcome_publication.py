@@ -4,17 +4,19 @@ from pathlib import Path
 from re import fullmatch
 from shutil import which
 from subprocess import run
-from typing import Final, Literal, TypedDict
+from typing import Final, Literal, final
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import Commit, Oid, Repository
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
 
 from librarian.core.keys import Key
 from librarian.shell.infrastructure.notes import (
     clear_published_staging,
     staged_tip,
 )
+from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
 from librarian.shell.infrastructure.outcome_notes.plans import (
     InvalidPlanError,
     OutcomePlan,
@@ -35,25 +37,52 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
 from librarian.shell.outcome_request import Publication
 
 
-class Branch(TypedDict, closed=True):
-    ref: str
-    sha: Revision
+@final
+@record
+class OpenPull:
+    state: Literal["open"]
+    base: str
+    head: Revision
 
 
-class PullRequest(TypedDict, closed=True):
-    state: Literal["open", "closed"]
-    merged: bool
-    merge_commit_sha: Revision | None
-    head: Branch
-    base: Branch
+@final
+@record
+class ClosedPull:
+    state: Literal["closed"]
+    base: str
 
+
+@final
+@record
+class MergedPull:
+    state: Literal["merged"]
+    base: str
+    revision: Revision
+
+
+type PullRequest = OpenPull | ClosedPull | MergedPull
 
 PULL: Final = TypeAdapter(PullRequest)
+PULL_FIELDS: Final = """
+if .state == "open" and .merged == false then
+    {state: "open", base: .base.ref, head: .head.sha}
+elif .state == "closed" and .merged == true then
+    {state: "merged", base: .base.ref, revision: .merge_commit_sha}
+elif .state == "closed" and .merged == false then
+    {state: "closed", base: .base.ref}
+else error("unexpected pull request state")
+end
+"""
 MAIN: Final = "refs/heads/main"
 
 
 def _project(repository: Repository) -> str:
-    origin = repository.remotes["origin"]
+    origin = next(
+        (remote for remote in repository.remotes if remote.name == "origin"),
+        None,
+    )
+    if origin is None:
+        raise InvalidPlanError(reason="PR publication requires a GitHub origin")
     url = origin.url or ""
     if origin.push_url and origin.push_url != url:
         raise InvalidPlanError(
@@ -84,7 +113,7 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
             "--hostname",
             "github.com",
             "--jq",
-            "{state,merged,merge_commit_sha,head:(.head|{ref,sha}),base:(.base|{ref,sha})}",
+            PULL_FIELDS,
             f"repos/{_project(remote.repository)}/pulls/{number}",
         ),
         env=environment,
@@ -101,28 +130,24 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
         raise InvalidPlanError(
             reason="GitHub returned an invalid pull request"
         ) from None
-    if pull["base"]["ref"] != "main":
+    if pull.base != "main":
         raise InvalidPlanError(reason=f"PR {number} must target main")
     return pull
 
 
 def _open_head(remote: SnapshotRemote, *, number: int) -> Oid | None:
     pull = _pull(remote, number=number)
-    return Oid(hex=pull["head"]["sha"]) if pull["state"] == "open" else None
+    return outcome_oid(pull.head) if isinstance(pull, OpenPull) else None
 
 
 def _closed(remote: SnapshotRemote, *, number: int, merged: bool) -> bool:
     pull = _pull(remote, number=number)
-    return pull["state"] == "closed" and pull["merged"] == merged
+    return isinstance(pull, MergedPull if merged else ClosedPull)
 
 
 def _merged(remote: SnapshotRemote, *, number: int, revision: str) -> bool:
     pull = _pull(remote, number=number)
-    return (
-        pull["merged"]
-        and pull["state"] == "closed"
-        and pull["merge_commit_sha"] == revision
-    )
+    return isinstance(pull, MergedPull) and pull.revision == revision
 
 
 def _main_head(remote: SnapshotRemote) -> Oid | None:
@@ -161,7 +186,7 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
     _validate_request(request)
     repository = remote.repository
     manifest = _verified_plan(repository, request.path)
-    revision = Oid(hex=manifest.commit)
+    revision = outcome_oid(manifest.commit)
     if not _checked_out(repository, revision):
         raise InvalidPlanError(
             reason="the plan revision must match the checked-out commit"

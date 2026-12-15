@@ -1,9 +1,9 @@
 from hashlib import sha1
-from typing import Final
+from typing import Final, final
 lazy from collections.abc import Iterator, Sequence
 
 from pydantic import TypeAdapter, ValidationError
-from pygit2 import Object, Signature, Tree
+from pygit2 import GitError, Object, Oid, Signature, Tree
 from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.digests import Digest
@@ -19,6 +19,19 @@ FANOUT: Final = 2
 OUTCOME_KIND: Final = Kind(name="outcomes", merge=Accumulate())
 WIRE_OBSERVATION: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
+
+
+@final
+class OutcomeRevisionError(ValueError):
+    def __init__(self, revision: str) -> None:
+        super().__init__(f"Invalid outcome revision {revision!r}")
+
+
+def outcome_oid(revision: str) -> Oid:
+    try:
+        return Oid(hex=revision)
+    except (GitError, ValueError) as failed:
+        raise OutcomeRevisionError(revision) from failed
 
 
 def decoded[T](wire: TypeAdapter[T], *, text: str) -> T | None:

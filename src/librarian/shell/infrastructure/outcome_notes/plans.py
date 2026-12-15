@@ -4,10 +4,11 @@ from tempfile import TemporaryDirectory
 from typing import Annotated, Final, Literal, final
 
 from pydantic import StringConstraints, TypeAdapter, ValidationError
-from pygit2 import Commit, Oid, Repository
+from pygit2 import Commit, Repository
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
+from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
 from librarian.shell.infrastructure.shared.files import (
     common_git_dir,
     read_optional,
@@ -55,7 +56,7 @@ def read_plan(path: Path) -> OutcomePlan:
 
 
 def _receipt(repository: Repository, plan: OutcomePlan) -> Path:
-    revision = Oid(hex=plan.commit)
+    revision = outcome_oid(plan.commit)
     return (
         common_git_dir(Path(repository.path))
         / "librarian"
