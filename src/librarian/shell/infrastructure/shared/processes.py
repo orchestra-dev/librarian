@@ -18,6 +18,10 @@ class Process:
     environment: FrozenOrderedDict[str, str]
     captured: bool
 
+    @property
+    def stdout(self) -> int:
+        return PIPE if self.captured else DIAGNOSTIC_FD
+
 
 type Start = Callable[[Process], str]
 
@@ -27,7 +31,7 @@ def start_process(process: Process) -> str:
         process.arguments,
         cwd=process.cwd,
         check=True,
-        stdout=PIPE if process.captured else DIAGNOSTIC_FD,
+        stdout=process.stdout,
         text=True,
         env=FrozenOrderedDict.of(environ) | process.environment,
     )

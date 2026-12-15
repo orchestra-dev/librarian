@@ -81,7 +81,7 @@ class Keys:
         environment: Mapping[str, str] | None = None,
         open_application: Opener = Librarian.at,
     ) -> Keys | KeyingRefused | None:
-        supplied = os.environ if environment is None else environment
+        supplied = environment if environment is not None else os.environ
         match open_application(repo, environment=supplied):
             case None:
                 return None
