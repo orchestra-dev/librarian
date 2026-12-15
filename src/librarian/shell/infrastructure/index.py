@@ -341,6 +341,7 @@ class PythonEnvironment:
 @with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
 @record
 class PyrightFile:
+    exclude: Listed[str] = FrozenList()
     python_version: str
     include: Listed[str]
     extra_paths: Listed[str]
@@ -702,23 +703,26 @@ class ProcessIndexer:
                     self._started(command, root=root, captured=True)
                 )
 
-    def _configure(
-        self, command: str | None, *, root: Path, source: Path
-    ) -> None:
+    def _configure(self, plan: IndexPlan, *, root: Path, source: Path) -> None:
         checkout = source.resolve()
         link = self.workdir / CHECKOUT_LINK
         self.workdir.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to(checkout, target_is_directory=True)
-        environment = self._environment(command, root=root)
+        environment = self._environment(plan.environment, root=root)
         config = pyright_config(
-            PurePosixPath(checkout), search_paths=environment.paths
+            PurePosixPath(checkout),
+            search_paths=environment.paths,
+            files=plan.python_files,
         )
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
             CONFIG.dump_json(
                 PyrightFile(
                     python_version=config.python_version,
                     include=config.include,
+                    exclude=FrozenList(("**/__pycache__", "**/node_modules"))
+                    if plan.python_files
+                    else FrozenList(),
                     extra_paths=config.extra_paths,
                 )
             )
@@ -749,7 +753,7 @@ class ProcessIndexer:
         _ = FrozenList(
             self._prepare(command, root=root) for command in plan.setup
         )
-        self._configure(plan.environment, root=root, source=target.source)
+        self._configure(plan, root=root, source=target.source)
         if plan.tsconfig is not None:
             self._tsconfig(plan.tsconfig, root=root)
         parts = FrozenList(
@@ -1179,7 +1183,7 @@ class IndexFiles:
             sources=FrozenOrderedDict(
                 (path, data)
                 for path, data in taken.sources.items()
-                if path in indexed
+                if path in indexed or PurePosixPath(path).name == "Cargo.toml"
             ),
             errors=syntax_errors(documents),
         )

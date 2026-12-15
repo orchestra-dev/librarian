@@ -115,6 +115,7 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
     assert plan(
         tree, project="app", has_tsconfig=True, has_uv_lock=False
     ) == IndexPlan(
+        python_files=FrozenList(("src/a.py",)),
         project="app",
         setup=FrozenList(),
         commands=FrozenList((PYTHON.command,)),
@@ -187,6 +188,7 @@ def test_every_language_in_the_checkout_plans_its_pinned_indexer() -> None:
     assert plan(
         files, project="app", has_tsconfig=True, has_uv_lock=False
     ) == IndexPlan(
+        python_files=FrozenList(("src/a.py",)),
         project="app",
         setup=RUST.setup,
         commands=FrozenList((
