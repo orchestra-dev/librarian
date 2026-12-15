@@ -39,6 +39,7 @@ from librarian.core.tree import (
 )
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
+    common_git_dir,
     lstat_optional,
     read_optional,
     stat_optional,
@@ -118,11 +119,7 @@ class Checkout:
                 )
 
     def _shared_dir(self) -> Path:
-        git_dir = Path(self.repository.path)
-        common = read_optional(git_dir / "commondir")
-        return (
-            (git_dir / common.decode().strip()).resolve() if common else git_dir
-        )
+        return common_git_dir(Path(self.repository.path))
 
     def holds_database(self, override: str | None) -> Path:
         return _database(self._shared_dir(), override=override)

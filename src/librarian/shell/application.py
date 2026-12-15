@@ -154,10 +154,15 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.notes import (
     KINDS,
-    Outcomes,
     RecordingNotes,
+    outcomes_at,
     sync,
 )
+from librarian.shell.infrastructure.notes.publication import (
+    Publication as _Publication,
+)
+from librarian.shell.infrastructure.notes.publication import publish, retire
+from librarian.shell.infrastructure.notes.transport import SnapshotRemote
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.manifests import (
     read_collection,
@@ -563,7 +568,9 @@ class Librarian:
                     holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
                     notes=RecordingNotes(repository=checkout.repository),
-                    outcomes=Outcomes(repository=checkout.repository),
+                    outcomes=outcomes_at(
+                        checkout.repository, environment=environment
+                    ),
                     index=IndexFiles.beside(
                         path,
                         override=environment.get(INDEX_ENV),
@@ -1252,6 +1259,23 @@ class Librarian:
             snapshot=self._build_sources,
         )
         return chosen
+
+
+Publication = _Publication
+
+
+def publish_notes(
+    start: Path, *, operation: Publication | int, environment: Mapping[str, str]
+) -> bool:
+    checkout = Checkout.at(start, environment=environment)
+    if checkout is None:
+        raise FileNotFoundError(start)
+    remote = SnapshotRemote(
+        repository=checkout.repository, remote="origin", environment=environment
+    )
+    if isinstance(operation, int):
+        return retire(remote, number=operation)
+    return publish(remote, request=operation)
 
 
 def sync_notes(

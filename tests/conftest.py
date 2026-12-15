@@ -67,6 +67,7 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
                 current.startswith((
                     "tests/test_outcome_transport.py::",
                     "tests/test_outcome_snapshots.py::",
+                    "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
                 ))
                 and Path(git).name in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")

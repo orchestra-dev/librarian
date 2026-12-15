@@ -15,8 +15,10 @@ from librarian.core.observations import Refused
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
+    Publication,
     callers_at,
     committed_by,
+    publish_notes,
     sync_notes,
     worktrees,
 )
@@ -140,8 +142,37 @@ class NotesSyncCommand:
                 return OK
 
 
+@final
+@record
+class OutcomeCommand:
+    repo: str
+    operation: Publication | int
+
+    def run(self, *, environment: Mapping[str, str]) -> int:
+        try:
+            done = publish_notes(
+                Path(self.repo),
+                operation=self.operation,
+                environment=environment,
+            )
+        except (OSError, ValueError, KeyError) as failed:
+            _ = sys.stderr.write(f"librarian: {failed}\n")
+            return REFUSED
+        if not done:
+            _ = sys.stderr.write(
+                "librarian: outcome publication refused; check the current revision and PR state\n"
+            )
+            return REFUSED
+        return OK
+
+
 type Command = (
-    HookCommand | GateCommand | McpCommand | MapCommand | NotesSyncCommand
+    HookCommand
+    | GateCommand
+    | McpCommand
+    | MapCommand
+    | NotesSyncCommand
+    | OutcomeCommand
 )
 
 
@@ -154,6 +185,14 @@ class Arguments:
     base: str | None = None
     summary: bool = False
     remote: str = "origin"
+    action: str = "sync"
+    plan: str = ""
+    merge_plan: str | None = None
+    pr: int | None = None
+    promote: int | None = None
+    number: int = 0
+    migrate: bool = False
+    retire_legacy: bool = False
 
     def parsed(self) -> Command:
         match self.command:
@@ -166,11 +205,32 @@ class Arguments:
             case "mcp":
                 return McpCommand(repo=self.repo)
             case "notes":
-                return NotesSyncCommand(repo=self.repo, remote=self.remote)
+                return self.notes()
             case _:
                 return MapCommand(
                     repo=self.repo, base=self.base, summary=self.summary
                 )
+
+    def notes(self) -> OutcomeCommand | NotesSyncCommand:
+        match self.action:
+            case "publish":
+                return OutcomeCommand(
+                    repo=self.repo,
+                    operation=Publication(
+                        path=Path(self.plan),
+                        pr=self.pr,
+                        promote=self.promote,
+                        migrate=self.migrate,
+                        retire_legacy=self.retire_legacy,
+                        merge_plan=Path(self.merge_plan)
+                        if self.merge_plan is not None
+                        else None,
+                    ),
+                )
+            case "retire":
+                return OutcomeCommand(repo=self.repo, operation=self.number)
+            case _:
+                return NotesSyncCommand(repo=self.repo, remote=self.remote)
 
 
 def build_parser() -> ArgumentParser:
@@ -205,6 +265,11 @@ def build_parser() -> ArgumentParser:
         help="write a Markdown summary instead of the HTML",
     )
     notes = sub.add_parser("notes", help="share observed metadata in git notes")
+    _notes_parser(notes)
+    return parser
+
+
+def _notes_parser(notes: ArgumentParser) -> None:
     actions = notes.add_subparsers(dest="action", required=True)
     synced = actions.add_parser(
         "sync", help="fetch, merge and push every kind of note"
@@ -212,7 +277,20 @@ def build_parser() -> ArgumentParser:
     _ = synced.add_argument(
         "remote", nargs="?", default="origin", help="default: origin"
     )
-    return parser
+    publish = actions.add_parser(
+        "publish", help="publish outcomes for a complete revision plan"
+    )
+    _ = publish.add_argument("plan")
+    scope = publish.add_mutually_exclusive_group()
+    _ = scope.add_argument("--pr", type=int)
+    _ = scope.add_argument("--promote", type=int)
+    _ = publish.add_argument("--merge-plan")
+    _ = publish.add_argument("--migrate", action="store_true")
+    _ = publish.add_argument("--retire-legacy", action="store_true")
+    retire = actions.add_parser(
+        "retire", help="retire a closed unmerged PR's outcomes"
+    )
+    _ = retire.add_argument("number", type=int)
 
 
 def parse(argv: Sequence[str] | None) -> Command:
@@ -229,7 +307,7 @@ def main(
     match parse(argv):
         case HookCommand():
             return hook.run(stdin=stdin, env=environment)
-        case NotesSyncCommand() as notes:
+        case NotesSyncCommand() | OutcomeCommand() as notes:
             return notes.run(environment=environment)
         case McpCommand() as served:
             return served.run(

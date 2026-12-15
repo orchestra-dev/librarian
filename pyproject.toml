@@ -109,7 +109,7 @@ forbidden_modules = ["librarian.core"]
 name = "stores stand alone"
 type = "independence"
 modules = ["librarian.shell.infrastructure.*"]
-ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**"]
+ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**", "librarian.shell.infrastructure.notes.plans -> librarian.shell.infrastructure.shared.files"]
 
 [tool.standards]
 interfaces = [
