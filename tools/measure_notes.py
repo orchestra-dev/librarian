@@ -2,7 +2,6 @@ import argparse
 import json
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
 
@@ -29,44 +28,18 @@ def measure(folder: Path, remote: str, repository: str) -> dict[str, object]:
         .decode()
         .splitlines()
     )
-    metrics: dict[str, list[dict[str, object]]] = {}
-    measured_at = str(time.time_ns())
-
-    def gauge(name: str, value: int, **labels: str) -> None:
-        attributes = {"repository": repository, **labels}
-        points = metrics.setdefault(name, [])
-        points.append(
-            {
-                "timeUnixNano": measured_at,
-                "asInt": str(value),
-                "attributes": [
-                    {"key": k, "value": {"stringValue": v}}
-                    for k, v in attributes.items()
-                ],
-            }
-        )
-
     packs = (folder / "objects" / "pack").glob("*.pack")
-    gauge("git.notes.pack.bytes", sum(pack.stat().st_size for pack in packs))
+    notes = {}
     for ref in refs:
-        gauge(
-            "git.notes.commits", int(git(folder, "rev-list", "--count", ref)), ref=ref
-        )
         leaves = git(folder, "ls-tree", "-r", "--format=x", ref)
-        gauge("git.notes.entries", leaves.count(b"\n"), ref=ref)
+        notes[ref] = {
+            "commits": int(git(folder, "rev-list", "--count", ref)),
+            "entries": leaves.count(b"\n"),
+        }
     return {
-        "resourceMetrics": [
-            {
-                "scopeMetrics": [
-                    {
-                        "metrics": [
-                            {"name": name, "gauge": {"dataPoints": points}}
-                            for name, points in metrics.items()
-                        ]
-                    }
-                ]
-            }
-        ]
+        "repository": repository,
+        "pack_bytes": sum(pack.stat().st_size for pack in packs),
+        "refs": notes,
     }
 
 

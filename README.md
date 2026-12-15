@@ -23,4 +23,4 @@ The core decides; the shell does the I/O, in the layers of domain-driven design.
 
 The graph takes types from annotations and never infers them. The standards require an annotation on every parameter, return and class attribute, so librarian builds nothing for code without one.
 
-To measure Git notes storage, run `python3 tools/measure_notes.py NAME REMOTE`. It fetches all advertised notes into a fresh bare repository and writes one OTLP JSON line to stdout. The gauges report combined Git pack bytes, reachable commits per ref, and entries in each current notes tree. Redirect the output into the local telemetry directory to track these values in Tuner.
+To measure Git notes storage, run `python3 tools/measure_notes.py NAME REMOTE`. It fetches all advertised notes into a fresh bare repository and reports the combined Git pack size in bytes, the number of reachable commits per ref, and the number of entries in each current notes tree. Output is one JSON line.
