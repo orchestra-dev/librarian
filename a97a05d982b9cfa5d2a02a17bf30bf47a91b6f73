@@ -1,0 +1,1 @@
+{"path":"tests/test_shared_indexers.py","content":"f2486a30121b474dc90f346b74f827d7bca7ae9e","cases":[{"test":"tests/test_shared_indexers.py::test_repositories_run_the_shared_install_and_keep_no_indexer_files","case":null}]}

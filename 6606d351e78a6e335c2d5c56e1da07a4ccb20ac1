@@ -1,0 +1,1 @@
+{"path":"tests/test_cli.py","content":"b344f8a80be040748b1f3708c6acecc4e2d7c715","cases":[{"test":"tests/test_cli.py::test_the_hook_allows_an_edit_outside_any_repository","case":null}]}
