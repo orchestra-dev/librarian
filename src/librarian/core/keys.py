@@ -12,7 +12,7 @@ from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
 from librarian.core.edges import Evidence
 from librarian.core.grouping import group
-from librarian.core.indexers import FailedBuild, indexed
+from librarian.core.indexers import FailedBuild, expected_index_input
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS, PackageName
 from librarian.core.symbols import owner_of
@@ -163,6 +163,7 @@ class Snapshot:
     lock: Lock = NO_LOCK
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
     syntax_errors: FrozenOrderedSet[RepoPath] = NO_ERRORS
+    indexed_sources: FrozenOrderedSet[RepoPath] = FrozenOrderedSet[RepoPath]()
     literals: Literals = NO_LITERALS
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS
@@ -225,7 +226,9 @@ def without_names(snapshot: Snapshot) -> Snapshot:
 
 
 def _indexed(path: RepoPath) -> bool:
-    return indexed(str(path)) and DEPENDENCIES not in path.parts[:1]
+    return (
+        expected_index_input(str(path)) and DEPENDENCIES not in path.parts[:1]
+    )
 
 
 def index_behind(

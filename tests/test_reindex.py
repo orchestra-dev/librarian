@@ -6,10 +6,12 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.indexers import (
+    RUST_SCIP,
     BuildSources,
     FailedBuild,
     IndexPlan,
     IndexSource,
+    rust_source_version,
     stale,
 )
 from librarian.core.scip import IndexMeta
@@ -65,6 +67,20 @@ def test_indexed_file_changed_since_the_index_makes_it_stale() -> None:
 
 def test_index_built_by_other_indexers_is_stale() -> None:
     assert stale(BUILT, source=_source(commands=("index", "other")))
+
+
+def test_rust_index_metadata_from_before_source_coverage_is_stale() -> None:
+    commands = FrozenList((RUST_SCIP,))
+    old = IndexMeta(commit="abc", files=FrozenList(), commands=commands)
+    current = IndexMeta(
+        commit="abc",
+        files=FrozenList(),
+        commands=commands,
+        rust_source_version=rust_source_version(commands),
+    )
+    source = _source(commands=commands)
+    assert stale(old, source=source)
+    assert not stale(current, source=source)
 
 
 def test_staged_indexed_file_makes_index_stale() -> None:

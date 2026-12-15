@@ -28,6 +28,10 @@ UNNAMED: Final = "project"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 2"
 RUST_TOOLCHAIN: Final = "stable"
+RUST_SCIP: Final = (
+    f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}"
+)
+RUST_SOURCE_VERSION: Final = 1
 INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_TOOLCHAIN))
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
@@ -55,11 +59,17 @@ class Indexer:
     needs_tsconfig: bool
     runs_in_uv: bool
 
+    def manifest(self, path: PurePosixPath) -> bool:
+        return path.name in self.names and len(path.parts) <= MANIFEST_LEVELS
+
     def matches(self, path: str) -> bool:
         pure = PurePosixPath(path)
-        return pure.suffix in self.suffixes or (
-            pure.name in self.names and len(pure.parts) <= MANIFEST_LEVELS
-        )
+        return pure.suffix in self.suffixes or self.manifest(pure)
+
+    def starts_on(self, path: str) -> bool:
+        if self.names:
+            return self.manifest(PurePosixPath(path))
+        return self.matches(path)
 
 
 @final
@@ -135,8 +145,8 @@ INDEXERS: Final = FrozenList((
         setup=FrozenList((
             f"rustup component add --toolchain {RUST_TOOLCHAIN} rust-analyzer",
         )),
-        command=f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}",
-        suffixes=FrozenOrderedSet(),
+        command=RUST_SCIP,
+        suffixes=FrozenOrderedSet((".rs",)),
         names=FrozenOrderedSet(("Cargo.toml",)),
         needs_tsconfig=False,
         runs_in_uv=False,
@@ -148,7 +158,7 @@ def wanted(files: Sequence[str]) -> FrozenList[Indexer]:
     return FrozenList(
         indexer
         for indexer in INDEXERS
-        if any(indexer.matches(path) for path in files)
+        if any(indexer.starts_on(path) for path in files)
     )
 
 
@@ -290,6 +300,14 @@ def indexed(path: str) -> bool:
     return any(indexer.matches(path) for indexer in INDEXERS)
 
 
+def expected_index_input(path: str) -> bool:
+    return any(indexer.starts_on(path) for indexer in INDEXERS)
+
+
+def rust_source_version(commands: Sequence[str]) -> int:
+    return RUST_SOURCE_VERSION if RUST_SCIP in commands else 0
+
+
 @final
 @record
 class BuildSources:
@@ -334,4 +352,11 @@ def stale(built: Build | None, *, source: IndexSource) -> bool:
         case None:
             return bool(source.commands)
         case meta:
-            return bool(source.commands) and _outdated(meta, source=source)
+            return bool(source.commands) and (
+                (
+                    isinstance(meta, IndexMeta)
+                    and meta.rust_source_version
+                    != rust_source_version(source.commands)
+                )
+                or _outdated(meta, source=source)
+            )

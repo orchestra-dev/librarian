@@ -228,6 +228,7 @@ class IndexMeta:
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
     syntax_errors: FrozenList[RepoPath] = FrozenList()
+    rust_source_version: int = 0
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
@@ -635,6 +636,7 @@ def index_meta(
     commands: Sequence[str],
     sources: Mapping[str, bytes],
     errors: Sequence[RepoPath] = (),
+    rust_source_version: int = 0,
 ) -> IndexMeta:
     return IndexMeta(
         commit=commit,
@@ -645,6 +647,7 @@ def index_meta(
         ),
         commands=FrozenList(commands),
         syntax_errors=FrozenList(errors),
+        rust_source_version=rust_source_version,
     )
 
 
