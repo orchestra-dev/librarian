@@ -203,9 +203,9 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
 
 def test_the_shared_installs_follow_the_user_cache(tmp_path: Path) -> None:
     assert indexer_cache(
-        FrozenOrderedDict((("XDG_CACHE_HOME", str(tmp_path)),))
+        FrozenOrderedDict[str, str]((("XDG_CACHE_HOME", str(tmp_path)),))
     ) == (tmp_path / "librarian" / "indexers")
-    assert indexer_cache(FrozenOrderedDict()) == (
+    assert indexer_cache(FrozenOrderedDict[str, str]()) == (
         Path.home() / ".cache" / "librarian" / "indexers"
     )
 

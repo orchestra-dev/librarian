@@ -1,15 +1,20 @@
-from dataclasses import replace
 from functools import partial
 from sqlite3 import connect
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 
 from librarian.core.agents import Named, SessionId, Subagent, name_of
 from librarian.core.claims import (
+    ClaimPlan,
     ClaimResult,
     Edit,
     Module,
@@ -58,7 +63,11 @@ def _snapshot() -> Snapshot:
     found = FrozenList(extract(BILLING_PY, source=BILLING.encode()).values())
     return Snapshot(
         tree=tree,
-        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=()),
+        graph=Graph.of(
+            import_graph(FrozenList(), tree=tree),
+            symbols=found,
+            edges=FrozenList(),
+        ),
         files=FrozenOrderedDict(((BILLING_PY, regular("billing")),)),
         pins=PINS,
     )
@@ -77,7 +86,7 @@ def _claim(
     agent: Identity | str,
     aspect: Aspect,
     *symbol_ids: SymbolId,
-    reads: Sequence[SymbolId] = (),
+    reads: Iterable[SymbolId] = (),
     intent: Intent = STATED,
 ) -> ClaimResult:
     targets = resolve(FrozenList(symbol_ids), graph=SNAPSHOT.graph)
@@ -97,17 +106,21 @@ def _claim(
     )
     who = Named(name=AgentName(agent)) if isinstance(agent, str) else agent
     name = name_of(who)
+
+    def plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
+        return plan_claim(
+            name, terms=terms, snapshot=SNAPSHOT, live=live, cap=cap
+        )
+
     return store.claim(
         who,
-        plan=lambda live, cap: plan_claim(
-            name, terms=terms, snapshot=SNAPSHOT, live=live, cap=cap
-        ),
+        plan=plan,
         base=None,
         worktree=WorktreeRoot("repo"),
     )
 
 
-def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
+def _owners(store: HoldStore, symbol_id: SymbolId) -> OrderedSequence[Held]:
     return touching(symbol_id, live=store.active(), snapshot=SNAPSHOT)
 
 
@@ -116,19 +129,25 @@ def _every(_held: Held) -> bool:
 
 
 def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
-    return replace(store, clock=FakeClock(now=clock.now + seconds))
+    return HoldStore(
+        path=store.path,
+        ttl=store.ttl,
+        max_per_agent=store.max_per_agent,
+        clock=FakeClock(now=clock.now + seconds),
+    )
 
 
 def _notify(store: HoldStore, text: str) -> int:
-    return store.drift(
-        lambda live: Drift(
+    def plan(live: OrderedSequence[Held]) -> Drift:
+        return Drift(
             messages=FrozenList(
                 Message(hold=held.id, agent=held.agent, text=text)
                 for held in live
             ),
             rebased=FrozenList(),
         )
-    )
+
+    return store.drift(plan)
 
 
 def _stored_notices(path: Path) -> FrozenList[tuple[int]]:
@@ -222,7 +241,11 @@ def test_renew_skips_the_holds_it_is_not_asked_to_renew(
     assert _claim(store, "a", Aspect.BODY, VAT).ok
     kept = FrozenList(held.id for held in store.holds_for(A))[:1]
     later = _later(store, clock, 500)
-    assert later.renew(A, renewable=lambda held: held.id in kept) == 1
+
+    def renewable(held: Held) -> bool:
+        return held.id in kept
+
+    assert later.renew(A, renewable=renewable) == 1
     assert [held.id for held in _later(store, clock, 1000).holds_for(A)] == [
         *kept
     ]
@@ -237,7 +260,9 @@ def test_an_expired_hold_is_gone_once_seen_late(
 
 
 def test_the_cap_admits_exactly_its_count(store: HoldStore) -> None:
-    capped = replace(store, max_per_agent=2)
+    capped = HoldStore(
+        path=store.path, ttl=store.ttl, clock=store.clock, max_per_agent=2
+    )
     assert _claim(capped, "a", Aspect.BODY, TOTAL).ok
     refused = _claim(capped, "a", Aspect.BODY, VAT, INVOICE)
     assert refused.error == "hold cap reached: 1 held + 2 asked > 2"

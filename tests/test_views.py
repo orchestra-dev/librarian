@@ -33,6 +33,7 @@ from librarian.shell.interfaces.mcp import (
     AspectView,
     HoldView,
     Hop,
+    ImpactDetail,
     claim_view,
     hold_views,
     impact_view,
@@ -149,10 +150,12 @@ REFUSED: Final = ClaimResult(
 
 
 def test_symbol_views_list_declarations_only() -> None:
-    found = symbol_views((
-        FUNCTION,
-        TopLevel(path=repo_path("a.py"), span=SPAN, body=Digest("b")),
-    ))
+    found = symbol_views(
+        FrozenList((
+            FUNCTION,
+            TopLevel(path=repo_path("a.py"), span=SPAN, body=Digest("b")),
+        ))
+    )
     assert found == FrozenList((
         FrozenOrderedDict((
             ("id", "a.py::f"),
@@ -163,7 +166,7 @@ def test_symbol_views_list_declarations_only() -> None:
 
 
 def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
-    assert impact_view(IMPACT, tests_only=False) == FrozenOrderedDict((
+    assert impact_view(IMPACT, view=ImpactDetail.ALL) == FrozenOrderedDict((
         (
             "affected",
             FrozenList((
@@ -174,6 +177,6 @@ def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
         ),
         ("tests", FrozenList(("tests/t.py::test_f",))),
     ))
-    assert impact_view(IMPACT, tests_only=True) == FrozenOrderedDict((
+    assert impact_view(IMPACT, view=ImpactDetail.TESTS) == FrozenOrderedDict((
         ("tests", FrozenList(("tests/t.py::test_f",))),
     ))

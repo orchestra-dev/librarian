@@ -1,7 +1,7 @@
 from typing import Final
-lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedMapping
 
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.scip import decode_index, index_meta, scip_edges
@@ -60,10 +60,10 @@ def _edge(
     )
 
 
-def edges(data: bytes, sources: Mapping[str, bytes]) -> FrozenList[Edge]:
+def edges(data: bytes, sources: OrderedMapping[str, bytes]) -> FrozenList[Edge]:
     return scip_edges(
         unwrapped(decode_index(data)),
-        meta=index_meta("abc", commands=(), sources=sources),
+        meta=index_meta("abc", commands=FrozenList(), sources=sources),
     )
 
 
@@ -183,7 +183,7 @@ def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
 def test_index_meta_keeps_its_commit_and_a_snapshot_per_source() -> None:
     meta = index_meta(
         "abc",
-        commands=(),
+        commands=FrozenList(),
         sources=FrozenOrderedDict((("a.py", SOURCE), ("b.py", BASE_SOURCE))),
     )
     assert meta.commit == "abc"

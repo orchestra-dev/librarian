@@ -1,12 +1,13 @@
 from dataclasses import replace
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 
 from librarian.core.check import (
     BLOCKED,
     OPTIONS,
     Decision,
+    DecisionStatus,
     Proposed,
     combined,
     decide,
@@ -54,7 +55,7 @@ OTHER: Final = Hold(
 )
 
 
-def _edits(new: bytes) -> FrozenList[tuple[str, Aspect]]:
+def _edits(new: bytes) -> OrderedSequence[tuple[str, Aspect]]:
     return FrozenList(
         (str(target_subject(edit.target)), edit.aspect)
         for edit in proposed(A, old=SOURCE, new=new).edits
@@ -113,7 +114,7 @@ def test_combined_proposals_keep_each_edit_once() -> None:
     edit = Edit(target=Module(path=A), aspect=Aspect.MEMBERS)
     change = BodyChanged(symbol_id=F, parent=SCOPE)
     part = Proposed(changes=FrozenList((change,)), edits=FrozenList((edit,)))
-    assert combined((part, part)) == Proposed(
+    assert combined(FrozenList((part, part))) == Proposed(
         changes=FrozenList((change, change)), edits=FrozenList((edit,))
     )
 
@@ -127,19 +128,22 @@ def test_a_granted_claim_allows_the_changes() -> None:
         ),
     )
     assert decision == Decision(
-        allowed=True, changes=changes, conflicts=FrozenList(), message=""
+        status=DecisionStatus.ALLOWED,
+        changes=changes,
+        conflicts=FrozenList(),
+        message="",
     )
 
 
 def test_an_error_blocks_with_the_error() -> None:
     decision = decide(
-        (),
+        FrozenList(),
         result=ClaimResult(
             granted=FrozenList(), conflicts=FrozenList(), error="cap reached"
         ),
     )
     assert decision == Decision(
-        allowed=False,
+        status=DecisionStatus.BLOCKED,
         changes=FrozenList(),
         conflicts=FrozenList(),
         message="Librarian: cap reached",
@@ -158,7 +162,7 @@ def test_conflicts_block_with_each_holder_listed() -> None:
         ),
     )
     assert decision == Decision(
-        allowed=False,
+        status=DecisionStatus.BLOCKED,
         changes=changes,
         conflicts=conflicts,
         message=format_conflicts(conflicts),

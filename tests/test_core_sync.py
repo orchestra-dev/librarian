@@ -12,6 +12,7 @@ from librarian.core.sync import (
     NameRow,
     ReadFile,
     StoredFile,
+    WorktreePath,
     changed,
     graphed,
     parsed,
@@ -29,17 +30,22 @@ GROWN: Final = FileStat(mtime_ns=1, size=11)
 
 def stored(path: str, digest: str) -> StoredFile:
     return StoredFile(
-        path=path, hash=digest, mtime_ns=OLD.mtime_ns, size=OLD.size
+        path=WorktreePath(path),
+        hash=digest,
+        mtime_ns=OLD.mtime_ns,
+        size=OLD.size,
     )
 
 
 def read(path: str, data: bytes) -> ReadFile:
-    return ReadFile(path=path, hash=blob_id(data), stat=NEW, data=data)
+    return ReadFile(
+        path=WorktreePath(path), hash=blob_id(data), stat=NEW, data=data
+    )
 
 
 def test_only_files_of_a_known_language_are_graphed() -> None:
     paths = ("a.py", "README.md", "b.rs", "c.tsx", "Makefile")
-    assert graphed(paths) == FrozenList(("a.py", "b.rs", "c.tsx"))
+    assert graphed(FrozenList(paths)) == FrozenList(("a.py", "b.rs", "c.tsx"))
 
 
 def test_read_files_hash_what_was_read_and_skip_what_was_not() -> None:

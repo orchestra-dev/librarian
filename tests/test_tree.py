@@ -1,10 +1,11 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 import pytest
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedSequence
 
 from librarian.core.tree import (
     ROOT,
@@ -31,15 +32,18 @@ from librarian.core.tree import (
 from librarian.shell.infrastructure.checkout import Checkout
 from tests.support import init, repo_path, stage
 
+
+def _is_segment(text: str) -> bool:
+    return "/" not in text and text not in {".", ".."}
+
+
 TRACKED: Final = FrozenList((
     "checks/src/checks/cli.py",
     "packages/rust/src/lib.rs",
     "packages/rust/Cargo.toml",
     "README.md",
 ))
-SEGMENTS: Final = strategies.text(min_size=1).filter(
-    lambda text: "/" not in text and text not in {".", ".."}
-)
+SEGMENTS: Final = strategies.text(min_size=1).filter(_is_segment)
 
 
 def _path(text: str) -> RepoPath:
@@ -48,7 +52,7 @@ def _path(text: str) -> RepoPath:
     return parsed
 
 
-def _children(path: RepoPath) -> FrozenList[str]:
+def _children(path: RepoPath) -> OrderedSequence[str]:
     found = _tree().directory(path)
     assert isinstance(found, Directory)
     return FrozenList(str(child.path) for child in found.children)
@@ -61,7 +65,7 @@ def _tree() -> FileTree:
 
 
 @given(strategies.lists(SEGMENTS, min_size=1))
-def test_a_path_prints_and_parses_back(segments: Sequence[str]) -> None:
+def test_a_path_prints_and_parses_back(segments: Iterable[str]) -> None:
     path = RepoPath(parts=FrozenList(Segment(segment) for segment in segments))
     assert parse_path(str(path)) == path
 
@@ -200,6 +204,6 @@ def test_a_checkout_builds_the_tree_of_its_tracked_files(
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = target.write_text(text, encoding="utf-8")
     stage(tmp_path, *TRACKED)
-    checkout = Checkout.at(tmp_path, environment=FrozenOrderedDict())
+    checkout = Checkout.at(tmp_path, environment=FrozenOrderedDict[str, str]())
     assert checkout is not None
     assert checkout.tree() == _tree()

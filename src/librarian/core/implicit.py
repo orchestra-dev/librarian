@@ -1,11 +1,12 @@
 from enum import StrEnum, auto
 from itertools import chain
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from tree_sitter import Node
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
 from librarian.core.names import callee
@@ -222,7 +223,7 @@ def _name(expression: Node | None) -> Span | None:
             return None
 
 
-def _positional(call: Node) -> FrozenList[Node]:
+def _positional(call: Node) -> OrderedSequence[Node]:
     arguments = call.child_by_field_name("arguments")
     return FrozenList(
         argument
@@ -376,7 +377,7 @@ def _interpolation(interpolation: Node) -> FrozenList[ImplicitCall]:
             return FrozenList()
 
 
-def _raised(raise_statement: Node) -> FrozenList[ImplicitCall]:
+def _raised(raise_statement: Node) -> OrderedSequence[ImplicitCall]:
     return FrozenList(
         Construction(callee=name)
         for expression in raise_statement.named_children
@@ -384,7 +385,7 @@ def _raised(raise_statement: Node) -> FrozenList[ImplicitCall]:
     )
 
 
-def _site(node: Node) -> FrozenList[ImplicitCall]:
+def _site(node: Node) -> OrderedSequence[ImplicitCall]:
     match node.type:
         case "call":
             return _call(node)
@@ -412,7 +413,7 @@ def _converter(found: Node) -> Rendering | None:
     return CONVERTERS.get(text(found))
 
 
-def _converters(metadata: Sequence[Node]) -> FrozenOrderedSet[Rendering]:
+def _converters(metadata: Iterable[Node]) -> OrderedSet[Rendering]:
     return FrozenOrderedSet(
         rendering
         for each in metadata
@@ -421,7 +422,7 @@ def _converters(metadata: Sequence[Node]) -> FrozenOrderedSet[Rendering]:
     )
 
 
-def _annotated(node: Node) -> FrozenList[ImplicitCall]:
+def _annotated(node: Node) -> OrderedSequence[ImplicitCall]:
     form, arguments = _generic(node)
     match _type_ref(form), arguments:
         case TypeRef(text=name), [annotated, *metadata] if name == ANNOTATED:
@@ -439,7 +440,7 @@ def _annotated(node: Node) -> FrozenList[ImplicitCall]:
 
 def implicit_calls(
     path: RepoPath, *, source: bytes
-) -> FrozenList[ImplicitCall]:
+) -> OrderedSequence[ImplicitCall]:
     if spec_for(str(path)) is not PYTHON:
         return FrozenList()
     return FrozenList(
@@ -567,7 +568,7 @@ def _definition(function: Node) -> Node:
             return function
 
 
-def _decorators(definition: Node) -> FrozenList[str]:
+def _decorators(definition: Node) -> OrderedSequence[str]:
     return FrozenList(
         text(expression)
         for decorator in definition.named_children
@@ -704,8 +705,8 @@ def _type_parameter(declared: Node) -> str | None:
             return None
 
 
-def _parameters(generic: Node) -> FrozenList[str]:
-    return FrozenList(
+def _parameters(generic: Node) -> Iterator[str]:
+    yield from (
         name
         for parameter in generic.named_children
         if parameter.type == "type_parameter"
@@ -722,7 +723,7 @@ def _alias(node: Node) -> TypeAlias | None:
         case [Node(type="identifier") as name]:
             parameters = FrozenList[str]()
         case [Node(type="generic_type", named_children=[name, *_]) as generic]:
-            parameters = _parameters(generic)
+            parameters = FrozenList(_parameters(generic))
         case _:
             return None
     aliased = _declared_type(node.child_by_field_name("right"))
@@ -818,7 +819,7 @@ def _renamed(node: Node) -> tuple[str, str] | None:
             return None
 
 
-def _bound_names(node: Node) -> FrozenList[tuple[str, str]]:
+def _bound_names(node: Node) -> OrderedSequence[tuple[str, str]]:
     match node.type:
         case "import_from_statement":
             return FrozenList(
@@ -859,7 +860,9 @@ def module_names(path: RepoPath, *, source: bytes) -> FrozenList[TypeRef]:
     )
 
 
-def _named_in(node: Node, *, bound: Mapping[str, str]) -> FrozenList[TypeRef]:
+def _named_in(
+    node: Node, *, bound: OrderedMapping[str, str]
+) -> OrderedSequence[TypeRef]:
     if node.type in PYTHON.import_types:
         return FrozenList()
     return FrozenList(

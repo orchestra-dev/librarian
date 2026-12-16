@@ -1,7 +1,7 @@
 from typing import Final
-lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.holds import (
@@ -18,8 +18,10 @@ from librarian.core.keys import Snapshot
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import (
     NO_ENVIRONMENT,
+    NO_TOP_LEVEL,
     Configs,
     Distribution,
+    DistributionFile,
     Environment,
     module_distributions,
     third_party_paths,
@@ -30,6 +32,7 @@ from librarian.core.selection import (
     Exactly,
     FileImport,
     Graph,
+    ImportPath,
     Imports,
     Locked,
     One,
@@ -121,27 +124,30 @@ DISTRIBUTIONS: Final = FrozenList((
     ),
     Distribution(
         name="ruff",
-        top_level=None,
+        top_level=NO_TOP_LEVEL,
         files=FrozenList((
-            "ruff/__init__.py",
-            "ruff/api.py",
-            "ruff-0.1.dist-info/RECORD",
-            "../../../bin/ruff",
+            DistributionFile("ruff/__init__.py"),
+            DistributionFile("ruff/api.py"),
+            DistributionFile("ruff-0.1.dist-info/RECORD"),
+            DistributionFile("../../../bin/ruff"),
         )),
     ),
     Distribution(
         name="zope.interface",
-        top_level=None,
+        top_level=NO_TOP_LEVEL,
         files=FrozenList((
-            "zope/interface/__init__.py",
-            "zope.interface-6.0-nspkg.pth",
-            "__pycache__/x.cpython-315.pyc",
+            DistributionFile("zope/interface/__init__.py"),
+            DistributionFile("zope.interface-6.0-nspkg.pth"),
+            DistributionFile("__pycache__/x.cpython-315.pyc"),
         )),
     ),
     Distribution(
         name="six",
-        top_level=None,
-        files=FrozenList(("six.py", "_speedups.cpython-315.so")),
+        top_level=NO_TOP_LEVEL,
+        files=FrozenList((
+            DistributionFile("six.py"),
+            DistributionFile("_speedups.cpython-315.so"),
+        )),
     ),
 ))
 INSTALLED: Final = Environment(
@@ -149,8 +155,13 @@ INSTALLED: Final = Environment(
     modules=module_distributions(DISTRIBUTIONS),
 )
 LOCAL: Final = FrozenList((
-    FileImport(path="pkg/src/pkg/models.py", target="pkg/src/pkg/lint.py"),
-    FileImport(path="pkg/src/pkg/plain.py", target="pkg/src/pkg/__init__.py"),
+    FileImport(
+        path=ImportPath("pkg/src/pkg/models.py"), target="pkg/src/pkg/lint.py"
+    ),
+    FileImport(
+        path=ImportPath("pkg/src/pkg/plain.py"),
+        target="pkg/src/pkg/__init__.py",
+    ),
 ))
 RUN: Final = Agent(name=AgentName("lint"))
 
@@ -186,14 +197,14 @@ def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
 
 
 def _snapshot(
-    locks: Mapping[str, str], *, environment: Environment = INSTALLED
+    locks: OrderedMapping[str, str], *, environment: Environment = INSTALLED
 ) -> Snapshot:
     return Snapshot(
         tree=TREE,
         graph=Graph.of(
             import_graph(LOCAL, tree=TREE),
-            symbols=(),
-            edges=(),
+            symbols=FrozenList(),
+            edges=FrozenList(),
             configs=Configs.of(
                 FrozenOrderedDict(
                     (
@@ -230,7 +241,7 @@ def _symbol_locked(text: str) -> Locked:
 
 def _selected(
     path: str, *, environment: Environment = INSTALLED
-) -> FrozenOrderedSet[str]:
+) -> OrderedSet[str]:
     snapshot = _snapshot(LOCKFILES, environment=environment)
     found = select(_locked(path), tree=snapshot.tree, graph=snapshot.graph)
     return FrozenOrderedSet(
@@ -241,7 +252,10 @@ def _selected(
 
 
 def _key(
-    path: str, *, locks: Mapping[str, str], environment: Environment = INSTALLED
+    path: str,
+    *,
+    locks: OrderedMapping[str, str],
+    environment: Environment = INSTALLED,
 ) -> Key:
     return _keyed(_locked(path), locks=locks, environment=environment)
 
@@ -249,7 +263,7 @@ def _key(
 def _keyed(
     locked: Selection,
     *,
-    locks: Mapping[str, str],
+    locks: OrderedMapping[str, str],
     environment: Environment = INSTALLED,
 ) -> Key:
     claim = Claim(
@@ -263,7 +277,7 @@ def _keyed(
     )
 
 
-def _party(ecosystem: Ecosystem, *names: str) -> FrozenOrderedSet[ThirdParty]:
+def _party(ecosystem: Ecosystem, *names: str) -> OrderedSet[ThirdParty]:
     return FrozenOrderedSet(
         ThirdParty(ecosystem=ecosystem, name=name) for name in names
     )

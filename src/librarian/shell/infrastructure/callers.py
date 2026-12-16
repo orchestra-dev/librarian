@@ -2,11 +2,10 @@ from dataclasses import field
 from pathlib import Path
 from time import time
 from typing import Final, assert_never, final
-lazy from collections.abc import Callable, Mapping
+lazy from collections.abc import Callable, Iterator
 
 from pydantic import TypeAdapter
-from std.collections import FrozenList
-from std.record import record
+from std.record import record, stateful
 
 from librarian.core.agents import Named, Session, Subagent
 from librarian.core.holds import AgentName
@@ -19,6 +18,7 @@ from librarian.shell.infrastructure.shared.database import (
 )
 from librarian.shell.wire import Listed
 lazy from librarian.core.agents import Identity, SessionId, ToolUseId
+lazy from librarian.shell.process_environment import EnvironmentVariables
 
 STATE_ENV: Final = "XDG_STATE_HOME"
 STATE_DEFAULT: Final = Path(".local", "state")
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS callers (
 """
 
 
-def callers_path(environment: Mapping[str, str]) -> Path:
+def callers_path(environment: EnvironmentVariables) -> Path:
     state = environment.get(STATE_ENV)
     root = Path(state) if state else Path.home() / STATE_DEFAULT
     return root / CALLERS_DATABASE
@@ -87,7 +87,7 @@ CALLERS: Final = TypeAdapter[CallerRows](CallerRows)
 
 
 @final
-@record
+@stateful
 class CallerStore:
     path: Path
     clock: Callable[[], float] = field(default=time)
@@ -126,7 +126,7 @@ class CallerStore:
             )
             return found.recorded if found is not None else None
 
-    def recent(self, session: SessionId) -> FrozenList[Caller]:
+    def recent(self, session: SessionId) -> Iterator[Caller]:
         with connect(self.path) as db:
             found = fetch(
                 db,
@@ -134,6 +134,4 @@ class CallerStore:
                 sql="SELECT tool_use_id, session, agent, cwd FROM callers WHERE session = ? AND recorded_at > ? ORDER BY recorded_at DESC",
                 parameters=(session, self.clock() - CALLER_TTL),
             )
-        return FrozenList(
-            caller for row in found if (caller := row.recorded) is not None
-        )
+        return (caller for row in found if (caller := row.recorded) is not None)

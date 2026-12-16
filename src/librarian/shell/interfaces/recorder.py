@@ -1,11 +1,11 @@
+from functools import partial
 from hashlib import sha256
 from os import environ, getpid
 from time import time_ns
-from typing import Final, final
+from typing import Final
 
 import pytest
 from std.collections import FrozenList
-from std.record import record
 
 from librarian.shell.interfaces import recording
 from librarian.shell.interfaces.recording import NAME, RECORDER, Recorder, Save
@@ -22,27 +22,20 @@ RUN_ENV: Final = "LIBRARIAN_RECORDED_RUN"
 ROOT_ENV: Final = "LIBRARIAN_RECORDED_ROOT"
 
 
-@final
-@record
-class StoreRuns:
-    librarian: Librarian
-    run: str
-
-    def __call__(self, runs: SessionRuns) -> FrozenList[Unrecorded]:
-        found = recorded(self.librarian, runs=runs)
-        self.librarian.graph.record(self.run, recordings=found.recordings)
-        return found.unrecorded
+def _store_runs(
+    runs: SessionRuns, *, librarian: Librarian, run: str
+) -> FrozenList[Unrecorded]:
+    found = recorded(librarian, runs=runs)
+    librarian.graph.record(run, recordings=found.recordings)
+    return found.unrecorded
 
 
-@final
-@record
-class StoreAndShareRuns:
-    store: StoreRuns
-
-    def __call__(self, runs: SessionRuns) -> FrozenList[Unrecorded]:
-        unrecorded = self.store(runs)
-        share_run(self.store.librarian, run=self.store.run)
-        return unrecorded
+def _store_and_share_runs(
+    runs: SessionRuns, *, librarian: Librarian, run: str
+) -> FrozenList[Unrecorded]:
+    unrecorded = _store_runs(runs, librarian=librarian, run=run)
+    share_run(librarian, run=run)
+    return unrecorded
 
 
 def _session_run(librarian: Librarian) -> str:
@@ -54,13 +47,11 @@ def _save(librarian: Librarian) -> Save:
     root = str(librarian.checkout.root)
     match environ.get(WORKER_ENV), environ.get(RUN_ENV), environ.get(ROOT_ENV):
         case str(), str() as run, str() as session if session == root:
-            return StoreRuns(librarian=librarian, run=run)
+            return partial(_store_runs, librarian=librarian, run=run)
         case _:
             run = _session_run(librarian)
             environ.update(((RUN_ENV, run), (ROOT_ENV, root)))
-            return StoreAndShareRuns(
-                store=StoreRuns(librarian=librarian, run=run)
-            )
+            return partial(_store_and_share_runs, librarian=librarian, run=run)
 
 
 def start_recording(config: pytest.Config, *, save: Save) -> None:

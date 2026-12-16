@@ -11,6 +11,7 @@ lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import File, Segment
 
 ToolName = NewType("ToolName", str)
+RuleId = NewType("RuleId", str)
 
 
 @final
@@ -37,7 +38,7 @@ class RuleCode:
 @final
 @record
 class RuleTool:
-    id: str
+    id: RuleId
 
 
 type RuleEntry = RuleFile | RuleCode | RuleTool

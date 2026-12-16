@@ -1,12 +1,17 @@
 import os
 from contextlib import AbstractContextManager
-from dataclasses import replace
 from typing import Protocol, final
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
+from std.record import stateful
 
 from librarian.core import keys, mutants, selection, symbols
 from librarian.core.keys import Snapshot
@@ -27,9 +32,10 @@ lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
 lazy from librarian.shell.application import OutcomeStore
+lazy from librarian.shell.process_environment import EnvironmentVariables
 
 
-def mutations(changes: Iterable[Change]) -> FrozenList[Mutation]:
+def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
     return mutants.mutations(FrozenList(changes))
 
 
@@ -62,12 +68,12 @@ class Application(Protocol):
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: Mapping[str, str]
+        self, start: Path, *, environment: EnvironmentVariables
     ) -> Application | None: ...
 
 
 @final
-@record
+@stateful
 class Keys:
     session: Snapshot
     synced: Synced
@@ -78,7 +84,7 @@ class Keys:
         cls,
         repo: Path,
         *,
-        environment: Mapping[str, str] | None = None,
+        environment: EnvironmentVariables | None = None,
         open_application: Opener = Librarian.at,
     ) -> Keys | KeyingRefused | None:
         supplied = environment if environment is not None else os.environ
@@ -111,7 +117,9 @@ class Keys:
                 since = None
         match librarian.keys(since=since):
             case Snapshot() as snapshot:
-                return replace(self, session=snapshot, synced=synced)
+                return Keys(
+                    session=snapshot, synced=synced, librarian=self.librarian
+                )
             case failed:
                 return failed
 
@@ -138,7 +146,7 @@ class Keys:
 
     def outcomes(
         self, wanted: Iterable[keys.Key]
-    ) -> FrozenOrderedDict[keys.Key, Noted | None]:
+    ) -> OrderedMapping[keys.Key, Noted | None]:
         return self.librarian.outcomes.noted(wanted)
 
     def outcome(self, key: keys.Key) -> Noted | None:
@@ -147,7 +155,7 @@ class Keys:
     def observe(self, key: keys.Key, *, observed: Observed) -> None:
         self.observe_all(FrozenOrderedDict(((key, observed),)))
 
-    def observe_all(self, observed: Mapping[keys.Key, Observed]) -> None:
+    def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
         self.librarian.outcomes.put(observed)
 
     def unit_keys(
@@ -157,12 +165,12 @@ class Keys:
 
     def mutant_keys(
         self, units: Iterable[Unit]
-    ) -> FrozenOrderedDict[Unit, MutantKeys | Unkeyable]:
+    ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
         return mutant_keys(FrozenList(units), snapshot=self.session)
 
     def kept(
-        self, keyed: Mapping[Unit, MutantKeys]
-    ) -> FrozenOrderedDict[Unit, Kept | None]:
+        self, keyed: OrderedMapping[Unit, MutantKeys]
+    ) -> OrderedMapping[Unit, Kept | None]:
         noted = self.outcomes(
             key for keys in keyed.values() for key in keys.noted
         )
@@ -171,6 +179,6 @@ class Keys:
         )
 
     def observe_fates(
-        self, fates: Mapping[MutantKeys, Fate], *, commit: Commit
+        self, fates: OrderedMapping[MutantKeys, Fate], *, commit: Commit
     ) -> None:
         self.observe_all(noting(fates, commit=commit))

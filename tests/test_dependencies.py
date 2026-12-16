@@ -1,12 +1,17 @@
 from dataclasses import field, replace
 from shutil import rmtree
 from typing import Final, final
-lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSet,
+)
+from std.record import stateful
 
 from librarian.core import agents, units
 from librarian.core.dependencies import (
@@ -25,7 +30,9 @@ from librarian.core.dependencies import (
 )
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
 from librarian.core.keys import NO_VERSIONS, Snapshot, Unlocked, Version
+from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
+from librarian.core.python_bindings import ModuleName
 from librarian.core.scip import index_meta
 from librarian.core.selection import (
     Closure,
@@ -43,7 +50,7 @@ from librarian.core.settings import KeyPath, key_path
 from librarian.core.symbols import QualName, parse_qualname
 from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
-from librarian.core.writes import WRITE, ToolInput, WriteRequest
+from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import Librarian
 from librarian.shell.environment import LockMarkerError, applying
 from librarian.shell.infrastructure.index import (
@@ -57,7 +64,7 @@ from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock, read_lock_graph
 from tests.fakes import TREE_ROOT, CallLog, FakeTree
 from tests.program import InProcessLaunch, claim
-from tests.scip_fixtures import Range, doc, index, occ
+from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
     commit,
     entry,
@@ -131,13 +138,21 @@ REPO_INDEX: Final = index(
 STD_INDEX: Final = index(
     doc(
         "std/collections.py",
-        occ(FROZEN_LIST, Range(line=3, start=6, end=16), definition=True),
+        occ(
+            FROZEN_LIST,
+            Range(line=3, start=6, end=16),
+            role=OccurrenceRole.DEFINITION,
+        ),
         occ(BASE, Range(line=3, start=17, end=21)),
-        occ(SIZE, Range(line=7, start=4, end=8), definition=True),
+        occ(
+            SIZE, Range(line=7, start=4, end=8), role=OccurrenceRole.DEFINITION
+        ),
     ),
     doc(
         "std/base.py",
-        occ(BASE, Range(line=0, start=6, end=10), definition=True),
+        occ(
+            BASE, Range(line=0, start=6, end=10), role=OccurrenceRole.DEFINITION
+        ),
     ),
 )
 MAKE: Final = symbol("app.py::make")
@@ -174,7 +189,7 @@ source = {{ editable = "tools" }}
 
 
 @final
-@record
+@stateful
 class DependencyIndexer:
     log: CallLog = field(default_factory=CallLog)
 
@@ -210,7 +225,7 @@ def _vcs(commit: str) -> str:
 
 
 def _install(
-    root: Path, name: str, files: Mapping[str, str], *, origin: str = ""
+    root: Path, name: str, files: OrderedMapping[str, str], *, origin: str = ""
 ) -> None:
     info = f"{SITE}/{name}-0.1.0.dist-info"
     write_file(root, f"{info}/METADATA", f"Name: {name}\nVersion: 0.1.0\n")
@@ -267,7 +282,10 @@ def _opened(
 ) -> Librarian:
     found = InProcessLaunch(
         indexer=indexer, commands=FrozenList(("index",))
-    ).opened(root, environment=FrozenOrderedDict(((CACHE_ENV, str(cache)),)))
+    ).opened(
+        root,
+        environment=FrozenOrderedDict[str, str](((CACHE_ENV, str(cache)),)),
+    )
     assert found is not None
     _ = found.build_index()
     return found
@@ -290,7 +308,7 @@ def _reach(start: SymbolId, *, snapshot: Snapshot) -> Closure:
     )
 
 
-def _closure(start: SymbolId, *, snapshot: Snapshot) -> FrozenOrderedSet[str]:
+def _closure(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[str]:
     found = select(
         _reach(start, snapshot=snapshot),
         tree=snapshot.tree,
@@ -299,13 +317,13 @@ def _closure(start: SymbolId, *, snapshot: Snapshot) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(str(each.id) for each in symbols_of(found))
 
 
-def _uses(start: SymbolId, *, snapshot: Snapshot) -> FrozenOrderedSet[SymbolId]:
+def _uses(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(
         edge.dst for edge in entry(snapshot.graph.uses, start)
     )
 
 
-def _imported(path: str, *, snapshot: Snapshot) -> FrozenOrderedSet[str]:
+def _imported(path: str, *, snapshot: Snapshot) -> OrderedSet[str]:
     found = entry(snapshot.graph.files.imports, repo_path(path))
     return FrozenOrderedSet(str(each) for each in found)
 
@@ -403,7 +421,7 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             name=PackageName("pydantic"),
             version="2.0.0",
             location="/site",
-            files=FrozenList(("pydantic/__init__.py",)),
+            files=FrozenList((DistributionFile("pydantic/__init__.py"),)),
             source=Registry(),
         ),
         Installed(
@@ -411,12 +429,12 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             version="0.1.0",
             location="/site",
             files=FrozenList((
-                "std/a.py",
-                "std/py.typed",
-                "std/rules/long.yml",
-                "std-0.1.0.dist-info/RECORD",
-                "std/__pycache__/a.cpython-315.pyc",
-                "../../bin/std",
+                DistributionFile("std/a.py"),
+                DistributionFile("std/py.typed"),
+                DistributionFile("std/rules/long.yml"),
+                DistributionFile("std-0.1.0.dist-info/RECORD"),
+                DistributionFile("std/__pycache__/a.cpython-315.pyc"),
+                DistributionFile("../../bin/std"),
             )),
             source=Git(commit=COMMIT),
         ),
@@ -424,14 +442,14 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             name=PackageName("tools"),
             version="0.2.0",
             location="/site",
-            files=FrozenList(("tools.pth",)),
+            files=FrozenList((DistributionFile("tools.pth"),)),
             source=Local(),
         ),
         Installed(
             name=PackageName("local-lib"),
             version="1.0",
             location="/site",
-            files=FrozenList(("local_lib/b.pyi",)),
+            files=FrozenList((DistributionFile("local_lib/b.pyi"),)),
             source=Local(),
         ),
     ))
@@ -443,9 +461,9 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             pin=COMMIT,
             location="/site",
             files=FrozenList((
-                "std/a.py",
-                "std/py.typed",
-                "std/rules/long.yml",
+                DistributionFile("std/a.py"),
+                DistributionFile("std/py.typed"),
+                DistributionFile("std/rules/long.yml"),
             )),
             environment=environment,
         ),
@@ -454,7 +472,7 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             version="1.0",
             pin="1.0",
             location="/site",
-            files=FrozenList(("local_lib/b.pyi",)),
+            files=FrozenList((DistributionFile("local_lib/b.pyi"),)),
             environment=environment,
         ),
     ))
@@ -709,7 +727,9 @@ def test_writing_an_installed_dependency_file_is_refused(
             tool=WRITE,
             target=target,
             agent=agents.Named(name=AgentName("a")),
-            tool_input=ToolInput(file_path=str(target), content=CHANGED_BASE),
+            tool_input=ToolInput(
+                file_path=HookPath(str(target)), content=CHANGED_BASE
+            ),
         )
     )
     assert decision is not None
@@ -726,7 +746,7 @@ def _checked(start: SymbolId, *, snapshot: Snapshot) -> str:
             of=Union(
                 parts=FrozenList((
                     scope,
-                    Named(module="app", qualname=qualname),
+                    Named(module=ModuleName("app"), qualname=qualname),
                 ))
             ),
             within=all_symbols(snapshot.tree),

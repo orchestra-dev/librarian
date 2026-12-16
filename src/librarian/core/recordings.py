@@ -1,8 +1,10 @@
+from enum import Enum, auto
 from typing import Final, assert_never, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.collection import collected_name
 from librarian.core.digests import Digest
@@ -105,7 +107,7 @@ def module_name(module: ModuleRecording) -> ModuleName:
 
 def case_names(
     recording: Recording,
-) -> FrozenOrderedDict[CaseName, CaseRecording]:
+) -> OrderedMapping[CaseName, CaseRecording]:
     return FrozenOrderedDict(
         (
             CaseName(
@@ -175,7 +177,7 @@ def _lines(declaration: Declaration) -> int:
     return declaration.span.end.line - declaration.span.start.line
 
 
-def _enclosing(found: Sequence[Declaration], *, start: CodeStart) -> SymbolId:
+def _enclosing(found: Iterable[Declaration], *, start: CodeStart) -> SymbolId:
     held = min(
         (each for each in found if _holds(each, line=start.line)),
         key=_lines,
@@ -189,7 +191,7 @@ def _enclosing(found: Sequence[Declaration], *, start: CodeStart) -> SymbolId:
 
 
 def _module(
-    path: RepoPath, *, found: Sequence[Declaration]
+    path: RepoPath, *, found: Iterable[Declaration]
 ) -> FrozenList[SymbolId]:
     return FrozenList((
         SymbolId(path=path, qualname=TOPLEVEL),
@@ -200,9 +202,9 @@ def _module(
 type Declared = FrozenOrderedDict[RepoPath, FrozenList[Declaration]]
 
 
-def declared(symbols: Sequence[Symbol]) -> Declared:
+def declared(symbols: Iterable[Symbol]) -> Declared:
     return FrozenOrderedDict(
-        (path, declarations(FrozenList(found)))
+        (path, FrozenList(declarations(FrozenList(found))))
         for path, found in group(
             FrozenList((each.id.path, each) for each in symbols)
         ).items()
@@ -217,46 +219,57 @@ class Started:
 
 
 def started(
-    found: Mapping[RepoPath, Sequence[Declaration]], *, starts: Sequence[Start]
+    found: Declared,
+    *,
+    starts: Iterable[Start],
 ) -> Started:
+    listed = FrozenList(starts)
     return Started(
         enclosing=FrozenOrderedDict(
             (start, _enclosing(held, start=start))
-            for start in starts
+            for start in listed
             if isinstance(start, CodeStart)
             and (held := found.get(start.path)) is not None
         ),
         modules=FrozenOrderedDict(
             (path, _module(path, found=held))
-            for path in FrozenOrderedSet(start.path for start in starts)
+            for path in FrozenOrderedSet(start.path for start in listed)
             if (held := found.get(path)) is not None
         ),
     )
 
 
+class ModuleVisit(Enum):
+    FIRST = auto()
+    REPEATED = auto()
+
+
 def _start_ran(
-    start: Start, *, by: Started, first: bool
+    start: Start, *, by: Started, visit: ModuleVisit
 ) -> FrozenList[SymbolId]:
     enclosing = (
         (by.enclosing.get(start),) if isinstance(start, CodeStart) else ()
     )
     return FrozenList((
         *(each for each in enclosing if each is not None),
-        *(by.modules.get(start.path, ()) if first else ()),
+        *(by.modules.get(start.path, ()) if visit is ModuleVisit.FIRST else ()),
     ))
 
 
-def ran_by(
-    by: Started, *, starts: Sequence[Start]
-) -> FrozenOrderedSet[SymbolId]:
+def ran_by(by: Started, *, starts: Iterable[Start]) -> OrderedSet[SymbolId]:
+    listed = FrozenList(starts)
     firsts = FrozenOrderedDict(
-        (start.path, start) for start in reversed(starts)
+        (start.path, start) for start in reversed(listed)
     )
     return FrozenOrderedSet(
         symbol_id
-        for start in starts
+        for start in listed
         for symbol_id in _start_ran(
-            start, by=by, first=firsts.get(start.path) == start
+            start,
+            by=by,
+            visit=ModuleVisit.FIRST
+            if firsts.get(start.path) == start
+            else ModuleVisit.REPEATED,
         )
     )
 
@@ -310,7 +323,7 @@ def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
     return isinstance(symbol, Class) and bool(
         of_kinds(
             FrozenList(graph.uses.get(symbol.id, ())),
-            kinds=(EdgeKind.IMPLEMENTS,),
+            kinds=FrozenList((EdgeKind.IMPLEMENTS,)),
         )
     )
 

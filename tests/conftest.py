@@ -3,11 +3,10 @@ from os import environ
 from pathlib import Path
 from sys import addaudithook
 from typing import Final
-lazy from collections.abc import Sequence
 
 import pytest
 from hypothesis import settings
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 
 from librarian.core.indexers import UV_RUN, UV_SYNC
 from librarian.core.keys import INTERPRETER_PROBE
@@ -30,7 +29,7 @@ INDEXING: Final = "tests/test_own_key_determinism.py::"
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
 
-def _records(arguments: Sequence[object]) -> bool:
+def _records(arguments: OrderedSequence[object]) -> bool:
     match arguments:
         case (_, [support.PYTHON, "-m", "pytest", "-p", support.RECORDER], *_):
             return True
@@ -49,7 +48,7 @@ def _launches(command: Iterable[object]) -> bool:
     )
 
 
-def _indexes(arguments: Sequence[object]) -> bool:
+def _indexes(arguments: OrderedSequence[object]) -> bool:
     current = environ.get(CURRENT, "")
     match arguments:
         case (_, command, *_) if isinstance(command, Iterable):
@@ -58,38 +57,43 @@ def _indexes(arguments: Sequence[object]) -> bool:
             return False
 
 
-def _transports_outcomes(arguments: Sequence[object]) -> bool:
+def _allows_remote(current: str, words: OrderedSequence[str]) -> bool:
+    return (
+        (
+            current.startswith("tests/test_notes.py::")
+            and any(name in words for name in ("origin", "nowhere"))
+        )
+        or (
+            current.startswith("tests/test_key_determinism.py::")
+            and "origin" in words
+        )
+        or (
+            current.startswith("tests/test_shared_recordings.py::")
+            and "shared" in words
+        )
+        or current.startswith((
+            "tests/test_outcome_transport.py::",
+            "tests/test_outcome_snapshots.py::",
+            "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+            PR_AUTHORIZATION,
+        ))
+    )
+
+
+def _transports_outcomes(arguments: OrderedSequence[object]) -> bool:
     current = environ.get(CURRENT, "")
     match arguments:
-        case (str(git), command, *_) if isinstance(command, Iterable):
+        case (str(program), command, *_) if isinstance(command, Iterable):
             words = FrozenList(map(str, command))
         case _:
             return False
+    executable = Path(program).name
     match words:
         case [_, git_dir, "ls-remote" | "fetch" | "push", *_]:
             return (
-                (
-                    (
-                        current.startswith("tests/test_notes.py::")
-                        and any(name in words for name in ("origin", "nowhere"))
-                    )
-                    or (
-                        current.startswith("tests/test_key_determinism.py::")
-                        and "origin" in words
-                    )
-                    or (
-                        current.startswith("tests/test_shared_recordings.py::")
-                        and "shared" in words
-                    )
-                    or current.startswith((
-                        "tests/test_outcome_transport.py::",
-                        "tests/test_outcome_snapshots.py::",
-                        "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
-                        PR_AUTHORIZATION,
-                    ))
-                )
-                and Path(git).name in {"git", "git.exe"}
+                executable in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")
+                and _allows_remote(current, words)
             )
         case [_, git_dir, "repack", "-ad"] | [
             _,
@@ -100,25 +104,24 @@ def _transports_outcomes(arguments: Sequence[object]) -> bool:
         ]:
             return (
                 current.startswith(BACKUPS)
-                and Path(git).name in {"git", "git.exe"}
+                and executable in {"git", "git.exe"}
                 and git_dir.startswith("--git-dir=")
             )
         case [_, "api", "--hostname", "github.com", "--jq", _, path]:
             return (
                 current.startswith(PR_AUTHORIZATION)
-                and Path(git).name == "gh"
+                and executable == "gh"
                 and path.startswith("repos/example/repo/pulls/")
             )
         case _:
             return False
 
 
-def _refuse(event: str, arguments: Sequence[object]) -> None:
-    if event in SPAWNS and not (
-        _records(arguments)
-        or _indexes(arguments)
-        or _transports_outcomes(arguments)
-    ):
+def _refuse(event: str, arguments: Iterable[object]) -> None:
+    if event not in SPAWNS:
+        return
+    args = FrozenList(arguments)
+    if not (_records(args) or _indexes(args) or _transports_outcomes(args)):
         pytest.fail(f"a test started a process: {event}", pytrace=False)
 
 

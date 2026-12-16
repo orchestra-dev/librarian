@@ -1,7 +1,12 @@
 from typing import Final
-lazy from collections.abc import Mapping
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.fixtures import (
@@ -86,7 +91,7 @@ def second(first):
 """
 
 
-def _edges(sources: Mapping[str, bytes]) -> FrozenList[Edge]:
+def _edges(sources: OrderedMapping[str, bytes]) -> OrderedSequence[Edge]:
     sites = FrozenList(
         fixture_sites(source_of(path, source=source))
         for path, source in sources.items()

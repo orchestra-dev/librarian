@@ -2,10 +2,13 @@ import os
 import sys
 from pathlib import Path
 from typing import Final, Protocol
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable
+
+from std.collections import FrozenList
 
 from librarian.shell.application import Librarian
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.shell.process_environment import EnvironmentVariables
 
 OK: Final = 0
 USAGE: Final = (
@@ -20,12 +23,12 @@ class Application(Protocol):
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: Mapping[str, str]
+        self, start: Path, *, environment: EnvironmentVariables
     ) -> Application | None: ...
 
 
 def _rebuild(
-    root: Path, *, environment: Mapping[str, str], open_application: Opener
+    root: Path, *, environment: EnvironmentVariables, open_application: Opener
 ) -> int:
     match open_application(root, environment=environment):
         case None:
@@ -36,12 +39,12 @@ def _rebuild(
 
 
 def main(
-    arguments: Sequence[str],
+    arguments: Iterable[str] | None = None,
     *,
-    environment: Mapping[str, str] = os.environ,
+    environment: EnvironmentVariables = os.environ,
     open_application: Opener = Librarian.at,
 ) -> int:
-    match arguments:
+    match FrozenList(arguments if arguments is not None else sys.argv):
         case [_, root]:
             return _rebuild(
                 Path(root),
@@ -50,7 +53,3 @@ def main(
             )
         case _:
             raise SystemExit(USAGE)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))

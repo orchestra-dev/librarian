@@ -1,8 +1,12 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from std.collections import OrderedSet
+lazy from std.collections import (
+    OrderedMapping,
+    OrderedSequence,
+    OrderedSet,
+)
 
 from librarian.core import units
 from librarian.core.digests import (
@@ -21,6 +25,7 @@ from librarian.core.selection import (
     Exactly,
     FileImport,
     Graph,
+    ImportPath,
     Under,
     import_graph,
 )
@@ -31,6 +36,7 @@ from librarian.core.units import (
     InFile,
     Local,
     Recorded,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -59,6 +65,7 @@ TEXTS: Final = FrozenOrderedDict((
     (OTHER, "VALUE = 3\n"),
     (TESTS, "from pkg.app import run\n\n\ndef test_run():\n    run()\n"),
 ))
+NO_REMOVALS: Final = FrozenList[str]()
 LINTED: Final = (APP, NESTED, OTHER)
 LOCAL: Final = Local()
 RUFF_CONFIGS: Final = FrozenOrderedSet((
@@ -72,7 +79,7 @@ def _check(
     name: str,
     *,
     configs: OrderedSet[Segment] = NO_NAMES,
-    scans: Sequence[Scan] = NO_SCANS,
+    scans: Iterable[Scan] = NO_SCANS,
     reach: units.Reach = LOCAL,
 ) -> Check:
     return Check(
@@ -82,7 +89,7 @@ def _check(
             configs=FrozenOrderedSet(configs),
             scans=FrozenList(scans),
         ),
-        rule=RuleTool(id=name),
+        rule=RuleTool(id=RuleId(name)),
         config=FrozenList(),
         reach=reach,
     )
@@ -97,7 +104,9 @@ PLAIN: Final = _check("plain")
 PYTEST: Final = _check("pytest", reach=Recorded())
 
 
-def _snapshot(*added: tuple[str, str], removed: Sequence[str] = ()) -> Snapshot:
+def _snapshot(
+    *added: tuple[str, str], removed: OrderedSequence[str] = NO_REMOVALS
+) -> Snapshot:
     texts = FrozenOrderedDict(
         (path, text)
         for path, text in (*TEXTS.items(), *added)
@@ -116,7 +125,9 @@ def _snapshot(*added: tuple[str, str], removed: Sequence[str] = ()) -> Snapshot:
     graph = Graph.of(
         import_graph(
             FrozenList(
-                (FileImport(path=TESTS, target=APP),) if APP in texts else ()
+                (FileImport(path=ImportPath(TESTS), target=APP),)
+                if APP in texts
+                else ()
             ),
             tree=tree,
         ),
@@ -126,14 +137,16 @@ def _snapshot(*added: tuple[str, str], removed: Sequence[str] = ()) -> Snapshot:
             if path.endswith(".py")
             for each in extract(repo_path(path), source=text.encode()).values()
         ),
-        edges=(Edge(src=test, dst=run, kind=EdgeKind.CALL, path=test.path),),
+        edges=FrozenList((
+            Edge(src=test, dst=run, kind=EdgeKind.CALL, path=test.path),
+        )),
     )
     return Snapshot(tree=tree, graph=graph, files=files, pins=PINS)
 
 
 def _lint_keys(
     snapshot: Snapshot, check: Check
-) -> FrozenOrderedDict[str, UnitKey]:
+) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict(
         (
             path,
@@ -153,7 +166,7 @@ def _lint_keys(
 
 def _relinted(
     check: Check, after: Snapshot, before: Snapshot | None = None
-) -> FrozenList[str]:
+) -> OrderedSequence[str]:
     old = _lint_keys(before or _snapshot(), check)
     new = _lint_keys(after, check)
     return FrozenList(path for path, key in old.items() if key != new.get(path))
@@ -192,7 +205,7 @@ def test_a_directory_holding_one_file_keys_as_that_file() -> None:
         selection=Exactly(file=tracked_file(snapshot.tree, NESTED)),
         aspect=Aspect.BODY,
     )
-    digests = read_digests((read, alone), snapshot=snapshot)
+    digests = read_digests(FrozenList((read, alone)), snapshot=snapshot)
     assert entry(digests, read) == entry(digests, alone)
 
 
@@ -224,7 +237,7 @@ def test_a_new_file_elsewhere_keeps_the_test_key() -> None:
 def test_a_package_init_beside_a_file_rekeys_the_checks_scanning_for_it() -> (
     None
 ):
-    removed = _snapshot(removed=("pkg/__init__.py",))
+    removed = _snapshot(removed=FrozenList(("pkg/__init__.py",)))
     assert _relinted(NAMESPACES, removed) == (APP,)
     assert _relinted(PLAIN, removed) == ()
     added = _snapshot(("other/__init__.py", ""))
@@ -239,7 +252,7 @@ def test_a_listing_scan_reads_names_not_content() -> None:
 
 
 def test_a_namespace_portion_before_the_import_rekeys_the_test() -> None:
-    namespace = ("pkg/__init__.py",)
+    namespace = FrozenList(("pkg/__init__.py",))
     before = _test_key(_snapshot(removed=namespace))
     portion = _snapshot(("tests/pkg/data.txt", ""), removed=namespace)
     assert _test_key(portion) != before

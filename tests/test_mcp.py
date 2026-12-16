@@ -1,5 +1,4 @@
 from asyncio import run
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, TypedDict
 
@@ -9,7 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import RequestParamsMeta
 from pydantic import JsonValue, TypeAdapter
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 
 from librarian.core.agents import (
     Committer,
@@ -31,7 +30,7 @@ JSON: Final = TypeAdapter[JsonValue](JsonValue)
 NAMED_A: Final = Named(name=AgentName("a"))
 START: Final = Path("/home/lane")
 OUTSIDE: Final = "librarian works inside a git repository"
-CALLS: Final = FrozenList[tuple[str, Mapping[str, object]]]((
+CALLS: Final = FrozenList[tuple[str, OrderedMapping[str, object]]]((
     (
         "claim",
         FrozenOrderedDict((

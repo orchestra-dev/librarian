@@ -1,14 +1,23 @@
 from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
-from typing import Annotated, Final, Literal, Protocol, assert_never, final
-lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from typing import (
+    Annotated,
+    Final,
+    Literal,
+    NewType,
+    Protocol,
+    assert_never,
+    final,
+)
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path
 
 from pydantic import Field, Json, TypeAdapter, ValidateAs
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
+from std.result import Ok, catching
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.affects import RecordedTest
 from librarian.core.digests import Digest
@@ -18,6 +27,7 @@ from librarian.core.graph import (
     NameLink,
     NameUse,
     SymbolImport,
+    Walk,
     edges_from_names,
     edges_to,
     import_rows,
@@ -32,6 +42,7 @@ from librarian.core.imports import (
     Anchor,
     Ecosystem,
     ImportedPath,
+    ImportFilePath,
     ImportUsers,
     ThirdParty,
     UsedBy,
@@ -41,7 +52,7 @@ from librarian.core.languages import Grammar, parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.recordings import CaseRecording, ModuleRecording, Recording
-from librarian.core.resync import ChangedRows, Mentions, Synced
+from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
@@ -277,6 +288,14 @@ class MetaValue:
     value: str
 
 
+type StoredIds = Annotated[
+    FrozenList[SymbolId], ValidateAs(Json[Listed[WireId]], FrozenList)
+]
+type StoredPaths = Annotated[
+    FrozenList[RepoPath], ValidateAs(Json[Listed[WirePath]], FrozenList)
+]
+
+
 @final
 @record
 class RecordingRow:
@@ -284,8 +303,8 @@ class RecordingRow:
     content: Digest
     at: Commit
     module_body: Digest
-    module_ran: Json[Listed[WireId]]
-    module_opened: Json[Listed[WirePath]]
+    module_ran: StoredIds
+    module_opened: StoredPaths
 
     @property
     def module(self) -> ModuleRecording:
@@ -303,8 +322,8 @@ class CaseRow:
     symbol: WireId
     params: str | None
     body: Digest
-    ran: Json[Listed[WireId]]
-    opened: Json[Listed[WirePath]]
+    ran: StoredIds
+    opened: StoredPaths
 
     @property
     def case(self) -> CaseRecording:
@@ -320,7 +339,7 @@ class CaseRow:
 @final
 @record
 class Exactness:
-    exact: bool
+    exact: Literal[0, 1]
 
 
 class Spanned(Protocol):
@@ -591,7 +610,7 @@ class SymbolImportRow:
         return SymbolImport(path=self.path, target=self.target)
 
 
-def _import_users(users: Sequence[SymbolId] | None) -> ImportUsers:
+def _import_users(users: Iterable[SymbolId] | None) -> ImportUsers:
     return (
         UsedBy(symbols=FrozenOrderedSet(users))
         if users is not None
@@ -607,7 +626,7 @@ type WireImportUsers = Annotated[
 @final
 @record
 class ImportedPathRow:
-    path: str
+    path: ImportFilePath
     target: str
     anchor: Anchor
     users: WireImportUsers
@@ -625,23 +644,26 @@ class ImportedPathRow:
 @final
 @record
 class ThirdPartyRow:
-    path: str
+    path: ImportFilePath
     ecosystem: Ecosystem
     name: str
     users: WireImportUsers
 
     @property
     def party(self) -> tuple[str, tuple[ThirdParty, ImportUsers]]:
-        return self.path, (
+        return str(self.path), (
             ThirdParty(ecosystem=self.ecosystem, name=self.name),
             self.users,
         )
 
 
+ImportedModuleName = NewType("ImportedModuleName", str)
+
+
 @final
 @record
 class ModuleRow:
-    module: str
+    module: ImportedModuleName
     package: PackageName
 
 
@@ -696,7 +718,7 @@ class SymbolHashesRow:
 class RecordedTestRow:
     test: WirePath
     content: Digest
-    ran: Json[Listed[WireId]]
+    ran: StoredIds
 
     @property
     def recorded(self) -> RecordedTest:
@@ -808,8 +830,8 @@ def _ids(symbol_ids: Iterable[SymbolId]) -> str:
 
 def _edges(
     db: Connection, *, sql: str, parameters: Parameters = ()
-) -> FrozenList[Edge]:
-    return FrozenList(
+) -> Iterator[Edge]:
+    return (
         row.edge
         for row in fetch(db, adapter=EDGES, sql=sql, parameters=parameters)
     )
@@ -817,8 +839,8 @@ def _edges(
 
 def _hashes(
     db: Connection, *, sql: str, parameters: Parameters = ()
-) -> FrozenList[SymbolHashes]:
-    return FrozenList(
+) -> Iterator[SymbolHashes]:
+    return (
         row.hashes
         for row in fetch(db, adapter=HASHES, sql=sql, parameters=parameters)
     )
@@ -826,8 +848,8 @@ def _hashes(
 
 def _symbols(
     db: Connection, *, sql: str, parameters: Parameters = ()
-) -> FrozenList[Symbol]:
-    return FrozenList(
+) -> Iterator[Symbol]:
+    return (
         row.symbol
         for row in fetch(
             db, adapter=SYMBOL_ROWS, sql=sql, parameters=parameters
@@ -836,8 +858,8 @@ def _symbols(
 
 
 def _by_id(
-    db: Connection, *, symbol_ids: Sequence[SymbolId]
-) -> FrozenOrderedDict[SymbolId, Symbol]:
+    db: Connection, *, symbol_ids: Iterable[SymbolId]
+) -> OrderedMapping[SymbolId, Symbol]:
     found = _symbols(
         db,
         sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.id IN (SELECT value FROM json_each(?))",
@@ -856,15 +878,18 @@ def _meta(db: Connection, *, key: str) -> str | None:
     return found.value if found else None
 
 
+@catching(OperationalError)
+def _schema_version(db: Connection) -> str | None:
+    return _meta(db, key="schema")
+
+
 def schema_version(db: Connection) -> str | None:
-    try:
-        return _meta(db, key="schema")
-    except OperationalError:
-        return None
+    found = _schema_version(db)
+    return found.value if isinstance(found, Ok) else None
 
 
-def _statements(script: str) -> FrozenList[str]:
-    return FrozenList(
+def _statements(script: str) -> Iterator[str]:
+    return (
         statement for each in script.split(";") if (statement := each.strip())
     )
 
@@ -880,7 +905,7 @@ def _migrate(path: Path) -> None:
         )
 
 
-def _forget(db: Connection, *, paths: Sequence[str]) -> None:
+def _forget(db: Connection, *, paths: Iterable[str]) -> None:
     listed = (_paths(paths),)
     _ = db.execute(
         "DELETE FROM graph_files WHERE path IN (SELECT value FROM json_each(?))",
@@ -918,12 +943,16 @@ def _forget(db: Connection, *, paths: Sequence[str]) -> None:
     )
 
 
-def _mark_exact(db: Connection, *, symbols: Sequence[SymbolHashes]) -> None:
+def _mark_exact(
+    db: Connection, *, symbols: OrderedSequence[SymbolHashes]
+) -> None:
     ids = _ids(symbol.id for symbol in symbols)
-    indexed = _hashes(
-        db,
-        sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
-        parameters=(ids,),
+    indexed = FrozenList(
+        _hashes(
+            db,
+            sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
+            parameters=(ids,),
+        )
     )
     _ = db.execute(
         "UPDATE graph_symbols SET exact = id IN (SELECT value FROM json_each(?)) WHERE id IN (SELECT value FROM json_each(?))",
@@ -931,7 +960,7 @@ def _mark_exact(db: Connection, *, symbols: Sequence[SymbolHashes]) -> None:
     )
 
 
-def _update_stats(db: Connection, *, files: Sequence[ReadFile]) -> None:
+def _update_stats(db: Connection, *, files: Iterable[ReadFile]) -> None:
     _ = db.executemany(
         "UPDATE graph_files SET mtime_ns = ?, size = ? WHERE path = ?",
         ((file.stat.mtime_ns, file.stat.size, file.path) for file in files),
@@ -944,7 +973,7 @@ def _owned_literals(contents: ParsedFile) -> Iterator[tuple[SymbolId, str]]:
             yield src, literal
 
 
-def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
+def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
     found = FrozenList(
         (path, parsed(path, data=file.data, parsers=parser_for))
         for file in files
@@ -1023,7 +1052,7 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
     )
 
 
-def _stored(db: Connection) -> FrozenOrderedDict[str, StoredFile]:
+def _stored(db: Connection) -> OrderedMapping[str, StoredFile]:
     return FrozenOrderedDict(
         (file.path, file)
         for file in fetch(
@@ -1047,15 +1076,17 @@ def _fixture_edges(db: Connection) -> FrozenList[Edge]:
             fixtures = fetch(
                 db, adapter=FIXTURES, sql="SELECT id, name FROM graph_fixtures"
             )
-            return fixture_edges(
-                FrozenList(row.request for row in requests),
-                fixtures=FrozenList(row.fixture for row in fixtures),
-                tree=file_tree(paths),
+            return FrozenList(
+                fixture_edges(
+                    FrozenList(row.request for row in requests),
+                    fixtures=FrozenList(row.fixture for row in fixtures),
+                    tree=file_tree(paths),
+                )
             )
 
 
 def _fixture_rows(
-    db: Connection, *, paths: Sequence[str]
+    db: Connection, *, paths: Iterable[str]
 ) -> tuple[FrozenList[FixtureRow], FrozenList[FixtureRequestRow]]:
     listed = (_paths(paths),)
     return (
@@ -1095,10 +1126,12 @@ FIXTURE_USES_TO: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM g
 def _stored_symbols(
     db: Connection, *, within: str | None
 ) -> FrozenList[Symbol]:
-    return _symbols(
-        db,
-        sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
-        parameters=(within, within),
+    return FrozenList(
+        _symbols(
+            db,
+            sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
+            parameters=(within, within),
+        )
     )
 
 
@@ -1112,21 +1145,23 @@ GRAMMARS: Final = "grammars"
 def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
     match within:
         case None:
-            return _edges(db, sql=SCIP_EDGES)
+            return FrozenList(_edges(db, sql=SCIP_EDGES))
         case paths:
-            return _edges(
-                db,
-                sql=SCIP_EDGES_TOUCHING,
-                parameters=(paths, paths, ID_SEPARATOR, AFTER_SEPARATOR),
+            return FrozenList(
+                _edges(
+                    db,
+                    sql=SCIP_EDGES_TOUCHING,
+                    parameters=(paths, paths, ID_SEPARATOR, AFTER_SEPARATOR),
+                )
             )
 
 
-def _grammars(db: Connection) -> FrozenOrderedSet[Grammar]:
+def _grammars(db: Connection) -> OrderedSet[Grammar]:
     found = _meta(db, key=GRAMMARS) or ""
     return FrozenOrderedSet(Grammar(each) for each in found.split())
 
 
-def _named(db: Connection) -> FrozenList[Edge]:
+def _named(db: Connection) -> OrderedSequence[Edge]:
     indexed = _grammars(db)
     pairs = FrozenList(
         pair
@@ -1155,12 +1190,14 @@ def _literals(db: Connection, *, within: str | None) -> Literals:
         sql="SELECT src, literal FROM graph_literals WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?)) ORDER BY src, literal",
         parameters=(within, within),
     )
-    return group(FrozenList((row.src, row.literal) for row in rows))
+    return FrozenOrderedDict.of(
+        group(FrozenList((row.src, row.literal) for row in rows))
+    )
 
 
 def _position_readers(
     db: Connection, *, within: str | None
-) -> FrozenOrderedSet[SymbolId]:
+) -> OrderedSet[SymbolId]:
     rows = fetch(
         db,
         adapter=POSITION_READERS,
@@ -1173,15 +1210,17 @@ def _position_readers(
 def _mentions(db: Connection, *, within: str | None) -> Mentions:
     return Mentions(
         literals=_literals(db, within=within),
-        position_readers=_position_readers(db, within=within),
+        position_readers=FrozenOrderedSet(_position_readers(db, within=within)),
     )
 
 
 def _fixture_uses(db: Connection) -> FrozenList[Edge]:
-    return _edges(
-        db,
-        sql=FIXTURE_USES,
-        parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value),
+    return FrozenList(
+        _edges(
+            db,
+            sql=FIXTURE_USES,
+            parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value),
+        )
     )
 
 
@@ -1195,21 +1234,21 @@ def _file_imports(
         parameters=(DECLARATIONS, within),
     )
     return import_rows(
-        _imported(db, within=within),
+        FrozenList(_imported(db, within=within)),
         names=FrozenList(row.symbol_import for row in names),
         files=FrozenList(_stored(db)),
         packages=packages,
     )
 
 
-def _imported(db: Connection, *, within: str) -> FrozenList[ImportedPath]:
+def _imported(db: Connection, *, within: str) -> Iterator[ImportedPath]:
     rows = fetch(
         db,
         adapter=IMPORTED_PATHS,
         sql="SELECT path, target, anchor, users FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
         parameters=(within,),
     )
-    return FrozenList(row.imported for row in rows)
+    return (row.imported for row in rows)
 
 
 def _unresolve(db: Connection) -> None:
@@ -1287,7 +1326,7 @@ def _resolved_rows(db: Connection) -> ImportRows:
 
 
 def _environment(
-    db: Connection, *, listing: Sequence[str]
+    db: Connection, *, listing: OrderedSequence[str]
 ) -> Environment | None:
     plugins = _meta(db, key="plugins")
     if _meta(db, key="environment") != dumps(listing) or plugins is None:
@@ -1299,7 +1338,9 @@ def _environment(
     )
     return Environment(
         listing=FrozenList(listing),
-        modules=group(FrozenList((row.module, row.package) for row in modules)),
+        modules=FrozenOrderedDict.of(
+            group(FrozenList((str(row.module), row.package) for row in modules))
+        ),
         plugins=FrozenOrderedSet(PLUGINS.validate_json(plugins)),
     )
 
@@ -1393,30 +1434,36 @@ class GraphStore:
             _unresolve(db)
             _mark_exact(
                 db,
-                symbols=_hashes(
-                    db,
-                    sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
+                symbols=FrozenList(
+                    _hashes(
+                        db,
+                        sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
+                    )
                 ),
             )
         return True
 
     def stale(
-        self, present: Mapping[str, FileStat]
-    ) -> FrozenOrderedDict[str, FileStat]:
+        self, present: OrderedMapping[str, FileStat]
+    ) -> OrderedMapping[str, FileStat]:
         with connect(self.path) as db:
             return to_read(_stored(db), present=present)
 
     def store(
-        self, present: Mapping[str, FileStat], *, read: Sequence[ReadFile]
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        read: Iterable[ReadFile],
     ) -> SyncReport:
         with transaction(self.path) as db:
             stored = _stored(db)
             gone = removed(stored, present=present)
-            fresh = changed(stored, read=read)
+            incoming = FrozenList(read)
+            fresh = changed(stored, read=incoming)
             paths = FrozenList((*gone, *(file.path for file in fresh)))
             before = _fixture_rows(db, paths=paths)
             _forget(db, paths=paths)
-            _update_stats(db, files=touched(stored, read=read))
+            _update_stats(db, files=touched(stored, read=incoming))
             _insert(db, files=fresh)
             reshaped = bool(gone) or any(
                 file.path not in stored for file in fresh
@@ -1437,24 +1484,26 @@ class GraphStore:
                 sql="SELECT COALESCE(MAX(exact), 0) AS exact FROM graph_symbols WHERE id = ?",
                 parameters=(str(symbol_id),),
             )
-        return found.exact
+        return found.exact == 1
 
     def symbols_by_id(
-        self, symbol_ids: Sequence[SymbolId]
-    ) -> FrozenOrderedDict[SymbolId, Symbol]:
+        self, symbol_ids: Iterable[SymbolId]
+    ) -> OrderedMapping[SymbolId, Symbol]:
         with connect(self.path) as db:
             return _by_id(db, symbol_ids=symbol_ids)
 
     def symbols(self) -> FrozenList[Symbol]:
         with connect(self.path) as db:
-            return _symbols(
-                db,
-                sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.kind != ? ORDER BY s.path, s.id",
-                parameters=(SymbolKind.FILE.value,),
+            return FrozenList(
+                _symbols(
+                    db,
+                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.kind != ? ORDER BY s.path, s.id",
+                    parameters=(SymbolKind.FILE.value,),
+                )
             )
 
     def edges_to(
-        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
+        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
             scip = _edges(
@@ -1471,47 +1520,53 @@ class GraphStore:
             indexed = _grammars(db)
         return edges_to(
             symbol_id,
-            scip=(
+            scip=FrozenList((
                 *scip,
                 *self._fixture_uses(FIXTURE_USES_TO, symbol_id=symbol_id),
-            ),
+            )),
             names=FrozenList(
                 row.use
                 for row in names
                 if links_by_name(row.use.path, indexed=indexed)
             ),
             target=self.symbols_by_id((symbol_id,)).get(symbol_id),
-            kinds=kinds,
+            kinds=FrozenList(kinds) if kinds is not None else None,
         )
 
     def _fixture_uses(
         self, sql: str, *, symbol_id: SymbolId
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            return _edges(
-                db,
-                sql=sql,
-                parameters=(
-                    EdgeKind.CALL.value,
-                    Evidence.FIXTURE.value,
-                    str(symbol_id),
-                ),
+            return FrozenList(
+                _edges(
+                    db,
+                    sql=sql,
+                    parameters=(
+                        EdgeKind.CALL.value,
+                        Evidence.FIXTURE.value,
+                        str(symbol_id),
+                    ),
+                )
             )
 
     def _scip_from(self, symbol_id: SymbolId) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            return _edges(
-                db,
-                sql="SELECT src, dst, kind, path, site FROM graph_edges WHERE src = ?",
-                parameters=(str(symbol_id),),
+            return FrozenList(
+                _edges(
+                    db,
+                    sql="SELECT src, dst, kind, path, site FROM graph_edges WHERE src = ?",
+                    parameters=(str(symbol_id),),
+                )
             )
 
     def _named_targets(self, symbol_id: SymbolId) -> FrozenList[Symbol]:
         with connect(self.path) as db:
-            return _symbols(
-                db,
-                sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
-                parameters=(str(symbol_id), DECLARATIONS),
+            return FrozenList(
+                _symbols(
+                    db,
+                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
+                    parameters=(str(symbol_id), DECLARATIONS),
+                )
             )
 
     def _links_by_name(self, symbol_id: SymbolId) -> bool:
@@ -1528,14 +1583,14 @@ class GraphStore:
         return FrozenList()
 
     def edges_from(
-        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
+        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         return of_kinds(
-            (
+            FrozenList((
                 *self._resolved_from(symbol_id),
                 *self._fixture_uses(FIXTURE_USES_FROM, symbol_id=symbol_id),
-            ),
-            kinds=kinds,
+            )),
+            kinds=FrozenList(kinds) if kinds is not None else None,
         )
 
     def stored_symbols(self) -> FrozenList[Symbol]:
@@ -1558,10 +1613,10 @@ class GraphStore:
             return _resolved_rows(db)
 
     def environment(
-        self, listing: Sequence[str], *, scan: Callable[[], Environment]
+        self, listing: Iterable[str], *, scan: Callable[[], Environment]
     ) -> Environment:
         with transaction(self.path) as db:
-            match _environment(db, listing=listing):
+            match _environment(db, listing=FrozenList(listing)):
                 case None:
                     scanned = scan()
                     _keep_environment(db, environment=scanned)
@@ -1574,7 +1629,8 @@ class GraphStore:
             return Synced(
                 index=_meta(db, key="stamp"),
                 files=FrozenOrderedDict(
-                    (path, file.hash) for path, file in _stored(db).items()
+                    (SyncedFilePath(path), Digest(file.hash))
+                    for path, file in _stored(db).items()
                 ),
             )
 
@@ -1592,10 +1648,11 @@ class GraphStore:
                 fixtures=_fixture_uses(db),
             )
 
-    def record(self, run: str, *, recordings: Sequence[Recording]) -> None:
+    def record(self, run: str, *, recordings: Iterable[Recording]) -> None:
+        entries = FrozenList(recordings)
         cases = FrozenList(
             (str(each.test), _case_name(case), case)
-            for each in recordings
+            for each in entries
             for case in each.cases
         )
         with transaction(self.path) as db:
@@ -1611,11 +1668,11 @@ class GraphStore:
                         _ids(each.module.symbols),
                         _paths(map(str, each.module.opened)),
                     )
-                    for each in recordings
+                    for each in entries
                 ),
             )
             _ = db.executemany(
-                PRUNE_CASES, ((str(each.test),) for each in recordings)
+                PRUNE_CASES, ((str(each.test),) for each in entries)
             )
             _ = db.executemany(
                 "INSERT OR REPLACE INTO graph_cases VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1643,7 +1700,7 @@ class GraphStore:
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId]
-    ) -> FrozenList[RecordedTest]:
+    ) -> OrderedSequence[RecordedTest]:
         with connect(self.path) as db:
             found = fetch(
                 db,
@@ -1655,21 +1712,26 @@ class GraphStore:
 
     def impact(
         self,
-        symbol_ids: Sequence[SymbolId],
+        symbol_ids: Iterable[SymbolId],
         *,
         depth: int | None = None,
-        kinds: Sequence[EdgeKind] | None = None,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenOrderedDict[SymbolId, int]:
-        walks = accumulate(
-            repeat(None),
-            lambda walk, _: step(
+        selected_kinds = FrozenList(kinds) if kinds is not None else None
+
+        def advance(walk: Walk, _: None) -> Walk:
+            return step(
                 walk,
                 uses=FrozenOrderedDict(
-                    (sid, self.edges_to(sid, kinds=kinds))
+                    (sid, self.edges_to(sid, kinds=selected_kinds))
                     for sid in walk.frontier
                 ),
                 depth=depth,
-            ),
-            initial=start_walk(symbol_ids, depth=depth),
+            )
+
+        walks = accumulate(
+            repeat(None),
+            advance,
+            initial=start_walk(FrozenList(symbol_ids), depth=depth),
         )
         return next(walk for walk in walks if not walk.frontier).reached

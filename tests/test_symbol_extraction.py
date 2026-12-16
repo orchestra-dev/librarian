@@ -184,10 +184,11 @@ def test_a_declaration_contains_both_ends() -> None:
         Position(line=2, column=8),
         (Digest(""), Digest("")),
     )
-    assert innermost((found,), position=Position(line=2, column=4)) == found
-    assert innermost((found,), position=Position(line=5, column=1)) == found
-    assert innermost((found,), position=Position(line=2, column=3)) is None
-    assert innermost((found,), position=Position(line=5, column=2)) is None
+    declarations = FrozenList((found,))
+    assert innermost(declarations, position=Position(line=2, column=4)) == found
+    assert innermost(declarations, position=Position(line=5, column=1)) == found
+    assert innermost(declarations, position=Position(line=2, column=3)) is None
+    assert innermost(declarations, position=Position(line=5, column=2)) is None
 
 
 OWNED: Final = """\

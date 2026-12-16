@@ -1,11 +1,16 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.shell.interfaces.rebuild import NOT_A_REPOSITORY, OK, USAGE, main
+from librarian.shell.interfaces.rebuild.command import (
+    NOT_A_REPOSITORY,
+    OK,
+    USAGE,
+    main,
+)
 from tests.fakes import FakeApplication, FakeOpener, call
 
 ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
@@ -33,7 +38,7 @@ def test_rebuild_builds_the_named_repository(
     "arguments",
     FrozenList((FrozenList(("rebuild",)), FrozenList(("rebuild", "a", "b")))),
 )
-def test_rebuild_needs_one_repository(arguments: Sequence[str]) -> None:
+def test_rebuild_needs_one_repository(arguments: Iterable[str]) -> None:
     opener = FakeOpener(application=FakeApplication())
     with pytest.raises(SystemExit) as stopped:
         _ = main(arguments, environment=ENVIRONMENT, open_application=opener)

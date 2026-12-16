@@ -1,7 +1,9 @@
 from concurrent.futures import ProcessPoolExecutor
+from enum import Enum, auto
+from functools import partial
 from hashlib import sha1
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 import pytest
@@ -20,7 +22,7 @@ from pygit2 import (
 )
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import holds
 from librarian.core.digests import Digest
@@ -59,17 +61,17 @@ from librarian.shell.infrastructure.notes import (
     sync,
     synced_through,
 )
-from librarian.shell.interfaces.cli import OK, REFUSED, main
+from librarian.shell.infrastructure.outcome_notes.snapshots import noted
 from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
     MAIN_BACKUP,
     MAIN_REF,
-    Migration,
     SnapshotPlan,
     SnapshotRemote,
     publish_main,
 )
-from librarian.shell.infrastructure.outcome_notes.snapshots import noted
+from librarian.shell.interfaces.cli import OK, REFUSED, main
+from librarian.shell.outcome_request import Migration
 from librarian.shell.wire import wire_observed
 from tests.fakes import CallLog, FakeOpener, call
 from tests.support import module_ran, repo_path, symbol, symbols
@@ -81,7 +83,11 @@ NUMBERS: Final = TypeAdapter(int)
 BOTH: Final = FrozenList((LATEST, RUNS))
 TWO: Final = 2
 THREE: Final = 3
-NO_ENVIRONMENT: Final = FrozenOrderedDict[str, str]()
+LOCAL_ENVIRONMENT: Final = FrozenOrderedDict[str, str]((
+    ("GH_TOKEN", ""),
+    ("GITHUB_TOKEN", ""),
+    ("GIT_CONFIG_COUNT", "0"),
+))
 FAKE_ACCESS: Final = "fake-access-for-tests"
 HTTPS: Final = "https://github.com/example/notes.git"
 UNIT: Final = Key("9f" * 32)
@@ -109,17 +115,17 @@ PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("c2"))
 
 
 @final
-@record
 class Clones:
-    remote: Repository
-    ours: Repository
-    theirs: Repository
+    def __init__(
+        self, *, remote: Repository, ours: Repository, theirs: Repository
+    ) -> None:
+        self.remote = remote
+        self.ours = ours
+        self.theirs = theirs
 
 
 @pytest.fixture
-def clones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Clones:
-    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GIT_CONFIG_COUNT"):
-        monkeypatch.delenv(name, raising=False)
+def clones(tmp_path: Path) -> Clones:
     remote = tmp_path / "remote.git"
     _ = init_repository(remote, bare=True)
 
@@ -247,7 +253,10 @@ def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
     _runs(clones.theirs).add(FrozenOrderedDict(((shared, 5),)))
     for repository in (clones.ours, clones.theirs, clones.ours):
         assert sync(
-            repository, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+            repository,
+            kinds=BOTH,
+            remote="origin",
+            environment=LOCAL_ENVIRONMENT,
         ) == Synced(kinds=BOTH)
     for kind in BOTH:
         assert _tip(clones.ours, kind) == _tip(clones.theirs, kind)
@@ -277,7 +286,7 @@ def test_a_push_the_moved_remote_rejects_is_retried(clones: Clones) -> None:
                 clones.theirs,
                 kinds=kinds,
                 remote="origin",
-                environment=NO_ENVIRONMENT,
+                environment=LOCAL_ENVIRONMENT,
             ) == Synced(kinds=kinds)
         found = pushed(connection, ref=ref, tip=tip)
         log.add("pushed", "rejected" if found is not None else "accepted")
@@ -307,7 +316,7 @@ def test_an_unreachable_remote_is_refused(
         clones.ours,
         kinds=BOTH,
         remote=str(tmp_path / "missing"),
-        environment=NO_ENVIRONMENT,
+        environment=LOCAL_ENVIRONMENT,
     )
     assert isinstance(found, Refused)
     assert found.kind == LATEST
@@ -318,7 +327,7 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync"),
-            environment=NO_ENVIRONMENT,
+            environment=LOCAL_ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )
         == OK
@@ -327,7 +336,7 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync", "nowhere"),
-            environment=NO_ENVIRONMENT,
+            environment=LOCAL_ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )
         == REFUSED
@@ -339,7 +348,7 @@ def test_a_first_sync_pushes_to_a_remote_without_notes(clones: Clones) -> None:
     assert _tip(clones.remote, LATEST) is None
     kinds = FrozenList((LATEST,))
     assert sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=kinds)
     assert _tip(clones.remote, LATEST) == _tip(clones.ours, LATEST)
 
@@ -356,13 +365,13 @@ def test_sync_keeps_all_run_lines_in_one_parentless_commit(
     for value in range(THREE):
         log.add(FrozenOrderedDict(((_about(clones.ours, "a"), value),)))
     _ = sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     )
     assert _pushed_commits(clones.remote) == 1
     for later in range(THREE):
         log.add(FrozenOrderedDict(((_about(clones.ours, "b"), later),)))
     _ = sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     )
     assert _pushed_commits(clones.remote) == 1
     assert log.get(_about(clones.ours, "b")) == FrozenList(range(THREE))
@@ -378,52 +387,60 @@ def test_sync_reuses_the_published_snapshot_for_identical_run_lines(
     log = _runs(clones.ours)
     log.add(FrozenOrderedDict(((_about(clones.ours, "a"), 1),)))
     assert sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=kinds)
     published = _tip(clones.remote, RUNS)
     assert published is not None
+    original = clones.ours.get(published)
+    assert isinstance(original, Commit)
     detached = clones.ours.create_commit(
         None,
         WRITER,
         WRITER,
         "Same run lines, different snapshot",
-        clones.ours[published].peel(Commit).tree_id,
+        original.tree_id,
         [],
     )
-    clones.ours.references["refs/notes/librarian-runs"].set_target(detached)
+    clones.ours.lookup_reference("refs/notes/librarian-runs").set_target(
+        detached
+    )
     assert sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=kinds)
     assert _tip(clones.ours, RUNS) == _tip(clones.remote, RUNS) == published
 
 
 def test_runs_snapshot_retries_after_a_concurrent_publication(
-    clones: Clones, monkeypatch: pytest.MonkeyPatch
+    clones: Clones,
 ) -> None:
     kinds = FrozenList((RUNS,))
     shared = _about(clones.ours, "test")
     _runs(clones.ours).add(FrozenOrderedDict(((shared, 1),)))
     _runs(clones.theirs).add(FrozenOrderedDict(((shared, TWO),)))
-    replace = SnapshotRemote.replace_refs
 
-    def raced(
+    def publish_concurrent_runs(
         remote: SnapshotRemote,
         *,
-        at: Mapping[str, Oid],
-        updates: Mapping[str, Oid | None],
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
     ) -> bool:
         if remote.repository.path == clones.ours.path and not at:
             assert sync(
                 clones.theirs,
                 kinds=kinds,
                 remote="origin",
-                environment=NO_ENVIRONMENT,
+                environment=LOCAL_ENVIRONMENT,
             ) == Synced(kinds=kinds)
-        return replace(remote, at=at, updates=updates)
+        return remote.apply_ref_updates(at=at, updates=updates)
 
-    monkeypatch.setattr(SnapshotRemote, "replace_refs", raced)
     assert sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours,
+        kinds=kinds,
+        remote="origin",
+        environment=LOCAL_ENVIRONMENT,
+        snapshot_remote_factory=partial(
+            SnapshotRemote, replacing=publish_concurrent_runs
+        ),
     ) == Synced(kinds=kinds)
     assert _runs(clones.remote).get(shared) == (1, TWO)
     assert _pushed_commits(clones.remote) == 1
@@ -432,7 +449,7 @@ def test_runs_snapshot_retries_after_a_concurrent_publication(
 def test_https_without_a_token_is_refused(clones: Clones) -> None:
     _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
     assert sync(
-        clones.ours, kinds=BOTH, remote=HTTPS, environment=NO_ENVIRONMENT
+        clones.ours, kinds=BOTH, remote=HTTPS, environment=LOCAL_ENVIRONMENT
     ) == Refused(kind=LATEST, reason=UNSIGNED_HTTPS)
 
 
@@ -442,7 +459,7 @@ def test_https_with_a_token_signs_in_as_an_access_token(
 ) -> None:
     found = credentials(
         clones.ours.remotes.create_anonymous(HTTPS),
-        environment=FrozenOrderedDict(((name, FAKE_ACCESS),)),
+        environment=FrozenOrderedDict[str, str](((name, FAKE_ACCESS),)),
     )
     assert isinstance(found, RemoteCallbacks)
     assert isinstance(found.credentials, UserPass)
@@ -460,7 +477,7 @@ def test_https_with_a_token_signs_in_as_an_access_token(
 def test_ssh_uses_the_agent(clones: Clones, url: str, user: str) -> None:
     found = credentials(
         clones.ours.remotes.create_anonymous(url),
-        environment=FrozenOrderedDict((("GH_TOKEN", FAKE_ACCESS),)),
+        environment=FrozenOrderedDict[str, str]((("GH_TOKEN", FAKE_ACCESS),)),
     )
     assert isinstance(found, RemoteCallbacks)
     assert isinstance(found.credentials, KeypairFromAgent)
@@ -477,11 +494,14 @@ def test_a_fetch_takes_synced_notes_and_leaves_the_remote(
     _latest(clones.ours).put(ours, value=2)
     _runs(clones.theirs).add(FrozenOrderedDict(((theirs, 3),)))
     assert sync(
-        clones.theirs, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+        clones.theirs,
+        kinds=BOTH,
+        remote="origin",
+        environment=LOCAL_ENVIRONMENT,
     ) == Synced(kinds=BOTH)
     shared = FrozenList(_tip(clones.remote, kind) for kind in BOTH)
     assert fetched(
-        clones.ours, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=BOTH, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=BOTH)
     assert FrozenList(_tip(clones.remote, kind) for kind in BOTH) == shared
     assert _latest(clones.ours).get(theirs) == 1
@@ -499,7 +519,7 @@ def test_a_fetch_from_a_remote_without_notes_changes_nothing(
     _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
     before = _tip(clones.ours, LATEST)
     assert fetched(
-        clones.ours, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=BOTH, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=BOTH)
     assert _tip(clones.ours, LATEST) == before
     assert _tip(clones.ours, RUNS) is None
@@ -508,14 +528,14 @@ def test_a_fetch_from_a_remote_without_notes_changes_nothing(
 
 def test_a_fetch_over_https_without_a_token_is_refused(clones: Clones) -> None:
     assert fetched(
-        clones.ours, kinds=BOTH, remote=HTTPS, environment=NO_ENVIRONMENT
+        clones.ours, kinds=BOTH, remote=HTTPS, environment=LOCAL_ENVIRONMENT
     ) == Refused(kind=LATEST, reason=UNSIGNED_HTTPS)
 
 
 def _synced(repository: Repository) -> None:
     kinds = FrozenList((OUTCOMES,))
     assert sync(
-        repository, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        repository, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=kinds)
 
 
@@ -539,15 +559,18 @@ def test_old_style_outcome_sync_fetches_after_legacy_history_is_compacted(
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
     _old_outcome_sync(clones.ours)
     _old_outcome_sync(clones.theirs)
-    before = clones.theirs.references[LEGACY_REF].target
+    before = clones.theirs.lookup_reference(LEGACY_REF).target
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, PASSED),)))
     _old_outcome_sync(clones.ours)
     assert (
-        len(clones.remote.references[LEGACY_REF].peel(Commit).parent_ids) == 1
+        len(clones.remote.lookup_reference(LEGACY_REF).peel(Commit).parent_ids)
+        == 1
     )
 
     _synced(clones.ours)
-    assert not clones.remote.references[LEGACY_REF].peel(Commit).parent_ids
+    assert (
+        not clones.remote.lookup_reference(LEGACY_REF).peel(Commit).parent_ids
+    )
     _ = clones.theirs.references.create(f"{LEGACY_REF}-incoming", before)
     _old_outcome_sync(clones.theirs)
     assert _outcome(clones.theirs) == NonDeterministic(
@@ -567,48 +590,57 @@ def _old_outcome_sync(repository: Repository) -> None:
     ) == Synced(kinds=kinds)
 
 
-@pytest.mark.parametrize("legacy_exists", (True, False))
+class LegacyRef(Enum):
+    PRESENT = auto()
+    MISSING = auto()
+
+
+@pytest.mark.parametrize("legacy", [LegacyRef.PRESENT, LegacyRef.MISSING])
 def test_legacy_writer_cannot_recreate_the_ref_during_retirement(
-    clones: Clones, monkeypatch: pytest.MonkeyPatch, *, legacy_exists: bool
+    clones: Clones, *, legacy: LegacyRef
 ) -> None:
-    if legacy_exists:
+    if legacy is LegacyRef.PRESENT:
         Outcomes(repository=clones.ours).put(
             FrozenOrderedDict(((UNIT, FAILED),))
         )
         _synced(clones.ours)
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, PASSED),)))
-    replace = SnapshotRemote.replace_refs
     target = clones.theirs.create_commit(
         None, WRITER, WRITER, "main", clones.theirs.TreeBuilder().write(), []
     )
 
-    def retired(
+    def current_target() -> Oid:
+        return target
+
+    def retire_before_write(
         remote: SnapshotRemote,
         *,
-        at: Mapping[str, Oid],
-        updates: Mapping[str, Oid | None],
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
     ) -> bool:
         if remote.repository.path == clones.ours.path and LEGACY_REF in updates:
             assert publish_main(
                 SnapshotRemote(
                     repository=clones.theirs,
                     remote="origin",
-                    environment=NO_ENVIRONMENT,
+                    environment=LOCAL_ENVIRONMENT,
                 ),
                 plan=SnapshotPlan(
                     revision=target, keys=(UNIT,), observations=()
                 ),
                 migration=Migration.RETIRE_LEGACY,
-                current=lambda: target,
+                current=current_target,
             )
-        return replace(remote, at=at, updates=updates)
+        return remote.apply_ref_updates(at=at, updates=updates)
 
-    monkeypatch.setattr(SnapshotRemote, "replace_refs", retired)
     result = sync(
         clones.ours,
         kinds=(OUTCOMES,),
         remote="origin",
-        environment=NO_ENVIRONMENT,
+        environment=LOCAL_ENVIRONMENT,
+        snapshot_remote_factory=partial(
+            SnapshotRemote, replacing=retire_before_write
+        ),
     )
     assert isinstance(result, Refused)
     assert "Legacy outcomes were retired" in result.reason
@@ -617,18 +649,17 @@ def test_legacy_writer_cannot_recreate_the_ref_during_retirement(
 
 
 def test_retaining_migration_includes_a_concurrent_legacy_write(
-    clones: Clones, monkeypatch: pytest.MonkeyPatch
+    clones: Clones,
 ) -> None:
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, FAILED),)))
     _synced(clones.ours)
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, PASSED),)))
-    replace = SnapshotRemote.replace_refs
 
-    def interleaved(
+    def write_concurrent_legacy(
         remote: SnapshotRemote,
         *,
-        at: Mapping[str, Oid],
-        updates: Mapping[str, Oid | None],
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
     ) -> bool:
         if (
             remote.repository.path == clones.theirs.path
@@ -636,23 +667,27 @@ def test_retaining_migration_includes_a_concurrent_legacy_write(
             and _outcome(clones.remote) == FAILED
         ):
             _synced(clones.ours)
-        return replace(remote, at=at, updates=updates)
+        return remote.apply_ref_updates(at=at, updates=updates)
 
-    monkeypatch.setattr(SnapshotRemote, "replace_refs", interleaved)
     target = clones.theirs.create_commit(
         None, WRITER, WRITER, "main", clones.theirs.TreeBuilder().write(), []
     )
+
+    def current_target() -> Oid:
+        return target
+
     assert publish_main(
         SnapshotRemote(
             repository=clones.theirs,
+            replacing=write_concurrent_legacy,
             remote="origin",
-            environment=NO_ENVIRONMENT,
+            environment=LOCAL_ENVIRONMENT,
         ),
         plan=SnapshotPlan(revision=target, keys=(UNIT,), observations=()),
         migration=Migration.RETAIN_LEGACY,
-        current=lambda: target,
+        current=current_target,
     )
-    main_tip = clones.remote.references[MAIN_REF].peel(Commit).id
+    main_tip = clones.remote.lookup_reference(MAIN_REF).peel(Commit).id
     assert noted(clones.remote, keys=(UNIT,), sources=(main_tip,)).get(
         UNIT
     ) == (NonDeterministic(observed=FrozenList((FAILED, PASSED))))
@@ -697,7 +732,7 @@ SPLIT: Final = 2
 OUTCOMES_REF: Final = "refs/notes/librarian-outcomes"
 
 
-def _many(prefix: str, count: int) -> FrozenList[Key]:
+def _many(prefix: str, count: int) -> OrderedSequence[Key]:
     return FrozenList(Key(f"{prefix}{index:060}") for index in range(count))
 
 
@@ -709,7 +744,7 @@ def _fanned_out(
     repository: Repository,
     *,
     root: TreeBuilder,
-    names: Sequence[str],
+    names: OrderedSequence[str],
     blob: Oid,
 ) -> None:
     for head in FrozenOrderedSet(name[:SPLIT] for name in names):
@@ -720,7 +755,7 @@ def _fanned_out(
         root.insert(head, sub.write(), FileMode.TREE)
 
 
-def _noted_in_bulk(repository: Repository, keys: Sequence[Key]) -> None:
+def _noted_in_bulk(repository: Repository, keys: Iterable[Key]) -> None:
     blob = repository.create_blob(
         OBSERVED_WIRE.dump_json(wire_observed(PASSED)) + b"\n"
     )
@@ -741,7 +776,7 @@ def test_sync_publishes_legacy_notes_under_prefixes(clones: Clones) -> None:
     _noted_in_bulk(clones.ours, keys)
     kinds = FrozenList((OUTCOMES,))
     assert sync(
-        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+        clones.ours, kinds=kinds, remote="origin", environment=LOCAL_ENVIRONMENT
     ) == Synced(kinds=kinds)
     tree = _notes_tree(clones.remote, kind=OUTCOMES)
     assert all(isinstance(entry, Tree) for entry in tree)

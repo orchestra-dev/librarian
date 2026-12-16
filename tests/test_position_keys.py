@@ -1,6 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
 from librarian.core.edges import Edge, EdgeKind
@@ -10,7 +11,15 @@ from librarian.core.reaches import unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
-from librarian.core.units import Check, Recorded, RuleTool, Tool, ToolName, Unit
+from librarian.core.units import (
+    Check,
+    Recorded,
+    RuleId,
+    RuleTool,
+    Tool,
+    ToolName,
+    Unit,
+)
 from tests.support import PINS, entry, repo_path, source_of, symbol, written
 lazy from librarian.core.reaches import UnitKey
 
@@ -52,7 +61,7 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
 TESTED: Final = ("test_here", "test_caller", "test_plain")
 PYTEST: Final = Check(
     tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
-    rule=RuleTool(id="pytest"),
+    rule=RuleTool(id=RuleId("pytest")),
     config=FrozenList(),
     reach=Recorded(),
 )
@@ -84,13 +93,13 @@ def _snapshot(where: str) -> Snapshot:
     return Snapshot(
         tree=tree,
         graph=Graph.of(
-            import_graph((), tree=tree),
+            import_graph(FrozenList(), tree=tree),
             symbols=FrozenList(
                 each
                 for path, text in code.items()
                 for each in extract(repo_path(path), source=text).values()
             ),
-            edges=EDGES,
+            edges=FrozenList(EDGES),
         ),
         files=FrozenOrderedDict(
             (repo_path(path), written(text)) for path, text in texts.items()
@@ -104,7 +113,7 @@ def _snapshot(where: str) -> Snapshot:
     )
 
 
-def _keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
+def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict(
         (
             name,
@@ -126,7 +135,7 @@ def _keys(snapshot: Snapshot) -> FrozenOrderedDict[str, UnitKey]:
     )
 
 
-def _rekeyed_by_blank_line_above(name: str) -> FrozenList[str]:
+def _rekeyed_by_blank_line_above(name: str) -> OrderedSequence[str]:
     declared = f"def {name}():"
     assert declared in WHERE_TEXT
     before = _keys(_snapshot(WHERE_TEXT))

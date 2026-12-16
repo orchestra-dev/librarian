@@ -1,9 +1,14 @@
 from dataclasses import replace
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
 
 from hypothesis import given, strategies
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import Edge, EdgeKind
@@ -15,6 +20,7 @@ from librarian.core.holds import (
     Claim,
     ClaimSubjects,
     Commit,
+    Conflict,
     Hold,
     HoldId,
     Read,
@@ -89,13 +95,15 @@ DIGESTS: Final = FrozenOrderedDict[RepoPath, FileDigest](
 )
 
 
-def _graph(symbols: Sequence[Symbol]) -> Graph:
-    return Graph.of(import_graph((), tree=TREE), symbols=symbols, edges=EDGES)
+def _graph(symbols: OrderedSequence[Symbol]) -> Graph:
+    return Graph.of(
+        import_graph(FrozenList(), tree=TREE), symbols=symbols, edges=EDGES
+    )
 
 
 def _snapshot(
-    symbols: Sequence[Symbol] = SYMBOLS,
-    digests: Mapping[RepoPath, FileDigest] = DIGESTS,
+    symbols: OrderedSequence[Symbol] = SYMBOLS,
+    digests: OrderedMapping[RepoPath, FileDigest] = DIGESTS,
 ) -> Snapshot:
     return Snapshot(
         tree=TREE,
@@ -136,9 +144,7 @@ def _hold(claim: Claim) -> Hold:
     )
 
 
-def _conflicts(
-    claim: Claim, held: Claim
-) -> FrozenList[BothWrite | WriteUnderRead]:
+def _conflicts(claim: Claim, held: Claim) -> OrderedSequence[Conflict]:
     return conflicts(
         claim,
         subjects=_subjects(claim),
@@ -168,7 +174,8 @@ def test_an_agent_claim_reads_what_its_writes_use() -> None:
 
 def test_a_widened_claim_also_reads_the_wider_selection() -> None:
     claim = widened(
-        _claim(ALICE, RUN, Aspect.BODY), wider=(_read(One(symbol=MODEL)),)
+        _claim(ALICE, RUN, Aspect.BODY),
+        wider=FrozenList((_read(One(symbol=MODEL)),)),
     )
     assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
         HELPER.id,
@@ -300,7 +307,7 @@ def test_a_signature_write_two_steps_down_does_not_conflict() -> None:
 def test_reads_widened_to_the_closure_conflict_two_steps_down() -> None:
     held = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=(_read(Closure(step=USES_OF_RUN)),),
+        wider=FrozenList((_read(Closure(step=USES_OF_RUN)),)),
     )
     assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList((
         WriteUnderRead(hold=_hold(held), subject=LEAF.id, writer=BOB),
@@ -351,7 +358,8 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
     hold = _hold(
         widened(
-            _claim(ALICE, RUN, Aspect.BODY), wider=(_read(One(symbol=target)),)
+            _claim(ALICE, RUN, Aspect.BODY),
+            wider=FrozenList((_read(One(symbol=target)),)),
         )
     )
     assert not drifted(hold, snapshot=_changed(target, changed))
@@ -361,7 +369,8 @@ def test_a_hold_drifts_when_a_read_file_changes() -> None:
     file = tracked_file(TREE, "src/b.py")
     hold = _hold(
         widened(
-            _claim(ALICE, RUN, Aspect.BODY), wider=(_read(Exactly(file=file)),)
+            _claim(ALICE, RUN, Aspect.BODY),
+            wider=FrozenList((_read(Exactly(file=file)),)),
         )
     )
     edited = FrozenOrderedDict[RepoPath, FileDigest]((
@@ -427,12 +436,12 @@ def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
 def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:
     claim = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=(
+        wider=FrozenList((
             Read(
                 selection=Exactly(file=tracked_file(TREE, "src/a.py")),
                 aspect=Aspect.BODY,
             ),
-        ),
+        )),
     )
     run, helper, leaf = (
         Written(subject=each.id, aspect=Aspect.BODY)

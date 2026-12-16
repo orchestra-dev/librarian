@@ -1,12 +1,13 @@
 from fnmatch import fnmatchcase
 from itertools import accumulate, islice
-from typing import Final, final, override
-lazy from collections.abc import Sequence
+from typing import Final, NewType, final, override
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 from std.record import record
 
 from librarian.core.tree import ROOT, SEPARATOR, File, RepoPath, Role
+
+CollectionGlob = NewType("CollectionGlob", str)
 
 PYTHON_SUFFIX: Final = ".py"
 GLOB_MARKS: Final = FrozenOrderedSet(("*", "?", "["))
@@ -16,17 +17,20 @@ UNCOLLECTED: Final = FrozenOrderedSet((Role.DATA, Role.DEPENDENCY))
 @final
 @record
 class CollectionSettings:
-    files: FrozenList[str]
+    files: FrozenList[CollectionGlob]
     classes: FrozenList[str]
     functions: FrozenList[str]
-    paths: FrozenList[str]
+    paths: FrozenList[CollectionGlob]
     skipped: FrozenList[str]
     ignored: FrozenOrderedSet[RepoPath]
-    ignored_globs: FrozenList[str]
+    ignored_globs: FrozenList[CollectionGlob]
 
 
 DEFAULT_COLLECTION: Final = CollectionSettings(
-    files=FrozenList(("test_*.py", "*_test.py")),
+    files=FrozenList((
+        CollectionGlob("test_*.py"),
+        CollectionGlob("*_test.py"),
+    )),
     classes=FrozenList(("Test",)),
     functions=FrozenList(("test",)),
     paths=FrozenList(),
@@ -108,7 +112,7 @@ def collected_file(file: File, *, collection: CollectionSettings) -> bool:
     )
 
 
-def collected_name(name: str, *, patterns: Sequence[str]) -> bool:
+def collected_name(name: str, *, patterns: OrderedSequence[str]) -> bool:
     return any(
         name.startswith(pattern)
         or (not GLOB_MARKS.isdisjoint(pattern) and fnmatchcase(name, pattern))

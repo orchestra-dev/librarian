@@ -1,8 +1,14 @@
 from dataclasses import field, replace
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 lazy from std.collections import OrderedSet
 
@@ -237,7 +243,7 @@ def subject_of(symbol: SymbolId) -> Subject:
 
 
 def _resolved(
-    symbol: SymbolId, *, known: Mapping[SymbolId, Symbol]
+    symbol: SymbolId, *, known: OrderedMapping[SymbolId, Symbol]
 ) -> Target | UnknownSymbol:
     match subject_of(symbol):
         case Setting() as setting:
@@ -249,8 +255,8 @@ def _resolved(
 
 
 def resolve(
-    symbols: Sequence[SymbolId], *, graph: Graph
-) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol:
+    symbols: OrderedSequence[SymbolId], *, graph: Graph
+) -> OrderedMapping[SymbolId, Target] | UnknownSymbol:
     found = FrozenOrderedDict(
         (symbol, _resolved(symbol, known=graph.by_id)) for symbol in symbols
     )
@@ -388,7 +394,7 @@ def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
 
 def _subjects(
     live: Iterable[Held], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Hold, ClaimSubjects]:
+) -> OrderedMapping[Hold, ClaimSubjects]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedDict(
         (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
@@ -399,12 +405,14 @@ def _subjects(
 def _against(
     claim: Claim, *, snapshot: Snapshot, live: Iterable[Held]
 ) -> FrozenList[Conflict]:
-    return conflicts(
-        claim,
-        subjects=claim_subjects(
-            claim, tree=snapshot.tree, graph=snapshot.graph
-        ),
-        holds=_subjects(live, snapshot=snapshot),
+    return FrozenList(
+        conflicts(
+            claim,
+            subjects=claim_subjects(
+                claim, tree=snapshot.tree, graph=snapshot.graph
+            ),
+            holds=_subjects(live, snapshot=snapshot),
+        )
     )
 
 
@@ -414,7 +422,7 @@ def check_commit(
     owner: Owner,
     terms: Terms,
     snapshot: Snapshot,
-    live: Sequence[Held],
+    live: OrderedSequence[Held],
 ) -> ClaimResult:
     refused = next(filter(None, map(_refused, terms.edits)), None)
     if refused is not None:
@@ -434,7 +442,7 @@ def _granted(
     *,
     terms: Terms,
     snapshot: Snapshot,
-    live: Sequence[Held],
+    live: OrderedSequence[Held],
 ) -> ClaimPlan:
     refused = next(filter(None, map(_refused, terms.edits)), None)
     if refused is not None:
@@ -473,7 +481,7 @@ def plan_claim(
     *,
     terms: Terms,
     snapshot: Snapshot,
-    live: Sequence[Held],
+    live: OrderedSequence[Held],
     cap: int,
 ) -> ClaimPlan:
     planned = _granted(agent, terms=terms, snapshot=snapshot, live=live)
@@ -556,8 +564,8 @@ def _touches(owned: Owned, *, claim: Claim, snapshot: Snapshot) -> bool:
 
 
 def touching(
-    owned: Owned, *, live: Sequence[Held], snapshot: Snapshot
-) -> FrozenList[Held]:
+    owned: Owned, *, live: OrderedSequence[Held], snapshot: Snapshot
+) -> OrderedSequence[Held]:
     return FrozenList(
         held
         for held in live

@@ -1,10 +1,11 @@
 from dataclasses import replace
 from typing import Final
-lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
+from librarian.core.digests import Digest
 from librarian.core.keys import NO_LOCK, Snapshot, without_names
 from librarian.core.lockfiles import NO_ENVIRONMENT
 from librarian.core.packages import NO_PACKAGES
@@ -12,6 +13,7 @@ from librarian.core.resync import (
     Current,
     Rebuild,
     Synced,
+    SyncedFilePath,
     resync_paths,
     resynced,
 )
@@ -52,7 +54,11 @@ NO_FIXTURES: Final = b"import pytest\n"
 
 
 SYNCED: Final = Synced(
-    index="stamp", files=FrozenOrderedDict((("a.py", "1a"), ("b.py", "2b")))
+    index="stamp",
+    files=FrozenOrderedDict((
+        (SyncedFilePath("a.py"), Digest("1a")),
+        (SyncedFilePath("b.py"), Digest("2b")),
+    )),
 )
 
 
@@ -60,8 +66,8 @@ def _resyncs_like_a_fresh_graph(
     tmp_path: Path,
     *,
     name: str,
-    start: Mapping[str, bytes],
-    edits: Mapping[str, bytes],
+    start: OrderedMapping[str, bytes],
+    edits: OrderedMapping[str, bytes],
 ) -> None:
     graph = recorded_repo(name, tmp_path / "graph.db").graph
     opening = FrozenOrderedDict((*repo_sources(name).items(), *start.items()))
@@ -162,7 +168,11 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
 
 def test_resync_lists_the_files_whose_content_changed() -> None:
     edited = Synced(
-        index="stamp", files=FrozenOrderedDict((("a.py", "9z"), ("b.py", "2b")))
+        index="stamp",
+        files=FrozenOrderedDict((
+            (SyncedFilePath("a.py"), Digest("9z")),
+            (SyncedFilePath("b.py"), Digest("2b")),
+        )),
     )
     assert resync_paths(SYNCED, after=edited) == FrozenOrderedSet((
         repo_path("a.py"),
@@ -173,7 +183,10 @@ def test_a_new_index_or_a_changed_file_set_rebuilds() -> None:
     reindexed = Synced(index="other", files=SYNCED.files)
     added = Synced(
         index="stamp",
-        files=FrozenOrderedDict((*SYNCED.files.items(), ("c.py", "3c"))),
+        files=FrozenOrderedDict((
+            *SYNCED.files.items(),
+            (SyncedFilePath("c.py"), Digest("3c")),
+        )),
     )
     assert resync_paths(SYNCED, after=reindexed) == Rebuild()
     assert resync_paths(SYNCED, after=added) == Rebuild()

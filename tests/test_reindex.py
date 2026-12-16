@@ -1,6 +1,6 @@
 from fcntl import LOCK_EX, flock
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -16,7 +16,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index import DependencyIndexes, IndexFiles
-from tests.fakes import EMPTY_INDEX
+from tests.fakes import EMPTY_INDEX, CallLog, call
 
 BUILT: Final = IndexMeta(
     commit="abc", files=FrozenList(), commands=FrozenList(("index",))
@@ -32,9 +32,9 @@ def _files(tmp_path: Path) -> IndexFiles:
 
 
 def _source(
-    commands: Sequence[str] = ("index",),
-    changed: Sequence[str] | None = (),
-    staged: Sequence[str] = (),
+    commands: Iterable[str] = ("index",),
+    changed: Iterable[str] | None = (),
+    staged: Iterable[str] = (),
 ) -> IndexSource:
     return IndexSource(
         commands=FrozenList(commands),
@@ -97,12 +97,19 @@ def test_a_failed_build_waits_for_its_sources_or_indexers_to_change() -> None:
 
 def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    spawned = list[str]()
-    with files.lock_path.open("ab") as other:
+    spawned = CallLog()
+
+    def start_while_held() -> None:
+        spawned.add("held")
+
+    def start_after_release() -> None:
+        spawned.add("free")
+
+    with files.paths.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
-        assert not files.start(lambda: spawned.append("held"))
-    assert files.start(lambda: spawned.append("free"))
-    assert spawned == ["free"]
+        assert not files.start(start_while_held)
+    assert files.start(start_after_release)
+    assert spawned.calls == FrozenList((call("free"),))
 
 
 def test_a_build_that_finds_the_lock_held_builds_nothing(
@@ -116,16 +123,18 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
         environment=None,
         tsconfig=None,
     )
-    with files.lock_path.open("ab") as other:
+
+    def snapshot() -> BuildSources:
+        return BuildSources(commit="abc", sources=FrozenOrderedDict())
+
+    with files.paths.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
         assert (
             files.build(
                 tmp_path,
                 plan=plan,
                 indexer=EMPTY_INDEX,
-                snapshot=lambda: BuildSources(
-                    commit="abc", sources=FrozenOrderedDict()
-                ),
+                snapshot=snapshot,
             )
             is None
         )

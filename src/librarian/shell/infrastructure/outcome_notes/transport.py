@@ -1,17 +1,23 @@
 from base64 import b64encode
-from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
 from os import environ
+from pathlib import Path
 from secrets import token_hex
 from shutil import which
-from subprocess import CompletedProcess, run
-from typing import Final, final
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Final, Protocol, final
+lazy from collections.abc import Callable, Iterable
 
 from pygit2 import Commit, GitError, Oid, Repository
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
+from std.command import Exited, executed
+from std.record import stateful
+from std.result import Err, Ok, catching, raised
 
 from librarian.shell.infrastructure.outcome_notes.data import (
     ATTEMPTS,
@@ -19,7 +25,10 @@ from librarian.shell.infrastructure.outcome_notes.data import (
     TOKENS,
 )
 from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
+from librarian.shell.outcome_request import Migration
+from librarian.shell.runtime import run
 lazy from librarian.core.keys import Key
+lazy from librarian.shell.process_environment import ProcessEnvironment
 
 MAIN_REF: Final = "refs/notes/librarian-outcomes-main"
 MAIN_BACKUP: Final = "refs/notes/librarian-outcomes-main-pending"
@@ -37,10 +46,12 @@ def _pr_state(number: int) -> str:
     return f"refs/librarian/outcome-leases/{number % LEASE_SLOTS}"
 
 
-def _environment(environment: Mapping[str, str]) -> FrozenOrderedDict[str, str]:
+def _environment(
+    environment: ProcessEnvironment,
+) -> FrozenOrderedDict[str, str]:
     variables = (
         FrozenOrderedDict.of(environ)
-        | environment
+        | FrozenOrderedDict(environment.items())
         | FrozenOrderedDict((("GIT_TERMINAL_PROMPT", "0"),))
     )
     token = next(
@@ -75,7 +86,7 @@ class SnapshotTransportError(OSError):
 
 
 @final
-@record
+@stateful
 class SnapshotPlan:
     revision: Oid
     keys: Iterable[Key]
@@ -83,62 +94,71 @@ class SnapshotPlan:
 
 
 @final
-@record
 class Promotion:
-    number: int
-    keys: Sequence[Key]
-    merged: Callable[[], bool]
-
-
-class Migration(Enum):
-    RETAIN_LEGACY = auto()
-    RETIRE_LEGACY = auto()
+    def __init__(
+        self,
+        *,
+        number: int,
+        keys: Iterable[Key],
+        merged: Callable[[], bool],
+    ) -> None:
+        self.number = number
+        self.keys = FrozenList(keys)
+        self.merged = merged
 
 
 class _Fetch(Enum):
     REFS_MOVED = auto()
 
 
+class ReplaceRefs(Protocol):
+    def __call__(
+        self,
+        remote: SnapshotRemote,
+        *,
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
+    ) -> bool: ...
+
+
 @final
-@record
+@stateful
 class SnapshotRemote:
     repository: Repository
     remote: str
-    environment: Mapping[str, str]
+    environment: ProcessEnvironment
+    replacing: ReplaceRefs | None = None
 
-    def _git(self, *arguments: str) -> CompletedProcess[str]:
+    def _git(self, *arguments: str) -> Exited:
         git = which("git")
         if git is None:
             raise SnapshotTransportError(action="find Git")
-        return run(
-            (git, f"--git-dir={self.repository.path}", *arguments),
-            cwd=self.repository.workdir or self.repository.path,
-            env=_environment(self.environment),
-            capture_output=True,
-            text=True,
-            check=False,
+        return raised(
+            run(
+                executed(
+                    (git, f"--git-dir={self.repository.path}", *arguments),
+                    cwd=Path(self.repository.workdir or self.repository.path),
+                    env=_environment(self.environment),
+                )
+            )
         )
 
-    def refs(self, *refs: str) -> FrozenOrderedDict[str, Oid]:
+    def refs(self, *refs: str) -> OrderedMapping[str, Oid]:
         listed = self._git("ls-remote", "--refs", "--", self.remote, *refs)
         _require(listed, "read outcome refs")
-        try:
-            return FrozenOrderedDict(
-                (ref, Oid(hex=oid))
-                for line in listed.stdout.splitlines()
-                for oid, ref in (line.split("\t"),)
-            )
-        except (GitError, ValueError) as error:
+        advertised = _parsed_refs(listed.stdout.decode())
+        if isinstance(advertised, Err):
             raise SnapshotTransportError(
                 action="parse advertised outcome refs"
-            ) from error
+            ) from advertised.error
+        return advertised.value
 
     def fetch_tips(
         self,
         tips: Iterable[Oid | None],
         *,
-        at: Mapping[str, Oid],
-        watching: Sequence[str],
+        at: OrderedMapping[str, Oid],
+        watching: Iterable[str],
     ) -> FrozenList[Oid] | _Fetch:
         present = FrozenList(tip for tip in tips if tip is not None)
         if missing := FrozenList(
@@ -152,9 +172,10 @@ class SnapshotRemote:
                 self.remote,
                 *missing,
             )
-            if fetched.returncode != 0:
-                after = self.refs(*watching)
-                if any(after.get(ref) != at.get(ref) for ref in watching):
+            if fetched.status != 0:
+                watched = FrozenList(watching)
+                after = self.refs(*watched)
+                if any(after.get(ref) != at.get(ref) for ref in watched):
                     return _Fetch.REFS_MOVED
                 _require(fetched, "fetch outcome snapshots")
         return present
@@ -186,8 +207,18 @@ class SnapshotRemote:
     def replace_refs(
         self,
         *,
-        at: Mapping[str, Oid],
-        updates: Mapping[str, Oid | None],
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
+    ) -> bool:
+        if self.replacing is not None:
+            return self.replacing(self, at=at, updates=updates)
+        return self.apply_ref_updates(at=at, updates=updates)
+
+    def apply_ref_updates(
+        self,
+        *,
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
     ) -> bool:
         leases = FrozenList(
             f"--force-with-lease={ref}:{at.get(ref, '')}" for ref in updates
@@ -204,16 +235,16 @@ class SnapshotRemote:
             self.remote,
             *refspecs,
         )
-        return pushed.returncode == 0 or self._confirm_push(
+        return pushed.status == 0 or self._confirm_push(
             pushed, at=at, updates=updates
         )
 
     def _confirm_push(
         self,
-        pushed: CompletedProcess[str],
+        pushed: Exited,
         *,
-        at: Mapping[str, Oid],
-        updates: Mapping[str, Oid | None],
+        at: OrderedMapping[str, Oid],
+        updates: OrderedMapping[str, Oid | None],
     ) -> bool:
         after = self.refs(*updates)
         published = all(after.get(ref) == tip for ref, tip in updates.items())
@@ -224,9 +255,18 @@ class SnapshotRemote:
         return published
 
 
-def _require(result: CompletedProcess[str], action: str) -> None:
-    if result.returncode != 0:
-        raise SnapshotTransportError(action, exit_code=result.returncode)
+@catching(GitError, ValueError)
+def _parsed_refs(text: str) -> OrderedMapping[str, Oid]:
+    return FrozenOrderedDict(
+        (ref, Oid(hex=oid))
+        for line in text.splitlines()
+        for oid, ref in (line.split("\t"),)
+    )
+
+
+def _require(result: Exited, action: str) -> None:
+    if result.status != 0:
+        raise SnapshotTransportError(action, exit_code=result.status)
 
 
 def _snapshot(
@@ -265,27 +305,34 @@ def legacy_lease(remote: SnapshotRemote) -> Oid:
 
 
 def _retirement_updates(
-    *, number: int, marker: Oid, at: Mapping[str, Oid]
+    *, number: int, marker: Oid, at: OrderedMapping[str, Oid]
 ) -> FrozenOrderedDict[str, Oid | None]:
     ref = pr_ref(number)
     deletion = ((ref, None),) if ref in at else ()
     return FrozenOrderedDict(((_pr_state(number), marker), *deletion))
 
 
-def _main_baseline(at: Mapping[str, Oid]) -> Oid | None:
+def _main_baseline(at: OrderedMapping[str, Oid]) -> Oid | None:
     return at.get(MAIN_BACKUP) or at.get(MAIN_REF)
 
 
+@catching(GitError, TypeError, ValueError)
+def _find_snapshot(repository: Repository, oid: Oid) -> Commit | None:
+    obj = repository.get(oid)
+    return obj.peel(Commit) if obj is not None else None
+
+
 def _snapshot_commit(repository: Repository, oid: Oid) -> Commit:
-    try:
-        obj = repository.get(oid)
-        if obj is not None:
-            return obj.peel(Commit)
-    except (GitError, TypeError, ValueError) as error:
+    found = _find_snapshot(repository, oid)
+    if isinstance(found, Err):
         raise SnapshotTransportError(
             action=f"read outcome snapshot {oid}"
-        ) from error
-    raise SnapshotTransportError(action=f"find outcome snapshot {oid}")
+        ) from found.error
+    match found.value:
+        case None:
+            raise SnapshotTransportError(action=f"find outcome snapshot {oid}")
+        case commit:
+            return commit
 
 
 def _without_baseline(remote: SnapshotRemote, *, main: Oid | None) -> bool:
@@ -297,7 +344,7 @@ def _without_baseline(remote: SnapshotRemote, *, main: Oid | None) -> bool:
 def _check_migrated(
     remote: SnapshotRemote,
     *,
-    at: Mapping[str, Oid],
+    at: OrderedMapping[str, Oid],
     migration: Migration | None,
 ) -> None:
     if (
@@ -315,7 +362,7 @@ def _main_updates(
     *,
     promotion: Promotion | None,
     migration: Migration | None,
-    at: Mapping[str, Oid],
+    at: OrderedMapping[str, Oid],
 ) -> FrozenOrderedDict[str, Oid | None]:
     retired = (
         _retirement_updates(
@@ -358,9 +405,9 @@ def _fresh_copy(remote: SnapshotRemote, *, source: Oid | None) -> Oid:
 
 
 @final
-@record
+@stateful
 class _MainAttempt:
-    at: Mapping[str, Oid]
+    at: OrderedMapping[str, Oid]
     candidate: Oid
     backup: Oid
 
@@ -378,7 +425,7 @@ def _candidate(
     remote: SnapshotRemote,
     *,
     plan: SnapshotPlan,
-    at: Mapping[str, Oid],
+    at: OrderedMapping[str, Oid],
     sources: Iterable[Oid],
     promotion: Promotion | None,
 ) -> Oid:
@@ -409,8 +456,8 @@ def _restore_main(remote: SnapshotRemote, *, attempt: _MainAttempt) -> None:
 
 
 def _stable_plan(plan: SnapshotPlan) -> SnapshotPlan:
-    return replace(
-        plan,
+    return SnapshotPlan(
+        revision=plan.revision,
         keys=FrozenList(plan.keys),
         observations=FrozenList(plan.observations),
     )
@@ -432,16 +479,33 @@ def _finish_main(
     *,
     attempt: _MainAttempt,
     accepted: Callable[[], bool],
-    updates: Mapping[str, Oid | None],
+    updates: OrderedMapping[str, Oid | None],
 ) -> bool | None:
     if not remote.replace_refs(
         at=attempt.at,
-        updates=attempt.provisional(),
+        updates=FrozenOrderedDict[str, Oid | None](
+            attempt.provisional().items()
+        ),
     ):
         return None
-    try:
-        valid = accepted()
-        finalized = valid and remote.replace_refs(
+    finalized = _finalize_main(
+        remote, attempt=attempt, accepted=accepted, updates=updates
+    )
+    if finalized != Ok(True):
+        _restore_main(remote, attempt=attempt)
+    return raised(finalized)
+
+
+@catching(Exception)
+def _finalize_main(
+    remote: SnapshotRemote,
+    *,
+    attempt: _MainAttempt,
+    accepted: Callable[[], bool],
+    updates: OrderedMapping[str, Oid | None],
+) -> bool | None:
+    return accepted() and (
+        remote.replace_refs(
             at=attempt.published(),
             updates=FrozenOrderedDict.of(updates)
             | FrozenOrderedDict((
@@ -449,13 +513,8 @@ def _finish_main(
                 (MAIN_BACKUP, None),
             )),
         )
-    except Exception:
-        _restore_main(remote, attempt=attempt)
-        raise
-    if not finalized:
-        _restore_main(remote, attempt=attempt)
-        return None if valid else False
-    return True
+        or None
+    )
 
 
 def _publish_main_once(
@@ -557,7 +616,7 @@ def _reconcile_pr(
 
 
 @final
-@record
+@stateful
 class _PublishedPR:
     number: int
     candidate: Oid
@@ -578,15 +637,22 @@ def _confirm_pr(
         number=publication.number,
         published=publication.candidate,
     )
-    try:
-        after = current()
-        closed = after is None and not (merged is not None and merged())
-    except Exception:
+    checked = _pr_state_after_push(current=current, merged=merged)
+    if isinstance(checked, Err):
         restore(restore=publication.prior)
-        raise
+        raise checked.error
+    after, closed = checked.value
     if after != publication.revision:
         restore(restore=None if closed else publication.prior)
     return after == publication.revision
+
+
+@catching(Exception)
+def _pr_state_after_push(
+    *, current: Callable[[], Oid | None], merged: Callable[[], bool] | None
+) -> tuple[Oid | None, bool]:
+    after = current()
+    return after, after is None and not (merged is not None and merged())
 
 
 def _checked_pr(
@@ -610,7 +676,7 @@ def _checked_pr(
             sources=(*sources, *plan.observations),
             revision=plan.revision,
         )
-        updates = FrozenOrderedDict((
+        updates = FrozenOrderedDict[str, Oid | None]((
             (ref, candidate),
             (state, _marker(remote, status="open")),
         ))
@@ -674,14 +740,10 @@ def _confirm_retirement(
     marker: Oid,
     closed: Callable[[], bool],
 ) -> bool:
-    try:
-        still_closed = closed()
-    except Exception:
+    checked = catching(Exception)(closed)()
+    if checked != Ok(True):
         _restore_retired_pr(remote, number=number, prior=prior, marker=marker)
-        raise
-    if not still_closed:
-        _restore_retired_pr(remote, number=number, prior=prior, marker=marker)
-    return still_closed
+    return raised(checked)
 
 
 def retire_pr(

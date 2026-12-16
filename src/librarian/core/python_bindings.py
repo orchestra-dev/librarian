@@ -41,8 +41,9 @@ from ast import (
     stmt,
     type_param,
 )
+from enum import Enum, auto
 from itertools import chain
-from typing import final
+from typing import NewType, final, override
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import PurePath
 
@@ -52,9 +53,18 @@ from std.collections import (
     FrozenOrderedSet,
     grouped,
 )
-from std.record import record
+from std.record import record, stateful
+lazy from std.collections import OrderedSet
 
 from librarian.core.symbols import SymbolKind
+
+ModuleName = NewType("ModuleName", str)
+
+
+class ModuleOrigin(Enum):
+    PROJECT = auto()
+    STANDARD = auto()
+
 
 type Point = tuple[int, int]
 type Located = stmt | expr | pattern | type_param | arg | ExceptHandler
@@ -99,7 +109,7 @@ class NoEnum:
 class SymbolFact:
     kind: SymbolKind
     file: PurePath
-    module: str
+    module: ModuleName
     name: str
     line: int
     column: int
@@ -115,21 +125,34 @@ class SymbolFact:
 
 
 @final
-@record
+@stateful
 class ModuleSource:
-    module: str
+    module: ModuleName
     file: PurePath
     tree: Module
-    standard: bool = False
+    standard: ModuleOrigin = ModuleOrigin.PROJECT
     branches: FrozenOrderedDict[Point, bool] = FrozenOrderedDict()
 
 
 @final
-@record
+@stateful
 class Frame:
     owner: AST
     prefix: str = ""
     parent: Frame | None = None
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Frame)
+            and self.owner is other.owner
+            and self.prefix == other.prefix
+            and self.parent == other.parent
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash((self.owner, self.prefix, self.parent))
 
     def child(self, owner: AST, *, name: str) -> Frame:
         enclosing = self.parent if isinstance(self.owner, ClassDef) else self
@@ -141,12 +164,12 @@ class Frame:
 @final
 @record
 class Imported:
-    module: str
+    module: ModuleName
     name: str = ""
 
 
 @final
-@record
+@stateful
 class Assignment:
     end: Point
     value: expr | None
@@ -154,7 +177,7 @@ class Assignment:
 
 
 @final
-@record
+@stateful
 class Defined:
     fact: SymbolFact
     node: Located
@@ -166,7 +189,7 @@ type Binding = Defined | Imported
 
 
 @final
-@record
+@stateful
 class Declaration:
     frame: Frame
     name: str
@@ -175,21 +198,21 @@ class Declaration:
 
 
 @final
-@record
+@stateful
 class Use:
     frame: Frame
     node: Name | Attribute
 
 
 @final
-@record
+@stateful
 class ClassBody:
     frame: Frame
     node: ClassDef
 
 
 @final
-@record
+@stateful
 class Directive:
     frame: Frame
     node: Global | Nonlocal
@@ -252,12 +275,14 @@ def _import(node: Import, *, frame: Frame) -> Iterator[Entry]:
             frame=frame,
             name=imported.asname or root,
             at=point(node),
-            binding=Imported(module=imported.name if imported.asname else root),
+            binding=Imported(
+                module=ModuleName(imported.name if imported.asname else root)
+            ),
         )
 
 
 @final
-@record
+@stateful
 class _Collect:
     source: ModuleSource
 
@@ -359,7 +384,7 @@ class _Collect:
                 frame=frame,
                 name=imported.asname or imported.name,
                 at=point(node),
-                binding=Imported(module=module, name=imported.name),
+                binding=Imported(module=ModuleName(module), name=imported.name),
             )
             for imported in node.names
         )
@@ -523,7 +548,7 @@ class _Collect:
         return self._nodes(iter_child_nodes(node), frame=frame)
 
 
-def _exports(entries: Iterable[Declaration]) -> FrozenOrderedSet[str] | None:
+def _exports(entries: Iterable[Declaration]) -> OrderedSet[str] | None:
     for entry in entries:
         match entry.binding:
             case Defined(value=List(elts=values) | Tuple(elts=values)):
@@ -539,7 +564,7 @@ def _exports(entries: Iterable[Declaration]) -> FrozenOrderedSet[str] | None:
 
 
 @final
-@record
+@stateful
 class ModuleBindings:
     source: ModuleSource
     root: Frame
@@ -576,11 +601,9 @@ def _name(entry: Declaration) -> str:
 
 def _group_names(
     entries: Iterable[Declaration],
-) -> FrozenOrderedDict[Frame, FrozenOrderedDict[str, FrozenList[Declaration]]]:
-    return FrozenOrderedDict(
-        (frame, grouped(declarations, by=_name))
-        for frame, declarations in grouped(entries, by=_frame).items()
-    )
+) -> Iterator[tuple[Frame, FrozenOrderedDict[str, FrozenList[Declaration]]]]:
+    for frame, declarations in grouped(entries, by=_frame).items():
+        yield frame, grouped(declarations, by=_name)
 
 
 def indexed(source: ModuleSource) -> ModuleBindings:
@@ -591,8 +614,10 @@ def indexed(source: ModuleSource) -> ModuleBindings:
     return ModuleBindings(
         source=source,
         root=root,
-        declarations=_group_names(
-            entry for entry in entries if isinstance(entry, Declaration)
+        declarations=FrozenOrderedDict(
+            _group_names(
+                entry for entry in entries if isinstance(entry, Declaration)
+            )
         ),
         definitions=FrozenOrderedDict(
             (point(entry.binding.node), entry)

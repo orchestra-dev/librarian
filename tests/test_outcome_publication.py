@@ -2,11 +2,11 @@ from dataclasses import replace
 from os import defpath, getenv
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping
 
 import pytest
 from pygit2 import Commit, Repository, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedMapping
 
 from librarian.core import holds
 from librarian.core.keys import Key
@@ -51,7 +51,7 @@ def _publish(
     repository: Repository,
     path: Path,
     *options: str,
-    environment: Mapping[str, str] = NO_ENVIRONMENT,
+    environment: OrderedMapping[str, str] = NO_ENVIRONMENT,
 ) -> int:
     return cli.main(
         (
@@ -155,7 +155,7 @@ EOF
 def test_github_state_authorizes_only_the_reported_merge_commit(
     checkout: Repository,
     tmp_path: Path,
-    pending_pull: Mapping[str, str],
+    pending_pull: OrderedMapping[str, str],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     plan = _plan(checkout)

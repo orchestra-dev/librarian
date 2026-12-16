@@ -2,6 +2,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core.check import proposed
 from librarian.core.diff import BodyChanged, Change, SignatureChanged
@@ -84,7 +85,7 @@ pub fn total(items: &[Item]) -> f64 {
 
 def kinds(
     path: str, old: str, new: str
-) -> FrozenOrderedDict[SymbolId, type[Change]]:
+) -> OrderedMapping[SymbolId, type[Change]]:
     return FrozenOrderedDict(
         (c.symbol_id, type(c))
         for c in proposed(

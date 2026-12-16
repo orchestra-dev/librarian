@@ -1,6 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core.check import proposed
 from librarian.core.diff import (
@@ -17,7 +18,7 @@ P: Final = repo_path("billing.py")
 SRC: Final = BILLING.encode()
 
 
-def kinds(new: str) -> FrozenOrderedDict[SymbolId, type[Change]]:
+def kinds(new: str) -> OrderedMapping[SymbolId, type[Change]]:
     return FrozenOrderedDict(
         (change.symbol_id, type(change))
         for change in proposed(P, old=SRC, new=new.encode()).changes

@@ -1,12 +1,13 @@
 import re
+from enum import Enum, auto
 from itertools import chain
 from pathlib import PurePosixPath
-from typing import Final, TypeIs, final
-lazy from collections.abc import Mapping, Sequence
+from typing import Final, NewType, TypeIs, final
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.imports import (
@@ -38,6 +39,8 @@ PYTEST: Final = PackageName("pytest")
 NPM_PACKAGES: Final = Named(name=ConfigKey("packages"))
 ENTRY_DEPTH: Final = 2
 
+DistributionFile = NewType("DistributionFile", str)
+
 type Modules = FrozenOrderedDict[str, FrozenOrderedSet[PackageName]]
 
 NO_MODULES: Final = FrozenOrderedDict[str, FrozenOrderedSet[PackageName]]()
@@ -45,13 +48,27 @@ NO_PLUGINS: Final = FrozenOrderedSet[PackageName]()
 NO_IMPORTS: Final = FrozenOrderedDict[RepoPath, PartyUsers]()
 
 
+class PluginRole(Enum):
+    PYTEST = auto()
+    ORDINARY = auto()
+
+
+@final
+@record
+class NoTopLevel:
+    pass
+
+
+NO_TOP_LEVEL: Final = NoTopLevel()
+
+
 @final
 @record
 class Distribution:
     name: str
-    top_level: FrozenList[str] | None
-    files: FrozenList[str]
-    plugin: bool = False
+    top_level: FrozenList[str] | NoTopLevel
+    files: FrozenList[DistributionFile]
+    plugin: PluginRole = PluginRole.ORDINARY
 
 
 @final
@@ -102,9 +119,9 @@ class Configs:
     @classmethod
     def of(
         cls,
-        settings: Mapping[RepoPath, SettingDigests],
+        settings: OrderedMapping[RepoPath, SettingDigests],
         *,
-        imports: Mapping[RepoPath, PartyUsers] = NO_IMPORTS,
+        imports: OrderedMapping[RepoPath, PartyUsers] = NO_IMPORTS,
         environment: Environment = NO_ENVIRONMENT,
     ) -> Configs:
         locks = FrozenList(
@@ -129,7 +146,7 @@ class Configs:
                 for path, parties in imports.items()
             ),
             runners=FrozenOrderedDict(
-                (lock.path, lock.runner(environment))
+                (lock.path, FrozenOrderedSet(lock.runner(environment)))
                 for lock in locks
                 if lock.ecosystem is Ecosystem.PYTHON
             ),
@@ -138,7 +155,7 @@ class Configs:
     def locks_of(self, path: RepoPath) -> FileLocks:
         return self.locked.get(path, NO_LOCKS)
 
-    def runner_of(self, path: RepoPath) -> FrozenOrderedSet[LockedKey]:
+    def runner_of(self, path: RepoPath) -> OrderedSet[LockedKey]:
         return FrozenOrderedSet(
             (lock, key)
             for lock, keys in self.runners.items()
@@ -155,8 +172,8 @@ NO_CONFIGS: Final = Configs.of(NO_SETTINGS)
 
 
 def third_party_paths(
-    found: Mapping[str, PartyUsers],
-) -> FrozenOrderedDict[RepoPath, PartyUsers]:
+    found: OrderedMapping[str, PartyUsers],
+) -> OrderedMapping[RepoPath, PartyUsers]:
     return FrozenOrderedDict(
         (path, parties)
         for text, parties in found.items()
@@ -183,9 +200,9 @@ def _module(name: str | None) -> TypeIs[str]:
     return name is not None and name.isidentifier() and name != BYTECODE
 
 
-def _provided(distribution: Distribution) -> FrozenOrderedSet[str]:
+def _provided(distribution: Distribution) -> OrderedSet[str]:
     match distribution.top_level:
-        case None:
+        case NoTopLevel():
             found = (_recorded(path) for path in distribution.files)
         case names:
             found = (name.strip() for name in names)
@@ -193,21 +210,23 @@ def _provided(distribution: Distribution) -> FrozenOrderedSet[str]:
 
 
 def pytest_plugins(
-    distributions: Sequence[Distribution],
-) -> FrozenOrderedSet[PackageName]:
+    distributions: Iterable[Distribution],
+) -> OrderedSet[PackageName]:
     return FrozenOrderedSet(
         distribution_name(distribution.name)
         for distribution in distributions
-        if distribution.plugin
+        if distribution.plugin is PluginRole.PYTEST
     )
 
 
-def module_distributions(distributions: Sequence[Distribution]) -> Modules:
-    return group(
-        FrozenList(
-            (module, distribution_name(distribution.name))
-            for distribution in distributions
-            for module in _provided(distribution)
+def module_distributions(distributions: Iterable[Distribution]) -> Modules:
+    return FrozenOrderedDict.of(
+        group(
+            FrozenList(
+                (module, distribution_name(distribution.name))
+                for distribution in distributions
+                for module in _provided(distribution)
+            )
         )
     )
 
@@ -218,7 +237,7 @@ def _entry(parent: Named, *, name: str) -> KeyPath:
 
 def _locked_under(
     party: ThirdParty, *, environment: Environment
-) -> FrozenList[KeyPath]:
+) -> OrderedSequence[KeyPath]:
     match party.ecosystem:
         case Ecosystem.PYTHON if not environment.listing:
             return FrozenList((KeyPath(parts=FrozenList((PACKAGE,))),))
@@ -262,15 +281,15 @@ class _Lock:
 
     def entries(
         self, party: ThirdParty, *, environment: Environment
-    ) -> FrozenList[KeyPath]:
+    ) -> OrderedSequence[KeyPath]:
         return FrozenList(
             key
             for under in _locked_under(party, environment=environment)
             for key in self._reached(under)
         )
 
-    def runner(self, environment: Environment) -> FrozenOrderedSet[KeyPath]:
-        return FrozenOrderedSet(
+    def runner(self, environment: Environment) -> Iterator[KeyPath]:
+        yield from (
             reached
             for name in (PYTEST, *environment.plugins)
             for reached in self._required(_entry(PACKAGE, name=name))
@@ -280,7 +299,7 @@ class _Lock:
     def _required(self, under: KeyPath) -> FrozenOrderedSet[KeyPath]:
         return FrozenOrderedSet((under,)) | self.requires.get(under, NO_PATHS)
 
-    def _reached(self, under: KeyPath) -> FrozenList[KeyPath]:
+    def _reached(self, under: KeyPath) -> OrderedSequence[KeyPath]:
         return FrozenList(
             key
             for reached in self._required(under)
@@ -333,9 +352,13 @@ def _package(item: Item) -> KeyPath:
 def _requires(
     keys: SettingDigests,
 ) -> FrozenOrderedDict[KeyPath, FrozenOrderedSet[KeyPath]]:
-    return group(
-        FrozenList(
-            found for key in keys if (found := _required_by(key)) is not None
+    return FrozenOrderedDict.of(
+        group(
+            FrozenList(
+                found
+                for key in keys
+                if (found := _required_by(key)) is not None
+            )
         )
     )
 
@@ -344,7 +367,7 @@ def _reach(
     seen: OrderedSet[KeyPath],
     *,
     frontier: OrderedSet[KeyPath],
-    direct: Mapping[KeyPath, FrozenOrderedSet[KeyPath]],
+    direct: OrderedMapping[KeyPath, FrozenOrderedSet[KeyPath]],
 ) -> FrozenOrderedSet[KeyPath]:
     new = FrozenOrderedSet(
         required
@@ -358,9 +381,9 @@ def _reach(
 
 
 def _transitive(
-    direct: Mapping[KeyPath, FrozenOrderedSet[KeyPath]],
-) -> FrozenOrderedDict[KeyPath, FrozenOrderedSet[KeyPath]]:
-    return FrozenOrderedDict(
+    direct: OrderedMapping[KeyPath, FrozenOrderedSet[KeyPath]],
+) -> Iterator[tuple[KeyPath, FrozenOrderedSet[KeyPath]]]:
+    yield from (
         (key, _reach(required, frontier=required, direct=direct))
         for key, required in direct.items()
     )
@@ -373,12 +396,14 @@ def _lock(
         path=path,
         ecosystem=ecosystem,
         keys=keys,
-        requires=_transitive(_requires(keys)),
-        below=group(
-            FrozenList(
-                (KeyPath(parts=FrozenList(key.parts[:depth])), key)
-                for key in keys
-                for depth in range(min(len(key.parts), ENTRY_DEPTH) + 1)
+        requires=FrozenOrderedDict(_transitive(_requires(keys))),
+        below=FrozenOrderedDict.of(
+            group(
+                FrozenList(
+                    (KeyPath(parts=FrozenList(key.parts[:depth])), key)
+                    for key in keys
+                    for depth in range(min(len(key.parts), ENTRY_DEPTH) + 1)
+                )
             )
         ),
     )
@@ -388,9 +413,9 @@ def _locked(
     path: RepoPath,
     *,
     party: ThirdParty,
-    locks: Sequence[_Lock],
+    locks: Iterable[_Lock],
     environment: Environment,
-) -> FrozenOrderedSet[LockedKey]:
+) -> OrderedSet[LockedKey]:
     return FrozenOrderedSet(
         (lock.path, key)
         for lock in locks
@@ -403,7 +428,7 @@ def _file_locks(
     path: RepoPath,
     *,
     parties: PartyUsers,
-    locks: Sequence[_Lock],
+    locks: OrderedSequence[_Lock],
     environment: Environment,
 ) -> FileLocks:
     keyed = FrozenList(
@@ -433,11 +458,15 @@ def _symbols(users: ImportUsers) -> FrozenOrderedSet[SymbolId]:
 
 
 def _used(
-    keyed: Sequence[tuple[ImportUsers, FrozenOrderedSet[LockedKey]]],
+    keyed: OrderedSequence[tuple[ImportUsers, OrderedSet[LockedKey]]],
 ) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[LockedKey]]:
     by_symbol = FrozenList(
         (symbol, keys) for users, keys in keyed for symbol in _symbols(users)
     )
-    return group(
-        FrozenList((symbol, key) for symbol, keys in by_symbol for key in keys)
+    return FrozenOrderedDict.of(
+        group(
+            FrozenList(
+                (symbol, key) for symbol, keys in by_symbol for key in keys
+            )
+        )
     )

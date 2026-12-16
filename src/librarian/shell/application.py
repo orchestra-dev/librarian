@@ -1,21 +1,17 @@
 from contextlib import AbstractContextManager
 from dataclasses import replace
+from enum import Enum
 from functools import cache, partial
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from typing import Final, Protocol, final
-lazy from collections.abc import (
-    Callable,
-    Container,
-    Iterable,
-    Mapping,
-    Sequence,
-)
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
-lazy from std.collections import OrderedSet
+from std.record import record, stateful
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.agents import Session, name_of
@@ -58,6 +54,8 @@ from librarian.core.indexers import (
     UV_LOCK,
     BuildSources,
     IndexSource,
+    TsconfigPresence,
+    UvLockPresence,
     given,
     indexed,
     plan,
@@ -100,6 +98,7 @@ from librarian.core.resync import (
     Current,
     Mentions,
     Since,
+    SyncedFilePath,
     carried,
     resynced,
     stale_configs,
@@ -121,7 +120,7 @@ from librarian.core.symbols import (
     extract,
     parse_qualname,
 )
-from librarian.core.sync import Refresh, graphed, read_files
+from librarian.core.sync import IndexRefresh, Refresh, graphed, read_files
 from librarian.core.tree import (
     InvalidPath,
     Language,
@@ -197,7 +196,7 @@ lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
-lazy from librarian.core.outcomes import Noted, Observed
+lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Start, Started, Unrecorded
 lazy from librarian.core.resync import ChangedRows
@@ -211,6 +210,11 @@ lazy from librarian.core.sync import (
     WorktreeStatus,
 )
 lazy from librarian.core.tree import FileTree
+lazy from librarian.shell.infrastructure.notes import OutcomeValues
+lazy from librarian.shell.process_environment import (
+    EnvironmentVariables,
+    ProcessEnvironment,
+)
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
@@ -297,7 +301,7 @@ class Worktree(Protocol):
 
     def read_staged(self, path: str) -> bytes | None: ...
 
-    def staged_paths(self) -> FrozenList[str]: ...
+    def staged_paths(self) -> OrderedSequence[str]: ...
 
     def status(self) -> WorktreeStatus: ...
 
@@ -305,19 +309,15 @@ class Worktree(Protocol):
         self, *, status: WorktreeStatus | None = None
     ) -> FrozenList[str]: ...
 
-    def contents(
-        self, paths: Sequence[str]
-    ) -> FrozenOrderedDict[str, bytes]: ...
+    def contents(self, paths: Iterable[str]) -> OrderedMapping[str, bytes]: ...
 
-    def stats(
-        self, paths: Sequence[str]
-    ) -> FrozenOrderedDict[str, FileStat]: ...
+    def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]: ...
 
     def tree(self) -> FileTree | InvalidPath: ...
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
-    ) -> FrozenOrderedDict[RepoPath, FileDigest]: ...
+    ) -> OrderedMapping[RepoPath, FileDigest]: ...
 
     def digest(self, path: str) -> Digest | None: ...
 
@@ -325,28 +325,27 @@ class Worktree(Protocol):
 
     def merge_base(self, revision: str) -> str | NoMergeBase: ...
 
-    def changed_paths(self, base: str) -> FrozenList[str]: ...
+    def changed_paths(self, base: str) -> OrderedSequence[str]: ...
 
-    def changed_since(self, commit: str | None) -> FrozenList[str] | None: ...
+    def changed_since(
+        self, commit: str | None
+    ) -> OrderedSequence[str] | None: ...
 
 
 class Notes(Protocol):
-    def put(self, recordings: Sequence[Recording]) -> None: ...
+    def put(self, recordings: Iterable[Recording]) -> None: ...
 
 
 class OutcomeStore(Protocol):
-    def put(self, observed: Mapping[Key, Observed]) -> None: ...
+    def put(self, observed: OutcomeValues) -> None: ...
 
     def noted(
         self, keys: Iterable[Key]
-    ) -> FrozenOrderedDict[Key, Noted | None]: ...
+    ) -> OrderedMapping[Key, Noted | None]: ...
 
 
-def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
+def share(recordings: Iterable[Recording], *, notes: Notes) -> None:
     notes.put(recordings)
-
-
-type Planner = Callable[[Snapshot, FrozenList[Held], int], ClaimPlan]
 
 
 class Holds(Protocol):
@@ -367,7 +366,7 @@ class Holds(Protocol):
         self, agent: AgentName, *, revise: Callable[[Held], Held | None]
     ) -> int: ...
 
-    def holds_for(self, agent: AgentName) -> FrozenList[Held]: ...
+    def holds_for(self, agent: AgentName) -> OrderedSequence[Held]: ...
 
     def active(self) -> FrozenList[Held]: ...
 
@@ -382,18 +381,21 @@ class SymbolGraph(Protocol):
     ) -> bool: ...
 
     def stale(
-        self, present: Mapping[str, FileStat]
-    ) -> FrozenOrderedDict[str, FileStat]: ...
+        self, present: OrderedMapping[str, FileStat]
+    ) -> OrderedMapping[str, FileStat]: ...
 
     def store(
-        self, present: Mapping[str, FileStat], *, read: Sequence[ReadFile]
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        read: Iterable[ReadFile],
     ) -> SyncReport: ...
 
     def symbols_by_id(
-        self, symbol_ids: Sequence[SymbolId]
-    ) -> FrozenOrderedDict[SymbolId, Symbol]: ...
+        self, symbol_ids: Iterable[SymbolId]
+    ) -> OrderedMapping[SymbolId, Symbol]: ...
 
-    def symbols(self) -> FrozenList[Symbol]: ...
+    def symbols(self) -> OrderedSequence[Symbol]: ...
 
     def stored_symbols(self) -> FrozenList[Symbol]: ...
 
@@ -404,7 +406,7 @@ class SymbolGraph(Protocol):
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
     def environment(
-        self, listing: Sequence[str], *, scan: Callable[[], Environment]
+        self, listing: Iterable[str], *, scan: Callable[[], Environment]
     ) -> Environment: ...
 
     def changed_rows(
@@ -414,26 +416,26 @@ class SymbolGraph(Protocol):
     def synced(self) -> resync.Synced: ...
 
     def edges_to(
-        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
-    ) -> FrozenList[Edge]: ...
+        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+    ) -> OrderedSequence[Edge]: ...
 
     def edges_from(
-        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
-    ) -> FrozenList[Edge]: ...
+        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+    ) -> OrderedSequence[Edge]: ...
 
     def impact(
-        self, symbol_ids: Sequence[SymbolId], *, depth: int | None = None
+        self, symbol_ids: Iterable[SymbolId], *, depth: int | None = None
     ) -> FrozenOrderedDict[SymbolId, int]: ...
 
     def record(
-        self, run: str, /, *, recordings: Sequence[Recording]
+        self, run: str, /, *, recordings: Iterable[Recording]
     ) -> None: ...
 
     def shared_of(self, run: str | RepoPath, /) -> FrozenList[Recording]: ...
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
-    ) -> FrozenList[RecordedTest]: ...
+    ) -> OrderedSequence[RecordedTest]: ...
 
 
 class Index(Protocol):
@@ -442,7 +444,7 @@ class Index(Protocol):
     def mounts(self) -> FrozenOrderedDict[str, str]: ...
 
     def dependency_indexes(
-        self, dependencies: Sequence[Dependency], /
+        self, dependencies: Iterable[Dependency], /
     ) -> IndexedDependencies: ...
 
     def built(self) -> IndexMeta | None: ...
@@ -475,7 +477,7 @@ class Tree(Protocol):
 
 
 @final
-@record
+@stateful
 class CaseRun:
     path: Path
     test: str
@@ -485,7 +487,7 @@ class CaseRun:
 
 
 @final
-@record
+@stateful
 class ModuleRun:
     path: Path
     codes: FrozenList[Code]
@@ -493,7 +495,7 @@ class ModuleRun:
 
 
 @final
-@record
+@stateful
 class SessionRuns:
     modules: FrozenList[ModuleRun]
     cases: FrozenList[CaseRun]
@@ -539,7 +541,7 @@ def _start(code: Code, *, path: RepoPath) -> Start:
 
 
 def _starts(
-    codes: Iterable[Code], *, sources: Mapping[str, RepoPath]
+    codes: Iterable[Code], *, sources: OrderedMapping[str, RepoPath]
 ) -> FrozenList[Start]:
     return FrozenList(
         FrozenOrderedSet(
@@ -550,8 +552,13 @@ def _starts(
     )
 
 
+class Notification(Enum):
+    SEND = "send"
+    SKIP = "skip"
+
+
 @final
-@record
+@stateful
 class Librarian:
     checkout: Worktree
     holds: Holds
@@ -565,7 +572,7 @@ class Librarian:
 
     @classmethod
     def at(
-        cls, start: Path, *, environment: Mapping[str, str]
+        cls, start: Path, *, environment: EnvironmentVariables
     ) -> Librarian | None:
         match Checkout.at(start, environment=environment):
             case None:
@@ -609,20 +616,23 @@ class Librarian:
         reindexed = self.graph.load_index(stamp, contents=self.index.contents)
         checkout = self.checkout
         mounted = InstalledFiles(files=self.index.mounts())
-        present = (
-            checkout.stats(graphed(checkout.tracked_files(status=status)))
-            | mounted.stats()
+        tracked = checkout.stats(graphed(checkout.tracked_files(status=status)))
+        present = FrozenOrderedDict(
+            chain(tracked.items(), mounted.stats().items())
         )
         stale = self.graph.stale(present)
         read = read_files(
             stale, contents=self._contents(FrozenList(stale), mounted=mounted)
         )
         return Refresh(
-            files=self.graph.store(present, read=read), reindexed=reindexed
+            files=self.graph.store(present, read=read),
+            index=IndexRefresh.PERFORMED
+            if reindexed
+            else IndexRefresh.UNCHANGED,
         )
 
     def _contents(
-        self, paths: Sequence[str], *, mounted: InstalledFiles
+        self, paths: OrderedSequence[str], *, mounted: InstalledFiles
     ) -> FrozenOrderedDict[str, bytes]:
         return mounted.contents(paths) | self.checkout.contents(
             FrozenList(path for path in paths if path not in mounted.files)
@@ -657,30 +667,29 @@ class Librarian:
     def _worktree(self) -> WorktreeRoot:
         return WorktreeRoot(str(self.checkout.root))
 
-    def _mounted(self) -> FrozenList[RepoPath]:
-        return FrozenList(
-            path
-            for text in self.index.mounts()
-            if isinstance(path := parse_path(text), RepoPath)
-        )
+    def _mounted(self) -> Iterator[RepoPath]:
+        for text in self.index.mounts():
+            if isinstance(path := parse_path(text), RepoPath):
+                yield path
 
     def _tree(self) -> FileTree | InvalidPath:
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                return with_files(tree, paths=self._mounted())
+                return with_files(tree, paths=FrozenList(self._mounted()))
 
     def _digests(
         self, tree: FileTree, *, status: WorktreeStatus
-    ) -> FrozenOrderedDict[RepoPath, FileDigest]:
+    ) -> OrderedMapping[RepoPath, FileDigest]:
         stored = self.graph.synced().files
         mounted = FrozenOrderedDict(
-            (path, FileDigest(content=Digest(found), mode=Mode.REGULAR))
+            (path, FileDigest(content=found, mode=Mode.REGULAR))
             for path in self._mounted()
-            if (found := stored.get(str(path))) is not None
+            if (found := stored.get(SyncedFilePath(str(path)))) is not None
         )
-        return self.checkout.digests(tree, status=status) | mounted
+        digests = self.checkout.digests(tree, status=status)
+        return FrozenOrderedDict(chain(digests.items(), mounted.items()))
 
     def _holding(self) -> Opened | InvalidPath:
         status = self.checkout.status()
@@ -699,20 +708,27 @@ class Librarian:
                 return opened.session
 
     def resolve(
-        self, symbols: Sequence[SymbolId]
-    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
+        self, symbols: Iterable[SymbolId]
+    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
         match self._snapshot():
             case InvalidPath() as invalid:
                 return invalid
             case snapshot:
-                return resolve(symbols, graph=snapshot.graph)
+                return resolve(FrozenList(symbols), graph=snapshot.graph)
 
     def _held(
-        self, agent: Identity, *, plan: Planner, opened: Opened
+        self, agent: Identity, *, terms: Terms, opened: Opened
     ) -> ClaimResult:
+        name = name_of(agent)
+
+        def session_plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
+            return plan_claim(
+                name, terms=terms, snapshot=opened.session, live=live, cap=cap
+            )
+
         result = self.holds.claim(
             agent,
-            plan=lambda live, cap: plan(opened.session, live, cap),
+            plan=session_plan,
             base=self._base(),
             worktree=self._worktree(),
         )
@@ -745,15 +761,11 @@ class Librarian:
                 )
             case opened:
                 return self._tested(
-                    self._held(
-                        agent,
-                        plan=_capped(terms, agent=name_of(agent)),
-                        opened=opened,
-                    ),
+                    self._held(agent, terms=terms, opened=opened),
                     snapshot=opened.session,
                 )
 
-    def _planned(self, agent: Identity, *, plan: Planner) -> ClaimResult:
+    def _planned(self, agent: Identity, *, terms: Terms) -> ClaimResult:
         match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
@@ -762,15 +774,16 @@ class Librarian:
                     error=str(invalid),
                 )
             case opened:
-                return self._held(agent, plan=plan, opened=opened)
+                return self._held(agent, terms=terms, opened=opened)
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
 
     def release(
-        self, agent: AgentName, *, symbols: Sequence[SymbolId] = ()
+        self, agent: AgentName, *, symbols: Iterable[SymbolId] = ()
     ) -> int:
-        if not symbols:
+        selected = FrozenOrderedSet(symbols)
+        if not selected:
             return self.holds.release(agent, revise=dropped)
         match self._snapshot():
             case InvalidPath():
@@ -780,15 +793,15 @@ class Librarian:
                     agent,
                     revise=partial(
                         released,
-                        symbols=FrozenOrderedSet(symbols),
+                        symbols=selected,
                         snapshot=snapshot,
                     ),
                 )
 
-    def held(self, agent: AgentName) -> FrozenList[Held]:
+    def held(self, agent: AgentName) -> OrderedSequence[Held]:
         return self.holds.holds_for(agent)
 
-    def who_owns(self, owned: Owned) -> FrozenList[Held]:
+    def who_owns(self, owned: Owned) -> OrderedSequence[Held]:
         match self._snapshot():
             case InvalidPath():
                 return FrozenList()
@@ -813,21 +826,22 @@ class Librarian:
         return self.holds.notices(agent)
 
     def dependents(
-        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
+        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
-        return self._current().edges_to(symbol, kinds=kinds)
+        return FrozenList(self._current().edges_to(symbol, kinds=kinds))
 
     def dependencies(
-        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
+        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
-        return self._current().edges_from(symbol, kinds=kinds)
+        return FrozenList(self._current().edges_from(symbol, kinds=kinds))
 
     def impact(
-        self, symbols: Sequence[SymbolId], *, depth: int | None = None
+        self, symbols: Iterable[SymbolId], *, depth: int | None = None
     ) -> Impact:
         graph = self._current()
-        reach = graph.impact(symbols, depth=depth)
-        found = graph.symbols_by_id((*symbols, *reach))
+        requested = FrozenList(symbols)
+        reach = graph.impact(requested, depth=depth)
+        found = graph.symbols_by_id(chain(requested, reach))
         return Impact(
             reach=reach, tests=affected_tests(FrozenList(found.values()))
         )
@@ -837,7 +851,7 @@ class Librarian:
         tree: FileTree,
         *,
         packages: PackageGraph,
-        digests: Mapping[RepoPath, FileDigest],
+        digests: OrderedMapping[RepoPath, FileDigest],
         configs: ConfigFiles,
         environment: Environment,
     ) -> Snapshot:
@@ -869,7 +883,7 @@ class Librarian:
             position_readers=mentions.position_readers,
         )
 
-    def _pins(self, digests: Mapping[RepoPath, FileDigest]) -> Pins:
+    def _pins(self, digests: OrderedMapping[RepoPath, FileDigest]) -> Pins:
         version = (
             self.checkout.read(str(PYTHON_VERSION))
             if PYTHON_VERSION in digests
@@ -895,7 +909,7 @@ class Librarian:
         return installed(root, listing=dist_infos(root))
 
     def _index_behind(
-        self, files: Mapping[RepoPath, FileDigest]
+        self, files: OrderedMapping[RepoPath, FileDigest]
     ) -> IndexBehind | None:
         built = self.index.built()
         return index_behind(built, files=files) if built is not None else None
@@ -1059,9 +1073,9 @@ class Librarian:
 
     def _decoded(
         self,
-        paths: Sequence[RepoPath],
+        paths: OrderedSequence[RepoPath],
         *,
-        digests: Mapping[RepoPath, FileDigest],
+        digests: OrderedMapping[RepoPath, FileDigest],
     ) -> ConfigFiles:
         contents = self._contents(
             FrozenList(str(path) for path in paths),
@@ -1096,10 +1110,7 @@ class Librarian:
             return decide(change.changes, result=_NOTHING)
         return decide(
             change.changes,
-            result=self._planned(
-                agent,
-                plan=_capped(_auto(change.edits), agent=name_of(agent)),
-            ),
+            result=self._planned(agent, terms=_auto(change.edits)),
         )
 
     def _committable(
@@ -1151,7 +1162,7 @@ class Librarian:
             case _:
                 return None
 
-    def _staged(self, paths: Sequence[str]) -> Proposed:
+    def _staged(self, paths: Iterable[str]) -> Proposed:
         return combined(
             FrozenList(
                 _proposed(
@@ -1163,7 +1174,7 @@ class Librarian:
             )
         )
 
-    def gate(self, committer: Identity, *, notify: bool) -> Decision:
+    def gate(self, committer: Identity, *, notify: Notification) -> Decision:
         paths = self.checkout.staged_paths()
         staged = self._staged(paths)
         author = name_of(committer)
@@ -1172,13 +1183,13 @@ class Librarian:
             staged.changes,
             result=self._committable(author, owner=owner, change=staged),
         )
-        if decision.allowed and notify and staged.changes:
+        if decision.allowed and notify is Notification.SEND and staged.changes:
             _ = self._notify(author, owner=owner, edits=staged.edits)
         _ = self._reindex(paths)
         return decision
 
     def _notify(
-        self, author: AgentName, *, owner: Owner, edits: Sequence[Edit]
+        self, author: AgentName, *, owner: Owner, edits: OrderedSequence[Edit]
     ) -> int:
         match self._snapshot():
             case InvalidPath():
@@ -1196,33 +1207,30 @@ class Librarian:
                     )
                 )
 
-    def _reindex(self, staged: Sequence[str]) -> bool:
+    def _reindex(self, staged: Iterable[str]) -> bool:
         return index_stale(self, staged=staged) and self._rebuild()
 
-    def _dependencies(self) -> FrozenList[Dependency]:
+    def _dependencies(self) -> OrderedSequence[Dependency]:
         return dependencies(self._locked(), installed=self._installed())
 
     def _build_sources(self) -> BuildSources:
         checkout = self.checkout
         return BuildSources(
             commit=checkout.head_commit(),
-            sources=checkout.contents(
-                FrozenList(filter(indexed, checkout.tracked_files()))
+            sources=FrozenOrderedDict.of(
+                checkout.contents(filter(indexed, checkout.tracked_files()))
             ),
-            dependencies=self._dependencies(),
+            dependencies=FrozenList(self._dependencies()),
         )
 
-    def _committed_changes(self, base: str) -> FrozenList[Change]:
+    def _committed_changes(self, base: str) -> Iterator[Change]:
         checkout = self.checkout
-        return FrozenList(
-            change
-            for path in graphed(checkout.changed_paths(base))
-            for change in _diff(
+        for path in graphed(checkout.changed_paths(base)):
+            yield from _diff(
                 path,
                 old=checkout.read_revision(path, revision=base),
                 new=checkout.read_revision(path),
             )
-        )
 
     def _changes_since(
         self, base: str | None
@@ -1233,7 +1241,7 @@ class Librarian:
             case NoMergeBase() as unrelated:
                 return unrelated
             case shared:
-                return self._committed_changes(shared)
+                return FrozenList(self._committed_changes(shared))
 
     def codemap(self, base: str | None = None) -> CodeMap | NoMergeBase:
         _ = self.build_index()
@@ -1247,17 +1255,15 @@ class Librarian:
                 symbols = self.graph.symbols()
                 return CodeMap(
                     base=base,
-                    symbols=symbols,
-                    edges=self._edges(symbols),
+                    symbols=FrozenList(symbols),
+                    edges=FrozenList(self._edges(symbols)),
                     changes=changes,
                     impact=impact,
                 )
 
-    def _edges(self, symbols: Sequence[Symbol]) -> FrozenList[Edge]:
-        graph = self.graph
-        return FrozenList(
-            edge for symbol in symbols for edge in graph.edges_from(symbol.id)
-        )
+    def _edges(self, symbols: Iterable[Symbol]) -> Iterator[Edge]:
+        for symbol in symbols:
+            yield from self.graph.edges_from(symbol.id)
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
@@ -1275,7 +1281,10 @@ class Librarian:
 
 
 def publish_notes(
-    start: Path, *, operation: Publication | int, environment: Mapping[str, str]
+    start: Path,
+    *,
+    operation: Publication | int,
+    environment: ProcessEnvironment,
 ) -> bool:
     checkout = Checkout.at(start, environment=environment)
     if checkout is None:
@@ -1289,7 +1298,7 @@ def publish_notes(
 
 
 def sync_notes(
-    start: Path, *, remote: str, environment: Mapping[str, str]
+    start: Path, *, remote: str, environment: ProcessEnvironment
 ) -> Synced | Refused | None:
     match Checkout.at(start, environment=environment):
         case None:
@@ -1303,11 +1312,11 @@ def sync_notes(
             )
 
 
-def callers_at(environment: Mapping[str, str]) -> CallerStore:
+def callers_at(environment: EnvironmentVariables) -> CallerStore:
     return CallerStore(path=callers_path(environment))
 
 
-def _root(start: Path, *, environment: Mapping[str, str]) -> Path | None:
+def _root(start: Path, *, environment: EnvironmentVariables) -> Path | None:
     found = Checkout.at(start, environment=environment)
     return found.root if found is not None else None
 
@@ -1317,7 +1326,7 @@ def committed_by(
     *,
     callers: CallerStore,
     start: Path,
-    environment: Mapping[str, str],
+    environment: EnvironmentVariables,
 ) -> Identity:
     match _root(start, environment=environment):
         case None:
@@ -1336,7 +1345,7 @@ def committed_by(
 def worktrees[T](
     open_application: Callable[[Path], T | None],
     *,
-    environment: Mapping[str, str],
+    environment: EnvironmentVariables,
 ) -> Callable[[Path], T | None]:
     return partial(
         _within, opened=cache(open_application), environment=environment
@@ -1347,7 +1356,7 @@ def _within[T](
     start: Path,
     *,
     opened: Callable[[Path], T | None],
-    environment: Mapping[str, str],
+    environment: EnvironmentVariables,
 ) -> T | None:
     match Checkout.at(start, environment=environment):
         case None:
@@ -1361,14 +1370,8 @@ _NOTHING: Final = ClaimResult(
 )
 
 
-def _auto(edits: Sequence[Edit]) -> Terms:
+def _auto(edits: Iterable[Edit]) -> Terms:
     return Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto())
-
-
-def _capped(terms: Terms, *, agent: AgentName) -> Planner:
-    return lambda snapshot, live, cap: plan_claim(
-        agent, terms=terms, snapshot=snapshot, live=live, cap=cap
-    )
 
 
 def _project(checkout: Worktree) -> str:
@@ -1388,24 +1391,34 @@ def _index_plan(librarian: Librarian) -> IndexPlan:
     return plan(
         checkout.tracked_files(),
         project=project,
-        has_tsconfig=TSCONFIG in present,
-        has_uv_lock=UV_LOCK in present,
+        has_tsconfig=(
+            TsconfigPresence.PRESENT
+            if TSCONFIG in present
+            else TsconfigPresence.ABSENT
+        ),
+        has_uv_lock=(
+            UvLockPresence.PRESENT
+            if UV_LOCK in present
+            else UvLockPresence.ABSENT
+        ),
     )
 
 
 def _index_source(
-    librarian: Librarian, *, built: Build | None, staged: Sequence[str]
+    librarian: Librarian, *, built: Build | None, staged: Iterable[str]
 ) -> IndexSource:
+    commands = _index_plan(librarian).commands
+    changed = librarian.checkout.changed_since(
+        built.commit if built is not None else None
+    )
     return IndexSource(
-        commands=_index_plan(librarian).commands,
-        changed=librarian.checkout.changed_since(
-            built.commit if built is not None else None
-        ),
+        commands=commands,
+        changed=FrozenList(changed) if changed is not None else None,
         staged=FrozenList(staged),
     )
 
 
-def index_stale(librarian: Librarian, *, staged: Sequence[str]) -> bool:
+def index_stale(librarian: Librarian, *, staged: Iterable[str]) -> bool:
     built = librarian.index.last_build()
     return stale(
         built, source=_index_source(librarian, built=built, staged=staged)
@@ -1414,20 +1427,22 @@ def index_stale(librarian: Librarian, *, staged: Sequence[str]) -> bool:
 
 def _sources(
     checkout: Worktree, *, codes: Iterable[Code]
-) -> FrozenOrderedDict[str, RepoPath]:
+) -> Iterator[tuple[str, RepoPath]]:
     tracked = FrozenOrderedSet(
         graphed(checkout.tracked_files(status=checkout.status()))
     )
-    return FrozenOrderedDict(
-        (filename, path)
-        for filename in FrozenOrderedSet(code.co_filename for code in codes)
-        if (relative := checkout.relative(Path(filename))) in tracked
-        and isinstance(path := parse_path(str(relative)), RepoPath)
-    )
+    for filename in FrozenOrderedSet(code.co_filename for code in codes):
+        relative = checkout.relative(Path(filename))
+        if (
+            relative is not None
+            and relative in tracked
+            and isinstance(path := parse_path(relative), RepoPath)
+        ):
+            yield filename, path
 
 
 def _datum(
-    checkout: Worktree, *, tracked: Container[str], filename: Path
+    checkout: Worktree, *, tracked: OrderedSet[str], filename: Path
 ) -> RepoPath | None:
     relative = checkout.relative(filename)
     if relative is None or relative not in tracked:
@@ -1443,28 +1458,27 @@ def _datum(
 
 def _data(
     checkout: Worktree, *, opened: Iterable[Path]
-) -> FrozenOrderedDict[Path, RepoPath]:
+) -> Iterator[tuple[Path, RepoPath]]:
     tracked = FrozenOrderedSet(checkout.tracked_files(status=checkout.status()))
-    return FrozenOrderedDict(
-        (filename, path)
-        for filename in FrozenOrderedSet(opened)
-        if (path := _datum(checkout, tracked=tracked, filename=filename))
-        is not None
-    )
+    for filename in FrozenOrderedSet(opened):
+        if path := _datum(checkout, tracked=tracked, filename=filename):
+            yield filename, path
 
 
 def _ran(
     codes: Iterable[Code], *, found: Recorded
 ) -> FrozenOrderedSet[SymbolId]:
-    return ran_by(found.started, starts=_starts(codes, sources=found.sources))
+    return FrozenOrderedSet(
+        ran_by(found.started, starts=_starts(codes, sources=found.sources))
+    )
 
 
 def _data_opened(
     opened: Iterable[Path], *, found: Recorded
-) -> FrozenOrderedSet[RepoPath]:
-    return FrozenOrderedSet(
-        datum for name in opened if (datum := found.data.get(name)) is not None
-    )
+) -> Iterator[RepoPath]:
+    for name in opened:
+        if datum := found.data.get(name):
+            yield datum
 
 
 def _case(
@@ -1480,7 +1494,7 @@ def _case(
             return UnknownTest(test=test)
         case symbol:
             ran = _ran(run.codes, found=found)
-            opened = _data_opened(run.opened, found=found)
+            opened = FrozenOrderedSet(_data_opened(run.opened, found=found))
             return CaseRecording(
                 test=test,
                 case=run.case,
@@ -1498,7 +1512,7 @@ def _module(
             return UnknownModule(path=path)
         case module, symbol:
             ran = _ran(module.codes, found=found)
-            opened = _data_opened(module.opened, found=found)
+            opened = FrozenOrderedSet(_data_opened(module.opened, found=found))
             return ModuleRecording(
                 path=path,
                 body=body_of(symbol),
@@ -1557,7 +1571,7 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
         *(code for each in runs.modules for code in each.codes),
         *(code for each in runs.cases for code in each.codes),
     ))
-    sources = _sources(checkout, codes=codes)
+    sources = FrozenOrderedDict(_sources(checkout, codes=codes))
     tests = FrozenOrderedSet(each.path for each in runs.cases)
     symbols = FrozenList(
         symbol
@@ -1565,12 +1579,14 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
         for symbol in librarian.symbols(str(path))
     )
     held = declared(symbols)
-    data = _data(
-        checkout,
-        opened=(
-            *(path for each in runs.modules for path in each.opened),
-            *(path for each in runs.cases for path in each.opened),
-        ),
+    data = FrozenOrderedDict(
+        _data(
+            checkout,
+            opened=chain(
+                (path for each in runs.modules for path in each.opened),
+                (path for each in runs.cases for path in each.opened),
+            ),
+        )
     )
     found = Recorded(
         commit=commit,

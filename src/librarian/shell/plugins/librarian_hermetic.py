@@ -4,6 +4,7 @@ import pytest
 from hypothesis import settings
 from hypothesis.errors import InvalidArgument
 from std.record import error
+from std.result import Err, catching
 
 HERMETIC: Final = "hermetic"
 
@@ -18,17 +19,28 @@ class HermeticProfileError(ValueError):
         return f"the hermetic hypothesis profile is invalid: {self.reason}"
 
 
+@catching(InvalidArgument)
+def _hermetic(parent: settings) -> settings:
+    return settings(parent, database=None, derandomize=True)
+
+
 def hermetic(parent: settings) -> settings:
-    try:
-        return settings(parent, database=None, derandomize=True)
-    except InvalidArgument as failure:
-        raise HermeticProfileError(reason=str(failure)) from failure
+    built = _hermetic(parent)
+    if isinstance(built, Err):
+        raise HermeticProfileError(reason=str(built.error)) from built.error
+    return built.value
+
+
+@catching(InvalidArgument)
+def _configure() -> None:
+    settings.register_profile(HERMETIC, hermetic(settings()))
+    settings.load_profile(HERMETIC)
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_configure() -> None:
-    try:
-        settings.register_profile(HERMETIC, hermetic(settings()))
-        settings.load_profile(HERMETIC)
-    except InvalidArgument as failure:
-        raise HermeticProfileError(reason=str(failure)) from failure
+    match _configure():
+        case Err(failure):
+            raise HermeticProfileError(reason=str(failure)) from failure
+        case _:
+            return

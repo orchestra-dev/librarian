@@ -1,15 +1,14 @@
 from functools import lru_cache, partial, reduce
 from itertools import accumulate, compress, pairwise, repeat
 from typing import Final, final
-lazy from collections.abc import (
-    Callable,
-    Iterable,
-    Mapping,
-    Sequence,
-)
+lazy from collections.abc import Callable, Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    OrderedMapping,
+    OrderedSequence,
+)
 lazy from std.collections import OrderedCollection
 
 from librarian.core.grouping import group
@@ -23,45 +22,60 @@ type Masks = FrozenOrderedDict[int, int]
 
 
 @final
-@record
 class Closures:
-    order: FrozenList[SymbolId]
-    bits: FrozenOrderedDict[SymbolId, int]
-    masks: FrozenOrderedDict[SymbolId, int]
-    links: Links
+    def __init__(
+        self,
+        *,
+        order: OrderedSequence[SymbolId],
+        bits: OrderedMapping[SymbolId, int],
+        masks: OrderedMapping[SymbolId, int],
+        links: Links,
+    ) -> None:
+        self.order = order
+        self.bits = bits
+        self.masks = masks
+        self.links = links
 
 
 def _gathered[K](keys: Iterable[K], *, mask: Callable[[K], int]) -> int:
-    return reduce(lambda found, key: found | mask(key), keys, 0)
+    def union(found: int, key: K) -> int:
+        return found | mask(key)
+
+    return reduce(union, keys, 0)
 
 
-def _round(masks: Masks, *, successors: Mapping[int, FrozenList[int]]) -> Masks:
+def _round(
+    masks: Masks, *, successors: OrderedMapping[int, FrozenList[int]]
+) -> Masks:
+    def mask(bit: int) -> int:
+        return masks.get(bit, 0)
+
     return FrozenOrderedDict(
         (
             at,
-            masks.get(at, 0)
-            | _gathered(targets, mask=lambda each: masks.get(each, 0)),
+            masks.get(at, 0) | _gathered(targets, mask=mask),
         )
         for at, targets in successors.items()
     )
 
 
 def _fixed(start: Masks, *, step: Callable[[Masks], Masks]) -> Masks:
-    rounds = accumulate(
-        repeat(step), lambda masks, apply: apply(masks), initial=start
-    )
+    def advance(masks: Masks, apply: Callable[[Masks], Masks]) -> Masks:
+        return apply(masks)
+
+    rounds = accumulate(repeat(step), advance, initial=start)
     return next(after for before, after in pairwise(rounds) if before == after)
 
 
 @lru_cache(maxsize=DIRECTIONS)
-def _masks(successors: Mapping[int, FrozenList[int]]) -> Masks:
+def _masks(successors: OrderedMapping[int, FrozenList[int]]) -> Masks:
     return _fixed(
         FrozenOrderedDict((bit, 1 << bit) for bit in successors),
-        step=lambda masks: _round(masks, successors=successors),
+        step=partial(_round, successors=successors),
     )
 
 
-def closures(order: Sequence[SymbolId], *, links: Links) -> Closures:
+def closures(order: OrderedSequence[SymbolId], *, links: Links) -> Closures:
     at = FrozenOrderedDict((symbol, bit) for bit, symbol in enumerate(order))
     successors = FrozenOrderedDict(
         (
@@ -92,9 +106,11 @@ def _reached(seed: SymbolId, *, closures: Closures) -> int:
     found = masks.get(seed)
     if found is not None:
         return found
-    return _gathered(
-        closures.links(seed), mask=lambda target: masks.get(target, 0)
-    )
+
+    def mask(target: SymbolId) -> int:
+        return masks.get(target, 0)
+
+    return _gathered(closures.links(seed), mask=mask)
 
 
 def closure(seeds: OrderedCollection[SymbolId], *, closures: Closures) -> int:
@@ -102,8 +118,10 @@ def closure(seeds: OrderedCollection[SymbolId], *, closures: Closures) -> int:
 
 
 def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
-    bits = closures.bits
-    return _gathered(symbols, mask=lambda symbol: bits.get(symbol, 0))
+    def mask(symbol: SymbolId) -> int:
+        return closures.bits.get(symbol, 0)
+
+    return _gathered(symbols, mask=mask)
 
 
 def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
@@ -111,7 +129,7 @@ def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
     return FrozenList(compress(closures.order, digits))
 
 
-def by_path(closures: Closures) -> FrozenOrderedDict[RepoPath, int]:
+def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
     grouped = group(FrozenList((each.path, each) for each in closures.order))
     return FrozenOrderedDict(
         (path, own(symbols, closures=closures))

@@ -1,9 +1,14 @@
 from dataclasses import replace
+from enum import Enum, auto
 from itertools import chain
 from typing import Final, assert_never, final
-lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 
 from librarian.core.claims import Edit, Module, describe
@@ -44,13 +49,22 @@ def renewable(held: Held) -> bool:
 OPTIONS: Final = "Options: leave these symbols alone and do the rest of your task, wait and retry later, or ask the holder via the Conductor. A body change clashes only with another write of that body or its signature, and a new function only with the same name or a signature change of its class."
 
 
+class DecisionStatus(Enum):
+    ALLOWED = auto()
+    BLOCKED = auto()
+
+
 @final
 @record
 class Decision:
-    allowed: bool
+    status: DecisionStatus
     changes: FrozenList[Change]
     conflicts: FrozenList[Conflict]
     message: str
+
+    @property
+    def allowed(self) -> bool:
+        return self.status is DecisionStatus.ALLOWED
 
 
 @final
@@ -60,7 +74,9 @@ class Proposed:
     edits: FrozenList[Edit]
 
 
-def _scope(symbol: Symbol, *, symbols: Mapping[SymbolId, Symbol]) -> Target:
+def _scope(
+    symbol: Symbol, *, symbols: OrderedMapping[SymbolId, Symbol]
+) -> Target:
     match symbols.get(scope_of(symbol)):
         case None:
             return Module(path=symbol.id.path)
@@ -79,8 +95,8 @@ def _outline(symbol: Symbol) -> Aspect:
 def required(
     change: Change,
     *,
-    before: Mapping[SymbolId, Symbol],
-    after: Mapping[SymbolId, Symbol],
+    before: OrderedMapping[SymbolId, Symbol],
+    after: OrderedMapping[SymbolId, Symbol],
 ) -> FrozenList[Edit]:
     match (change, before.get(change.symbol_id), after.get(change.symbol_id)):
         case SymbolAdded(), _, added if added is not None:
@@ -139,7 +155,7 @@ def config_proposed(
     )
 
 
-def combined(parts: Sequence[Proposed]) -> Proposed:
+def combined(parts: OrderedSequence[Proposed]) -> Proposed:
     return Proposed(
         changes=FrozenList(chain.from_iterable(part.changes for part in parts)),
         edits=FrozenList(
@@ -148,10 +164,12 @@ def combined(parts: Sequence[Proposed]) -> Proposed:
     )
 
 
-def decide(changes: Sequence[Change], *, result: ClaimResult) -> Decision:
+def decide(
+    changes: OrderedSequence[Change], *, result: ClaimResult
+) -> Decision:
     if result.ok:
         return Decision(
-            allowed=True,
+            status=DecisionStatus.ALLOWED,
             changes=FrozenList(changes),
             conflicts=FrozenList(),
             message="",
@@ -162,14 +180,14 @@ def decide(changes: Sequence[Change], *, result: ClaimResult) -> Decision:
         else format_conflicts(result.conflicts)
     )
     return Decision(
-        allowed=False,
+        status=DecisionStatus.BLOCKED,
         changes=FrozenList(changes),
         conflicts=result.conflicts,
         message=message,
     )
 
 
-def format_conflicts(conflicts: Sequence[Conflict]) -> str:
+def format_conflicts(conflicts: OrderedSequence[Conflict]) -> str:
     return "\n".join((
         BLOCKED,
         *(f"  - {describe(conflict)}" for conflict in conflicts),

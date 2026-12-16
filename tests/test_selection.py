@@ -1,8 +1,9 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 from hypothesis import given, strategies
 from std.collections import FrozenList
+lazy from std.collections import OrderedSequence
 
 from librarian.core.selection import (
     Closure,
@@ -11,6 +12,7 @@ from librarian.core.selection import (
     Graph,
     ImportedBy,
     ImportGraph,
+    ImportPath,
     Imports,
     Minus,
     OfLanguage,
@@ -48,14 +50,16 @@ TRACKED: Final = FrozenList((
     "tests/test_other.py",
 ))
 IMPORTS: Final = FrozenList((
-    FileImport(path="src/a.py", target="src/b.py"),
-    FileImport(path="src/b.py", target="src/c.py"),
-    FileImport(path="src/c.py", target="lib/d.py"),
-    FileImport(path="lib/d.py", target="src/e.py"),
-    FileImport(path="tests/test_a.py", target="src/a.py"),
-    FileImport(path="tests/helpers.py", target="src/b.py"),
-    FileImport(path="tests/test_helpers.py", target="tests/helpers.py"),
-    FileImport(path="tests/test_other.py", target="lib/d.py"),
+    FileImport(path=ImportPath("src/a.py"), target="src/b.py"),
+    FileImport(path=ImportPath("src/b.py"), target="src/c.py"),
+    FileImport(path=ImportPath("src/c.py"), target="lib/d.py"),
+    FileImport(path=ImportPath("lib/d.py"), target="src/e.py"),
+    FileImport(path=ImportPath("tests/test_a.py"), target="src/a.py"),
+    FileImport(path=ImportPath("tests/helpers.py"), target="src/b.py"),
+    FileImport(
+        path=ImportPath("tests/test_helpers.py"), target="tests/helpers.py"
+    ),
+    FileImport(path=ImportPath("tests/test_other.py"), target="lib/d.py"),
 ))
 TREE: Final = file_tree(FrozenList(repo_path(text) for text in TRACKED))
 GRAPH: Final = import_graph(IMPORTS, tree=TREE)
@@ -71,7 +75,7 @@ def _exactly(text: str) -> Exactly:
     return Exactly(file=_file(text))
 
 
-def _files(*texts: str) -> FrozenList[File]:
+def _files(*texts: str) -> OrderedSequence[File]:
     return FrozenList(_file(text) for text in texts)
 
 
@@ -83,7 +87,7 @@ def _selected(
             select(
                 selection,
                 tree=tree,
-                graph=Graph.of(graph, symbols=(), edges=()),
+                graph=Graph.of(graph, symbols=FrozenList(), edges=FrozenList()),
             )
         )
     )
@@ -193,10 +197,10 @@ def test_minus_drops_the_files_of_without() -> None:
 
 def test_an_import_cycle_ends_the_walk() -> None:
     graph = import_graph(
-        (
-            FileImport(path="src/a.py", target="src/b.py"),
-            FileImport(path="src/b.py", target="src/a.py"),
-        ),
+        FrozenList((
+            FileImport(path=ImportPath("src/a.py"), target="src/b.py"),
+            FileImport(path=ImportPath("src/b.py"), target="src/a.py"),
+        )),
         tree=TREE,
     )
     assert _selected(
@@ -210,15 +214,15 @@ def test_an_import_cycle_ends_the_walk() -> None:
 
 
 def test_the_graph_skips_imports_of_paths_that_do_not_parse() -> None:
-    kept = FileImport(path="src/a.py", target="src/b.py")
+    kept = FileImport(path=ImportPath("src/a.py"), target="src/b.py")
     assert import_graph(
-        (
-            FileImport(path="src/a.py", target="../outside.py"),
-            FileImport(path="src//b.py", target="src/c.py"),
+        FrozenList((
+            FileImport(path=ImportPath("src/a.py"), target="../outside.py"),
+            FileImport(path=ImportPath("src//b.py"), target="src/c.py"),
             kept,
-        ),
+        )),
         tree=TREE,
-    ) == import_graph((kept,), tree=TREE)
+    ) == import_graph(FrozenList((kept,)), tree=TREE)
 
 
 def test_a_file_outside_the_tree_is_not_selected() -> None:
@@ -226,7 +230,9 @@ def test_a_file_outside_the_tree_is_not_selected() -> None:
     assert _selected(_exactly("src/a.py"), tree=tree) == FrozenList()
 
 
-def _nodes(tree: FileTree) -> tuple[Sequence[Directory], Sequence[File]]:
+def _nodes(
+    tree: FileTree,
+) -> tuple[OrderedSequence[Directory], OrderedSequence[File]]:
     nodes = FrozenList(tree.nodes.values())
     return (
         FrozenList(node for node in nodes if isinstance(node, Directory)),
@@ -284,24 +290,31 @@ def test_union_does_not_depend_on_the_order_of_its_parts(
     )
 
 
+def _generated_imports(imports: Iterable[FileImport]) -> ImportGraph:
+    return import_graph(FrozenList(imports), tree=TREE)
+
+
 IMPORTABLE: Final = FrozenList(text for text in TRACKED if text.endswith(".py"))
 RANDOM_IMPORTS: Final = strategies.lists(
     strategies.builds(
         FileImport,
-        path=strategies.sampled_from(IMPORTABLE),
+        path=strategies.sampled_from(IMPORTABLE).map(ImportPath),
         target=strategies.sampled_from(IMPORTABLE),
     )
-).map(lambda imports: import_graph(imports, tree=TREE))
+).map(_generated_imports)
 type FileStep = Imports | ImportedBy
-STEPS: Final[Sequence[type[FileStep]]] = (Imports, ImportedBy)
+STEPS: Final[OrderedSequence[type[FileStep]]] = FrozenList((
+    Imports,
+    ImportedBy,
+))
 
 
-def _of_files(files: Sequence[File]) -> Selection:
+def _of_files(files: OrderedSequence[File]) -> Selection:
     return Union(parts=FrozenList(Exactly(file=file) for file in files))
 
 
 def _repeated(
-    reached: Sequence[File], step: type[FileStep], graph: ImportGraph
+    reached: OrderedSequence[File], step: type[FileStep], graph: ImportGraph
 ) -> FrozenList[File]:
     grown = _selected(
         Union(
@@ -326,7 +339,7 @@ def _repeated(
     strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
-    graph: ImportGraph, seeds: Sequence[str], step: type[FileStep]
+    graph: ImportGraph, seeds: Iterable[str], step: type[FileStep]
 ) -> None:
     once = step(
         of=_of_files(_files(*seeds)), within=Under(directory=ROOT_DIRECTORY)
@@ -353,7 +366,7 @@ PACKAGE_TREE: Final = file_tree(
 )
 
 
-def _inits(text: str) -> FrozenList[str]:
+def _inits(text: str) -> OrderedSequence[str]:
     return FrozenList(
         str(path) for path in package_inits(repo_path(text), tree=PACKAGE_TREE)
     )
@@ -373,7 +386,7 @@ def test_the_package_inits_stop_at_the_first_directory_without_one() -> None:
     assert _inits("src/pkg/plain/mod.py") == FrozenList()
 
 
-def _probed(text: str) -> FrozenList[str]:
+def _probed(text: str) -> OrderedSequence[str]:
     return FrozenList(
         str(path) for path in probed_inits(repo_path(text), tree=PACKAGE_TREE)
     )
@@ -399,7 +412,11 @@ def test_only_python_modules_bring_package_inits() -> None:
 
 def test_an_import_links_the_imported_module_and_its_packages() -> None:
     graph = import_graph(
-        (FileImport(path="tests/t.py", target="src/pkg/sub/mod.py"),),
+        FrozenList((
+            FileImport(
+                path=ImportPath("tests/t.py"), target="src/pkg/sub/mod.py"
+            ),
+        )),
         tree=PACKAGE_TREE,
     )
     assert _selected(
@@ -421,11 +438,12 @@ def test_an_import_links_the_imported_module_and_its_packages() -> None:
 
 def test_a_package_init_does_not_import_itself() -> None:
     graph = import_graph(
-        (
+        FrozenList((
             FileImport(
-                path="src/pkg/sub/__init__.py", target="src/pkg/sub/mod.py"
+                path=ImportPath("src/pkg/sub/__init__.py"),
+                target="src/pkg/sub/mod.py",
             ),
-        ),
+        )),
         tree=PACKAGE_TREE,
     )
     assert FrozenList(
@@ -449,7 +467,7 @@ OWN_PACKAGE_TREE: Final = file_tree(
 )
 
 
-def _own_packages(text: str) -> FrozenList[str]:
+def _own_packages(text: str) -> OrderedSequence[str]:
     return FrozenList(
         str(file.path)
         for file in _selected(
@@ -458,7 +476,7 @@ def _own_packages(text: str) -> FrozenList[str]:
                 within=Under(directory=OWN_PACKAGE_TREE.root),
             ),
             tree=OWN_PACKAGE_TREE,
-            graph=import_graph((), tree=OWN_PACKAGE_TREE),
+            graph=import_graph(FrozenList(), tree=OWN_PACKAGE_TREE),
         )
     )
 
@@ -497,14 +515,14 @@ CONFTEST_TREE: Final = file_tree(
 )
 
 
-def _linked(graph: ImportGraph, text: str) -> FrozenList[str]:
+def _linked(graph: ImportGraph, text: str) -> OrderedSequence[str]:
     return FrozenList(
         str(path) for path in graph.imports.get(repo_path(text), FrozenList())
     )
 
 
 def test_a_test_imports_the_conftests_above_it() -> None:
-    graph = import_graph((), tree=CONFTEST_TREE)
+    graph = import_graph(FrozenList(), tree=CONFTEST_TREE)
     assert _linked(graph, "tests/a/test_x.py") == FrozenList((
         "tests/conftest.py",
         "tests/a/conftest.py",
@@ -512,7 +530,7 @@ def test_a_test_imports_the_conftests_above_it() -> None:
 
 
 def test_a_conftest_imports_the_conftests_above_but_not_itself() -> None:
-    graph = import_graph((), tree=CONFTEST_TREE)
+    graph = import_graph(FrozenList(), tree=CONFTEST_TREE)
     assert _linked(graph, "tests/a/conftest.py") == FrozenList((
         "tests/conftest.py",
     ))
@@ -520,13 +538,15 @@ def test_a_conftest_imports_the_conftests_above_but_not_itself() -> None:
 
 
 def test_a_source_file_imports_no_conftest() -> None:
-    graph = import_graph((), tree=CONFTEST_TREE)
+    graph = import_graph(FrozenList(), tree=CONFTEST_TREE)
     assert _linked(graph, "src/m.py") == FrozenList()
 
 
 def test_a_test_reaches_what_its_conftest_imports() -> None:
     graph = import_graph(
-        (FileImport(path="tests/conftest.py", target="src/m.py"),),
+        FrozenList((
+            FileImport(path=ImportPath("tests/conftest.py"), target="src/m.py"),
+        )),
         tree=CONFTEST_TREE,
     )
     assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in _selected(

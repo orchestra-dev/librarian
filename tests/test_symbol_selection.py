@@ -1,16 +1,17 @@
 from dataclasses import replace
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import Aspect, Read, read_digests
 from librarian.core.keys import Snapshot
+from librarian.core.python_bindings import ModuleName
 from librarian.core.selection import (
     Closure,
     DefinedIn,
@@ -95,14 +96,14 @@ def _edge(src: Symbol, dst: Symbol, kind: EdgeKind) -> Edge:
 
 
 GRAPH: Final = Graph.of(
-    import_graph((), tree=TREE),
-    symbols=(RUN, HELPER, LEAF, MODEL, TEST_RUN),
-    edges=(
+    import_graph(FrozenList(), tree=TREE),
+    symbols=FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN)),
+    edges=FrozenList((
         _edge(RUN, HELPER, EdgeKind.CALL),
         _edge(HELPER, LEAF, EdgeKind.CALL),
         _edge(HELPER, MODEL, EdgeKind.TYPE),
         _edge(TEST_RUN, RUN, EdgeKind.CALL),
-    ),
+    )),
 )
 EVERYTHING: Final = all_symbols(TREE)
 
@@ -127,7 +128,7 @@ def test_one_selects_the_current_symbol_with_its_id() -> None:
 def _named(module: str, qualname: str) -> Named:
     found = parse_qualname(qualname)
     assert isinstance(found, QualName)
-    return Named(module=module, qualname=found)
+    return Named(module=ModuleName(module), qualname=found)
 
 
 def test_named_selects_the_symbol_its_module_and_qualname_name() -> None:
@@ -143,7 +144,11 @@ def test_named_finds_a_method_in_a_package_module() -> None:
         )
     )
     method = _symbol("src/pkg/mod/__init__.py::Class.method")
-    graph = Graph.of(import_graph((), tree=tree), symbols=(method,), edges=())
+    graph = Graph.of(
+        import_graph(FrozenList(), tree=tree),
+        symbols=FrozenList((method,)),
+        edges=FrozenList(),
+    )
     assert select(
         _named("pkg.mod", "Class.method"), tree=tree, graph=graph
     ) == FrozenOrderedSet((method,))
@@ -248,9 +253,17 @@ def test_a_closure_of_used_by_follows_edges_backwards() -> None:
     ) == (FrozenList())
 
 
+def _generated_graph(edges: Iterable[Edge]) -> Graph:
+    return Graph.of(
+        import_graph(FrozenList(), tree=TREE),
+        symbols=SYMBOLS,
+        edges=FrozenList(edges),
+    )
+
+
 SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN))
 type SymbolStep = Uses | UsedBy
-STEPS: Final[Sequence[type[SymbolStep]]] = (Uses, UsedBy)
+STEPS: Final[OrderedSequence[type[SymbolStep]]] = FrozenList((Uses, UsedBy))
 RANDOM_GRAPHS: Final = strategies.lists(
     strategies.builds(
         _edge,
@@ -258,11 +271,7 @@ RANDOM_GRAPHS: Final = strategies.lists(
         strategies.sampled_from(SYMBOLS),
         strategies.sampled_from(EdgeKind),
     )
-).map(
-    lambda edges: Graph.of(
-        import_graph((), tree=TREE), symbols=SYMBOLS, edges=edges
-    )
-)
+).map(_generated_graph)
 
 
 def _of_symbols(symbols: OrderedSet[Node]) -> Selection:
@@ -299,7 +308,7 @@ def _repeated(
     strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
-    graph: Graph, seeds: Sequence[Symbol], step: type[SymbolStep]
+    graph: Graph, seeds: Iterable[Symbol], step: type[SymbolStep]
 ) -> None:
     once = step(
         of=Union(parts=FrozenList(One(symbol=seed) for seed in seeds)),
@@ -315,19 +324,19 @@ FILES: Final = FrozenList(
     node for node in TREE.nodes.values() if isinstance(node, File)
 )
 DEFINED: Final = Graph.of(
-    import_graph((), tree=TREE),
+    import_graph(FrozenList(), tree=TREE),
     symbols=FrozenList(
         found
         for file in FILES
         for found in extract(file.path, source=b"").values()
     ),
-    edges=(),
+    edges=FrozenList(),
 )
 
 
 @given(strategies.lists(strategies.sampled_from(FILES)))
 def test_defined_in_defines_gives_back_the_files(
-    chosen: Sequence[File],
+    chosen: Iterable[File],
 ) -> None:
     files = Union(parts=FrozenList(Exactly(file=file) for file in chosen))
     assert select(
@@ -335,7 +344,7 @@ def test_defined_in_defines_gives_back_the_files(
     ) == select(files, tree=TREE, graph=DEFINED)
 
 
-def _ids(nodes: OrderedSet[Node]) -> FrozenList[SymbolId]:
+def _ids(nodes: OrderedSet[Node]) -> OrderedSequence[SymbolId]:
     return FrozenList(found.id for found in symbols_of(nodes))
 
 

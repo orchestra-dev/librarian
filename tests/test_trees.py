@@ -1,11 +1,10 @@
-from dataclasses import field
 from pathlib import Path, PurePosixPath
-from typing import Final, final
+from typing import Final
+lazy from collections.abc import Callable
 
 from hypothesis import settings
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -14,7 +13,10 @@ from librarian.core.hermetic import (
     tree_run,
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
-from librarian.shell.infrastructure.shared.processes import Process
+from librarian.shell.infrastructure.shared.processes import (
+    Process,
+    ProcessOutput,
+)
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.plugins.librarian_hermetic import hermetic
 from tests.fakes import CallLog, call
@@ -36,18 +38,16 @@ TRACKED: Final = FrozenOrderedDict((
 ))
 
 
-@final
-@record
-class Starts:
-    log: CallLog = field(default_factory=CallLog)
-    fails: bool = False
-    printed: str = ""
+def _starting(log: CallLog, *, printed: str = "") -> Callable[[Process], str]:
+    def start(process: Process) -> str:
+        log.add("start", process)
+        return printed
 
-    def __call__(self, process: Process) -> str:
-        self.log.add("start", process)
-        if self.fails:
-            raise ChildProcessError(process.arguments)
-        return self.printed
+    return start
+
+
+def _failed_start(process: Process) -> str:
+    raise ChildProcessError(process.arguments)
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -64,12 +64,14 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
-def _tree(root: Path, *, starts: Starts | None = None) -> TrackedTree:
+def _tree(
+    root: Path, *, starts: Callable[[Process], str] | None = None
+) -> TrackedTree:
     found = TrackedTree.of(Repository(root))
     return TrackedTree(
         repository=found.repository,
         path=found.path,
-        start=starts or Starts(),
+        start=starts or _starting(CallLog()),
     )
 
 
@@ -154,23 +156,23 @@ def test_a_lost_manifest_rebuilds_the_tree_from_scratch(tmp_path: Path) -> None:
 def test_a_tree_without_an_environment_resolves_no_interpreter(
     tmp_path: Path,
 ) -> None:
-    starts = Starts()
-    tree = _tree(_repo(tmp_path), starts=starts)
+    log = CallLog()
+    tree = _tree(_repo(tmp_path), starts=_starting(log))
     assert tree.interpreter() is None
-    assert not starts.log.calls
+    assert not log.calls
 
 
 def test_the_interpreter_is_the_one_the_trees_environment_resolves(
     tmp_path: Path,
 ) -> None:
     printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n"
-    starts = Starts(printed=printed)
-    tree = _tree(_repo(tmp_path), starts=starts)
+    log = CallLog()
+    tree = _tree(_repo(tmp_path), starts=_starting(log, printed=printed))
     python = tree.venv / "bin/python"
     python.parent.mkdir(parents=True)
     python.touch()
     assert tree.interpreter() == interpreter_of(printed)
-    assert starts.log.calls == FrozenList((
+    assert log.calls == FrozenList((
         call(
             "start",
             Process(
@@ -183,7 +185,7 @@ def test_the_interpreter_is_the_one_the_trees_environment_resolves(
                 )),
                 cwd=tree.path,
                 environment=FrozenOrderedDict(),
-                captured=True,
+                output=ProcessOutput.CAPTURE,
             ),
         ),
     ))
@@ -203,10 +205,10 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path)
-    starts = Starts()
-    tree = _tree(root, starts=starts)
+    log = CallLog()
+    tree = _tree(root, starts=_starting(log))
     found = _run(tree)
-    assert starts.log.calls == FrozenList((
+    assert log.calls == FrozenList((
         call(
             "start",
             Process(
@@ -215,7 +217,7 @@ def test_a_run_syncs_the_environment_from_the_lock_in_the_tree(
                 environment=FrozenOrderedDict((
                     ("UV_PROJECT_ENVIRONMENT", str(tree.venv)),
                 )),
-                captured=True,
+                output=ProcessOutput.CAPTURE,
             ),
         ),
     ))
@@ -261,8 +263,7 @@ def test_a_run_loads_the_hermetic_profile_where_hypothesis_is_locked(
 
 def test_a_run_whose_environment_fails_to_sync_says_so(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    starts = Starts(fails=True)
-    tree = _tree(root, starts=starts)
+    tree = _tree(root, starts=_failed_start)
     with tree.run() as found:
         assert found == EnvironmentFailed(command=UV_SYNC)
 

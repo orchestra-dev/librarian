@@ -2,18 +2,23 @@ import os
 import sys
 from pathlib import Path
 from typing import Final, NotRequired, Protocol, TypedDict
-lazy from collections.abc import Callable, Mapping, Sequence
+lazy from collections.abc import Callable
 lazy from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
 from std.collections import FrozenList
+from std.result import Ok, catching
 
-from librarian.core.agents import AGENT_ENV
+from librarian.core.agents import AGENT_ENV, SessionId, ToolUseId
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
+    REPLACE_ALL,
+    REPLACE_FIRST,
     Caller,
     EditInput,
+    HookPath,
+    SubagentId,
     ToolCall,
     ToolInput,
     Unnamed,
@@ -24,6 +29,7 @@ from librarian.core.writes import (
 )
 from librarian.shell.application import Librarian, callers_at
 lazy from librarian.core.check import Decision
+lazy from librarian.shell.process_environment import EnvironmentVariables
 
 
 class EditPayload(TypedDict, extra_items=object):
@@ -36,18 +42,18 @@ class ToolPayload(TypedDict, extra_items=object):
     old_string: NotRequired[str]
     new_string: NotRequired[str]
     replace_all: NotRequired[bool]
-    file_path: NotRequired[str]
+    file_path: NotRequired[HookPath]
     content: NotRequired[str]
-    edits: NotRequired[Sequence[EditPayload]]
+    edits: NotRequired[FrozenList[EditPayload]]
 
 
 class Payload(TypedDict, extra_items=object):
     tool_name: NotRequired[str]
     tool_input: NotRequired[ToolPayload]
-    cwd: NotRequired[str]
-    session_id: NotRequired[str]
-    agent_id: NotRequired[str]
-    tool_use_id: NotRequired[str]
+    cwd: NotRequired[HookPath]
+    session_id: NotRequired[SessionId]
+    agent_id: NotRequired[SubagentId]
+    tool_use_id: NotRequired[ToolUseId]
 
 
 PAYLOAD: Final = TypeAdapter(Payload)
@@ -59,7 +65,7 @@ class Application(Protocol):
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: Mapping[str, str]
+        self, start: Path, *, environment: EnvironmentVariables
     ) -> Application | None: ...
 
 
@@ -67,7 +73,7 @@ def _edit(edit: EditPayload) -> EditInput:
     return EditInput(
         old_string=edit.get("old_string"),
         new_string=edit.get("new_string"),
-        replace_all=edit.get("replace_all", False),
+        replacement=REPLACE_ALL if edit.get("replace_all") else REPLACE_FIRST,
     )
 
 
@@ -87,7 +93,9 @@ def _tool_input(tool_input: ToolPayload | None) -> ToolInput | None:
             return ToolInput(
                 old_string=found.get("old_string"),
                 new_string=found.get("new_string"),
-                replace_all=found.get("replace_all", False),
+                replacement=REPLACE_ALL
+                if found.get("replace_all")
+                else REPLACE_FIRST,
                 file_path=found.get("file_path"),
                 content=found.get("content"),
                 edits=_edits(found),
@@ -105,15 +113,24 @@ def _tool_call(payload: Payload) -> ToolCall:
     )
 
 
+@catching(ValidationError)
+def _payload(text: str) -> Payload:
+    return PAYLOAD.validate_json(text)
+
+
 def _decode(text: str) -> ToolCall:
-    try:
-        return _tool_call(PAYLOAD.validate_json(text))
-    except ValidationError:
-        return ToolCall()
+    match _payload(text):
+        case Ok(payload):
+            return _tool_call(payload)
+        case _:
+            return ToolCall()
 
 
 def _decision(
-    request: WriteRequest, *, env: Mapping[str, str], open_application: Opener
+    request: WriteRequest,
+    *,
+    env: EnvironmentVariables,
+    open_application: Opener,
 ) -> Decision | None:
     match open_application(Path(request.target).parent, environment=env):
         case None:
@@ -126,7 +143,7 @@ def _judge(
     request: WriteRequest,
     *,
     stderr: IO[str],
-    env: Mapping[str, str],
+    env: EnvironmentVariables,
     open_application: Opener,
 ) -> int:
     match _decision(request, env=env, open_application=open_application):
@@ -141,7 +158,7 @@ def run(
     *,
     stdin: IO[str] = sys.stdin,
     stderr: IO[str] = sys.stderr,
-    env: Mapping[str, str] = os.environ,
+    env: EnvironmentVariables = os.environ,
     cwd: Callable[[], Path] = Path.cwd,
     open_application: Opener = Librarian.at,
 ) -> int:

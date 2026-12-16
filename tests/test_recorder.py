@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 from typing import Final, assert_never, final
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedSequence
 
 from librarian.shell.application import CaseRun, ModuleRun
 from librarian.shell.interfaces.recorder import start_recording
@@ -81,14 +82,14 @@ class Saved:
     def __call__(self, ran: SessionRuns) -> FrozenList[Unrecorded]:
         runs = FrozenList((*ran.modules, *ran.cases))
         self.ran = FrozenOrderedDict(
-            (_test(each), self._codes(each.codes)) for each in runs
+            (_test(each), FrozenList(self._codes(each.codes))) for each in runs
         )
         self.opened = FrozenOrderedDict(
             (_test(each), FrozenList(map(str, each.opened))) for each in runs
         )
         return FrozenList()
 
-    def _codes(self, codes: Sequence[Code]) -> FrozenList[str]:
+    def _codes(self, codes: OrderedSequence[Code]) -> OrderedSequence[str]:
         return FrozenList(
             f"{name}:{code.co_name}"
             for code in codes

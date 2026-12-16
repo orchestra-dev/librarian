@@ -49,7 +49,11 @@ def test_name_uses_point_at_the_symbol_from_their_path() -> None:
         NameUse(src=F, path=repo_path("a.py")),
     ))
     assert edges_to(
-        F, scip=(), names=uses, target=_symbol(F, NEW, "1"), kinds=None
+        F,
+        scip=FrozenList(),
+        names=uses,
+        target=_symbol(F, NEW, "1"),
+        kinds=None,
     ) == FrozenList((
         Edge(
             src=U,

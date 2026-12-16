@@ -1,7 +1,7 @@
+from collections.abc import Iterable, Iterator
 from typing import Final, assert_never
-lazy from collections.abc import Sequence
 
-from std.collections import FrozenList
+from std.collections import FrozenList, OrderedSequence
 
 from librarian.core.keys import Key, Version
 from librarian.core.outcomes import (
@@ -51,10 +51,10 @@ def _file(keys: Keys, *, path: str) -> File | None:
             return None
 
 
-def _units(keys: Keys, *, file: File) -> FrozenList[Unit]:
+def _units(keys: Keys, *, file: File) -> Iterator[Unit]:
     match keys.symbols_in(file):
         case FrozenList() as found:
-            return FrozenList(
+            return (
                 Unit(
                     check=Check(
                         tool=REPLAY,
@@ -67,10 +67,10 @@ def _units(keys: Keys, *, file: File) -> FrozenList[Unit]:
                 for each in found
             )
         case _:
-            return FrozenList()
+            return iter(())
 
 
-def recording_units(keys: Keys) -> FrozenList[Unit] | None:
+def recording_units(keys: Keys) -> OrderedSequence[Unit] | None:
     files = FrozenList(
         file
         for path in RECORDING_CODE
@@ -85,7 +85,7 @@ def recording_units(keys: Keys) -> FrozenList[Unit] | None:
 
 def recording_keys(keys: Keys) -> FrozenList[Key] | None:
     match recording_units(keys):
-        case None | FrozenList([]):
+        case None | []:
             return None
         case units:
             found = FrozenList(keys.unit_keys(units).values())
@@ -93,7 +93,7 @@ def recording_keys(keys: Keys) -> FrozenList[Key] | None:
             return keyed if len(keyed) == len(found) else None
 
 
-def known(keys: Keys, *, wanted: Sequence[Key]) -> Noted | None:
+def known(keys: Keys, *, wanted: Iterable[Key]) -> Noted | None:
     noted = FrozenList(keys.outcomes(wanted).values())
     if None in noted:
         return None
@@ -135,10 +135,7 @@ def _verdict(outcome: Outcome) -> str:
 def noted_line(noted: Noted) -> str:
     match noted:
         case Observed(outcome=outcome, commit=commit):
-            return (
-                f"recording cost already measured at {commit}:"
-                f" {_verdict(outcome)}\n"
-            )
+            return f"recording cost already measured at {commit}: {_verdict(outcome)}\n"
         case NonDeterministic(observed=observed):
             return "".join(noted_line(each) for each in observed)
         case _:

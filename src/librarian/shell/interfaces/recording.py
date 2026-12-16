@@ -2,12 +2,12 @@ from os import PathLike, fspath
 from pathlib import Path
 from sys import addaudithook, monitoring, prefix
 from typing import Final, final
-lazy from collections.abc import Callable, Generator, Sequence
+lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from types import CodeType
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import stateful
 
 lazy from librarian.core.recordings import Unrecorded, unrecorded_reason
 lazy from librarian.shell.application import CaseRun, ModuleRun, SessionRuns
@@ -28,14 +28,14 @@ class NoFreeToolError(RuntimeError):
 
 
 @final
-@record
+@stateful
 class FixtureRun:
     baseid: str
     codes: FrozenList[CodeType]
 
 
 @final
-@record
+@stateful
 class Window:
     codes: FrozenList[CodeType]
     opened: FrozenOrderedSet[Path]
@@ -88,23 +88,21 @@ class Recorder:
         self._root = ROOT
         self._unrecorded = FrozenList[Unrecorded]()
         self._tool = _free_tool()
-        addaudithook(
-            lambda event, args: (
-                self._audit(args)
-                if event == OPEN and self._window is not None
-                else None
-            )
-        )
+        addaudithook(self._on_audit)
+
+    def _on_audit(self, event: str, args: Iterable[object]) -> None:
+        if event == OPEN and self._window is not None:
+            self._audit(args)
 
     def _codes(self) -> FrozenList[CodeType]:
         window = self._window
         return window.codes if window is not None else FrozenList()
 
-    def _audit(self, args: Sequence[object]) -> None:
+    def _audit(self, args: Iterable[object]) -> None:
         window = self._window
         if window is None:
             return
-        match args:
+        match FrozenList(args):
             case [target, *_] if (text := _text(target)) is not None:
                 self._window = Window(
                     codes=window.codes,
@@ -177,16 +175,16 @@ class Recorder:
         ))
         return found
 
-    def _fixture_runs(self, item: pytest.Function) -> FrozenList[FixtureRun]:
-        return FrozenList(
+    def _fixture_runs(self, item: pytest.Function) -> Iterator[FixtureRun]:
+        return (
             fixture
             for name in item.fixturenames
             for fixture in self._fixtures.get(name, ())
             if item.nodeid.startswith(fixture.baseid)
         )
 
-    def _fixture_codes(self, item: pytest.Function) -> FrozenList[CodeType]:
-        return FrozenList(
+    def _fixture_codes(self, item: pytest.Function) -> Iterator[CodeType]:
+        return (
             code
             for fixture in self._fixture_runs(item)
             for code in fixture.codes
@@ -201,15 +199,15 @@ class Recorder:
                 path=item.path,
                 test=_qualname(item),
                 case=_case(item),
-                codes=window.codes + self._fixture_codes(item),
+                codes=FrozenList((*window.codes, *self._fixture_codes(item))),
                 opened=window.opened,
             )
             self._runs += FrozenList((run,))
         return found
 
-    def _modules(self) -> FrozenList[ModuleRun]:
+    def _modules(self) -> Iterator[ModuleRun]:
         ran = FrozenOrderedSet(run.path for run in self._runs)
-        return FrozenList(
+        return (
             ModuleRun(path=path, codes=window.codes, opened=window.opened)
             for path, window in self._collected.items()
             if path in ran
@@ -219,7 +217,7 @@ class Recorder:
         self._window = None
         self._stop()
         self._unrecorded = self._save(
-            SessionRuns(modules=self._modules(), cases=self._runs)
+            SessionRuns(modules=FrozenList(self._modules()), cases=self._runs)
         )
 
     def summarize(self, reporter: pytest.TerminalReporter) -> None:

@@ -1,12 +1,17 @@
 from sys import executable
 from typing import Final, final
-lazy from collections.abc import Iterable, Mapping
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from mcp.client import Client
 from pydantic import TypeAdapter
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
 from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
@@ -140,7 +145,7 @@ async def call_tool(
     return await client.call_tool(name, arguments, meta=meta)
 
 
-def entry[K, V](mapping: Mapping[K, V], key: K) -> V:
+def entry[K, V](mapping: OrderedMapping[K, V], key: K) -> V:
     value = mapping.get(key)
     assert value is not None
     return value

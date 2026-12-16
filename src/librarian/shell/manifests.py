@@ -1,17 +1,24 @@
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from itertools import chain, pairwise, starmap
 from shlex import split
 from typing import Final, Never, TypedDict, assert_never
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.decode import decoded_json, decoded_toml, validated
-from std.result import Err, Ok, Result
-from std.schema import JsonValue, Malformed, TomlValue
+from std.codec import as_type, json, toml
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
+from std.result import Err, Ok, Result, catching
+from std.schema import Malformed
 
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
+    CollectionGlob,
     CollectionSettings,
     Miscollected,
 )
@@ -33,6 +40,7 @@ from librarian.core.packages import (
     Inherited,
     Manifest,
     PackageName,
+    RelativePackagePath,
     Requirement,
     Workspace,
 )
@@ -50,14 +58,20 @@ IGNORE: Final = "--ignore"
 IGNORE_GLOB: Final = "--ignore-glob"
 
 
+type JsonValue = json.Value
+type TomlValue = toml.Value
+
+
 class Source(TypedDict, total=False, extra_items=TomlValue):
     path: str
     workspace: bool
 
 
-type Declared = str | Source | Sequence[Source]
-type Exports = str | Sequence[Exports] | Mapping[str, Exports] | None
-type Table = Mapping[str, Declared]
+type Declared = str | Source | FrozenList[Source]
+type Exports = (
+    str | FrozenList[Exports] | FrozenOrderedDict[str, Exports] | None
+)
+type Table = FrozenOrderedDict[str, Declared]
 
 CargoTables: Final = TypedDict(
     "CargoTables",
@@ -73,8 +87,8 @@ Named: Final = TypedDict(
     "Named",
     {
         "name": str,
-        "dependencies": Sequence[str],
-        "optional-dependencies": Mapping[str, Sequence[str]],
+        "dependencies": FrozenList[str],
+        "optional-dependencies": FrozenOrderedDict[str, FrozenList[str]],
     },
     total=False,
     extra_items=TomlValue,
@@ -82,8 +96,8 @@ Named: Final = TypedDict(
 
 
 class Members(TypedDict, total=False, extra_items=TomlValue):
-    members: Sequence[str]
-    exclude: Sequence[str]
+    members: FrozenList[str]
+    exclude: FrozenList[str]
     dependencies: Table
 
 
@@ -92,7 +106,7 @@ CargoToml: Final = TypedDict(
     {
         "package": Named,
         "workspace": Members,
-        "target": Mapping[str, CargoTables],
+        "target": FrozenOrderedDict[str, CargoTables],
         "dependencies": Table,
         "dev-dependencies": Table,
         "build-dependencies": Table,
@@ -115,7 +129,9 @@ Pyproject: Final = TypedDict(
     "Pyproject",
     {
         "project": Named,
-        "dependency-groups": Mapping[str, Sequence[str | Mapping[str, str]]],
+        "dependency-groups": FrozenOrderedDict[
+            str, FrozenList[str | FrozenOrderedDict[str, str]]
+        ],
         "tool": PythonTools,
     },
     total=False,
@@ -124,9 +140,9 @@ Pyproject: Final = TypedDict(
 
 
 class LibrarianTool(TypedDict, total=False, closed=True):
-    data: Sequence[str]
-    reads: Mapping[str, Sequence[str]]
-    always: Sequence[str]
+    data: FrozenList[str]
+    reads: FrozenOrderedDict[str, FrozenList[str]]
+    always: FrozenList[str]
 
 
 class DeclaringTools(TypedDict, total=False, extra_items=TomlValue):
@@ -137,7 +153,7 @@ class Declaring(TypedDict, total=False, extra_items=TomlValue):
     tool: DeclaringTools
 
 
-type Listed = str | Sequence[str]
+type Listed = str | FrozenList[str]
 
 
 class PytestOptions(TypedDict, total=False, extra_items=TomlValue):
@@ -171,11 +187,11 @@ PackageJson: Final = TypedDict(
     "PackageJson",
     {
         "name": str,
-        "workspaces": Sequence[str] | Mapping[str, Sequence[str]],
-        "dependencies": Mapping[str, str],
-        "devDependencies": Mapping[str, str],
-        "peerDependencies": Mapping[str, str],
-        "optionalDependencies": Mapping[str, str],
+        "workspaces": FrozenList[str] | FrozenOrderedDict[str, FrozenList[str]],
+        "dependencies": FrozenOrderedDict[str, str],
+        "devDependencies": FrozenOrderedDict[str, str],
+        "peerDependencies": FrozenOrderedDict[str, str],
+        "optionalDependencies": FrozenOrderedDict[str, str],
         "exports": Exports,
         "types": str,
         "main": str,
@@ -188,23 +204,26 @@ PackageJson: Final = TypedDict(
 def _requirement(name: str, *, declared: Declared | None) -> Requirement | None:
     match declared:
         case {"path": str() as path}:
-            return ByPath(path=path)
+            return ByPath(path=RelativePackagePath(path))
         case {"workspace": True}:
             return Inherited(name=name)
         case _:
             return None
 
 
-def _provides(table: Table) -> FrozenOrderedDict[str, Requirement]:
-    return FrozenOrderedDict(
-        (name, found)
-        for name, declared in table.items()
-        if (found := _requirement(name, declared=declared)) is not None
-    )
+def _provides(
+    table: OrderedMapping[str, Declared] | None,
+) -> Iterator[tuple[str, Requirement]]:
+    if table is not None:
+        for name, declared in table.items():
+            if found := _requirement(name, declared=declared):
+                yield name, found
 
 
 def _workspace(
-    declared: Members | None, *, provides: Mapping[str, Requirement]
+    declared: Members | None,
+    *,
+    provides: Iterable[tuple[str, Requirement]] = (),
 ) -> Workspace | None:
     match declared:
         case None:
@@ -213,19 +232,17 @@ def _workspace(
             return Workspace(
                 members=FrozenList(members.get("members", ())),
                 exclude=FrozenList(members.get("exclude", ())),
-                provides=FrozenOrderedDict.of(provides),
+                provides=FrozenOrderedDict(provides),
             )
 
 
-def _cargo_requires(tables: CargoToml | CargoTables) -> FrozenList[Requirement]:
+def _cargo_requires(tables: CargoToml | CargoTables) -> Iterator[Requirement]:
     declared = (
-        tables.get("dependencies", EMPTY),
-        tables.get("dev-dependencies", EMPTY),
-        tables.get("build-dependencies", EMPTY),
+        tables.get("dependencies"),
+        tables.get("dev-dependencies"),
+        tables.get("build-dependencies"),
     )
-    return FrozenList(
-        found for table in declared for found in _provides(table).values()
-    )
+    return (found for table in declared for _, found in _provides(table))
 
 
 def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
@@ -244,9 +261,9 @@ def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
         ),
         workspace=_workspace(
             workspace,
-            provides=_provides(workspace.get("dependencies", EMPTY))
+            provides=_provides(workspace.get("dependencies"))
             if workspace is not None
-            else EMPTY,
+            else (),
         ),
         entries=NO_ENTRIES,
     )
@@ -258,7 +275,7 @@ def _distribution(text: str | None) -> PackageName | None:
 
 
 def _uv_requirement(
-    name: PackageName, *, sources: Mapping[PackageName, Declared]
+    name: PackageName, *, sources: OrderedMapping[PackageName, Declared]
 ) -> Requirement | None:
     match sources.get(name):
         case None:
@@ -306,9 +323,7 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
             if name is not None
             and (found := _uv_requirement(name, sources=sources)) is not None
         ),
-        workspace=_workspace(
-            tool.get("workspace"), provides=FrozenOrderedDict(provided)
-        ),
+        workspace=_workspace(tool.get("workspace"), provides=provided),
         entries=NO_ENTRIES,
     )
 
@@ -323,11 +338,11 @@ class LockSource(TypedDict, total=False, extra_items=TomlValue):
 
 class LockDependency(TypedDict, total=False, extra_items=TomlValue):
     name: str
-    extra: Sequence[str]
+    extra: FrozenList[str]
     marker: str
 
 
-type LockDependencies = Sequence[LockDependency]
+type LockDependencies = FrozenList[LockDependency]
 
 LockPackage: Final = TypedDict(
     "LockPackage",
@@ -336,8 +351,8 @@ LockPackage: Final = TypedDict(
         "version": str,
         "source": LockSource,
         "dependencies": LockDependencies,
-        "optional-dependencies": Mapping[str, LockDependencies],
-        "dev-dependencies": Mapping[str, LockDependencies],
+        "optional-dependencies": FrozenOrderedDict[str, LockDependencies],
+        "dev-dependencies": FrozenOrderedDict[str, LockDependencies],
     },
     total=False,
     extra_items=TomlValue,
@@ -345,11 +360,11 @@ LockPackage: Final = TypedDict(
 
 
 class LockManifest(TypedDict, total=False, extra_items=TomlValue):
-    members: Sequence[str]
+    members: FrozenList[str]
 
 
 class UvLock(TypedDict, total=False, extra_items=TomlValue):
-    package: Sequence[LockPackage]
+    package: FrozenList[LockPackage]
     manifest: LockManifest
 
 
@@ -369,8 +384,8 @@ def _locked_source(source: LockSource) -> Git | Local | Registry:
             return Registry()
 
 
-def _locked(lock: UvLock) -> FrozenList[Locked]:
-    return FrozenList(
+def _locked(lock: UvLock) -> Iterator[Locked]:
+    return (
         Locked(
             name=distribution_name(name),
             version=package.get("version"),
@@ -385,7 +400,7 @@ def _requires(
     package: PackageName,
     *,
     extra: str | None,
-    dependencies: LockDependencies,
+    dependencies: Iterable[LockDependency],
 ) -> Iterator[Requires]:
     return (
         Requires(
@@ -425,8 +440,8 @@ def _root(package: LockPackage) -> bool:
             return False
 
 
-def _members(manifest: LockManifest) -> Sequence[str]:
-    return manifest.get("members", ())
+def _members(manifest: LockManifest) -> OrderedSequence[str]:
+    return manifest.get("members", FrozenList())
 
 
 def _lock_graph(lock: UvLock) -> LockGraph:
@@ -451,7 +466,7 @@ def _lock_graph(lock: UvLock) -> LockGraph:
 
 
 def read_lock_graph(value: ConfigValue | None) -> LockGraph:
-    match validated(value, UvLock):
+    match as_type[UvLock](value):
         case Ok(lock):
             return _lock_graph(lock)
         case _:
@@ -459,9 +474,9 @@ def read_lock_graph(value: ConfigValue | None) -> LockGraph:
 
 
 def read_lock(value: ConfigValue | None) -> FrozenList[Locked]:
-    match validated(value, UvLock):
+    match as_type[UvLock](value):
         case Ok(lock):
-            return _locked(lock)
+            return FrozenList(_locked(lock))
         case _:
             return FrozenList()
 
@@ -470,33 +485,31 @@ def _npm_members(json: PackageJson) -> Members | None:
     match json.get("workspaces"):
         case None:
             return None
-        case Mapping() as declared:
-            return Members(members=declared.get("packages", ()))
+        case FrozenOrderedDict() as declared:
+            return Members(members=declared.get("packages", FrozenList()))
         case declared:
             return Members(members=declared)
 
 
-def _targets(exports: Exports) -> FrozenList[str]:
+def _targets(exports: Exports) -> Iterator[str]:
     match exports:
         case str():
-            return FrozenList((exports,))
+            yield exports
         case None:
-            return FrozenList()
-        case Mapping():
-            return FrozenList(
-                target
-                for condition in CONDITIONS
-                for target in _targets(exports.get(condition))
-            )
+            return
+        case FrozenOrderedDict():
+            for condition in CONDITIONS:
+                yield from _targets(exports.get(condition))
         case _:
-            return FrozenList(
-                target for each in exports for target in _targets(each)
-            )
+            for each in exports:
+                yield from _targets(each)
 
 
-def _subpaths(exports: Exports) -> Mapping[str, Exports]:
+def _subpaths(exports: Exports) -> FrozenOrderedDict[str, Exports]:
     match exports:
-        case Mapping() if any(key.startswith(CURRENT) for key in exports):
+        case FrozenOrderedDict() if any(
+            key.startswith(CURRENT) for key in exports
+        ):
             return exports
         case _:
             return FrozenOrderedDict(((CURRENT, exports),))
@@ -504,9 +517,12 @@ def _subpaths(exports: Exports) -> Mapping[str, Exports]:
 
 def _entries(json: PackageJson) -> Entries:
     subpaths = _subpaths(json.get("exports"))
-    fallbacks = _targets((json.get("types"), json.get("main")))
+    fallbacks = _targets(FrozenList((json.get("types"), json.get("main"))))
     return FrozenOrderedDict((
-        *((key, _targets(value)) for key, value in subpaths.items()),
+        *(
+            (key, FrozenList(_targets(value)))
+            for key, value in subpaths.items()
+        ),
         (CURRENT, FrozenList((*_targets(subpaths.get(CURRENT)), *fallbacks))),
     ))
 
@@ -526,7 +542,7 @@ def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
         requires=FrozenList(
             ByName(name=PackageName(name)) for table in tables for name in table
         ),
-        workspace=_workspace(_npm_members(json), provides=EMPTY),
+        workspace=_workspace(_npm_members(json)),
         entries=_entries(json),
     )
 
@@ -546,13 +562,13 @@ def read_manifest(
 ) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
-            decoded = validated(value, CargoToml)
+            decoded = as_type[CargoToml](value)
             return _converted(decoded, convert=partial(_cargo, path=path))
         case "pyproject.toml":
-            decoded = validated(value, Pyproject)
+            decoded = as_type[Pyproject](value)
             return _converted(decoded, convert=partial(_uv, path=path))
         case "package.json":
-            decoded = validated(value, PackageJson)
+            decoded = as_type[PackageJson](value)
             return _converted(decoded, convert=partial(_npm, path=path))
         case _:
             return None
@@ -569,9 +585,13 @@ def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
 def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
     match config_format(path):
         case ConfigFormat.TOML:
-            return _value(decoded_toml(text, Mapping[str, TomlValue]))
+            return _value(toml.decode(text))
         case ConfigFormat.JSON:
-            return _value(decoded_json(text, Mapping[str, JsonValue]))
+            match _value(json.decode(text)):
+                case dict() as config:
+                    return config
+                case _:
+                    return None
         case None:
             return None
 
@@ -608,7 +628,7 @@ def _valid[T](found: Iterable[T | Misdeclared]) -> FrozenList[T] | Misdeclared:
 
 
 def _read(
-    text: str, targets: Sequence[str]
+    text: str, targets: Iterable[str]
 ) -> tuple[SymbolId, FrozenOrderedSet[RepoPath | SymbolId]] | Misdeclared:
     symbol = _symbol(text)
     found = _valid(map(_target, targets))
@@ -637,7 +657,7 @@ def _declarations(tool: LibrarianTool) -> Declarations | Misdeclared:
 
 
 def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
-    match checked := validated(value or EMPTY, Declaring):
+    match checked := as_type[Declaring](value or EMPTY):
         case Ok(declaring):
             tool = declaring.get("tool", DeclaringTools())
             return _declarations(tool.get("librarian", LibrarianTool()))
@@ -647,7 +667,7 @@ def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
             assert_never(checked)
 
 
-def _words(found: Listed | None, *, default: Sequence[str]) -> FrozenList[str]:
+def _words(found: Listed | None, *, default: Iterable[str]) -> FrozenList[str]:
     match found:
         case None:
             return FrozenList(default)
@@ -657,7 +677,7 @@ def _words(found: Listed | None, *, default: Sequence[str]) -> FrozenList[str]:
             return FrozenList(found)
 
 
-def _option(tokens: Sequence[str], *, flag: str) -> FrozenList[str]:
+def _option(tokens: OrderedSequence[str], *, flag: str) -> FrozenList[str]:
     joined = f"{flag}="
     return FrozenList((
         *(
@@ -669,14 +689,24 @@ def _option(tokens: Sequence[str], *, flag: str) -> FrozenList[str]:
     ))
 
 
+def _glob(text: str) -> CollectionGlob:
+    return CollectionGlob(normalized(text))
+
+
+@catching(ValueError)
 def _collection(tool: PytestTool) -> CollectionSettings:
     ini = tool.get("ini_options", PytestOptions())
     default = DEFAULT_COLLECTION
     options = _words(tool.get("addopts", ini.get("addopts")), default=())
     return CollectionSettings(
-        files=_words(
-            tool.get("python_files", ini.get("python_files")),
-            default=default.files,
+        files=FrozenList(
+            map(
+                CollectionGlob,
+                _words(
+                    tool.get("python_files", ini.get("python_files")),
+                    default=default.files,
+                ),
+            )
         ),
         classes=_words(
             tool.get("python_classes", ini.get("python_classes")),
@@ -688,7 +718,7 @@ def _collection(tool: PytestTool) -> CollectionSettings:
         ),
         paths=FrozenList(
             map(
-                normalized,
+                _glob,
                 _words(tool.get("testpaths", ini.get("testpaths")), default=()),
             )
         ),
@@ -702,7 +732,7 @@ def _collection(tool: PytestTool) -> CollectionSettings:
             if isinstance(found := parse_path(normalized(each)), RepoPath)
         ),
         ignored_globs=FrozenList(
-            map(normalized, _option(options, flag=IGNORE_GLOB))
+            map(_glob, _option(options, flag=IGNORE_GLOB))
         ),
     )
 
@@ -710,13 +740,13 @@ def _collection(tool: PytestTool) -> CollectionSettings:
 def read_collection(
     value: ConfigValue | None,
 ) -> CollectionSettings | Miscollected:
-    match checked := validated(value or EMPTY, Collecting):
+    match checked := as_type[Collecting](value or EMPTY):
         case Ok(collecting):
             tools = collecting.get("tool", CollectingTools())
-            try:
-                return _collection(tools.get("pytest", PytestTool()))
-            except ValueError as error:
-                return Miscollected(reason=str(error))
+            collected = _collection(tools.get("pytest", PytestTool()))
+            if isinstance(collected, Err):
+                return Miscollected(reason=str(collected.error))
+            return collected.value
         case Err(malformed):
             return Miscollected(reason=malformed.message)
         case _:

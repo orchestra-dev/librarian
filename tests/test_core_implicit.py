@@ -1,10 +1,17 @@
+from enum import Enum
 from re import finditer
 from typing import Final, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 import pytest
 from pydantic import TypeAdapter
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+    OrderedSet,
+)
 from std.record import record
 
 from librarian.core.implicit import (
@@ -31,7 +38,9 @@ from librarian.core.scip import (
     Document,
     Names,
     Occurrence,
+    Ownership,
     Resolved,
+    ScipPath,
     Target,
     Types,
     declared_types,
@@ -54,7 +63,7 @@ def span(line: int, start: int, end: int) -> Span:
     )
 
 
-def conversions(source: bytes) -> FrozenList[ImplicitCall]:
+def conversions(source: bytes) -> OrderedSequence[ImplicitCall]:
     return FrozenList(
         call
         for call in implicit_calls(repo_path("a.py"), source=source)
@@ -160,11 +169,11 @@ LOCAL: Final = span(9, 12, 15)
 
 
 def target(name: str) -> Target:
-    return Target(symbol=function_named(f"a.py::{name}"), own=True)
+    return Target(symbol=function_named(f"a.py::{name}"), owner=Ownership.EXACT)
 
 
 def class_target(name: str) -> Target:
-    return Target(symbol=class_named(f"a.py::{name}"), own=True)
+    return Target(symbol=class_named(f"a.py::{name}"), owner=Ownership.EXACT)
 
 
 CLASSES: Final = Classes(
@@ -204,7 +213,7 @@ def declared_as(*members: str) -> Types:
 
 def ids(
     call: ImplicitCall, callee: str, types: Types = NO_TYPES
-) -> FrozenList[SymbolId]:
+) -> OrderedSequence[SymbolId]:
     names = Names(
         defined=FrozenOrderedDict(),
         referenced=FrozenOrderedDict(((CALLEE, callee), (LOCAL, "local 0"))),
@@ -561,8 +570,8 @@ UNION_CLASSES: Final = Classes(
 
 
 def dispatched_ids(
-    member: str, receivers: Sequence[str]
-) -> FrozenList[SymbolId]:
+    member: str, receivers: Iterable[str]
+) -> OrderedSequence[SymbolId]:
     return FrozenList(
         found.id
         for found in dispatched(
@@ -612,7 +621,7 @@ def test_an_alias_expands_to_the_classes_it_names() -> None:
     )),
 )
 def test_a_receiver_takes_the_classes_its_declared_type_names(
-    symbol: str, classes: Sequence[str]
+    symbol: str, classes: OrderedSequence[str]
 ) -> None:
     types = Types(
         declared=FrozenOrderedDict((
@@ -635,17 +644,18 @@ def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
 
 def document_of(path: str, *occurrences: Occurrence) -> Document:
     return Document(
-        relative_path=path,
+        relative_path=ScipPath(path),
         occurrences=FrozenList(occurrences),
         implementations=FrozenList(),
     )
 
 
 def types_of(
-    found: Dispatch, occurrences: Sequence[Occurrence], classes: Classes
+    found: Dispatch, occurrences: OrderedSequence[Occurrence], classes: Classes
 ) -> Types:
     return declared_types(
-        ((found, names_of(document_of("a.py", *occurrences))),), classes=classes
+        FrozenList(((found, names_of(document_of("a.py", *occurrences))),)),
+        classes=classes,
     )
 
 
@@ -672,7 +682,7 @@ def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
         declared_at(PARAMETER, TypeRef(name=ANNOTATION, text="Base"))
     )
     return FrozenList(
-        types_of(found, occurrences, CLASSES).classes_of(
+        types_of(found, FrozenList(occurrences), CLASSES).classes_of(
             "build().(a)", classes=CLASSES
         )
     )
@@ -689,7 +699,7 @@ def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
     )),
 )
 def test_a_declared_name_takes_the_class_scip_resolves_its_type_to(
-    annotation: Occurrence, classes: Sequence[str]
+    annotation: Occurrence, classes: OrderedSequence[str]
 ) -> None:
     assert classes_of(1, annotation) == classes
 
@@ -742,7 +752,7 @@ VARIABLE: Final = span(3, 12, 16)
 ITERABLE: Final = span(3, 20, 25)
 
 
-def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
+def iterated(declared: DeclaredType, form: str) -> OrderedSet[str]:
     found = Dispatch(
         declared=FrozenList((Declared(name=ITEMS, declared=declared),)),
         returns=FrozenList(),
@@ -776,7 +786,7 @@ def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
         occurrence_at(VARIABLE, "local 0", 1),
         occurrence_at(ITERABLE, "f().(items)", 0),
     )
-    types = types_of(found, occurrences, UNION_CLASSES)
+    types = types_of(found, FrozenList(occurrences), UNION_CLASSES)
     return types.classes_of("local 0 a.py", classes=UNION_CLASSES)
 
 
@@ -842,7 +852,7 @@ def test_a_variable_over_a_call_takes_the_element_type_it_returns() -> None:
         occurrence_at(VARIABLE, "local 0", 1),
         occurrence_at(ITERABLE, FUNCTION, 0),
     )
-    types = types_of(found, occurrences, UNION_CLASSES)
+    types = types_of(found, FrozenList(occurrences), UNION_CLASSES)
     assert types.classes_of("local 0 a.py", classes=UNION_CLASSES) == (
         FrozenOrderedSet((HOOK,))
     )
@@ -884,7 +894,7 @@ BOUND: Final = span(1, 0, 1)
 BUILD: Final = span(2, 4, 9)
 
 
-def assigned(callee: str, returned: str) -> FrozenOrderedSet[str]:
+def assigned(callee: str, returned: str) -> OrderedSet[str]:
     found = Dispatch(
         declared=FrozenList((
             Declared(name=BOUND, declared=returned_by(CALL)),
@@ -902,7 +912,7 @@ def assigned(callee: str, returned: str) -> FrozenOrderedSet[str]:
         occurrence_at(BUILD, FUNCTION, 1),
         occurrence_at(RETURN, returned, 0),
     )
-    types = types_of(found, occurrences, UNION_CLASSES)
+    types = types_of(found, FrozenList(occurrences), UNION_CLASSES)
     return types.classes_of("local 0 a.py", classes=UNION_CLASSES)
 
 
@@ -917,7 +927,7 @@ def assigned(callee: str, returned: str) -> FrozenOrderedSet[str]:
     )),
 )
 def test_a_name_assigned_a_call_takes_the_type_the_callee_declares(
-    callee: str, returned: str, classes: Sequence[str]
+    callee: str, returned: str, classes: OrderedSequence[str]
 ) -> None:
     assert assigned(callee, returned) == FrozenOrderedSet(classes)
 
@@ -931,7 +941,7 @@ GENERIC_ALIASES: Final = (
 MAPPING: Final = "scip-python python python-stdlib 3.12 typing/Mapping#"
 
 
-def generic_iteration(variable: Span) -> FrozenOrderedSet[str]:
+def generic_iteration(variable: Span) -> OrderedSet[str]:
     occurrences = (
         occurrence_at(span(1, 5, 9), SOURCE_MODULE, 1),
         occurrence_at(span(1, 15, 23), SEQUENCE, 0),
@@ -949,7 +959,9 @@ def generic_iteration(variable: Span) -> FrozenOrderedSet[str]:
         occurrence_at(span(4, 53, 58), "f().(keyed)", 0),
     )
     names = names_of(document_of("a.py", *occurrences))
-    types = types_of(dispatch_of(GENERIC_ALIASES), occurrences, UNION_CLASSES)
+    types = types_of(
+        dispatch_of(GENERIC_ALIASES), FrozenList(occurrences), UNION_CLASSES
+    )
     return types.classes_of(
         names.defined.get(variable, ""), classes=UNION_CLASSES
     )
@@ -964,15 +976,20 @@ def test_a_generic_alias_that_holds_another_type_declares_no_element() -> None:
 
 
 CONTAINERS: Final = (
+    b"from std.collections import OrderedCollection, OrderedMapping, OrderedSequence, OrderedSet\n"
     b"def make(h: Hook) -> Quiet: ...\n"
     b"def f(m: Mapping[Gate, Hook], n: Mapping[Gate, Sequence[Hook]],"
-    b" hooks: list[Hook]):\n"
+    b" hooks: list[Hook], ordered: OrderedMapping[Gate, OrderedSequence[Hook]],"
+    b" pool: OrderedSet[Quiet], group: OrderedCollection[Gate]):\n"
     b"    [str(a) for a in n.get(k, d)]\n"
     b"    [str(b) for b in m.values()]\n"
     b"    [str(c) for c in m.keys()]\n"
     b"    [str(e) for e in sorted(hooks)]\n"
     b"    g = next(filter(None, map(make, hooks)), None)\n"
     b"    v = m.get(k)\n"
+    b"    [str(o) for o in ordered.get(k, d)]\n"
+    b"    [str(p) for p in pool]\n"
+    b"    [str(r) for r in group]\n"
 )
 CONTAINER_SYMBOLS: Final = FrozenOrderedDict((
     ("make", FUNCTION),
@@ -981,13 +998,48 @@ CONTAINER_SYMBOLS: Final = FrozenOrderedDict((
     ("Gate", GATE),
     ("Mapping", MAPPING),
     ("Sequence", SEQUENCE),
+    (
+        "OrderedCollection",
+        "scip-python python std 0.1.0 `std.collections`/OrderedCollection#",
+    ),
+    (
+        "OrderedMapping",
+        "scip-python python std 0.1.0 `std.collections`/OrderedMapping#",
+    ),
+    (
+        "OrderedSequence",
+        "scip-python python std 0.1.0 `std.collections`/OrderedSequence#",
+    ),
+    (
+        "OrderedSet",
+        "scip-python python std 0.1.0 `std.collections`/OrderedSet#",
+    ),
     ("list", "scip-python python python-stdlib 3.12 builtins/list#"),
     ("m", "f().(m)"),
     ("n", "f().(n)"),
     ("hooks", "f().(hooks)"),
+    ("ordered", "f().(ordered)"),
+    ("pool", "f().(pool)"),
+    ("group", "f().(group)"),
     ("h", "make().(h)"),
-)) | FrozenOrderedDict((name, f"f().({name})") for name in "abcegv")
-DEFINED: Final = FrozenOrderedSet(("make", "h", "m", "n", "hooks", "g", "v"))
+)) | FrozenOrderedDict((name, f"f().({name})") for name in "abcegvopr")
+DEFINED: Final = FrozenOrderedSet((
+    "make",
+    "h",
+    "m",
+    "n",
+    "hooks",
+    "g",
+    "v",
+    "ordered",
+    "pool",
+    "group",
+))
+
+
+class WordUse(Enum):
+    LOOP_BINDING = "loop-binding"
+    OTHER = "other"
 
 
 @final
@@ -995,15 +1047,19 @@ DEFINED: Final = FrozenOrderedSet(("make", "h", "m", "n", "hooks", "g", "v"))
 class Word:
     at: Span
     name: str
-    looped: bool
+    use: WordUse
 
 
-def container_words() -> FrozenList[Word]:
+def container_words() -> OrderedSequence[Word]:
     return FrozenList(
         Word(
             at=span(line, word.start(), word.end()),
             name=word.group(),
-            looped=row[: word.start()].endswith("for "),
+            use=(
+                WordUse.LOOP_BINDING
+                if row[: word.start()].endswith("for ")
+                else WordUse.OTHER
+            ),
         )
         for line, row in enumerate(CONTAINERS.decode().splitlines(), start=1)
         for word in finditer(r"[A-Za-z_]\w*", row)
@@ -1011,7 +1067,7 @@ def container_words() -> FrozenList[Word]:
     )
 
 
-def container_occurrences() -> FrozenList[Occurrence]:
+def container_occurrences() -> OrderedSequence[Occurrence]:
     words = container_words()
     first = FrozenOrderedDict((word.name, word.at) for word in reversed(words))
     return FrozenList(
@@ -1019,7 +1075,7 @@ def container_occurrences() -> FrozenList[Occurrence]:
             word.at,
             CONTAINER_SYMBOLS.get(word.name, ""),
             int(
-                word.looped
+                word.use is WordUse.LOOP_BINDING
                 or (word.name in DEFINED and first.get(word.name) == word.at)
             ),
         )
@@ -1036,10 +1092,13 @@ def container_occurrences() -> FrozenList[Occurrence]:
         ("e", (HOOK,)),
         ("g", (QUIET,)),
         ("v", (HOOK,)),
+        ("o", (HOOK,)),
+        ("p", (QUIET,)),
+        ("r", (GATE,)),
     )),
 )
 def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
-    variable: str, classes: Sequence[str]
+    variable: str, classes: OrderedSequence[str]
 ) -> None:
     types = types_of(
         dispatch_of(CONTAINERS), container_occurrences(), UNION_CLASSES

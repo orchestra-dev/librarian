@@ -4,16 +4,15 @@ from typing import Annotated, Final, Literal, assert_never, final, get_args
 
 from pydantic import (
     AfterValidator,
-    BeforeValidator,
     Field,
     GetCoreSchemaHandler,
     GetPydanticSchema,
-    InstanceOf,
     PlainSerializer,
     PlainValidator,
+    Strict,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList
+from std.collections import FrozenList, OrderedSequence
 from std.record import record
 
 from librarian.core.digests import Digest
@@ -83,14 +82,35 @@ def read_path(text: str) -> RepoPath | InvalidPath:
     return parse_path(text)
 
 
+def _wire_path(text: str) -> RepoPath:
+    match read_path(text):
+        case InvalidPath() as invalid:
+            raise ValueError(str(invalid))
+        case path:
+            return path
+
+
 type WireId = Annotated[
     SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
 ]
 type WireKeyPath = Annotated[
     KeyPath, PlainValidator(read_key_path), PlainSerializer(str)
 ]
+
+
+type _PathText = Annotated[str, Strict(), AfterValidator(_wire_path)]
+
+
+def _path_schema(
+    _path_type: object, handler: GetCoreSchemaHandler
+) -> core_schema.CoreSchema:
+    return handler.generate_schema(_PathText)
+
+
 type WirePath = Annotated[
-    InstanceOf[RepoPath], BeforeValidator(read_path), PlainSerializer(str)
+    RepoPath,
+    GetPydanticSchema(_path_schema),
+    PlainSerializer(str),
 ]
 
 
@@ -115,6 +135,13 @@ class ListedSchema:
 
 type Listed[T] = Annotated[
     FrozenList[T], GetPydanticSchema(ListedSchema()), AfterValidator(FrozenList)
+]
+
+
+type InputItems[T] = Annotated[
+    OrderedSequence[T],
+    GetPydanticSchema(ListedSchema()),
+    AfterValidator(FrozenList),
 ]
 
 

@@ -1,9 +1,10 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols
 from librarian.core.digests import Digest
@@ -21,7 +22,7 @@ from librarian.core.keys import KEY_FORMAT, Key, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.mutants import Killed, MutantKeys
 from librarian.core.outcomes import Observed, Passed
-from librarian.core.resync import Since, Synced
+from librarian.core.resync import Since, Synced, SyncedFilePath
 from librarian.core.selection import (
     ByPath,
     Closure,
@@ -29,6 +30,7 @@ from librarian.core.selection import (
     FileImport,
     Graph,
     ImportedBy,
+    ImportPath,
     Imports,
     Locked,
     OfRole,
@@ -59,6 +61,7 @@ from librarian.core.units import (
     Check,
     Mutation,
     Recorded,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -93,8 +96,8 @@ def _snapshot() -> Snapshot:
     tree = file_tree(paths)
     imports = import_graph(
         FrozenList((
-            FileImport(path="a.py", target="b.py"),
-            FileImport(path="tests/test_a.py", target="a.py"),
+            FileImport(path=ImportPath("a.py"), target="b.py"),
+            FileImport(path=ImportPath("tests/test_a.py"), target="a.py"),
         )),
         tree=tree,
     )
@@ -103,7 +106,7 @@ def _snapshot() -> Snapshot:
     )
     return Snapshot(
         tree=tree,
-        graph=Graph.of(imports, symbols=(), edges=()),
+        graph=Graph.of(imports, symbols=FrozenList(), edges=FrozenList()),
         files=digests,
         pins=PINS,
     )
@@ -154,7 +157,7 @@ def _body(selection: Selection) -> FrozenList[Read]:
     return FrozenList((Read(selection=selection, aspect=Aspect.BODY),))
 
 
-def _read_key(keys: Keys, reads: Sequence[Read]) -> Key:
+def _read_key(keys: Keys, reads: Iterable[Read]) -> Key:
     claim = Claim(
         holder=AGENT,
         writes=FrozenList(),
@@ -247,7 +250,9 @@ def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
 
 def test_keys_at_uses_an_explicit_empty_environment() -> None:
     opener = FakeOpener(application=None)
-    _ = Keys.at(ROOT, environment=FrozenOrderedDict(), open_application=opener)
+    _ = Keys.at(
+        ROOT, environment=FrozenOrderedDict[str, str](), open_application=opener
+    )
     (opened,) = opener.opened
     assert opened.arguments == (ROOT, FrozenOrderedDict())
 
@@ -263,7 +268,11 @@ def test_many_keys_refresh_the_graph_once() -> None:
 
 def _synced(digest: str) -> Synced:
     return Synced(
-        index=None, files=FrozenOrderedDict((("a.py", digest), ("b.py", "2b")))
+        index=None,
+        files=FrozenOrderedDict((
+            (SyncedFilePath("a.py"), Digest(digest)),
+            (SyncedFilePath("b.py"), Digest("2b")),
+        )),
     )
 
 
@@ -271,7 +280,9 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
     edited = replace(application, stored=_synced("9z"))
-    refreshed = replace(keys, librarian=edited).refreshed()
+    refreshed = Keys(
+        session=keys.session, synced=keys.synced, librarian=edited
+    ).refreshed()
     assert application.log.calls == FrozenList((
         *OPENING,
         call("build_index"),
@@ -285,7 +296,10 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
             ),
         ),
     ))
-    assert refreshed == replace(keys, librarian=edited, synced=_synced("9z"))
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session == keys.session
+    assert refreshed.librarian is edited
+    assert refreshed.synced == _synced("9z")
 
 
 def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
@@ -293,9 +307,16 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     keys = _opened(application)
     grown = Synced(
         index=None,
-        files=FrozenOrderedDict((*_synced("1a").files.items(), ("c.py", "3c"))),
+        files=FrozenOrderedDict((
+            *_synced("1a").files.items(),
+            (SyncedFilePath("c.py"), Digest("3c")),
+        )),
     )
-    _ = replace(keys, librarian=replace(application, stored=grown)).refreshed()
+    _ = Keys(
+        session=keys.session,
+        synced=keys.synced,
+        librarian=replace(application, stored=grown),
+    ).refreshed()
     assert application.log.calls == FrozenList((*OPENING, *OPENING))
 
 
@@ -368,9 +389,9 @@ def _configured(ignored: str) -> Keys:
     tree = file_tree(FrozenList(map(repo_path, (*texts, "a.py", "b.py"))))
     snapshot = _defined()
     graph = Graph.of(
-        import_graph((), tree=tree),
+        import_graph(FrozenList(), tree=tree),
         symbols=FrozenList(snapshot.graph.symbols),
-        edges=(),
+        edges=FrozenList(),
         configs=Configs.of(
             FrozenOrderedDict(
                 (
@@ -428,7 +449,7 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
     ))
 
 
-def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
+def _claim_keys(keys: Keys) -> OrderedMapping[str, Key]:
     return FrozenOrderedDict(
         (name, _read_key(keys, (read,)))
         for name, read in _claim_reads(keys).items()
@@ -479,7 +500,7 @@ def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:
     killer = Unit(
         check=Check(
             tool=Tool(name=ToolName("pytest"), version=Version("9")),
-            rule=RuleTool(id="pytest"),
+            rule=RuleTool(id=RuleId("pytest")),
             config=FrozenList(),
             reach=Recorded(),
         ),

@@ -1,7 +1,7 @@
 from typing import Final
-lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict
+lazy from std.collections import OrderedMapping
 
 from librarian.core.packages import (
     NO_PACKAGES,
@@ -119,7 +119,9 @@ EXPORTS: Final = """{
 TREE: Final = file_tree(FrozenList(map(repo_path, SOURCES)))
 
 
-def _packages(sources: Mapping[str, str]) -> PackageGraph | DuplicatePackage:
+def _packages(
+    sources: OrderedMapping[str, str],
+) -> PackageGraph | DuplicatePackage:
     found = (manifest_of(path, text=text) for path, text in sources.items())
     return package_graph(
         FrozenList(manifest for manifest in found if manifest is not None),
@@ -137,7 +139,10 @@ def _graph() -> PackageGraph:
 
 def _selected(selection: Selection) -> FrozenList[str]:
     graph = Graph.of(
-        import_graph((), tree=TREE), symbols=(), edges=(), packages=_graph()
+        import_graph(FrozenList(), tree=TREE),
+        symbols=FrozenList(),
+        edges=FrozenList(),
+        packages=_graph(),
     )
     found = files_of(select(selection, tree=TREE, graph=graph))
     return FrozenList(sorted(str(file.path) for file in found))

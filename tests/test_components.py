@@ -1,7 +1,12 @@
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 
 from librarian.core.components import merkle
 from librarian.core.keys import Key
@@ -23,8 +28,8 @@ EVERY: Final = FrozenList(LINKS)
 
 
 def _digested(
-    bodies: Mapping[str, str], *, starts: Sequence[str] = EVERY
-) -> FrozenOrderedDict[str, Key]:
+    bodies: OrderedMapping[str, str], *, starts: OrderedSequence[str] = EVERY
+) -> OrderedMapping[str, Key]:
     return merkle(starts, edges=LINKS, owns=bodies)
 
 

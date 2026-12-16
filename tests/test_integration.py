@@ -5,7 +5,6 @@ from io import StringIO
 from json import dumps
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Mapping
 
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
@@ -13,12 +12,13 @@ from mcp_types import CallToolResult, RequestParamsMeta
 from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
 from librarian.core.holds import AgentName, Aspect
 from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller
-from librarian.shell.application import callers_at, worktrees
+from librarian.shell.application import Notification, callers_at, worktrees
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
@@ -42,7 +42,7 @@ from tests.program import (
     make_repo,
     write_index,
 )
-from tests.scip_fixtures import Range, doc, index, occ
+from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
     BILLING,
     Structured,
@@ -70,7 +70,11 @@ SCIP_PRICE: Final = "py . shop shop.pricing/price()."
 SHOP_INDEX: Final = index(
     doc(
         "shop/pricing.py",
-        occ(SCIP_PRICE, Range(line=0, start=4, end=9), definition=True),
+        occ(
+            SCIP_PRICE,
+            Range(line=0, start=4, end=9),
+            role=OccurrenceRole.DEFINITION,
+        ),
     ),
     doc(
         "shop/report.py",
@@ -78,7 +82,7 @@ SHOP_INDEX: Final = index(
         occ(
             "py . shop shop.report/line().",
             Range(line=3, start=4, end=8),
-            definition=True,
+            role=OccurrenceRole.DEFINITION,
         ),
         occ(SCIP_PRICE, Range(line=4, start=15, end=20)),
     ),
@@ -135,7 +139,7 @@ def test_a_signature_change_under_a_dependent_hold_is_refused(
     assert claim(found, "b", Aspect.BODY, AMOUNT).ok
     _ = (repo / "billing.py").write_bytes(SIG_EDIT)
     stage(repo, "billing.py")
-    decision = found.gate(Named(name=AgentName("a")), notify=True)
+    decision = found.gate(Named(name=AgentName("a")), notify=Notification.SEND)
     assert not decision.allowed
     assert "billing.py::total: you change its signature, which b reads" in (
         decision.message
@@ -158,7 +162,7 @@ def test_a_subagents_commit_holds_nothing(repo: Path) -> None:
     _ = (repo / "billing.py").write_bytes(SIG_EDIT)
     stage(repo, "billing.py")
     lane = Subagent(session=SessionId("s"), agent="x")
-    assert found.gate(lane, notify=True).allowed
+    assert found.gate(lane, notify=Notification.SEND).allowed
     assert not found.who_owns(TOTAL)
 
 
@@ -191,7 +195,9 @@ def test_worktrees_keep_their_own_graph_and_hear_no_unread_change(
     write_file(other, "b.py", "def unrelated() -> int:\n    return 1\n")
     stage(other)
     for _ in range(2):
-        assert branch.gate(Named(name=AgentName("b")), notify=True).allowed
+        assert branch.gate(
+            Named(name=AgentName("b")), notify=Notification.SEND
+        ).allowed
         assert main.notices(AgentName("a")) == ()
 
 
@@ -213,7 +219,12 @@ def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
     a, b = librarian_at(wa), librarian_at(wb)
     assert claim(a, "a", Aspect.BODY, PRICE).ok
     assert claim(
-        b, "b", Aspect.BODY, LINE, reads=(PRICE,), read_as=Aspect.BODY
+        b,
+        "b",
+        Aspect.BODY,
+        LINE,
+        reads=FrozenList((PRICE,)),
+        read_as=Aspect.BODY,
     ).ok
     write_file(
         wa,
@@ -221,7 +232,7 @@ def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
         PRICING.replace("amount * rate", "round(amount * rate, 2)"),
     )
     stage(wa)
-    assert a.gate(Named(name=AgentName("a")), notify=True).allowed
+    assert a.gate(Named(name=AgentName("a")), notify=Notification.SEND).allowed
     assert [notice.message for notice in b.notices(AgentName("b"))] == [
         f"a changed the body of {PRICE}. Your hold 2 reads what changed: re-read it before relying on the old contract."
     ]
@@ -233,11 +244,16 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     _, wb = _shop(repo, tmp_path)
     b = librarian_at(wb)
     assert claim(
-        b, "b", Aspect.BODY, LINE, reads=(PRICE,), read_as=Aspect.BODY
+        b,
+        "b",
+        Aspect.BODY,
+        LINE,
+        reads=FrozenList((PRICE,)),
+        read_as=Aspect.BODY,
     ).ok
     write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
     stage(wb)
-    assert b.gate(Named(name=AgentName("b")), notify=True).allowed
+    assert b.gate(Named(name=AgentName("b")), notify=Notification.SEND).allowed
     commit(wb, "b")
     write_index(wb, SHOP_INDEX)
     assert b.notices(AgentName("b")) == ()
@@ -251,15 +267,15 @@ class Outcome:
     message: str
 
 
-def _state(tmp_path: Path) -> Mapping[str, str]:
+def _state(tmp_path: Path) -> OrderedMapping[str, str]:
     return FrozenOrderedDict(((STATE_ENV, str(tmp_path / "state")),))
 
 
 def _hook(
     launch: InProcessLaunch,
-    payload: Mapping[str, object],
+    payload: OrderedMapping[str, object],
     *,
-    env: Mapping[str, str],
+    env: OrderedMapping[str, str],
 ) -> Outcome:
     err = StringIO()
     code = hook.run(
@@ -346,7 +362,7 @@ def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
     assert "s/x writes its body" in refused.message
     write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
     stage(wb)
-    assert librarian_at(wb).gate(SESSION, notify=True).allowed
+    assert librarian_at(wb).gate(SESSION, notify=Notification.SEND).allowed
 
 
 def _served(tmp_path: Path) -> tuple[CallerStore, MCPServer]:
@@ -373,11 +389,13 @@ def _second_repository(tmp_path: Path) -> Path:
 
 
 @final
-@record
 class Lane:
-    callers: CallerStore
-    client: Client
-    cwd: Path
+    def __init__(
+        self, *, callers: CallerStore, client: Client, cwd: Path
+    ) -> None:
+        self.callers = callers
+        self.client = client
+        self.cwd = cwd
 
     async def call(self, name: str, **arguments: object) -> CallToolResult:
         tool_use = f"toolu_{name}_{self.cwd.name}"
@@ -404,11 +422,11 @@ class Lane:
             adapter=CLAIMED,
         )
 
-    async def holders(self) -> FrozenList[str]:
+    async def holders(self) -> OrderedSequence[str]:
         found = answer(await self.call("my_holds"), adapter=HOLDS)
         return FrozenList(held.get("agent") for held in found)
 
-    async def symbols(self, path: str) -> FrozenList[str]:
+    async def symbols(self, path: str) -> OrderedSequence[str]:
         found = answer(await self.call("symbols", path=path), adapter=SYMBOLS)
         return FrozenList(listed.get("id") for listed in found)
 

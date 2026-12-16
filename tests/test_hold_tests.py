@@ -95,7 +95,9 @@ def _snapshot() -> Snapshot:
     )
     return Snapshot(
         tree=tree,
-        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=edges),
+        graph=Graph.of(
+            import_graph(FrozenList(), tree=tree), symbols=found, edges=edges
+        ),
         files=FrozenOrderedDict(
             (path, regular(_digest(source))) for path, source in parsed.items()
         ),

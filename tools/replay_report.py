@@ -1,20 +1,26 @@
-import collections.abc
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable
 from dataclasses import field
 from fnmatch import fnmatchcase
 from heapq import nlargest
 from itertools import batched
+from pathlib import PurePosixPath
 from statistics import median
 from typing import Final, assert_never, final
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+    OrderedSet,
+)
 from std.record import record
 
 from librarian.core.keys import Key
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import File, FileTree, Language, Role
-lazy from librarian.shell.interfaces.library import Keys
 
 COMMITS: Final = "--commits"
 
@@ -105,18 +111,18 @@ class Replayed:
     timings: Timings
     failed: FrozenOrderedSet[str]
     missed: FrozenOrderedSet[str]
-    keyed_files: FrozenOrderedDict[str, float] = field(
-        default_factory=FrozenOrderedDict[str, float]
+    keyed_files: FrozenOrderedDict[PurePosixPath, float] = field(
+        default_factory=FrozenOrderedDict[PurePosixPath, float]
     )
-    full_files: FrozenOrderedDict[str, float] = field(
-        default_factory=FrozenOrderedDict[str, float]
+    full_files: FrozenOrderedDict[PurePosixPath, float] = field(
+        default_factory=FrozenOrderedDict[PurePosixPath, float]
     )
 
 
 @final
 @record
 class Slow:
-    path: str
+    path: PurePosixPath
     keyed_seconds: float
     reruns: int
     full_seconds: float
@@ -166,18 +172,17 @@ class Replay:
     )
     stopped: Stopped | None = None
     longest: float = 0.0
-    keys: Keys | None = None
 
 
-def _flag(pair: Sequence[str]) -> tuple[str, str] | None:
-    match pair:
+def _flag(pair: Iterable[str]) -> tuple[str, str] | None:
+    match FrozenList(pair):
         case [flag, value] if flag in FLAGS and value.isdigit():
             return flag, value
         case _:
             return None
 
 
-def options(arguments: Sequence[str]) -> Options | None:
+def options(arguments: Iterable[str]) -> Options | None:
     pairs = FrozenList(
         _flag(pair) for pair in batched(arguments, 2, strict=False)
     )
@@ -202,7 +207,7 @@ def is_test_file(file: File) -> bool:
     )
 
 
-def suite_files(tree: FileTree) -> FrozenList[File]:
+def suite_files(tree: FileTree) -> OrderedSequence[File]:
     return FrozenList(
         node
         for node in tree.nodes.values()
@@ -215,8 +220,8 @@ def node_id(test: SymbolId) -> str:
 
 
 def chosen(
-    keys: Mapping[str, Key | None], *, passed: Mapping[str, Key]
-) -> FrozenOrderedSet[str]:
+    keys: OrderedMapping[str, Key | None], *, passed: OrderedMapping[str, Key]
+) -> OrderedSet[str]:
     return FrozenOrderedSet(
         node
         for node, key in keys.items()
@@ -233,11 +238,11 @@ def _any_within(node: str, *, entries: Iterable[str]) -> bool:
 
 
 def passing(
-    passed: Mapping[str, Key],
+    passed: OrderedMapping[str, Key],
     *,
-    rekeyed: Mapping[str, Key],
+    rekeyed: OrderedMapping[str, Key],
     failed: Iterable[str],
-) -> FrozenOrderedDict[str, Key]:
+) -> OrderedMapping[str, Key]:
     failures = FrozenList(failed)
     return FrozenOrderedDict(
         (node, key)
@@ -246,9 +251,7 @@ def passing(
     )
 
 
-def missed(
-    failed: Iterable[str], *, ran: Iterable[str]
-) -> FrozenOrderedSet[str]:
+def missed(failed: Iterable[str], *, ran: Iterable[str]) -> OrderedSet[str]:
     stale = FrozenList(ran)
     return FrozenOrderedSet(
         node for node in failed if not _any_within(node, entries=stale)
@@ -268,7 +271,7 @@ def _failed_test(line: str) -> str | None:
     return None
 
 
-def failed_tests(output: str) -> FrozenOrderedSet[str]:
+def failed_tests(output: str) -> OrderedSet[str]:
     return FrozenOrderedSet(
         test
         for line in output.splitlines()
@@ -300,16 +303,16 @@ def cost_line(cost: Cost) -> str:
             )
 
 
-def _duration(line: str) -> tuple[str, float] | None:
+def _duration(line: str) -> tuple[PurePosixPath, float] | None:
     match DURATION.match(line):
         case None:
             return None
         case found:
             seconds, path = found.groups()
-            return path, float(seconds)
+            return PurePosixPath(path), float(seconds)
 
 
-def file_seconds(output: str) -> FrozenOrderedDict[str, float]:
+def file_seconds(output: str) -> OrderedMapping[PurePosixPath, float]:
     timed = FrozenList(
         each
         for line in output.splitlines()
@@ -321,7 +324,11 @@ def file_seconds(output: str) -> FrozenOrderedDict[str, float]:
     )
 
 
-def slowest(replayed: Sequence[Replayed]) -> FrozenList[Slow]:
+def _slow_seconds(slow: Slow) -> float:
+    return slow.keyed_seconds
+
+
+def slowest(replayed: OrderedSequence[Replayed]) -> FrozenList[Slow]:
     paths = FrozenOrderedSet(
         path for step in replayed for path in step.keyed_files
     )
@@ -332,7 +339,7 @@ def slowest(replayed: Sequence[Replayed]) -> FrozenList[Slow]:
                 step.keyed_files.get(path, 0.0) for step in replayed
             ),
             reruns=sum(
-                any(within(node, entry=path) for node in step.ran)
+                any(within(node, entry=path.as_posix()) for node in step.ran)
                 for step in replayed
             ),
             full_seconds=sum(
@@ -341,9 +348,7 @@ def slowest(replayed: Sequence[Replayed]) -> FrozenList[Slow]:
         )
         for path in paths
     )
-    return FrozenList(
-        nlargest(SLOWEST, every, key=lambda slow: slow.keyed_seconds)
-    )
+    return FrozenList(nlargest(SLOWEST, every, key=_slow_seconds))
 
 
 def _slow_line(slow: Slow) -> str:
@@ -353,12 +358,12 @@ def _slow_line(slow: Slow) -> str:
     )
 
 
-def _cell(value: object) -> str:
+def _cell(value: str | float | FrozenOrderedSet[str]) -> str:
     match value:
         case float():
             return f"{value:.1f}"
-        case collections.abc.Set():
-            return ", ".join(str(each) for each in value) or "-"
+        case FrozenOrderedSet():
+            return ", ".join(value) or "-"
         case _:
             return str(value)
 

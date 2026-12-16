@@ -1,12 +1,18 @@
 from dataclasses import asdict, replace
 from enum import StrEnum, auto
-from functools import cache
+from functools import cache, partial
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, Protocol, assert_never, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 lazy from std.collections import OrderedSet
 
@@ -84,6 +90,8 @@ AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)
+SettingFile = NewType("SettingFile", str)
+SettingPath = NewType("SettingPath", str)
 
 EVERY_MUTATION: Final = "*"
 
@@ -194,7 +202,11 @@ class Written:
 
 
 def agent_claim(
-    agent: Agent, *, writes: Sequence[Write], intent: Intent, tree: FileTree
+    agent: Agent,
+    *,
+    writes: OrderedSequence[Write],
+    intent: Intent,
+    tree: FileTree,
 ) -> Claim:
     written = Union(parts=FrozenList(write.selection for write in writes))
     uses = Uses(of=written, within=all_symbols(tree))
@@ -204,7 +216,7 @@ def agent_claim(
     )
 
 
-def widened(claim: Claim, *, wider: Sequence[Read]) -> Claim:
+def widened(claim: Claim, *, wider: OrderedSequence[Read]) -> Claim:
     return replace(claim, reads=FrozenList((*claim.reads, *wider)))
 
 
@@ -221,7 +233,7 @@ def overlaps(subject: Subject, *, other: Subject) -> bool:
 
 def _found(
     selection: Selection, *, tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[Node]:
+) -> OrderedSet[Node]:
     match selection:
         case One(symbol=symbol):
             return FrozenOrderedSet((symbol,))
@@ -264,7 +276,7 @@ def _targets(
 
 def written(
     claim: Claim, *, tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[Written]:
+) -> OrderedSet[Written]:
     return FrozenOrderedSet(
         _written(write, subject=subject)
         for write in claim.writes
@@ -282,7 +294,7 @@ def _path_of(subject: Subject) -> RepoPath:
 
 def touched(
     claim: Claim, *, writes: OrderedSet[Written], tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[Written]:
+) -> OrderedSet[Written]:
     return FrozenOrderedSet(
         write
         for read in claim.reads
@@ -303,7 +315,7 @@ def _reaches(written: Aspect, *, read: Aspect) -> bool:
 
 def _touching(
     *, writes: OrderedSet[Written], nodes: OrderedSet[Node]
-) -> FrozenOrderedSet[Written]:
+) -> OrderedSet[Written]:
     files = FrozenOrderedSet(file.path for file in files_of(nodes))
     subjects = _subjects(nodes)
     return FrozenOrderedSet(
@@ -316,7 +328,7 @@ def _touching(
 
 def read_subjects(
     claim: Claim, *, tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[Subject]:
+) -> OrderedSet[Subject]:
     return FrozenOrderedSet(
         subject
         for read in claim.reads
@@ -326,7 +338,7 @@ def read_subjects(
 
 def _under_reads(
     writes: OrderedSet[Written], *, reads: OrderedSet[Subject]
-) -> FrozenOrderedSet[Subject]:
+) -> OrderedSet[Subject]:
     return FrozenOrderedSet(
         write.subject
         for write in writes
@@ -346,8 +358,8 @@ def claim_subjects(
     claim: Claim, *, tree: FileTree, graph: Graph
 ) -> ClaimSubjects:
     return ClaimSubjects(
-        writes=written(claim, tree=tree, graph=graph),
-        reads=read_subjects(claim, tree=tree, graph=graph),
+        writes=FrozenOrderedSet(written(claim, tree=tree, graph=graph)),
+        reads=FrozenOrderedSet(read_subjects(claim, tree=tree, graph=graph)),
     )
 
 
@@ -381,8 +393,8 @@ def conflicts(
     claim: Claim,
     *,
     subjects: ClaimSubjects,
-    holds: Mapping[Hold, ClaimSubjects],
-) -> FrozenList[Conflict]:
+    holds: OrderedMapping[Hold, ClaimSubjects],
+) -> OrderedSequence[Conflict]:
     return FrozenList(
         conflict
         for hold, theirs in holds.items()
@@ -410,8 +422,8 @@ class _UnitCheckDocument:
 @final
 @record
 class _SettingDocument:
-    file: str
-    path: str
+    file: SettingFile
+    path: SettingPath
     digest: Digest | None
 
 
@@ -606,7 +618,9 @@ def _flat_digest(read: Read, *, snapshot: Snapshot) -> Key:
     )
     settings = FrozenOrderedSet(
         _SettingDocument(
-            file=str(setting.file.path), path=str(setting.path), digest=digest
+            file=SettingFile(str(setting.file.path)),
+            path=SettingPath(str(setting.path)),
+            digest=digest,
         )
         for setting in (() if presence else settings_of(nodes))
         if (digest := graph.configs.digest_of(setting)) is not None
@@ -629,19 +643,21 @@ class _Over:
 
 
 @final
-@record
 class _Walked:
-    over: _Over
-    starts: FrozenOrderedSet[SymbolId]
-    links: Links
+    def __init__(
+        self, *, over: _Over, starts: OrderedSet[SymbolId], links: Links
+    ) -> None:
+        self.over = over
+        self.starts = starts
+        self.links = links
 
 
 def _lock_document(
     setting: Setting, *, aspect: Aspect, graph: Graph
 ) -> _SettingDocument:
     return _SettingDocument(
-        file=str(setting.file.path),
-        path=str(setting.path),
+        file=SettingFile(str(setting.file.path)),
+        path=SettingPath(str(setting.path)),
         digest=graph.configs.digest_of(setting)
         if aspect is not Aspect.PRESENCE
         else None,
@@ -656,8 +672,13 @@ def _start_line(symbol: Symbol) -> FrozenList[int]:
             return FrozenList((symbol.span.start.line,))
 
 
+class _Position(StrEnum):
+    TRACKED = auto()
+    IGNORED = auto()
+
+
 def _own(
-    symbol: Symbol, *, aspect: Aspect, lined: bool, snapshot: Snapshot
+    symbol: Symbol, *, aspect: Aspect, position: _Position, snapshot: Snapshot
 ) -> str:
     graph = snapshot.graph
     locks = locked_settings(
@@ -674,7 +695,7 @@ def _own(
                 asdict(document)
                 for document in sorted(documents, key=_setting_order)
             ),
-            *(_start_line(symbol) if lined else ()),
+            *(_start_line(symbol) if position is _Position.TRACKED else ()),
         ),
         separators=(",", ":"),
     )
@@ -682,7 +703,7 @@ def _own(
 
 def _walked(
     reads: Iterable[Read], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Read, _Walked]:
+) -> OrderedMapping[Read, _Walked]:
     tree, graph = snapshot.tree, snapshot.graph
     rooted_reads = FrozenOrderedDict(
         (read, found)
@@ -712,7 +733,7 @@ def _walked(
 
 
 def _reached(
-    reached: Mapping[SymbolId, FrozenOrderedSet[SymbolId]],
+    reached: OrderedMapping[SymbolId, FrozenOrderedSet[SymbolId]],
     *,
     frontier: OrderedSet[SymbolId],
     links: Links,
@@ -731,7 +752,7 @@ def _reached(
 
 
 def _reading_positions(
-    edges: Mapping[SymbolId, FrozenOrderedSet[SymbolId]],
+    edges: OrderedMapping[SymbolId, FrozenOrderedSet[SymbolId]],
     *,
     aspect: Aspect,
     readers: OrderedSet[SymbolId],
@@ -750,13 +771,15 @@ def _reading_positions(
         _reached(
             FrozenOrderedDict(),
             frontier=reading,
-            links=lambda node: _callers(node, callers=callers),
+            links=partial(_callers, callers=callers),
         )
     )
 
 
 def _callers(
-    node: SymbolId, *, callers: Mapping[SymbolId, FrozenOrderedSet[SymbolId]]
+    node: SymbolId,
+    *,
+    callers: OrderedMapping[SymbolId, FrozenOrderedSet[SymbolId]],
 ) -> FrozenOrderedSet[SymbolId]:
     if node.qualname == TOPLEVEL:
         return FrozenOrderedSet()
@@ -765,7 +788,7 @@ def _callers(
 
 def _merkle(
     walks: OrderedSet[_Walked], *, over: _Over, snapshot: Snapshot
-) -> FrozenOrderedDict[SymbolId, Key]:
+) -> OrderedMapping[SymbolId, Key]:
     starts = FrozenOrderedSet(start for each in walks for start in each.starts)
     edges = _reached(
         FrozenOrderedDict(), frontier=starts, links=next(iter(walks)).links
@@ -783,7 +806,9 @@ def _merkle(
                 _own(
                     symbol,
                     aspect=over.aspect,
-                    lined=node in lined,
+                    position=_Position.TRACKED
+                    if node in lined
+                    else _Position.IGNORED,
                     snapshot=snapshot,
                 ),
             )
@@ -795,7 +820,7 @@ def _merkle(
 
 def _merkles(
     walked: Iterable[_Walked], *, snapshot: Snapshot
-) -> FrozenOrderedDict[_Over, FrozenOrderedDict[SymbolId, Key]]:
+) -> OrderedMapping[_Over, OrderedMapping[SymbolId, Key]]:
     by_over = group(FrozenList((each.over, each) for each in walked))
     return FrozenOrderedDict(
         (over, _merkle(walks, over=over, snapshot=snapshot))
@@ -806,7 +831,7 @@ def _merkles(
 def _closure_digest(
     walked: _Walked,
     *,
-    merkles: Mapping[_Over, FrozenOrderedDict[SymbolId, Key]],
+    merkles: OrderedMapping[_Over, OrderedMapping[SymbolId, Key]],
 ) -> Key:
     digests = merkles.get(walked.over, FrozenOrderedDict[SymbolId, Key]())
     found = FrozenOrderedSet(
@@ -818,7 +843,7 @@ def _closure_digest(
 
 
 class UnitKeyer(Protocol):
-    def __call__(self, unit: Unit, *, reads: Sequence[Key]) -> Key: ...
+    def __call__(self, unit: Unit, *, reads: OrderedSequence[Key]) -> Key: ...
 
 
 def unit_keyer(pins: Pins) -> UnitKeyer:
@@ -828,7 +853,7 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
     def check_document(check: Check) -> str:
         return _json(asdict(_unit_check(check)))
 
-    def key(unit: Unit, *, reads: Sequence[Key]) -> Key:
+    def key(unit: Unit, *, reads: OrderedSequence[Key]) -> Key:
         subject = _json(_unit_subject(unit.subject))
         digests = _json(sorted(FrozenOrderedSet(reads)))
         document = (
@@ -840,13 +865,13 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
     return key
 
 
-def unit_key(unit: Unit, *, reads: Sequence[Key], pins: Pins) -> Key:
+def unit_key(unit: Unit, *, reads: OrderedSequence[Key], pins: Pins) -> Key:
     return unit_keyer(pins)(unit, reads=reads)
 
 
 def read_digests(
-    reads: Sequence[Read], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Read, Key]:
+    reads: Iterable[Read], *, snapshot: Snapshot
+) -> OrderedMapping[Read, Key]:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
     merkles = _merkles(walked.values(), snapshot=snapshot)
@@ -862,8 +887,8 @@ def read_digests(
 
 
 def digested[R](
-    reads: Sequence[R], *, digests: Mapping[R, Key]
-) -> FrozenList[Key]:
+    reads: Iterable[R], *, digests: OrderedMapping[R, Key]
+) -> OrderedSequence[Key]:
     return FrozenList(
         digest for read in reads if (digest := digests.get(read)) is not None
     )

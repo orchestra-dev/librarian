@@ -1,3 +1,4 @@
+from enum import Enum, auto
 from functools import partial
 from itertools import chain, repeat
 from typing import Final, final
@@ -7,7 +8,7 @@ lazy from pathlib import Path
 import pytest
 from pygit2 import Commit, Oid, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.record import stateful
 lazy from pygit2 import Repository
 
 from librarian.core import holds
@@ -20,7 +21,6 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     LEGACY_REF,
     MAIN_BACKUP,
     MAIN_REF,
-    Migration,
     Promotion,
     SnapshotPlan,
     SnapshotRemote,
@@ -32,8 +32,10 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
 )
 from librarian.shell.infrastructure.shared.processes import (
     Process,
+    ProcessOutput,
     start_process,
 )
+from librarian.shell.outcome_request import Migration
 
 ONLY_PR: Final = Key("only in PR")
 DROPPED: Final = Key("dropped in merge")
@@ -43,7 +45,7 @@ OBSERVATION: Final = Observed(outcome=Passed(), commit=holds.Commit("seen"))
 
 
 @final
-@record
+@stateful
 class Repositories:
     server: Repository
     transport: SnapshotRemote
@@ -52,6 +54,30 @@ class Repositories:
     updated_pr: Oid
     merged: Oid
     observations: Oid
+
+    def current_main(self) -> Oid:
+        return self.main
+
+    def current_pr(self) -> Oid:
+        return self.pr_head
+
+    def current_updated_pr(self) -> Oid:
+        return self.updated_pr
+
+    def current_merged(self) -> Oid:
+        return self.merged
+
+
+def _closed() -> bool:
+    return True
+
+
+def _open() -> bool:
+    return False
+
+
+def _missing() -> None:
+    return None
 
 
 @pytest.fixture
@@ -66,7 +92,9 @@ def repos(tmp_path: Path) -> Repositories:
     local = init_repository(tmp_path / "local")
     _ = local.remotes.create("origin", server.path)
     transport = SnapshotRemote(
-        repository=local, remote="origin", environment=FrozenOrderedDict()
+        repository=local,
+        remote="origin",
+        environment=FrozenOrderedDict[str, str](),
     )
     pr_tree = local.TreeBuilder().write()
     local_main = local.create_commit(
@@ -109,7 +137,7 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     transport = repos.transport
     assert publish_main(
         transport,
-        current=lambda: repos.main,
+        current=repos.current_main,
         plan=SnapshotPlan(
             revision=repos.main, keys=(OLD,), observations=(repos.observations,)
         ),
@@ -118,7 +146,7 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
         assert publish_pr(
             transport,
             number=number,
-            current=lambda: repos.pr_head,
+            current=repos.current_pr,
             plan=SnapshotPlan(
                 revision=repos.pr_head,
                 keys=keys,
@@ -134,7 +162,7 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     assert publish_pr(
         transport,
         number=1,
-        current=lambda: repos.updated_pr,
+        current=repos.current_updated_pr,
         plan=SnapshotPlan(
             revision=repos.updated_pr, keys=(DROPPED, MERGED), observations=()
         ),
@@ -151,15 +179,15 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     assert not publish_main(
         transport,
         plan=plan,
-        current=lambda: repos.merged,
-        promotion=Promotion(number=1, keys=(MERGED,), merged=lambda: False),
+        current=repos.current_merged,
+        promotion=Promotion(number=1, keys=(MERGED,), merged=_open),
     )
     assert repos.server.references.get(pr_ref(1)) is not None
     assert publish_main(
         transport,
         plan=plan,
-        current=lambda: repos.merged,
-        promotion=Promotion(number=1, keys=(MERGED,), merged=lambda: True),
+        current=repos.current_merged,
+        promotion=Promotion(number=1, keys=(MERGED,), merged=_closed),
     )
     assert repos.server.references.get(pr_ref(1)) is None
     assert repos.server.references.get(pr_ref(2)) is not None
@@ -168,7 +196,7 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
     fresh = SnapshotRemote(
         repository=clone,
         remote=repos.server.path,
-        environment=FrozenOrderedDict(),
+        environment=FrozenOrderedDict[str, str](),
     )
     evidence = noted(
         clone, keys=(OLD, ONLY_PR, DROPPED, MERGED), sources=fresh.sources()
@@ -184,11 +212,13 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
 
 
 @final
-@record
 class NotesBackup:
-    repository: Repository
-    commits: int
-    packed_bytes: int
+    def __init__(
+        self, *, repository: Repository, commits: int, packed_bytes: int
+    ) -> None:
+        self.repository = repository
+        self.commits = commits
+        self.packed_bytes = packed_bytes
 
 
 def _git_at(path: Path, *arguments: str) -> str:
@@ -196,8 +226,8 @@ def _git_at(path: Path, *arguments: str) -> str:
         Process(
             arguments=FrozenList(("git", f"--git-dir={path}", *arguments)),
             cwd=path,
-            environment=FrozenOrderedDict(),
-            captured=True,
+            environment=FrozenOrderedDict[str, str](),
+            output=ProcessOutput.CAPTURE,
         )
     )
 
@@ -224,7 +254,7 @@ def _observe_current_main(server: Repository, backup: NotesBackup) -> None:
     reader = SnapshotRemote(
         repository=backup.repository,
         remote=server.path,
-        environment=FrozenOrderedDict(),
+        environment=FrozenOrderedDict[str, str](),
     )
     assert noted(
         reader.repository, keys=(OLD, ONLY_PR, MERGED), sources=reader.sources()
@@ -236,10 +266,13 @@ def _observe_current_main(server: Repository, backup: NotesBackup) -> None:
 
 
 def _open_pr(repos: Repositories, *, revision: Oid, key: Key) -> None:
+    def current_revision() -> Oid:
+        return revision
+
     assert publish_pr(
         repos.transport,
         number=1,
-        current=lambda: revision,
+        current=current_revision,
         plan=SnapshotPlan(
             revision=revision, keys=(key,), observations=(repos.observations,)
         ),
@@ -252,7 +285,7 @@ def test_fresh_backups_keep_only_current_outcomes(
 ) -> None:
     assert publish_main(
         repos.transport,
-        current=lambda: repos.main,
+        current=repos.current_main,
         plan=SnapshotPlan(
             revision=repos.main, keys=(OLD,), observations=(repos.observations,)
         ),
@@ -270,7 +303,7 @@ def test_fresh_backups_keep_only_current_outcomes(
 
     prior, current = _refresh_pr_backup(repos, tmp_path, baseline=baseline)
 
-    assert retire_pr(repos.transport, number=1, closed=lambda: True)
+    assert retire_pr(repos.transport, number=1, closed=_closed)
     closed = _backup(repos.server, tmp_path / "closed")
     assert _backup_size(closed) == _backup_size(baseline)
     for gone in (prior, current):
@@ -313,10 +346,10 @@ def _reply[T](replies: Iterator[Callable[[], T]]) -> T:
 
 def test_close_wins_against_first_publication(repos: Repositories) -> None:
     def close_then_report_stale_head() -> Oid:
-        assert retire_pr(repos.transport, number=1, closed=lambda: True)
+        assert retire_pr(repos.transport, number=1, closed=_closed)
         return repos.pr_head
 
-    replies = chain((close_then_report_stale_head,), repeat(lambda: None))
+    replies = chain((close_then_report_stale_head,), repeat(_missing))
     assert not publish_pr(
         repos.transport,
         number=1,
@@ -331,10 +364,10 @@ def test_close_without_merge_removes_only_its_pr(repos: Repositories) -> None:
         assert publish_pr(
             repos.transport,
             number=number,
-            current=lambda: repos.pr_head,
+            current=repos.current_pr,
             plan=SnapshotPlan(revision=repos.pr_head, keys=(), observations=()),
         )
-    assert retire_pr(repos.transport, number=2, closed=lambda: True)
+    assert retire_pr(repos.transport, number=2, closed=_closed)
     assert repos.server.references.get(pr_ref(1)) is not None
     assert repos.server.references.get(pr_ref(2)) is None
 
@@ -345,13 +378,14 @@ def test_newer_main_publication_wins_against_stale_writer(
     def publish_newer_then_report_stale_head() -> Oid:
         assert publish_main(
             repos.transport,
-            current=lambda: repos.merged,
+            current=repos.current_merged,
             plan=SnapshotPlan(revision=repos.merged, keys=(), observations=()),
         )
         return repos.main
 
     replies = chain(
-        (publish_newer_then_report_stale_head,), repeat(lambda: repos.merged)
+        (publish_newer_then_report_stale_head,),
+        repeat(repos.current_merged),
     )
     assert not publish_main(
         repos.transport,
@@ -376,10 +410,10 @@ def test_migration_is_explicit_and_makes_legacy_evidence_available(
         _ = repos.transport.sources()
     plan = SnapshotPlan(revision=repos.main, keys=(MERGED,), observations=())
     with pytest.raises(SnapshotTransportError, match="before migrating"):
-        _ = publish_main(repos.transport, current=lambda: repos.main, plan=plan)
+        _ = publish_main(repos.transport, current=repos.current_main, plan=plan)
     assert publish_main(
         repos.transport,
-        current=lambda: repos.main,
+        current=repos.current_main,
         plan=plan,
         migration=Migration.RETAIN_LEGACY,
     )
@@ -406,7 +440,7 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
     )
     assert publish_main(
         repos.transport,
-        current=lambda: repos.main,
+        current=repos.current_main,
         plan=plan,
         migration=Migration.RETAIN_LEGACY,
     )
@@ -414,7 +448,7 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
     latest = repos.server.lookup_reference(LEGACY_REF).peel(Commit).id
     assert publish_main(
         repos.transport,
-        current=lambda: repos.main,
+        current=repos.current_main,
         plan=plan,
         migration=Migration.RETIRE_LEGACY,
     )
@@ -423,7 +457,7 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
     fresh = SnapshotRemote(
         repository=clone,
         remote=(tmp_path / "remote").as_uri(),
-        environment=FrozenOrderedDict(),
+        environment=FrozenOrderedDict[str, str](),
     )
     evidence = noted(clone, keys=(MERGED, OLD), sources=fresh.sources())
     assert evidence.get(MERGED) == evidence.get(OLD) == OBSERVATION
@@ -433,7 +467,7 @@ def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
 def _initial_main(repos: Repositories) -> None:
     assert publish_main(
         repos.transport,
-        current=lambda: repos.main,
+        current=repos.current_main,
         plan=SnapshotPlan(
             revision=repos.main, keys=(OLD,), observations=(repos.observations,)
         ),
@@ -493,14 +527,14 @@ def test_successor_keeps_evidence_while_stale_main_is_reconciling(
         assert pending.get(ONLY_PR) is None
         assert publish_main(
             repos.transport,
-            current=lambda: repos.merged,
+            current=repos.current_merged,
             plan=SnapshotPlan(
                 revision=repos.merged, keys=(OLD,), observations=()
             ),
         )
         return repos.merged
 
-    replies = iter((lambda: repos.main, publish_successor))
+    replies = iter((repos.current_main, publish_successor))
     assert not publish_main(
         repos.transport,
         current=partial(_reply, replies),
@@ -526,7 +560,7 @@ def _initial_pr(repos: Repositories) -> Oid:
     assert publish_pr(
         repos.transport,
         number=1,
-        current=lambda: repos.pr_head,
+        current=repos.current_pr,
         plan=SnapshotPlan(
             revision=repos.pr_head,
             keys=(OLD,),
@@ -536,19 +570,24 @@ def _initial_pr(repos: Repositories) -> Oid:
     return repos.server.lookup_reference(pr_ref(1)).peel(Commit).id
 
 
-@pytest.mark.parametrize("did_merge", [False, True])
+class CloseReason(Enum):
+    ABANDONED = auto()
+    MERGED = auto()
+
+
+@pytest.mark.parametrize("reason", [CloseReason.ABANDONED, CloseReason.MERGED])
 def test_pr_close_inside_push_window_respects_merge_evidence(
     repos: Repositories,
     *,
-    did_merge: bool,
+    reason: CloseReason,
 ) -> None:
     prior = _initial_pr(repos)
     replies = chain((repos.pr_head,), repeat(None))
     assert not publish_pr(
         repos.transport,
         number=1,
-        current=lambda: next(replies),
-        merged=lambda: did_merge,
+        current=partial(next, replies),
+        merged=_closed if reason is CloseReason.MERGED else _open,
         plan=SnapshotPlan(
             revision=repos.pr_head,
             keys=(ONLY_PR,),
@@ -557,7 +596,7 @@ def test_pr_close_inside_push_window_respects_merge_evidence(
     )
     ref = repos.server.references.get(pr_ref(1))
     assert (ref.peel(Commit).id if ref is not None else None) == (
-        prior if did_merge else None
+        prior if reason is CloseReason.MERGED else None
     )
 
 
@@ -569,7 +608,7 @@ def test_pr_update_inside_push_window_restores_evidence(
     assert not publish_pr(
         repos.transport,
         number=1,
-        current=lambda: next(replies),
+        current=partial(next, replies),
         plan=SnapshotPlan(
             revision=repos.pr_head,
             keys=(ONLY_PR,),
@@ -588,7 +627,7 @@ def test_protected_legacy_ref_leaves_prior_snapshot_intact(
     assert publish_main(
         repos.transport,
         plan=initial,
-        current=lambda: repos.main,
+        current=repos.current_main,
         migration=Migration.RETAIN_LEGACY,
     )
     repos.server.config.set_multivar("receive.hideRefs", "^$", LEGACY_REF)
@@ -599,7 +638,7 @@ def test_protected_legacy_ref_leaves_prior_snapshot_intact(
         _ = publish_main(
             repos.transport,
             plan=next_plan,
-            current=lambda: repos.main,
+            current=repos.current_main,
             migration=Migration.RETIRE_LEGACY,
         )
     evidence = noted(
@@ -618,6 +657,6 @@ def test_pr_reopened_during_retirement_keeps_its_evidence(
     prior = _initial_pr(repos)
     replies = chain((True,), repeat(object=False))
     assert not retire_pr(
-        repos.transport, number=1, closed=lambda: next(replies)
+        repos.transport, number=1, closed=partial(next, replies)
     )
     assert repos.server.lookup_reference(pr_ref(1)).peel(Commit).id == prior

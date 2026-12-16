@@ -2,7 +2,7 @@ from dataclasses import replace
 from os import environ
 from shutil import copytree, rmtree
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterator, Mapping
+lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
@@ -10,7 +10,7 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units
 from librarian.core.keys import Version
@@ -28,6 +28,7 @@ from librarian.core.units import (
     Mutant,
     NamedTest,
     Recorded,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -37,6 +38,7 @@ from librarian.core.units import (
 from librarian.shell.application import Librarian, sync_notes
 from librarian.shell.infrastructure.shared.processes import (
     Process,
+    ProcessOutput,
     start_process,
 )
 from librarian.shell.interfaces.library import Keys
@@ -89,7 +91,7 @@ type Outcomes = FrozenOrderedSet[str]
 def _check(name: str, reach: Reach) -> Check:
     return Check(
         tool=Tool(name=ToolName(name), version=Version("1")),
-        rule=RuleTool(id=name),
+        rule=RuleTool(id=RuleId(name)),
         config=FrozenList(),
         reach=reach,
     )
@@ -123,7 +125,7 @@ class Checkouts:
 
 
 def _environment(
-    base: Path, name: str, extra: Mapping[str, str] = PLAIN
+    base: Path, name: str, extra: OrderedMapping[str, str] = PLAIN
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
     return FrozenOrderedDict((
@@ -174,25 +176,28 @@ def _cloned(origin: Path, clone: Path) -> Path:
 
 
 def _record(
-    clone: Path, *, environment: Mapping[str, str], captured: bool = False
+    clone: Path,
+    *,
+    environment: OrderedMapping[str, str],
+    output: ProcessOutput = ProcessOutput.DIAGNOSTIC,
 ) -> str:
     return start_process(
         Process(
             arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
             cwd=clone,
             environment=FrozenOrderedDict.of(environment),
-            captured=captured,
+            output=output,
         )
     )
 
 
-def _sync(clone: Path, environment: Mapping[str, str]) -> None:
+def _sync(clone: Path, environment: OrderedMapping[str, str]) -> None:
     assert isinstance(
         sync_notes(clone, remote=REMOTE, environment=environment), Synced
     )
 
 
-def _keys(clone: Path, environment: Mapping[str, str]) -> Keys:
+def _keys(clone: Path, environment: OrderedMapping[str, str]) -> Keys:
     librarian = Librarian.at(clone, environment=environment)
     assert librarian is not None
     keys = Keys.opened(replace(librarian, indexer=INDEXED))
@@ -200,7 +205,7 @@ def _keys(clone: Path, environment: Mapping[str, str]) -> Keys:
     return keys
 
 
-def _cases(keys: Keys, file: File) -> FrozenList[units.TestCase]:
+def _cases(keys: Keys, file: File) -> OrderedSequence[units.TestCase]:
     session = keys.session
     graph = session.graph
     return FrozenList(
@@ -263,7 +268,7 @@ def _where(subject: Subject) -> str:
             assert_never(subject)
 
 
-def _keyed(clone: Path, environment: Mapping[str, str]) -> Keyed:
+def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     keys = _keys(clone, environment)
     found = keys.unit_keys(_units(keys))
     return FrozenOrderedDict(
@@ -272,7 +277,9 @@ def _keyed(clone: Path, environment: Mapping[str, str]) -> Keyed:
     )
 
 
-def _noted(origin: Path, clone: Path, environment: Mapping[str, str]) -> Keyed:
+def _noted(
+    origin: Path, clone: Path, environment: OrderedMapping[str, str]
+) -> Keyed:
     _ = _cloned(origin, clone)
     _sync(clone, environment)
     return _keyed(clone, environment)
@@ -313,7 +320,7 @@ def _used(
     clone: Path,
     *,
     base: Path,
-    environment: Mapping[str, str],
+    environment: OrderedMapping[str, str],
 ) -> Keyed:
     used = _cloned(origin, clone)
     _detoured(used)
@@ -337,7 +344,7 @@ def _used(
     return _keyed(used, environment)
 
 
-def _rebuilt(clone: Path, environment: Mapping[str, str]) -> Keyed:
+def _rebuilt(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     rmtree(clone / ".git" / "librarian")
     return _keyed(clone, environment)
 
@@ -376,19 +383,21 @@ def _configured(origin: Path, base: Path) -> Keyed:
     return _keyed(clone, environment)
 
 
-def _edited(origin: Path, clone: Path, environment: Mapping[str, str]) -> Keyed:
+def _edited(
+    origin: Path, clone: Path, environment: OrderedMapping[str, str]
+) -> Keyed:
     _ = _cloned(origin, clone)
     _sync(clone, environment)
     _ = (clone / RATES).write_text(EDITED_RATES)
     return _keyed(clone, environment)
 
 
-def _outcomes(clone: Path, environment: Mapping[str, str]) -> Outcomes:
+def _outcomes(clone: Path, environment: OrderedMapping[str, str]) -> Outcomes:
     found = _record(
         clone,
         environment=FrozenOrderedDict.of(environment)
         | FrozenOrderedDict((("PYTEST_ADDOPTS", SAMPLED_RUN),)),
-        captured=True,
+        output=ProcessOutput.CAPTURE,
     )
     return FrozenOrderedSet(
         line for line in found.splitlines() if line.startswith(OUTCOMES)
@@ -475,13 +484,13 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
     )
 
 
-def _changed(before: Keyed, after: Keyed) -> FrozenOrderedSet[str]:
+def _changed(before: Keyed, after: Keyed) -> OrderedSet[str]:
     return FrozenOrderedSet(
         label for label, key in after.items() if before.get(label) != key
     )
 
 
-def _tests(labels: OrderedSet[str]) -> FrozenOrderedSet[str]:
+def _tests(labels: OrderedSet[str]) -> OrderedSet[str]:
     return FrozenOrderedSet(
         label
         for label in labels

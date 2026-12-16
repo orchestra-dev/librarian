@@ -12,12 +12,13 @@ from ast import (
     expr,
 )
 from dataclasses import replace
+from enum import Enum, auto
 from functools import cache, partial
 from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
-from std.collections import FrozenOrderedSet
+from std.collections import FrozenOrderedSet, OrderedSet
 from std.record import record
 
 from librarian.core.python_bindings import (
@@ -29,6 +30,8 @@ from librarian.core.python_bindings import (
     Frame,
     Imported,
     ModuleBindings,
+    ModuleName,
+    ModuleOrigin,
     ModuleSource,
     Point,
     SymbolFact,
@@ -91,9 +94,7 @@ def _assigned(declaration: Declaration) -> bool:
             return False
 
 
-def _enum_names(
-    index: ModuleBindings, body: ClassBody
-) -> FrozenOrderedSet[str]:
+def _enum_names(index: ModuleBindings, body: ClassBody) -> OrderedSet[str]:
     return FrozenOrderedSet(
         name
         for name, declarations in index.names(body.frame).items()
@@ -107,6 +108,11 @@ def _contains(fact: Resolved | None, names: Iterable[str]) -> bool:
         and fact.module in TYPE_MODULES
         and fact.name in names
     )
+
+
+class Evaluation(Enum):
+    IMMEDIATE = auto()
+    DEFERRED = auto()
 
 
 @final
@@ -179,7 +185,9 @@ class SymbolKinds:
             return found.value
         child = f"{target.module}.{target.name}"
         return (
-            Imported(module=child) if self._module(child) is not None else None
+            Imported(module=ModuleName(child))
+            if self._module(child) is not None
+            else None
         )
 
     def _defined(
@@ -242,7 +250,9 @@ class SymbolKinds:
             ):
                 return replace(
                     fact,
-                    enumeration=EnumMembers(names=_enum_names(index, body)),
+                    enumeration=EnumMembers(
+                        names=FrozenOrderedSet(_enum_names(index, body))
+                    ),
                 )
             case _:
                 return fact
@@ -257,7 +267,7 @@ class SymbolKinds:
     ) -> bool:
         visited = seen | FrozenOrderedSet((fact,))
         standard_enum = (
-            index.source.standard
+            index.source.standard is ModuleOrigin.STANDARD
             and fact.module == "enum"
             and fact.name == "Enum"
         )
@@ -297,9 +307,9 @@ class SymbolKinds:
         *,
         index: ModuleBindings,
         seen: Visited,
-        deferred: bool,
+        deferred: Evaluation,
     ) -> Resolved | None:
-        at = None if deferred else point(node)
+        at = None if deferred is Evaluation.DEFERRED else point(node)
         for directive in index.directives.get(frame, ()):
             if node.id in directive.node.names:
                 return self._directed(
@@ -314,7 +324,7 @@ class SymbolKinds:
         ):
             return found.value
         return self._imported(
-            Imported(module="builtins", name=node.id), seen=seen
+            Imported(module=ModuleName("builtins"), name=node.id), seen=seen
         )
 
     def _directed(
@@ -379,7 +389,7 @@ class SymbolKinds:
         *,
         index: ModuleBindings,
         seen: Visited,
-        deferred: bool = False,
+        deferred: Evaluation = Evaluation.IMMEDIATE,
     ) -> Resolved | None:
         match node:
             case Name():
@@ -436,7 +446,11 @@ class SymbolKinds:
             else declaration.frame
         )
         resolved = self._expression(
-            node, frame, index=index, seen=FrozenOrderedSet(), deferred=True
+            node,
+            frame,
+            index=index,
+            seen=FrozenOrderedSet(),
+            deferred=Evaluation.DEFERRED,
         )
         return resolved if isinstance(resolved, SymbolFact) else None
 

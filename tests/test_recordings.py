@@ -1,6 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 
 from librarian.core.recordings import (
     CodeStart,
@@ -49,7 +50,7 @@ TEST_FILE: Final = repo_path("test_calc.py")
 MODULE: Final = "<module>"
 
 
-def _ran(*starts: CodeStart | ModuleStart) -> FrozenOrderedSet[SymbolId]:
+def _ran(*starts: CodeStart | ModuleStart) -> OrderedSet[SymbolId]:
     found = declared(FrozenList(extract(CALC, source=SOURCE.encode()).values()))
     return ran_by(started(found, starts=starts), starts=starts)
 

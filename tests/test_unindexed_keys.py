@@ -1,10 +1,11 @@
 from dataclasses import replace
 from functools import partial
 from typing import Final
-lazy from collections.abc import Iterator, Mapping
+lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core.keys import Snapshot, Version, without_names
 from librarian.core.reaches import Unindexed, unit_keys
@@ -19,6 +20,7 @@ from librarian.core.units import (
     Mutant,
     NamedTest,
     Recorded,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -50,7 +52,7 @@ ADDED: Final = FrozenOrderedDict((
 def _check(name: str, reach: Reach) -> Check:
     return Check(
         tool=Tool(name=ToolName(name), version=Version("1")),
-        rule=RuleTool(id=name),
+        rule=RuleTool(id=RuleId(name)),
         config=FrozenList(),
         reach=reach,
     )
@@ -78,7 +80,7 @@ def _file_units(file: File, *, snapshot: Snapshot) -> Iterator[Unit]:
             pass
 
 
-def _snapshot(db: Path, sources: Mapping[str, bytes]) -> Snapshot:
+def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
     graph = GraphStore.open(db)
     _ = graph.load_index(
         RECORDED_STAMP, contents=partial(recorded_contents, REPO, sources)
@@ -105,7 +107,7 @@ def _snapshot(db: Path, sources: Mapping[str, bytes]) -> Snapshot:
 
 
 def _keys(
-    db: Path, sources: Mapping[str, bytes]
+    db: Path, sources: OrderedMapping[str, bytes]
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     snapshot = _snapshot(db, sources)
     return unit_keys(

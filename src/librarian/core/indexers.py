@@ -1,10 +1,12 @@
+from enum import Enum, auto
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, final
-lazy from collections.abc import Sequence
+from typing import Final, NewType, final
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSequence
 
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
@@ -47,6 +49,34 @@ PYTHON_ENVIRONMENT: Final = (
 )
 MANIFEST_LEVELS: Final = 2
 
+PythonSourcePath = NewType("PythonSourcePath", str)
+PythonSearchPath = NewType("PythonSearchPath", str)
+
+
+class TsconfigPresence(Enum):
+    PRESENT = auto()
+    ABSENT = auto()
+
+
+class UvLockPresence(Enum):
+    PRESENT = auto()
+    ABSENT = auto()
+
+
+class JavaScript(Enum):
+    ALLOWED = auto()
+    DISALLOWED = auto()
+
+
+class TsconfigSupport(Enum):
+    INFER = auto()
+    UNUSED = auto()
+
+
+class IndexerRuntime(Enum):
+    UV = auto()
+    SYSTEM = auto()
+
 
 @final
 @record
@@ -56,8 +86,8 @@ class Indexer:
     command: str
     suffixes: FrozenOrderedSet[str]
     names: FrozenOrderedSet[str]
-    needs_tsconfig: bool
-    runs_in_uv: bool
+    tsconfig_support: TsconfigSupport
+    runtime: IndexerRuntime
 
     def manifest(self, path: PurePosixPath) -> bool:
         return path.name in self.names and len(path.parts) <= MANIFEST_LEVELS
@@ -75,7 +105,7 @@ class Indexer:
 @final
 @record
 class InferredTsconfig:
-    allow_js: bool
+    allow_js: JavaScript
 
 
 @final
@@ -86,13 +116,13 @@ class IndexPlan:
     commands: FrozenList[str]
     environment: str | None
     tsconfig: InferredTsconfig | None
-    python_files: FrozenList[str] = FrozenList()
+    python_files: FrozenList[PythonSourcePath] = FrozenList()
 
 
 @final
 @record
 class CompilerOptions:
-    allow_js: bool
+    allow_js: JavaScript
     type_roots: FrozenList[str]
 
 
@@ -108,7 +138,7 @@ class TypescriptConfig:
 class PyrightConfig:
     python_version: str
     include: FrozenList[str]
-    extra_paths: FrozenList[str]
+    extra_paths: FrozenList[PythonSearchPath]
 
 
 PYTHON_INDEXER: Final = Indexer(
@@ -117,8 +147,8 @@ PYTHON_INDEXER: Final = Indexer(
     command=f"{SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
     suffixes=PYTHON_SOURCES,
     names=FrozenOrderedSet(),
-    needs_tsconfig=False,
-    runs_in_uv=True,
+    tsconfig_support=TsconfigSupport.UNUSED,
+    runtime=IndexerRuntime.UV,
 )
 INDEXERS: Final = FrozenList((
     PYTHON_INDEXER,
@@ -137,8 +167,8 @@ INDEXERS: Final = FrozenList((
             ".cjs",
         )),
         names=FrozenOrderedSet(),
-        needs_tsconfig=True,
-        runs_in_uv=False,
+        tsconfig_support=TsconfigSupport.INFER,
+        runtime=IndexerRuntime.SYSTEM,
     ),
     Indexer(
         language="rust",
@@ -148,13 +178,13 @@ INDEXERS: Final = FrozenList((
         command=RUST_SCIP,
         suffixes=FrozenOrderedSet((".rs",)),
         names=FrozenOrderedSet(("Cargo.toml",)),
-        needs_tsconfig=False,
-        runs_in_uv=False,
+        tsconfig_support=TsconfigSupport.UNUSED,
+        runtime=IndexerRuntime.SYSTEM,
     ),
 ))
 
 
-def wanted(files: Sequence[str]) -> FrozenList[Indexer]:
+def wanted(files: OrderedSequence[str]) -> OrderedSequence[Indexer]:
     return FrozenList(
         indexer
         for indexer in INDEXERS
@@ -163,21 +193,32 @@ def wanted(files: Sequence[str]) -> FrozenList[Indexer]:
 
 
 def command_for(
-    indexer: Indexer, *, has_tsconfig: bool, has_uv_lock: bool
+    indexer: Indexer,
+    *,
+    has_tsconfig: TsconfigPresence,
+    has_uv_lock: UvLockPresence,
 ) -> str:
-    in_uv = indexer.runs_in_uv and has_uv_lock
+    in_uv = (
+        indexer.runtime is IndexerRuntime.UV
+        and has_uv_lock is UvLockPresence.PRESENT
+    )
     prefix = UV_RUN if in_uv else ""
     environment = ENVIRONMENT_FLAG if in_uv else ""
     tsconfig = (
-        TSCONFIG_PROJECT if indexer.needs_tsconfig and not has_tsconfig else ""
+        TSCONFIG_PROJECT
+        if indexer.tsconfig_support is TsconfigSupport.INFER
+        and has_tsconfig is TsconfigPresence.ABSENT
+        else ""
     )
     return prefix + indexer.command + environment + tsconfig
 
 
 def environment_command(
-    indexers: Sequence[Indexer], *, has_uv_lock: bool
+    indexers: Iterable[Indexer], *, has_uv_lock: UvLockPresence
 ) -> str | None:
-    in_uv = has_uv_lock and any(indexer.runs_in_uv for indexer in indexers)
+    in_uv = has_uv_lock is UvLockPresence.PRESENT and any(
+        indexer.runtime is IndexerRuntime.UV for indexer in indexers
+    )
     return UV_RUN + PYTHON_ENVIRONMENT if in_uv else None
 
 
@@ -188,8 +229,8 @@ def _linked(root: PurePosixPath, *, path: PurePosixPath) -> bool:
 def pyright_config(
     root: PurePosixPath,
     *,
-    search_paths: Sequence[str],
-    files: Sequence[str] = (),
+    search_paths: Iterable[str],
+    files: Iterable[str] = (),
 ) -> PyrightConfig:
     linked = FrozenOrderedSet((
         CHECKOUT_LINK,
@@ -205,15 +246,17 @@ def pyright_config(
             str(PurePosixPath(CHECKOUT_LINK, path)) for path in files
         )
         or FrozenList((CHECKOUT_LINK,)),
-        extra_paths=FrozenList(linked),
+        extra_paths=FrozenList(map(PythonSearchPath, linked)),
     )
 
 
-def inferred_tsconfig(files: Sequence[str]) -> InferredTsconfig:
+def inferred_tsconfig(files: Iterable[str]) -> InferredTsconfig:
     return InferredTsconfig(
-        allow_js=not any(
+        allow_js=JavaScript.DISALLOWED
+        if any(
             PurePosixPath(path).suffix in TYPESCRIPT_SUFFIXES for path in files
         )
+        else JavaScript.ALLOWED
     )
 
 
@@ -234,18 +277,21 @@ def project_name(name: str | None) -> str:
 
 
 def plan(
-    files: Sequence[str],
+    files: Iterable[str],
     *,
     project: str,
-    has_tsconfig: bool,
-    has_uv_lock: bool,
+    has_tsconfig: TsconfigPresence,
+    has_uv_lock: UvLockPresence,
 ) -> IndexPlan:
-    ready = wanted(files)
+    all_files = FrozenList(files)
+    ready = wanted(all_files)
     environment = environment_command(ready, has_uv_lock=has_uv_lock)
     return IndexPlan(
         project=project,
         python_files=FrozenList(
-            path for path in files if PYTHON_INDEXER.matches(path)
+            PythonSourcePath(path)
+            for path in all_files
+            if PYTHON_INDEXER.matches(path)
         ),
         setup=FrozenList((
             *((UV_SYNC,) if environment else ()),
@@ -258,8 +304,12 @@ def plan(
             for indexer in ready
         ),
         environment=environment,
-        tsconfig=inferred_tsconfig(files)
-        if not has_tsconfig and any(indexer.needs_tsconfig for indexer in ready)
+        tsconfig=inferred_tsconfig(all_files)
+        if has_tsconfig is TsconfigPresence.ABSENT
+        and any(
+            indexer.tsconfig_support is TsconfigSupport.INFER
+            for indexer in ready
+        )
         else None,
     )
 
@@ -277,16 +327,20 @@ def dependency_plan(project: str) -> IndexPlan:
         project=project,
         setup=FrozenList(),
         commands=FrozenList((
-            command_for(PYTHON_INDEXER, has_tsconfig=True, has_uv_lock=True),
+            command_for(
+                PYTHON_INDEXER,
+                has_tsconfig=TsconfigPresence.PRESENT,
+                has_uv_lock=UvLockPresence.PRESENT,
+            ),
         )),
         environment=environment_command(
-            FrozenList((PYTHON_INDEXER,)), has_uv_lock=True
+            FrozenList((PYTHON_INDEXER,)), has_uv_lock=UvLockPresence.PRESENT
         ),
         tsconfig=None,
     )
 
 
-def given(commands: Sequence[str], *, project: str) -> IndexPlan:
+def given(commands: Iterable[str], *, project: str) -> IndexPlan:
     return IndexPlan(
         project=project,
         setup=FrozenList(),
@@ -304,7 +358,7 @@ def expected_index_input(path: str) -> bool:
     return any(indexer.starts_on(path) for indexer in INDEXERS)
 
 
-def rust_source_version(commands: Sequence[str]) -> int:
+def rust_source_version(commands: Iterable[str]) -> int:
     return RUST_SOURCE_VERSION if RUST_SCIP in commands else 0
 
 

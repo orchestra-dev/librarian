@@ -2,7 +2,8 @@ from os import fspath
 from pathlib import Path
 from stat import S_ISLNK, S_IXUSR
 from typing import Final, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable
+lazy from os import stat_result
 lazy from pathlib import PurePath
 
 from pygit2 import (
@@ -23,8 +24,14 @@ from pygit2 import (
     Tree,
     discover_repository,
 )
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
+from std.record import stateful
+from std.result import Err, Ok, catching
 
 from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
@@ -40,10 +47,13 @@ from librarian.core.tree import (
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     common_git_dir,
-    lstat_optional,
+    lstat_all,
+    read_all,
     read_optional,
-    stat_optional,
+    resolved,
+    stat_all,
 )
+lazy from librarian.shell.process_environment import EnvironmentVariables
 
 CEILING_ENV: Final = "GIT_CEILING_DIRECTORIES"
 ACROSS_FILESYSTEMS: Final = False
@@ -58,7 +68,7 @@ WORKTREE_CHANGES: Final = (
 )
 
 
-def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
+def _blob_ids(entries: Iterable[object]) -> OrderedMapping[str, Oid]:
     return FrozenOrderedDict(
         (fspath(entry.path), entry.id)
         for entry in entries
@@ -74,19 +84,28 @@ class UnreadableRepositoryError(OSError):
 
 def _existing(start: Path) -> Path:
     return next(
-        (folder for folder in (start, *start.parents) if folder.is_dir()), start
+        (folder for folder in (start, *start.parents) if folder.is_dir()),
+        start,
     )
 
 
+@catching(GitError)
 def _repository(start: Path, *, ceilings: str) -> Repository | None:
-    try:
-        found = discover_repository(
-            str(_existing(start)), ACROSS_FILESYSTEMS, ceilings
-        )
-        repository = Repository(found) if found is not None else None
-    except GitError as error:
-        raise UnreadableRepositoryError(start) from error
-    return repository
+    found = discover_repository(
+        str(_existing(start)), ACROSS_FILESYSTEMS, ceilings
+    )
+    return Repository(found) if found is not None else None
+
+
+@catching(ValueError)
+def _relative(root: Path, path: PurePath) -> str:
+    return resolved(root / path).relative_to(root).as_posix()
+
+
+@catching(KeyError)
+def _revision_blob(repository: Repository, spec: str) -> bytes | None:
+    found = repository.revparse_single(spec)
+    return found.data if isinstance(found, Blob) else None
 
 
 def _database(git_dir: Path, *, override: str | None) -> Path:
@@ -99,24 +118,32 @@ def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
     return repository.merge_base(base, repository.head.target)
 
 
+def _mode(found: stat_result) -> Mode:
+    if S_ISLNK(found.st_mode):
+        return Mode.SYMLINK
+    return Mode.EXECUTABLE if found.st_mode & S_IXUSR else Mode.REGULAR
+
+
 @final
-@record
+@stateful
 class Checkout:
     repository: Repository
     root: Path
 
     @classmethod
     def at(
-        cls, start: Path, *, environment: Mapping[str, str]
+        cls, start: Path, *, environment: EnvironmentVariables
     ) -> Checkout | None:
-        match _repository(start, ceilings=environment.get(CEILING_ENV, "")):
-            case None:
-                return None
-            case repository:
+        match _repository(start, ceilings=environment.get(CEILING_ENV) or ""):
+            case Err(error):
+                raise UnreadableRepositoryError(start) from error
+            case Ok(Repository() as repository):
                 return cls(
                     repository=repository,
-                    root=Path(repository.workdir).resolve(),
+                    root=resolved(Path(repository.workdir)),
                 )
+            case _:
+                return None
 
     def _shared_dir(self) -> Path:
         return common_git_dir(Path(self.repository.path))
@@ -128,22 +155,14 @@ class Checkout:
         return _database(Path(self.repository.path), override=override)
 
     def relative(self, path: PurePath) -> str | None:
-        try:
-            return (
-                (self.root / path).resolve().relative_to(self.root).as_posix()
-            )
-        except ValueError:
-            return None
+        found = _relative(self.root, path)
+        return found.value if isinstance(found, Ok) else None
 
     def read(self, path: str) -> bytes | None:
         return read_optional(self.root / path)
 
-    def contents(self, paths: Sequence[str]) -> FrozenOrderedDict[str, bytes]:
-        return FrozenOrderedDict(
-            (path, data)
-            for path in paths
-            if (data := self.read(path)) is not None
-        )
+    def contents(self, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
+        return read_all(self.root, paths)
 
     def status(self) -> WorktreeStatus:
         found = self.repository.status()
@@ -159,17 +178,6 @@ class Checkout:
                 if flags & WORKTREE_CHANGES
             ),
         )
-
-    def _mode(self, path: str) -> Mode | None:
-        match lstat_optional(self.root / path):
-            case None:
-                return None
-            case found if S_ISLNK(found.st_mode):
-                return Mode.SYMLINK
-            case found if found.st_mode & S_IXUSR:
-                return Mode.EXECUTABLE
-            case _:
-                return Mode.REGULAR
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -194,11 +202,13 @@ class Checkout:
             for repo_path, path in files
             if (data := edited.get(path)) is not None
         )
+        entries = FrozenList((*clean, *hashed))
+        stats = lstat_all(self.root, (path for _, _, path in entries))
         return FrozenOrderedDict(
             sorted(
-                (repo_path, FileDigest(content=content, mode=mode))
-                for repo_path, content, path in (*clean, *hashed)
-                if (mode := self._mode(path)) is not None
+                (repo_path, FileDigest(content=content, mode=_mode(found)))
+                for repo_path, content, path in entries
+                if (found := stats.get(path)) is not None
             )
         )
 
@@ -206,28 +216,24 @@ class Checkout:
         data = self.read(path)
         return blob_id(data) if data is not None else None
 
-    def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
+    def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]:
         return FrozenOrderedDict(
             (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
-            for path in paths
-            if (found := stat_optional(self.root / path)) is not None
+            for path, found in stat_all(self.root, paths).items()
         )
 
     def read_revision(
         self, path: str, *, revision: str = "HEAD"
     ) -> bytes | None:
-        try:
-            found = self.repository.revparse_single(f"{revision}:{path}")
-        except KeyError:
-            return None
-        return found.data if isinstance(found, Blob) else None
+        found = _revision_blob(self.repository, f"{revision}:{path}")
+        return found.value if isinstance(found, Ok) else None
 
     def _index(self) -> Index:
         index = self.repository.index
         index.read(force=False)
         return index
 
-    def _entries(self) -> FrozenOrderedDict[str, Oid]:
+    def _entries(self) -> OrderedMapping[str, Oid]:
         return _blob_ids(self._index())
 
     def read_staged(self, path: str) -> bytes | None:
@@ -301,10 +307,12 @@ class Checkout:
     def changed_since(self, commit: str | None) -> FrozenList[str] | None:
         if commit is None:
             return None
-        try:
-            return self.changed_paths(commit)
-        except GitError:
-            return None
+        found = self._changed_paths(commit)
+        return found.value if isinstance(found, Ok) else None
+
+    @catching(GitError)
+    def _changed_paths(self, commit: str) -> FrozenList[str]:
+        return self.changed_paths(commit)
 
     def head_commit(self) -> str | None:
         repository = self.repository

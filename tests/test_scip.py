@@ -1,10 +1,10 @@
 from functools import partial
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
@@ -24,7 +24,9 @@ from tests.scip_fixtures import (
     CALLER,
     IMPL_SRC,
     TOTAL,
+    OccurrenceRole,
     Range,
+    RangeEncoding,
     billing_index,
     doc,
     field_bytes,
@@ -39,10 +41,10 @@ def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:
     return SymbolHashes(id=sid, signature=Digest(signature), body=Digest(body))
 
 
-def contents(data: bytes, sources: Mapping[str, str]) -> IndexContents:
+def contents(data: bytes, sources: OrderedMapping[str, str]) -> IndexContents:
     meta = index_meta(
         None,
-        commands=(),
+        commands=FrozenList(),
         sources=FrozenOrderedDict(
             (path, source.encode()) for path, source in sources.items()
         ),
@@ -52,7 +54,7 @@ def contents(data: bytes, sources: Mapping[str, str]) -> IndexContents:
     )
 
 
-def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
+def edges(data: bytes, sources: OrderedMapping[str, str]) -> FrozenList[Edge]:
     return contents(data, sources).edges
 
 
@@ -62,14 +64,14 @@ ORIGINAL: Final = FrozenOrderedDict[str, str]((
 ))
 
 
-def encoded(sources: Mapping[str, str]) -> FrozenOrderedDict[str, bytes]:
+def encoded(sources: OrderedMapping[str, str]) -> OrderedMapping[str, bytes]:
     return FrozenOrderedDict(
         (path, source.encode()) for path, source in sources.items()
     )
 
 
 def named_graph(
-    tmp_path: Path, sources: Mapping[str, str] = ORIGINAL
+    tmp_path: Path, sources: OrderedMapping[str, str] = ORIGINAL
 ) -> GraphStore:
     graph = GraphStore.open(tmp_path / "graph.db")
     _ = stored(graph, encoded(sources))
@@ -95,19 +97,17 @@ def edited_graph(tmp_path: Path, path: str, source: str) -> GraphStore:
     return graph
 
 
-def dependents(
-    graph: GraphStore, symbol_id: SymbolId
-) -> FrozenOrderedSet[SymbolId]:
+def dependents(graph: GraphStore, symbol_id: SymbolId) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.src for edge in graph.edges_to(symbol_id))
 
 
 def dependencies(
     graph: GraphStore, symbol_id: SymbolId
-) -> FrozenOrderedSet[SymbolId]:
+) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.dst for edge in graph.edges_from(symbol_id))
 
 
-def named(graph: GraphStore, *paths: str) -> FrozenOrderedSet[str]:
+def named(graph: GraphStore, *paths: str) -> OrderedSet[str]:
     found = graph.symbols()
     return FrozenOrderedSet(
         path
@@ -118,14 +118,14 @@ def named(graph: GraphStore, *paths: str) -> FrozenOrderedSet[str]:
 
 
 def users(
-    found: Sequence[Edge], symbol_id: SymbolId
-) -> FrozenOrderedSet[SymbolId]:
+    found: OrderedSequence[Edge], symbol_id: SymbolId
+) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.src for edge in found if edge.dst == symbol_id)
 
 
-@pytest.mark.parametrize("typed", FrozenList((False, True)))
-def test_decoder_reads_both_range_encodings(*, typed: bool) -> None:
-    documents = unwrapped(decode_index(billing_index(typed=typed)))
+@pytest.mark.parametrize("encoding", FrozenList(RangeEncoding))
+def test_decoder_reads_both_range_encodings(encoding: RangeEncoding) -> None:
+    documents = unwrapped(decode_index(billing_index(encoding=encoding)))
     assert [d.relative_path for d in documents] == ["billing.py", "caller.py"]
     first, *rest = next(iter(documents)).occurrences
     assert (first.symbol, first.is_definition, first.start, first.end) == (
@@ -238,9 +238,9 @@ def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
         _hashes(symbol("a.py::g"), "h", "old"),
         _hashes(symbol("a.py::k"), "old", "b"),
     )
-    assert exact_symbols(symbols, indexed=indexed) == FrozenList((
-        symbol("a.py::f"),
-    ))
+    assert exact_symbols(
+        FrozenList(symbols), indexed=FrozenList(indexed)
+    ) == FrozenList((symbol("a.py::f"),))
 
 
 def test_an_edited_symbol_links_to_no_same_named_symbol_elsewhere(
@@ -309,11 +309,15 @@ def test_a_reference_to_a_module_links_nothing() -> None:
     data = index(
         doc(
             "mod.py",
-            occ("py . mod/", Range(line=0, start=0, end=0), definition=True),
+            occ(
+                "py . mod/",
+                Range(line=0, start=0, end=0),
+                role=OccurrenceRole.DEFINITION,
+            ),
             occ(
                 "py . mod/total().",
                 Range(line=0, start=4, end=9),
-                definition=True,
+                role=OccurrenceRole.DEFINITION,
             ),
         ),
         doc("caller.py", occ("py . mod/", Range(line=0, start=5, end=12))),
@@ -332,11 +336,23 @@ def test_is_implementation_relationship_links_impl_to_contract() -> None:
     base, override = "py . impl/Priced#price().", "py . impl/Book#price()."
     occurrences = (
         occ(
-            "py . impl/Priced#", Range(line=0, start=6, end=12), definition=True
+            "py . impl/Priced#",
+            Range(line=0, start=6, end=12),
+            role=OccurrenceRole.DEFINITION,
         ),
-        occ(base, Range(line=1, start=8, end=13), definition=True),
-        occ("py . impl/Book#", Range(line=5, start=6, end=10), definition=True),
-        occ(override, Range(line=6, start=8, end=13), definition=True),
+        occ(
+            base, Range(line=1, start=8, end=13), role=OccurrenceRole.DEFINITION
+        ),
+        occ(
+            "py . impl/Book#",
+            Range(line=5, start=6, end=10),
+            role=OccurrenceRole.DEFINITION,
+        ),
+        occ(
+            override,
+            Range(line=6, start=8, end=13),
+            role=OccurrenceRole.DEFINITION,
+        ),
     )
     document = (
         field_bytes(1, b"impl.py")
@@ -361,17 +377,17 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
             occ(
                 analyzer + "Priced#",
                 Range(line=0, start=10, end=16),
-                definition=True,
+                role=OccurrenceRole.DEFINITION,
             ),
             occ(
                 analyzer + "Priced#price().",
                 Range(line=1, start=7, end=12),
-                definition=True,
+                role=OccurrenceRole.DEFINITION,
             ),
             occ(
                 analyzer + "impl#[Item][Priced]price().",
                 Range(line=5, start=7, end=12),
-                definition=True,
+                role=OccurrenceRole.DEFINITION,
             ),
         )
     )

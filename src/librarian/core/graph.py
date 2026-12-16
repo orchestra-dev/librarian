@@ -1,9 +1,15 @@
 import re
 from itertools import chain
+from operator import attrgetter
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+    OrderedSequence,
+)
 from std.record import record
 
 from librarian.core.edges import (
@@ -14,7 +20,7 @@ from librarian.core.edges import (
     of_kinds,
 )
 from librarian.core.imports import resolved
-from librarian.core.selection import FileImport, ImportRows
+from librarian.core.selection import FileImport, ImportPath, ImportRows
 from librarian.core.symbols import Function, SymbolId
 lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.packages import PackageGraph
@@ -69,10 +75,10 @@ class Impact:
 def edges_to(
     symbol_id: SymbolId,
     *,
-    scip: Sequence[Edge],
-    names: Sequence[NameUse],
+    scip: OrderedSequence[Edge],
+    names: OrderedSequence[NameUse],
     target: Symbol | None,
-    kinds: Sequence[EdgeKind] | None,
+    kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     kind = kind_for_target(target)
     by_name = (
@@ -93,7 +99,7 @@ def edges_to(
     return of_kinds(FrozenList(first.values()), kinds=kinds)
 
 
-def name_edges(links: Sequence[NameLink]) -> FrozenList[Edge]:
+def name_edges(links: OrderedSequence[NameLink]) -> OrderedSequence[Edge]:
     return FrozenList(
         Edge(
             src=link.src,
@@ -110,8 +116,8 @@ def name_edges(links: Sequence[NameLink]) -> FrozenList[Edge]:
 def edges_from_names(
     symbol_id: SymbolId,
     *,
-    targets: Sequence[Symbol],
-    kinds: Sequence[EdgeKind] | None,
+    targets: OrderedSequence[Symbol],
+    kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     return of_kinds(
         name_edges(
@@ -123,7 +129,7 @@ def edges_from_names(
     )
 
 
-def start_walk(seeds: Sequence[SymbolId], *, depth: int | None) -> Walk:
+def start_walk(seeds: OrderedSequence[SymbolId], *, depth: int | None) -> Walk:
     start = FrozenOrderedSet(seeds)
     frontier = start if depth is None or depth > 0 else FrozenOrderedSet()
     return Walk(
@@ -135,7 +141,10 @@ def start_walk(seeds: Sequence[SymbolId], *, depth: int | None) -> Walk:
 
 
 def step(
-    walk: Walk, *, uses: Mapping[SymbolId, Sequence[Edge]], depth: int | None
+    walk: Walk,
+    *,
+    uses: OrderedMapping[SymbolId, FrozenList[Edge]],
+    depth: int | None,
 ) -> Walk:
     new = FrozenOrderedSet(
         edge.src
@@ -178,7 +187,7 @@ def _is_test(symbol: Symbol) -> bool:
             return False
 
 
-def affected_tests(symbols: Sequence[Symbol]) -> FrozenList[SymbolId]:
+def affected_tests(symbols: OrderedSequence[Symbol]) -> FrozenList[SymbolId]:
     return FrozenList(
         sorted(
             FrozenOrderedSet(
@@ -194,20 +203,22 @@ def _distance_first(hop: tuple[SymbolId, int]) -> tuple[int, SymbolId]:
 
 
 def nearest_first(
-    reach: Mapping[SymbolId, int],
+    reach: OrderedMapping[SymbolId, int],
 ) -> FrozenList[tuple[SymbolId, int]]:
     return FrozenList(sorted(reach.items(), key=_distance_first))
 
 
 def _file_import(use: SymbolImport) -> FileImport:
-    return FileImport(path=str(use.path), target=str(use.target.path))
+    return FileImport(
+        path=ImportPath(str(use.path)), target=str(use.target.path)
+    )
 
 
 def import_rows(
-    imports: Sequence[ImportedPath],
+    imports: OrderedSequence[ImportedPath],
     *,
-    names: Sequence[SymbolImport],
-    files: Sequence[str],
+    names: OrderedSequence[SymbolImport],
+    files: OrderedSequence[str],
     packages: PackageGraph,
 ) -> ImportRows:
     found = resolved(imports, files=files, packages=packages)
@@ -218,7 +229,9 @@ def import_rows(
 
 
 def file_imports(
-    names: Sequence[SymbolImport], *, reach: Mapping[str, FrozenOrderedSet[str]]
+    names: OrderedSequence[SymbolImport],
+    *,
+    reach: OrderedMapping[str, FrozenOrderedSet[str]],
 ) -> FrozenList[FileImport]:
     found = (_file_import(use) for use in names)
     imported = (
@@ -228,7 +241,7 @@ def file_imports(
         or use.target in reach.get(use.path, FrozenOrderedSet[str]())
     )
     resolved = (
-        FileImport(path=path, target=target)
+        FileImport(path=ImportPath(path), target=target)
         for path, targets in reach.items()
         for target in targets
         if target != path
@@ -236,6 +249,6 @@ def file_imports(
     return FrozenList(
         sorted(
             FrozenOrderedSet((*imported, *resolved)),
-            key=lambda each: (each.path, each.target),
+            key=attrgetter("path", "target"),
         )
     )

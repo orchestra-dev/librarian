@@ -1,5 +1,5 @@
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
@@ -32,6 +32,7 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
 )
 from tests.support import repo_path
 
+FANOUT_PREFIX_LENGTH: Final = 2
 REF: Final = "refs/notes/librarian-outcomes"
 UNCHANGED: Final = Key("unchanged")
 EDITED: Final = Key("edited")
@@ -77,7 +78,9 @@ def test_snapshot_retains_applicable_legacy_observations(
     repository.lookup_reference(REF).set_target(tip)
 
     assert not snapshot.parents
-    assert all(len(entry.name or "") == 2 for entry in snapshot.tree)
+    assert all(
+        len(entry.name or "") == FANOUT_PREFIX_LENGTH for entry in snapshot.tree
+    )
     after = outcomes.noted((*same_tree, NEW, EDITED, REMOVED))
     assert after.get(UNCHANGED) == before.get(UNCHANGED) == PASSED
     assert after.get(NEW) == PASSED
@@ -93,7 +96,7 @@ def _assert_same_conflict(before: Noted | None, after: Noted | None) -> None:
     assert FrozenOrderedSet(after.observed) == FrozenOrderedSet(before.observed)
 
 
-def _revision(repository: Repository, *, parents: Sequence[Oid]) -> Oid:
+def _revision(repository: Repository, *, parents: Iterable[Oid]) -> Oid:
     author = Signature("test", "test@example.com")
     return repository.create_commit(
         "HEAD",
@@ -208,7 +211,7 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
         staged_tip(
             repository,
             revision=revision,
-            environment=FrozenOrderedDict((
+            environment=FrozenOrderedDict[str, str]((
                 ("LIBRARIAN_OUTCOME_SCOPE", "pr/13"),
             )),
         )

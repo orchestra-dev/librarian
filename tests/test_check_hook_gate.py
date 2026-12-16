@@ -6,7 +6,7 @@ from typing import Final
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.agents import Named, Session, SessionId, ToolUseId
-from librarian.core.check import Decision
+from librarian.core.check import Decision, DecisionStatus
 from librarian.core.holds import AgentName
 from librarian.core.writes import (
     ALLOWED,
@@ -15,6 +15,7 @@ from librarian.core.writes import (
     UNNAMED,
     WRITE,
     Caller,
+    HookPath,
     ToolInput,
     WriteRequest,
 )
@@ -26,7 +27,7 @@ AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
 OLD: Final = "sum(i.price"
 NEW: Final = "math.fsum(i.price"
 REFUSED: Final = Decision(
-    allowed=False,
+    status=DecisionStatus.BLOCKED,
     changes=FrozenList(),
     conflicts=FrozenList(),
     message="billing.py::total: you write its body, a writes its body",
@@ -81,7 +82,7 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
                 target=PurePath(tmp_path / "billing.py"),
                 agent=Named(name=AgentName("a")),
                 tool_input=ToolInput(
-                    file_path=str(tmp_path / "billing.py"),
+                    file_path=HookPath(str(tmp_path / "billing.py")),
                     old_string=OLD,
                     new_string=NEW,
                 ),
@@ -144,7 +145,7 @@ def test_hook_blocks_an_edit_without_an_agent_or_a_session() -> None:
         hook.run(
             stdin=payload,
             stderr=err,
-            env=FrozenOrderedDict(),
+            env=FrozenOrderedDict[str, str](),
             cwd=_nowhere,
             open_application=opener,
         )
@@ -169,7 +170,7 @@ def test_hook_ignores_other_tools() -> None:
         hook.run(
             stdin=payload,
             stderr=StringIO(),
-            env=FrozenOrderedDict(),
+            env=FrozenOrderedDict[str, str](),
             cwd=_nowhere,
             open_application=opener,
         )
@@ -184,7 +185,7 @@ def test_hook_ignores_malformed_payloads() -> None:
         hook.run(
             stdin=StringIO("not json"),
             stderr=StringIO(),
-            env=FrozenOrderedDict(),
+            env=FrozenOrderedDict[str, str](),
             cwd=_nowhere,
             open_application=opener,
         )

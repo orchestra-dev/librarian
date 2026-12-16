@@ -2,7 +2,7 @@ from json import dumps
 from os import environ, getpid
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
@@ -24,7 +24,7 @@ def _code(code: Code) -> FrozenOrderedDict[str, str | int]:
 
 
 def _ran(
-    path: Path, *, codes: Sequence[Code], opened: Iterable[Path]
+    path: Path, *, codes: Iterable[Code], opened: Iterable[Path]
 ) -> FrozenOrderedDict[str, object]:
     return FrozenOrderedDict((
         ("path", str(path)),

@@ -38,7 +38,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "43a209fc2bfe7894fc526e41e5bdace4b4fc40a3" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "8ab8d8a10a9e27c5505078c0b695974a90888497" }
 
 [tool.importlinter]
 root_package = "librarian"
@@ -118,7 +118,11 @@ ignore_imports = [
 ]
 
 [tool.standards]
+pure = ["std.codec.json", "std.codec.toml"]
 interfaces = [
+    "librarian.core.digests",
+    "librarian.core.holds",
+    "librarian.shell.interfaces.digests",
     "librarian.shell.interfaces.library",
     "librarian.shell.python_symbols",
     "librarian.core.observations",

@@ -1,10 +1,11 @@
 from dataclasses import replace
 from itertools import chain
-from typing import final
-lazy from collections.abc import Container, Mapping, Sequence
+from typing import NewType, final
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
@@ -14,7 +15,7 @@ from librarian.core.selection import ImportGraph, import_edges, modules_of
 from librarian.core.settings import ConfigFiles, config_paths
 from librarian.core.tree import File, InvalidPath, RepoPath, parse_paths
 lazy from librarian.core.declarations import Literals
-lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.keys import Lock, Pins
 lazy from librarian.core.lockfiles import Environment
@@ -22,12 +23,14 @@ lazy from librarian.core.selection import Graph, ImportRows
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree
 
+SyncedFilePath = NewType("SyncedFilePath", str)
+
 
 @final
 @record
 class Synced:
     index: str | None
-    files: FrozenOrderedDict[str, str]
+    files: FrozenOrderedDict[SyncedFilePath, Digest]
 
 
 @final
@@ -100,7 +103,7 @@ def _files(rows: ChangedRows, *, graph: Graph, tree: FileTree) -> ImportGraph:
 
 
 def _stale_edges(
-    graph: Graph, *, paths: Container[RepoPath]
+    graph: Graph, *, paths: OrderedSet[RepoPath]
 ) -> FrozenList[Edge]:
     return FrozenList(
         chain(
@@ -127,8 +130,8 @@ def _stale_edges(
 
 
 def stale_configs(
-    snapshot: Snapshot, *, digests: Mapping[RepoPath, FileDigest]
-) -> FrozenList[RepoPath]:
+    snapshot: Snapshot, *, digests: OrderedMapping[RepoPath, FileDigest]
+) -> OrderedSequence[RepoPath]:
     return FrozenList(
         path
         for path in config_paths(snapshot.tree)
@@ -138,13 +141,13 @@ def stale_configs(
 
 
 def _carried[T](
-    paths: Sequence[RepoPath],
+    paths: Iterable[RepoPath],
     *,
-    fresh: Mapping[RepoPath, T],
-    decoded: Container[RepoPath],
-    kept: Mapping[RepoPath, T],
-) -> FrozenOrderedDict[RepoPath, T]:
-    return FrozenOrderedDict(
+    fresh: OrderedMapping[RepoPath, T],
+    decoded: OrderedSet[RepoPath],
+    kept: OrderedMapping[RepoPath, T],
+) -> Iterator[tuple[RepoPath, T]]:
+    yield from (
         (path, found)
         for path in paths
         if (found := (fresh if path in decoded else kept).get(path)) is not None
@@ -155,17 +158,21 @@ def carried(snapshot: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
     paths = config_paths(snapshot.tree)
     decoded = FrozenOrderedSet(fresh.settings)
     return ConfigFiles(
-        settings=_carried(
-            paths,
-            fresh=fresh.settings,
-            decoded=decoded,
-            kept=snapshot.graph.configs.settings,
+        settings=FrozenOrderedDict(
+            _carried(
+                paths,
+                fresh=fresh.settings,
+                decoded=decoded,
+                kept=snapshot.graph.configs.settings,
+            )
         ),
-        manifests=_carried(
-            paths,
-            fresh=fresh.manifests,
-            decoded=decoded,
-            kept=snapshot.manifests,
+        manifests=FrozenOrderedDict(
+            _carried(
+                paths,
+                fresh=fresh.manifests,
+                decoded=decoded,
+                kept=snapshot.manifests,
+            )
         ),
     )
 

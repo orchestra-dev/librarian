@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -40,7 +39,9 @@ def test_a_caller_unread_for_an_hour_goes_stale(
     callers: CallerStore, clock: FakeClock
 ) -> None:
     callers.record_caller(Caller(tool_use=TOOL_USE, cwd="/repo", agent=LANE))
-    later = replace(callers, clock=FakeClock(now=clock.now + 3600))
+    later = CallerStore(
+        path=callers.path, clock=FakeClock(now=clock.now + 3600)
+    )
     assert later.caller(TOOL_USE) is None
 
 
@@ -49,7 +50,9 @@ def test_a_caller_read_within_the_hour_is_found(
 ) -> None:
     recorded = Caller(tool_use=TOOL_USE, cwd="/repo", agent=LANE)
     callers.record_caller(recorded)
-    later = replace(callers, clock=FakeClock(now=clock.now + 3000))
+    later = CallerStore(
+        path=callers.path, clock=FakeClock(now=clock.now + 3000)
+    )
     assert later.caller(TOOL_USE) == recorded
 
 
@@ -61,7 +64,7 @@ def test_the_store_lives_in_the_users_state_folder(tmp_path: Path) -> None:
 
 
 def test_without_a_state_folder_the_store_lives_under_home() -> None:
-    assert callers_path(FrozenOrderedDict()) == (
+    assert callers_path(FrozenOrderedDict[str, str]()) == (
         Path.home() / ".local" / "state" / "librarian" / "callers.db"
     )
 
@@ -76,32 +79,44 @@ def test_a_session_commits_as_its_subagent_last_seen_in_the_worktree(
     session = Session(id=SessionId("s"))
     main = Subagent(session=SessionId("s"), agent="y")
     callers.record_caller(Caller(tool_use=TOOL_USE, cwd=str(repo), agent=main))
-    later = replace(callers, clock=FakeClock(now=clock.now + 1))
+    later = CallerStore(path=callers.path, clock=FakeClock(now=clock.now + 1))
     later.record_caller(
         Caller(tool_use=ToolUseId("toolu_2"), cwd=str(lane / "sub"), agent=LANE)
     )
     assert (
         committed_by(
-            session, callers=later, start=lane, environment=FrozenOrderedDict()
+            session,
+            callers=later,
+            start=lane,
+            environment=FrozenOrderedDict[str, str](),
         )
         == LANE
     )
     assert (
         committed_by(
-            session, callers=later, start=repo, environment=FrozenOrderedDict()
+            session,
+            callers=later,
+            start=repo,
+            environment=FrozenOrderedDict[str, str](),
         )
         == main
     )
     assert (
         committed_by(
-            session, callers=later, start=other, environment=FrozenOrderedDict()
+            session,
+            callers=later,
+            start=other,
+            environment=FrozenOrderedDict[str, str](),
         )
         == session
     )
     stranger = Session(id=SessionId("t"))
     assert (
         committed_by(
-            stranger, callers=later, start=lane, environment=FrozenOrderedDict()
+            stranger,
+            callers=later,
+            start=lane,
+            environment=FrozenOrderedDict[str, str](),
         )
         == stranger
     )
@@ -112,13 +127,16 @@ def test_the_latest_caller_in_the_worktree_commits(
 ) -> None:
     session = Session(id=SessionId("s"))
     callers.record_caller(Caller(tool_use=TOOL_USE, cwd=str(repo), agent=LANE))
-    later = replace(callers, clock=FakeClock(now=clock.now + 1))
+    later = CallerStore(path=callers.path, clock=FakeClock(now=clock.now + 1))
     later.record_caller(
         Caller(tool_use=ToolUseId("toolu_2"), cwd=str(repo), agent=session)
     )
     assert (
         committed_by(
-            session, callers=later, start=repo, environment=FrozenOrderedDict()
+            session,
+            callers=later,
+            start=repo,
+            environment=FrozenOrderedDict[str, str](),
         )
         == session
     )

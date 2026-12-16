@@ -3,10 +3,10 @@ from hashlib import sha256
 from pathlib import PurePath
 from sys import addaudithook
 from typing import Final
-lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.holds import (
@@ -43,6 +43,7 @@ from librarian.core.units import (
     Composed,
     Invocation,
     Local,
+    RuleId,
     RuleTool,
     Tool,
     ToolName,
@@ -68,7 +69,7 @@ AGENT: Final = Agent(name=AgentName("lint"))
 UNIT: Final = Unit(
     check=Check(
         tool=Tool(name=ToolName("ruff"), version=Version("1")),
-        rule=RuleTool(id="E501"),
+        rule=RuleTool(id=RuleId("E501")),
         config=FrozenList(),
         reach=Local(),
     ),
@@ -99,8 +100,12 @@ def _claim(reads: Selection) -> Claim:
     )
 
 
-def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> Snapshot:
-    graph = Graph.of(import_graph((), tree=TREE), symbols=(), edges=())
+def _pure(digests: OrderedMapping[RepoPath, FileDigest] = FILES) -> Snapshot:
+    graph = Graph.of(
+        import_graph(FrozenList(), tree=TREE),
+        symbols=FrozenList(),
+        edges=FrozenList(),
+    )
     return Snapshot(
         tree=TREE,
         graph=graph,
@@ -113,8 +118,14 @@ def _fingerprint(snapshot: Snapshot) -> Key:
     return fingerprint(_claim(Under(directory=TREE.root)), snapshot=snapshot)
 
 
-def _snapshot(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> Snapshot:
-    graph = Graph.of(import_graph((), tree=TRACKED_TREE), symbols=(), edges=())
+def _snapshot(
+    digests: OrderedMapping[RepoPath, FileDigest] = TRACKED,
+) -> Snapshot:
+    graph = Graph.of(
+        import_graph(FrozenList(), tree=TRACKED_TREE),
+        symbols=FrozenList(),
+        edges=FrozenList(),
+    )
     return Snapshot(
         tree=TRACKED_TREE,
         graph=graph,
@@ -156,7 +167,7 @@ def _checkout(root: Path) -> Checkout:
     for path in TRACKED:
         write_file(root, str(path), str(path))
     stage(root)
-    found = Checkout.at(root, environment=FrozenOrderedDict())
+    found = Checkout.at(root, environment=FrozenOrderedDict[str, str]())
     assert found is not None
     return found
 
@@ -167,9 +178,7 @@ def _digests(checkout: Checkout) -> FrozenOrderedDict[RepoPath, FileDigest]:
     return checkout.digests(tree, status=checkout.status())
 
 
-def _opened(
-    root: PurePath, event: str, args: Sequence[object]
-) -> FrozenList[str]:
+def _opened(root: PurePath, event: str, args: tuple[object]) -> FrozenList[str]:
     match (event, args):
         case ("open", (str() | PurePath() as path, *_)) if PurePath(
             path
@@ -182,7 +191,7 @@ def _opened(
 def _watched(root: PurePath) -> CallLog:
     log = CallLog()
 
-    def watch(event: str, args: Sequence[object]) -> None:
+    def watch(event: str, args: tuple[object]) -> None:
         for path in _opened(root, event, args):
             log.add("open", path)
 
@@ -214,7 +223,7 @@ def test_checkout_digests_of_equal_contents_match_whatever_is_staged(
 
 
 def _made_by(pins: Pins) -> Key:
-    return unit_key(UNIT, reads=(), pins=pins)
+    return unit_key(UNIT, reads=FrozenList(), pins=pins)
 
 
 def test_stores_differing_only_in_a_loaded_index_key_units_differently() -> (
@@ -261,7 +270,7 @@ def test_interpreters_of_one_python_pin_key_apart_by_their_build() -> None:
 
 def _invoked(invocation: Invocation | Unstated) -> Key:
     check = replace(UNIT.check, invocation=invocation)
-    return unit_key(replace(UNIT, check=check), reads=(), pins=PINS)
+    return unit_key(replace(UNIT, check=check), reads=FrozenList(), pins=PINS)
 
 
 def test_a_checks_arguments_change_its_unit_keys() -> None:
@@ -283,10 +292,10 @@ def test_a_composing_checks_invocation_changes_the_composed_key() -> None:
     by = replace(UNIT.check, invocation=Invocation(arguments=FrozenList()))
     composed = replace(UNIT.check, reach=Composed(by=by))
     assert unit_key(
-        replace(UNIT, check=composed), reads=(), pins=PINS
+        replace(UNIT, check=composed), reads=FrozenList(), pins=PINS
     ) != unit_key(
         replace(UNIT, check=replace(composed, reach=Composed(by=UNIT.check))),
-        reads=(),
+        reads=FrozenList(),
         pins=PINS,
     )
 
@@ -328,9 +337,13 @@ def test_changing_an_unselected_file_keeps_the_key() -> None:
     assert _key(_edited("lib/other.py")) == _key(_snapshot())
 
 
-def _listed(digests: Mapping[RepoPath, FileDigest]) -> Snapshot:
+def _listed(digests: OrderedMapping[RepoPath, FileDigest]) -> Snapshot:
     tree = file_tree(FrozenList(digests))
-    graph = Graph.of(import_graph((), tree=tree), symbols=(), edges=())
+    graph = Graph.of(
+        import_graph(FrozenList(), tree=tree),
+        symbols=FrozenList(),
+        edges=FrozenList(),
+    )
     return Snapshot(
         tree=tree,
         graph=graph,
@@ -400,4 +413,4 @@ def test_a_unit_key_hashes_one_canonical_document() -> None:
     pins = sha256(pinned.encode()).hexdigest()
     document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()
-    assert unit_key(UNIT, reads=(Key(read),), pins=PINS) == expected
+    assert unit_key(UNIT, reads=FrozenList((Key(read),)), pins=PINS) == expected

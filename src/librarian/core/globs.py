@@ -1,9 +1,9 @@
 from enum import Enum, auto
 from fnmatch import fnmatchcase
 from typing import Final, assert_never
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList
+from std.collections import FrozenList, OrderedSequence
 
 from librarian.core.tree import SEPARATOR, normalized
 
@@ -27,20 +27,33 @@ def _widths(reading: Reading, *, count: int) -> range:
 
 
 def _matches(
-    pattern: Sequence[str], *, parts: Sequence[str], reading: Reading
+    pattern: OrderedSequence[str],
+    *,
+    parts: OrderedSequence[str],
+    reading: Reading,
 ) -> bool:
     match (pattern, parts):
         case ([], []):
             return True
         case ([first, *rest], _) if first == ANY_DEPTH:
+            remaining = FrozenList(rest)
             return any(
-                _matches(rest, parts=parts[start:], reading=reading)
+                _matches(
+                    remaining,
+                    parts=FrozenList(parts[start:]),
+                    reading=reading,
+                )
                 for start in range(len(parts) + 1)
             )
         case ([first, *rest], _):
+            remaining = FrozenList(rest)
             return any(
                 fnmatchcase(SEPARATOR.join(parts[:width]), first)
-                and _matches(rest, parts=parts[width:], reading=reading)
+                and _matches(
+                    remaining,
+                    parts=FrozenList(parts[width:]),
+                    reading=reading,
+                )
                 for width in _widths(reading, count=len(parts))
             )
         case _:
@@ -69,10 +82,15 @@ def _patterns(
 
 
 def globbed(
-    parts: Sequence[str], *, base: str, globs: Sequence[str], reading: Reading
+    parts: Iterable[str],
+    *,
+    base: str,
+    globs: Iterable[str],
+    reading: Reading,
 ) -> bool:
+    segments = FrozenList(parts)
     return any(
-        _matches(pattern, parts=parts, reading=reading)
+        _matches(pattern, parts=segments, reading=reading)
         for glob in globs
         for pattern in _patterns(glob, base=base, reading=reading)
     )

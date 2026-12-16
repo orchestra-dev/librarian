@@ -13,7 +13,7 @@ from tests.support import commit, init, stage, unrelated_branch, write_file
 
 
 def _checkout(repo: Path) -> Checkout:
-    found = Checkout.at(repo, environment=FrozenOrderedDict())
+    found = Checkout.at(repo, environment=FrozenOrderedDict[str, str]())
     assert found is not None
     return found
 

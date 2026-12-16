@@ -4,6 +4,7 @@ lazy from collections.abc import Callable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
+lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.languages import LanguageSpec, preorder, text
@@ -63,12 +64,14 @@ def _owned(
 ) -> Owned:
     symbols = declarations(FrozenList(parsed.symbols.values()))
     toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
-    return group(
-        FrozenList(
-            (owner.id if owner else toplevel, value)
-            for node in preorder(parsed.root)
-            if (value := found(node))
-            for owner in (innermost(symbols, position=start_of(node)),)
+    return FrozenOrderedDict.of(
+        group(
+            FrozenList(
+                (owner.id if owner else toplevel, value)
+                for node in preorder(parsed.root)
+                if (value := found(node))
+                for owner in (innermost(symbols, position=start_of(node)),)
+            )
         )
     )
 
@@ -106,7 +109,7 @@ def _position_source(node: Node, *, spec: LanguageSpec) -> str | None:
     return found if found in POSITION_SOURCES else None
 
 
-def position_readers(parsed: ParsedSource) -> FrozenOrderedSet[SymbolId]:
+def position_readers(parsed: ParsedSource) -> OrderedSet[SymbolId]:
     toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
     found = _owned(parsed, found=partial(_position_source, spec=parsed.spec))
     return FrozenOrderedSet(src for src in found if src != toplevel)

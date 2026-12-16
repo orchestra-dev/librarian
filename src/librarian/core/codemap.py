@@ -1,11 +1,17 @@
 from dataclasses import asdict
+from enum import Enum, auto
 from html import escape
 from json import dumps
 from pathlib import PurePosixPath
-from typing import Final, final, override
-lazy from collections.abc import Sequence
+from typing import Final, NewType, final, override
+lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 from std.record import record
 lazy from std.collections import OrderedSet
 
@@ -140,22 +146,41 @@ class NoMergeBase:
         return f"HEAD shares no history with {self.revision!r}"
 
 
+MapGroupId = NewType("MapGroupId", str)
+MapSymbolId = NewType("MapSymbolId", str)
+MapFile = NewType("MapFile", str)
+
+
+class MapRole(Enum):
+    CODE = auto()
+    TEST = auto()
+
+
+class MapLink(Enum):
+    EXACT = auto()
+    NAMED = auto()
+
+
 @final
 @record
 class MapGroup:
-    id: str
+    id: MapGroupId
     name: str
-    parent: str | None
+    parent: MapGroupId | None
 
 
 @final
 @record
 class MapSymbol:
-    id: str
+    id: MapSymbolId
     name: str
-    file: str
+    file: MapFile
     kind: str
-    test: bool
+    role: MapRole
+
+    @property
+    def test(self) -> bool:
+        return self.role is MapRole.TEST
 
 
 @final
@@ -164,7 +189,11 @@ class MapEdge:
     src: str
     dst: str
     kind: str
-    exact: bool
+    link: MapLink
+
+    @property
+    def exact(self) -> bool:
+        return self.link is MapLink.EXACT
 
 
 @final
@@ -193,12 +222,12 @@ class MapData:
     tests: FrozenList[str]
 
 
-def _parent(path: PurePosixPath) -> str | None:
+def _parent(path: PurePosixPath) -> MapGroupId | None:
     parent = str(path.parent)
-    return None if parent == CURRENT else parent
+    return None if parent == CURRENT else MapGroupId(parent)
 
 
-def _directories(files: Sequence[str]) -> FrozenList[str]:
+def _directories(files: OrderedSequence[str]) -> FrozenList[str]:
     return FrozenList(
         sorted(
             FrozenOrderedSet(
@@ -213,22 +242,23 @@ def _directories(files: Sequence[str]) -> FrozenList[str]:
 
 def _group(path: str) -> MapGroup:
     pure = PurePosixPath(path)
-    return MapGroup(id=path, name=pure.name, parent=_parent(pure))
+    return MapGroup(id=MapGroupId(path), name=pure.name, parent=_parent(pure))
 
 
-def groups(files: Sequence[str]) -> FrozenList[MapGroup]:
-    return FrozenList(map(_group, (*_directories(files), *files)))
+def groups(files: Iterable[str]) -> FrozenList[MapGroup]:
+    paths = FrozenList(files)
+    return FrozenList(map(_group, (*_directories(paths), *paths)))
 
 
-def _symbols(symbols: Sequence[Symbol]) -> FrozenList[MapSymbol]:
+def _symbols(symbols: OrderedSequence[Symbol]) -> OrderedSequence[MapSymbol]:
     tests = FrozenOrderedSet(affected_tests(symbols))
     return FrozenList(
         MapSymbol(
-            id=str(symbol.id),
+            id=MapSymbolId(str(symbol.id)),
             name=str(symbol.id.qualname),
-            file=str(symbol.id.path),
+            file=MapFile(str(symbol.id.path)),
             kind=kind_of(symbol).value,
-            test=symbol.id in tests,
+            role=MapRole.TEST if symbol.id in tests else MapRole.CODE,
         )
         for symbol in symbols
     )
@@ -239,7 +269,7 @@ def _drawn(edge: Edge, *, present: OrderedSet[SymbolId]) -> bool:
 
 
 def drawn_edges(
-    symbols: Sequence[Symbol], *, edges: Sequence[Edge]
+    symbols: OrderedSequence[Symbol], *, edges: OrderedSequence[Edge]
 ) -> FrozenList[Edge]:
     present = FrozenOrderedSet(symbol.id for symbol in symbols)
     return FrozenList(
@@ -253,19 +283,21 @@ def _by_distance(impact: Impact) -> FrozenList[tuple[SymbolId, int]]:
     return nearest_first(impact.reach)
 
 
-def map_edges(edges: Sequence[Edge]) -> FrozenList[MapEdge]:
+def map_edges(edges: OrderedSequence[Edge]) -> OrderedSequence[MapEdge]:
     return FrozenList(
         MapEdge(
             src=str(edge.src),
             dst=str(edge.dst),
             kind=edge.kind.value,
-            exact=edge.evidence is Evidence.SCIP,
+            link=MapLink.EXACT
+            if edge.evidence is Evidence.SCIP
+            else MapLink.NAMED,
         )
         for edge in edges
     )
 
 
-def _dependents(impact: Impact) -> FrozenList[MapHop]:
+def _dependents(impact: Impact) -> OrderedSequence[MapHop]:
     return FrozenList(
         MapHop(symbol=str(sid), hops=hops) for sid, hops in _by_distance(impact)
     )
@@ -279,19 +311,44 @@ def map_data(codemap: CodeMap) -> MapData:
     return MapData(
         base=codemap.base,
         groups=groups(files),
-        symbols=_symbols(symbols),
-        edges=map_edges(drawn_edges(symbols, edges=codemap.edges)),
+        symbols=FrozenList(_symbols(symbols)),
+        edges=FrozenList(map_edges(drawn_edges(symbols, edges=codemap.edges))),
         changes=FrozenList(
             MapChange(symbol=str(change.symbol_id), kind=change_label(change))
             for change in codemap.changes
         ),
-        dependents=_dependents(codemap.impact),
+        dependents=FrozenList(_dependents(codemap.impact)),
         tests=FrozenList(str(test) for test in codemap.impact.tests),
     )
 
 
 def embedded(data: MapData) -> str:
-    return dumps(asdict(data), separators=(",", ":")).replace("<", "\\u003c")
+    symbols = FrozenList(
+        FrozenOrderedDict((
+            ("id", symbol.id),
+            ("name", symbol.name),
+            ("file", symbol.file),
+            ("kind", symbol.kind),
+            ("test", symbol.test),
+        ))
+        for symbol in data.symbols
+    )
+    edges = FrozenList(
+        FrozenOrderedDict((
+            ("src", edge.src),
+            ("dst", edge.dst),
+            ("kind", edge.kind),
+            ("exact", edge.exact),
+        ))
+        for edge in data.edges
+    )
+    document = FrozenOrderedDict.of(asdict(data)) | FrozenOrderedDict((
+        ("symbols", symbols),
+        ("edges", edges),
+    ))
+    return dumps(document, separators=(",", ":"), default=dict).replace(
+        "<", "\\u003c"
+    )
 
 
 def _title(base: str | None) -> str:
@@ -323,7 +380,7 @@ def _code(text: str) -> str:
     return f"`{text.replace('`', '')}`"
 
 
-def _section(title: str, *, entries: Sequence[str]) -> str:
+def _section(title: str, *, entries: Iterable[str]) -> str:
     listed = "".join(f"- {entry}\n" for entry in entries) or "None.\n"
     return f"\n### {title}\n\n{listed}"
 

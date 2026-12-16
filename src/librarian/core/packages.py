@@ -1,10 +1,10 @@
 from itertools import accumulate
 from typing import Final, NewType, final, override
-lazy from collections.abc import Mapping
+lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedCollection
+lazy from std.collections import OrderedCollection, OrderedMapping
 
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
@@ -21,6 +21,7 @@ from librarian.core.tree import (
 )
 
 PackageName = NewType("PackageName", str)
+RelativePackagePath = NewType("RelativePackagePath", str)
 
 NO_NAMES: Final = FrozenOrderedSet[PackageName]()
 
@@ -53,7 +54,7 @@ NO_PACKAGES: Final = PackageGraph(
 @final
 @record
 class ByPath:
-    path: str
+    path: RelativePackagePath
 
 
 @final
@@ -136,7 +137,7 @@ def _resolve(
     requirement: Requirement,
     *,
     member: tuple[Manifest, Manifest],
-    packages: Mapping[PackageName, Package],
+    packages: OrderedMapping[PackageName, Package],
 ) -> Package | None:
     manifest, root = member
     match (requirement, root.workspace):
@@ -177,16 +178,14 @@ def _package(manifest: Manifest, *, tree: FileTree) -> Package | None:
 def _depends(
     member: tuple[Manifest, Manifest],
     *,
-    packages: Mapping[PackageName, Package],
-) -> FrozenOrderedSet[PackageName]:
+    packages: OrderedMapping[PackageName, Package],
+) -> Iterator[PackageName]:
     manifest, _ = member
     found = (
         _resolve(requirement, member=member, packages=packages)
         for requirement in manifest.requires
     )
-    return FrozenOrderedSet(
-        package.name for package in found if package is not None
-    )
+    yield from (package.name for package in found if package is not None)
 
 
 def package_graph(
@@ -211,14 +210,19 @@ def package_graph(
     return next(duplicates, None) or PackageGraph(
         packages=packages,
         depends=FrozenOrderedDict(
-            (package.name, _depends(member, packages=packages))
+            (
+                package.name,
+                FrozenOrderedSet(_depends(member, packages=packages)),
+            )
             for package, member in members.items()
         ),
     )
 
 
 def _owners(
-    path: RepoPath, *, roots: Mapping[RepoPath, FrozenOrderedSet[PackageName]]
+    path: RepoPath,
+    *,
+    roots: OrderedMapping[RepoPath, FrozenOrderedSet[PackageName]],
 ) -> FrozenOrderedSet[PackageName]:
     enclosing = accumulate(path.parts[:-1], RepoPath.child, initial=ROOT)
     match FrozenList(
@@ -232,7 +236,7 @@ def _owners(
 
 def owners(
     packages: PackageGraph, *, tree: FileTree
-) -> FrozenOrderedDict[File, FrozenOrderedSet[PackageName]]:
+) -> OrderedMapping[File, FrozenOrderedSet[PackageName]]:
     roots = group(
         FrozenList(
             (package.root.path, name)

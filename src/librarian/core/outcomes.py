@@ -1,5 +1,5 @@
 from typing import final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
@@ -54,12 +54,13 @@ class NonDeterministic:
 type Noted = Observed | NonDeterministic
 
 
-def agreed(observed: Sequence[Observed]) -> Noted | None:
-    outcomes = FrozenOrderedSet(each.outcome for each in observed)
-    match observed:
+def agreed(observed: Iterable[Observed]) -> Noted | None:
+    listed = FrozenList(observed)
+    outcomes = FrozenOrderedSet(each.outcome for each in listed)
+    match listed:
         case []:
             return None
         case [first, *_] if len(outcomes) == 1:
             return first
         case _:
-            return NonDeterministic(observed=FrozenList(observed))
+            return NonDeterministic(observed=listed)
