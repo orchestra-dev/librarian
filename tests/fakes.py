@@ -32,7 +32,7 @@ from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
-from librarian.core.indexers import IndexPlan
+from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
@@ -88,6 +88,12 @@ lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import WriteRequest
 lazy from librarian.shell.process_environment import EnvironmentVariables
+
+
+def configured(steps: Iterable[str]) -> Commands | Disabled:
+    commands = FrozenList(steps)
+    return Commands(steps=commands) if commands else Disabled()
+
 
 ALLOWED: Final = Decision(
     status=DecisionStatus.ALLOWED,
@@ -658,7 +664,7 @@ class FakeGraph:
 
     def __init__(self) -> None:
         self._stamp: str | None = None
-        self._environment: Environment | None = None
+        self._environment: tuple[Digest, Environment] | None = None
         self._edges: FrozenList[Edge] = FrozenList()
         self._files: FrozenOrderedDict[str, ReadFile] = FrozenOrderedDict()
         self._recordings: FrozenOrderedDict[RepoPath, Recording] = (
@@ -753,16 +759,20 @@ class FakeGraph:
         )
 
     def environment(
-        self, listing: Iterable[str], *, scan: Callable[[], Environment]
+        self,
+        listing: Iterable[str],
+        *,
+        digest: Digest,
+        scan: Callable[[], Environment],
     ) -> Environment:
         match self._environment:
-            case Environment(listing=kept) as found if kept == FrozenList(
-                listing
+            case (kept, found) if (
+                kept == digest and found.listing == FrozenList(listing)
             ):
                 return found
             case _:
                 scanned = scan()
-                self._environment = scanned
+                self._environment = (digest, scanned)
                 return scanned
 
     def synced(self) -> Synced:

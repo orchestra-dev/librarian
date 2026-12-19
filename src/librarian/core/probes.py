@@ -12,12 +12,14 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 from librarian.core.imports import CURRENT, search_roots
 from librarian.core.keys import Key
 from librarian.core.selection import PACKAGE_INIT
+from librarian.core.settings import LOCKFILES
 from librarian.core.tree import ROOT, Directory, RepoPath, Segment
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.imports import ModuleLayout
 lazy from librarian.core.keys import Snapshot
 lazy from librarian.core.symbols import SymbolId
 
+LOCK_NAMES: Final = FrozenOrderedSet(Segment(name) for name in LOCKFILES)
 MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
 NO_SHADOWS: Final = FrozenOrderedDict[RepoPath, FrozenList[RepoPath]]()

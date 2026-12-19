@@ -16,6 +16,7 @@ from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
+from librarian.core.indexers import IndexerPin
 from librarian.core.keys import KEY_FORMAT, NoIndex, Pins, Version
 from librarian.core.languages import parser_for
 from librarian.core.recordings import CaseRecording, ModuleRecording
@@ -42,7 +43,7 @@ PINS: Final = Pins(
     librarian=Version("0.1.0"),
     python=None,
     interpreter=None,
-    indexers=FrozenList(("indexer@1",)),
+    indexers=FrozenList((IndexerPin(name="indexer", version="1"),)),
     index=NoIndex(),
 )
 BILLING: Final = '''\

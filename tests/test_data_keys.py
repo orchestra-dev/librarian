@@ -229,7 +229,7 @@ def test_a_path_resolves_from_a_parent_of_its_file() -> None:
 
 
 def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
-    added = "tests/fixtures/new/rates.json"
+    added = "tests/fixtures/new/novel.json"
     quoting = (TESTS, TESTS_TEXT.replace("1 == 1", f'"{added}"'))
     snapshot = _snapshot(quoting)
     before, after = _keys(snapshot), _keys(_snapshot(quoting, (added, "{}")))
@@ -243,6 +243,22 @@ def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
     assert any(
         isinstance(read, Probe) and repo_path(added) in read.paths
         for read in reads
+    )
+
+
+def test_a_test_probes_an_unseen_name_from_a_parent_directory() -> None:
+    added = "tests/fixtures/unseen.csv"
+    quoting = (TESTS, TESTS_TEXT.replace("1 == 1", '"fixtures/unseen.csv"'))
+    snapshot = _snapshot(quoting)
+    unit = _test(snapshot, "test_plain")
+    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    assert isinstance(reads, FrozenList)
+    assert repo_path(added) in FrozenOrderedSet(
+        path for read in reads if isinstance(read, Probe) for path in read.paths
+    )
+    unrelated = _snapshot(quoting, ("tests/fixtures/sub/unseen.csv", ""))
+    assert entry(_keys(snapshot), "test_plain") == entry(
+        _keys(unrelated), "test_plain"
     )
 
 

@@ -27,6 +27,7 @@ from librarian.core.units import (
     Unit,
 )
 from librarian.shell.infrastructure.graph import GraphStore
+from tests.examples import BILLING_FILES
 from tests.recorded import (
     RECORDED_STAMP,
     RecordedRepo,
@@ -38,7 +39,6 @@ from tests.support import PINS, repo_path, written
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.units import Reach
 
-REPO: Final = "billing"
 CALLER: Final = "invoice.rs"
 SAME_NAMED: Final = "elsewhere.rs"
 CALLING: Final = FrozenOrderedDict((
@@ -83,7 +83,8 @@ def _file_units(file: File, *, snapshot: Snapshot) -> Iterator[Unit]:
 def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
     graph = GraphStore.open(db)
     _ = graph.load_index(
-        RECORDED_STAMP, contents=partial(recorded_contents, REPO, sources)
+        RECORDED_STAMP,
+        contents=partial(recorded_contents, BILLING_FILES, sources),
     )
     _ = stored(graph, sources)
     tree = file_tree(
@@ -124,7 +125,10 @@ def _keys(
 def test_a_same_named_symbol_changes_no_key_outside_its_file(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict((*repo_sources(REPO).items(), *CALLING.items()))
+    sources = FrozenOrderedDict((
+        *repo_sources(BILLING_FILES).items(),
+        *CALLING.items(),
+    ))
     before = _keys(tmp_path / "before.db", sources)
     after = _keys(
         tmp_path / "after.db",
@@ -141,7 +145,10 @@ def test_a_same_named_symbol_changes_no_key_outside_its_file(
 def test_a_file_without_an_index_leaves_its_interface_unkeyable(
     tmp_path: Path,
 ) -> None:
-    sources = FrozenOrderedDict((*repo_sources(REPO).items(), *CALLING.items()))
+    sources = FrozenOrderedDict((
+        *repo_sources(BILLING_FILES).items(),
+        *CALLING.items(),
+    ))
     snapshot = _snapshot(tmp_path / "graph.db", sources)
     file = snapshot.tree.file(repo_path(CALLER))
     assert isinstance(file, File)
@@ -156,7 +163,10 @@ def test_a_file_without_an_index_leaves_its_interface_unkeyable(
 
 
 def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
-    sources = FrozenOrderedDict((*repo_sources(REPO).items(), *CALLING.items()))
+    sources = FrozenOrderedDict((
+        *repo_sources(BILLING_FILES).items(),
+        *CALLING.items(),
+    ))
     snapshot = _snapshot(tmp_path / "graph.db", sources)
     path = repo_path(CALLER)
     file = snapshot.tree.file(path)

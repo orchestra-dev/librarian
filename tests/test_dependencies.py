@@ -28,6 +28,7 @@ from librarian.core.dependencies import (
     dependencies,
     environment_digest,
 )
+from librarian.core.edges import ALL_KINDS
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
 from librarian.core.keys import NO_VERSIONS, Snapshot, Unlocked, Version
 from librarian.core.lockfiles import DistributionFile
@@ -319,6 +320,7 @@ def _snapshot(found: Librarian) -> Snapshot:
 def _reach(start: SymbolId, *, snapshot: Snapshot) -> Closure:
     return Closure(
         step=Uses(
+            kinds=ALL_KINDS,
             of=One(symbol=entry(snapshot.graph.by_id, start)),
             within=all_symbols(snapshot.tree),
         )
@@ -833,6 +835,7 @@ def _checked(start: SymbolId, *, snapshot: Snapshot) -> str:
     scope = One(symbol=entry(snapshot.graph.by_id, start))
     unit = Closure(
         step=Uses(
+            kinds=ALL_KINDS,
             of=Union(
                 parts=FrozenList((
                     scope,

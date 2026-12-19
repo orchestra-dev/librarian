@@ -2,17 +2,16 @@ import sys
 from asyncio import to_thread
 from os import environ
 from pathlib import Path
-from shutil import copyfile
 from tempfile import TemporaryDirectory
-from typing import Final
+from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
 from pygit2 import Signature, init_repository
-from std.collections import FrozenList
+from std.collections import FrozenList, OrderedMapping
 from std.effect import effect, threaded
 from std.result import Ok, value
 
-from librarian.core.indexers import TsconfigPresence, UvLockPresence, plan
+from librarian.core.indexers import IndexerPin, detected
 from librarian.core.scip import fields
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
@@ -21,19 +20,26 @@ from librarian.shell.infrastructure.index import (
 )
 from librarian.shell.runtime import run
 from tools.recordings import (
-    INDEXES,
     RECORDING,
     REPOS,
     Recording,
-    Tool,
+    recording_files,
     repo_digest,
-    repo_files,
+    sources_of,
 )
 
 METADATA: Final = 1
 TOOL_INFO: Final = 2
 TOOL_NAME: Final = 1
 TOOL_VERSION: Final = 2
+
+
+@final
+class IncompleteRecordingError(RuntimeError):
+    def __init__(self, repo: str) -> None:
+        super().__init__(
+            f"{repo} did not report one indexer per planned command"
+        )
 
 
 def _texts(data: bytes, *numbers: int) -> Iterator[bytes]:
@@ -44,15 +50,15 @@ def _texts(data: bytes, *numbers: int) -> Iterator[bytes]:
     )
 
 
-def _tool(info: bytes) -> Tool:
+def _tool(info: bytes) -> IndexerPin:
     name = _texts(info, TOOL_NAME)
     version = _texts(info, TOOL_VERSION)
-    return Tool(
+    return IndexerPin(
         name=b"".join(name).decode(), version=b"".join(version).decode()
     )
 
 
-def _tools(index: bytes) -> Iterator[Tool]:
+def _tools(index: bytes) -> Iterator[IndexerPin]:
     return (
         _tool(info)
         for metadata in _texts(index, METADATA)
@@ -71,34 +77,19 @@ def _committed(root: Path) -> None:
 
 
 @effect
-async def _copy(repo: Path, *, root: Path, files: Iterable[str]) -> Ok[None]:
-    for name in files:
+async def _copy(root: Path, sources: OrderedMapping[str, bytes]) -> Ok[None]:
+    for name, content in sources.items():
         await to_thread((root / name).parent.mkdir, parents=True, exist_ok=True)
-        _ = await to_thread(copyfile, repo / name, root / name)
+        _ = await to_thread((root / name).write_bytes, content)
     return Ok(None)
 
 
 def _record(repo: Path, *, scratch: Path) -> None:
     root = scratch / repo.name
-    files = FrozenList(
-        path.relative_to(repo).as_posix() for path in repo_files(repo)
-    )
-    value(run(_copy(repo, root=root, files=files)))
+    sources = sources_of(repo)
+    value(run(_copy(root, sources)))
     _committed(root)
-    chosen = plan(
-        files,
-        project=repo.name,
-        has_tsconfig=(
-            TsconfigPresence.PRESENT
-            if (root / "tsconfig.json").exists()
-            else TsconfigPresence.ABSENT
-        ),
-        has_uv_lock=(
-            UvLockPresence.PRESENT
-            if (root / "uv.lock").exists()
-            else UvLockPresence.ABSENT
-        ),
-    )
+    chosen = detected(FrozenList(sources), project=repo.name)
     output = scratch / "index.scip"
     ProcessIndexer.beside(
         root / ".git" / "librarian" / "graph.db",
@@ -106,14 +97,18 @@ def _record(repo: Path, *, scratch: Path) -> None:
         venv=scratch / "venv",
     ).index(root, plan=chosen, output=output)
     index = output.read_bytes()
+    indexers = FrozenList(_tools(index))
+    if not chosen.commands or len(chosen.commands) != len(indexers):
+        raise IncompleteRecordingError(repo.name)
     recording = Recording(
-        repo=repo_digest(repo),
-        commands=chosen.commands,
-        indexers=FrozenList(_tools(index)),
+        repo=repo_digest(sources),
+        plan=chosen,
+        indexers=indexers,
     )
-    INDEXES.mkdir(parents=True, exist_ok=True)
-    _ = (INDEXES / f"{repo.name}.scip").write_bytes(index)
-    _ = (INDEXES / f"{repo.name}.json").write_bytes(
+    files = recording_files(repo)
+    files.index.parent.mkdir(parents=True, exist_ok=True)
+    _ = files.index.write_bytes(index)
+    _ = files.metadata.write_bytes(
         RECORDING.dump_json(recording, indent=2) + b"\n"
     )
 

@@ -23,7 +23,6 @@ from shlex import quote, split
 from shutil import rmtree
 from sqlite3 import DatabaseError
 from stat import S_ISREG
-from struct import pack
 from subprocess import SubprocessError
 from sys import executable
 from typing import Annotated, Final, Protocol, assert_never, final, override
@@ -55,7 +54,7 @@ from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.dependencies import Dependency, merged, mounted
-from librarian.core.digests import Digest, chunks_digest
+from librarian.core.digests import Digest, chunks_digest, source_chunks
 from librarian.core.graph import NO_INDEX
 from librarian.core.implicit import (
     Access,
@@ -80,6 +79,7 @@ from librarian.core.indexers import (
     UNNAMED,
     UV_ENVIRONMENT,
     FailedBuild,
+    IndexerPin,
     JavaScript,
     dependency_identity,
     dependency_plan,
@@ -139,7 +139,7 @@ type DocumentReader = Callable[[bytes], Decoded[Document]]
 
 DOCUMENT: Final = TypeAdapter(Document)
 PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
-TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
+TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v2 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
 
 
 def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
@@ -157,7 +157,7 @@ def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
 def _validated_document(db: Connection, *, digest: bytes) -> Document | None:
     row = PAYLOAD.validate_python(
         db.execute(
-            "SELECT payload FROM scip_documents_v1 WHERE digest = ?",
+            "SELECT payload FROM scip_documents_v2 WHERE digest = ?",
             (digest,),
         ).fetchone()
     )
@@ -177,7 +177,7 @@ def _read_document(
     found = decode(data)
     if isinstance(found, Ok):
         _ = db.execute(
-            "INSERT OR REPLACE INTO scip_documents_v1 VALUES (?, ?)",
+            "INSERT OR REPLACE INTO scip_documents_v2 VALUES (?, ?)",
             (digest, DOCUMENT.dump_json(found.value)),
         )
     return found
@@ -501,7 +501,9 @@ LOCK: Final = "index.lock"
 DEPENDENCY_CACHE: Final = "librarian/deps"
 INDEXER_CACHE: Final = "librarian/indexers"
 NPM_CACHE: Final = "npm_config_cache"
-SHARED_PINS: Final = FrozenOrderedSet((SCIP_PYTHON, SCIP_TYPESCRIPT))
+SHARED_PINS: Final = FrozenOrderedDict(
+    (str(pin), pin) for pin in (SCIP_PYTHON, SCIP_TYPESCRIPT)
+)
 NPM_BIN: Final = PurePosixPath("node_modules/.bin")
 NPM_INSTALL: Final = (
     "npm install --no-save --no-audit --no-fund --loglevel=error --prefix"
@@ -637,7 +639,7 @@ class Indexer(Protocol):
     ) -> None: ...
 
 
-type Install = Callable[[str, Path], None]
+type Install = Callable[[IndexerPin, Path], None]
 
 
 def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
@@ -651,9 +653,13 @@ def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
     )
 
 
-def npm_install(spec: str, into: Path) -> None:
+def npm_install(spec: IndexerPin, into: Path) -> None:
     downloads = into / NPM_DOWNLOADS
-    _npm((*split(NPM_INSTALL), str(into), spec), cwd=into, downloads=downloads)
+    _npm(
+        (*split(NPM_INSTALL), str(into), str(spec)),
+        cwd=into,
+        downloads=downloads,
+    )
     _clean_tree(downloads)
 
 
@@ -701,35 +707,32 @@ def _patch_source(source: Path) -> None:
 def _bundled(built: Path, *, into: Path) -> None:
     package = into / SCIP_PYTHON_PACKAGE
     package.mkdir(parents=True)
-    _ = FrozenList(
-        (built / part).rename(package / part) for part in SCIP_PYTHON_BUNDLE
-    )
+    for part in SCIP_PYTHON_BUNDLE:
+        _ = (built / part).rename(package / part)
     (package / "index.js").chmod(EXECUTABLE)
     entry = into / SCIP_PYTHON_ENTRY
     entry.parent.mkdir(parents=True)
     entry.symlink_to(Path("..", SCIP_PYTHON_PACKAGE.name, "index.js"))
 
 
-def build_scip_python(_spec: str, into: Path) -> None:
+def build_scip_python(_spec: IndexerPin, into: Path) -> None:
     source = into / SCIP_PYTHON_SOURCE
     downloads = into / NPM_DOWNLOADS
     _patched_source(source)
-    _ = FrozenList(
+    for part in SCIP_PYTHON_WORKSPACES:
         _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
-        for part in SCIP_PYTHON_WORKSPACES
-    )
     _npm(split(WEBPACK), cwd=source / SCIP_PYTHON_BUILT, downloads=downloads)
     _bundled(source / SCIP_PYTHON_BUILT, into=into)
     value(run(threaded(partial(rmtree, source))))
     _clean_tree(downloads)
 
 
-BUILDS: Final = FrozenOrderedDict[str, Install]((
+BUILDS: Final = FrozenOrderedDict[IndexerPin, Install]((
     (SCIP_PYTHON, build_scip_python),
 ))
 
 
-def pinned_install(spec: str, into: Path) -> None:
+def pinned_install(spec: IndexerPin, into: Path) -> None:
     BUILDS.get(spec, npm_install)(spec, into)
 
 
@@ -777,10 +780,9 @@ class SharedInstalls:
     def __hash__(self) -> int:
         return hash((self.path, self.install))
 
-    def tool(self, spec: str) -> Path:
-        package, _, version = spec.rpartition("@")
-        name = PurePosixPath(package).name
-        target = self.path / name / version
+    def tool(self, spec: IndexerPin) -> Path:
+        name = PurePosixPath(spec.name).name
+        target = self.path / name / spec.version
         if not value(run(threaded(target.is_dir))):
             with _staging(target) as staging:
                 self.install(spec, staging)
@@ -840,9 +842,9 @@ class ProcessIndexer:
     def _resolved(self, arguments: OrderedSequence[str]) -> FrozenList[str]:
         match arguments:
             case ["npx", "--yes", spec, *rest] | [spec, *rest] if (
-                spec in SHARED_PINS
-            ):
-                return FrozenList((str(self.installs.tool(spec)), *rest))
+                pin := SHARED_PINS.get(spec)
+            ) is not None:
+                return FrozenList((str(self.installs.tool(pin)), *rest))
             case [first, *rest]:
                 return FrozenList((first, *self._resolved(FrozenList(rest))))
             case _:
@@ -945,9 +947,8 @@ class ProcessIndexer:
         output: Path,
         prepared: PythonEnvironment | None = None,
     ) -> None:
-        _ = FrozenList(
-            self._prepare(command, root=root) for command in plan.setup
-        )
+        for command in plan.setup:
+            self._prepare(command, root=root)
         environment = (
             prepared
             if prepared is not None
@@ -972,7 +973,8 @@ class ProcessIndexer:
                 )
             )
         )
-        _ = FrozenList(part.unlink() for part in parts)
+        for part in parts:
+            part.unlink()
 
     def index(self, root: Path, *, plan: IndexPlan, output: Path) -> None:
         self.index_target(
@@ -1021,12 +1023,6 @@ def dependency_cache(environment: EnvironmentVariables) -> Path:
 
 def indexer_cache(environment: EnvironmentVariables) -> Path:
     return cache_home(environment) / INDEXER_CACHE
-
-
-def _source_chunks(path: str, *, data: bytes | None) -> FrozenList[bytes]:
-    name = path.encode()
-    size = len(data) if data is not None else -1
-    return FrozenList((pack(">Qq", len(name), size), name, data or b""))
 
 
 def _ordered_files(dependency: Dependency) -> Dependency:
@@ -1176,9 +1172,7 @@ class DependencyIndexes:
                     (
                         chunk
                         for path in installed.files
-                        for chunk in _source_chunks(
-                            path, data=sources.get(path)
-                        )
+                        for chunk in source_chunks(path, data=sources.get(path))
                     ),
                 )
             ),
@@ -1419,7 +1413,7 @@ class IndexFiles:
                 read=partial(_read_document, db=db, decode=decode),
             )
             _ = db.execute(
-                "DELETE FROM scip_documents_v1 WHERE digest NOT IN (SELECT digest FROM used)"
+                "DELETE FROM scip_documents_v2 WHERE digest NOT IN (SELECT digest FROM used)"
             )
             return loaded
 
@@ -1567,19 +1561,21 @@ class IndexFiles:
         indexer: Indexer,
         taken: BuildSources,
     ) -> Build:
-        staging = self.path.with_suffix(".tmp")
-        attempted = (
-            catching(OSError, SubprocessError)(indexer.index)(
-                root, plan=plan, output=staging
+        with _staging(self.path) as work:
+            staging = work / STAGING
+            attempted = (
+                catching(OSError, SubprocessError)(indexer.index)(
+                    root, plan=plan, output=staging
+                )
+                if plan.commands
+                else run(write_bytes(staging, b""))
             )
-            if plan.commands
-            else run(write_bytes(staging, b""))
-        )
-        if isinstance(attempted, Err):
-            return self._failure(
-                FailedBuild(commit=taken.commit, commands=plan.commands)
-            )
-        _ = staging.replace(self.path)
+            if isinstance(attempted, Err) or isinstance(
+                run(renamed(staging, to=self.path)), Err
+            ):
+                return self._failure(
+                    FailedBuild(commit=taken.commit, commands=plan.commands)
+                )
         _ = self.paths.dependencies_path.write_bytes(
             self._mounted(root, indexer=indexer, taken=taken)
         )

@@ -8,6 +8,7 @@ lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols
 from librarian.core.digests import Digest
+from librarian.core.edges import ALL_KINDS
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -282,7 +283,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     keys = _opened(application)
     edited = replace(application, stored=_synced("9z"))
     refreshed = Keys(
-        session=keys.session, synced=keys.synced, librarian=edited
+        session=keys.session, synced=keys.synced, application=edited
     ).refreshed()
     assert application.log.calls == FrozenList((
         *OPENING,
@@ -299,7 +300,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     ))
     assert isinstance(refreshed, Keys)
     assert refreshed.session == keys.session
-    assert refreshed.librarian is edited
+    assert refreshed.application is edited
     assert refreshed.synced == _synced("9z")
 
 
@@ -316,7 +317,7 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     _ = Keys(
         session=keys.session,
         synced=keys.synced,
-        librarian=replace(application, stored=grown),
+        application=replace(application, stored=grown),
     ).refreshed()
     assert application.log.calls == FrozenList((*OPENING, *OPENING))
 
@@ -434,7 +435,9 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
         (
             "signatures",
             Read(
-                selection=Uses(of=own, within=keys.all_symbols),
+                selection=Uses(
+                    kinds=ALL_KINDS, of=own, within=keys.all_symbols
+                ),
                 aspect=Aspect.SIGNATURE,
             ),
         ),

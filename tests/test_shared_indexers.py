@@ -13,6 +13,7 @@ from librarian.core.indexers import (
     SCIP_PYTHON_PATCH,
     SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
+    IndexerPin,
     IndexPlan,
 )
 from librarian.shell.infrastructure.index import (
@@ -26,7 +27,7 @@ from librarian.shell.infrastructure.shared.processes import Process
 PATCHED: Final = f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
 OTHER_PATCH: Final = "0" * 64
 REPATCHED: Final = f"{SCIP_PYTHON_TAG}-{OTHER_PATCH}"
-BUMPED: Final = f"scip-python@{REPATCHED}"
+BUMPED: Final = replace(SCIP_PYTHON, version=REPATCHED)
 
 
 @final
@@ -34,11 +35,10 @@ BUMPED: Final = f"scip-python@{REPATCHED}"
 class CountingInstaller:
     journal: Path
 
-    def __call__(self, spec: str, into: Path) -> None:
+    def __call__(self, spec: IndexerPin, into: Path) -> None:
         with self.journal.open("a", encoding="utf-8") as journal:
-            _ = journal.write(spec + "\n")
-        package, _, _ = spec.rpartition("@")
-        *_, name = package.rpartition("/")
+            _ = journal.write(f"{spec}\n")
+        name = Path(spec.name).name
         tool = into / "node_modules" / ".bin" / name
         tool.parent.mkdir(parents=True)
         tool.touch()
@@ -52,7 +52,7 @@ class CountingInstaller:
 @final
 @record
 class Interrupted:
-    def __call__(self, spec: str, into: Path) -> None:
+    def __call__(self, spec: IndexerPin, into: Path) -> None:
         (into / "node_modules").mkdir()
         raise KeyboardInterrupt(spec)
 
@@ -97,7 +97,10 @@ def test_two_repositories_with_the_same_pins_install_once(
     second = SharedInstalls(path=shared, install=installer)
     assert first.tool(SCIP_PYTHON) == second.tool(SCIP_PYTHON)
     assert second.tool(SCIP_TYPESCRIPT).exists()
-    assert installer.installs() == FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT))
+    assert installer.installs() == FrozenList((
+        str(SCIP_PYTHON),
+        str(SCIP_TYPESCRIPT),
+    ))
 
 
 def test_an_install_is_kept_per_indexer_and_version(tmp_path: Path) -> None:
@@ -128,7 +131,7 @@ def test_an_interrupted_install_is_not_used_and_installs_again(
         .tool(SCIP_PYTHON)
         .exists()
     )
-    assert installer.installs() == FrozenList((SCIP_PYTHON,))
+    assert installer.installs() == FrozenList((str(SCIP_PYTHON),))
 
 
 def test_a_lost_rename_uses_the_winners_install(tmp_path: Path) -> None:
@@ -137,7 +140,7 @@ def test_a_lost_rename_uses_the_winners_install(tmp_path: Path) -> None:
     loser = SharedInstalls(path=shared, install=winner)
     target = shared / "scip-python" / PATCHED
 
-    def racing(spec: str, into: Path) -> None:
+    def racing(spec: IndexerPin, into: Path) -> None:
         winner(spec, into)
         winner(spec, target)
 
@@ -156,9 +159,9 @@ def test_bumping_one_pin_installs_only_that_one(tmp_path: Path) -> None:
     _ = installs.tool(BUMPED)
     _ = installs.tool(SCIP_TYPESCRIPT)
     assert installer.installs() == FrozenList((
-        SCIP_PYTHON,
-        SCIP_TYPESCRIPT,
-        BUMPED,
+        str(SCIP_PYTHON),
+        str(SCIP_TYPESCRIPT),
+        str(BUMPED),
     ))
     versions = (tmp_path / "shared" / "scip-python").iterdir()
     assert sorted(path.name for path in versions) == sorted((
@@ -193,7 +196,7 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
             "index.scip",
             "scip-python",
         ]
-    assert installer.installs() == FrozenList((SCIP_TYPESCRIPT,))
+    assert installer.installs() == FrozenList((str(SCIP_TYPESCRIPT),))
     started = (tmp_path / "started").read_text(encoding="utf-8").splitlines()
     heads = (line.partition(" --output") for line in started)
     assert [head for head, _, _ in heads] == [
@@ -212,5 +215,5 @@ def test_the_shared_installs_follow_the_user_cache(tmp_path: Path) -> None:
 
 def test_the_python_pin_names_the_tag_and_the_patch_it_builds() -> None:
     assert sha256(scip_python_patch()).hexdigest() == SCIP_PYTHON_PATCH
-    assert f"scip-python@{PATCHED}" == SCIP_PYTHON
+    assert f"scip-python@{PATCHED}" == str(SCIP_PYTHON)
     assert SCIP_PYTHON in INDEXER_PINS

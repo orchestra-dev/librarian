@@ -8,7 +8,7 @@ lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.collection import collected_name
 from librarian.core.digests import Digest
-from librarian.core.edges import EdgeKind, of_kinds
+from librarian.core.edges import ALL_KINDS, EdgeKind, of_kinds
 from librarian.core.grouping import group
 from librarian.core.holds import Aspect, Read
 from librarian.core.selection import (
@@ -275,7 +275,11 @@ def ran_by(by: Started, *, starts: Iterable[Start]) -> OrderedSet[SymbolId]:
 
 
 def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
-    uses = Uses(of=Defines(of=Exactly(file=test)), within=all_symbols(tree))
+    uses = Uses(
+        kinds=ALL_KINDS,
+        of=Defines(of=Exactly(file=test)),
+        within=all_symbols(tree),
+    )
     return FrozenList((
         Read(selection=Exactly(file=test), aspect=Aspect.BODY),
         Read(selection=Closure(step=uses), aspect=Aspect.BODY),

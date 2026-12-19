@@ -288,6 +288,8 @@ def dependency_refused(
         for each in wanted
         if each.name not in indexes
     )
+    if unindexed := next(missing, None):
+        return unindexed
     hashes = FrozenOrderedDict(
         (snap.path, snap.hash)
         for meta in indexes.values()
@@ -308,14 +310,11 @@ def dependency_refused(
         )
     )
     return next(
-        missing,
-        next(
-            (
-                DependencyBehind(package=package, paths=FrozenList(paths))
-                for package, paths in behind.items()
-            ),
-            None,
+        (
+            DependencyBehind(package=package, paths=FrozenList(paths))
+            for package, paths in behind.items()
         ),
+        None,
     )
 
 

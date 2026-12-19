@@ -1347,10 +1347,10 @@ def _resolved_rows(db: Connection) -> ImportRows:
 
 
 def _environment(
-    db: Connection, *, listing: OrderedSequence[str]
+    db: Connection, *, listing: OrderedSequence[str], digest: Digest
 ) -> Environment | None:
     plugins = _meta(db, key="plugins")
-    if _meta(db, key="environment") != dumps(listing) or plugins is None:
+    if _meta(db, key="environment") != digest or plugins is None:
         return None
     modules = fetch(
         db,
@@ -1366,7 +1366,9 @@ def _environment(
     )
 
 
-def _keep_environment(db: Connection, *, environment: Environment) -> None:
+def _keep_environment(
+    db: Connection, *, environment: Environment, digest: Digest
+) -> None:
     _ = db.execute("DELETE FROM graph_modules")
     _ = db.executemany(
         "INSERT INTO graph_modules VALUES (?, ?)",
@@ -1377,7 +1379,7 @@ def _keep_environment(db: Connection, *, environment: Environment) -> None:
         ),
     )
     _set_meta(db, key="plugins", value=dumps(FrozenList(environment.plugins)))
-    _set_meta(db, key="environment", value=dumps(environment.listing))
+    _set_meta(db, key="environment", value=digest)
 
 
 def _case_name(case: CaseRecording) -> str:
@@ -1635,13 +1637,17 @@ class GraphStore:
             return _resolved_rows(db)
 
     def environment(
-        self, listing: Iterable[str], *, scan: Callable[[], Environment]
+        self,
+        listing: Iterable[str],
+        *,
+        digest: Digest,
+        scan: Callable[[], Environment],
     ) -> Environment:
         with transaction(self.path) as db:
-            match _environment(db, listing=FrozenList(listing)):
+            match _environment(db, listing=FrozenList(listing), digest=digest):
                 case None:
                     scanned = scan()
-                    _keep_environment(db, environment=scanned)
+                    _keep_environment(db, environment=scanned, digest=digest)
                     return scanned
                 case kept:
                     return kept

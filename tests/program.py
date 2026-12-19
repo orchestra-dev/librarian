@@ -20,7 +20,7 @@ from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles
 from librarian.shell.interfaces.rebuild.command import main
-from tests.fakes import EMPTY_INDEX, CallLog
+from tests.fakes import EMPTY_INDEX, CallLog, configured
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import TESTS, stage
 lazy from librarian.core.symbols import SymbolId
@@ -49,7 +49,7 @@ class InProcessLaunch:
             found,
             index=replace(found.index, launch=self),
             indexer=self.indexer,
-            index_commands=self.commands,
+            indexers=configured(self.commands),
         )
 
     def __call__(self, detached: Detached) -> None:

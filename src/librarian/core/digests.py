@@ -2,6 +2,7 @@ from enum import StrEnum, auto
 from functools import lru_cache
 from hashlib import sha1, sha256
 from operator import attrgetter
+from struct import pack
 from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Iterable
 
@@ -57,6 +58,12 @@ def chunks_digest(chunks: Iterable[bytes]) -> Digest:
     for chunk in chunks:
         digest.update(chunk)
     return Digest(digest.hexdigest())
+
+
+def source_chunks(path: str, *, data: bytes | None) -> FrozenList[bytes]:
+    name = path.encode()
+    size = len(data) if data is not None else -1
+    return FrozenList((pack(">Qq", len(name), size), name, data or b""))
 
 
 def blob_id(data: bytes) -> Digest:

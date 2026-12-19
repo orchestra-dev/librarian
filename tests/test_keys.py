@@ -19,13 +19,16 @@ from librarian.core.holds import (
     fingerprint,
     unit_key,
 )
+from librarian.core.indexers import IndexerPin
 from librarian.core.keys import (
     KEY_FORMAT,
     Indexed,
     Interpreter,
+    Invocation,
     Key,
     Pins,
     Snapshot,
+    Threading,
     Version,
 )
 from librarian.core.selection import (
@@ -36,12 +39,17 @@ from librarian.core.selection import (
     Union,
     import_graph,
 )
-from librarian.core.tree import InvalidPath, Language, RepoPath, file_tree
+from librarian.core.tree import (
+    InvalidPath,
+    Language,
+    RepoPath,
+    classify,
+    file_tree,
+)
 from librarian.core.units import (
     UNSTATED,
     Check,
     Composed,
-    Invocation,
     Local,
     RuleId,
     RuleTool,
@@ -229,19 +237,33 @@ def _made_by(pins: Pins) -> Key:
 def test_stores_differing_only_in_a_loaded_index_key_units_differently() -> (
     None
 ):
-    python = Indexed(commands=FrozenList(("scip-python index",)))
-    typescript = Indexed(commands=FrozenList(("scip-typescript index",)))
+    python = Indexed.by(("scip-python index",))
+    typescript = Indexed.by(("scip-typescript index",))
     assert _made_by(replace(PINS, index=python)) != _made_by(PINS)
     assert _made_by(replace(PINS, index=python)) != _made_by(
         replace(PINS, index=typescript)
     )
 
 
+def test_the_index_keys_on_arguments_including_their_boundaries() -> None:
+    first = replace(PINS, index=Indexed.by(("index 'a b'",)))
+    same = replace(PINS, index=Indexed.by(('index  "a b"',)))
+    split = replace(PINS, index=Indexed.by(("index a b",)))
+    assert _made_by(first) == _made_by(same)
+    assert _made_by(first) != _made_by(split)
+
+
 def test_key_format_and_indexer_versions_change_every_unit_key() -> None:
     bumped = replace(PINS, key_format="0")
-    pinned = replace(PINS, indexers=FrozenList(("indexer@2",)))
+    pinned = replace(
+        PINS, indexers=FrozenList((IndexerPin(name="indexer", version="2"),))
+    )
     assert _made_by(bumped) != _made_by(PINS)
+    renamed = replace(
+        PINS, indexers=FrozenList((IndexerPin(name="another", version="1"),))
+    )
     assert _made_by(pinned) != _made_by(PINS)
+    assert _made_by(renamed) != _made_by(PINS)
 
 
 def test_the_pinned_python_changes_every_unit_key() -> None:
@@ -259,6 +281,7 @@ def test_interpreters_of_one_python_pin_key_apart_by_their_build() -> None:
         version=Version("3.15.2"),
         build="3.15.2 (main, Nov 11 2026, 00:19:20) [Clang 23.1.3 ]",
         machine="x86_64",
+        threading=Threading.GIL,
     )
     rebuilt = replace(built, build="3.15.2 (main, Dec 1 2026) [GCC 15.1]")
     keys = FrozenList(
@@ -391,6 +414,30 @@ def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
     assert _key(_snapshot(untracked)) == _key(_snapshot())
 
 
+def test_a_claim_can_read_a_file_before_it_exists() -> None:
+    path = repo_path("a/GLOSSARY.md")
+    read = Read(selection=Exactly(file=classify(path)), aspect=Aspect.PRESENCE)
+    claim = Claim(
+        holder=AGENT,
+        writes=FrozenList(),
+        reads=FrozenList((read,)),
+        intent=INTENT,
+    )
+    before = fingerprint(claim, snapshot=_listed(TRACKED))
+    unrelated = _listed(
+        TRACKED | FrozenOrderedDict(((repo_path("a/README.md"), CHANGED),))
+    )
+    present = _listed(TRACKED | FrozenOrderedDict(((path, CHANGED),)))
+    rewritten = _listed(
+        TRACKED | FrozenOrderedDict(((path, regular("other")),))
+    )
+    assert fingerprint(claim, snapshot=unrelated) == before
+    assert fingerprint(claim, snapshot=present) != before
+    assert fingerprint(claim, snapshot=present) == fingerprint(
+        claim, snapshot=rewritten
+    )
+
+
 def test_file_order_does_not_change_the_key() -> None:
     files = FrozenOrderedDict[RepoPath, FileDigest](reversed(FILES.items()))
     assert _fingerprint(_pure()) == _fingerprint(_pure(files))
@@ -409,7 +456,7 @@ def test_a_hold_key_hashes_one_canonical_document() -> None:
 
 def test_a_unit_key_hashes_one_canonical_document() -> None:
     read = _read_document()
-    pinned = f'["{KEY_FORMAT}","0.1.0",null,null,["indexer@1"],{{}}]'
+    pinned = f'{{"key_format":"{KEY_FORMAT}","librarian":"0.1.0","python":null,"interpreter":null,"indexers":[{{"name":"indexer","version":"1"}}],"index":{{}}}}'
     pins = sha256(pinned.encode()).hexdigest()
     document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()

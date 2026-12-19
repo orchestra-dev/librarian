@@ -1,8 +1,18 @@
 {
   "repo": "94930db854060820c4a02cd0eea3fa9c18c6567f22c42d8c9a50d1201f171607",
-  "commands": [
-    "npx --yes @sourcegraph/scip-python@0.6.8 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --output {output} --quiet"
-  ],
+  "plan": {
+    "project": "calls",
+    "setup": [],
+    "commands": [
+      "scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
+    ],
+    "environment": null,
+    "tsconfig": null,
+    "python_files": [
+      "a.py",
+      "b.py"
+    ]
+  },
   "indexers": [
     {
       "name": "scip-python",

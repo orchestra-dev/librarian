@@ -42,15 +42,16 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.interfaces.library import Keys
+from tests.examples import SHOP_FILES
 from tests.fakes import RecordedIndex
 from tests.support import PYTHON, RECORDER
-from tools.recordings import REPOS, recorded
+from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.units import Reach, Subject
 
-SHOP: Final = "shop"
-INDEX: Final = recorded(SHOP)
+SHOP: Final = SHOP_FILES.repo.name
+INDEX: Final = recorded(SHOP_FILES)
 INDEXED: Final = RecordedIndex(data=INDEX.index)
 WHO: Final = Signature("fixture", "fixture@localhost", 0, 0)
 REMOTE: Final = "origin"
@@ -159,7 +160,7 @@ def _committed(repository: Repository, message: str) -> None:
 
 def _origin(base: Path) -> Path:
     source = base / "source"
-    _ = copytree(REPOS / SHOP, source)
+    _ = copytree(SHOP_FILES.repo, source)
     repository = init_repository(source, initial_head=BRANCH)
     _committed(repository, "fixture")
     origin = base / "origin.git"

@@ -28,6 +28,7 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.tree import FileTree, file_tree
 from librarian.shell.application import share
+from tests.examples import BILLING_FILES, FIXTURES_FILES, IMPORTS_PY_FILES
 from tests.fakes import FakeNotes
 from tests.recorded import (
     RECORDED_STAMP,
@@ -52,6 +53,7 @@ from tests.support import (
     tracked_file,
 )
 lazy from librarian.shell.infrastructure.graph import GraphStore
+lazy from tools.recordings import RecordingFiles
 
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
 TOTAL: Final = symbol("billing.py::total")
@@ -64,9 +66,7 @@ CALLS: Final = Edge(
     path=repo_path("caller.py"),
     site=Site.BODY,
 )
-REPO: Final = "billing"
 TWO_HOPS: Final = 2
-IMPORTS: Final = "imports-py"
 TEST_FILE: Final = repo_path("tests/test_billing.py")
 
 
@@ -76,12 +76,14 @@ def _no_contents() -> IndexContents:
 
 def _named(tmp_path: Path) -> GraphStore:
     return recorded_repo(
-        REPO, tmp_path / "graph.db", index=RecordedIndexState.OMITTED
+        BILLING_FILES, tmp_path / "graph.db", index=RecordedIndexState.OMITTED
     ).graph
 
 
-def _indexed(tmp_path: Path, name: str = REPO) -> GraphStore:
-    return recorded_repo(name, tmp_path / "graph.db").graph
+def _indexed(
+    tmp_path: Path, files: RecordingFiles = BILLING_FILES
+) -> GraphStore:
+    return recorded_repo(files, tmp_path / "graph.db").graph
 
 
 def test_name_uses_point_at_the_symbol_asked_about(tmp_path: Path) -> None:
@@ -129,7 +131,7 @@ def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
 ) -> None:
     graph = _named(tmp_path)
     edited = FrozenOrderedDict((
-        *repo_sources(REPO).items(),
+        *repo_sources(BILLING_FILES).items(),
         (
             "billing.py",
             BILLING.replace("return total(self.items)", "return 0").encode(),
@@ -141,7 +143,7 @@ def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
 
 def test_a_touched_file_is_fresh_after_the_next_store(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
-    sources = repo_sources(REPO)
+    sources = repo_sources(BILLING_FILES)
     assert stored(graph, sources, mtime_ns=1).parsed == 0
     assert graph.stale(present(sources, mtime_ns=1)) == FrozenOrderedDict()
 
@@ -150,7 +152,7 @@ def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
     tmp_path: Path,
 ) -> None:
     graph = _indexed(tmp_path)
-    sources = repo_sources(REPO)
+    sources = repo_sources(BILLING_FILES)
     more = (CALLER + "\n\ndef more():\n    return 1\n").encode()
     assert stored(graph, sources).parsed == 0
     assert (
@@ -168,7 +170,7 @@ def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
 
 def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
-    sources = repo_sources(REPO)
+    sources = repo_sources(BILLING_FILES)
     edited = CALLER.replace("return t(inv.items)", "return 0").encode()
     _ = stored(
         graph, FrozenOrderedDict((*sources.items(), ("caller.py", edited)))
@@ -192,7 +194,7 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
 def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     tmp_path: Path,
 ) -> None:
-    graph = _indexed(tmp_path, "fixtures")
+    graph = _indexed(tmp_path, FIXTURES_FILES)
     test = symbol("tests/test_invoice.py::test_invoice")
     fixture = symbol("tests/conftest.py::invoice")
     use = Edge(
@@ -305,7 +307,7 @@ def _fresh_imports(
 
 
 def test_import_rows_after_an_edit_match_a_fresh_build(tmp_path: Path) -> None:
-    sources = repo_sources(IMPORTS)
+    sources = repo_sources(IMPORTS_PY_FILES)
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
     edited = FrozenOrderedDict((
         *sources.items(),
@@ -321,7 +323,7 @@ def test_import_rows_after_a_new_file_match_a_fresh_build(
     tmp_path: Path,
 ) -> None:
     sources = FrozenOrderedDict[str, bytes]((
-        *repo_sources(IMPORTS).items(),
+        *repo_sources(IMPORTS_PY_FILES).items(),
         ("c.py", b"from d import d_fn\n\n\ndef c_fn():\n    return d_fn()\n"),
     ))
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
@@ -340,11 +342,12 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
 ) -> None:
     graph = _named(tmp_path)
     _ = graph.file_imports(NO_PACKAGES)
-    sources = repo_sources(REPO)
+    sources = repo_sources(BILLING_FILES)
     assert graph.load_index(
-        RECORDED_STAMP, contents=partial(recorded_contents, REPO, sources)
+        RECORDED_STAMP,
+        contents=partial(recorded_contents, BILLING_FILES, sources),
     )
-    fresh = recorded_repo(REPO, tmp_path / "fresh.db").graph
+    fresh = recorded_repo(BILLING_FILES, tmp_path / "fresh.db").graph
     assert graph.file_imports(NO_PACKAGES) == fresh.file_imports(NO_PACKAGES)
 
 
@@ -401,11 +404,18 @@ def test_an_environment_is_scanned_again_only_for_a_new_listing(
 ) -> None:
     graph = _named(tmp_path)
     first = FrozenList(("a-1.0.dist-info", "b-2.0.dist-info"))
-    kept = graph.environment(first, scan=partial(_scanned, first))
-    assert graph.environment(first, scan=partial(_scanned, ())) == kept
+    kept = graph.environment(
+        first, digest=Digest("first"), scan=partial(_scanned, first)
+    )
+    assert (
+        graph.environment(
+            first, digest=Digest("first"), scan=partial(_scanned, ())
+        )
+        == kept
+    )
     second = FrozenList(("a-1.1.dist-info",))
     assert graph.environment(
-        second, scan=partial(_scanned, second)
+        second, digest=Digest("second"), scan=partial(_scanned, second)
     ) == _scanned(second)
 
 

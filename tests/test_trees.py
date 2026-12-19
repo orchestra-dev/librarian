@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Final
 lazy from collections.abc import Callable
@@ -12,7 +13,12 @@ from librarian.core.hermetic import (
     TreeRun,
     tree_run,
 )
-from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
+from librarian.core.keys import (
+    INTERPRETER_PROBE,
+    Snapshot,
+    Unlocked,
+    interpreter_of,
+)
 from librarian.shell.infrastructure.shared.processes import (
     Process,
     ProcessOutput,
@@ -20,6 +26,7 @@ from librarian.shell.infrastructure.shared.processes import (
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.plugins.librarian_hermetic import hermetic
 from tests.fakes import CallLog, call
+from tests.program import librarian_at
 from tests.support import entry, init, stage, write_file
 
 UV_SYNC: Final = FrozenList((
@@ -165,7 +172,7 @@ def test_a_tree_without_an_environment_resolves_no_interpreter(
 def test_the_interpreter_is_the_one_the_trees_environment_resolves(
     tmp_path: Path,
 ) -> None:
-    printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n"
+    printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n0\n"
     log = CallLog()
     tree = _tree(_repo(tmp_path), starts=_starting(log, printed=printed))
     python = tree.venv / "bin/python"
@@ -266,6 +273,78 @@ def test_a_run_whose_environment_fails_to_sync_says_so(tmp_path: Path) -> None:
     tree = _tree(root, starts=_failed_start)
     with tree.run() as found:
         assert found == EnvironmentFailed(command=UV_SYNC)
+
+
+def _locked_project(root: Path, version: str) -> None:
+    write_file(
+        root, "pyproject.toml", '[project]\nname = "shop"\nversion = "1"\n'
+    )
+    write_file(
+        root, "uv.lock", f'[[package]]\nname = "tool"\nversion = "{version}"\n'
+    )
+    stage(root, "pyproject.toml", "uv.lock")
+
+
+def _installed_tool(venv: Path, version: str) -> None:
+    write_file(
+        venv,
+        "lib/python3.15/site-packages/tool.dist-info/METADATA",
+        f"Name: tool\nVersion: {version}\n",
+    )
+
+
+def _syncing_tool(log: CallLog) -> Callable[[Process], str]:
+    def sync(process: Process) -> str:
+        log.add("sync", process.arguments)
+        lock = (process.cwd / "uv.lock").read_text()
+        version = "1" if 'version = "1"' in lock else "2"
+        _installed_tool(
+            Path(entry(process.environment, "UV_PROJECT_ENVIRONMENT")), version
+        )
+        return ""
+
+    return sync
+
+
+def test_keying_refreshes_only_the_tracked_environment_on_a_lock_change(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "shop"
+    init(root)
+    _locked_project(root, "1")
+    log = CallLog()
+
+    tree = _tree(root, starts=_syncing_tool(log))
+    _installed_tool(root / ".venv", "1")
+    _ = _run(tree)
+    found = replace(librarian_at(root), tree=tree)
+    _ = found.build_index()
+    _ = found.refresh()
+    assert isinstance(found.keys(), Snapshot)
+    _locked_project(root, "2")
+    assert isinstance(found.keys(), Unlocked)
+    _installed_tool(root / ".venv", "2")
+    assert isinstance(found.keys(), Snapshot)
+    assert log.calls == FrozenList((
+        call("sync", UV_SYNC),
+        call("sync", UV_SYNC),
+    ))
+
+
+def test_failed_environment_refresh_is_retried_before_keying(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "shop"
+    init(root)
+    _locked_project(root, "1")
+    tree = _tree(root)
+    _installed_tool(tree.venv, "1")
+    _ = _synced(tree)
+    _locked_project(root, "2")
+    failed = replace(tree, start=_failed_start)
+    assert failed.synced() == EnvironmentFailed(command=UV_SYNC)
+    assert failed.synced() == EnvironmentFailed(command=UV_SYNC)
+    assert isinstance(_synced(tree), TreeSync)
 
 
 def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:

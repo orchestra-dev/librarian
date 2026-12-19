@@ -47,18 +47,20 @@ from librarian.core.dependencies import (
 )
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
     INDEXER_PINS,
     TSCONFIG,
     UV_LOCK,
     BuildSources,
+    Commands,
+    Detect,
+    Disabled,
     IndexSource,
-    TsconfigPresence,
-    UvLockPresence,
+    detected,
     given,
     indexed,
-    plan,
     project_name,
     stale,
 )
@@ -137,7 +139,7 @@ from librarian.shell.environment import (
     applying,
     dist_infos,
     environment,
-    installed,
+    environment_digest,
 )
 from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from librarian.shell.infrastructure.checkout import Checkout
@@ -161,6 +163,7 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     SnapshotRemote,
 )
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
+from librarian.shell.installations import installed
 from librarian.shell.manifests import (
     read_collection,
     read_config,
@@ -191,7 +194,7 @@ lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
-lazy from librarian.core.indexers import Build, IndexPlan
+lazy from librarian.core.indexers import Build, Indexing, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
@@ -406,7 +409,11 @@ class SymbolGraph(Protocol):
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
     def environment(
-        self, listing: Iterable[str], *, scan: Callable[[], Environment]
+        self,
+        listing: Iterable[str],
+        *,
+        digest: Digest,
+        scan: Callable[[], Environment],
     ) -> Environment: ...
 
     def changed_rows(
@@ -467,7 +474,7 @@ class Index(Protocol):
 
 
 class Tree(Protocol):
-    def synced(self) -> TreeSync: ...
+    def synced(self) -> TreeSync | EnvironmentFailed: ...
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
@@ -523,7 +530,7 @@ def _indexed(built: IndexMeta | None) -> Indexed | NoIndex:
         case None:
             return NoIndex()
         case _:
-            return Indexed(commands=built.commands)
+            return Indexed.by(built.commands)
 
 
 def _indexed_sources(built: IndexMeta | None) -> FrozenOrderedSet[RepoPath]:
@@ -568,7 +575,7 @@ class Librarian:
     index: Index
     indexer: Indexer
     tree: Tree
-    index_commands: FrozenList[str] | None = None
+    indexers: Indexing = Detect()
 
     @classmethod
     def at(
@@ -899,7 +906,7 @@ class Librarian:
         )
 
     def _lockfile(self) -> ConfigValue | None:
-        return _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
+        return _tracked_config(self.checkout, path=LOCKFILE)
 
     def _locked(self) -> FrozenList[Locked]:
         return read_lock(self._lockfile())
@@ -933,7 +940,7 @@ class Librarian:
                 ) is not None
 
     def _pyproject(self) -> ConfigValue | None:
-        return _config(PYPROJECT, data=self.checkout.read(str(PYPROJECT)))
+        return _tracked_config(self.checkout, path=PYPROJECT)
 
     def _declared(
         self, snapshot: Snapshot
@@ -983,6 +990,8 @@ class Librarian:
         )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
+        if isinstance(synced := self.tree.synced(), EnvironmentFailed):
+            return synced
         match since:
             case Since(session=snapshot, changed=changed) if self._same_files(
                 snapshot.tree
@@ -1102,7 +1111,9 @@ class Librarian:
         root = self.checkout.root
         listing = dist_infos(root)
         return self.graph.environment(
-            listing, scan=partial(environment, root, listing=listing)
+            listing,
+            digest=environment_digest(root, listing=listing),
+            scan=partial(environment, root, listing=listing),
         )
 
     def _check(self, agent: Identity, *, change: Proposed) -> Decision:
@@ -1271,8 +1282,10 @@ class Librarian:
         empty = not chosen.commands and (built is None or bool(built.commands))
         if not (empty or index_stale(self, staged=()) or self._behind()):
             return chosen
+        if isinstance(synced := self.tree.synced(), EnvironmentFailed):
+            return chosen
         _ = self.index.build(
-            self.tree.synced().root,
+            synced.root,
             plan=chosen,
             indexer=self.indexer,
             snapshot=self._build_sources,
@@ -1374,34 +1387,42 @@ def _auto(edits: Iterable[Edit]) -> Terms:
     return Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto())
 
 
-def _project(checkout: Worktree) -> str:
-    manifest = read_manifest(
-        PYPROJECT,
-        value=_config(PYPROJECT, data=checkout.read(str(PYPROJECT))),
+def _tracked_config(
+    checkout: Worktree, *, path: RepoPath
+) -> ConfigValue | None:
+    name = str(path)
+    return (
+        _config(path, data=checkout.read(name))
+        if name in checkout.tracked_files()
+        else None
     )
-    return project_name(manifest.name if manifest is not None else None)
 
 
 def _index_plan(librarian: Librarian) -> IndexPlan:
     checkout = librarian.checkout
-    project = _project(checkout)
-    if librarian.index_commands is not None:
-        return given(librarian.index_commands, project=project)
-    present = checkout.stats(FrozenList((TSCONFIG, UV_LOCK)))
-    return plan(
-        checkout.tracked_files(),
-        project=project,
-        has_tsconfig=(
-            TsconfigPresence.PRESENT
-            if TSCONFIG in present
-            else TsconfigPresence.ABSENT
-        ),
-        has_uv_lock=(
-            UvLockPresence.PRESENT
-            if UV_LOCK in present
-            else UvLockPresence.ABSENT
-        ),
+    manifest = read_manifest(
+        PYPROJECT, value=_tracked_config(checkout, path=PYPROJECT)
     )
+    project = project_name(manifest.name if manifest is not None else None)
+    match librarian.indexers:
+        case Disabled():
+            return given((), project=project)
+        case Commands(steps=steps):
+            return given(steps, project=project)
+        case _:
+            tracked = checkout.tracked_files()
+            configs = FrozenOrderedSet((TSCONFIG, UV_LOCK))
+            present = checkout.stats(
+                FrozenList(path for path in configs if path in tracked)
+            )
+            return detected(
+                FrozenList(
+                    path
+                    for path in tracked
+                    if path not in configs or path in present
+                ),
+                project=project,
+            )
 
 
 def _index_source(

@@ -616,15 +616,12 @@ def _target(text: str) -> RepoPath | SymbolId | Misdeclared:
     return _symbol(text) if ID_SEPARATOR in text else _path(text)
 
 
-def _valid[T](found: Iterable[T | Misdeclared]) -> FrozenList[T] | Misdeclared:
+def _valid[T](found: Iterable[T | Misdeclared]) -> Iterator[T] | Misdeclared:
     listed = FrozenList(found)
     wrong = (each for each in listed if isinstance(each, Misdeclared))
-    return next(
-        wrong,
-        FrozenList(
-            each for each in listed if not isinstance(each, Misdeclared)
-        ),
-    )
+    if error := next(wrong, None):
+        return error
+    return (each for each in listed if not isinstance(each, Misdeclared))
 
 
 def _read(

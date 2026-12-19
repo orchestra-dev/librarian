@@ -17,7 +17,7 @@ from std.record import record, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core import settings
-from librarian.core.edges import ALL_KINDS, ALL_SITES
+from librarian.core.edges import ALL_SITES
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group, regrouped
 from librarian.core.imports import module_layout
@@ -156,7 +156,7 @@ class DefinedIn:
 class Uses:
     of: Selection
     within: Selection
-    kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
+    kinds: FrozenOrderedSet[EdgeKind]
     sites: FrozenOrderedSet[Site] = ALL_SITES
 
 
@@ -165,7 +165,7 @@ class Uses:
 class UsedBy:
     of: Selection
     within: Selection
-    kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
+    kinds: FrozenOrderedSet[EdgeKind]
 
 
 @final

@@ -1,7 +1,7 @@
 from enum import Enum, auto
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Final, NewType, final
+from typing import Final, NewType, final, override
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -10,6 +10,39 @@ lazy from std.collections import OrderedSequence
 
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
+
+
+@final
+@record
+class IndexerPin:
+    name: str
+    version: str
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.name}@{self.version}"
+
+
+@final
+@record
+class Detect:
+    pass
+
+
+@final
+@record
+class Disabled:
+    pass
+
+
+@final
+@record
+class Commands:
+    steps: FrozenList[str]
+
+
+type Indexing = Detect | Disabled | Commands
+
 
 PYTHON_SOURCES: Final = FrozenOrderedSet[str]((".py", ".pyi"))
 TSCONFIG: Final = "tsconfig.json"
@@ -23,18 +56,23 @@ SCIP_PYTHON_TAG: Final = "v0.6.8"
 SCIP_PYTHON_PATCH: Final = (
     "ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772"
 )
-SCIP_PYTHON: Final = f"scip-python@{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
+SCIP_PYTHON: Final = IndexerPin(
+    name="scip-python", version=f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
+)
 UV_SYNC: Final = "uv sync --frozen --all-packages --all-groups --quiet"
 UV_ENVIRONMENT: Final = "UV_PROJECT_ENVIRONMENT"
 UNNAMED: Final = "project"
-SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
+SCIP_TYPESCRIPT: Final = IndexerPin(
+    name="@sourcegraph/scip-typescript", version="0.6.2"
+)
 DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 2"
-RUST_TOOLCHAIN: Final = "stable"
+RUST_ANALYZER: Final = IndexerPin(name="rust-analyzer", version="stable")
+RUST_TOOLCHAIN: Final = RUST_ANALYZER.version
 RUST_SCIP: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}"
 )
 RUST_SOURCE_VERSION: Final = 1
-INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_TOOLCHAIN))
+INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_ANALYZER))
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
@@ -311,6 +349,19 @@ def plan(
             for indexer in ready
         )
         else None,
+    )
+
+
+def detected(files: OrderedSequence[str], *, project: str) -> IndexPlan:
+    return plan(
+        files,
+        project=project,
+        has_tsconfig=TsconfigPresence.PRESENT
+        if TSCONFIG in files
+        else TsconfigPresence.ABSENT,
+        has_uv_lock=UvLockPresence.PRESENT
+        if UV_LOCK in files
+        else UvLockPresence.ABSENT,
     )
 
 

@@ -32,6 +32,7 @@ from librarian.core.keys import (
     InterpreterLags,
     NoIndex,
     Pins,
+    Threading,
     Unlocked,
     Version,
     index_behind,
@@ -156,12 +157,12 @@ def test_an_index_no_indexer_built_is_never_behind() -> None:
 
 
 def test_an_index_built_by_the_pinned_indexers_keys() -> None:
-    built = Indexed(commands=FrozenList(INDEXED))
+    built = Indexed.by(INDEXED)
     assert unindexed(built, planned=INDEXED, last=None) is None
 
 
 def test_an_index_built_by_other_indexers_refuses_to_key() -> None:
-    built = Indexed(commands=FrozenList(("other index",)))
+    built = Indexed.by(("other index",))
     assert unindexed(built, planned=INDEXED, last=None) == IndexerMissing(
         commands=FrozenList(INDEXED)
     )
@@ -347,13 +348,14 @@ def test_the_python_pin_is_the_first_line_of_the_version_file() -> None:
     assert python_pin(None) is None
 
 
-def test_an_interpreter_reads_its_four_probed_lines_or_none() -> None:
-    printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n"
+def test_an_interpreter_reads_its_five_probed_lines_or_none() -> None:
+    printed = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n0\n"
     assert interpreter_of(printed) == Interpreter(
         implementation="cpython",
         version=Version("3.15.2"),
         build="3.15.2 (main) [Clang]",
         machine="x86_64",
+        threading=Threading.GIL,
     )
     assert interpreter_of("cpython\n3.15.2\n") is None
 
@@ -363,6 +365,7 @@ CPYTHON: Final = Interpreter(
     version=Version("3.15.2"),
     build="3.15.2 (main) [Clang]",
     machine="x86_64",
+    threading=Threading.GIL,
 )
 
 
@@ -375,6 +378,44 @@ def test_a_python_pin_matches_the_releases_it_names() -> None:
 
 def test_a_full_uv_key_matches_by_its_implementation_and_version() -> None:
     assert satisfies(Version("cpython-3.15.2-linux-x86_64-gnu"), CPYTHON)
+
+
+def test_python_specifiers_match_the_resolved_version() -> None:
+    matching = (
+        ">=3.12",
+        ">=3.12, <3.16",
+        "cpython@>=3.14",
+        "==3.15.*",
+        "~=3.15.1",
+    )
+    lagging = (
+        "<3.15",
+        "!=3.15.2",
+        "pypy@>=3.12",
+        ">=3.12,broken",
+        ">=bad",
+        "",
+        "cpython@",
+    )
+    assert all(satisfies(Version(pin), CPYTHON) for pin in matching)
+    assert not any(satisfies(Version(pin), CPYTHON) for pin in lagging)
+
+
+def test_a_free_threaded_request_requires_a_free_threaded_build() -> None:
+    threaded = interpreter_of(
+        "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n1\n"
+    )
+    assert threaded is not None
+    requested = (
+        ">=3.14t",
+        "3.15t",
+        "cpython@3.15.2t",
+        "cpython-3.15.2+freethreaded-linux-x86_64-gnu",
+    )
+    assert all(satisfies(Version(pin), threaded) for pin in requested)
+    assert not any(satisfies(Version(pin), CPYTHON) for pin in requested)
+    assert not satisfies(Version("3.14t"), threaded)
+    assert not satisfies(Version("3.15"), threaded)
 
 
 def _pins(python: str | None, interpreter: Interpreter | None) -> Pins:

@@ -10,7 +10,7 @@ lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
-lazy from std.collections import OrderedMapping
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
@@ -20,6 +20,7 @@ from librarian.core.indexers import (
     Build,
     BuildSources,
     FailedBuild,
+    IndexerPin,
     IndexPlan,
     JavaScript,
     PythonSearchPath,
@@ -56,10 +57,12 @@ from librarian.shell.infrastructure.index import (
     TsconfigFile,
     TsconfigOptions,
 )
+from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.infrastructure.shared.processes import (
     Process,
     ProcessOutput,
 )
+from tests.examples import PACKAGE_FILES
 from tests.fakes import CallLog, call, fixture_environment
 from tests.scip_fixtures import (
     CALLER,
@@ -105,6 +108,13 @@ class Reply:
     output: bytes = b""
 
 
+def _output(arguments: OrderedSequence[str]) -> Path | None:
+    if OUTPUT not in arguments:
+        return None
+    argument, *_ = arguments[arguments.index(OUTPUT) + 1 :]
+    return Path(argument)
+
+
 @final
 @record
 class FakeStarter:
@@ -112,13 +122,17 @@ class FakeStarter:
     journal: Path
 
     def __call__(self, process: Process) -> str:
-        reply = entry(self.replies, process)
         arguments = process.arguments
+        target = _output(arguments)
+        normalized = FrozenList(
+            target.name if target is not None and item == str(target) else item
+            for item in arguments
+        )
+        reply = entry(self.replies, replace(process, arguments=normalized))
         with self.journal.open("a", encoding="utf-8") as journal:
-            _ = journal.write(join(arguments) + "\n")
-        if OUTPUT in arguments:
-            target, *_ = arguments[arguments.index(OUTPUT) + 1 :]
-            _ = Path(target).write_bytes(reply.output)
+            _ = journal.write(join(normalized) + "\n")
+        if target is not None:
+            _ = target.write_bytes(reply.output)
         return reply.stdout
 
 
@@ -171,7 +185,7 @@ def _indexer(
     )
 
 
-def _installed(spec: str, into: Path) -> None:
+def _installed(spec: IndexerPin, into: Path) -> None:
     _ = (spec, into)
 
 
@@ -208,8 +222,8 @@ def _process(
     )
 
 
-def _part(tmp_path: Path, number: int) -> str:
-    return str(tmp_path / "out" / f"index.tmp.part{number}")
+def _part(number: int) -> str:
+    return f"index.tmp.part{number}"
 
 
 def test_files_sit_beside_the_database(tmp_path: Path) -> None:
@@ -373,6 +387,23 @@ def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     ))
 
 
+def test_reloading_leaves_an_older_readers_documents_intact(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "documents.db"
+    files = replace(_files(tmp_path), documents_db=database)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(ONE)
+    with connect(database) as old:
+        _ = old.executescript(
+            "CREATE TABLE scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL); INSERT INTO scip_documents_v1 VALUES (X'01', X'02');"
+        )
+        assert files.contents() == replace(files, documents_db=None).contents()
+        assert old.execute(
+            "SELECT digest, payload FROM scip_documents_v1"
+        ).fetchall() == [(b"\x01", b"\x02")]
+
+
 def test_a_valid_scip_override_can_use_the_document_cache_filename(
     tmp_path: Path,
 ) -> None:
@@ -412,11 +443,11 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
         FrozenOrderedDict((
             (_process(root, "setup", "--fast"), Reply()),
             (
-                _process(root, "first", "app", OUTPUT, _part(tmp_path, 0)),
+                _process(root, "first", "app", OUTPUT, _part(0)),
                 Reply(output=ONE),
             ),
             (
-                _process(root, "second", OUTPUT, _part(tmp_path, 1)),
+                _process(root, "second", OUTPUT, _part(1)),
                 Reply(output=TWO),
             ),
         )),
@@ -464,7 +495,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
                 Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
             ),
             (
-                _process(root, "index", str(work), OUTPUT, _part(tmp_path, 0)),
+                _process(root, "index", str(work), OUTPUT, _part(0)),
                 Reply(output=b"index"),
             ),
         )),
@@ -527,6 +558,8 @@ def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
 
 def _failing(process: Process) -> str:
     program, *_ = process.arguments
+    if target := _output(process.arguments):
+        _ = target.write_bytes(b"incomplete")
     raise ChildProcessError(program)
 
 
@@ -553,6 +586,27 @@ def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
     assert not files.path.exists()
 
 
+def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(ONE)
+    failed = files.build(
+        _project(tmp_path),
+        plan=_plan("index --output {output}"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=_no_sources,
+    )
+    assert isinstance(failed, FailedBuild)
+    assert files.path.read_bytes() == ONE
+    assert sorted(files.path.parent.iterdir()) == sorted((
+        files.path,
+        files.paths.failed_path,
+        files.paths.lock_path,
+    ))
+
+
 def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
@@ -566,7 +620,7 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
         tmp_path,
         FrozenOrderedDict((
             (
-                _process(root, "index", OUTPUT, _part(tmp_path, 0)),
+                _process(root, "index", OUTPUT, _part(0)),
                 (Reply(output=ONE)),
             ),
         )),
@@ -821,7 +875,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
         has_tsconfig=TsconfigPresence.ABSENT,
         has_uv_lock=UvLockPresence.PRESENT,
     )
-    package = recorded("package").index
+    package = recorded(PACKAGE_FILES).index
     uv = ("uv", "run", "--frozen", "--all-packages")
     starter = _starter(
         tmp_path,
@@ -873,7 +927,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                     "--project-version",
                     "1.2.3",
                     OUTPUT,
-                    _part(tmp_path, 0),
+                    _part(0),
                     "--quiet",
                     "--environment",
                     f"{work}/environment.json",
@@ -905,7 +959,7 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
                     _tool(tmp_path, "scip-typescript", "0.6.2"),
                     "index",
                     OUTPUT,
-                    _part(tmp_path, 0),
+                    _part(0),
                     f"{work}/tsconfig.json",
                 ),
                 Reply(output=TYPESCRIPT),
@@ -960,7 +1014,7 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                     "scip",
                     ".",
                     OUTPUT,
-                    _part(tmp_path, 0),
+                    _part(0),
                 ),
                 Reply(output=b"rust"),
             ),

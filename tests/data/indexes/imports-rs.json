@@ -1,8 +1,17 @@
 {
   "repo": "990a60f2da9ca8801b6c4c14bd41e18e2af0fb22d385bf1d7cefa23d83162b9f",
-  "commands": [
-    "rustup run stable rust-analyzer scip . --output {output}"
-  ],
+  "plan": {
+    "project": "imports-rs",
+    "setup": [
+      "rustup component add --toolchain stable rust-analyzer"
+    ],
+    "commands": [
+      "rustup run stable rust-analyzer scip . --output {output}"
+    ],
+    "environment": null,
+    "tsconfig": null,
+    "python_files": []
+  },
   "indexers": [
     {
       "name": "rust-analyzer",

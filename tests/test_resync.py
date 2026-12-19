@@ -20,8 +20,10 @@ from librarian.core.resync import (
 from librarian.core.selection import ImportGraph
 from librarian.core.settings import ConfigFiles
 from librarian.core.tree import file_tree
+from tests.examples import BILLING_FILES, FIXTURES_FILES, SHOP_FILES
 from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
 from tests.support import PINS, repo_path, symbol
+lazy from tools.recordings import RecordingFiles
 
 BILLING_EDIT: Final = b"""import math
 import warnings
@@ -66,12 +68,12 @@ SYNCED: Final = Synced(
 def _resyncs_like_a_fresh_graph(
     tmp_path: Path,
     *,
-    name: str,
+    files: RecordingFiles,
     start: OrderedMapping[str, bytes],
     edits: OrderedMapping[str, bytes],
 ) -> ImportGraph:
-    graph = recorded_repo(name, tmp_path / "graph.db").graph
-    opening = FrozenOrderedDict((*repo_sources(name).items(), *start.items()))
+    graph = recorded_repo(files, tmp_path / "graph.db").graph
+    opening = FrozenOrderedDict((*repo_sources(files).items(), *start.items()))
     _ = stored(graph, opening, mtime_ns=1)
     repo = RecordedRepo(
         graph=graph,
@@ -119,7 +121,7 @@ def test_an_edited_module_resyncs_to_the_graph_a_fresh_read_gives(
 ) -> None:
     _ = _resyncs_like_a_fresh_graph(
         tmp_path,
-        name="billing",
+        files=BILLING_FILES,
         start=FrozenOrderedDict[str, bytes](),
         edits=FrozenOrderedDict((("billing.py", BILLING_EDIT),)),
     )
@@ -131,14 +133,14 @@ def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
     conftest = "tests/conftest.py"
     _ = _resyncs_like_a_fresh_graph(
         tmp_path,
-        name="fixtures",
+        files=FIXTURES_FILES,
         start=FrozenOrderedDict((
             ("conftest.py", ROOT_FIXTURE),
             (conftest, NO_FIXTURES),
         )),
         edits=FrozenOrderedDict(
             (path, source)
-            for path, source in repo_sources("fixtures").items()
+            for path, source in repo_sources(FIXTURES_FILES).items()
             if path == conftest
         ),
     )
@@ -158,7 +160,7 @@ def test_quote():
 """
     imports = _resyncs_like_a_fresh_graph(
         tmp_path,
-        name="shop",
+        files=SHOP_FILES,
         start=FrozenOrderedDict((
             (importer, b"import shop.lazy\n\ndef test_total():\n    pass\n"),
         )),
@@ -176,7 +178,7 @@ def test_quote():
 def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
     tmp_path: Path,
 ) -> None:
-    repo = recorded_repo("billing", tmp_path / "graph.db")
+    repo = recorded_repo(BILLING_FILES, tmp_path / "graph.db")
     broken = FrozenOrderedSet((repo_path("billing.py"),))
     snapshot = Snapshot(
         tree=repo.tree,

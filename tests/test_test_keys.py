@@ -711,8 +711,17 @@ def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
     )
     assert "test/conftest.py" in probed
     assert "test/pytest.ini" in probed
+    assert "test/sub/uv.lock" in probed
+    assert "test/poetry.lock" in probed
+    assert "Cargo.lock" in probed
+    assert "test/sub/package-lock.json" in probed
     assert "test/sub/__init__.py" in probed
     assert "test/__init__.py" not in probed
+
+
+def test_an_added_lockfile_rekeys_only_the_tests_that_probed_it() -> None:
+    assert _setup_added("test/sub/uv.lock") == UNDER_SETUP
+    assert _setup_added("test/sub/elsewhere/uv.lock") == ()
 
 
 def test_an_added_conftest_rekeys_the_tests_whose_reads_probed_it() -> None:

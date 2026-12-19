@@ -17,7 +17,7 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.indexers import INDEXER_PINS
+from librarian.core.indexers import INDEXER_PINS, Commands, Disabled
 from librarian.core.keys import (
     KEY_FORMAT,
     IndexBehind,
@@ -27,6 +27,7 @@ from librarian.core.keys import (
     NoIndex,
     Pins,
     Snapshot,
+    Threading,
     Unlocked,
     Version,
 )
@@ -294,7 +295,7 @@ def _librarian(worktree: FakeWorktree) -> Librarian:
         index=FakeIndex(stored=NO_CONTENTS),
         indexer=EMPTY_INDEX,
         tree=FakeTree(root=TREE_ROOT),
-        index_commands=FrozenList(),
+        indexers=Disabled(),
     )
 
 
@@ -302,6 +303,18 @@ def _opened(librarian: Librarian, *, since: Since | None = None) -> Snapshot:
     found = librarian.keys(since=since)
     assert isinstance(found, Snapshot)
     return found
+
+
+def test_keying_ignores_untracked_librarian_settings_until_staged() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"), FrozenOrderedDict((("a.py", "x = 1\n"),))
+    )
+    librarian = _librarian(worktree)
+    before = _opened(librarian)
+    worktree.write(PYPROJECT, b'[tool.librarian]\ndata = ["a.py"]\n')
+    assert _opened(librarian).declarations == before.declarations
+    worktree.stage()
+    assert _opened(librarian).declarations != before.declarations
 
 
 def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
@@ -318,12 +331,13 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         version=Version("3.15.2"),
         build="3.15.2 (main) [Clang]",
         machine="x86_64",
+        threading=Threading.GIL,
     )
     indexed = replace(
         _librarian(worktree),
         index=FakeIndex(stored=built),
         tree=FakeTree(root=TREE_ROOT, resolved=resolved),
-        index_commands=commands,
+        indexers=Commands(steps=commands),
     )
     assert _opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
@@ -331,7 +345,7 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         python=Version("3.15.2"),
         interpreter=resolved,
         indexers=INDEXER_PINS,
-        index=Indexed(commands=commands),
+        index=Indexed.by(commands),
     )
 
 
@@ -349,12 +363,13 @@ def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
         version=Version("3.14.1"),
         build="3.14.1 (main) [Clang]",
         machine="x86_64",
+        threading=Threading.GIL,
     )
     lagging = replace(
         _librarian(worktree),
         index=FakeIndex(stored=built),
         tree=FakeTree(root=TREE_ROOT, resolved=resolved),
-        index_commands=commands,
+        indexers=Commands(steps=commands),
     )
     assert lagging.keys() == InterpreterLags(
         requested=Version("3.15"), resolved=resolved
@@ -468,7 +483,7 @@ def _modules(keys: Keys) -> Modules:
     return keys.session.graph.configs.environment.modules
 
 
-def test_the_environment_is_reread_only_when_its_listing_changes(
+def test_environment_follows_metadata_edits_in_existing_distributions(
     tmp_path: Path,
 ) -> None:
     ruff = _installed(tmp_path, "ruff", top_level="ruff\n")
@@ -484,12 +499,30 @@ def test_the_environment_is_reread_only_when_its_listing_changes(
     _ = _installed(tmp_path, "six", top_level="six\n")
     grown = _refreshed(edited)
     assert _modules(edited) == FrozenOrderedDict((
-        ("ruff", FrozenOrderedSet(("ruff",))),
+        ("other", FrozenOrderedSet(("ruff",))),
     ))
     assert _modules(grown) == FrozenOrderedDict((
         ("other", FrozenOrderedSet(("ruff",))),
         ("six", FrozenOrderedSet(("six",))),
     ))
+
+
+def test_new_and_removed_plugins_match_a_fresh_open(tmp_path: Path) -> None:
+    folder = _installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    before = _keys(worktree)
+    entry = folder / "entry_points.txt"
+    _ = entry.write_text("[pytest11]\nsix = six.plugin\n")
+    after = _refreshed(before)
+    assert after.session.graph.configs.environment.plugins == FrozenOrderedSet((
+        "six",
+    ))
+    assert after.session == _keys(worktree).session
+    entry.unlink()
+    assert _refreshed(after).session == before.session
 
 
 def test_pytest_plugins_are_the_packages_registering_pytest11(
@@ -533,7 +566,7 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
     librarian = replace(
         _librarian(worktree),
         index=FakeIndex(stored=built),
-        index_commands=built.meta.commands,
+        indexers=Commands(steps=built.meta.commands),
     )
     assert librarian.keys() == IndexBehind(
         paths=FrozenList((repo_path("a.py"),))

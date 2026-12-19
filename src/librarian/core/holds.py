@@ -18,8 +18,9 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.components import merkle
 from librarian.core.digests import Digest, FileDigest
+from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
-from librarian.core.keys import Key
+from librarian.core.keys import Invocation, Key
 from librarian.core.selection import (
     Exactly,
     One,
@@ -53,7 +54,6 @@ from librarian.core.units import (
     InFile,
     InPart,
     Interface,
-    Invocation,
     Local,
     Mutant,
     Mutation,
@@ -209,7 +209,7 @@ def agent_claim(
     tree: FileTree,
 ) -> Claim:
     written = Union(parts=FrozenList(write.selection for write in writes))
-    uses = Uses(of=written, within=all_symbols(tree))
+    uses = Uses(kinds=ALL_KINDS, of=written, within=all_symbols(tree))
     reads = FrozenList((Read(selection=uses, aspect=Aspect.SIGNATURE),))
     return Claim(
         holder=agent, writes=FrozenList(writes), reads=reads, intent=intent
@@ -585,14 +585,7 @@ def _digest(document: _ReadDocument | _Document) -> Key:
 
 
 def _pins_digest(pins: Pins) -> Key:
-    return _sha((
-        pins.key_format,
-        pins.librarian,
-        pins.python,
-        asdict(pins.interpreter) if pins.interpreter is not None else None,
-        pins.indexers,
-        asdict(pins.index),
-    ))
+    return _sha(asdict(pins))
 
 
 def _flat_digest(read: Read, *, snapshot: Snapshot) -> Key:

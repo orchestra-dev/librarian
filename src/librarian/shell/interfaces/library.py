@@ -77,7 +77,7 @@ class Opener(Protocol):
 class Keys:
     session: Snapshot
     synced: Synced
-    librarian: Application
+    application: Application
 
     @classmethod
     def at(
@@ -91,40 +91,43 @@ class Keys:
         match open_application(repo, environment=supplied):
             case None:
                 return None
-            case librarian:
-                return cls.opened(librarian)
+            case application:
+                return cls.opened(application)
 
     @classmethod
-    def opened(cls, librarian: Application) -> Keys | KeyingRefused:
-        _ = librarian.build_index()
-        _ = librarian.refresh()
-        synced = librarian.graph.synced()
-        match librarian.keys():
+    def opened(cls, application: Application) -> Keys | KeyingRefused:
+        _ = application.build_index()
+        _ = application.refresh()
+        synced = application.graph.synced()
+        match application.keys():
             case Snapshot() as snapshot:
-                return cls(session=snapshot, synced=synced, librarian=librarian)
+                return cls(
+                    session=snapshot, synced=synced, application=application
+                )
             case failed:
                 return failed
 
     def refreshed(self) -> Keys | KeyingRefused:
-        librarian = self.librarian
-        _ = librarian.build_index()
-        _ = librarian.refresh()
-        synced = librarian.graph.synced()
+        _ = self.application.build_index()
+        _ = self.application.refresh()
+        synced = self.application.graph.synced()
         match resync_paths(self.synced, after=synced):
             case FrozenOrderedSet() as changed:
                 since = Since(session=self.session, changed=changed)
             case _:
                 since = None
-        match librarian.keys(since=since):
+        match self.application.keys(since=since):
             case Snapshot() as snapshot:
                 return Keys(
-                    session=snapshot, synced=synced, librarian=self.librarian
+                    session=snapshot,
+                    synced=synced,
+                    application=self.application,
                 )
             case failed:
                 return failed
 
     def tree_run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
-        return self.librarian.tree.run()
+        return self.application.tree.run()
 
     @property
     def key_format(self) -> str:
@@ -147,7 +150,7 @@ class Keys:
     def outcomes(
         self, wanted: Iterable[keys.Key]
     ) -> OrderedMapping[keys.Key, Noted | None]:
-        return self.librarian.outcomes.noted(wanted)
+        return self.application.outcomes.noted(wanted)
 
     def outcome(self, key: keys.Key) -> Noted | None:
         return self.outcomes((key,)).get(key)
@@ -156,7 +159,7 @@ class Keys:
         self.observe_all(FrozenOrderedDict(((key, observed),)))
 
     def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
-        self.librarian.outcomes.put(observed)
+        self.application.outcomes.put(observed)
 
     def unit_keys(
         self, units: Iterable[Unit]
