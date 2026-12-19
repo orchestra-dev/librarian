@@ -151,7 +151,9 @@ def _source(edge: Edge) -> SymbolId:
 
 
 def code_edges(
-    symbols: Iterable[Symbol], *, edges: Iterable[Edge]
+    symbols: Iterable[Symbol],
+    *,
+    edges: Iterable[Edge],
 ) -> Iterator[Edge]:
     outgoing = grouped(edges, by=_source)
     return (
@@ -181,7 +183,9 @@ def _drawn(edge: Edge, *, present: OrderedSet[SymbolId]) -> bool:
 
 
 def drawn_edges(
-    symbols: OrderedSequence[Symbol], *, edges: OrderedSequence[Edge]
+    symbols: OrderedSequence[Symbol],
+    *,
+    edges: OrderedSequence[Edge],
 ) -> OrderedSet[Edge]:
     present = FrozenOrderedSet(symbol.id for symbol in symbols)
     return FrozenOrderedSet(

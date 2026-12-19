@@ -76,7 +76,7 @@ from tests.scip_fixtures import (
     index,
     occ,
 )
-from tests.support import BILLING, entry
+from tests.support import BILLING, entry, sample
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
@@ -850,7 +850,7 @@ class ShopIndex:
 def _shop(root: Path) -> None:
     _ = (root / "item.py").write_text(PRICE)
     _ = (root / "use.py").write_text("from item import price\n")
-    _ = (root / "ui.ts").write_text("const version = 1\n")
+    _ = (root / "ui.ts").write_text(sample("data/web/export-ui.ts"))
 
 
 def _shop_build(
@@ -974,7 +974,7 @@ def test_a_simultaneous_typescript_change_keeps_both_indexers(
     indexer = ShopIndex()
     _ = _shop_build(root, files=files, indexer=indexer)
     _ = (root / "item.py").write_text(DISCOUNTED)
-    _ = (root / "ui.ts").write_text("const version = 2\n")
+    _ = (root / "ui.ts").write_text(sample("data/web/export-core.ts"))
     _ = _shop_build(root, files=files, indexer=indexer)
     full = call("index", SHOP.python_files, SHOP.commands)
     assert indexer.log.calls == FrozenList((full, full))

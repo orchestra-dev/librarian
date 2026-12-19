@@ -5,10 +5,10 @@ from hypothesis import given, strategies
 from std.collections import FrozenList
 lazy from std.collections import OrderedSequence
 
+from librarian.core.imports import FileImport
 from librarian.core.selection import (
     Closure,
     Exactly,
-    FileImport,
     Graph,
     ImportedBy,
     ImportGraph,

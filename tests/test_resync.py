@@ -175,6 +175,93 @@ def test_quote():
     ))
 
 
+def test_changing_a_reexport_to_lazy_keeps_external_readers_linked(
+    tmp_path: Path,
+) -> None:
+    bridge = "bridge.py"
+    importer = "reader.py"
+    imported = b"from shop.lazy import SCALE as amount\n"
+    reader = b"""import bridge as prices
+
+def total():
+    return prices.amount
+
+def other():
+    return 0
+"""
+    imports = _resyncs_like_a_fresh_graph(
+        tmp_path,
+        files=shop_files(),
+        start=FrozenOrderedDict((
+            (bridge, imported),
+            (importer, reader),
+            ("eager.py", b"from bridge import amount\n"),
+            ("unrelated.py", b"import bridge\n"),
+        )),
+        edits=FrozenOrderedDict(((bridge, b"lazy " + imported),)),
+    )
+    target = repo_path("shop/lazy.py")
+    assert target in imports.imported(repo_path(bridge))
+    assert repo_path(bridge) in imports.importer_paths(target)
+    assert target not in imports.targets(symbol("bridge.py::<toplevel>"))
+    assert target not in imports.targets(symbol("unrelated.py::<toplevel>"))
+    assert target not in imports.targets(symbol("reader.py::<toplevel>"))
+    assert target not in imports.targets(symbol("reader.py::other"))
+    assert target in imports.targets(symbol("eager.py::<toplevel>"))
+    assert target in imports.targets(symbol("reader.py::total"))
+    assert symbol("reader.py::total") in imports.imported_by(target)
+
+
+def test_importing_a_submodule_member_does_not_read_the_parent_binding(
+    tmp_path: Path,
+) -> None:
+    imports = _resyncs_like_a_fresh_graph(
+        tmp_path,
+        files=shop_files(),
+        start=FrozenOrderedDict((
+            ("pkg/__init__.py", b"lazy from shop.lazy import SCALE as n\n"),
+            ("pkg/inner.py", b"n = 1\n"),
+            ("use.py", b"import pkg\n"),
+            ("alias.py", b"import pkg.inner as module\nx = module.n\n"),
+            ("dotted.py", b"import pkg.inner\nx = pkg.inner.n\n"),
+            ("star.py", b"from pkg.inner import *\n"),
+            ("parent.py", b"import pkg.inner\nx = pkg.n\n"),
+        )),
+        edits=FrozenOrderedDict((("use.py", b"from pkg.inner import n\n"),)),
+    )
+    loaded = imports.targets(symbol("use.py::<toplevel>"))
+    assert repo_path("pkg/__init__.py") in loaded
+    assert repo_path("pkg/inner.py") in loaded
+    effect = repo_path("shop/lazy.py")
+    assert effect not in loaded
+    assert effect not in imports.targets(symbol("alias.py::<toplevel>"))
+    assert effect not in imports.targets(symbol("dotted.py::<toplevel>"))
+    assert effect not in imports.targets(symbol("star.py::<toplevel>"))
+    assert effect in imports.targets(symbol("parent.py::<toplevel>"))
+
+
+def test_resync_follows_a_lazy_chain_only_for_the_function_reading_it(
+    tmp_path: Path,
+) -> None:
+    path = "reader.py"
+    before = b"lazy from bridge import total as price\n"
+    source = before + b"\ndef cost():\n    return price\n"
+    imports = _resyncs_like_a_fresh_graph(
+        tmp_path,
+        files=shop_files(),
+        start=FrozenOrderedDict((
+            (path, before),
+            ("bridge.py", b"lazy from shop.lazy import SCALE as total\n"),
+        )),
+        edits=FrozenOrderedDict(((path, source),)),
+    )
+    assert not imports.targets(symbol("reader.py::<toplevel>"))
+    loaded = imports.targets(symbol("reader.py::cost"))
+    assert repo_path("bridge.py") in loaded
+    assert repo_path("shop/lazy.py") in loaded
+    assert repo_path("shop/__init__.py") in loaded
+
+
 def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
     tmp_path: Path,
 ) -> None:

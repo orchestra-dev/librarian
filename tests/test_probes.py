@@ -18,12 +18,12 @@ from librarian.core.digests import (
 )
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import Aspect, Read, read_digests
+from librarian.core.imports import FileImport
 from librarian.core.keys import Snapshot, Version
 from librarian.core.probes import NO_NAMES, NO_SCANS, Beside, Listing
 from librarian.core.reaches import unit_keys
 from librarian.core.selection import (
     Exactly,
-    FileImport,
     Graph,
     Under,
     import_graph,

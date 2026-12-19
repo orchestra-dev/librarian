@@ -19,6 +19,7 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
+from librarian.core.imports import FileImport
 from librarian.core.keys import KEY_FORMAT, Key, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.mutants import Killed, MutantKeys
@@ -28,7 +29,6 @@ from librarian.core.selection import (
     ByPath,
     Closure,
     Exactly,
-    FileImport,
     Graph,
     ImportedBy,
     Imports,

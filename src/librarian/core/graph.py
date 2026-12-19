@@ -9,6 +9,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
+    OrderedSet,
 )
 from std.record import record
 
@@ -19,8 +20,8 @@ from librarian.core.edges import (
     kind_for_target,
     of_kinds,
 )
-from librarian.core.imports import resolved
-from librarian.core.selection import FileImport, ImportRows
+from librarian.core.imports import FileImport, resolved
+from librarian.core.selection import ImportRows
 from librarian.core.symbols import TOPLEVEL, Function, SymbolId
 lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.packages import PackageGraph
@@ -217,7 +218,7 @@ def import_rows(
 ) -> ImportRows:
     found = resolved(imports, files=files, packages=packages)
     return ImportRows(
-        files=file_imports(names, reach=found.reach),
+        files=file_imports(names, imports=found.files),
         third_party=found.third_party,
     )
 
@@ -225,7 +226,7 @@ def import_rows(
 def file_imports(
     names: OrderedSequence[SymbolImport],
     *,
-    reach: OrderedMapping[SymbolId, FrozenOrderedSet[str]],
+    imports: OrderedSet[FileImport],
 ) -> FrozenList[FileImport]:
     imported = (
         FileImport(
@@ -235,15 +236,10 @@ def file_imports(
         for use in names
         if use.target.path == use.path
     )
-    resolved = (
-        FileImport(owner=owner, target=target)
-        for owner, targets in reach.items()
-        for target in targets
-        if target != str(owner.path)
-    )
+    external = (use for use in imports if use.target != str(use.owner.path))
     return FrozenList(
         sorted(
-            FrozenOrderedSet((*imported, *resolved)),
-            key=attrgetter("owner", "target"),
+            FrozenOrderedSet((*imported, *external)),
+            key=attrgetter("owner", "target", "deferred", "member"),
         )
     )

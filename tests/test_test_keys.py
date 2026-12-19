@@ -12,7 +12,13 @@ from librarian.core.edges import Edge, EdgeKind
 from librarian.core.fixtures import fixture_edges, fixture_sites
 from librarian.core.graph import import_rows
 from librarian.core.holds import Commit
-from librarian.core.imports import Ecosystem, ThirdParty, UsedBy, imported_paths
+from librarian.core.imports import (
+    Ecosystem,
+    FileImport,
+    ThirdParty,
+    UsedBy,
+    imported_paths,
+)
 from librarian.core.keys import Key, Snapshot, Version
 from librarian.core.lockfiles import Configs, Environment
 from librarian.core.mutants import (
@@ -30,7 +36,6 @@ from librarian.core.probes import Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import (
     Exactly,
-    FileImport,
     Graph,
     Settings,
     Unparsed,
@@ -576,6 +581,72 @@ def test_a_whole_module_import_inside_a_function_rekeys_only_its_owner() -> (
         "    assert double", "    import pkg.local_effects\n    assert double"
     )
     assert _affected_by_import(source) == ("test_double",)
+
+
+LAZY_IMPORT: Final = "lazy from pkg.local_effects import run as act\n"
+
+
+def test_a_lazy_import_rekeys_only_the_test_that_uses_its_alias() -> None:
+    source = LAZY_IMPORT + TESTS_TEXT.replace(
+        "    assert double", "    act()\n    assert double"
+    )
+    assert _affected_by_import(source) == ("test_double",)
+
+
+def test_a_lazy_module_import_rekeys_only_the_test_that_reads_it() -> None:
+    source = "lazy import pkg.local_effects as effects\n" + TESTS_TEXT.replace(
+        "    assert Box", "    effects.run()\n    assert Box"
+    )
+    assert _affected_by_import(source) == ("test_box",)
+
+
+def test_a_lazy_import_declaration_alone_runs_nothing() -> None:
+    assert _affected_by_import(LAZY_IMPORT + TESTS_TEXT) == ()
+
+
+def test_a_parameter_shadows_a_lazy_name_without_reading_it() -> None:
+    setup = "def f(act):\n    return act()\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == ()
+
+
+def test_a_deferred_annotation_does_not_load_an_unused_import() -> None:
+    setup = "def f(value: act) -> act:\n    return value\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == ()
+
+
+def test_explicit_import_keeps_the_module_eager_alongside_a_lazy_name() -> None:
+    setup = "import pkg.local_effects\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_sibling_in_a_lazy_from_import_does_not_load_the_other_module() -> (
+    None
+):
+    setup = "lazy from pkg import local_effects, calc\n"
+    source = TESTS_TEXT.replace("assert double", "assert calc.double")
+    assert _affected_by_import(setup + source) == ()
+
+
+def test_a_lazy_import_used_in_a_default_runs_while_defining_the_function() -> (
+    None
+):
+    setup = "def f(value=act()):\n    pass\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_lazy_decorator_runs_while_defining_the_function() -> None:
+    setup = "@act\ndef f():\n    pass\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_lazy_import_read_in_a_class_body_runs_at_definition() -> None:
+    setup = "class Setup:\n    value = act()\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_lazy_import_read_in_an_unused_method_stays_dormant() -> None:
+    setup = "class Setup:\n    def later(self):\n        act()\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == ()
 
 
 def test_imports_in_a_class_body_run_when_the_module_defines_the_class() -> (

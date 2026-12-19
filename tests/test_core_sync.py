@@ -126,9 +126,15 @@ def test_a_parsed_file_derives_everything_from_one_parse() -> None:
     test, toplevel = symbols("test_a.py::test_f", "test_a.py::<toplevel>")
     assert [symbol.id for symbol in found.symbols] == [test, toplevel]
     assert found.names == FrozenList((NameRow(src=test, name="g", path=path),))
-    assert [each.users for each in found.imports] == [
-        UsedBy(symbols=FrozenOrderedSet((toplevel, test)))
-    ] * 2
+    users = UsedBy(symbols=FrozenOrderedSet((toplevel, test)))
+    assert [
+        (each.target, each.member, each.owner, each.users)
+        for each in found.imports
+    ] == [
+        (target, member, toplevel, users)
+        for target in ("os.py", "os/__init__.py")
+        for member in ("", "sep")
+    ]
     assert found.requests == FrozenList((
         FixtureRequest(requester=test, name="tmp"),
     ))

@@ -1,5 +1,5 @@
 from enum import Enum, StrEnum, auto
-from itertools import chain
+from itertools import chain, islice
 from typing import Final, final
 lazy from collections.abc import Iterator
 
@@ -25,7 +25,13 @@ from librarian.core.collection import (
 from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
 from librarian.core.grouping import group
 from librarian.core.imports import module_files
-from librarian.core.languages import PYTHON, parser_for, preorder, text
+from librarian.core.languages import (
+    PYTHON,
+    parser_for,
+    preorder,
+    python_parameters,
+    text,
+)
 from librarian.core.packages import NO_PACKAGES
 from librarian.core.selection import CONFTESTS, conftests, modules_of
 from librarian.core.symbols import (
@@ -60,10 +66,6 @@ PLUGINS: Final = "pytest_plugins"
 FUNCTION: Final = "function_definition"
 CLASS: Final = "class_definition"
 DECORATED: Final = "decorated_definition"
-NAMED_PARAMETERS: Final = FrozenOrderedSet((
-    "default_parameter",
-    "typed_default_parameter",
-))
 
 
 @final
@@ -216,32 +218,6 @@ def _fixture_decorator(function: Node) -> Node | None:
     )
 
 
-def _parameter_name(parameter: Node) -> str | None:
-    match parameter:
-        case Node(type="identifier"):
-            return text(parameter)
-        case Node(type=kind) if kind in NAMED_PARAMETERS:
-            name = parameter.child_by_field_name("name")
-            return text(name) if name is not None else None
-        case Node(type="typed_parameter", named_children=[first, *_]) if (
-            first.type == "identifier"
-        ):
-            return text(first)
-        case _:
-            return None
-
-
-def _parameters(function: Node) -> OrderedSequence[str]:
-    parameters = function.child_by_field_name("parameters")
-    if parameters is None:
-        return FrozenList()
-    return FrozenList(
-        name
-        for parameter in parameters.named_children
-        if (name := _parameter_name(parameter)) is not None
-    )
-
-
 def _definitions(
     root: Node, *, kind: str, named: OrderedMapping[Position, Function | Class]
 ) -> Iterator[tuple[Node, Symbol]]:
@@ -382,11 +358,11 @@ def _class_requests(
 def _requests(function: FunctionSyntax) -> Iterator[FixtureRequest]:
     symbol = function.symbol
     decorators = _decorations(function.node)
-    parameters = _parameters(function.node)
+    parameters = python_parameters(function.node)
     bound = symbol.parent is not None and not any(
         _callee(expression) == "staticmethod" for expression in decorators
     )
-    arguments = parameters[1:] if bound else parameters
+    arguments = islice(parameters, 1, None) if bound else parameters
     names = FrozenList((*arguments, *_marked(decorators)))
     for name in names:
         yield FixtureRequest(requester=symbol.id, name=name)

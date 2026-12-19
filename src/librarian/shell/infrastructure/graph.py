@@ -46,6 +46,7 @@ from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
     Ecosystem,
+    FileImport,
     ImportedPath,
     ImportFilePath,
     ImportUsers,
@@ -66,7 +67,7 @@ from librarian.core.scip import (
     links_by_name,
     symbol_hashes,
 )
-from librarian.core.selection import FileImport, Graph, ImportRows
+from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import (
     ID_SEPARATOR,
     Alias,
@@ -122,7 +123,7 @@ lazy from librarian.core.recordings import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ParsedFile, ReadFile
 
-SCHEMA_VERSION: Final = "24"
+SCHEMA_VERSION: Final = "25"
 FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
@@ -196,7 +197,9 @@ CREATE TABLE IF NOT EXISTS graph_imports (
     target TEXT NOT NULL,
     anchor TEXT NOT NULL,
     users  TEXT,
-    PRIMARY KEY (path, owner, target, anchor)
+    deferred TEXT NOT NULL,
+    member TEXT NOT NULL,
+    PRIMARY KEY (path, owner, target, anchor, deferred, member)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_resolved (
     path TEXT PRIMARY KEY
@@ -205,7 +208,9 @@ CREATE TABLE IF NOT EXISTS graph_file_imports (
     path   TEXT NOT NULL,
     owner  TEXT NOT NULL,
     target TEXT NOT NULL,
-    PRIMARY KEY (path, owner, target)
+    deferred TEXT NOT NULL,
+    member TEXT NOT NULL,
+    PRIMARY KEY (path, owner, target, deferred, member)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_third_party (
     path      TEXT NOT NULL,
@@ -659,6 +664,8 @@ class ImportedPathRow:
     target: str
     anchor: Anchor
     users: WireImportUsers
+    deferred: str
+    member: str
 
     @property
     def imported(self) -> ImportedPath:
@@ -667,6 +674,8 @@ class ImportedPathRow:
             target=self.target,
             anchor=self.anchor,
             users=self.users,
+            deferred=self.deferred,
+            member=self.member,
         )
 
 
@@ -675,6 +684,8 @@ class ImportedPathRow:
 class FileImportRow:
     owner: WireId
     target: str
+    deferred: str
+    member: str
 
 
 @final
@@ -1064,7 +1075,7 @@ def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
         ),
     )
     _ = db.executemany(
-        "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             (
                 str(path),
@@ -1072,6 +1083,8 @@ def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
                 row.target,
                 row.anchor.value,
                 _stored_users(row.users),
+                row.deferred,
+                row.member,
             )
             for path, contents in found
             for row in contents.imports
@@ -1352,7 +1365,7 @@ def _imported(db: Connection, *, within: str) -> Iterator[ImportedPath]:
     rows = fetch(
         db,
         adapter=IMPORTED_PATHS,
-        sql="SELECT owner, target, anchor, users FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
+        sql="SELECT owner, target, anchor, users, deferred, member FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
         parameters=(within,),
     )
     return (row.imported for row in rows)
@@ -1398,9 +1411,15 @@ def _resolve(db: Connection, *, packages: PackageGraph) -> None:
         "INSERT INTO graph_resolved VALUES (?)", ((path,) for path in stale)
     )
     _ = db.executemany(
-        "INSERT OR IGNORE INTO graph_file_imports VALUES (?, ?, ?)",
+        "INSERT OR IGNORE INTO graph_file_imports VALUES (?, ?, ?, ?, ?)",
         (
-            (str(row.owner.path), str(row.owner), row.target)
+            (
+                str(row.owner.path),
+                str(row.owner),
+                row.target,
+                row.deferred,
+                row.member,
+            )
             for row in rows.files
         ),
     )
@@ -1423,11 +1442,17 @@ def _resolved_rows(db: Connection) -> ImportRows:
     files = fetch(
         db,
         adapter=FILE_IMPORTS,
-        sql="SELECT owner, target FROM graph_file_imports ORDER BY path, owner, target",
+        sql="SELECT owner, target, deferred, member FROM graph_file_imports ORDER BY path, owner, target, deferred, member",
     )
     return ImportRows(
         files=FrozenList(
-            FileImport(owner=row.owner, target=row.target) for row in files
+            FileImport(
+                owner=row.owner,
+                target=row.target,
+                deferred=row.deferred,
+                member=row.member,
+            )
+            for row in files
         ),
         third_party=FrozenOrderedDict(
             (path, FrozenOrderedDict(found))

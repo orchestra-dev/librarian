@@ -862,13 +862,21 @@ def _scope(
     )
 
 
+def lazy_import(node: Node, *, spec: LanguageSpec) -> bool:
+    preceding = node.prev_sibling
+    return (
+        node.type in spec.import_types
+        and preceding is not None
+        and preceding.is_error
+        and preceding.end_point.row == node.start_point.row
+        and text(preceding) in spec.import_modifiers
+    )
+
+
 def _importing(node: Node, *, spec: LanguageSpec) -> bool:
     following = node.next_sibling
     return node.type in spec.import_types or (
-        node.is_error
-        and text(node) in spec.import_modifiers
-        and following is not None
-        and following.type in spec.import_types
+        following is not None and lazy_import(following, spec=spec)
     )
 
 

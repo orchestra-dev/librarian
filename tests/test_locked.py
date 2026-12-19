@@ -13,7 +13,13 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.imports import Ecosystem, PartyUsers, ThirdParty, resolved
+from librarian.core.imports import (
+    Ecosystem,
+    FileImport,
+    PartyUsers,
+    ThirdParty,
+    resolved,
+)
 from librarian.core.keys import Snapshot
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import (
@@ -30,7 +36,6 @@ from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import (
     Closure,
     Exactly,
-    FileImport,
     Graph,
     Imports,
     Locked,
