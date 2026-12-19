@@ -9,6 +9,7 @@ lazy from std.collections import OrderedMapping
 from librarian.core import symbols
 from librarian.core.digests import Digest
 from librarian.core.edges import ALL_KINDS
+from librarian.core.explanations import UnchangedKey
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -23,7 +24,13 @@ from librarian.core.imports import FileImport
 from librarian.core.keys import KEY_FORMAT, Key, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.mutants import Killed, MutantKeys
-from librarian.core.outcomes import Observed, Passed
+from librarian.core.outcomes import (
+    Failed,
+    Finding,
+    NonDeterministic,
+    Observed,
+    Passed,
+)
 from librarian.core.resync import Since, Synced, SyncedFilePath
 from librarian.core.selection import (
     ByPath,
@@ -59,6 +66,8 @@ from librarian.core.tree import (
 from librarian.core.units import (
     Change,
     Check,
+    InFile,
+    Local,
     Mutation,
     Recorded,
     RuleId,
@@ -66,6 +75,7 @@ from librarian.core.units import (
     Tool,
     ToolName,
     Unit,
+    Unsupported,
     Whole,
 )
 from librarian.shell.interfaces.library import Keys, mutations
@@ -497,6 +507,80 @@ def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
         (each, keys.outcome(each)) for each in (seen, unseen)
     )
     assert found.get(unseen) is None
+
+
+def _lint(keys: Keys) -> Unit:
+    return Unit(
+        check=Check(
+            tool=Tool(name=ToolName("ruff"), version=Version("1")),
+            rule=RuleTool(id=RuleId("ruff")),
+            config=FrozenList(),
+            reach=Local(),
+        ),
+        subject=InFile(file=tracked_file(keys.tree, "a.py")),
+    )
+
+
+def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
+    None
+):
+    snapshot = _snapshot()
+    application = FakeApplication(snapshot=snapshot)
+    before = _opened(application)
+    path = repo_path("a.py")
+    edited = replace(
+        snapshot,
+        files=snapshot.files | FrozenOrderedDict(((path, regular("ac")),)),
+    )
+    after = _opened(replace(application, snapshot=edited))
+    unit = _lint(before)
+    key = entry(before.unit_keys((unit,)), unit)
+    assert isinstance(key, str)
+    noted = Observed(outcome=Passed(), commit=Commit("original"))
+    before.observe(key, observed=noted)
+
+    (restored,) = after.compare(before, units=(unit,))
+    assert restored.before is not None
+    assert restored.after is not None
+    assert restored.before.outcome is None
+    assert restored.after.outcome == noted
+    assert restored.after.key == key
+    assert application.log.calls == FrozenList((*OPENING, *OPENING))
+
+
+def test_observations_are_independent_of_the_key_comparison() -> None:
+    keys = _keys()
+    unit = _lint(keys)
+    key = entry(keys.unit_keys((unit,)), unit)
+    assert isinstance(key, str)
+    failed = Failed(
+        first=Finding(
+            path=repo_path("a.py"), span=None, rule="lint", message="finding"
+        ),
+        rest=FrozenList(),
+    )
+    original = Observed(outcome=failed, commit=Commit("failed"))
+    keys.observe(key, observed=original)
+    assert entry(keys.explain((unit,)), unit).outcome == original
+
+    passed = Observed(outcome=Passed(), commit=Commit("passed"))
+    keys.observe(key, observed=passed)
+    (same,) = keys.compare(keys, units=(unit,))
+    assert same.key_change == UnchangedKey()
+    assert same.after is not None
+    assert same.after.outcome == NonDeterministic(
+        observed=FrozenList((original, passed))
+    )
+
+
+def test_a_refused_key_has_a_reason_and_no_observation() -> None:
+    keys = _keys()
+    unit = _lint(keys)
+    refused = replace(unit, check=replace(unit.check, reach=Recorded()))
+    explained = entry(keys.explain((refused,)), refused)
+    assert explained.key == Unsupported(reach=Recorded(), subject=unit.subject)
+    assert explained.outcome is None
+    assert explained.support is None
 
 
 def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:

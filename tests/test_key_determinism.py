@@ -2,7 +2,7 @@ from dataclasses import replace
 from os import environ
 from shutil import copytree, rmtree
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
 import pytest
@@ -12,9 +12,12 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core import units
+from librarian.core import holds, units
+from librarian.core.explanations import ChangedKey, UnchangedKey
+from librarian.core.holds import Aspect, ReadFact
 from librarian.core.keys import Version
 from librarian.core.observations import Synced
+from librarian.core.outcomes import Observed, Passed
 from librarian.core.recordings import file_cases
 from librarian.core.tree import File, Role
 from librarian.core.units import (
@@ -44,11 +47,12 @@ from librarian.shell.infrastructure.shared.processes import (
 from librarian.shell.interfaces.library import Keys
 from tests.examples import shop_files
 from tests.fakes import RecordedIndex
-from tests.support import PYTHON, RECORDER
+from tests.support import PYTHON, RECORDER, repo_path
 from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.units import Reach, Subject
+lazy from librarian.shell.interfaces.library import UnitComparison
 
 SHOP: Final = shop_files().repo.name
 INDEX: Final = recorded(shop_files())
@@ -550,6 +554,62 @@ def test_a_data_edit_rekeys_only_the_tests_that_reach_it(
     changed = _changed(checkouts.used, checkouts.edited)
     assert _tests(changed) == REACHING_RATES
     assert checkouts.edited_elsewhere == checkouts.edited
+
+
+def _passed(
+    keys: Keys, *, tests: Iterable[Unit], commit: holds.Commit
+) -> Observed:
+    observed = Observed(outcome=Passed(), commit=commit)
+    for key in keys.unit_keys(tests).values():
+        assert isinstance(key, str)
+        keys.observe(key, observed=observed)
+    return observed
+
+
+def _vat_effects(
+    comparisons: Iterable[UnitComparison], *, passed: Observed
+) -> None:
+    vat = ReadFact(target=repo_path(RATES), aspect=Aspect.BODY)
+    for comparison in comparisons:
+        assert comparison.after is not None
+        assert comparison.changes is not None
+        label = f"pytest:{_where(comparison.after.unit.subject)}"
+        billing = label in REACHING_RATES
+        assert (vat in comparison.changes.reads) == billing
+        assert comparison.key_change == (
+            ChangedKey() if billing else UnchangedKey()
+        )
+        assert comparison.after.outcome == (None if billing else passed)
+
+
+def test_shop_explains_the_vat_edit_and_the_result_restored_by_a_revert(
+    tmp_path: Path,
+) -> None:
+    environment = _environment(tmp_path, "explanation")
+    clone = _cloned(_origin(tmp_path), tmp_path / "explained" / SHOP)
+    before = _keys(clone, environment)
+    tests = FrozenList(
+        unit
+        for unit in _units(before)
+        if isinstance(unit.subject, units.TestCase)
+    )
+    repo = Repository(clone)
+    baseline = repo.head.peel(Commit)
+    observed = _passed(
+        before, tests=tests, commit=holds.Commit(str(baseline.id))
+    )
+
+    rates = clone / RATES
+    original = rates.read_text()
+    _ = rates.write_text(original.replace("1.25", "1.50"))
+    _committed(repo, "edit VAT")
+    after = _keys(clone, environment)
+    _vat_effects(before.compare(after, units=tests), passed=observed)
+
+    _ = rates.write_text(original)
+    _committed(repo, "restore VAT")
+    restored = _keys(clone, environment)
+    assert restored.explain(tests) == before.explain(tests)
 
 
 def test_a_rerun_outside_the_supports_keeps_their_keys_and_outcomes(

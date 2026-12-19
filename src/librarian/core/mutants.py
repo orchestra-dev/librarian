@@ -10,7 +10,7 @@ from librarian.core.outcomes import Failed, Observed, Passed
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Mutation
 lazy from librarian.core.holds import Commit, Read, UnitKeyer
-lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.keys import Key, Pins, Snapshot
 lazy from librarian.core.outcomes import Finding, Noted
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
@@ -157,7 +157,13 @@ def mutant_keys(
     units: Iterable[Unit], *, snapshot: Snapshot
 ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
     keyed = keyed_units(units, snapshot=snapshot)
-    key_for = unit_keyer(snapshot.pins)
+    return keyed_mutants(keyed, units=keyed.keys, pins=snapshot.pins)
+
+
+def keyed_mutants(
+    keyed: Keyed, *, units: Iterable[Unit], pins: Pins
+) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
+    key_for = unit_keyer(pins)
     return FrozenOrderedDict(
         (
             unit,
@@ -165,6 +171,7 @@ def mutant_keys(
                 unit, full=full, found=found, keyed=keyed, key_for=key_for
             ),
         )
-        for unit, full in keyed.keys.items()
+        for unit in units
+        if (full := keyed.keys.get(unit)) is not None
         if (found := keyed.found.get(unit)) is not None
     )

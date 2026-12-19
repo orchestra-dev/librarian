@@ -602,40 +602,70 @@ def _pins_digest(pins: Pins) -> Key:
     return _sha(asdict(pins))
 
 
-def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
+@final
+@record
+class _FlatRead:
+    symbols: FrozenOrderedDict[Symbol, FrozenList[str]]
+    files: FrozenOrderedDict[RepoPath, FileDigest]
+    present_files: FrozenOrderedSet[RepoPath]
+    present_settings: FrozenOrderedSet[Setting]
+    settings: FrozenOrderedDict[Setting, Digest]
+
+
+def _flat(read: Read, *, snapshot: ReadScope) -> _FlatRead:
     graph = snapshot.graph
     nodes = select(read.selection, tree=snapshot.tree, graph=graph)
     presence = read.aspect is Aspect.PRESENCE
-    symbols = FrozenOrderedSet(
-        _hashed(symbol, aspect=read.aspect, graph=graph)
-        for symbol in symbols_of(nodes)
+    files, settings = files_of(nodes), settings_of(nodes)
+    return _FlatRead(
+        symbols=FrozenOrderedDict(
+            (symbol, _hashed(symbol, aspect=read.aspect, graph=graph))
+            for symbol in symbols_of(nodes)
+        ),
+        files=FrozenOrderedDict(
+            (file.path, digest)
+            for file in (() if presence else files)
+            if (digest := snapshot.files.get(file.path)) is not None
+        ),
+        present_files=FrozenOrderedSet(file.path for file in files if presence),
+        present_settings=FrozenOrderedSet(settings if presence else ()),
+        settings=FrozenOrderedDict(
+            (setting, digest)
+            for setting in (() if presence else settings)
+            if (digest := graph.configs.digest_of(setting)) is not None
+        ),
     )
-    files = FrozenOrderedDict(
-        (str(file.path), digest)
-        for file in (() if presence else files_of(nodes))
-        if (digest := snapshot.files.get(file.path)) is not None
+
+
+def _setting_document(
+    setting: Setting, *, digest: Digest | None
+) -> _SettingDocument:
+    return _SettingDocument(
+        file=SettingFile(str(setting.file.path)),
+        path=SettingPath(str(setting.path)),
+        digest=digest,
     )
+
+
+def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
+    found = _flat(read, snapshot=snapshot)
     present = FrozenOrderedSet(
-        str(node)
-        for node in (
-            (*(file.path for file in files_of(nodes)), *settings_of(nodes))
-            if presence
-            else ()
-        )
+        str(node) for node in (*found.present_files, *found.present_settings)
     )
     settings = FrozenOrderedSet(
-        _SettingDocument(
-            file=SettingFile(str(setting.file.path)),
-            path=SettingPath(str(setting.path)),
-            digest=digest,
-        )
-        for setting in (() if presence else settings_of(nodes))
-        if (digest := graph.configs.digest_of(setting)) is not None
+        _setting_document(setting, digest=digest)
+        for setting, digest in found.settings.items()
     )
     return _digest(
         _ReadDocument(
-            symbols=FrozenList(sorted(symbols)),
-            files=FrozenList(sorted(files.items())),
+            symbols=FrozenList(
+                sorted(FrozenOrderedSet(found.symbols.values()))
+            ),
+            files=FrozenList(
+                sorted(
+                    (str(path), digest) for path, digest in found.files.items()
+                )
+            ),
             present=FrozenList(sorted(present)),
             settings=FrozenList(sorted(settings, key=_setting_order)),
         )
@@ -662,9 +692,8 @@ class _Walked:
 def _lock_document(
     setting: Setting, *, aspect: Aspect, graph: Graph
 ) -> _SettingDocument:
-    return _SettingDocument(
-        file=SettingFile(str(setting.file.path)),
-        path=SettingPath(str(setting.path)),
+    return _setting_document(
+        setting,
         digest=graph.configs.digest_of(setting)
         if aspect is not Aspect.PRESENCE
         else None,
@@ -847,6 +876,103 @@ def _closure_digest(
         if (digest := digests.get(each)) is not None
     )
     return _sha(FrozenList(sorted(found)))
+
+
+@final
+@record
+class ReadFact:
+    target: Subject | RepoPath
+    aspect: Aspect
+
+
+@final
+@record
+class PositionFact:
+    symbol: SymbolId
+
+
+type ReadFacts = FrozenOrderedDict[ReadFact | PositionFact, Key]
+
+
+def _flat_facts(read: Read, *, snapshot: Snapshot) -> ReadFacts:
+    found = _flat(read, snapshot=snapshot)
+    aspect = read.aspect
+    return FrozenOrderedDict((
+        *(
+            (ReadFact(target=symbol.id, aspect=aspect), _sha(document))
+            for symbol, document in found.symbols.items()
+        ),
+        *(
+            (ReadFact(target=path, aspect=aspect), _sha(asdict(digest)))
+            for path, digest in found.files.items()
+        ),
+        *(
+            (ReadFact(target=target, aspect=aspect), _sha(None))
+            for target in (*found.present_files, *found.present_settings)
+        ),
+        *(
+            (ReadFact(target=setting, aspect=aspect), _sha(digest))
+            for setting, digest in found.settings.items()
+        ),
+    ))
+
+
+def _closure_facts(walked: _Walked, *, snapshot: Snapshot) -> ReadFacts:
+    graph = snapshot.graph
+    aspect = walked.over.aspect
+    edges = _reached(
+        FrozenOrderedDict(), frontier=walked.starts, links=walked.links
+    )
+    symbols = FrozenOrderedSet(
+        symbol
+        for node in edges
+        if (symbol := graph.by_id.get(node)) is not None
+    )
+    settings = locked_settings(
+        FrozenOrderedSet[Node](symbols), tree=snapshot.tree, graph=graph
+    )
+    lined = _reading_positions(
+        edges, aspect=aspect, readers=snapshot.position_readers
+    )
+    return FrozenOrderedDict((
+        *(
+            (
+                ReadFact(target=symbol.id, aspect=aspect),
+                _sha(_hashed(symbol, aspect=aspect, graph=graph)),
+            )
+            for symbol in symbols
+        ),
+        *(
+            (
+                ReadFact(target=setting, aspect=aspect),
+                _sha(
+                    _lock_document(setting, aspect=aspect, graph=graph).digest
+                ),
+            )
+            for setting in settings_of(settings)
+        ),
+        *(
+            (PositionFact(symbol=symbol.id), _sha(lines))
+            for symbol in symbols
+            if symbol.id in lined and (lines := _line_range(symbol))
+        ),
+    ))
+
+
+def read_facts(
+    reads: Iterable[Read], *, snapshot: Snapshot
+) -> OrderedMapping[Read, ReadFacts]:
+    unique = FrozenOrderedSet(reads)
+    walked = _walked(unique, snapshot=snapshot)
+    return FrozenOrderedDict(
+        (
+            read,
+            _closure_facts(found, snapshot=snapshot)
+            if (found := walked.get(read)) is not None
+            else _flat_facts(read, snapshot=snapshot),
+        )
+        for read in unique
+    )
 
 
 class UnitKeyer(Protocol):

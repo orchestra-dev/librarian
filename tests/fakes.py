@@ -38,6 +38,7 @@ from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
+from librarian.core.outcomes import agreed
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
@@ -234,13 +235,18 @@ class FakeOutcomes:
     __slots__ = ("_observed",)
 
     def __init__(self) -> None:
-        self._observed = FrozenOrderedDict[Key, Observed]()
+        self._observed = FrozenOrderedDict[Key, FrozenList[Observed]]()
 
     def put(self, observed: OutcomeValues) -> None:
-        self._observed |= FrozenOrderedDict(observed.items())
+        self._observed |= FrozenOrderedDict(
+            (key, FrozenList((*self._observed.get(key, ()), found)))
+            for key, found in observed.items()
+        )
 
     def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
-        return FrozenOrderedDict((key, self._observed.get(key)) for key in keys)
+        return FrozenOrderedDict(
+            (key, agreed(self._observed.get(key, ()))) for key in keys
+        )
 
 
 TREE_ROOT: Final = PurePosixPath("/trees/tree")

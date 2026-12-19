@@ -11,10 +11,17 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import stateful
+from std.record import record, stateful
 
 from librarian.core import keys, mutants, selection, symbols
 from librarian.core.capabilities import language_capability
+from librarian.core.explanations import (
+    UnitPair,
+    explained,
+    explaining,
+    key_change,
+    support_changes,
+)
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, mutant_keys, noting
 from librarian.core.reaches import unit_keys
@@ -22,6 +29,11 @@ from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
 lazy from librarian.core.capabilities import LanguageCapability
+lazy from librarian.core.explanations import (
+    CheckExplanation,
+    KeyChange,
+    SupportChanges,
+)
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import IndexPlan
@@ -72,6 +84,26 @@ class Opener(Protocol):
     def __call__(
         self, start: Path, *, environment: EnvironmentVariables
     ) -> Application | None: ...
+
+
+@final
+@record
+class UnitComparison:
+    before: CheckExplanation | None
+    after: CheckExplanation | None
+    key_change: KeyChange
+    changes: SupportChanges | None
+
+
+def _compared(
+    before: CheckExplanation | None, after: CheckExplanation | None
+) -> UnitComparison:
+    return UnitComparison(
+        before=before,
+        after=after,
+        key_change=key_change(before, after),
+        changes=support_changes(before, after),
+    )
 
 
 @final
@@ -176,6 +208,48 @@ class Keys:
     def language_capability(self, unit: Unit) -> LanguageCapability:
         return language_capability(
             unit, snapshot=self.session, plan=self.index_plan
+        )
+
+    def explain(
+        self, units: Iterable[Unit]
+    ) -> OrderedMapping[Unit, CheckExplanation]:
+        requested = FrozenList(units)
+        if not requested:
+            return FrozenOrderedDict()
+        plan = explaining(requested, snapshot=self.session)
+        wanted = FrozenOrderedSet(plan.observation_keys())
+        noted = (
+            self.outcomes(wanted)
+            if wanted
+            else FrozenOrderedDict[keys.Key, Noted | None]()
+        )
+        return explained(plan, noted=noted)
+
+    def compare(
+        self, after: Keys, *, units: Iterable[Unit | UnitPair]
+    ) -> OrderedSequence[UnitComparison]:
+        pairs = FrozenList(
+            unit
+            if isinstance(unit, UnitPair)
+            else UnitPair(before=unit, after=unit)
+            for unit in units
+        )
+        before_explained = self.explain(
+            pair.before for pair in pairs if pair.before is not None
+        )
+        after_explained = after.explain(
+            pair.after for pair in pairs if pair.after is not None
+        )
+        return FrozenList(
+            _compared(
+                before_explained.get(pair.before)
+                if pair.before is not None
+                else None,
+                after_explained.get(pair.after)
+                if pair.after is not None
+                else None,
+            )
+            for pair in pairs
         )
 
     def mutant_keys(

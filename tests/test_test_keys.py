@@ -9,9 +9,10 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.explanations import ChangedKey, UnavailableKey, UnitPair
 from librarian.core.fixtures import fixture_edges, fixture_sites
 from librarian.core.graph import import_rows
-from librarian.core.holds import Commit
+from librarian.core.holds import Aspect, Commit, ReadFact
 from librarian.core.imports import (
     Ecosystem,
     FileImport,
@@ -30,9 +31,9 @@ from librarian.core.mutants import (
     mutant_keys,
     noting,
 )
-from librarian.core.outcomes import Finding
+from librarian.core.outcomes import Finding, Observed, Passed
 from librarian.core.packages import NO_PACKAGES, PackageName
-from librarian.core.probes import Probe
+from librarian.core.probes import ImportProbes, Presence, Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import (
     Exactly,
@@ -63,7 +64,9 @@ from librarian.core.units import (
     Unit,
     Unsupported,
 )
+from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
+from tests.fakes import FakeApplication
 from tests.support import (
     PINS,
     entry,
@@ -531,6 +534,50 @@ def test_importing_a_module_with_loose_code_rekeys_its_importers() -> None:
 
 def test_a_file_shadowing_an_import_of_reached_code_rekeys_its_tests() -> None:
     assert _rekeyed(("pkg/calc/__init__.py", "")) == TESTED
+
+
+def _opened(snapshot: Snapshot) -> Keys:
+    opened = Keys.opened(FakeApplication(snapshot=snapshot))
+    assert isinstance(opened, Keys)
+    return opened
+
+
+def test_a_shadowing_file_was_an_absent_import_probe() -> None:
+    before = _snapshot()
+    after = _snapshot(("pkg/calc/__init__.py", ""))
+    unit = _test(before, "test_double")
+    (comparison,) = _opened(before).compare(_opened(after), units=(unit,))
+    assert comparison.key_change == ChangedKey()
+    assert comparison.changes is not None
+    shadow = repo_path("pkg/calc/__init__.py")
+    changed = entry(comparison.changes.lookups, shadow)
+    assert changed.before is Presence.ABSENT
+    assert changed.after is Presence.FILE
+    assert comparison.before is not None
+    assert comparison.before.support is not None
+    assert any(
+        isinstance(lookup, ImportProbes)
+        and evidence.paths.get(shadow) is Presence.ABSENT
+        for lookup, evidence in comparison.before.support.lookups.items()
+    )
+
+
+def test_a_removed_definition_remains_visible_in_the_old_check_support() -> (
+    None
+):
+    before = _snapshot()
+    changed_tests = TESTS_TEXT.replace("def test_double(", "def former_test(")
+    after = _snapshot((TESTS, changed_tests))
+    original = _test(before, "test_double")
+    removed = UnitPair(before=original, after=None)
+    (comparison,) = _opened(before).compare(_opened(after), units=(removed,))
+    assert comparison.key_change == UnavailableKey()
+    assert comparison.after is None
+    assert comparison.changes is not None
+    own = ReadFact(target=symbol(f"{TESTS}::test_double"), aspect=Aspect.BODY)
+    changed = entry(comparison.changes.reads, own)
+    assert changed.before
+    assert changed.after is None
 
 
 def test_a_name_added_to_a_used_import_rekeys_nothing() -> None:
@@ -1045,10 +1092,14 @@ def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
     assert _mutant_key((TESTS, BOX_EDITED)) == _mutant_key()
 
 
-def _tripled(snapshot: Snapshot) -> MutantKeys:
+def _triple_unit(snapshot: Snapshot) -> Unit:
     found = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
     mutation = Mutation(change=TRIPLED, occurrence=0)
-    unit = Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
+    return Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
+
+
+def _tripled(snapshot: Snapshot) -> MutantKeys:
+    unit = _triple_unit(snapshot)
     keys = entry(mutant_keys((unit,), snapshot=snapshot), unit)
     assert isinstance(keys, MutantKeys)
     return keys
@@ -1170,6 +1221,55 @@ def test_a_survivor_is_kept_under_its_full_key() -> None:
 
 def test_a_survivor_reruns_when_any_candidate_changes() -> None:
     assert _kept(_survived, (TESTS, BOX_EDITED)) is None
+
+
+def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> (
+    None
+):
+    snapshot = _snapshot()
+    before = _opened(snapshot)
+    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    unit = _triple_unit(snapshot)
+    mutant = _tripled(snapshot)
+    survivor = Commit("survived")
+    before.observe_fates(
+        FrozenOrderedDict(((mutant, SURVIVED),)), commit=survivor
+    )
+
+    (changed,) = before.compare(after, units=(unit,))
+    assert changed.key_change == ChangedKey()
+    assert changed.before is not None
+    assert changed.after is not None
+    assert changed.before.mutation is not None
+    assert changed.after.mutation is not None
+    assert changed.before.mutation.kept == SURVIVED
+    assert changed.after.mutation.kept is None
+    assert changed.after.outcome is None
+    assert changed.changes is not None
+    edited = ReadFact(target=symbol(f"{TESTS}::test_box"), aspect=Aspect.BODY)
+    assert edited in changed.changes.reads
+    assert FrozenOrderedSet(
+        changed.after.mutation.candidates
+    ) == FrozenOrderedSet(_test(after.session, name) for name in TESTED)
+
+
+def test_a_mutation_explanation_traces_a_kill_to_the_matching_test() -> None:
+    snapshot = _snapshot()
+    before = _opened(snapshot)
+    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    unit = _triple_unit(snapshot)
+    mutant = _tripled(snapshot)
+    killer = _test(snapshot, "test_double")
+    killed = Killed(by=killer)
+    origin = Commit("killed")
+    before.observe_fates(FrozenOrderedDict(((mutant, killed),)), commit=origin)
+    explained = entry(after.explain((unit,)), unit)
+    assert explained.key == entry(after.unit_keys((unit,)), unit)
+    assert explained.mutation is not None
+    assert explained.mutation.kept == killed
+    kill = entry(explained.mutation.candidates, killer).kill
+    assert kill is not None
+    assert kill.outcome == Observed(outcome=Passed(), commit=origin)
 
 
 def test_a_timeout_is_never_kept() -> None:

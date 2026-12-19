@@ -9,7 +9,8 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Site
-from librarian.core.holds import Commit
+from librarian.core.explanations import ChangedKey, UnchangedKey
+from librarian.core.holds import Aspect, Commit, ReadFact
 from librarian.core.keys import Part, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
@@ -634,6 +635,29 @@ def test_a_call_added_in_a_body_changes_the_interface_keys_of_its_file() -> (
 def test_a_signature_edit_changes_the_interface_keys_of_its_importers() -> None:
     edited = LIB_TEXT.replace("x: int)", "x: int, y: int = 0)")
     assert _changed((LIB, edited)) == FrozenOrderedSet(INTERFACED)
+
+
+def test_the_comparison_names_the_signature_read_by_the_importer() -> None:
+    before = _keys()
+    body = _keys((LIB, LIB_TEXT.replace("return x", "return x + 1")))
+    signature = _keys((LIB, LIB_TEXT.replace("x: int)", "x: int, y: int = 0)")))
+    unit = Unit(
+        check=_check(before, _file_rule(before, LONG), reach=Interface()),
+        subject=_in(before, APP),
+    )
+    (unchanged,) = before.compare(body, units=(unit,))
+    assert unchanged.key_change == UnchangedKey()
+    assert unchanged.changes is not None
+    assert not unchanged.changes.reads
+
+    (changed,) = before.compare(signature, units=(unit,))
+    assert changed.key_change == ChangedKey()
+    assert changed.changes is not None
+    fact = ReadFact(target=symbol("lib.py::f"), aspect=Aspect.SIGNATURE)
+    read = entry(changed.changes.reads, fact)
+    assert read.before
+    assert read.after
+    assert read.before != read.after
 
 
 def test_a_new_class_member_changes_the_interface_keys_of_its_users() -> None:
