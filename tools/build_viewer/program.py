@@ -1,17 +1,17 @@
 from argparse import ArgumentParser
+from functools import partial
 from gzip import compress, decompress
 from pathlib import Path
+from subprocess import CalledProcessError
+from sys import stderr
 from typing import Final, final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList
+from std.command import executed
+from std.effect import threaded
 from std.files import read_bytes, write_bytes
-from std.result import raised
+from std.result import raised, value
 
-from librarian.shell.infrastructure.shared.processes import (
-    Process,
-    ProcessOutput,
-    start_process,
-)
 from librarian.shell.runtime import run
 
 VIEWER: Final = Path("viewer")
@@ -24,14 +24,23 @@ class Options:
 
 
 def bundle() -> bytes:
-    return start_process(
-        Process(
-            arguments=FrozenList(("npm", "run", "--silent", "bundle")),
-            cwd=VIEWER,
-            environment=FrozenOrderedDict(),
-            output=ProcessOutput.CAPTURE,
+    compiled = raised(
+        run(
+            executed(
+                FrozenList(("npm", "run", "--silent", "bundle")), cwd=VIEWER
+            )
         )
-    ).encode()
+    )
+    if compiled.stderr:
+        _ = value(run(threaded(partial(stderr.buffer.write, compiled.stderr))))
+    if compiled.status:
+        raise CalledProcessError(
+            compiled.status,
+            compiled.argv,
+            output=compiled.stdout,
+            stderr=compiled.stderr,
+        )
+    return compiled.stdout
 
 
 def main() -> int:
