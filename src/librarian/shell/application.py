@@ -151,6 +151,7 @@ from librarian.shell.infrastructure.notes import (
     KINDS,
     RecordingNotes,
     outcomes_at,
+    prune_runs,
     sync,
 )
 from librarian.shell.infrastructure.outcome_notes.transport import (
@@ -1378,11 +1379,24 @@ def publish_notes(
 
 
 def sync_notes(
-    start: Path, *, remote: str, environment: ProcessEnvironment
+    start: Path,
+    *,
+    remote: str,
+    environment: ProcessEnvironment,
+    prune_before: int | None = None,
 ) -> Synced | Refused | None:
     match Checkout.at(start, environment=environment):
         case None:
             return None
+        case checkout if prune_before is not None:
+            return prune_runs(
+                SnapshotRemote(
+                    repository=checkout.repository,
+                    remote=remote,
+                    environment=environment,
+                ),
+                before=prune_before,
+            )
         case checkout:
             return sync(
                 checkout.repository,
