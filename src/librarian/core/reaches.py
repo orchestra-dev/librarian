@@ -496,7 +496,7 @@ def candidates(
     )
 
 
-def _covering(unit: Unit, *, keying: Keying) -> Iterator[Unit]:
+def covering_units(unit: Unit, *, keying: Keying) -> Iterator[Unit]:
     match unit:
         case Unit(
             check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
@@ -595,7 +595,7 @@ def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
     return next(found, None)
 
 
-def _reads(
+def checked_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
@@ -663,11 +663,12 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
     wanted = FrozenOrderedSet(units)
     keyed = keying(snapshot)
     covered = FrozenOrderedDict(
-        (unit, FrozenList(_covering(unit, keying=keyed))) for unit in wanted
+        (unit, FrozenList(covering_units(unit, keying=keyed)))
+        for unit in wanted
     )
     tests = FrozenOrderedSet(test for each in covered.values() for test in each)
     found = FrozenOrderedDict(
-        (unit, _reads(unit, reach=keyed.reach))
+        (unit, checked_reads(unit, reach=keyed.reach))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
     reads = FrozenList(

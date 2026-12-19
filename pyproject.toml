@@ -121,6 +121,7 @@ ignore_imports = [
 [tool.standards]
 pure = ["packaging.specifiers", "packaging.version", "std.codec.json", "std.codec.toml"]
 interfaces = [
+    "librarian.core.capabilities",
     "librarian.core.digests",
     "librarian.core.holds",
     "librarian.shell.interfaces.digests",

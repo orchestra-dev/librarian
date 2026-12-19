@@ -14,12 +14,14 @@ from std.collections import (
 from std.record import stateful
 
 from librarian.core import keys, mutants, selection, symbols
+from librarian.core.capabilities import language_capability
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, mutant_keys, noting
 from librarian.core.reaches import unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
+lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import IndexPlan
@@ -78,6 +80,7 @@ class Keys:
     session: Snapshot
     synced: Synced
     application: Application
+    index_plan: IndexPlan | None = None
 
     @classmethod
     def at(
@@ -96,19 +99,22 @@ class Keys:
 
     @classmethod
     def opened(cls, application: Application) -> Keys | KeyingRefused:
-        _ = application.build_index()
+        plan = application.build_index()
         _ = application.refresh()
         synced = application.graph.synced()
         match application.keys():
             case Snapshot() as snapshot:
                 return cls(
-                    session=snapshot, synced=synced, application=application
+                    session=snapshot,
+                    synced=synced,
+                    application=application,
+                    index_plan=plan,
                 )
             case failed:
                 return failed
 
     def refreshed(self) -> Keys | KeyingRefused:
-        _ = self.application.build_index()
+        plan = self.application.build_index()
         _ = self.application.refresh()
         synced = self.application.graph.synced()
         match resync_paths(self.synced, after=synced):
@@ -122,6 +128,7 @@ class Keys:
                     session=snapshot,
                     synced=synced,
                     application=self.application,
+                    index_plan=plan,
                 )
             case failed:
                 return failed
@@ -165,6 +172,11 @@ class Keys:
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[Unit, UnitKey]:
         return unit_keys(FrozenList(units), snapshot=self.session)
+
+    def language_capability(self, unit: Unit) -> LanguageCapability:
+        return language_capability(
+            unit, snapshot=self.session, plan=self.index_plan
+        )
 
     def mutant_keys(
         self, units: Iterable[Unit]

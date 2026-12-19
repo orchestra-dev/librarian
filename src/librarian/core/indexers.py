@@ -89,7 +89,6 @@ RUST_SCIP: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}"
 )
 RUST_SOURCE_VERSION: Final = 1
-INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_ANALYZER))
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
@@ -137,6 +136,7 @@ class IndexerRuntime(Enum):
 @record
 class Indexer:
     language: str
+    pin: IndexerPin
     setup: FrozenList[str]
     command: str
     suffixes: FrozenOrderedSet[str]
@@ -198,6 +198,7 @@ class PyrightConfig:
 
 PYTHON_INDEXER: Final = Indexer(
     language="python",
+    pin=SCIP_PYTHON,
     setup=FrozenList(),
     command=f"{SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
     suffixes=PYTHON_SOURCES,
@@ -209,6 +210,7 @@ INDEXERS: Final = FrozenList((
     PYTHON_INDEXER,
     Indexer(
         language="typescript",
+        pin=SCIP_TYPESCRIPT,
         setup=FrozenList(),
         command=f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
         suffixes=FrozenOrderedSet((
@@ -227,6 +229,7 @@ INDEXERS: Final = FrozenList((
     ),
     Indexer(
         language="rust",
+        pin=RUST_ANALYZER,
         setup=FrozenList((
             f"rustup component add --toolchain {RUST_TOOLCHAIN} rust-analyzer",
         )),
@@ -237,6 +240,7 @@ INDEXERS: Final = FrozenList((
         runtime=IndexerRuntime.SYSTEM,
     ),
 ))
+INDEXER_PINS: Final = FrozenList(indexer.pin for indexer in INDEXERS)
 
 
 def wanted(files: OrderedSequence[str]) -> OrderedSequence[Indexer]:
