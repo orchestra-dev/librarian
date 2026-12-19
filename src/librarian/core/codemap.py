@@ -31,6 +31,7 @@ class CodeMap:
     edges: FrozenList[Edge]
     changes: FrozenList[Change]
     impact: Impact
+    unmapped: FrozenList[str] = FrozenList()
 
 
 @final
@@ -117,6 +118,7 @@ class MapData:
     changes: FrozenList[MapChange]
     dependents: FrozenList[MapHop]
     tests: FrozenList[str]
+    unmapped: FrozenList[str] = FrozenList()
 
 
 def _group(path: RepoPath) -> MapGroup:
@@ -231,6 +233,7 @@ def map_data(codemap: CodeMap) -> MapData:
         ),
         dependents=FrozenList(_dependents(codemap.impact)),
         tests=FrozenList(str(test) for test in codemap.impact.tests),
+        unmapped=codemap.unmapped,
     )
 
 
@@ -243,7 +246,7 @@ def title(base: str | None) -> str:
 
 
 def _code(text: str) -> str:
-    return f"`{text.replace('`', '')}`"
+    return f"`{' '.join(text.replace('`', '').splitlines())}`"
 
 
 def _section(title: str, *, entries: Iterable[str]) -> str:
@@ -274,6 +277,19 @@ def _counts(codemap: CodeMap) -> str:
     )
 
 
+def _unmapped(paths: OrderedSequence[str]) -> str:
+    if not paths:
+        return ""
+    files = _section(
+        "Changed files outside the symbol graph",
+        entries=FrozenList(map(_code, paths)),
+    )
+    return (
+        files
+        + "\nThese files can change check keys even when no symbol changes.\n"
+    )
+
+
 def _impact(codemap: CodeMap) -> str:
     impact = codemap.impact
     reach = _by_distance(impact)
@@ -289,9 +305,10 @@ def _impact(codemap: CodeMap) -> str:
             ),
         ),
         _section(
-            "Affected tests",
+            "Tests linked to changed symbols",
             entries=FrozenList(_code(str(test)) for test in impact.tests),
         ),
+        _unmapped(codemap.unmapped),
     ))
 
 

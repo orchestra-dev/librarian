@@ -545,6 +545,7 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
     worktree.commit()
     codemap = found.codemap(base)
     assert isinstance(codemap, CodeMap)
+    assert not codemap.unmapped
     assert (
         FrozenList(
             (change.symbol_id, type(change)) for change in codemap.changes
@@ -559,6 +560,21 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
         True,
         True,
     )
+
+
+def test_the_map_reports_a_data_change_even_when_no_symbol_changed() -> None:
+    worktree, found = _billing()
+    base = worktree.head_commit()
+    assert base is not None
+    worktree.write("rates.json", b'{"vat": 1.5}')
+    worktree.stage()
+    worktree.commit()
+    worktree.write("uncommitted.toml", b"")
+    codemap = found.codemap(base)
+    assert isinstance(codemap, CodeMap)
+    assert codemap.unmapped == ("rates.json",)
+    assert not codemap.changes
+    assert not codemap.impact.tests
 
 
 def test_the_map_without_a_base_has_no_changes() -> None:

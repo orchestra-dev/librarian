@@ -1320,9 +1320,11 @@ class Librarian:
             dependencies=FrozenList(self._dependencies()),
         )
 
-    def _committed_changes(self, base: str) -> Iterator[Change]:
+    def _committed_changes(
+        self, base: str, *, paths: Iterable[str]
+    ) -> Iterator[Change]:
         checkout = self.checkout
-        for path in graphed(checkout.changed_paths(base)):
+        for path in paths:
             yield from _diff(
                 path,
                 old=checkout.read_revision(path, revision=base),
@@ -1331,21 +1333,26 @@ class Librarian:
 
     def _changes_since(
         self, base: str | None
-    ) -> FrozenList[Change] | NoMergeBase:
+    ) -> tuple[FrozenList[Change], FrozenList[str]] | NoMergeBase:
         if base is None:
-            return FrozenList()
+            return FrozenList(), FrozenList()
         match self.checkout.merge_base(base):
             case NoMergeBase() as unrelated:
                 return unrelated
             case shared:
-                return FrozenList(self._committed_changes(shared))
+                paths = self.checkout.changed_paths(shared)
+                mapped = FrozenOrderedSet(graphed(paths))
+                return (
+                    FrozenList(self._committed_changes(shared, paths=mapped)),
+                    FrozenList(path for path in paths if path not in mapped),
+                )
 
     def codemap(self, base: str | None = None) -> CodeMap | NoMergeBase:
         _ = self.build_index()
         match self._changes_since(base):
             case NoMergeBase() as unrelated:
                 return unrelated
-            case changes:
+            case changes, unmapped:
                 impact = self.impact(
                     FrozenList(change.symbol_id for change in changes)
                 )
@@ -1358,6 +1365,7 @@ class Librarian:
                     ),
                     changes=changes,
                     impact=impact,
+                    unmapped=unmapped,
                 )
 
     def build_index(self) -> IndexPlan:

@@ -190,8 +190,20 @@ def test_the_summary_lists_changes_dependents_and_tests() -> None:
         "## Codebase map: changes since main\n\n2 symbols in 2 files, 2 edges.\n"
         "\n### Changed symbols\n\n- `a/b.py::total`: signature changed\n"
         "\n### Dependents\n\n- `tests/t.py::test_total` at distance 1\n"
-        "\n### Affected tests\n\n- `tests/t.py::test_total`\n"
+        "\n### Tests linked to changed symbols\n\n- `tests/t.py::test_total`\n"
     )
+
+
+def test_changes_outside_the_graph_reach_the_viewer_and_summary() -> None:
+    paths = FrozenList(("rates.json", "a\n### heading.md"))
+    data = replace(PLAIN, base="main", unmapped=paths)
+    assert map_data(data).unmapped == paths
+    expected = (
+        "\n### Changed files outside the symbol graph\n\n"
+        "- `rates.json`\n- `a ### heading.md`\n"
+        "\nThese files can change check keys even when no symbol changes.\n"
+    )
+    assert summary(data).endswith(expected)
 
 
 def test_without_a_base_the_summary_only_counts() -> None:

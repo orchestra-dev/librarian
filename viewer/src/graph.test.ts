@@ -17,7 +17,8 @@ const model = readMap(`{
   ],
   "changes": [{"symbol": "a", "kind": "body"}],
   "dependents": [{"symbol": "b", "hops": 1}],
-  "tests": ["b"]
+  "tests": ["b"],
+  "unmapped": []
 }`);
 
 describe(elements, () => {
@@ -35,17 +36,27 @@ describe(elements, () => {
 });
 
 describe(overview, () => {
-  it("lists changes by kind with the dependents and affected tests", () => {
+  it("lists changes by kind with the dependents and linked tests", () => {
     expect.assertions(1);
     expect(overview(model)).toBe(
-      "Changed since main:\nbody      a\n\nDependents:\nb\n\nAffected tests:\nb",
+      "Changed symbols since main:\nbody      a\n\nDependents:\nb\n\nTests linked to changed symbols:\nb",
+    );
+  });
+
+  it("shows data changes even when no symbol changed", () => {
+    expect.assertions(1);
+    const data = readMap(
+      '{"base":"main","groups":[],"symbols":[],"edges":[],"changes":[],"dependents":[],"tests":[],"unmapped":["rates.json"]}',
+    );
+    expect(overview(data)).toBe(
+      "Changed symbols since main:\nnone\n\nDependents:\nnone\n\nTests linked to changed symbols:\nnone\n\nChanged files outside the symbol graph:\nrates.json\n\nThese files can change check keys even when no symbol changes.",
     );
   });
 
   it("counts symbols and edges without a base", () => {
     expect.assertions(1);
     const plain = readMap(
-      '{"base":null,"groups":[],"symbols":[],"edges":[],"changes":[],"dependents":[],"tests":[]}',
+      '{"base":null,"groups":[],"symbols":[],"edges":[],"changes":[],"dependents":[],"tests":[],"unmapped":[]}',
     );
     expect(overview(plain)).toBe(
       "0 symbols, 0 edges.\nClick a symbol for its dependents, dependencies and tests.",

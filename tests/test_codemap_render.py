@@ -76,7 +76,7 @@ def test_the_page_lays_out_the_title_controls_legend_and_data() -> None:
             "body changed",
             "added",
             "dependent",
-            "affected test",
+            "test linked to a changed symbol",
         )
     )
 
@@ -92,7 +92,8 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
         '{"base":"a \\u003c b","groups":[{"id":"a","name":"a","parent":null},'
         '{"id":"a/b.py","name":"b.py","parent":"a"}],"symbols":[{"id":'
         '"a/b.py::total","name":"total","file":"a/b.py","kind":"function",'
-        '"test":false}],"edges":[],"changes":[],"dependents":[],"tests":[]}'
+        '"test":false}],"edges":[],"changes":[],"dependents":[],"tests":[],'
+        '"unmapped":[]}'
     )
 
 
@@ -161,5 +162,5 @@ def test_the_summary_names_each_kind_of_change() -> None:
         "- `a/b.py::new`: added\n"
         "- `a/b.py::old`: removed\n"
         "\n### Dependents\n\nNone.\n"
-        "\n### Affected tests\n\nNone.\n"
+        "\n### Tests linked to changed symbols\n\nNone.\n"
     )

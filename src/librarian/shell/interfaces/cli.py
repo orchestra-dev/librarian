@@ -339,7 +339,7 @@ class Arguments:
 def build_parser() -> ArgumentParser:
     parser = ArgumentParser(
         prog="librarian",
-        description="Symbol-level holds for parallel coding agents.",
+        description="Explore the codebase graph behind check reuse and agent holds.",
     )
     _ = parser.add_argument(
         "--repo", default=".", help="path inside the repository (default: cwd)"
@@ -357,10 +357,11 @@ def build_parser() -> ArgumentParser:
     _ = found.add_argument("--no-notify", action="store_true")
 
     drawn = sub.add_parser(
-        "map", help="write an HTML map of the codebase to stdout for CI"
+        "map", help="write an HTML map of symbol dependencies to stdout"
     )
     _ = drawn.add_argument(
-        "--base", help="mark the symbols changed since this revision"
+        "--base",
+        help="show committed changes since the merge base with this revision",
     )
     _ = drawn.add_argument(
         "--summary",

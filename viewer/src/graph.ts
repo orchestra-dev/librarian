@@ -19,6 +19,7 @@ const graph = struct({
   groups: items(group),
   symbols: items(struct({ file: text, id: text, kind: text, name: text, test: flag })),
   tests: items(text),
+  unmapped: items(text),
 });
 
 type Graph = typeof graph.Type;
@@ -59,7 +60,12 @@ const overview = (data: Graph): string => {
   }
   const changes = data.changes.map(({ symbol, kind }) => `${kind.padEnd(labelWidth)} ${symbol}`);
   const dependents = data.dependents.map(({ symbol }) => symbol);
-  return `Changed since ${data.base}:\n${lines(changes)}\n\nDependents:\n${lines(dependents)}\n\nAffected tests:\n${lines(data.tests)}`;
+  const files = data.unmapped.join("\n");
+  const outside =
+    files === ""
+      ? ""
+      : `\n\nChanged files outside the symbol graph:\n${files}\n\nThese files can change check keys even when no symbol changes.`;
+  return `Changed symbols since ${data.base}:\n${lines(changes)}\n\nDependents:\n${lines(dependents)}\n\nTests linked to changed symbols:\n${lines(data.tests)}${outside}`;
 };
 const section = (heading: string, ids: ReadonlyArray<string>): string =>
   `${heading} (${ids.length}):\n${lines(ids.toSorted())}`;

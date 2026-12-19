@@ -78,19 +78,19 @@ def test_help_names_every_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert text.startswith("usage: librarian ")
     assert _says(
         text,
-        "Symbol-level holds for parallel coding agents.",
+        "Explore the codebase graph behind check reuse and agent holds.",
         "path inside the repository (default: cwd)",
         "run the MCP server over stdio",
         "Claude Code PreToolUse hook (reads JSON on stdin)",
         "pre-commit check of staged changes",
-        "write an HTML map of the codebase to stdout for CI",
+        "write an HTML map of symbol dependencies to stdout",
     )
 
 
 def test_map_help_names_its_options(capsys: pytest.CaptureFixture[str]) -> None:
     assert _says(
         _help(capsys, "map", "--help"),
-        "mark the symbols changed since this revision",
+        "show committed changes since the merge base with this revision",
         "write a Markdown summary instead of the HTML",
     )
 

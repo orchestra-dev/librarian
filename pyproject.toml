@@ -1,7 +1,7 @@
 [project]
 name = "librarian"
 version = "0.3.0"
-description = "Symbol-level holds for parallel coding agents (part of Orchestra)"
+description = "Orchestra's codebase graph for incremental verification and coordinated edits"
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [

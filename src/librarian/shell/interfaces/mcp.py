@@ -85,10 +85,14 @@ MY_HOLDS: Final = "Everything you currently hold."
 NOTICES: Final = (
     "Changes by other agents to code your holds read. Check before finishing."
 )
-SYMBOLS: Final = "List the symbols in a file with their ids, kinds and line ranges, to know what to claim."
-DEPENDENTS: Final = "Who uses this symbol, and how (kind: call | type | member | import | implements | ref; exact: from the SCIP index, else matched by name). Their holds read it, so changing its signature clashes with them."
-DEPENDENCIES: Final = "What this symbol uses, and how."
-IMPACT: Final = "Everything that transitively depends on these symbols (callers of callers, implementors, ...), with distance in hops, plus the tests that reach them. Use it to judge how risky a signature change is and which tests to run."
+SYMBOLS: Final = (
+    "List the symbols in a file with their ids, kinds and line ranges."
+)
+DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. The exact flag marks SCIP edges. Other edges include name matches and fixture links."
+DEPENDENCIES: Final = (
+    "List the symbols this symbol uses directly and the kind of each reference."
+)
+IMPACT: Final = "Follow symbol references back to dependents and tests, with distance in hops. Use this to explore a change. Check keys also account for inputs outside this graph, such as data and configuration."
 PREVIEW: Final = (
     "Symbol-level diff of a file against HEAD: what you would need to hold."
 )
