@@ -28,7 +28,9 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
+from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
+from librarian.core.fixtures import fixture_edges
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
@@ -660,9 +662,17 @@ class FakeHolds:
 
 @final
 class FakeGraph:
-    __slots__ = ("_edges", "_environment", "_files", "_recordings", "_stamp")
+    __slots__ = (
+        "_collection",
+        "_edges",
+        "_environment",
+        "_files",
+        "_recordings",
+        "_stamp",
+    )
 
     def __init__(self) -> None:
+        self._collection = DEFAULT_DISCOVERY
         self._stamp: str | None = None
         self._environment: tuple[Digest, Environment] | None = None
         self._edges: FrozenList[Edge] = FrozenList()
@@ -694,7 +704,9 @@ class FakeGraph:
         present: OrderedMapping[str, FileStat],
         *,
         read: Iterable[ReadFile],
+        collection: PytestDiscovery,
     ) -> SyncReport:
+        self._collection = collection
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(
             (path, file)
@@ -724,8 +736,31 @@ class FakeGraph:
             if symbol.id in wanted
         )
 
+    def _fixtures(self) -> FrozenList[Edge]:
+        paths = FrozenList(
+            path
+            for name in self._files
+            if isinstance(path := parse_path(name), RepoPath)
+        )
+        sites = FrozenList(
+            parsed(path, data=file.data, parsers=parser_for)
+            for path in paths
+            if (file := self._files.get(str(path))) is not None
+        )
+        return FrozenList(
+            fixture_edges(
+                FrozenList(req for site in sites for req in site.requests),
+                fixtures=FrozenList(
+                    each for site in sites for each in site.fixtures
+                ),
+                tree=file_tree(paths),
+                collection=self._collection,
+                inherited=self._edges,
+            )
+        )
+
     def symbol_edges(self) -> FrozenList[Edge]:
-        return self._edges
+        return FrozenList((*self._edges, *self._fixtures()))
 
     def mentions(self) -> Mentions:
         files = FrozenList(
@@ -822,7 +857,7 @@ class FakeGraph:
                 for edge in self._edges
                 if edge.src.path in paths or edge.dst.path in paths
             ),
-            fixtures=FrozenList(),
+            fixtures=self._fixtures(),
         )
 
     def edges_to(

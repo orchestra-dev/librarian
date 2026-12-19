@@ -7,7 +7,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.agents import Named
 from librarian.core.claims import Edit, Held, Terms
-from librarian.core.collection import DEFAULT_COLLECTION, CollectionSettings
+from librarian.core.collection import (
+    DEFAULT_COLLECTION,
+    CollectionSettings,
+    PytestDiscovery,
+)
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
@@ -121,7 +125,9 @@ def _named(
     found = hold_tests(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
-        snapshot=replace(_snapshot(), collection=collection),
+        snapshot=replace(
+            _snapshot(), collection=PytestDiscovery.at_root(collection)
+        ),
     )
     return FrozenList(map(str, found))
 

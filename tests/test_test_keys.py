@@ -420,6 +420,20 @@ def test_test_functions_key_alike_over_unchanged_files() -> None:
     assert keys == _test_keys(_snapshot())
 
 
+def test_parameter_cases_share_the_function_key() -> None:
+    snapshot = _snapshot()
+    unit = _test(snapshot, "test_double")
+    assert isinstance(unit.subject, units.TestCase)
+    cases = FrozenList(
+        replace(unit, subject=replace(unit.subject, case=case))
+        for case in (None, "one", "two")
+    )
+    keys = unit_keys(cases, snapshot=snapshot)
+    assert FrozenOrderedSet(keys.values()) == FrozenOrderedSet((
+        entry(keys, unit),
+    ))
+
+
 def _broken(path: str) -> OrderedMapping[str, UnitKey]:
     errors = FrozenOrderedSet((repo_path(path),))
     return _test_keys(replace(_snapshot(), syntax_errors=errors))
@@ -445,13 +459,25 @@ def test_a_raise_in_an_imported_package_init_rekeys_its_importers() -> None:
     assert _rekeyed((PACKAGE_INIT, "raise RuntimeError\n")) == TESTED
 
 
-def test_an_unread_constant_in_an_imported_module_rekeys_nothing() -> None:
+def test_a_failing_assignment_rekeys_the_tests_that_import_it() -> None:
     edited = entry(TEXTS, READY).replace("ready()\n", "1 / 0\n")
-    assert _rekeyed((READY, edited)) == ()
+    assert _rekeyed((READY, edited)) == TESTED
 
 
-def test_a_constant_added_to_a_reached_module_rekeys_nothing() -> None:
-    added = 'LIMIT = list("abc")\n\n\ntype Size'
+def test_a_division_by_zero_in_an_unused_assignment_rekeys_importers() -> None:
+    safe = _snapshot((READY, "N_READY = 1 / 1\n"))
+    broken = _snapshot((READY, "N_READY = 1 / 0\n"))
+    before, after = _test_keys(safe), _test_keys(broken)
+    assert all(entry(before, name) != entry(after, name) for name in TESTED)
+
+
+def test_a_function_called_to_initialize_a_constant_runs_on_import() -> None:
+    edited = entry(TEXTS, READY).replace("return 1", "raise ValueError")
+    assert _rekeyed((READY, edited)) == TESTED
+
+
+def test_a_literal_added_to_a_reached_module_rekeys_nothing() -> None:
+    added = 'LIMIT = ["a", "b", "c"]\n\n\ntype Size'
     assert _rekeyed(_calc("type Size", added)) == ()
 
 
@@ -682,6 +708,109 @@ def test_a_conftest_hook_rekeys_every_test_under_it() -> None:
     assert edited == UNDER_SETUP
 
 
+def _setup_changed(
+    source: str,
+    *extra: tuple[str, str],
+    path: str,
+) -> OrderedSequence[str]:
+    before = _setup_keys(_snapshot(*extra, (path, source)))
+    after = _setup_keys(
+        _snapshot(
+            *extra, (path, source.replace("return 42", "raise ValueError"))
+        )
+    )
+    return FrozenList(
+        name
+        for name in SETUP_TESTED
+        if entry(before, name) != entry(after, name)
+    )
+
+
+def test_a_test_module_hook_only_rekeys_tests_in_its_module() -> None:
+    source = (
+        SETUP_MODULE_TEXT
+        + "\n\ndef pytest_generate_tests(metafunc):\n    return 42\n"
+    )
+    assert _setup_changed(source, path=SETUP_MODULE) == (LOCAL,)
+
+
+def test_a_registered_plugin_hook_rekeys_the_tests_below_its_conftest() -> None:
+    source = "def pytest_collection_modifyitems(items):\n    return 42\n"
+    registered = SETUP_CONFTEST_TEXT + '\npytest_plugins = ("support.hooks",)\n'
+    plugin = "src/support/hooks.py"
+    assert _setup_changed(source, path=plugin) == ()
+    assert (
+        _setup_changed(
+            source,
+            (SETUP_CONFTEST, registered),
+            path=plugin,
+        )
+        == UNDER_SETUP
+    )
+
+
+def test_an_inherited_autouse_fixture_only_rekeys_the_subclass() -> None:
+    grouped = """class Base:
+    @pytest.fixture(autouse=True)
+    def shared(self):
+        return 42
+
+
+class Middle(Base):
+    pass
+
+
+class TestGrouped(Middle):"""
+    source = SETUP_TESTS_TEXT.replace("class TestGrouped:", grouped)
+    assert _setup_changed(source, path=SETUP_TESTS) == (MEMBER,)
+    static = source.replace(
+        "def test_member(self)", "@staticmethod\n    def test_member()"
+    )
+    assert _setup_changed(static, path=SETUP_TESTS) == (MEMBER,)
+
+
+def test_a_mark_on_a_base_class_requests_a_fixture_for_its_subclass() -> None:
+    grouped = """@pytest.fixture
+def audit():
+    return 42
+
+
+@pytest.mark.usefixtures("audit")
+class Base:
+    pass
+
+
+class TestGrouped(Base):"""
+    source = SETUP_TESTS_TEXT.replace("class TestGrouped:", grouped)
+    assert _setup_changed(source, path=SETUP_TESTS) == (MEMBER,)
+
+
+def test_a_class_fixture_does_not_shadow_a_module_fixture_outside_the_class() -> (
+    None
+):
+    shared = """@pytest.fixture
+def selected():
+    return 42
+
+
+class TestGrouped:
+    @pytest.fixture
+    def selected(self):
+        return 1
+"""
+    source = (
+        SETUP_TESTS_TEXT
+        .replace("class TestGrouped:", shared)
+        .replace("test_ledger(ledger)", "test_ledger(ledger, selected)")
+        .replace("test_member(self)", "test_member(self, selected)")
+    )
+    assert _setup_changed(source, path=SETUP_TESTS) == (LEDGER,)
+    flipped = source.replace("return 42", "return 0").replace(
+        "return 1", "return 42"
+    )
+    assert _setup_changed(flipped, path=SETUP_TESTS) == (MEMBER,)
+
+
 def _setup_added(path: str) -> OrderedSequence[str]:
     assert path not in TEXTS
     before = _setup_keys(_snapshot())
@@ -814,10 +943,13 @@ def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
-def test_what_only_an_unread_constant_calls_has_no_candidates() -> None:
+def test_importers_are_candidates_for_a_function_that_initializes_a_constant() -> (
+    None
+):
     snapshot = _snapshot()
     ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
-    assert not candidates(ready, keying=keying(snapshot))
+    found = candidates(ready, keying=keying(snapshot))
+    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:

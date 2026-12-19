@@ -13,6 +13,7 @@ dependencies = [
     "pygit2>=1.21",
     "pydantic>=2.14",
     "packaging>=26",
+    "iniconfig>=2.3",
     "typeshed-client>=2.15.0",
 ]
 

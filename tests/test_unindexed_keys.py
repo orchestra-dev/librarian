@@ -27,7 +27,7 @@ from librarian.core.units import (
     Unit,
 )
 from librarian.shell.infrastructure.graph import GraphStore
-from tests.examples import BILLING_FILES
+from tests.examples import billing_files
 from tests.recorded import (
     RECORDED_STAMP,
     RecordedRepo,
@@ -84,7 +84,7 @@ def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
     graph = GraphStore.open(db)
     _ = graph.load_index(
         RECORDED_STAMP,
-        contents=partial(recorded_contents, BILLING_FILES, sources),
+        contents=partial(recorded_contents, billing_files(), sources),
     )
     _ = stored(graph, sources)
     tree = file_tree(
@@ -126,7 +126,7 @@ def test_a_same_named_symbol_changes_no_key_outside_its_file(
     tmp_path: Path,
 ) -> None:
     sources = FrozenOrderedDict((
-        *repo_sources(BILLING_FILES).items(),
+        *repo_sources(billing_files()).items(),
         *CALLING.items(),
     ))
     before = _keys(tmp_path / "before.db", sources)
@@ -146,7 +146,7 @@ def test_a_file_without_an_index_leaves_its_interface_unkeyable(
     tmp_path: Path,
 ) -> None:
     sources = FrozenOrderedDict((
-        *repo_sources(BILLING_FILES).items(),
+        *repo_sources(billing_files()).items(),
         *CALLING.items(),
     ))
     snapshot = _snapshot(tmp_path / "graph.db", sources)
@@ -164,7 +164,7 @@ def test_a_file_without_an_index_leaves_its_interface_unkeyable(
 
 def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
     sources = FrozenOrderedDict((
-        *repo_sources(BILLING_FILES).items(),
+        *repo_sources(billing_files()).items(),
         *CALLING.items(),
     ))
     snapshot = _snapshot(tmp_path / "graph.db", sources)

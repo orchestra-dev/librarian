@@ -210,6 +210,26 @@ def test_a_data_file_edit_rekeys_the_tests_that_name_it() -> None:
     assert _rekeyed((RATES, '{"vat": 2}')) == ("test_rates", "test_listing")
 
 
+def _spawn_reads_rates(setup: str) -> bool:
+    module = (LOAD, setup + "\n\n" + LOAD_TEXT)
+    before = _keys(_snapshot(module))
+    after = _keys(_snapshot(module, (RATES, '{"vat": 2}')))
+    return entry(before, "test_spawn") != entry(after, "test_spawn")
+
+
+def test_constructing_a_path_on_import_does_not_read_its_contents() -> None:
+    path = f'from pathlib import Path as P\nDATA = P("{RATES}")'
+    assert not _spawn_reads_rates(path)
+    assert _spawn_reads_rates(f"{path}.read_text()")
+    assert _spawn_reads_rates(f"{path}\nDATA = DATA.read_text()")
+
+
+def test_a_custom_constructor_can_read_a_data_file_on_import() -> None:
+    custom = f'def Path(name):\n    return open(name).read()\n\nDATA = Path("{RATES}")'
+    assert _spawn_reads_rates(custom)
+    assert _spawn_reads_rates(f"from pathlib import Path\n{custom}")
+
+
 def test_a_path_resolves_from_the_directory_of_its_file() -> None:
     assert _rekeyed((OTHER, '{"a": 1}')) == ("test_listing", "test_other")
 

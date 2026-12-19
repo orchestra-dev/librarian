@@ -62,7 +62,7 @@ from librarian.shell.infrastructure.shared.processes import (
     Process,
     ProcessOutput,
 )
-from tests.examples import PACKAGE_FILES
+from tests.examples import package_files
 from tests.fakes import CallLog, call, fixture_environment
 from tests.scip_fixtures import (
     CALLER,
@@ -78,7 +78,6 @@ from tools.recordings import recorded
 OUTPUT: Final = "--output"
 REBUILT: Final = 2
 VERSION: Final = Version("1.2.3")
-STORED_META: Final = Path(__file__).parent / "data/index-meta.json"
 NO_SOURCES: Final = BuildSources(commit="abc", sources=FrozenOrderedDict())
 ONE: Final = index(doc("one.py"))
 TWO: Final = index(doc("two.py"))
@@ -95,6 +94,10 @@ class Invoice:
     def total(self, items: Ids) -> int:
         return sum(str(item) for item in items)
 """
+
+
+def _stored_meta() -> bytes:
+    return (Path(__file__).parent / "data/index-meta.json").read_bytes()
 
 
 def _no_sources() -> BuildSources:
@@ -285,7 +288,7 @@ def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     files = _files(tmp_path)
     files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
-    data = STORED_META.read_bytes()
+    data = _stored_meta()
     _ = files.paths.meta_path.write_bytes(data)
     original = files.built()
     assert original is not None
@@ -308,7 +311,7 @@ def test_a_reader_recovers_after_metadata_damage_or_removal(
     files = _files(tmp_path)
     files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
-    data = STORED_META.read_bytes()
+    data = _stored_meta()
     _ = files.paths.meta_path.write_bytes(data)
     original = files.built()
     assert original is not None
@@ -328,7 +331,7 @@ def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
         commands=("index",),
         sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
     )
-    assert files.paths.meta_path.read_bytes() == STORED_META.read_bytes()
+    assert files.paths.meta_path.read_bytes() == _stored_meta()
     assert files.meta() == meta
 
 
@@ -875,7 +878,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
         has_tsconfig=TsconfigPresence.ABSENT,
         has_uv_lock=UvLockPresence.PRESENT,
     )
-    package = recorded(PACKAGE_FILES).index
+    package = recorded(package_files()).index
     uv = ("uv", "run", "--frozen", "--all-packages")
     starter = _starter(
         tmp_path,

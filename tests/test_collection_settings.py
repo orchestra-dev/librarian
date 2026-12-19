@@ -12,6 +12,7 @@ from librarian.core.collection import (
     DEFAULT_COLLECTION,
     CollectionSettings,
     Miscollected,
+    PytestDiscovery,
     collected_file,
 )
 from librarian.core.edges import Edge, EdgeKind
@@ -110,7 +111,10 @@ def _call(source: str) -> Edge:
 
 
 def _collection(text: str) -> CollectionSettings | Miscollected:
-    return read_collection(read_config(repo_path(PYPROJECT), text=text))
+    return (
+        read_collection(read_config(repo_path(PYPROJECT), text=text))
+        or DEFAULT_COLLECTION
+    )
 
 
 def _snapshot(pyproject: str) -> Snapshot:
@@ -135,7 +139,7 @@ def _snapshot(pyproject: str) -> Snapshot:
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
-        collection=collection,
+        collection=PytestDiscovery.at_root(collection),
     )
 
 

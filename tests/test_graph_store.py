@@ -28,7 +28,7 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.tree import FileTree, file_tree
 from librarian.shell.application import share
-from tests.examples import BILLING_FILES, FIXTURES_FILES, IMPORTS_PY_FILES
+from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
     RECORDED_STAMP,
@@ -76,13 +76,11 @@ def _no_contents() -> IndexContents:
 
 def _named(tmp_path: Path) -> GraphStore:
     return recorded_repo(
-        BILLING_FILES, tmp_path / "graph.db", index=RecordedIndexState.OMITTED
+        billing_files(), tmp_path / "graph.db", index=RecordedIndexState.OMITTED
     ).graph
 
 
-def _indexed(
-    tmp_path: Path, files: RecordingFiles = BILLING_FILES
-) -> GraphStore:
+def _indexed(tmp_path: Path, files: RecordingFiles) -> GraphStore:
     return recorded_repo(files, tmp_path / "graph.db").graph
 
 
@@ -101,7 +99,7 @@ def test_name_uses_point_at_the_symbol_asked_about(tmp_path: Path) -> None:
 def test_exact_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     tmp_path: Path,
 ) -> None:
-    graph = _indexed(tmp_path)
+    graph = _indexed(tmp_path, billing_files())
     assert graph.edges_from(REPORT) == FrozenList((CALLS,))
     assert not graph.edges_from(REPORT, kinds=(EdgeKind.TYPE,))
 
@@ -123,7 +121,10 @@ def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
 
 
 def test_an_impact_of_depth_zero_reaches_nothing(tmp_path: Path) -> None:
-    assert _indexed(tmp_path).impact((TOTAL,), depth=0) == FrozenOrderedDict()
+    assert (
+        _indexed(tmp_path, billing_files()).impact((TOTAL,), depth=0)
+        == FrozenOrderedDict()
+    )
 
 
 def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
@@ -131,7 +132,7 @@ def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
 ) -> None:
     graph = _named(tmp_path)
     edited = FrozenOrderedDict((
-        *repo_sources(BILLING_FILES).items(),
+        *repo_sources(billing_files()).items(),
         (
             "billing.py",
             BILLING.replace("return total(self.items)", "return 0").encode(),
@@ -142,8 +143,8 @@ def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
 
 
 def test_a_touched_file_is_fresh_after_the_next_store(tmp_path: Path) -> None:
-    graph = _indexed(tmp_path)
-    sources = repo_sources(BILLING_FILES)
+    graph = _indexed(tmp_path, billing_files())
+    sources = repo_sources(billing_files())
     assert stored(graph, sources, mtime_ns=1).parsed == 0
     assert graph.stale(present(sources, mtime_ns=1)) == FrozenOrderedDict()
 
@@ -151,8 +152,8 @@ def test_a_touched_file_is_fresh_after_the_next_store(tmp_path: Path) -> None:
 def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
     tmp_path: Path,
 ) -> None:
-    graph = _indexed(tmp_path)
-    sources = repo_sources(BILLING_FILES)
+    graph = _indexed(tmp_path, billing_files())
+    sources = repo_sources(billing_files())
     more = (CALLER + "\n\ndef more():\n    return 1\n").encode()
     assert stored(graph, sources).parsed == 0
     assert (
@@ -169,8 +170,8 @@ def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
 
 
 def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
-    graph = _indexed(tmp_path)
-    sources = repo_sources(BILLING_FILES)
+    graph = _indexed(tmp_path, billing_files())
+    sources = repo_sources(billing_files())
     edited = CALLER.replace("return t(inv.items)", "return 0").encode()
     _ = stored(
         graph, FrozenOrderedDict((*sources.items(), ("caller.py", edited)))
@@ -182,7 +183,7 @@ def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
 
 
 def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
-    graph = _indexed(tmp_path)
+    graph = _indexed(tmp_path, billing_files())
     assert graph.is_exact(REPORT)
     assert CALLS in graph.edges_from(REPORT)
     assert graph.load_index("empty", contents=_no_contents)
@@ -194,7 +195,7 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
 def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     tmp_path: Path,
 ) -> None:
-    graph = _indexed(tmp_path, FIXTURES_FILES)
+    graph = _indexed(tmp_path, fixtures_files())
     test = symbol("tests/test_invoice.py::test_invoice")
     fixture = symbol("tests/conftest.py::invoice")
     use = Edge(
@@ -209,7 +210,7 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
 
 
 def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
-    graph = _indexed(tmp_path)
+    graph = _indexed(tmp_path, billing_files())
     reach = graph.impact((TOTAL,))
     assert entry(reach, AMOUNT) == 1
     assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
@@ -258,7 +259,7 @@ def _ran(
 def test_recording_a_test_function_keeps_its_siblings_and_replaces_itself(
     tmp_path: Path,
 ) -> None:
-    graph = _indexed(tmp_path)
+    graph = _indexed(tmp_path, billing_files())
     _ = _ran(graph, "helper", str(TOTAL))
     _ = _ran(graph, "test_amount", str(AMOUNT))
     assert _ran(graph, "helper", str(REPORT)) == FrozenOrderedDict((
@@ -270,7 +271,7 @@ def test_recording_a_test_function_keeps_its_siblings_and_replaces_itself(
 def test_recording_a_file_drops_cases_of_tests_gone_or_edited_since(
     tmp_path: Path,
 ) -> None:
-    graph = _indexed(tmp_path)
+    graph = _indexed(tmp_path, billing_files())
     _ = _ran(graph, "test_total", str(TOTAL), body=Digest("gone"))
     _ = _ran(graph, "helper", str(REPORT), body=Digest("edited"))
     assert _ran(graph, "test_amount", str(AMOUNT)) == FrozenOrderedDict((
@@ -307,7 +308,7 @@ def _fresh_imports(
 
 
 def test_import_rows_after_an_edit_match_a_fresh_build(tmp_path: Path) -> None:
-    sources = repo_sources(IMPORTS_PY_FILES)
+    sources = repo_sources(imports_py_files())
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
     edited = FrozenOrderedDict((
         *sources.items(),
@@ -323,7 +324,7 @@ def test_import_rows_after_a_new_file_match_a_fresh_build(
     tmp_path: Path,
 ) -> None:
     sources = FrozenOrderedDict[str, bytes]((
-        *repo_sources(IMPORTS_PY_FILES).items(),
+        *repo_sources(imports_py_files()).items(),
         ("c.py", b"from d import d_fn\n\n\ndef c_fn():\n    return d_fn()\n"),
     ))
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
@@ -342,12 +343,12 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
 ) -> None:
     graph = _named(tmp_path)
     _ = graph.file_imports(NO_PACKAGES)
-    sources = repo_sources(BILLING_FILES)
+    sources = repo_sources(billing_files())
     assert graph.load_index(
         RECORDED_STAMP,
-        contents=partial(recorded_contents, BILLING_FILES, sources),
+        contents=partial(recorded_contents, billing_files(), sources),
     )
-    fresh = recorded_repo(BILLING_FILES, tmp_path / "fresh.db").graph
+    fresh = recorded_repo(billing_files(), tmp_path / "fresh.db").graph
     assert graph.file_imports(NO_PACKAGES) == fresh.file_imports(NO_PACKAGES)
 
 
@@ -444,3 +445,32 @@ def test_a_reparsed_file_keeps_only_its_new_position_readers(
     assert graph.mentions().position_readers == FrozenOrderedSet((
         symbol("a.py::g"),
     ))
+
+
+def test_a_plugin_registration_relinks_hooks_and_fixtures_on_refresh(
+    tmp_path: Path,
+) -> None:
+    plugin = b"import pytest\n\n@pytest.fixture\ndef gate():\n    return True\n\ndef pytest_runtest_setup(item):\n    pass\n"
+    sources = FrozenOrderedDict[str, bytes]((
+        ("conftest.py", b""),
+        ("test_x.py", b"def test_a(gate):\n    assert gate\n"),
+        ("src/pkg/hooks.py", plugin),
+    ))
+    graph = _store(tmp_path / "graph.db", sources)
+    hook = symbol("src/pkg/hooks.py::pytest_runtest_setup")
+    fixture = symbol("src/pkg/hooks.py::gate")
+    assert not graph.edges_to(hook)
+    assert not graph.edges_to(fixture)
+    loaded = sources | FrozenOrderedDict((
+        ("conftest.py", b'pytest_plugins = "pkg.hooks"\n'),
+    ))
+    _ = stored(graph, loaded)
+    assert FrozenOrderedSet(
+        edge.src for edge in graph.edges_to(hook)
+    ) == FrozenOrderedSet((symbol("src/pkg/hooks.py::<toplevel>"),))
+    assert FrozenOrderedSet(
+        edge.src for edge in graph.edges_to(fixture)
+    ) == FrozenOrderedSet((symbol("test_x.py::test_a"),))
+    _ = stored(graph, sources)
+    assert not graph.edges_to(hook)
+    assert not graph.edges_to(fixture)

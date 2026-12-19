@@ -6,31 +6,31 @@ import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList
 
-from tests.examples import BILLING_FILES, NARROWED_FILES
+from tests.examples import billing_files, narrowed_files
 from tools.recordings import (
     RECORDING,
-    REPOS,
     StaleRecordingError,
     recorded,
     recording_files,
+    recording_repos,
     repo_digest,
     sources_of,
 )
 
 
 def test_every_recording_matches_its_repo() -> None:
-    for repo in REPOS.iterdir():
+    for repo in recording_repos().iterdir():
         assert recorded(recording_files(repo)).index
 
 
 def test_a_changed_repo_fails_with_the_rerecord_command(tmp_path: Path) -> None:
-    repo = copytree(NARROWED_FILES.repo, tmp_path / "narrowed")
+    repo = copytree(narrowed_files().repo, tmp_path / "narrowed")
     _ = (repo / "src" / "pkg" / "added.py").write_text("x = 1\n")
     with pytest.raises(
         StaleRecordingError,
         match=r"uv run python -m tools\.record_indexes narrowed",
     ):
-        _ = recorded(replace(NARROWED_FILES, repo=repo))
+        _ = recorded(replace(narrowed_files(), repo=repo))
 
 
 def test_a_renamed_file_changes_the_digest(tmp_path: Path) -> None:
@@ -69,16 +69,16 @@ def test_an_untracked_source_file_changes_the_digest(tmp_path: Path) -> None:
 def test_a_changed_plan_is_stale_before_the_index_is_read(
     tmp_path: Path,
 ) -> None:
-    path = BILLING_FILES.metadata
+    path = billing_files().metadata
     recording = RECORDING.validate_json(path.read_bytes())
     smaller = replace(
         recording, plan=replace(recording.plan, commands=FrozenList())
     )
     _ = (tmp_path / path.name).write_bytes(RECORDING.dump_json(smaller))
-    with pytest.raises(StaleRecordingError, match=BILLING_FILES.repo.name):
+    with pytest.raises(StaleRecordingError, match=billing_files().repo.name):
         _ = recorded(
             replace(
-                BILLING_FILES,
+                billing_files(),
                 metadata=tmp_path / path.name,
                 index=tmp_path / "missing.scip",
             )

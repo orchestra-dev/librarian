@@ -16,8 +16,6 @@ from librarian.shell.wire import Listed
 from tools._files import glob_paths
 
 ROOT: Final = value(run(threaded(Path(__file__).resolve))).parent.parent
-REPOS: Final = ROOT / "tests/data/repos"
-INDEXES: Final = ROOT / "tests/data/indexes"
 RERECORD: Final = "uv run python -m tools.record_indexes"
 
 
@@ -29,11 +27,16 @@ class RecordingFiles:
     index: Path
 
 
+def recording_repos() -> Path:
+    return ROOT / "tests/data/repos"
+
+
 def recording_files(repo: Path) -> RecordingFiles:
+    indexes = ROOT / "tests/data/indexes"
     return RecordingFiles(
         repo=repo,
-        metadata=INDEXES / f"{repo.name}.json",
-        index=INDEXES / f"{repo.name}.scip",
+        metadata=indexes / f"{repo.name}.json",
+        index=indexes / f"{repo.name}.scip",
     )
 
 

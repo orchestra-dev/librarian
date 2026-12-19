@@ -450,7 +450,7 @@ def enclosing(
 
 def conftests(file: File, *, tree: FileTree) -> OrderedSequence[RepoPath]:
     match file:
-        case File(language=Language.PYTHON, role=Role.TEST):
+        case File(language=Language.PYTHON):
             return FrozenList(
                 path
                 for path in enclosing(file.path, names=CONFTESTS, tree=tree)
@@ -465,7 +465,11 @@ def _own_edges(
 ) -> Iterable[tuple[SymbolId, RepoPath]]:
     owner = SymbolId(path=file.path, qualname=TOPLEVEL)
     return chain(
-        ((owner, conftest) for conftest in conftests(file, tree=tree)),
+        (
+            (owner, conftest)
+            for conftest in conftests(file, tree=tree)
+            if file.role is Role.TEST
+        ),
         (
             (owner, init)
             for init in package_inits(file.path, tree=tree)
@@ -1125,6 +1129,7 @@ def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     return chain(
         (edge.dst for edge in graph.uses.get(symbol, ())),
         _members_of(symbol, graph=graph) if isinstance(found, Class) else (),
+        found.initializers if isinstance(found, TopLevel) else (),
         _module_of(symbol, graph=graph),
     )
 
@@ -1138,9 +1143,13 @@ def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
 
 def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     found = graph.by_id.get(symbol)
+    module = graph.by_id.get(SymbolId(path=symbol.path, qualname=TOPLEVEL))
     return chain(
         (edge.src for edge in graph.users.get(symbol, ())),
         _class_of(found, graph=graph),
+        (module.id,)
+        if isinstance(module, TopLevel) and symbol in module.initializers
+        else (),
         (
             each.id
             for each in graph.defines.get(symbol.path, ())

@@ -7,7 +7,7 @@ from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import members, own
-from librarian.core.collection import collected_file
+from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.declared_reads import (
     Reach,
@@ -66,7 +66,6 @@ from librarian.core.tree import (
     File,
     NotADirectory,
     RepoPath,
-    Segment,
     Untracked,
 )
 from librarian.core.units import (
@@ -100,12 +99,6 @@ SIGNATURES: Final = FrozenOrderedSet[Site]((Site.SIGNATURE,))
 PYTEST_SECTION: Final = ROOT_KEY.child(Named(name=ConfigKey("tool"))).child(
     Named(name=ConfigKey("pytest"))
 )
-PYTEST_CONFIGS: Final = FrozenOrderedSet((
-    Segment("pyproject.toml"),
-    Segment("pytest.ini"),
-    Segment("tox.ini"),
-    Segment("setup.cfg"),
-))
 WHOLE_FILE: Final = ""
 
 
@@ -405,7 +398,11 @@ class Keying:
 def _test_file(file: File, *, reach: Reach) -> _TestFile:
     snapshot = reach.snapshot
     graph = snapshot.graph
-    names = file_cases(file.path, graph=graph, collection=snapshot.collection)
+    names = file_cases(
+        file.path,
+        graph=graph,
+        collection=snapshot.collection.for_path(file.path),
+    )
     return _TestFile(
         file=file,
         setup=_setup_paths(file, tree=snapshot.tree),
@@ -428,8 +425,7 @@ def keying(snapshot: Snapshot) -> Keying:
     tests = FrozenList(
         _test_file(node, reach=reach)
         for node in snapshot.tree.nodes.values()
-        if isinstance(node, File)
-        and collected_file(node, collection=snapshot.collection)
+        if isinstance(node, File) and snapshot.collection.includes(node)
     )
     setup = FrozenOrderedSet(path for test in tests for path in test.setup)
     return Keying(

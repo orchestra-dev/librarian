@@ -35,7 +35,7 @@ from librarian.shell.interfaces.mcp import (
     build_server,
 )
 from librarian.shell.wire import Listed
-from tests.fakes import EMPTY_INDEX
+from tests.fakes import EMPTY_INDEX, RecordedIndex
 from tests.program import (
     InProcessLaunch,
     claim,
@@ -71,6 +71,7 @@ PRICING: Final = (
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
 SCIP_PRICE: Final = "py . shop shop.pricing/price()."
 SHOP_INDEX: Final = index(
+    doc("billing.py"),
     doc(
         "shop/pricing.py",
         occ(
@@ -232,6 +233,32 @@ def _shop(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     add_worktree(repo, "wa", wa)
     add_worktree(repo, "wb", wb)
     return wa, wb
+
+
+def test_a_claim_reads_a_call_added_since_the_last_index(repo: Path) -> None:
+    write_file(repo, "shop/pricing.py", PRICING)
+    write_file(
+        repo, "shop/report.py", REPORT.replace("price(amount, 1.25)", "amount")
+    )
+    stage(repo)
+    commit(repo, "before the call")
+    commands = FrozenList(("index",))
+    previous = index(
+        doc("billing.py"), doc("shop/pricing.py"), doc("shop/report.py")
+    )
+    initial = InProcessLaunch(
+        indexer=RecordedIndex(data=previous), commands=commands
+    )
+    found = initial.wired(librarian_at(repo))
+    _ = found.build_index()
+    _ = found.refresh()
+    assert not found.graph.edges_from(LINE)
+    write_file(repo, "shop/report.py", REPORT)
+    changed = InProcessLaunch(
+        indexer=RecordedIndex(data=SHOP_INDEX), commands=commands
+    ).wired(found)
+    assert claim(changed, "a", Aspect.BODY, LINE).ok
+    assert claim(changed, "b", Aspect.SIGNATURE, PRICE).conflicts
 
 
 def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(

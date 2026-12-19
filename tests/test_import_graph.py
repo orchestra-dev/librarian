@@ -16,19 +16,19 @@ from librarian.core.selection import (
 )
 from librarian.core.tree import File, FileTree, Role
 from tests.examples import (
-    IMPORTS_PY_FILES,
-    IMPORTS_RS_FILES,
-    IMPORTS_TS_FILES,
-    NAMES_FILES,
+    imports_py_files,
+    imports_rs_files,
+    imports_ts_files,
+    names_files,
 )
 from tests.recorded import RecordedIndexState, recorded_repo
 from tests.support import tracked_file
 lazy from tools.recordings import RecordingFiles
 
 LANGUAGES: Final = FrozenList((
-    ("py", IMPORTS_PY_FILES),
-    ("ts", IMPORTS_TS_FILES),
-    ("rs", IMPORTS_RS_FILES),
+    ("py", imports_py_files()),
+    ("ts", imports_ts_files()),
+    ("rs", imports_rs_files()),
 ))
 RUST: Final = "rs"
 CRATE_ROOT: Final = "lib"
@@ -77,7 +77,7 @@ def test_imports_follow_imports_in_every_language(
 
 def test_a_name_links_only_to_files_the_caller_imports(tmp_path: Path) -> None:
     found = recorded_repo(
-        NAMES_FILES, tmp_path / "graph.db", index=RecordedIndexState.OMITTED
+        names_files(), tmp_path / "graph.db", index=RecordedIndexState.OMITTED
     )
     tree = found.tree
     assert found.selected(

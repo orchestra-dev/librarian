@@ -504,9 +504,8 @@ def _unit_subject(subject: units.Subject) -> FrozenList[str]:
             return FrozenList(("part", str(part.path)))
         case InFile(file=file):
             return FrozenList(("file", str(file.path)))
-        case TestCase(test=test, case=case):
-            cases = (case,) if case is not None else ()
-            return FrozenList(("test", str(test.id), *cases))
+        case TestCase(test=test):
+            return FrozenList(("test", str(test.id)))
         case NamedTest(file=file, name=name):
             return FrozenList(("named", str(file.path), name))
         case Mutant(symbol=symbol, mutation=mutation):
@@ -657,12 +656,12 @@ def _lock_document(
     )
 
 
-def _start_line(symbol: Symbol) -> FrozenList[int]:
+def _line_range(symbol: Symbol) -> FrozenList[int]:
     match symbol:
-        case File():
+        case File() | TopLevel():
             return FrozenList()
         case _:
-            return FrozenList((symbol.span.start.line,))
+            return FrozenList((symbol.span.start.line, symbol.span.end.line))
 
 
 class _Position(StrEnum):
@@ -688,7 +687,7 @@ def _own(
                 asdict(document)
                 for document in sorted(documents, key=_setting_order)
             ),
-            *(_start_line(symbol) if position is _Position.TRACKED else ()),
+            *(_line_range(symbol) if position is _Position.TRACKED else ()),
         ),
         separators=(",", ":"),
     )

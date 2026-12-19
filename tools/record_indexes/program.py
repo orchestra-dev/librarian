@@ -21,9 +21,9 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.runtime import run
 from tools.recordings import (
     RECORDING,
-    REPOS,
     Recording,
     recording_files,
+    recording_repos,
     repo_digest,
     sources_of,
 )
@@ -118,10 +118,12 @@ def main(names: Iterable[str] | None = None) -> int:
         return main(sys.argv[1:])
     requested = FrozenList(names)
     repos = (
-        FrozenList(REPOS / name for name in requested)
+        FrozenList(recording_repos() / name for name in requested)
         if requested
         else FrozenList(
-            sorted(path for path in REPOS.iterdir() if path.is_dir())
+            sorted(
+                path for path in recording_repos().iterdir() if path.is_dir()
+            )
         )
     )
     for repo in repos:

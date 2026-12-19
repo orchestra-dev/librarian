@@ -20,9 +20,15 @@ from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.affects import RecordedTest
+from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site, of_kinds
-from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
+from librarian.core.fixtures import (
+    Fixture,
+    FixtureRequest,
+    RequestKind,
+    fixture_edges,
+)
 from librarian.core.graph import (
     NameLink,
     NameUse,
@@ -110,7 +116,8 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ParsedFile, ReadFile
 
-SCHEMA_VERSION: Final = "23"
+SCHEMA_VERSION: Final = "24"
+FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -141,6 +148,7 @@ CREATE TABLE IF NOT EXISTS graph_symbols (
     end_column  INTEGER,
     name_line   INTEGER,
     name_column INTEGER,
+    initializers TEXT,
     exact       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS graph_symbols_path ON graph_symbols(path);
@@ -215,7 +223,8 @@ CREATE TABLE IF NOT EXISTS graph_requests (
     requester TEXT NOT NULL,
     name TEXT NOT NULL,
     path TEXT NOT NULL,
-    PRIMARY KEY (requester, name)
+    kind TEXT NOT NULL,
+    PRIMARY KEY (requester, name, kind)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_requests_path ON graph_requests(path);
 CREATE TABLE IF NOT EXISTS graph_fixture_edges (
@@ -379,6 +388,7 @@ class FileRow:
     name_column: None
     signature: Literal[""]
     body: Digest
+    initializers: None
 
     @property
     def symbol(self) -> File:
@@ -399,10 +409,16 @@ class TopLevelRow:
     name_column: None
     signature: Literal[""]
     body: Digest
+    initializers: StoredIds
 
     @property
     def symbol(self) -> TopLevel:
-        return TopLevel(path=self.id.path, span=_span(self), body=self.body)
+        return TopLevel(
+            path=self.id.path,
+            span=_span(self),
+            body=self.body,
+            initializers=self.initializers,
+        )
 
 
 @final
@@ -419,6 +435,7 @@ class FunctionRow:
     name_column: int
     signature: Digest
     body: Digest
+    initializers: None
 
     @property
     def symbol(self) -> Function:
@@ -446,6 +463,7 @@ class ClassRow:
     name_column: int
     signature: Digest
     body: Digest
+    initializers: None
 
     @property
     def symbol(self) -> Class:
@@ -473,6 +491,7 @@ class ContractRow:
     name_column: int
     signature: Digest
     body: Literal[""]
+    initializers: None
 
     @property
     def symbol(self) -> Contract:
@@ -499,6 +518,7 @@ class ConstantRow:
     name_column: int
     signature: Digest
     body: Digest
+    initializers: None
 
     @property
     def symbol(self) -> Constant:
@@ -525,6 +545,7 @@ class AliasRow:
     name_column: int
     signature: Digest
     body: Literal[""]
+    initializers: None
 
     @property
     def symbol(self) -> Alias:
@@ -702,10 +723,13 @@ class FixtureRow:
 class FixtureRequestRow:
     requester: WireId
     name: str
+    kind: RequestKind
 
     @property
     def request(self) -> FixtureRequest:
-        return FixtureRequest(requester=self.requester, name=self.name)
+        return FixtureRequest(
+            requester=self.requester, name=self.name, kind=self.kind
+        )
 
 
 @final
@@ -783,6 +807,9 @@ def _row(symbol: Symbol, *, path: RepoPath) -> FrozenList[str | int | None]:
         span.end.column if span is not None else None,
         name_at.line if name_at is not None else None,
         name_at.column if name_at is not None else None,
+        dumps(FrozenList(map(str, symbol.initializers)))
+        if isinstance(symbol, TopLevel)
+        else None,
     ))
 
 
@@ -871,7 +898,7 @@ def _by_id(
 ) -> OrderedMapping[SymbolId, Symbol]:
     found = _symbols(
         db,
-        sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.id IN (SELECT value FROM json_each(?))",
+        sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.id IN (SELECT value FROM json_each(?))",
         parameters=(_ids(symbol_ids),),
     )
     return FrozenOrderedDict((symbol.id, symbol) for symbol in found)
@@ -989,7 +1016,7 @@ def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
         if isinstance(path := parse_path(file.path), RepoPath)
     )
     _ = db.executemany(
-        "INSERT OR REPLACE INTO graph_symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        "INSERT OR REPLACE INTO graph_symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
         (
             _row(symbol, path=path)
             for path, contents in found
@@ -1043,9 +1070,14 @@ def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
         ),
     )
     _ = db.executemany(
-        "INSERT OR IGNORE INTO graph_requests VALUES (?, ?, ?)",
+        "INSERT OR IGNORE INTO graph_requests VALUES (?, ?, ?, ?)",
         (
-            (str(request.requester), request.name, str(path))
+            (
+                str(request.requester),
+                request.name,
+                str(path),
+                request.kind.value,
+            )
             for path, contents in found
             for request in contents.requests
         ),
@@ -1078,7 +1110,9 @@ def _stored(db: Connection) -> OrderedMapping[str, StoredFile]:
     )
 
 
-def _fixture_edges(db: Connection) -> FrozenList[Edge]:
+def _fixture_edges(
+    db: Connection, *, collection: PytestDiscovery
+) -> FrozenList[Edge]:
     match parse_paths(FrozenList(_stored(db))):
         case InvalidPath():
             return FrozenList()
@@ -1086,7 +1120,7 @@ def _fixture_edges(db: Connection) -> FrozenList[Edge]:
             requests = fetch(
                 db,
                 adapter=FIXTURE_REQUESTS,
-                sql="SELECT requester, name FROM graph_requests",
+                sql="SELECT requester, name, kind FROM graph_requests",
             )
             fixtures = fetch(
                 db, adapter=FIXTURES, sql="SELECT id, name FROM graph_fixtures"
@@ -1096,6 +1130,14 @@ def _fixture_edges(db: Connection) -> FrozenList[Edge]:
                     FrozenList(row.request for row in requests),
                     fixtures=FrozenList(row.fixture for row in fixtures),
                     tree=file_tree(paths),
+                    collection=collection,
+                    inherited=FrozenList(
+                        _edges(
+                            db,
+                            sql=SCIP_EDGES + " AND e.kind = ?",
+                            parameters=(EdgeKind.IMPLEMENTS.value,),
+                        )
+                    ),
                 )
             )
 
@@ -1114,19 +1156,19 @@ def _fixture_rows(
         fetch(
             db,
             adapter=FIXTURE_REQUESTS,
-            sql="SELECT requester, name FROM graph_requests WHERE path IN (SELECT value FROM json_each(?)) ORDER BY requester, name",
+            sql="SELECT requester, name, kind FROM graph_requests WHERE path IN (SELECT value FROM json_each(?)) ORDER BY requester, name, kind",
             parameters=listed,
         ),
     )
 
 
-def _link_fixtures(db: Connection) -> None:
+def _link_fixtures(db: Connection, *, collection: PytestDiscovery) -> None:
     _ = db.execute("DELETE FROM graph_fixture_edges")
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_fixture_edges VALUES (?, ?, ?)",
         (
             (str(edge.src), str(edge.dst), str(edge.path))
-            for edge in _fixture_edges(db)
+            for edge in _fixture_edges(db, collection=collection)
         ),
     )
 
@@ -1144,7 +1186,7 @@ def _stored_symbols(
     return FrozenList(
         _symbols(
             db,
-            sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
+            sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
             parameters=(within, within),
         )
     )
@@ -1456,6 +1498,9 @@ class GraphStore:
                 value=" ".join(indexed_grammars(loaded.meta)),
             )
             _unresolve(db)
+            _ = db.execute(
+                "DELETE FROM graph_meta WHERE key = ?", (FIXTURE_NAMES,)
+            )
             _mark_exact(
                 db,
                 symbols=FrozenList(
@@ -1478,6 +1523,7 @@ class GraphStore:
         present: OrderedMapping[str, FileStat],
         *,
         read: Iterable[ReadFile],
+        collection: PytestDiscovery = DEFAULT_DISCOVERY,
     ) -> SyncReport:
         with transaction(self.path) as db:
             stored = _stored(db)
@@ -1494,8 +1540,27 @@ class GraphStore:
             )
             if reshaped:
                 _unresolve(db)
-            if reshaped or _fixture_rows(db, paths=paths) != before:
-                _link_fixtures(db)
+            names = dumps(
+                FrozenList(
+                    (
+                        str(root),
+                        settings.functions,
+                        settings.files,
+                        settings.paths,
+                        settings.skipped,
+                        FrozenList(map(str, settings.ignored)),
+                        settings.ignored_globs,
+                    )
+                    for root, settings in collection.settings.items()
+                )
+            )
+            if (
+                reshaped
+                or _meta(db, key=FIXTURE_NAMES) != names
+                or _fixture_rows(db, paths=paths) != before
+            ):
+                _link_fixtures(db, collection=collection)
+                _set_meta(db, key=FIXTURE_NAMES, value=names)
             return SyncReport(
                 files=len(present), parsed=len(fresh), removed=len(gone)
             )
@@ -1521,7 +1586,7 @@ class GraphStore:
             return FrozenList(
                 _symbols(
                     db,
-                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.kind != ? ORDER BY s.path, s.id",
+                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.kind != ? ORDER BY s.path, s.id",
                     parameters=(SymbolKind.FILE.value,),
                 )
             )
@@ -1588,7 +1653,7 @@ class GraphStore:
             return FrozenList(
                 _symbols(
                     db,
-                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
+                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
                     parameters=(str(symbol_id), DECLARATIONS),
                 )
             )

@@ -42,7 +42,7 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.interfaces.library import Keys
-from tests.examples import SHOP_FILES
+from tests.examples import shop_files
 from tests.fakes import RecordedIndex
 from tests.support import PYTHON, RECORDER
 from tools.recordings import recorded
@@ -50,8 +50,8 @@ lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.units import Reach, Subject
 
-SHOP: Final = SHOP_FILES.repo.name
-INDEX: Final = recorded(SHOP_FILES)
+SHOP: Final = shop_files().repo.name
+INDEX: Final = recorded(shop_files())
 INDEXED: Final = RecordedIndex(data=INDEX.index)
 WHO: Final = Signature("fixture", "fixture@localhost", 0, 0)
 REMOTE: Final = "origin"
@@ -140,7 +140,6 @@ def _environment(
         ("XDG_CACHE_HOME", str(home / "cache")),
         ("XDG_STATE_HOME", str(home / "state")),
         ("LANG", "C.UTF-8"),
-        ("PYTEST_ADDOPTS", QUIET),
         *extra.items(),
     ))
 
@@ -160,7 +159,7 @@ def _committed(repository: Repository, message: str) -> None:
 
 def _origin(base: Path) -> Path:
     source = base / "source"
-    _ = copytree(SHOP_FILES.repo, source)
+    _ = copytree(shop_files().repo, source)
     repository = init_repository(source, initial_head=BRANCH)
     _committed(repository, "fixture")
     origin = base / "origin.git"
@@ -190,7 +189,8 @@ def _record(
         Process(
             arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
             cwd=clone,
-            environment=FrozenOrderedDict.of(environment),
+            environment=FrozenOrderedDict((("PYTEST_ADDOPTS", QUIET),))
+            | FrozenOrderedDict.of(environment),
             output=output,
         )
     )
@@ -216,7 +216,9 @@ def _cases(keys: Keys, file: File) -> OrderedSequence[units.TestCase]:
     return FrozenList(
         units.TestCase(test=test, case=None)
         for each in file_cases(
-            file.path, graph=graph, collection=session.collection
+            file.path,
+            graph=graph,
+            collection=session.collection.for_path(file.path),
         )
         or ()
         if (test := graph.by_id.get(each.test)) is not None

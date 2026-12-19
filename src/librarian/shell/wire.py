@@ -259,10 +259,16 @@ class WireTopLevel:
     path: WirePath
     span: Span
     body: Digest
+    initializers: Listed[WireId]
 
     @property
     def symbol(self) -> TopLevel:
-        return TopLevel(path=self.path, span=self.span, body=self.body)
+        return TopLevel(
+            path=self.path,
+            span=self.span,
+            body=self.body,
+            initializers=self.initializers,
+        )
 
 
 @final
@@ -349,6 +355,7 @@ def wire_symbol(symbol: Symbol) -> WireSymbol:
                 path=symbol.path,
                 span=symbol.span,
                 body=symbol.body,
+                initializers=symbol.initializers,
             )
         case File():
             return WireFile(

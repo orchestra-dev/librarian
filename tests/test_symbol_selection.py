@@ -48,7 +48,7 @@ from librarian.core.symbols import (
     parse_qualname,
 )
 from librarian.core.tree import File, file_tree
-from tests.examples import CALLS_FILES
+from tests.examples import calls_files
 from tests.recorded import recorded_repo
 from tests.support import (
     PINS,
@@ -352,7 +352,7 @@ def _ids(nodes: OrderedSet[Node]) -> OrderedSequence[SymbolId]:
 def test_a_refreshed_repo_selects_what_its_functions_call(
     tmp_path: Path,
 ) -> None:
-    found = recorded_repo(CALLS_FILES, tmp_path / "graph.db")
+    found = recorded_repo(calls_files(), tmp_path / "graph.db")
     tree = found.tree
     graph = found.graph_of()
     uses = Uses(

@@ -4,10 +4,9 @@ from enum import Enum
 from functools import cache, partial
 from hashlib import sha256
 from itertools import chain
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Iterable, Iterator
-lazy from pathlib import PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
@@ -36,7 +35,13 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.collection import CollectionSettings, Miscollected
+from librarian.core.collection import (
+    DEFAULT_DISCOVERY,
+    PYTEST_CONFIGS,
+    UNCOLLECTED,
+    Miscollected,
+    PytestDiscovery,
+)
 from librarian.core.declarations import Misdeclared
 from librarian.core.declared_reads import misdeclared
 from librarian.core.dependencies import (
@@ -128,6 +133,7 @@ from librarian.core.tree import (
     Language,
     RepoPath,
     Segment,
+    classify,
     is_bytecode,
     language_of,
     parse_path,
@@ -165,7 +171,8 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.installations import installed
 from librarian.shell.manifests import (
-    read_collection,
+    collection_settings,
+    discovery,
     read_config,
     read_declarations,
     read_lock,
@@ -264,10 +271,12 @@ def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
 
 
 def _collected(
-    snapshot: Snapshot, *, value: ConfigValue | None
+    snapshot: Snapshot, *, checkout: Worktree, value: ConfigValue | None
 ) -> Snapshot | Miscollected:
-    match read_collection(value):
-        case CollectionSettings() as collection:
+    match discovery(
+        tree_files(snapshot.tree), read=checkout.read, project=value
+    ):
+        case PytestDiscovery() as collection:
             return replace(snapshot, collection=collection)
         case wrong:
             return wrong
@@ -392,6 +401,7 @@ class SymbolGraph(Protocol):
         present: OrderedMapping[str, FileStat],
         *,
         read: Iterable[ReadFile],
+        collection: PytestDiscovery,
     ) -> SyncReport: ...
 
     def symbols_by_id(
@@ -576,6 +586,7 @@ class Librarian:
     indexer: Indexer
     tree: Tree
     indexers: Indexing = Detect()
+    collection_error: Miscollected | None = None
 
     @classmethod
     def at(
@@ -590,6 +601,13 @@ class Librarian:
                 tree = TrackedTree.of(checkout.repository)
                 return cls(
                     checkout=checkout,
+                    collection_error=(
+                        Miscollected(
+                            reason="Unset PYTEST_ADDOPTS before computing test keys"
+                        )
+                        if environment.get("PYTEST_ADDOPTS") is not None
+                        else None
+                    ),
                     holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
                     notes=RecordingNotes(repository=checkout.repository),
@@ -618,12 +636,34 @@ class Librarian:
     def refresh(self) -> Refresh:
         return self._refreshed(self.checkout.status())
 
+    def _collection(self, paths: Iterable[str]) -> PytestDiscovery:
+        candidates = (
+            name
+            for name in paths
+            if Segment(PurePath(name).name) in PYTEST_CONFIGS
+        )
+        configs = (
+            path
+            for name in candidates
+            if isinstance(path := parse_path(name), RepoPath)
+            and classify(path).role not in UNCOLLECTED
+        )
+        selected = collection_settings(
+            configs, read=self.checkout.read, project=self._pyproject()
+        )
+        return (
+            selected
+            if isinstance(selected, PytestDiscovery)
+            else DEFAULT_DISCOVERY
+        )
+
     def _refreshed(self, status: WorktreeStatus) -> Refresh:
         stamp = self.index.stamp()
         reindexed = self.graph.load_index(stamp, contents=self.index.contents)
         checkout = self.checkout
         mounted = InstalledFiles(files=self.index.mounts())
-        tracked = checkout.stats(graphed(checkout.tracked_files(status=status)))
+        paths = checkout.tracked_files(status=status)
+        tracked = checkout.stats(graphed(paths))
         present = FrozenOrderedDict(
             chain(tracked.items(), mounted.stats().items())
         )
@@ -632,7 +672,9 @@ class Librarian:
             stale, contents=self._contents(FrozenList(stale), mounted=mounted)
         )
         return Refresh(
-            files=self.graph.store(present, read=read),
+            files=self.graph.store(
+                present, read=read, collection=self._collection(paths)
+            ),
             index=IndexRefresh.PERFORMED
             if reindexed
             else IndexRefresh.UNCHANGED,
@@ -748,7 +790,9 @@ class Librarian:
         if not writes:
             return result
         recorded = self.graph.recorded_tests(writes)
-        match _collected(snapshot, value=self._pyproject()):
+        match _collected(
+            snapshot, checkout=self.checkout, value=self._pyproject()
+        ):
             case Snapshot() as collected:
                 tested = collected
             case _:
@@ -759,6 +803,7 @@ class Librarian:
         )
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
+        _ = self.build_index()
         match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
@@ -952,7 +997,7 @@ class Librarian:
             case declarations:
                 declared = replace(snapshot, declarations=declarations)
                 return misdeclared(declared) or _collected(
-                    declared, value=value
+                    declared, checkout=self.checkout, value=value
                 )
 
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
@@ -990,6 +1035,8 @@ class Librarian:
         )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
+        if self.collection_error is not None:
+            return self.collection_error
         if isinstance(synced := self.tree.synced(), EnvironmentFailed):
             return synced
         match since:

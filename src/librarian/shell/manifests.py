@@ -1,10 +1,12 @@
 import re
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import replace
 from functools import partial
 from itertools import chain, pairwise, starmap
 from shlex import split
 from typing import Final, Never, TypedDict, assert_never
 
+from iniconfig import IniConfig, ParseError
 from std.codec import as_type, json, toml
 from std.collections import (
     FrozenList,
@@ -12,15 +14,19 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
+    OrderedSet,
 )
 from std.result import Err, Ok, Result, catching
 from std.schema import Malformed
 
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
+    PYTEST_CONFIGS,
+    UNCOLLECTED,
     CollectionGlob,
     CollectionSettings,
     Miscollected,
+    PytestDiscovery,
 )
 from librarian.core.declarations import Declarations, Misdeclared
 from librarian.core.dependencies import (
@@ -31,6 +37,7 @@ from librarian.core.dependencies import (
     Registry,
     Requires,
 )
+from librarian.core.fixtures import collect_ignore
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -44,9 +51,10 @@ from librarian.core.packages import (
     Requirement,
     Workspace,
 )
+from librarian.core.selection import CONFTESTS
 from librarian.core.settings import ConfigFormat, ConfigValue, config_format
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, parse_symbol_id
-from librarian.core.tree import RepoPath, normalized, parse_path
+from librarian.core.tree import ROOT, File, RepoPath, normalized, parse_path
 
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
@@ -54,6 +62,7 @@ CONDITIONS: Final = ("types", "import", "default")
 CURRENT: Final = "."
 COMMIT: Final = "#"
 DEFAULT_GROUP: Final = "dev"
+DEDICATED_INI: Final = FrozenOrderedSet(("pytest.ini", ".pytest.ini"))
 IGNORE: Final = "--ignore"
 IGNORE_GLOB: Final = "--ignore-glob"
 
@@ -165,18 +174,8 @@ class PytestOptions(TypedDict, total=False, extra_items=TomlValue):
     addopts: Listed
 
 
-class PytestTool(TypedDict, total=False, extra_items=TomlValue):
-    ini_options: PytestOptions
-    python_files: Listed
-    python_classes: Listed
-    python_functions: Listed
-    testpaths: Listed
-    norecursedirs: Listed
-    addopts: Listed
-
-
 class CollectingTools(TypedDict, total=False, extra_items=TomlValue):
-    pytest: PytestTool
+    pytest: FrozenOrderedDict[str, TomlValue]
 
 
 class Collecting(TypedDict, total=False, extra_items=TomlValue):
@@ -691,36 +690,35 @@ def _glob(text: str) -> CollectionGlob:
 
 
 @catching(ValueError)
-def _collection(tool: PytestTool) -> CollectionSettings:
-    ini = tool.get("ini_options", PytestOptions())
+def _collection(tool: PytestOptions) -> CollectionSettings:
     default = DEFAULT_COLLECTION
-    options = _words(tool.get("addopts", ini.get("addopts")), default=())
+    options = _words(tool.get("addopts"), default=())
     return CollectionSettings(
         files=FrozenList(
             map(
                 CollectionGlob,
                 _words(
-                    tool.get("python_files", ini.get("python_files")),
+                    tool.get("python_files"),
                     default=default.files,
                 ),
             )
         ),
         classes=_words(
-            tool.get("python_classes", ini.get("python_classes")),
+            tool.get("python_classes"),
             default=default.classes,
         ),
         functions=_words(
-            tool.get("python_functions", ini.get("python_functions")),
+            tool.get("python_functions"),
             default=default.functions,
         ),
         paths=FrozenList(
             map(
                 _glob,
-                _words(tool.get("testpaths", ini.get("testpaths")), default=()),
+                _words(tool.get("testpaths"), default=()),
             )
         ),
         skipped=_words(
-            tool.get("norecursedirs", ini.get("norecursedirs")),
+            tool.get("norecursedirs"),
             default=default.skipped,
         ),
         ignored=FrozenOrderedSet(
@@ -734,17 +732,173 @@ def _collection(tool: PytestTool) -> CollectionSettings:
     )
 
 
+def _settings(tool: PytestOptions) -> CollectionSettings | Miscollected:
+    collected = _collection(tool)
+    if isinstance(collected, Err):
+        return Miscollected(reason=str(collected.error))
+    return collected.value
+
+
 def read_collection(
     value: ConfigValue | None,
-) -> CollectionSettings | Miscollected:
+) -> CollectionSettings | Miscollected | None:
     match checked := as_type[Collecting](value or EMPTY):
         case Ok(collecting):
             tools = collecting.get("tool", CollectingTools())
-            collected = _collection(tools.get("pytest", PytestTool()))
-            if isinstance(collected, Err):
-                return Miscollected(reason=str(collected.error))
-            return collected.value
+            if not (section := tools.get("pytest")):
+                return None
+            native = FrozenOrderedDict(
+                (key, setting)
+                for key, setting in section.items()
+                if key != "ini_options"
+            )
+            ini = section.get("ini_options")
+            if native and ini:
+                return Miscollected(
+                    reason="Choose one of [tool.pytest] and [tool.pytest.ini_options]"
+                )
+            return _table(native or ini or EMPTY)
         case Err(malformed):
             return Miscollected(reason=malformed.message)
         case _:
             assert_never(checked)
+
+
+@catching(ParseError)
+def _ini(path: RepoPath, *, text: str) -> IniConfig:
+    return IniConfig.parse(str(path), data=text, strip_inline_comments=False)
+
+
+def _ini_collection(
+    path: RepoPath, *, text: str
+) -> CollectionSettings | Miscollected | None:
+    parsed = _ini(path, text=text)
+    if isinstance(parsed, Err):
+        return Miscollected(reason=str(parsed.error))
+    sections = parsed.value.sections
+    section = "tool:pytest" if path.name == "setup.cfg" else "pytest"
+    options = sections.get(section)
+    if options is not None:
+        return _table(FrozenOrderedDict(options.items()))
+    if path.name == "setup.cfg" and "pytest" in sections:
+        return Miscollected(reason=f"{path} requires [tool:pytest]")
+    return DEFAULT_COLLECTION if path.name in DEDICATED_INI else None
+
+
+def _table(value: ConfigValue) -> CollectionSettings | Miscollected:
+    result = as_type[PytestOptions](value)
+    if isinstance(result, Err):
+        return Miscollected(reason=result.error.message)
+    return _settings(result.value)
+
+
+type SourceReader = Callable[[str], bytes | None]
+
+
+def _from_file(
+    path: RepoPath,
+    *,
+    read: SourceReader,
+    project: ConfigValue | None,
+) -> CollectionSettings | Miscollected | None:
+    if path.parent == ROOT and path.name == "pyproject.toml":
+        return read_collection(project)
+    source = read(str(path))
+    if source is None:
+        return None
+    text = source.decode(errors="replace")
+    if config_format(path) != ConfigFormat.TOML:
+        return _ini_collection(path, text=text)
+    return _toml_collection(path, text=text)
+
+
+def _toml_collection(
+    path: RepoPath, *, text: str
+) -> CollectionSettings | Miscollected | None:
+    value = read_config(path, text=text)
+    if value is None:
+        return Miscollected(reason=f"Invalid TOML in {path}")
+    if path.name == "pyproject.toml":
+        return read_collection(value)
+    result = as_type[CollectingTools](value)
+    if isinstance(result, Err):
+        return Miscollected(reason=result.error.message)
+    tables = result.value
+    pytest = tables.get("pytest")
+    if pytest is not None:
+        return _table(pytest)
+    if any(not isinstance(item, FrozenOrderedDict) for item in tables.values()):
+        return Miscollected(reason=f"{path} requires a [pytest] table")
+    return DEFAULT_COLLECTION
+
+
+def _local_settings(
+    paths: OrderedSet[RepoPath],
+    *,
+    read: SourceReader,
+    project: ConfigValue | None,
+) -> Iterator[CollectionSettings | Miscollected]:
+    for directory in FrozenOrderedSet(path.parent for path in paths):
+        candidates = (
+            _from_file(path, read=read, project=project)
+            for name in PYTEST_CONFIGS
+            if (path := directory.child(name)) in paths
+        )
+        match next((each for each in candidates if each is not None), None):
+            case Miscollected() as wrong:
+                yield wrong
+                return
+            case CollectionSettings() as local:
+                yield replace(local, root=directory)
+            case _:
+                pass
+
+
+def collection_settings(
+    paths: Iterable[RepoPath],
+    *,
+    read: SourceReader,
+    project: ConfigValue | None,
+) -> PytestDiscovery | Miscollected:
+    local = FrozenList(
+        _local_settings(FrozenOrderedSet(paths), read=read, project=project)
+    )
+    if wrong := next(
+        (each for each in local if isinstance(each, Miscollected)), None
+    ):
+        return wrong
+    return PytestDiscovery(
+        settings=FrozenOrderedDict(
+            (each.root, each)
+            for each in local
+            if isinstance(each, CollectionSettings)
+        ),
+    )
+
+
+def discovery(
+    files: Iterable[File], *, read: SourceReader, project: ConfigValue | None
+) -> PytestDiscovery | Miscollected:
+    paths = FrozenOrderedSet(
+        file.path
+        for file in files
+        if file.role not in UNCOLLECTED
+        and (file.path.name in PYTEST_CONFIGS or file.path.name in CONFTESTS)
+    )
+    local = collection_settings(paths, read=read, project=project)
+    if isinstance(local, Miscollected):
+        return local
+    ignores = FrozenList(
+        collect_ignore(source, directory=path.parent)
+        for path in paths
+        if path.name in CONFTESTS and (source := read(str(path))) is not None
+    )
+    return replace(
+        local,
+        ignored=FrozenOrderedSet(
+            found for values in ignores for found in values.paths
+        ),
+        ignored_globs=FrozenList(
+            found for values in ignores for found in values.patterns
+        ),
+    )

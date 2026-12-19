@@ -408,6 +408,7 @@ name = "librarian"
 version = "0.3.0"
 source = { editable = "." }
 dependencies = [
+    { name = "iniconfig" },
     { name = "packaging" },
     { name = "pydantic" },
     { name = "pygit2" },
@@ -440,6 +441,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "iniconfig", specifier = ">=2.3" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "packaging", specifier = ">=26" },
     { name = "pydantic", specifier = ">=2.14" },

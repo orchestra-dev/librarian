@@ -1,12 +1,13 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
+from librarian.core.collection import Miscollected
 from librarian.core.digests import Digest
 from librarian.core.holds import (
     Agent,
@@ -32,6 +33,7 @@ from librarian.core.keys import (
     Version,
 )
 from librarian.core.lockfiles import Configs
+from librarian.core.reaches import keying
 from librarian.core.resync import Since
 from librarian.core.scip import NO_CONTENTS, index_meta
 from librarian.core.selection import (
@@ -58,6 +60,7 @@ from librarian.core.settings import (
 )
 from librarian.core.tree import RepoPath, file_tree
 from librarian.shell.application import Librarian
+from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from librarian.shell.version import VERSION
@@ -73,7 +76,15 @@ from tests.fakes import (
     FakeWorktree,
     IndexPresence,
 )
-from tests.support import PINS, regular, repo_path, sample, tracked_file
+from tests.support import (
+    PINS,
+    init,
+    regular,
+    repo_path,
+    sample,
+    symbol,
+    tracked_file,
+)
 lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Modules
 lazy from librarian.core.settings import SettingDigests
@@ -828,3 +839,189 @@ def test_inserting_an_entry_keeps_the_other_entries_settings() -> None:
     assert _field_paths("src/x/gen_b.py", text=EXCEPTION_INSERTED) == (
         FrozenList(("src/x/**",))
     )
+
+
+COLLECTED_CHECK: Final = "spec/check_a.py"
+TEST_NAMES: Final = "def verify_a():\n    pass\n\n\ndef test_a():\n    pass\n"
+INI_CHECKS: Final = "python_files = check_*.py\npython_functions = verify_*\n"
+TOML_CHECKS: Final = (
+    'python_files = ["check_*.py"]\npython_functions = ["verify_*"]\n'
+)
+
+
+def _collected_names(*files: tuple[str, str]) -> Iterator[str]:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            (COLLECTED_CHECK, TEST_NAMES),
+            ("spec/test_a.py", TEST_NAMES),
+            *files,
+        )),
+    )
+    snapshot = _keys(worktree).session
+    return (
+        str(name)
+        for found in keying(snapshot).tests
+        for name in found.cases or ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("file", "options"),
+    FrozenList((
+        ("pytest.ini", "[pytest]\n" + INI_CHECKS),
+        (".pytest.ini", "[pytest]\n" + INI_CHECKS),
+        ("tox.ini", "[pytest]\n" + INI_CHECKS),
+        ("setup.cfg", "[tool:pytest]\n" + INI_CHECKS),
+        ("pytest.toml", "[pytest]\n" + TOML_CHECKS),
+        (".pytest.toml", "[pytest]\n" + TOML_CHECKS),
+    )),
+)
+def test_collection_reads_the_pytest_config_files(
+    file: str, options: str
+) -> None:
+    assert FrozenOrderedSet(
+        _collected_names((file, options))
+    ) == FrozenOrderedSet((f"{COLLECTED_CHECK}::verify_a",))
+
+
+def test_a_nearer_pyproject_collects_from_its_own_root() -> None:
+    assert FrozenOrderedSet(
+        _collected_names(
+            (
+                "spec/pyproject.toml",
+                "[tool.pytest]\n" + TOML_CHECKS + 'testpaths = ["unit"]\n',
+            ),
+            ("spec/unit/check_b.py", TEST_NAMES),
+            ("tests/test_root.py", TEST_NAMES),
+        )
+    ) == FrozenOrderedSet((
+        "spec/unit/check_b.py::verify_a",
+        "tests/test_root.py::test_a",
+    ))
+
+
+def test_empty_dedicated_settings_override_lower_priority_files() -> None:
+    assert FrozenOrderedSet(
+        _collected_names(
+            ("pytest.toml", ""),
+            ("pytest.ini", "[pytest]\n" + INI_CHECKS),
+            (PYPROJECT, "[tool.pytest]\n" + TOML_CHECKS),
+        )
+    ) == FrozenOrderedSet(("spec/test_a.py::test_a",))
+
+
+def test_generic_configs_without_pytest_do_not_shadow_the_next_config() -> None:
+    assert FrozenOrderedSet(
+        _collected_names(
+            (PYPROJECT, '[project]\nname = "calc"\n'),
+            ("tox.ini", "[tox]\n"),
+            ("setup.cfg", "[tool:pytest]\n" + INI_CHECKS),
+        )
+    ) == FrozenOrderedSet((f"{COLLECTED_CHECK}::verify_a",))
+    assert FrozenOrderedSet(
+        _collected_names(
+            (PYPROJECT, "[tool.pytest]\n"),
+            ("tox.ini", "[pytest]\n" + INI_CHECKS),
+        )
+    ) == FrozenOrderedSet((f"{COLLECTED_CHECK}::verify_a",))
+
+
+def test_conftest_ignores_stay_relative_to_their_own_directory() -> None:
+    assert FrozenOrderedSet(
+        _collected_names(
+            (
+                "spec/conftest.py",
+                'collect_ignore = ["test_a.py", "helpers"]\ncollect_ignore_glob = ["test_skip*.py"]\n',
+            ),
+            ("spec/helpers/test_b.py", TEST_NAMES),
+            ("spec/test_skipped.py", TEST_NAMES),
+            ("other/test_a.py", TEST_NAMES),
+        )
+    ) == FrozenOrderedSet(("other/test_a.py::test_a",))
+
+
+def test_norecursedirs_starts_below_explicit_testpaths() -> None:
+    assert FrozenOrderedSet(
+        _collected_names(
+            (
+                "pytest.ini",
+                "[pytest]\ntestpaths = build/tests\nnorecursedirs = build tests\n",
+            ),
+            ("build/tests/test_b.py", TEST_NAMES),
+            ("build/tests/build/test_c.py", TEST_NAMES),
+        )
+    ) == FrozenOrderedSet(("build/tests/test_b.py::test_a",))
+
+
+def test_pytest_options_from_the_environment_refuse_keying(
+    tmp_path: Path,
+) -> None:
+    init(tmp_path)
+    instance = Librarian.at(
+        tmp_path,
+        environment=FrozenOrderedDict[str, str]((
+            ("PYTEST_ADDOPTS", "--ignore=spec"),
+        )),
+    )
+    assert instance is not None
+    refused = instance.keys()
+    assert isinstance(refused, Miscollected)
+    assert "PYTEST_ADDOPTS" in refused.reason
+
+
+def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
+    tmp_path: Path,
+) -> None:
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npython_files = check_*.py\n"),
+            (
+                "spec/conftest.py",
+                "import pytest\n\n@pytest.fixture\ndef gate():\n    return True\n",
+            ),
+            (COLLECTED_CHECK, "def verify_gate(gate):\n    assert gate\n"),
+        )),
+    )
+    graph = GraphStore.open(tmp_path / "graph.db")
+    before = Keys.opened(replace(_librarian(worktree), graph=graph))
+    assert isinstance(before, Keys)
+    test = symbol(f"{COLLECTED_CHECK}::verify_gate")
+    fixture = symbol("spec/conftest.py::gate")
+    assert test not in before.session.graph.uses
+    worktree.write("pytest.ini", ("[pytest]\n" + INI_CHECKS).encode())
+    worktree.stage()
+    after = _refreshed(before)
+    assert FrozenList(
+        edge.dst for edge in after.session.graph.uses.get(test, ())
+    ) == FrozenList((fixture,))
+    assert graph.edges_to(fixture)
+    worktree.write("pytest.ini", b"[pytest]\npython_files = check_*.py\n")
+    worktree.stage()
+    restored = _refreshed(after)
+    assert restored.session.graph.uses == before.session.graph.uses
+    assert not graph.edges_to(fixture)
+
+
+@pytest.mark.parametrize(
+    ("file", "contents"),
+    FrozenList((
+        ("pytest.ini", "[section\n"),
+        ("setup.cfg", "[pytest]\n"),
+        ("pytest.toml", "[pytest]\npython_files = 4\n"),
+        ("pytest.toml", TOML_CHECKS),
+        (
+            PYPROJECT,
+            '[tool.pytest]\naddopts = "-q"\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
+        ),
+        ("spec/pyproject.toml", "[tool.pytest]\naddopts = 2\n"),
+    )),
+)
+def test_invalid_collection_sources_refuse_keying(
+    file: str, contents: str
+) -> None:
+    worktree = FakeWorktree(
+        Path("/repo"), FrozenOrderedDict(((file, contents),))
+    )
+    assert isinstance(_librarian(worktree).keys(), Miscollected)
