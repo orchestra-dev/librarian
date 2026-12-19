@@ -1,0 +1,1 @@
+{"path":"tests/test_mcp.py","names":["<toplevel>","CALLS","JSON","NAMED_A","OUTSIDE","OUTSIDE_ANSWER","REACHED","START","TOTAL","_at","_call","_server","test_a_read_without_an_aspect_is_refused_before_claiming"]}

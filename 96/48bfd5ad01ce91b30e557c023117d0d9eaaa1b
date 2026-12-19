@@ -1,0 +1,1 @@
+{"test":"tests/test_imports.py::test_a_name_links_only_to_its_own_file_or_what_it_can_import","case":null,"body":"f60cefb5da39e4af","module":"67c0f78b58f83aad","closure":"d4a9ccd4f203c38544b1f59a7a7e8eda93e03c36","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

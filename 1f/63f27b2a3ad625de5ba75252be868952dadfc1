@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_invalid_collection_sources_refuse_keying","case":"pyproject.toml-[tool.pytest]\\naddopts = \"-q\"\\n[tool.pytest.ini_options]\\ntestpaths = [\"tests\"]\\n","body":"a183b668af0051d6","module":"aba81c8a272bbefb","closure":"7af701ee9a3c4b988871798f69a5b1e1d68e4642","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797694523}

@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_new_class_member_changes_the_interface_keys_of_its_users","case":null,"body":"2c83177cd23c2dc5","module":"a4b59ee712044e53","closure":"710d6bfdba162d1f22e9148578c76abeae1c46f3","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797699021}
+{"test":"tests/test_units.py::test_a_new_class_member_changes_the_interface_keys_of_its_users","case":null,"body":"2c83177cd23c2dc5","module":"a4b59ee712044e53","closure":"0fc3619b9d30dee9af5c26583341d81f729a456f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

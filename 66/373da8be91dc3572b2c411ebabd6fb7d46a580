@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change","case":null,"body":"f7dbc737987ac229","module":"04dfbb53336939a6","closure":"6cdf00b94227c7a000cccfcae023e53285125a44","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

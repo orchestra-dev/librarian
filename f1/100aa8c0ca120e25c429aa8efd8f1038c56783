@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_an_import_cycle_ends_the_walk","case":null,"body":"09761f7669f5f89e","module":"229163d49399a6fa","closure":"7b9ee4b361f5295bf988a0d82bbd465662ef0d64","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

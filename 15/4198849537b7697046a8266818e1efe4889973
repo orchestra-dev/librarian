@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_invalid_collection_sources_refuse_keying","case":"spec/pyproject.toml-[tool.pytest]\\naddopts = 2\\n","body":"a183b668af0051d6","module":"aba81c8a272bbefb","closure":"2969db090164a5e38d9f8b529c1e89412a0984dd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797694523}

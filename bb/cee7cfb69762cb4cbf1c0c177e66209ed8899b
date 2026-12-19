@@ -1,0 +1,1 @@
+{"path":"tests/test_imports.py","names":["<toplevel>","ALIASED","APP","APP_SOURCE","FILES","RUST","RUST_USERS","SCRIPT","SCRIPT_USERS","USERS","WORKSPACE","_reach","test_absolute_python_imports_resolve_within_source_roots"]}

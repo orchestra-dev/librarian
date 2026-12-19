@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/hook.py","names":["<toplevel>","PAYLOAD","_decision","_decode","_edits","_judge","_payload","_tool_call","_tool_input","run"]}

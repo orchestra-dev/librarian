@@ -1,0 +1,2 @@
+{"test":"tests/test_settings.py::test_keying_ignores_untracked_librarian_settings_until_staged","case":null,"body":"a108df33cc226e1a","module":"aba81c8a272bbefb","closure":"97853c2348619728a28e5b36cbea80eccfdf0a7d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797697388}
+{"test":"tests/test_settings.py::test_keying_ignores_untracked_librarian_settings_until_staged","case":null,"body":"a108df33cc226e1a","module":"aba81c8a272bbefb","closure":"562b396b802167354a7ec8edb7bda3bbbea9366f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797699021}

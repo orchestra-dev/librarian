@@ -1,0 +1,2 @@
+{"test":"tests/test_test_keys.py::test_a_lazy_import_read_in_a_class_body_runs_at_definition","case":null,"body":"1d92ed6040371229","module":"cc46cb6ab2839d7c","closure":"931d09c4364637b92483ee0be0af79369fd671e5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}
+{"test":"tests/test_test_keys.py::test_a_lazy_import_read_in_a_class_body_runs_at_definition","case":null,"body":"1d92ed6040371229","module":"cc46cb6ab2839d7c","closure":"3881021129f27f4fe871636025a569cbbf87fc48","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797702800}

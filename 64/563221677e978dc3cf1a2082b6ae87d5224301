@@ -1,0 +1,1 @@
+{"test":"tests/test_holds.py::test_a_hold_drifts_when_a_read_symbol_changes_signature","case":null,"body":"f2355b4491db3fb1","module":"2445227b9c1e9fa7","closure":"0d78359bea0d1af7033e9c75d773b2bd0b1a0223","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

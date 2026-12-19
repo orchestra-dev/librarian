@@ -1,0 +1,1 @@
+{"test":"tests/test_resync.py::test_importing_a_submodule_member_does_not_read_the_parent_binding","case":null,"body":"91a48d508329296c","module":"b400123860b2adaf","closure":"bd519978375856ceb2fc851b407897f9025cfe4c","opened":"2035e943889fd1036911fbb0a60b63da831f277f","noted_at":1797701752}

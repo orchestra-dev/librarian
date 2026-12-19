@@ -1,0 +1,2 @@
+{"test":"tests/test_settings.py::test_a_checkout_without_an_index_refuses_to_key","case":null,"body":"cf6b298a490938a7","module":"aba81c8a272bbefb","closure":"1b71362c392a32ba87ba53f9acb3e8bed78dcbea","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797694523}
+{"test":"tests/test_settings.py::test_a_checkout_without_an_index_refuses_to_key","case":null,"body":"cf6b298a490938a7","module":"aba81c8a272bbefb","closure":"59adba29aa14384de80b1b550263a2505ca3ba71","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797697388}

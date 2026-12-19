@@ -1,0 +1,1 @@
+{"test":"tests/test_notes.py::test_pruning_keeps_recent_bodies_young_runs_and_opaque_entries","case":null,"body":"9233c1bc6eb7d00d","module":"178a23ce664906ee","closure":"6c142527c6714360034ef31ee2094a805cb98b80","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

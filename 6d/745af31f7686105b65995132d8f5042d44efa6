@@ -1,0 +1,1 @@
+{"path":"tests/test_check_hook_gate.py","names":["<toplevel>","AS_A","NEW","OLD","REFUSED","_nowhere","_payload","test_hook_allows_writes_outside_a_checkout"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_settings.py::test_conftest_ignores_stay_relative_to_their_own_directory","case":null,"body":"d9beb973a6662a5d","module":"aba81c8a272bbefb","closure":"c6fff562c186b3ce265fe41e02386fe7e5b88d61","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797697388}
+{"test":"tests/test_settings.py::test_conftest_ignores_stay_relative_to_their_own_directory","case":null,"body":"d9beb973a6662a5d","module":"aba81c8a272bbefb","closure":"9f7b7adf64c17e4eba8e695501d4f7a9a235390b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797707498}

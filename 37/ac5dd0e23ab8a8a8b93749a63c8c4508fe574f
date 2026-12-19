@@ -1,0 +1,1 @@
+{"paths":["tests/data/indexes/workspace.json","tests/data/indexes/workspace.scip","tests/data/repos/workspace/.gitignore","tests/data/repos/workspace/packages/alpha/pyproject.toml","tests/data/repos/workspace/packages/beta/pyproject.toml","tests/data/repos/workspace/pyproject.toml","tests/data/repos/workspace/uv.lock"]}

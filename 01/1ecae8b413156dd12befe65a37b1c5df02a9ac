@@ -1,0 +1,1 @@
+{"path":"tests/test_rebuild.py","names":["<toplevel>","ENVIRONMENT","test_delayed_rebuild_cannot_fall_back_to_the_parent_project"]}

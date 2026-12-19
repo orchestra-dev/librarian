@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/settings.py","names":["<toplevel>","BARE","ConfigKey","FORMATS","ITEM","KEY","KeyPath.__str__","KeyPath.encloses","KeyPath.overlaps","LOCKFILES","NO_KEYS","NO_SETTINGS","Named.__str__","PARTS","PATH","ROOT_KEY","Setting.__str__","_joined","_part","config_format","key_path"]}

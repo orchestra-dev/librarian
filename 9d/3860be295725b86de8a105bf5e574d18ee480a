@@ -1,0 +1,1 @@
+{"test":"tests/test_resync.py::test_resync_follows_a_lazy_chain_only_for_the_function_reading_it","case":null,"body":"8f5966cd729bca64","module":"b400123860b2adaf","closure":"7ed753bb67b25cc976c01dd8231a3ed863690e38","opened":"2035e943889fd1036911fbb0a60b63da831f277f","noted_at":1797701752}

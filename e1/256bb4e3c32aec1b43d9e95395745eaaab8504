@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_the_graph_skips_imports_of_paths_that_do_not_parse","case":null,"body":"33ad35ff1d1fb92e","module":"229163d49399a6fa","closure":"d0b94180fdb57c54a0bf818db7362c304961138a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

@@ -1,0 +1,1 @@
+{"test":"tests/test_outcome_snapshots.py::test_legacy_sync_does_not_recreate_a_retired_outcomes_ref","case":null,"body":"8f60d4ca9cfd53de","module":"f2a6661182ca5d00","closure":"5d6af5a22bc1ea8d3a5136702a4ac94f6b49e532","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797694523}

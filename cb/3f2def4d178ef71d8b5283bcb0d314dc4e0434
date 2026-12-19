@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/holds.py","names":["<toplevel>","DROP","HOLDS","HoldStore.__post_init__","IDENTITY","META","NOTICES","SCHEMA","SCHEMA_VERSION","TERMS","_schema","_version"]}

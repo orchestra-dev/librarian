@@ -1,0 +1,1 @@
+{"test":"tests/test_rebuild.py::test_delayed_rebuild_cannot_fall_back_to_the_parent_project","case":null,"body":"ac97b1f290ad5bf4","module":"0ce71fc8ac8ded6d","closure":"ebae7fbcccb9445a559c2daa8bbaefdadb6204bd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797697388}

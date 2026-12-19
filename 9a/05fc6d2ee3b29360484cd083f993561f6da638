@@ -1,0 +1,1 @@
+{"test":"tests/test_packages.py::test_closure_of_dependencies_gives_every_package_it_reaches","case":null,"body":"54cf8ee8018c84d0","module":"fa1fd2afa6b6b6b9","closure":"9d4b05718b4701400820c05920f2cc03ec9bbb0b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

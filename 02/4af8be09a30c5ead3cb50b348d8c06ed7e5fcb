@@ -1,0 +1,1 @@
+{"test":"tests/test_resync.py::test_changing_a_reexport_to_lazy_keeps_external_readers_linked","case":null,"body":"6f75f3311a652040","module":"b400123860b2adaf","closure":"44730ad490e26d9b152ed67b3d1ebe6d1167d511","opened":"2035e943889fd1036911fbb0a60b63da831f277f","noted_at":1797701752}

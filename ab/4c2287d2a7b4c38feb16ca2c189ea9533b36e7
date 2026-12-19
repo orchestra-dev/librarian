@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_selection.py","names":["<toplevel>","CALLS","CALLS_AND_TYPES","DEFINED","EVERYTHING","FILES","GRAPH","HELPER","LEAF","MODEL","RANDOM_GRAPHS","RUN","STEPS","SYMBOLS","TEST_RUN","TREE","_selected","test_one_selects_the_current_symbol_with_its_id"]}

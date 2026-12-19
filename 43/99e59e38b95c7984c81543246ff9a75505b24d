@@ -1,0 +1,1 @@
+{"test":"tests/test_hold_store.py::test_a_hold_reads_back_its_intent","case":"intent0","body":"a9d63b8afb586426","module":"893d9554bc6acd6f","closure":"caf79fcd54c1cd28903f13d939a58bea90b08b68","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}

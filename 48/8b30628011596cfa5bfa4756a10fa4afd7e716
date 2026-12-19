@@ -1,0 +1,1 @@
+{"test":"tests/test_notes.py::test_sync_shares_the_closure_but_keeps_distinct_opened_paths","case":null,"body":"47067cc6e8b2d155","module":"178a23ce664906ee","closure":"d0c58c2ae24347b65aec993a6e77535e4f931ed9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797694523}

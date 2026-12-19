@@ -1,0 +1,1 @@
+{"path":"tests/test_scip_edges.py","names":["<toplevel>","ALIASED","ALIAS_USER","BASE","BASE_SOURCE","CLS","CONSTANTS","CRATE","DEFINITION","F","FF","IMPORT","METHOD","MODULE_NAME","PARAMETER","RUST","SITED","SOURCE","_edge","document","edges","occurrence","test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses"]}

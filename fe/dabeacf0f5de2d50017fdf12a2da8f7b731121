@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/cli.py","names":["<toplevel>","Arguments","DAY_SECONDS","DefaultBase","FallbackAgent","GateCommand","HookCommand","InvalidPublicationCommand","Invocation","MapCommand","MapOutput","McpCommand","NOT_A_REPOSITORY","NO_AGENT","NotesSyncCommand","OK","Opener","OutcomeCommand","REFUSED"]}

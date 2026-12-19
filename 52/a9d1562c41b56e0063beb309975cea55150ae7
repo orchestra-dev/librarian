@@ -1,0 +1,1 @@
+{"test":"tests/test_hold_store.py::test_release_drops_the_named_symbols_then_the_rest","case":null,"body":"164ec09c97741543","module":"893d9554bc6acd6f","closure":"6a3f341581f5bf75ef0186973835929f36813165","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797701752}
