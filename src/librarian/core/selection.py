@@ -19,7 +19,7 @@ lazy from std.collections import OrderedSet
 from librarian.core import settings
 from librarian.core.edges import ALL_KINDS, ALL_SITES
 from librarian.core.globs import Reading, globbed
-from librarian.core.grouping import group
+from librarian.core.grouping import group, regrouped
 from librarian.core.imports import module_layout
 from librarian.core.lockfiles import NO_CONFIGS
 from librarian.core.packages import (
@@ -301,6 +301,55 @@ class ImportGraph:
             chain.from_iterable(self.imports.get(path, NO_IMPORTS).values())
         )
 
+    def owners(self) -> Iterator[SymbolId]:
+        return chain.from_iterable(self.imports.values())
+
+    def imported_by(self, path: RepoPath) -> OrderedSet[SymbolId]:
+        return self.importers.get(path, FrozenOrderedSet())
+
+    def importer_paths(self, path: RepoPath) -> OrderedSet[RepoPath]:
+        return FrozenOrderedSet(owner.path for owner in self.imported_by(path))
+
+    def replaced(
+        self,
+        imports: OrderedSequence[FileImport],
+        *,
+        paths: OrderedSet[RepoPath],
+        tree: FileTree,
+    ) -> ImportGraph:
+        changed = FrozenList(
+            file for path in paths if isinstance(file := tree.file(path), File)
+        )
+        edges = FrozenList(import_edges(imports, tree=tree, files=changed))
+        old_owners = chain.from_iterable(
+            owned.items()
+            for path in paths
+            if (owned := self.imports.get(path)) is not None
+        )
+        old = (
+            (target, owner)
+            for owner, targets in old_owners
+            for target in targets
+        )
+        return ImportGraph(
+            imports=FrozenOrderedDict(
+                chain(
+                    (
+                        (path, owned)
+                        for path, owned in self.imports.items()
+                        if path not in paths
+                    ),
+                    imports_by_path(edges),
+                )
+            ),
+            importers=regrouped(
+                self.importers,
+                removed=old,
+                added=((target, owner) for owner, target in edges),
+            ),
+            modules=modules_of(tree),
+        )
+
 
 @final
 @record
@@ -446,10 +495,11 @@ def imports_by_path(
     edges: Iterable[tuple[SymbolId, RepoPath]],
 ) -> Iterator[tuple[RepoPath, OwnedImports]]:
     targets = group(edges)
-    owners = group((owner.path, owner) for owner in targets)
+    owners = group(
+        (owner.path, (owner, paths)) for owner, paths in targets.items()
+    )
     yield from (
-        (path, FrozenOrderedDict((owner, targets[owner]) for owner in found))
-        for path, found in owners.items()
+        (path, FrozenOrderedDict(found)) for path, found in owners.items()
     )
 
 
@@ -856,20 +906,12 @@ def _kept(selection: OfLanguage | OfRole, *, file: File) -> bool:
 
 def _file_links(
     selection: Imports | ImportedBy, *, graph: ImportGraph
-) -> Callable[[RepoPath], FrozenOrderedSet[RepoPath]]:
+) -> Callable[[RepoPath], OrderedSet[RepoPath]]:
     match selection:
         case Imports():
             return graph.imported
         case _:
-            return partial(_importer_paths, graph=graph)
-
-
-def _importer_paths(
-    path: RepoPath, *, graph: ImportGraph
-) -> FrozenOrderedSet[RepoPath]:
-    return FrozenOrderedSet(
-        owner.path for owner in graph.importers.get(path, ())
-    )
+            return graph.importer_paths
 
 
 def _used(
@@ -1104,7 +1146,7 @@ def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
             for each in graph.defines.get(symbol.path, ())
             if isinstance(found, TopLevel) and each.id != symbol
         ),
-        graph.files.importers.get(symbol.path, ())
+        graph.files.imported_by(symbol.path)
         if isinstance(found, TopLevel)
         else (),
     )

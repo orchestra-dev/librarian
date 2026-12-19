@@ -1410,8 +1410,9 @@ class GraphStore:
 
     @classmethod
     def open(cls, path: Path) -> GraphStore:
-        _migrate(path)
-        return cls(path=path)
+        database = path.with_stem(f"{path.stem}.graph-v{SCHEMA_VERSION}")
+        _migrate(database)
+        return cls(path=database)
 
     def load_index(
         self, stamp: str, *, contents: Callable[[], IndexContents]

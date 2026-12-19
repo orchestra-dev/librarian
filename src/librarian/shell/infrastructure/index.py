@@ -3,6 +3,7 @@ from dataclasses import field, replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import lru_cache, partial
 from hashlib import sha256
+from itertools import chain
 from logging import getLogger
 from os import (
     O_APPEND,
@@ -21,6 +22,8 @@ from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from shutil import rmtree
 from sqlite3 import DatabaseError
+from stat import S_ISREG
+from struct import pack
 from subprocess import SubprocessError
 from sys import executable
 from typing import Annotated, Final, Protocol, assert_never, final, override
@@ -46,12 +49,13 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import Effect, threaded
+from std.effect import Effect, effect, threaded
 from std.files import allocate_directory, renamed, write_bytes
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.dependencies import Dependency, merged, mounted
+from librarian.core.digests import Digest, chunks_digest
 from librarian.core.graph import NO_INDEX
 from librarian.core.implicit import (
     Access,
@@ -73,6 +77,7 @@ from librarian.core.indexers import (
     SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
     TSCONFIG,
+    UNNAMED,
     UV_ENVIRONMENT,
     FailedBuild,
     JavaScript,
@@ -335,34 +340,47 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
 
 @final
 @record
-class WireDependency:
+class DependencyIndex:
+    dependency: Dependency
+    digest: Digest
+
+
+@final
+@record
+class WireDependencyIndex:
     name: str
     version: str
     pin: str
     location: str
     files: Listed[str]
     environment: str
+    digest: Digest
 
     @property
-    def dependency(self) -> Dependency:
-        return Dependency(
-            name=PackageName(self.name),
-            version=self.version,
-            pin=self.pin,
-            location=self.location,
-            files=FrozenList(map(DistributionFile, self.files)),
-            environment=self.environment,
+    def indexed(self) -> DependencyIndex:
+        return DependencyIndex(
+            dependency=Dependency(
+                name=PackageName(self.name),
+                version=self.version,
+                pin=self.pin,
+                location=self.location,
+                files=FrozenList(map(DistributionFile, self.files)),
+                environment=self.environment,
+            ),
+            digest=self.digest,
         )
 
 
-def _wire_dependency(dependency: Dependency) -> WireDependency:
-    return WireDependency(
+def _wire_dependency(indexed: DependencyIndex) -> WireDependencyIndex:
+    dependency = indexed.dependency
+    return WireDependencyIndex(
         name=dependency.name,
         version=dependency.version,
         pin=dependency.pin,
         location=dependency.location,
         files=FrozenList(map(str, dependency.files)),
         environment=dependency.environment,
+        digest=indexed.digest,
     )
 
 
@@ -462,7 +480,7 @@ class TsconfigFile:
 
 
 type Packages = Listed[Package]
-type WireDependencies = Listed[WireDependency]
+type WireDependencies = Listed[WireDependencyIndex]
 NO_ENVIRONMENT: Final = PythonEnvironment(
     paths=FrozenList(), packages=FrozenList()
 )
@@ -605,8 +623,17 @@ class Indexer(Protocol):
         self, root: Path, /, *, plan: IndexPlan, output: Path
     ) -> None: ...
 
+    def dependency_environment(self, root: Path, /) -> PythonEnvironment: ...
+
     def index_dependency(
-        self, root: Path, /, *, dependency: Dependency, output: Path
+        self,
+        root: Path,
+        /,
+        *,
+        dependency: Dependency,
+        source: Path,
+        environment: PythonEnvironment,
+        output: Path,
     ) -> None: ...
 
 
@@ -864,13 +891,14 @@ class ProcessIndexer:
                     )
                 )
 
-    def _configure(self, plan: IndexPlan, *, root: Path, source: Path) -> None:
+    def _configure(
+        self, plan: IndexPlan, *, source: Path, environment: PythonEnvironment
+    ) -> None:
         checkout = resolved(source)
         link = self.workdir / CHECKOUT_LINK
         self.workdir.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to(checkout, target_is_directory=True)
-        environment = self._environment(plan.environment, root=root)
         config = pyright_config(
             PurePosixPath(checkout),
             search_paths=environment.paths,
@@ -909,12 +937,23 @@ class ProcessIndexer:
         )
 
     def index_target(
-        self, root: Path, *, plan: IndexPlan, target: Target, output: Path
+        self,
+        root: Path,
+        *,
+        plan: IndexPlan,
+        target: Target,
+        output: Path,
+        prepared: PythonEnvironment | None = None,
     ) -> None:
         _ = FrozenList(
             self._prepare(command, root=root) for command in plan.setup
         )
-        self._configure(plan, root=root, source=target.source)
+        environment = (
+            prepared
+            if prepared is not None
+            else self._environment(plan.environment, root=root)
+        )
+        self._configure(plan, source=target.source, environment=environment)
         if plan.tsconfig is not None:
             self._tsconfig(plan.tsconfig, root=root)
         parts = FrozenList(
@@ -945,14 +984,26 @@ class ProcessIndexer:
             output=output,
         )
 
+    def dependency_environment(self, root: Path, /) -> PythonEnvironment:
+        return self._environment(
+            dependency_plan(UNNAMED).environment, root=root
+        )
+
     def index_dependency(
-        self, root: Path, *, dependency: Dependency, output: Path
+        self,
+        root: Path,
+        *,
+        dependency: Dependency,
+        source: Path,
+        environment: PythonEnvironment,
+        output: Path,
     ) -> None:
         replace(self, workdir=output.parent).index_target(
             root,
             plan=dependency_plan(dependency.name),
+            prepared=environment,
             target=Target(
-                source=output.with_name(SOURCE),
+                source=source,
                 project=dependency.name,
                 version=dependency.version,
             ),
@@ -972,8 +1023,22 @@ def indexer_cache(environment: EnvironmentVariables) -> Path:
     return cache_home(environment) / INDEXER_CACHE
 
 
-def _installed(dependency: Dependency) -> OrderedMapping[str, bytes]:
-    return read_all(Path(dependency.location), dependency.files)
+def _source_chunks(path: str, *, data: bytes | None) -> FrozenList[bytes]:
+    name = path.encode()
+    size = len(data) if data is not None else -1
+    return FrozenList((pack(">Qq", len(name), size), name, data or b""))
+
+
+def _ordered_files(dependency: Dependency) -> Dependency:
+    return replace(dependency, files=FrozenList(sorted(dependency.files)))
+
+
+def _mounted_sources(
+    dependency: Dependency, *, sources: OrderedMapping[str, bytes]
+) -> OrderedMapping[str, bytes]:
+    return FrozenOrderedDict(
+        (dependency.mounted(path), data) for path, data in sources.items()
+    )
 
 
 @final
@@ -990,62 +1055,63 @@ class IndexDocuments:
 
 @final
 @record
-class Mounted:
-    dependency: Dependency
-    documents: FrozenList[Document]
-    meta: IndexMeta
-
-
-@final
-@record
 class DependencyIndexes:
     path: Path
 
-    def entry(self, dependency: Dependency) -> Path:
+    def _entry(self, indexed: DependencyIndex) -> Path:
+        dependency = indexed.dependency
         return (
             self.path
             / dependency.name
             / dependency.pin
             / dependency.environment
+            / indexed.digest
         )
 
-    def _current(self, dependency: Dependency) -> IndexMeta | None:
-        match _decoded(read_optional(self.entry(dependency) / META_FILE)):
+    def _current(self, indexed: DependencyIndex) -> IndexMeta | None:
+        entry = self._entry(indexed)
+        data = stat_optional(entry / INDEX)
+        if data is None or not S_ISREG(data.st_mode):
+            return None
+        match _decoded(read_optional(entry / META_FILE)):
             case IndexMeta() as meta if meta.commands == dependency_identity(
-                dependency
+                indexed.dependency
             ):
                 return meta
             case _:
                 return None
 
     def indexed(
-        self, dependencies: Iterable[Dependency]
+        self, dependencies: Iterable[DependencyIndex]
     ) -> OrderedMapping[PackageName, IndexMeta]:
         return FrozenOrderedDict(
-            (dependency.name, meta)
-            for dependency in dependencies
-            if (meta := self._current(dependency)) is not None
+            (indexed.dependency.name, meta)
+            for indexed in dependencies
+            if (meta := self._current(indexed)) is not None
         )
 
-    def stamp(self, dependency: Dependency) -> str:
-        found = stat_optional(self.entry(dependency) / META_FILE)
-        return _stat_stamp(found) if found is not None else NO_INDEX
+    def stamp(self, indexed: DependencyIndex) -> str:
+        found = stat_optional(self._entry(indexed) / META_FILE)
+        return (
+            f"{indexed.digest}:{_stat_stamp(found)}"
+            if found is not None
+            else NO_INDEX
+        )
 
     def mounted(
         self,
-        dependency: Dependency,
+        indexed: DependencyIndex,
         *,
         read: DocumentReader = document,
-    ) -> Mounted | None:
-        entry = self.entry(dependency)
-        match self._current(dependency), read_optional(entry / INDEX):
+    ) -> IndexDocuments | None:
+        entry = self._entry(indexed)
+        match self._current(indexed), read_optional(entry / INDEX):
             case IndexMeta() as meta, bytes() as data:
-                return Mounted(
-                    dependency=dependency,
+                return IndexDocuments(
                     documents=FrozenList(
                         mounted(
                             FrozenList(_documents(data, read=read)),
-                            dependency=dependency,
+                            dependency=indexed.dependency,
                         )
                     ),
                     meta=meta,
@@ -1053,62 +1119,108 @@ class DependencyIndexes:
             case _:
                 return None
 
-    def _staged(self, dependency: Dependency) -> FrozenOrderedDict[str, bytes]:
-        source = self.entry(dependency) / SOURCE
-        found = FrozenOrderedDict(_installed(dependency).items())
-        for path, data in found.items():
-            staged = source / path
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            _ = staged.write_bytes(data)
-        return found
-
     def _built(
-        self, root: Path, *, dependency: Dependency, indexer: Indexer
+        self,
+        root: Path,
+        *,
+        indexed: DependencyIndex,
+        environment: PythonEnvironment,
+        sources: OrderedMapping[str, bytes],
+        indexer: Indexer,
     ) -> bool:
-        entry = self.entry(dependency)
-        sources = self._staged(dependency)
-        staging = entry / STAGING
-        built = catching(OSError, SubprocessError)(indexer.index_dependency)(
-            root, dependency=dependency, output=staging
-        )
-        if isinstance(built, Err):
-            return False
-        _ = staging.replace(entry / INDEX)
+        dependency = indexed.dependency
+        entry = self._entry(indexed)
         meta = index_meta(
             None,
             commands=dependency_identity(dependency),
-            sources=FrozenOrderedDict(
-                (dependency.mounted(path), data)
-                for path, data in sources.items()
-            ),
+            sources=_mounted_sources(dependency, sources=sources),
         )
-        written = entry / f"{META_FILE}.tmp"
-        _ = written.write_bytes(META.dump_json(wire_index_meta(meta)))
-        _ = written.replace(entry / META_FILE)
+        with _staging(entry) as work:
+            source = work / SOURCE
+            raised(run(_stage_sources(source, sources=sources)))
+            staging = work / STAGING
+            built = catching(OSError, SubprocessError)(
+                indexer.index_dependency
+            )(
+                root,
+                dependency=dependency,
+                environment=environment,
+                source=source,
+                output=staging,
+            )
+            if isinstance(built, Err):
+                return False
+            written = work / META_FILE
+            raised(
+                run(write_bytes(written, META.dump_json(wire_index_meta(meta))))
+            )
+            raised(run(renamed(staging, to=entry / INDEX)))
+            raised(run(renamed(written, to=entry / META_FILE)))
         return True
 
     def build(
-        self, root: Path, *, dependency: Dependency, indexer: Indexer
-    ) -> bool:
-        entry = self.entry(dependency)
-        with waiting(entry / LOCK):
-            return self._fresh(dependency) or self._built(
-                root, dependency=dependency, indexer=indexer
-            )
-
-    def _fresh(self, dependency: Dependency) -> bool:
-        match self._current(dependency):
-            case IndexMeta() as meta:
-                return unchanged(
-                    meta,
-                    commands=meta.commands,
-                    sources=FrozenOrderedDict(
-                        (dependency.mounted(path), data)
-                        for path, data in _installed(dependency).items()
+        self,
+        root: Path,
+        *,
+        dependency: Dependency,
+        indexer: Indexer,
+        environment: PythonEnvironment,
+    ) -> DependencyIndex | None:
+        installed = _ordered_files(dependency)
+        sources = read_all(Path(installed.location), installed.files)
+        indexed = DependencyIndex(
+            dependency=installed,
+            digest=chunks_digest(
+                chain(
+                    (PACKAGES.dump_json(environment.packages),),
+                    (
+                        chunk
+                        for path in installed.files
+                        for chunk in _source_chunks(
+                            path, data=sources.get(path)
+                        )
                     ),
                 )
-            case _:
-                return False
+            ),
+        )
+        entry = self._entry(indexed)
+        with waiting(entry / LOCK):
+            return (
+                indexed
+                if self._fresh(indexed, sources=sources)
+                or self._built(
+                    root,
+                    indexed=indexed,
+                    environment=environment,
+                    sources=sources,
+                    indexer=indexer,
+                )
+                else None
+            )
+
+    def _fresh(
+        self, indexed: DependencyIndex, *, sources: OrderedMapping[str, bytes]
+    ) -> bool:
+        meta = self._current(indexed)
+        return meta is not None and unchanged(
+            meta,
+            commands=meta.commands,
+            sources=_mounted_sources(indexed.dependency, sources=sources),
+        )
+
+
+@effect
+async def _stage_sources(
+    root: Path, *, sources: OrderedMapping[str, bytes]
+) -> Ok[None]:
+    _ = await threaded(root.mkdir)
+    for path, data in sources.items():
+        staged = root / path
+        _ = await threaded(
+            partial(staged.parent.mkdir, parents=True, exist_ok=True)
+        )
+        raised(await write_bytes(staged, data))
+    return Ok(None)
 
 
 @final
@@ -1180,27 +1292,35 @@ class IndexFiles:
     def paths(self) -> IndexPaths:
         return IndexPaths(path=self.path)
 
-    def dependencies(self) -> OrderedSequence[Dependency]:
+    def _dependencies(self) -> OrderedSequence[DependencyIndex]:
         data = read_optional(self.paths.dependencies_path)
         if data is None:
             return FrozenList()
         wire = _validate_dependencies(data)
         if isinstance(wire, Err):
             return FrozenList()
-        return FrozenList(each.dependency for each in wire.value)
+        return FrozenList(each.indexed for each in wire.value)
 
     def dependency_indexes(
         self, dependencies: Iterable[Dependency]
     ) -> FrozenOrderedDict[PackageName, IndexMeta]:
-        return FrozenOrderedDict(self.cache.indexed(dependencies).items())
+        wanted = FrozenOrderedSet(map(_ordered_files, dependencies))
+        return FrozenOrderedDict.of(
+            self.cache.indexed(
+                indexed
+                for indexed in self._dependencies()
+                if indexed.dependency in wanted
+            )
+        )
 
     def mounts(self) -> FrozenOrderedDict[str, str]:
         return FrozenOrderedDict(self._mounts())
 
     def _mounts(self) -> Iterator[tuple[str, str]]:
+        dependencies = (indexed.dependency for indexed in self._dependencies())
         return (
             (str(path), str(PurePosixPath(dependency.location, file)))
-            for dependency in self.dependencies()
+            for dependency in dependencies
             for path, file in dependency.mounts().items()
         )
 
@@ -1210,7 +1330,7 @@ class IndexFiles:
             return NO_INDEX
         return STAMP_SEPARATOR.join((
             _stat_stamp(found),
-            *map(self.cache.stamp, self.dependencies()),
+            *map(self.cache.stamp, self._dependencies()),
         ))
 
     def _recorded(self) -> IndexMeta | None:
@@ -1308,8 +1428,8 @@ class IndexFiles:
     ) -> IndexDocuments:
         found = FrozenList(
             each
-            for dependency in self.dependencies()
-            if (each := self.cache.mounted(dependency, read=read)) is not None
+            for indexed in self._dependencies()
+            if (each := self.cache.mounted(indexed, read=read)) is not None
         )
         documents = FrozenList((
             *_documents(data, read=read),
@@ -1374,13 +1494,26 @@ class IndexFiles:
     def _mounted(
         self, root: Path, *, indexer: Indexer, taken: BuildSources
     ) -> bytes:
+        if not taken.dependencies:
+            return DEPENDENCIES.dump_json(FrozenList())
+        prepared = catching(OSError, SubprocessError)(
+            indexer.dependency_environment
+        )(root)
+        if isinstance(prepared, Err):
+            return DEPENDENCIES.dump_json(FrozenList())
         return DEPENDENCIES.dump_json(
             FrozenList(
-                _wire_dependency(dependency)
+                _wire_dependency(indexed)
                 for dependency in taken.dependencies
-                if self.cache.build(
-                    root, dependency=dependency, indexer=indexer
+                if (
+                    indexed := self.cache.build(
+                        root,
+                        dependency=dependency,
+                        indexer=indexer,
+                        environment=prepared.value,
+                    )
                 )
+                is not None
             )
         )
 
@@ -1467,5 +1600,5 @@ class IndexFiles:
 
 
 @catching(ValidationError)
-def _validate_dependencies(data: bytes) -> FrozenList[WireDependency]:
+def _validate_dependencies(data: bytes) -> FrozenList[WireDependencyIndex]:
     return DEPENDENCIES.validate_json(data)

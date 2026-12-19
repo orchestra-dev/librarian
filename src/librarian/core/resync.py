@@ -11,14 +11,8 @@ from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
 from librarian.core.keys import Snapshot
 from librarian.core.lockfiles import Configs, third_party_paths
-from librarian.core.selection import (
-    ImportGraph,
-    import_edges,
-    imports_by_path,
-    modules_of,
-)
 from librarian.core.settings import ConfigFiles, config_paths
-from librarian.core.tree import File, InvalidPath, RepoPath, parse_paths
+from librarian.core.tree import InvalidPath, RepoPath, parse_paths
 lazy from librarian.core.declarations import Literals
 lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.edges import Edge
@@ -26,7 +20,6 @@ lazy from librarian.core.keys import Lock, Pins
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.selection import Graph, ImportRows
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.tree import FileTree
 
 SyncedFilePath = NewType("SyncedFilePath", str)
 
@@ -84,41 +77,6 @@ def resync_paths(
             return Rebuild()
         case paths:
             return FrozenOrderedSet(paths)
-
-
-def _files(rows: ChangedRows, *, graph: Graph, tree: FileTree) -> ImportGraph:
-    changed = FrozenList(
-        file for path in rows.paths if isinstance(file := tree.file(path), File)
-    )
-    edges = FrozenList(
-        import_edges(rows.imports.files, tree=tree, files=changed)
-    )
-    old_owners = chain.from_iterable(
-        imports.items()
-        for path in rows.paths
-        if (imports := graph.files.imports.get(path)) is not None
-    )
-    old = (
-        (target, owner) for owner, targets in old_owners for target in targets
-    )
-    return ImportGraph(
-        imports=FrozenOrderedDict(
-            chain(
-                (
-                    (path, imports)
-                    for path, imports in graph.files.imports.items()
-                    if path not in rows.paths
-                ),
-                imports_by_path(edges),
-            )
-        ),
-        importers=regrouped(
-            graph.files.importers,
-            removed=old,
-            added=((target, owner) for owner, target in edges),
-        ),
-        modules=modules_of(tree),
-    )
 
 
 def _stale_edges(
@@ -240,7 +198,9 @@ def resynced(
         tree=tree,
         graph=replace(
             graph,
-            files=_files(rows, graph=graph, tree=tree),
+            files=graph.files.replaced(
+                rows.imports.files, paths=rows.paths, tree=tree
+            ),
             configs=Configs.of(
                 configs.settings, imports=imports, environment=environment
             ),

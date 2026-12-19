@@ -60,7 +60,7 @@ from librarian.shell.infrastructure.shared.processes import (
     Process,
     ProcessOutput,
 )
-from tests.fakes import CallLog, call
+from tests.fakes import CallLog, call, fixture_environment
 from tests.scip_fixtures import (
     CALLER,
     billing_index,
@@ -584,6 +584,8 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
 @final
 @record
 class EditingIndex:
+    dependency_environment = staticmethod(fixture_environment)
+
     source: Path
 
     def index(
@@ -640,6 +642,8 @@ def test_a_build_records_the_sources_taken_before_it_ran(
 
 @final
 class CountingIndex:
+    dependency_environment = staticmethod(fixture_environment)
+
     def __init__(self) -> None:
         self.log = CallLog()
 
@@ -662,6 +666,8 @@ class CountingIndex:
 @final
 @record
 class ReportingIndex:
+    dependency_environment = staticmethod(fixture_environment)
+
     reporting: str
     dependencies: bytes = b""
 

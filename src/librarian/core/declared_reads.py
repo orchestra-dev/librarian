@@ -263,11 +263,7 @@ class Reach:
         self.backward = closures(order, links=preceding(graph))
         self.paths = by_path(forward)
         self.importers = own(
-            FrozenList(
-                owner
-                for imports in graph.files.imports.values()
-                for owner in imports
-            ),
+            FrozenList(graph.files.owners()),
             closures=forward,
         )
         self.names = names

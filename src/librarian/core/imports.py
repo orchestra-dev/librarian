@@ -23,6 +23,7 @@ from librarian.core.languages import (
 from librarian.core.packages import Package, PackageGraph, PackageName
 from librarian.core.symbols import (
     TOPLEVEL,
+    Class,
     SymbolId,
     bound_name,
     declarations,
@@ -454,6 +455,17 @@ class _Owners:
         return found.id if found is not None else self.toplevel
 
 
+def _executors(
+    node: Node, *, owners: _Owners, spec: LanguageSpec
+) -> OrderedSequence[SymbolId]:
+    found = innermost(owners.declared, position=start_of(node))
+    if found is None:
+        return FrozenList((owners.toplevel,))
+    if spec.grammar is Grammar.PYTHON and isinstance(found, Class):
+        return FrozenList((found.id, owners.toplevel))
+    return FrozenList((found.id,))
+
+
 def _member(node: Node, *, spec: LanguageSpec) -> bool:
     parent = node.parent
     return (
@@ -540,8 +552,9 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         toplevel=SymbolId(path=parsed.path, qualname=TOPLEVEL),
     )
     found = FrozenList(
-        (owners.of(node), candidates(named, node=node))
+        (owner, candidates(named, node=node))
         for node in _import_nodes(parsed.root, types=spec.import_types)
+        for owner in _executors(node, owners=owners, spec=spec)
     )
     bound = chain.from_iterable(
         _bound_names(each.binds)
@@ -721,7 +734,7 @@ def _resolutions(
             _resolved(
                 found.target,
                 anchor=found.anchor,
-                roots=roots[found.owner.path],
+                roots=roots.get(found.owner.path, FrozenList()),
                 layout=layout,
                 packages=packages,
             ),

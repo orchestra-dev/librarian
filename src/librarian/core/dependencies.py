@@ -1,5 +1,6 @@
 from dataclasses import replace
 from hashlib import sha256
+from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, final, override
 
@@ -155,8 +156,10 @@ def _dependency(
 
 
 def environment_digest(installed: OrderedSequence[Installed]) -> str:
-    listed = sorted(f"{each.name}=={each.version}" for each in installed)
-    return sha256("\n".join(listed).encode()).hexdigest()
+    listed = sorted(
+        (each.name, each.version, sorted(each.files)) for each in installed
+    )
+    return sha256(dumps(listed, separators=(",", ":")).encode()).hexdigest()
 
 
 def dependencies(

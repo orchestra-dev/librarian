@@ -516,15 +516,13 @@ def test_a_module_imported_for_its_side_effects_rekeys_its_importers() -> None:
 
 
 def _side_effect_keys(
-    statement: str, edited: tuple[str, str]
+    source: str, edited: tuple[str, str]
 ) -> OrderedMapping[str, UnitKey]:
-    source = TESTS_TEXT.replace(
-        "    assert double", f"    {statement}\n    assert double"
-    )
+    path, _ = edited
     imports = import_rows(
         FrozenList(imported_paths(source_of(TESTS, source=source.encode()))),
         names=FrozenList(),
-        files=FrozenList((*TEXTS, edited[0])),
+        files=FrozenList((*TEXTS, path)),
         packages=NO_PACKAGES,
     )
     return _test_keys(
@@ -536,19 +534,34 @@ def _side_effect_keys(
     )
 
 
+def _affected_by_import(source: str) -> OrderedSequence[str]:
+    path = "pkg/local_effects.py"
+    before = _side_effect_keys(source, (path, "print('before')\n"))
+    after = _side_effect_keys(source, (path, "raise ImportError\n"))
+    return FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    )
+
+
 def test_a_whole_module_import_inside_a_function_rekeys_only_its_owner() -> (
     None
 ):
-    path = "pkg/local_effects.py"
-    before = _side_effect_keys(
-        "import pkg.local_effects", (path, "print('before')\n")
+    source = TESTS_TEXT.replace(
+        "    assert double", "    import pkg.local_effects\n    assert double"
     )
-    after = _side_effect_keys(
-        "import pkg.local_effects", (path, "raise ImportError\n")
-    )
-    assert FrozenList(
-        name for name in TESTED if entry(before, name) != entry(after, name)
-    ) == ("test_double",)
+    assert _affected_by_import(source) == ("test_double",)
+
+
+def test_imports_in_a_class_body_run_when_the_module_defines_the_class() -> (
+    None
+):
+    setup = "class Setup:\n    import pkg.local_effects\n\n"
+    assert _affected_by_import(setup + TESTS_TEXT) == TESTED
+
+
+def test_defining_a_class_does_not_run_its_methods_imports() -> None:
+    setup = "class Setup:\n    def later(self):\n        import pkg.local_effects\n\n"
+    assert _affected_by_import(setup + TESTS_TEXT) == ()
 
 
 def test_a_body_edit_rekeys_the_tests_whose_closure_reaches_it() -> None:

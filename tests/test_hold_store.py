@@ -1,5 +1,4 @@
 from functools import partial
-from sqlite3 import connect
 from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -35,6 +34,7 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
+from librarian.shell.infrastructure.shared.database import connect
 from tests.support import (
     BILLING,
     PINS,
@@ -151,12 +151,10 @@ def _notify(store: HoldStore, text: str) -> int:
 
 
 def _stored_notices(path: Path) -> FrozenList[tuple[int]]:
-    db = connect(path)
-    stored = FrozenList[tuple[int]](
-        db.execute("SELECT id FROM notices").fetchall()
-    )
-    db.close()
-    return stored
+    with connect(path) as db:
+        return FrozenList[tuple[int]](
+            db.execute("SELECT id FROM notices").fetchall()
+        )
 
 
 def test_reading_notices_deletes_them(store: HoldStore) -> None:
@@ -296,9 +294,8 @@ def test_release_counts_holds_not_their_writes_and_reads(
 def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
     module = symbol("billing.py::")
     assert _claim(store, "a", Aspect.BODY, TOTAL, reads=(module,)).ok
-    db = connect(store.path)
-    stored = db.execute("SELECT terms FROM holds").fetchall()
-    db.close()
+    with connect(store.path) as db:
+        stored = db.execute("SELECT terms FROM holds").fetchall()
     (held,) = store.active()
     assert stored == [(STORED_TERMS,)]
     assert held.terms.reads == (
@@ -315,20 +312,18 @@ def test_a_hold_reads_back_its_intent(store: HoldStore, intent: Intent) -> None:
 
 def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:
     path = tmp_path / "holds.db"
-    old = connect(path)
-    _ = old.executescript(
-        "CREATE TABLE leases (id INTEGER); CREATE TABLE notices (symbol_id TEXT);"
-    )
-    old.close()
+    with connect(path) as old:
+        _ = old.executescript(
+            "CREATE TABLE leases (id INTEGER); CREATE TABLE notices (symbol_id TEXT);"
+        )
     _ = HoldStore(path=path)
-    db = connect(path)
-    tables = db.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('leases', 'holds', 'notices') ORDER BY name"
-    ).fetchall()
-    columns = db.execute(
-        "SELECT name FROM pragma_table_info('notices')"
-    ).fetchall()
-    db.close()
+    with connect(path) as db:
+        tables = db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('leases', 'holds', 'notices') ORDER BY name"
+        ).fetchall()
+        columns = db.execute(
+            "SELECT name FROM pragma_table_info('notices')"
+        ).fetchall()
     assert tables == [("holds",), ("notices",)]
     assert ("hold",) in columns
 

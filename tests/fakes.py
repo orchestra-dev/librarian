@@ -58,6 +58,10 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.shell.application import Notification
+from librarian.shell.infrastructure.index import (
+    NO_ENVIRONMENT,
+    PythonEnvironment,
+)
 from librarian.shell.infrastructure.notes import OutcomeValues
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Identity
@@ -780,7 +784,7 @@ class FakeGraph:
             paths=FrozenOrderedSet(paths),
             imports=ImportRows(
                 files=FrozenList(
-                    each for each in rows.files if each.path in named
+                    each for each in rows.files if each.owner.path in paths
                 ),
                 third_party=FrozenOrderedDict(
                     (path, parties)
@@ -869,10 +873,15 @@ class FakeGraph:
         return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
+def fixture_environment(_root: Path, /) -> PythonEnvironment:
+    return NO_ENVIRONMENT
+
+
 @final
 @record
 class RecordedIndex:
     data: bytes
+    dependency_environment = staticmethod(fixture_environment)
 
     def index(
         self, _root: Path, /, *, output: Path, **_options: object
