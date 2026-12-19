@@ -25,7 +25,6 @@ from librarian.core.selection import (
     Exactly,
     FileImport,
     Graph,
-    ImportPath,
     Under,
     import_graph,
 )
@@ -125,7 +124,7 @@ def _snapshot(
     graph = Graph.of(
         import_graph(
             FrozenList(
-                (FileImport(path=ImportPath(TESTS), target=APP),)
+                (FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=APP),)
                 if APP in texts
                 else ()
             ),

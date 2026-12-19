@@ -30,7 +30,6 @@ from librarian.core.selection import (
     FileImport,
     Graph,
     ImportedBy,
-    ImportPath,
     Imports,
     Locked,
     OfRole,
@@ -96,8 +95,10 @@ def _snapshot() -> Snapshot:
     tree = file_tree(paths)
     imports = import_graph(
         FrozenList((
-            FileImport(path=ImportPath("a.py"), target="b.py"),
-            FileImport(path=ImportPath("tests/test_a.py"), target="a.py"),
+            FileImport(owner=symbol("a.py::<toplevel>"), target="b.py"),
+            FileImport(
+                owner=symbol("tests/test_a.py::<toplevel>"), target="a.py"
+            ),
         )),
         tree=tree,
     )

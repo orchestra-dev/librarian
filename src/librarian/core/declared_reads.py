@@ -262,6 +262,14 @@ class Reach:
         self.forward = forward
         self.backward = closures(order, links=preceding(graph))
         self.paths = by_path(forward)
+        self.importers = own(
+            FrozenList(
+                owner
+                for imports in graph.files.imports.values()
+                for owner in imports
+            ),
+            closures=forward,
+        )
         self.names = names
         self.declaring = own(declared, closures=forward)
         self.quoting = own(
@@ -342,7 +350,9 @@ def test_reads(
             aspect=Aspect.BODY,
         ),
         ImportProbes(
-            importers=FrozenOrderedSet(closure_paths(mask, reach=reach)),
+            importers=FrozenOrderedSet(
+                members(mask & reach.importers, closures=reach.forward)
+            ),
             observed=FrozenOrderedSet(
                 closure_paths(mask & ~silent, reach=reach)
             ),

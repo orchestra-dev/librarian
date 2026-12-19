@@ -324,7 +324,7 @@ def _uses(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
 
 
 def _imported(path: str, *, snapshot: Snapshot) -> OrderedSet[str]:
-    found = entry(snapshot.graph.files.imports, repo_path(path))
+    found = snapshot.graph.files.imported(repo_path(path))
     return FrozenOrderedSet(str(each) for each in found)
 
 

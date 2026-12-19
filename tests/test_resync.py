@@ -17,10 +17,11 @@ from librarian.core.resync import (
     resync_paths,
     resynced,
 )
+from librarian.core.selection import ImportGraph
 from librarian.core.settings import ConfigFiles
 from librarian.core.tree import file_tree
 from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
-from tests.support import PINS, repo_path
+from tests.support import PINS, repo_path, symbol
 
 BILLING_EDIT: Final = b"""import math
 import warnings
@@ -68,7 +69,7 @@ def _resyncs_like_a_fresh_graph(
     name: str,
     start: OrderedMapping[str, bytes],
     edits: OrderedMapping[str, bytes],
-) -> None:
+) -> ImportGraph:
     graph = recorded_repo(name, tmp_path / "graph.db").graph
     opening = FrozenOrderedDict((*repo_sources(name).items(), *start.items()))
     _ = stored(graph, opening, mtime_ns=1)
@@ -110,12 +111,13 @@ def _resyncs_like_a_fresh_graph(
     fresh = graph.mentions()
     assert after.literals == fresh.literals
     assert sorted(after.position_readers) == sorted(fresh.position_readers)
+    return after.graph.files
 
 
 def test_an_edited_module_resyncs_to_the_graph_a_fresh_read_gives(
     tmp_path: Path,
 ) -> None:
-    _resyncs_like_a_fresh_graph(
+    _ = _resyncs_like_a_fresh_graph(
         tmp_path,
         name="billing",
         start=FrozenOrderedDict[str, bytes](),
@@ -127,7 +129,7 @@ def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
     tmp_path: Path,
 ) -> None:
     conftest = "tests/conftest.py"
-    _resyncs_like_a_fresh_graph(
+    _ = _resyncs_like_a_fresh_graph(
         tmp_path,
         name="fixtures",
         start=FrozenOrderedDict((
@@ -140,6 +142,35 @@ def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
             if path == conftest
         ),
     )
+
+
+def test_moving_an_import_into_functions_resyncs_its_owners(
+    tmp_path: Path,
+) -> None:
+    importer = "tests/test_billing.py"
+    edited = b"""\
+def test_total():
+    import shop.lazy
+
+
+def test_quote():
+    import shop.lazy
+"""
+    imports = _resyncs_like_a_fresh_graph(
+        tmp_path,
+        name="shop",
+        start=FrozenOrderedDict((
+            (importer, b"import shop.lazy\n\ndef test_total():\n    pass\n"),
+        )),
+        edits=FrozenOrderedDict(((importer, edited),)),
+    )
+    target = repo_path("shop/lazy.py")
+    assert target not in imports.targets(symbol(f"{importer}::<toplevel>"))
+    assert imports.importers.get(target) == FrozenOrderedSet((
+        symbol(f"{importer}::test_total"),
+        symbol(f"{importer}::test_quote"),
+        symbol("tests/test_other.py::test_lazy_second"),
+    ))
 
 
 def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(

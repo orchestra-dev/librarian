@@ -10,8 +10,9 @@ from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.fixtures import fixture_edges, fixture_sites
+from librarian.core.graph import import_rows
 from librarian.core.holds import Commit
-from librarian.core.imports import Ecosystem, ThirdParty, UsedBy
+from librarian.core.imports import Ecosystem, ThirdParty, UsedBy, imported_paths
 from librarian.core.keys import Key, Snapshot, Version
 from librarian.core.lockfiles import Configs, Environment
 from librarian.core.mutants import (
@@ -24,14 +25,13 @@ from librarian.core.mutants import (
     noting,
 )
 from librarian.core.outcomes import Finding
-from librarian.core.packages import PackageName
+from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.probes import Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import (
     Exactly,
     FileImport,
     Graph,
-    ImportPath,
     Settings,
     Unparsed,
     import_graph,
@@ -281,9 +281,9 @@ EDGES: Final = (
     _edge(f"{READY}::N_READY", f"{READY}::ready", kind=EdgeKind.CALL),
 )
 IMPORTS: Final = FrozenList((
-    FileImport(path=ImportPath(TESTS), target=CALC),
-    FileImport(path=ImportPath(CALC), target=READY),
-    FileImport(path=ImportPath(CALC), target=EFFECTS),
+    FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=CALC),
+    FileImport(owner=symbol(f"{CALC}::<toplevel>"), target=READY),
+    FileImport(owner=symbol(f"{CALC}::<toplevel>"), target=EFFECTS),
 ))
 
 
@@ -473,16 +473,28 @@ def _imported(
 
 
 def test_importing_a_module_the_tests_already_run_rekeys_nothing() -> None:
-    assert _imported(FileImport(path=ImportPath(TESTS), target=READY)) == ()
+    assert (
+        _imported(
+            FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=READY)
+        )
+        == ()
+    )
 
 
 def test_importing_a_module_with_an_empty_top_level_rekeys_nothing() -> None:
-    assert _imported(FileImport(path=ImportPath(CALC), target="other.py")) == ()
+    assert (
+        _imported(
+            FileImport(owner=symbol(f"{CALC}::<toplevel>"), target="other.py")
+        )
+        == ()
+    )
 
 
 def test_importing_a_module_with_loose_code_rekeys_its_importers() -> None:
     loose = ("other.py", 'def unrelated():\n    return 0\n\n\nprint("on")\n')
-    imported = FileImport(path=ImportPath(CALC), target="other.py")
+    imported = FileImport(
+        owner=symbol(f"{CALC}::<toplevel>"), target="other.py"
+    )
     assert _imported(imported, edits=(loose,)) == TESTED
 
 
@@ -501,6 +513,42 @@ def test_a_used_name_bound_to_another_module_rekeys_its_users() -> None:
 
 def test_a_module_imported_for_its_side_effects_rekeys_its_importers() -> None:
     assert _rekeyed((EFFECTS, "raise ImportError\n")) == TESTED
+
+
+def _side_effect_keys(
+    statement: str, edited: tuple[str, str]
+) -> OrderedMapping[str, UnitKey]:
+    source = TESTS_TEXT.replace(
+        "    assert double", f"    {statement}\n    assert double"
+    )
+    imports = import_rows(
+        FrozenList(imported_paths(source_of(TESTS, source=source.encode()))),
+        names=FrozenList(),
+        files=FrozenList((*TEXTS, edited[0])),
+        packages=NO_PACKAGES,
+    )
+    return _test_keys(
+        _snapshot(
+            (TESTS, source),
+            edited,
+            imports=FrozenList((*IMPORTS, *imports.files)),
+        )
+    )
+
+
+def test_a_whole_module_import_inside_a_function_rekeys_only_its_owner() -> (
+    None
+):
+    path = "pkg/local_effects.py"
+    before = _side_effect_keys(
+        "import pkg.local_effects", (path, "print('before')\n")
+    )
+    after = _side_effect_keys(
+        "import pkg.local_effects", (path, "raise ImportError\n")
+    )
+    assert FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    ) == ("test_double",)
 
 
 def test_a_body_edit_rekeys_the_tests_whose_closure_reaches_it() -> None:

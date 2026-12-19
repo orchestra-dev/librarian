@@ -16,6 +16,7 @@ from librarian.core.tree import ROOT, Directory, RepoPath, Segment
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.imports import ModuleLayout
 lazy from librarian.core.keys import Snapshot
+lazy from librarian.core.symbols import SymbolId
 
 MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
@@ -43,7 +44,7 @@ class Beside:
 @final
 @record
 class ImportProbes:
-    importers: FrozenOrderedSet[RepoPath]
+    importers: FrozenOrderedSet[SymbolId]
     observed: FrozenOrderedSet[RepoPath]
 
 
@@ -154,12 +155,12 @@ def _shadows(
 
 
 def _import_shadows(
-    importer: RepoPath, *, snapshot: Snapshot
+    importer: SymbolId, *, snapshot: Snapshot
 ) -> OrderedMapping[RepoPath, FrozenList[RepoPath]]:
     files = snapshot.graph.files
     return FrozenOrderedDict(
-        (target, _shadows(importer, target=target, layout=files.modules))
-        for target in files.imports.get(importer, ())
+        (target, _shadows(importer.path, target=target, layout=files.modules))
+        for target in files.targets(importer)
     )
 
 
@@ -201,7 +202,7 @@ def _probe(
     lookup: Lookup,
     *,
     shadows: OrderedMapping[
-        RepoPath, OrderedMapping[RepoPath, FrozenList[RepoPath]]
+        SymbolId, OrderedMapping[RepoPath, FrozenList[RepoPath]]
     ],
     snapshot: Snapshot,
 ) -> Probe:
@@ -228,7 +229,7 @@ def _lookup_digest(
     lookup: Lookup,
     *,
     shadows: OrderedMapping[
-        RepoPath, OrderedMapping[RepoPath, FrozenList[RepoPath]]
+        SymbolId, OrderedMapping[RepoPath, FrozenList[RepoPath]]
     ],
     trees: OrderedSet[RepoPath],
     snapshot: Snapshot,

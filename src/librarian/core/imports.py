@@ -96,7 +96,7 @@ ImportFilePath = NewType("ImportFilePath", str)
 @final
 @record
 class ImportedPath:
-    path: ImportFilePath
+    owner: SymbolId
     target: str
     anchor: Anchor
     users: ImportUsers
@@ -496,6 +496,8 @@ def _users(
     match binds:
         case WholeModule():
             return binds
+        case _ if owner.qualname != TOPLEVEL:
+            return UsedBy(symbols=FrozenOrderedSet((owner,)))
         case names:
             used = chain.from_iterable(uses.get(name, ()) for name in names)
             return UsedBy(symbols=FrozenOrderedSet((owner, *used)))
@@ -533,36 +535,41 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
             candidates = _rust
         case _:
             assert_never(spec.grammar)
-    found = FrozenList(
-        (node, candidate)
-        for node in _import_nodes(parsed.root, types=spec.import_types)
-        for candidate in candidates(named, node=node)
-    )
     owners = _Owners(
         declared=declarations(FrozenList(parsed.symbols.values())),
         toplevel=SymbolId(path=parsed.path, qualname=TOPLEVEL),
     )
-    bound = chain.from_iterable(_bound_names(each.binds) for _, each in found)
+    found = FrozenList(
+        (owners.of(node), candidates(named, node=node))
+        for node in _import_nodes(parsed.root, types=spec.import_types)
+    )
+    bound = chain.from_iterable(
+        _bound_names(each.binds)
+        for owner, paths in found
+        if owner == owners.toplevel
+        for each in paths
+    )
     uses = _named_uses(
         parsed.root, names=FrozenOrderedSet(bound), spec=spec, owners=owners
     )
     users = group(
         FrozenList(
             (
-                (candidate.target, candidate.anchor),
-                _users(candidate.binds, owner=owners.of(node), uses=uses),
+                (owner, candidate.target, candidate.anchor),
+                _users(candidate.binds, owner=owner, uses=uses),
             )
-            for node, candidate in found
+            for owner, paths in found
+            for candidate in paths
         )
     )
     return FrozenList(
         ImportedPath(
-            path=ImportFilePath(named),
+            owner=owner,
             target=target,
             anchor=anchor,
             users=_joined_users(each),
         )
-        for (target, anchor), each in users.items()
+        for (owner, target, anchor), each in users.items()
     )
 
 
@@ -609,25 +616,23 @@ def _entry(
 
 
 def _resolved(
-    found: ImportedPath,
+    target: str,
     *,
+    anchor: Anchor,
     roots: Iterable[str],
-    files: OrderedSet[ImportFilePath],
-    found_under: OrderedMapping[str, FrozenOrderedSet[str]],
+    layout: ModuleLayout,
     packages: PackageGraph,
 ) -> OrderedSequence[str]:
-    match found.anchor, found_under.get(found.target):
+    match anchor, layout.found_under.get(target):
         case Anchor.REPO, _:
-            return FrozenList((found.target,) if found.target in files else ())
+            return FrozenList((target,) if target in layout.files else ())
         case Anchor.PACKAGE, _:
-            return _entry(found.target, packages=packages, files=files)
+            return _entry(target, packages=packages, files=layout.files)
         case _, None:
             return FrozenList()
         case _, under:
             return FrozenList(
-                _joined(root, target=found.target)
-                for root in roots
-                if root in under
+                _joined(root, target=target) for root in roots if root in under
             )
 
 
@@ -707,17 +712,17 @@ def _resolutions(
 ) -> OrderedSequence[tuple[ImportedPath, OrderedSequence[str]]]:
     layout = module_layout(files)
     roots = FrozenOrderedDict(
-        (path, search_roots(path, layout=layout))
-        for path in FrozenOrderedSet(found.path for found in imports)
+        (path, search_roots(str(path), layout=layout))
+        for path in FrozenOrderedSet(found.owner.path for found in imports)
     )
     return FrozenList(
         (
             found,
             _resolved(
-                found,
-                roots=roots.get(found.path, ()),
-                files=layout.files,
-                found_under=layout.found_under,
+                found.target,
+                anchor=found.anchor,
+                roots=roots[found.owner.path],
+                layout=layout,
                 packages=packages,
             ),
         )
@@ -744,15 +749,10 @@ def module_files(
         found
         for form in PYTHON_MODULE
         for found in _resolved(
-            ImportedPath(
-                path=ImportFilePath(CURRENT),
-                target=form.format(path),
-                anchor=Anchor.SOURCES,
-                users=WHOLE_MODULE,
-            ),
+            form.format(path),
+            anchor=Anchor.SOURCES,
             roots=roots,
-            files=layout.files,
-            found_under=layout.found_under,
+            layout=layout,
             packages=packages,
         )
     )
@@ -766,7 +766,7 @@ def _top_level(target: str) -> str:
 def _third_party(
     found: ImportedPath, *, packages: PackageGraph
 ) -> ThirdParty | None:
-    spec = spec_for(found.path)
+    spec = spec_for(str(found.owner.path))
     match found.anchor, spec.grammar if spec is not None else None:
         case Anchor.SOURCES, Grammar.PYTHON:
             return ThirdParty(
@@ -791,7 +791,7 @@ def _third_party(
 @final
 @record
 class Resolved:
-    reach: FrozenOrderedDict[str, FrozenOrderedSet[str]]
+    reach: FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
     third_party: FrozenOrderedDict[str, PartyUsers]
 
 
@@ -811,6 +811,15 @@ def _by_path(
     )
 
 
+def _party_users(found: ImportedPath) -> ImportUsers:
+    if (
+        isinstance(found.users, WholeModule)
+        and found.owner.qualname != TOPLEVEL
+    ):
+        return UsedBy(symbols=FrozenOrderedSet((found.owner,)))
+    return found.users
+
+
 def resolved(
     imports: Iterable[ImportedPath],
     *,
@@ -821,7 +830,7 @@ def resolved(
         FrozenList(imports), files=files, packages=packages
     )
     candidates = FrozenList(
-        ((str(found.path), party), found.users, bool(targets))
+        ((str(found.owner.path), party), _party_users(found), bool(targets))
         for found, targets in resolutions
         if (party := _third_party(found, packages=packages)) is not None
     )
@@ -830,7 +839,7 @@ def resolved(
         reach=FrozenOrderedDict.of(
             group(
                 FrozenList(
-                    (str(found.path), target)
+                    (found.owner, target)
                     for found, targets in resolutions
                     for target in targets
                 )

@@ -1,6 +1,6 @@
 from functools import partial
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, NewType, assert_never, final, override
+from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -11,7 +11,6 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    OrderedMapping,
     OrderedSequence,
 )
 from std.record import record, stateful
@@ -268,13 +267,10 @@ type Selection = (
 type Node = File | Symbol | Setting
 
 
-ImportPath = NewType("ImportPath", str)
-
-
 @final
 @record
 class FileImport:
-    path: ImportPath
+    owner: SymbolId
     target: str
 
 
@@ -285,12 +281,25 @@ class ImportRows:
     third_party: FrozenOrderedDict[str, PartyUsers]
 
 
+type OwnedImports = FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]
+NO_IMPORTS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]()
+
+
 @final
 @record
 class ImportGraph:
-    imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
-    importers: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
+    imports: FrozenOrderedDict[RepoPath, OwnedImports]
+    importers: FrozenOrderedDict[RepoPath, FrozenOrderedSet[SymbolId]]
     modules: ModuleLayout
+
+    def targets(self, owner: SymbolId) -> FrozenOrderedSet[RepoPath]:
+        imports = self.imports.get(owner.path, NO_IMPORTS)
+        return imports.get(owner, NO_LINKS)
+
+    def imported(self, path: RepoPath) -> FrozenOrderedSet[RepoPath]:
+        return FrozenOrderedSet(
+            chain.from_iterable(self.imports.get(path, NO_IMPORTS).values())
+        )
 
 
 @final
@@ -335,14 +344,6 @@ class Graph:
         )
 
 
-def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
-    match (parse_path(use.path), parse_path(use.target)):
-        case (RepoPath() as path, RepoPath() as target):
-            return path, target
-        case _:
-            return None
-
-
 def _tracked(tree: FileTree, *, path: RepoPath) -> bool:
     return isinstance(tree.file(path), File)
 
@@ -372,11 +373,14 @@ def probed_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
 
 
 def _with_packages(
-    edge: tuple[RepoPath, RepoPath], *, tree: FileTree
-) -> OrderedSequence[tuple[RepoPath, RepoPath]]:
-    path, target = edge
-    inits = (init for init in package_inits(target, tree=tree) if init != path)
-    return FrozenList((path, imported) for imported in (target, *inits))
+    owner: SymbolId, *, target: RepoPath, tree: FileTree
+) -> Iterator[tuple[SymbolId, RepoPath]]:
+    yield owner, target
+    yield from (
+        (owner, init)
+        for init in package_inits(target, tree=tree)
+        if init != owner.path
+    )
 
 
 def enclosing(
@@ -409,11 +413,12 @@ def conftests(file: File, *, tree: FileTree) -> OrderedSequence[RepoPath]:
 
 def _own_edges(
     file: File, *, tree: FileTree
-) -> Iterable[tuple[RepoPath, RepoPath]]:
+) -> Iterable[tuple[SymbolId, RepoPath]]:
+    owner = SymbolId(path=file.path, qualname=TOPLEVEL)
     return chain(
-        ((file.path, conftest) for conftest in conftests(file, tree=tree)),
+        ((owner, conftest) for conftest in conftests(file, tree=tree)),
         (
-            (file.path, init)
+            (owner, init)
             for init in package_inits(file.path, tree=tree)
             if init != file.path
         ),
@@ -425,20 +430,26 @@ def import_edges(
     *,
     tree: FileTree,
     files: OrderedSequence[File],
-) -> FrozenList[tuple[RepoPath, RepoPath]]:
-    return FrozenList(
-        FrozenOrderedSet(
-            chain(
-                chain.from_iterable(
-                    _with_packages(edge, tree=tree)
-                    for use in imports
-                    if (edge := _edge(use)) is not None
-                ),
-                chain.from_iterable(
-                    _own_edges(file, tree=tree) for file in files
-                ),
-            )
-        )
+) -> Iterator[tuple[SymbolId, RepoPath]]:
+    yield from (
+        edge
+        for use in imports
+        if isinstance(target := parse_path(use.target), RepoPath)
+        for edge in _with_packages(use.owner, target=target, tree=tree)
+    )
+    yield from chain.from_iterable(
+        _own_edges(file, tree=tree) for file in files
+    )
+
+
+def imports_by_path(
+    edges: Iterable[tuple[SymbolId, RepoPath]],
+) -> Iterator[tuple[RepoPath, OwnedImports]]:
+    targets = group(edges)
+    owners = group((owner.path, owner) for owner in targets)
+    yield from (
+        (path, FrozenOrderedDict((owner, targets[owner]) for owner in found))
+        for path, found in owners.items()
     )
 
 
@@ -451,11 +462,11 @@ def tree_files(tree: FileTree) -> OrderedSequence[File]:
 def import_graph(
     imports: OrderedSequence[FileImport], *, tree: FileTree
 ) -> ImportGraph:
-    edges = import_edges(imports, tree=tree, files=tree_files(tree))
+    edges = FrozenList(import_edges(imports, tree=tree, files=tree_files(tree)))
     return ImportGraph(
-        imports=FrozenOrderedDict.of(group(edges)),
+        imports=FrozenOrderedDict(imports_by_path(edges)),
         importers=FrozenOrderedDict.of(
-            group(FrozenList((target, path) for path, target in edges))
+            group((target, owner) for owner, target in edges)
         ),
         modules=modules_of(tree),
     )
@@ -848,14 +859,17 @@ def _file_links(
 ) -> Callable[[RepoPath], FrozenOrderedSet[RepoPath]]:
     match selection:
         case Imports():
-            links = graph.imports
+            return graph.imported
         case _:
-            links = graph.importers
+            return partial(_importer_paths, graph=graph)
 
-    def following(path: RepoPath) -> FrozenOrderedSet[RepoPath]:
-        return links.get(path, NO_LINKS)
 
-    return following
+def _importer_paths(
+    path: RepoPath, *, graph: ImportGraph
+) -> FrozenOrderedSet[RepoPath]:
+    return FrozenOrderedSet(
+        owner.path for owner in graph.importers.get(path, ())
+    )
 
 
 def _used(
@@ -1059,22 +1073,9 @@ def _module_of(symbol: SymbolId, *, graph: Graph) -> OrderedSequence[SymbolId]:
 
 
 def _toplevels(
-    path: RepoPath,
-    *,
-    links: OrderedMapping[RepoPath, FrozenOrderedSet[RepoPath]],
+    paths: Iterable[RepoPath],
 ) -> Iterator[SymbolId]:
-    return (
-        SymbolId(path=linked, qualname=TOPLEVEL)
-        for linked in links.get(path, NO_LINKS)
-    )
-
-
-def _imported(symbol: Symbol | None, *, graph: Graph) -> Iterator[SymbolId]:
-    match symbol:
-        case TopLevel(path=path):
-            return _toplevels(path, links=graph.files.imports)
-        case _:
-            return iter(())
+    return (SymbolId(path=path, qualname=TOPLEVEL) for path in paths)
 
 
 def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
@@ -1089,7 +1090,7 @@ def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
 def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     return chain(
         _in_module(symbol, graph=graph),
-        _imported(graph.by_id.get(symbol), graph=graph),
+        _toplevels(graph.files.targets(symbol)),
     )
 
 
@@ -1103,7 +1104,7 @@ def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
             for each in graph.defines.get(symbol.path, ())
             if isinstance(found, TopLevel) and each.id != symbol
         ),
-        _toplevels(symbol.path, links=graph.files.importers)
+        graph.files.importers.get(symbol.path, ())
         if isinstance(found, TopLevel)
         else (),
     )

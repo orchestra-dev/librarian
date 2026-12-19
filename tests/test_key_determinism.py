@@ -69,6 +69,10 @@ REACHING_RATES: Final = FrozenOrderedSet((
     "pytest:tests/test_billing.py::test_total",
     "pytest:tests/test_billing.py::test_quote",
 ))
+REACHING_SCALE: Final = FrozenOrderedSet((
+    "pytest:tests/test_billing.py::test_lazy_first",
+    "pytest:tests/test_other.py::test_lazy_second",
+))
 SAMPLE: Final = FrozenList((
     "tests/test_billing.py::test_total",
     "tests/test_billing.py::test_quote",
@@ -417,8 +421,8 @@ def _rerun(origin: Path, base: Path) -> Rerun:
     )
     clone = _cloned(origin, base / "rerun" / SHOP)
     _sync(clone, environment)
-    other = clone / "tests/test_other.py"
-    _ = other.write_text(other.read_text().replace("== 3", "== 4"))
+    lazy = clone / "shop/lazy.py"
+    _ = lazy.write_text(lazy.read_text().replace("SCALE = 3", "SCALE = 4"))
     _untracked(clone)
     return Rerun(
         keyed=_keyed(clone, environment),
@@ -552,3 +556,9 @@ def test_a_rerun_outside_the_supports_keeps_their_keys_and_outcomes(
     assert checkouts.rerun_outcomes == checkouts.outcomes
     assert checkouts.outcomes
     assert FrozenOrderedSet(_sampled(checkouts.used)) == SAMPLED
+
+
+def test_a_function_local_import_rekeys_only_its_tests(
+    checkouts: Checkouts,
+) -> None:
+    assert _tests(_changed(checkouts.used, checkouts.rerun)) == REACHING_SCALE

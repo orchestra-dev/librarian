@@ -1,3 +1,4 @@
+from itertools import chain
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -8,7 +9,6 @@ from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
     ImportedPath,
-    ImportFilePath,
     ImportUsers,
     UsedBy,
     imported_paths,
@@ -16,10 +16,11 @@ from librarian.core.imports import (
 )
 from librarian.core.languages import parser_for
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
-from librarian.core.selection import FileImport, ImportPath
+from librarian.core.selection import FileImport
 from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
 from tests.support import manifest_of, repo_path, source_of, symbol
+lazy from librarian.core.symbols import SymbolId
 
 FILES: Final = (
     "pkg/src/pkg/__init__.py",
@@ -86,7 +87,7 @@ def _reach(path: str, source: str) -> FrozenOrderedSet[str]:
         files=FILES,
         packages=NO_PACKAGES,
     ).reach
-    return found.get(path, FrozenOrderedSet[str]())
+    return FrozenOrderedSet(chain.from_iterable(found.values()))
 
 
 def test_absolute_python_imports_resolve_within_source_roots() -> None:
@@ -124,7 +125,7 @@ def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     ).reach
     assert found == FrozenOrderedDict((
         (
-            "web/a.ts",
+            symbol("web/a.ts::<toplevel>"),
             FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts")),
         ),
     ))
@@ -147,7 +148,7 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
     ).reach
     assert found == FrozenOrderedDict((
         (
-            "core/src/a/b.rs",
+            symbol("core/src/a/b.rs::<toplevel>"),
             FrozenOrderedSet((
                 "core/src/lib.rs",
                 "core/src/c.rs",
@@ -181,7 +182,7 @@ def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
     ).reach
     assert found == FrozenOrderedDict((
         (
-            APP,
+            symbol(f"{APP}::<toplevel>"),
             FrozenOrderedSet((
                 "packages/core/src/index.ts",
                 "packages/shell/main.ts",
@@ -211,12 +212,12 @@ def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
         SymbolImport(path=a, target=symbol("c.py::run")),
         SymbolImport(path=d, target=run),
     )
-    reach = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
-        ("a.py", FrozenOrderedSet[str](("b.py",))),
+    reach = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]((
+        (symbol("a.py::<toplevel>"), FrozenOrderedSet(("b.py",))),
     ))
     assert file_imports(FrozenList(names), reach=reach) == FrozenList((
-        FileImport(path=ImportPath("a.py"), target="a.py"),
-        FileImport(path=ImportPath("a.py"), target="b.py"),
+        FileImport(owner=symbol("a.py::<toplevel>"), target="a.py"),
+        FileImport(owner=symbol("a.py::<toplevel>"), target="b.py"),
     ))
 
 
@@ -238,11 +239,27 @@ def test_aliased_module_imports_link_their_module_files() -> None:
         packages=NO_PACKAGES,
     ).reach
     assert file_imports(FrozenList(), reach=reach) == FrozenList((
-        FileImport(path=ImportPath(path), target="pkg/src/pkg/__init__.py"),
-        FileImport(path=ImportPath(path), target="pkg/src/pkg/a.py"),
-        FileImport(path=ImportPath(path), target="pkg/src/pkg/b.py"),
-        FileImport(path=ImportPath(path), target="pkg/src/pkg/sub/__init__.py"),
-        FileImport(path=ImportPath(path), target="pkg/src/pkg/sub/c.py"),
+        FileImport(
+            owner=symbol(f"{path}::<toplevel>"),
+            target="pkg/src/pkg/__init__.py",
+        ),
+        FileImport(
+            owner=symbol(f"{path}::<toplevel>"), target="pkg/src/pkg/a.py"
+        ),
+        FileImport(
+            owner=symbol(f"{path}::<toplevel>"),
+            target="pkg/src/pkg/sub/__init__.py",
+        ),
+        FileImport(
+            owner=symbol(f"{path}::<toplevel>"), target="pkg/src/pkg/sub/c.py"
+        ),
+        FileImport(
+            owner=symbol(f"{path}::test_alias"),
+            target="pkg/src/pkg/__init__.py",
+        ),
+        FileImport(
+            owner=symbol(f"{path}::test_alias"), target="pkg/src/pkg/b.py"
+        ),
     ))
 
 
@@ -251,13 +268,13 @@ def test_imported_paths_name_each_candidate_once() -> None:
     users = UsedBy(symbols=FrozenOrderedSet((symbol("a.py::<toplevel>"),)))
     assert found == FrozenList((
         ImportedPath(
-            path=ImportFilePath("a.py"),
+            owner=symbol("a.py::<toplevel>"),
             target="b.py",
             anchor=Anchor.SOURCES,
             users=users,
         ),
         ImportedPath(
-            path=ImportFilePath("a.py"),
+            owner=symbol("a.py::<toplevel>"),
             target="b/__init__.py",
             anchor=Anchor.SOURCES,
             users=users,

@@ -32,7 +32,6 @@ from librarian.core.selection import (
     Exactly,
     FileImport,
     Graph,
-    ImportPath,
     Imports,
     Locked,
     One,
@@ -156,10 +155,11 @@ INSTALLED: Final = Environment(
 )
 LOCAL: Final = FrozenList((
     FileImport(
-        path=ImportPath("pkg/src/pkg/models.py"), target="pkg/src/pkg/lint.py"
+        owner=symbol("pkg/src/pkg/models.py::<toplevel>"),
+        target="pkg/src/pkg/lint.py",
     ),
     FileImport(
-        path=ImportPath("pkg/src/pkg/plain.py"),
+        owner=symbol("pkg/src/pkg/plain.py::<toplevel>"),
         target="pkg/src/pkg/__init__.py",
     ),
 ))
