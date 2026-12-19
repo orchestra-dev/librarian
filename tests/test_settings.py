@@ -328,33 +328,55 @@ def test_keying_ignores_untracked_librarian_settings_until_staged() -> None:
     assert _opened(librarian).declarations != before.declarations
 
 
-def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
+RESOLVED: Final = Interpreter(
+    implementation="cpython",
+    version=Version("3.15.2"),
+    build="3.15.2 (main) [Clang]",
+    machine="x86_64",
+    threading=Threading.GIL,
+)
+
+
+def test_a_leftover_tree_interpreter_without_a_tracked_lock_cannot_change_keys() -> (
+    None
+):
     worktree = FakeWorktree(
         Path("/repo"),
         FrozenOrderedDict(((".python-version", "3.15.2\n"), ("a.md", ""))),
+    )
+    fresh = _librarian(worktree)
+    before = _opened(fresh)
+    warm = replace(fresh, tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED))
+    worktree.write("uv.lock", b"")
+    assert _opened(warm).pins == before.pins
+    worktree.stage()
+    assert _opened(warm).pins.interpreter == RESOLVED
+
+
+def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            (".python-version", "3.15.2\n"),
+            ("uv.lock", ""),
+            ("a.md", ""),
+        )),
     )
     commands = FrozenList(("scip-python index",))
     built = replace(
         NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
     )
-    resolved = Interpreter(
-        implementation="cpython",
-        version=Version("3.15.2"),
-        build="3.15.2 (main) [Clang]",
-        machine="x86_64",
-        threading=Threading.GIL,
-    )
     indexed = replace(
         _librarian(worktree),
         index=FakeIndex(stored=built),
-        tree=FakeTree(root=TREE_ROOT, resolved=resolved),
+        tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED),
         indexers=Commands(steps=commands),
     )
     assert _opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
         librarian=VERSION,
         python=Version("3.15.2"),
-        interpreter=resolved,
+        interpreter=RESOLVED,
         indexers=INDEXER_PINS,
         index=Indexed.by(commands),
     )
@@ -363,7 +385,11 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
 def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
     worktree = FakeWorktree(
         Path("/repo"),
-        FrozenOrderedDict(((".python-version", "3.15\n"), ("a.md", ""))),
+        FrozenOrderedDict((
+            (".python-version", "3.15\n"),
+            ("uv.lock", ""),
+            ("a.md", ""),
+        )),
     )
     commands = FrozenList(("scip-python index",))
     built = replace(

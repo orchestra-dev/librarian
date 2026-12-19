@@ -30,12 +30,12 @@ from librarian.core.symbols import (
     declarations,
 )
 from librarian.core.tree import File, RepoPath
-from librarian.core.units import UnknownTest
 lazy from librarian.core.collection import CollectionSettings
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree
+lazy from librarian.core.units import UnknownTest
 
 CONSTRUCTOR: Final = Name("__init__")
 
@@ -221,19 +221,18 @@ class Started:
 def started(
     found: Declared,
     *,
-    starts: Iterable[Start],
+    starts: OrderedSet[Start],
 ) -> Started:
-    listed = FrozenList(starts)
     return Started(
         enclosing=FrozenOrderedDict(
             (start, _enclosing(held, start=start))
-            for start in listed
+            for start in starts
             if isinstance(start, CodeStart)
             and (held := found.get(start.path)) is not None
         ),
         modules=FrozenOrderedDict(
             (path, _module(path, found=held))
-            for path in FrozenOrderedSet(start.path for start in listed)
+            for path in FrozenOrderedSet(start.path for start in starts)
             if (held := found.get(path)) is not None
         ),
     )
@@ -256,14 +255,13 @@ def _start_ran(
     ))
 
 
-def ran_by(by: Started, *, starts: Iterable[Start]) -> OrderedSet[SymbolId]:
-    listed = FrozenList(starts)
+def ran_by(by: Started, *, starts: OrderedSet[Start]) -> OrderedSet[SymbolId]:
     firsts = FrozenOrderedDict(
-        (start.path, start) for start in reversed(listed)
+        (start.path, start) for start in reversed(starts)
     )
     return FrozenOrderedSet(
         symbol_id
-        for start in listed
+        for start in starts
         for symbol_id in _start_ran(
             start,
             by=by,

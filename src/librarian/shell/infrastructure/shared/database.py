@@ -28,6 +28,12 @@ def transaction(path: Path) -> Generator[Connection]:
         yield db
 
 
+def execute_schema(db: Connection, script: str) -> None:
+    for part in script.split(";"):
+        if statement := part.strip():
+            _ = db.execute(statement)
+
+
 def _fetched(cursor: Cursor) -> Iterable[Iterable[object]]:
     return cursor.fetchall()
 

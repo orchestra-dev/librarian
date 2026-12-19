@@ -2,7 +2,7 @@ from dataclasses import replace
 from typing import Final
 
 import pytest
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.agents import (
     Named,
@@ -23,7 +23,9 @@ LANE: Final = Subagent(session=S, agent="x")
 HELD: Final = Held(
     id=HoldId(1),
     holder=LANE,
-    terms=Terms(edits=FrozenList(), reads=FrozenList(), intent=Stated(text="")),
+    terms=Terms(
+        edits=FrozenOrderedSet(), reads=FrozenList(), intent=Stated(text="")
+    ),
     fingerprint=Key("k"),
     base=None,
     worktree=HERE,

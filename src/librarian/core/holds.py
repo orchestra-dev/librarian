@@ -16,11 +16,10 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.components import merkle
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
-from librarian.core.keys import Invocation, Key
+from librarian.core.keys import NO_READERS, Invocation, Key
 from librarian.core.selection import (
     Exactly,
     One,
@@ -48,26 +47,8 @@ from librarian.core.symbols import (
     Function,
     TopLevel,
 )
-from librarian.core.units import (
-    Composed,
-    EveryMutation,
-    InFile,
-    InPart,
-    Interface,
-    Local,
-    Mutant,
-    Mutation,
-    NamedTest,
-    Recorded,
-    RuleCode,
-    RuleFile,
-    RuleGroup,
-    RuleTool,
-    TestCase,
-    Unit,
-    Whole,
-)
 lazy from librarian.core import units
+lazy from librarian.core.components import merkle
 lazy from librarian.core.keys import Pins, Snapshot
 lazy from librarian.core.selection import (
     Graph,
@@ -84,7 +65,29 @@ lazy from librarian.core.symbols import (
     signature_of,
 )
 lazy from librarian.core.tree import FileTree, RepoPath
-lazy from librarian.core.units import Check, Reach, Rule, Unstated
+lazy from librarian.core.units import (
+    Check,
+    Composed,
+    EveryMutation,
+    InFile,
+    InPart,
+    Interface,
+    Local,
+    Mutant,
+    Mutation,
+    NamedTest,
+    Reach,
+    Recorded,
+    Rule,
+    RuleCode,
+    RuleFile,
+    RuleGroup,
+    RuleTool,
+    TestCase,
+    Unit,
+    Unstated,
+    Whole,
+)
 
 AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
@@ -94,6 +97,18 @@ SettingFile = NewType("SettingFile", str)
 SettingPath = NewType("SettingPath", str)
 
 EVERY_MUTATION: Final = "*"
+
+
+@final
+@record
+class EditScope:
+    tree: FileTree
+    graph: Graph
+    files: FrozenOrderedDict[RepoPath, FileDigest] = FrozenOrderedDict()
+    position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
+
+
+type ReadScope = Snapshot | EditScope
 
 
 class Aspect(StrEnum):
@@ -587,7 +602,7 @@ def _pins_digest(pins: Pins) -> Key:
     return _sha(asdict(pins))
 
 
-def _flat_digest(read: Read, *, snapshot: Snapshot) -> Key:
+def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
     graph = snapshot.graph
     nodes = select(read.selection, tree=snapshot.tree, graph=graph)
     presence = read.aspect is Aspect.PRESENCE
@@ -670,7 +685,7 @@ class _Position(StrEnum):
 
 
 def _own(
-    symbol: Symbol, *, aspect: Aspect, position: _Position, snapshot: Snapshot
+    symbol: Symbol, *, aspect: Aspect, position: _Position, snapshot: ReadScope
 ) -> str:
     graph = snapshot.graph
     locks = locked_settings(
@@ -694,7 +709,7 @@ def _own(
 
 
 def _walked(
-    reads: Iterable[Read], *, snapshot: Snapshot
+    reads: Iterable[Read], *, snapshot: ReadScope
 ) -> OrderedMapping[Read, _Walked]:
     tree, graph = snapshot.tree, snapshot.graph
     rooted_reads = FrozenOrderedDict(
@@ -779,7 +794,7 @@ def _callers(
 
 
 def _merkle(
-    walks: OrderedSet[_Walked], *, over: _Over, snapshot: Snapshot
+    walks: OrderedSet[_Walked], *, over: _Over, snapshot: ReadScope
 ) -> OrderedMapping[SymbolId, Key]:
     starts = FrozenOrderedSet(start for each in walks for start in each.starts)
     edges = _reached(
@@ -811,7 +826,7 @@ def _merkle(
 
 
 def _merkles(
-    walked: Iterable[_Walked], *, snapshot: Snapshot
+    walked: Iterable[_Walked], *, snapshot: ReadScope
 ) -> OrderedMapping[_Over, OrderedMapping[SymbolId, Key]]:
     by_over = group(FrozenList((each.over, each) for each in walked))
     return FrozenOrderedDict(
@@ -862,7 +877,7 @@ def unit_key(unit: Unit, *, reads: OrderedSequence[Key], pins: Pins) -> Key:
 
 
 def read_digests(
-    reads: Iterable[Read], *, snapshot: Snapshot
+    reads: Iterable[Read], *, snapshot: ReadScope
 ) -> OrderedMapping[Read, Key]:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
@@ -886,7 +901,7 @@ def digested[R](
     )
 
 
-def fingerprint(claim: Claim, *, snapshot: Snapshot) -> Key:
+def fingerprint(claim: Claim, *, snapshot: ReadScope) -> Key:
     return _digest(
         _Document(
             holder=_AgentDocument(agent=claim.holder.name),

@@ -221,7 +221,7 @@ def _texts(
 class OutcomeScope:
     name: str
     number: int | None = None
-    included: FrozenList[int] = FrozenList()
+    included: FrozenOrderedSet[int] = FrozenOrderedSet()
 
     @property
     def writable(self) -> bool:
@@ -257,11 +257,8 @@ def outcome_scope(environment: EnvironmentVariables) -> OutcomeScope | None:
                 name=scope, number=int(scope.removeprefix("pr/"))
             )
         case str() if fullmatch(r"merge/[1-9][0-9]*(,[1-9][0-9]*)*", scope):
-            included = FrozenList(
-                FrozenOrderedSet(
-                    int(part)
-                    for part in scope.removeprefix("merge/").split(",")
-                )
+            included = FrozenOrderedSet(
+                int(part) for part in scope.removeprefix("merge/").split(",")
             )
             return OutcomeScope(name=scope, included=included)
         case _:
@@ -384,7 +381,7 @@ class Outcomes:
         texts = _texts(
             found_notes(
                 _noted_tree(self.repository, tip=tip),
-                abouts=FrozenList(wanted.values()),
+                abouts=wanted.values(),
             )
         )
         return FrozenOrderedDict(
@@ -510,7 +507,7 @@ def _noted_once(
         moving.lock_ref(ref)
         tip = _tip(repository, ref=ref)
         noted = _noted_tree(repository, tip=tip)
-        found = FrozenList(found_notes(noted, abouts=FrozenList(abouts)))
+        found = FrozenList(found_notes(noted, abouts=abouts))
         changed = notes(_texts(found))
         if not changed:
             return

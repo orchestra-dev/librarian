@@ -7,11 +7,11 @@ lazy from collections.abc import Callable, Generator, Iterable
 lazy from os import stat_result
 lazy from typing import BinaryIO
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenOrderedDict
 from std.effect import effect, threaded
 from std.files import read_bytes
 from std.result import Ok, Result, catching, value
-lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.collections import OrderedMapping
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -41,42 +41,46 @@ def stat_optional(path: Path) -> stat_result | None:
 
 
 def _observed[T](
-    root: Path,
-    paths: OrderedSequence[str],
+    paths: OrderedMapping[str, Path],
     *,
     read: Callable[[Path], Result[T, OSError]],
 ) -> OrderedMapping[str, T]:
     return FrozenOrderedDict(
-        (path, found.value)
-        for path in paths
-        if isinstance(found := read(root / path), Ok)
+        (name, found.value)
+        for name, path in paths.items()
+        if isinstance(found := read(path), Ok)
     )
+
+
+def _paths(root: Path, paths: Iterable[str]) -> OrderedMapping[str, Path]:
+    return FrozenOrderedDict((name, root / name) for name in paths)
 
 
 def read_all(root: Path, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
     read = partial(
-        _observed,
-        root,
-        FrozenList(paths),
-        read=catching(OSError)(Path.read_bytes),
+        _observed, _paths(root, paths), read=catching(OSError)(Path.read_bytes)
     )
+    return value(run(threaded(read)))
+
+
+def stat_paths(
+    paths: OrderedMapping[str, Path],
+) -> OrderedMapping[str, stat_result]:
+    read = partial(_observed, paths, read=catching(OSError)(Path.stat))
     return value(run(threaded(read)))
 
 
 def stat_all(
     root: Path, paths: Iterable[str]
 ) -> OrderedMapping[str, stat_result]:
-    read = partial(
-        _observed, root, FrozenList(paths), read=catching(OSError)(Path.stat)
-    )
-    return value(run(threaded(read)))
+    return stat_paths(_paths(root, paths))
 
 
 def lstat_all(
     root: Path, paths: Iterable[str]
 ) -> OrderedMapping[str, stat_result]:
     read = partial(
-        _observed, root, FrozenList(paths), read=catching(OSError)(Path.lstat)
+        _observed, _paths(root, paths), read=catching(OSError)(Path.lstat)
     )
     return value(run(threaded(read)))
 

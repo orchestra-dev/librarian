@@ -204,7 +204,7 @@ def _claim(
     widening = found.resolve(FrozenList(reads))
     assert isinstance(targets, FrozenOrderedDict)
     assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenList(
+    edits = FrozenOrderedSet(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
@@ -267,6 +267,20 @@ def test_free_symbol_is_auto_claimed() -> None:
         (held.agent, [edit.aspect for edit in held.terms.edits])
         for held in found.who_owns(TOTAL)
     ] == [("a", [Aspect.BODY])]
+
+
+def test_the_hook_and_a_claim_record_the_same_signature_reads() -> None:
+    worktree, found = _billing()
+    before = CALLER.encode()
+    after = before.replace(b"return t(", b"return 2 * t(")
+    assert _edit(worktree, found, "a", "caller.py", (before, after)).allowed
+    (held,) = found.held(AGENT_A)
+    assert found.release(AGENT_A) == 1
+    (claimed,) = _claim(found, "a", Aspect.BODY, REPORT).granted
+    assert held.fingerprint == claimed.fingerprint
+    decision = _edit(worktree, found, "b", P, (SRC, SIG_EDIT))
+    assert not decision.allowed
+    assert "you change its signature, which a reads" in decision.message
 
 
 def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:

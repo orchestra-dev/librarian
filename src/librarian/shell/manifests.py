@@ -447,17 +447,14 @@ def _lock_graph(lock: UvLock) -> LockGraph:
     packages = lock.get("package", ())
     members = _members(lock.get("manifest", LockManifest()))
     return LockGraph(
-        roots=FrozenList(
-            FrozenOrderedSet((
-                *map(distribution_name, members),
-                *(
-                    distribution_name(name)
-                    for package in packages
-                    if _root(package)
-                    and (name := package.get("name")) is not None
-                ),
-            ))
-        ),
+        roots=FrozenOrderedSet((
+            *map(distribution_name, members),
+            *(
+                distribution_name(name)
+                for package in packages
+                if _root(package) and (name := package.get("name")) is not None
+            ),
+        )),
         requires=FrozenList(
             each for package in packages for each in _package_requires(package)
         ),
@@ -469,7 +466,7 @@ def read_lock_graph(value: ConfigValue | None) -> LockGraph:
         case Ok(lock):
             return _lock_graph(lock)
         case _:
-            return LockGraph(roots=FrozenList(), requires=FrozenList())
+            return LockGraph(roots=FrozenOrderedSet(), requires=FrozenList())
 
 
 def read_lock(value: ConfigValue | None) -> FrozenList[Locked]:

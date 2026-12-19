@@ -58,7 +58,7 @@ SOURCES: Final = FrozenOrderedDict[str, bytes]((
 INDEXED: Final = ("scip-python index",)
 APP: Final = PackageName("app")
 NOTHING_REQUIRED: Final = LockGraph(
-    roots=FrozenList((APP,)), requires=FrozenList()
+    roots=FrozenOrderedSet((APP,)), requires=FrozenList()
 )
 
 
@@ -327,7 +327,7 @@ def test_a_version_the_lock_doesnt_pin_is_named() -> None:
 
 def test_a_package_the_lock_requires_but_isnt_installed_is_named() -> None:
     applying = LockGraph(
-        roots=FrozenList((APP,)),
+        roots=FrozenOrderedSet((APP,)),
         requires=FrozenList((
             _requires("app", "ruff", extras="plugins"),
             _requires("ruff", "pytest-ruff", extra="plugins"),

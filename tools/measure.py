@@ -473,13 +473,9 @@ def _executed(
     functions: OrderedMapping[RepoPath, FrozenOrderedSet[Function]],
 ) -> OrderedMapping[str, FrozenOrderedSet[SymbolId]]:
     return group(
-        FrozenList(
-            FrozenOrderedSet(
-                pair
-                for data in map(_data, paths)
-                for pair in _data_runs(data, root=root, functions=functions)
-            )
-        )
+        pair
+        for data in map(_data, paths)
+        for pair in _data_runs(data, root=root, functions=functions)
     )
 
 

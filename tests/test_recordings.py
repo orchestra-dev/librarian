@@ -52,7 +52,8 @@ MODULE: Final = "<module>"
 
 def _ran(*starts: CodeStart | ModuleStart) -> OrderedSet[SymbolId]:
     found = declared(FrozenList(extract(CALC, source=SOURCE.encode()).values()))
-    return ran_by(started(found, starts=starts), starts=starts)
+    unique = FrozenOrderedSet(starts)
+    return ran_by(started(found, starts=unique), starts=unique)
 
 
 def test_code_maps_to_the_innermost_declaration_holding_its_first_line() -> (

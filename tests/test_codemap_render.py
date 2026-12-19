@@ -1,7 +1,12 @@
 from typing import Final
 
 from hypothesis import given, strategies
-from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 
 from librarian.core.codemap import (
     CodeMap,
@@ -125,7 +130,7 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
     )
     assert map_data(codemap) == MapData(
         base=None,
-        groups=groups((path,)),
+        groups=groups(FrozenOrderedSet((found.id.path,))),
         symbols=FrozenList((
             MapSymbol(
                 id=MapSymbolId(str(found.id)),

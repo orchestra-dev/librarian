@@ -10,6 +10,7 @@ from std.collections import (
     OrderedMapping,
 )
 
+from librarian.core.claims import EditSources
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.graph import affected_tests
@@ -102,6 +103,33 @@ def test_exact_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     graph = _indexed(tmp_path, billing_files())
     assert graph.edges_from(REPORT) == FrozenList((CALLS,))
     assert not graph.edges_from(REPORT, kinds=(EdgeKind.TYPE,))
+
+
+def test_a_hook_loads_the_callee_without_its_own_reads(tmp_path: Path) -> None:
+    graph = _indexed(tmp_path, billing_files())
+    direct = graph.direct_uses(
+        EditSources(
+            symbols=FrozenOrderedSet((TEST,)), modules=FrozenOrderedSet()
+        )
+    )
+    assert AMOUNT in direct.by_id
+    assert TOTAL not in direct.by_id
+    assert direct.uses.get(TEST) == FrozenOrderedSet(graph.edges_from(TEST))
+    assert AMOUNT not in direct.uses
+
+
+def test_a_module_hold_includes_definitions_and_their_named_uses(
+    tmp_path: Path,
+) -> None:
+    graph = _named(tmp_path)
+    direct = graph.direct_uses(
+        EditSources(
+            symbols=FrozenOrderedSet(), modules=FrozenOrderedSet((TEST_FILE,))
+        )
+    )
+    assert TEST in direct.by_id
+    assert AMOUNT in direct.by_id
+    assert direct.uses.get(TEST) == FrozenOrderedSet(graph.edges_from(TEST))
 
 
 def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
@@ -207,6 +235,13 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     )
     assert graph.edges_from(test) == FrozenList((use,))
     assert graph.edges_to(fixture) == FrozenList((use,))
+    direct = graph.direct_uses(
+        EditSources(
+            symbols=FrozenOrderedSet((test,)), modules=FrozenOrderedSet()
+        )
+    )
+    assert direct.uses.get(test) == FrozenOrderedSet((use,))
+    assert fixture in direct.by_id
 
 
 def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
@@ -278,7 +313,7 @@ def test_recording_a_file_drops_cases_of_tests_gone_or_edited_since(
         (f"{TEST_FILE}::test_amount", FrozenOrderedSet((str(AMOUNT),))),
     ))
     (recorded,) = graph.recorded_tests((TOTAL, REPORT))
-    assert recorded.ran == FrozenList[SymbolId]()
+    assert recorded.ran == FrozenOrderedSet[SymbolId]()
 
 
 def _store(db: Path, sources: OrderedMapping[str, bytes]) -> GraphStore:

@@ -680,7 +680,7 @@ def _roots_by_target(
 class ModuleLayout:
     files: FrozenOrderedSet[ImportFilePath]
     python_packages: FrozenOrderedSet[str]
-    sources: FrozenList[str]
+    sources: FrozenOrderedSet[str]
     found_under: FrozenOrderedDict[str, FrozenOrderedSet[str]]
 
 
@@ -692,29 +692,25 @@ def module_layout(files: Iterable[str]) -> ModuleLayout:
         python_packages=FrozenOrderedSet(
             str(path.parent) for path in parents if path.name in PYTHON_PACKAGE
         ),
-        sources=FrozenList(
-            FrozenOrderedSet(
-                str(parent)
-                for path in parents
-                for parent in path.parents
-                if parent.name == SOURCE_ROOT or parent.parent == MOUNTS
-            )
+        sources=FrozenOrderedSet(
+            str(parent)
+            for path in parents
+            for parent in path.parents
+            if parent.name == SOURCE_ROOT or parent.parent == MOUNTS
         ),
         found_under=_roots_by_target(known),
     )
 
 
-def search_roots(path: str, *, layout: ModuleLayout) -> FrozenList[str]:
-    return FrozenList(
-        FrozenOrderedSet((
-            *(
-                str(parent)
-                for parent in PurePosixPath(path).parents
-                if str(parent) not in layout.python_packages
-            ),
-            *layout.sources,
-        ))
-    )
+def search_roots(path: str, *, layout: ModuleLayout) -> OrderedSet[str]:
+    return FrozenOrderedSet((
+        *(
+            str(parent)
+            for parent in PurePosixPath(path).parents
+            if str(parent) not in layout.python_packages
+        ),
+        *layout.sources,
+    ))
 
 
 def _resolutions(
@@ -734,7 +730,7 @@ def _resolutions(
             _resolved(
                 found.target,
                 anchor=found.anchor,
-                roots=roots.get(found.owner.path, FrozenList()),
+                roots=roots.get(found.owner.path, FrozenOrderedSet()),
                 layout=layout,
                 packages=packages,
             ),
@@ -750,13 +746,11 @@ def _package_root(package: Package) -> str:
 def module_files(
     module: str, *, layout: ModuleLayout, packages: PackageGraph
 ) -> OrderedSet[str]:
-    roots = FrozenList(
-        FrozenOrderedSet((
-            CURRENT,
-            *layout.sources,
-            *(_package_root(each) for each in packages.packages.values()),
-        ))
-    )
+    roots = FrozenOrderedSet((
+        CURRENT,
+        *layout.sources,
+        *(_package_root(each) for each in packages.packages.values()),
+    ))
     path = "/".join(module.split("."))
     return FrozenOrderedSet(
         found

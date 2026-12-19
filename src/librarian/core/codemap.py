@@ -1,26 +1,26 @@
 from enum import Enum, auto
-from pathlib import PurePosixPath
-from typing import Final, NewType, final, override
-lazy from collections.abc import Iterable
+from itertools import accumulate, chain, islice
+from typing import NewType, final, override
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
     FrozenOrderedSet,
     OrderedSequence,
+    grouped,
 )
 from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.diff import BodyChanged, SignatureChanged, change_label
-from librarian.core.edges import Evidence
+from librarian.core.edges import Evidence, of_kinds
 from librarian.core.graph import affected_tests, nearest_first
-from librarian.core.symbols import kind_of
+from librarian.core.symbols import File, kind_of
+from librarian.core.tree import ROOT, RepoPath
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.symbols import Symbol, SymbolId
-
-CURRENT: Final = "."
 
 
 @final
@@ -119,37 +119,52 @@ class MapData:
     tests: FrozenList[str]
 
 
-def _parent(path: PurePosixPath) -> MapGroupId | None:
-    parent = str(path.parent)
-    return None if parent == CURRENT else MapGroupId(parent)
-
-
-def _directories(files: OrderedSequence[str]) -> FrozenList[str]:
-    return FrozenList(
-        sorted(
-            FrozenOrderedSet(
-                str(directory)
-                for file in files
-                for directory in PurePosixPath(file).parents
-                if str(directory) != CURRENT
-            )
-        )
+def _group(path: RepoPath) -> MapGroup:
+    parent = MapGroupId(str(path.parent)) if path.parent != ROOT else None
+    return MapGroup(
+        id=MapGroupId(str(path)), name=path.name or "", parent=parent
     )
 
 
-def _group(path: str) -> MapGroup:
-    pure = PurePosixPath(path)
-    return MapGroup(id=MapGroupId(path), name=pure.name, parent=_parent(pure))
+def groups(files: OrderedSet[RepoPath]) -> FrozenList[MapGroup]:
+    directories = FrozenOrderedSet(
+        directory
+        for file in files
+        for directory in islice(
+            accumulate(file.parent.parts, RepoPath.child, initial=ROOT), 1, None
+        )
+    )
+    return FrozenList(map(_group, chain(sorted(directories, key=str), files)))
 
 
-def groups(files: Iterable[str]) -> FrozenList[MapGroup]:
-    paths = FrozenList(files)
-    return FrozenList(map(_group, (*_directories(paths), *paths)))
+def _file_order(symbol: Symbol) -> tuple[str, str]:
+    return str(symbol.id.path), str(symbol.id.qualname)
 
 
-def _symbols(symbols: OrderedSequence[Symbol]) -> OrderedSequence[MapSymbol]:
+def code_symbols(symbols: Iterable[Symbol]) -> FrozenList[Symbol]:
+    code = (symbol for symbol in symbols if not isinstance(symbol, File))
+    return FrozenList(sorted(code, key=_file_order))
+
+
+def _source(edge: Edge) -> SymbolId:
+    return edge.src
+
+
+def code_edges(
+    symbols: Iterable[Symbol], *, edges: Iterable[Edge]
+) -> Iterator[Edge]:
+    outgoing = grouped(edges, by=_source)
+    return (
+        edge
+        for symbol in symbols
+        if (found := outgoing.get(symbol.id)) is not None
+        for edge in of_kinds(found, kinds=None)
+    )
+
+
+def _symbols(symbols: OrderedSequence[Symbol]) -> Iterator[MapSymbol]:
     tests = FrozenOrderedSet(affected_tests(symbols))
-    return FrozenList(
+    return (
         MapSymbol(
             id=MapSymbolId(str(symbol.id)),
             name=str(symbol.id.qualname),
@@ -167,12 +182,10 @@ def _drawn(edge: Edge, *, present: OrderedSet[SymbolId]) -> bool:
 
 def drawn_edges(
     symbols: OrderedSequence[Symbol], *, edges: OrderedSequence[Edge]
-) -> FrozenList[Edge]:
+) -> OrderedSet[Edge]:
     present = FrozenOrderedSet(symbol.id for symbol in symbols)
-    return FrozenList(
-        FrozenOrderedSet(
-            edge for edge in edges if _drawn(edge, present=present)
-        )
+    return FrozenOrderedSet(
+        edge for edge in edges if _drawn(edge, present=present)
     )
 
 
@@ -180,8 +193,8 @@ def _by_distance(impact: Impact) -> FrozenList[tuple[SymbolId, int]]:
     return nearest_first(impact.reach)
 
 
-def map_edges(edges: OrderedSequence[Edge]) -> OrderedSequence[MapEdge]:
-    return FrozenList(
+def map_edges(edges: OrderedSet[Edge]) -> Iterator[MapEdge]:
+    return (
         MapEdge(
             src=str(edge.src),
             dst=str(edge.dst),
@@ -194,17 +207,15 @@ def map_edges(edges: OrderedSequence[Edge]) -> OrderedSequence[MapEdge]:
     )
 
 
-def _dependents(impact: Impact) -> OrderedSequence[MapHop]:
-    return FrozenList(
+def _dependents(impact: Impact) -> Iterator[MapHop]:
+    return (
         MapHop(symbol=str(sid), hops=hops) for sid, hops in _by_distance(impact)
     )
 
 
 def map_data(codemap: CodeMap) -> MapData:
     symbols = codemap.symbols
-    files = FrozenList(
-        FrozenOrderedSet(str(symbol.id.path) for symbol in symbols)
-    )
+    files = FrozenOrderedSet(symbol.id.path for symbol in symbols)
     return MapData(
         base=codemap.base,
         groups=groups(files),

@@ -27,7 +27,7 @@ lazy from librarian.core.tree import Directory, RepoPath
 class RecordedTest:
     test: RepoPath
     content: Digest
-    ran: FrozenList[SymbolId]
+    ran: FrozenOrderedSet[SymbolId]
 
 
 def granted_writes(

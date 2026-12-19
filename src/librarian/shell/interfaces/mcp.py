@@ -624,7 +624,7 @@ def _claim(
             )
         case targets:
             terms = Terms(
-                edits=FrozenList(
+                edits=FrozenOrderedSet(
                     Edit(target=target, aspect=item.aspect)
                     for item in writes
                     if (target := targets.get(read_symbol_id(item.symbol)))

@@ -6,8 +6,8 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.claims import Terms, claim_of, hold_of, owns, part_of
-from librarian.core.holds import Auto, drifted, fingerprint, touched, written
-lazy from librarian.core.claims import Edit, Held, Owner
+from librarian.core.holds import drifted, fingerprint, touched, written
+lazy from librarian.core.claims import Held, Owner
 lazy from librarian.core.holds import (
     AgentName,
     Commit,
@@ -119,14 +119,14 @@ def by_others(
     live: Iterable[Held],
     *,
     author: Author,
-    edits: Iterable[Edit],
+    terms: Terms,
     snapshot: Snapshot,
     base: Commit | None,
 ) -> Drift:
     tree = snapshot.tree
     commit = claim_of(
         author.agent,
-        terms=Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto()),
+        terms=terms,
         tree=tree,
     )
     writes = written(commit, tree=tree, graph=snapshot.graph)

@@ -1,6 +1,6 @@
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.agents import Named
 from librarian.core.claims import (
@@ -111,7 +111,7 @@ HELD: Final = Held(
     id=HoldId(7),
     holder=Named(name=AgentName("ann")),
     terms=Terms(
-        edits=FrozenList((
+        edits=FrozenOrderedSet((
             Edit(target=FUNCTION, aspect=Aspect.BODY),
             Edit(target=Module(path=repo_path("a.py")), aspect=Aspect.MEMBERS),
         )),

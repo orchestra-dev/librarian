@@ -11,7 +11,7 @@ from std.collections import (
 )
 from std.record import record
 
-from librarian.core.claims import Edit, Module, describe
+from librarian.core.claims import Edit, Module, Terms, describe
 from librarian.core.diff import (
     BodyChanged,
     Change,
@@ -71,7 +71,10 @@ class Decision:
 @record
 class Proposed:
     changes: FrozenList[Change]
-    edits: FrozenList[Edit]
+    edits: FrozenOrderedSet[Edit]
+
+    def automatic(self) -> Terms:
+        return Terms(edits=self.edits, reads=FrozenList(), intent=Auto())
 
 
 def _scope(
@@ -126,12 +129,10 @@ def proposed(
     changes = diff_symbols(before, new=after)
     return Proposed(
         changes=changes,
-        edits=FrozenList(
-            FrozenOrderedSet(
-                edit
-                for change in changes
-                for edit in required(change, before=before, after=after)
-            )
+        edits=FrozenOrderedSet(
+            edit
+            for change in changes
+            for edit in required(change, before=before, after=after)
         ),
     )
 
@@ -145,7 +146,7 @@ def config_proposed(
 ) -> Proposed:
     return replace(
         proposal,
-        edits=FrozenList(
+        edits=FrozenOrderedSet(
             Edit(
                 target=Setting(file=classify(path), path=key),
                 aspect=Aspect.BODY,
@@ -158,8 +159,8 @@ def config_proposed(
 def combined(parts: OrderedSequence[Proposed]) -> Proposed:
     return Proposed(
         changes=FrozenList(chain.from_iterable(part.changes for part in parts)),
-        edits=FrozenList(
-            FrozenOrderedSet(chain.from_iterable(part.edits for part in parts))
+        edits=FrozenOrderedSet(
+            chain.from_iterable(part.edits for part in parts)
         ),
     )
 

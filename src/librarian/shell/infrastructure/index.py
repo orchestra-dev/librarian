@@ -385,6 +385,7 @@ def _wire_dependency(indexed: DependencyIndex) -> WireDependencyIndex:
 
 
 @final
+@with_config(ConfigDict(defer_build=True))
 @record
 class WireIndexMeta:
     commit: str | None

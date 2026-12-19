@@ -13,8 +13,6 @@ from std.record import record, stateful
 from std.result import Err, catching
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
-from librarian.core.codemap import NoMergeBase, summary
-from librarian.core.observations import Refused
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
@@ -25,16 +23,18 @@ from librarian.shell.application import (
     sync_notes,
     worktrees,
 )
-from librarian.shell.interfaces import hook, mcp
-from librarian.shell.interfaces.map.render import page
-from librarian.shell.outcome_request import (
+lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.codemap import NoMergeBase, summary
+lazy from librarian.core.observations import Refused
+lazy from librarian.shell.interfaces import hook, mcp
+lazy from librarian.shell.interfaces.map.render import page
+lazy from librarian.shell.outcome_request import (
     MainPublication,
     Migration,
     PromotedPublication,
     Publication,
     PullPublication,
 )
-lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,

@@ -7,7 +7,7 @@ lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
 from pydantic import Field, PlainValidator, TypeAdapter
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record, stateful
 from std.result import Ok, catching
 
@@ -28,7 +28,7 @@ from librarian.core.settings import Setting
 from librarian.core.tree import classify
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
-    connect,
+    execute_schema,
     fetch,
     first,
     transaction,
@@ -142,7 +142,7 @@ class WireTerms:
     @property
     def terms(self) -> Terms:
         return Terms(
-            edits=FrozenList(
+            edits=FrozenOrderedSet(
                 Edit(target=_target(edit.target), aspect=edit.aspect)
                 for edit in self.edits
             ),
@@ -342,9 +342,10 @@ class HoldStore:
     clock: Callable[[], float] = field(default=time)
 
     def __post_init__(self) -> None:
-        with connect(self.path) as db:
-            _ = db.executescript(DROP if _version(db) != SCHEMA_VERSION else "")
-            _ = db.executescript(SCHEMA)
+        with transaction(self.path) as db:
+            if _version(db) == SCHEMA_VERSION:
+                return
+            execute_schema(db, DROP + SCHEMA)
             _ = db.execute(
                 "INSERT OR REPLACE INTO hold_meta VALUES ('schema', ?)",
                 (SCHEMA_VERSION,),

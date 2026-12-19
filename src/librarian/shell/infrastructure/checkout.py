@@ -33,7 +33,6 @@ from std.collections import (
 from std.record import stateful
 from std.result import Err, Ok, catching
 
-from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.sync import FileStat, WorktreeStatus
 from librarian.core.tree import (
@@ -53,6 +52,7 @@ from librarian.shell.infrastructure.shared.files import (
     resolved,
     stat_all,
 )
+lazy from librarian.core.codemap import NoMergeBase
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 CEILING_ENV: Final = "GIT_CEILING_DIRECTORIES"
@@ -251,12 +251,14 @@ class Checkout:
     def _indexed(self) -> FrozenList[str]:
         return FrozenList(self._entries())
 
-    def tree(self) -> FileTree | InvalidPath:
+    def tree(
+        self, *, mounted: Iterable[RepoPath] = ()
+    ) -> FileTree | InvalidPath:
         match parse_paths(self._indexed()):
             case InvalidPath() as invalid:
                 return invalid
             case paths:
-                return file_tree(paths)
+                return file_tree(FrozenList((*paths, *mounted)))
 
     def staged_paths(self) -> FrozenList[str]:
         index = self._index()

@@ -39,7 +39,7 @@ from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
-from librarian.core.selection import ImportRows
+from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
     FileStat,
@@ -67,7 +67,7 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.infrastructure.notes import OutcomeValues
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Identity
-lazy from librarian.core.claims import ClaimPlan, Owned, Target
+lazy from librarian.core.claims import ClaimPlan, EditSources, Owned, Target
 lazy from librarian.core.dependencies import (
     Dependency,
     IndexedDependencies,
@@ -180,13 +180,11 @@ def _recorded_tests(
         RecordedTest(
             test=each.test,
             content=each.content,
-            ran=FrozenList(
-                FrozenOrderedSet(
-                    ran
-                    for part in (each.module, *each.cases)
-                    for ran in part.symbols
-                    if ran in wanted
-                )
+            ran=FrozenOrderedSet(
+                ran
+                for part in (each.module, *each.cases)
+                for ran in part.symbols
+                if ran in wanted
             ),
         )
         for each in recordings.values()
@@ -514,12 +512,14 @@ class FakeWorktree:
             for path, data in self.contents(paths).items()
         )
 
-    def tree(self) -> FileTree | InvalidPath:
+    def tree(
+        self, *, mounted: Iterable[RepoPath] = ()
+    ) -> FileTree | InvalidPath:
         match parse_paths(FrozenList(self._staged)):
             case InvalidPath() as invalid:
                 return invalid
             case paths:
-                return file_tree(paths)
+                return file_tree(FrozenList((*paths, *mounted)))
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -715,7 +715,7 @@ class FakeGraph:
         )
         return SyncReport(files=len(present), parsed=len(fresh), removed=0)
 
-    def symbols(self) -> OrderedSequence[Symbol]:
+    def stored_symbols(self) -> OrderedSequence[Symbol]:
         return FrozenList(
             symbol
             for file in self._files.values()
@@ -723,16 +723,13 @@ class FakeGraph:
             for symbol in extract(path, source=file.data).values()
         )
 
-    def stored_symbols(self) -> FrozenList[Symbol]:
-        return FrozenList(self.symbols())
-
     def symbols_by_id(
         self, symbol_ids: Iterable[SymbolId]
     ) -> OrderedMapping[SymbolId, Symbol]:
         wanted = FrozenOrderedSet(symbol_ids)
         return FrozenOrderedDict(
             (symbol.id, symbol)
-            for symbol in self.symbols()
+            for symbol in self.stored_symbols()
             if symbol.id in wanted
         )
 
@@ -761,6 +758,17 @@ class FakeGraph:
 
     def symbol_edges(self) -> FrozenList[Edge]:
         return FrozenList((*self._edges, *self._fixtures()))
+
+    def direct_uses(self, sources: EditSources) -> Graph:
+        return Graph.of(
+            symbols=self.stored_symbols(),
+            edges=FrozenList(
+                edge
+                for edge in self.symbol_edges()
+                if edge.src in sources.symbols
+                or edge.src.path in sources.modules
+            ),
+        )
 
     def mentions(self) -> Mentions:
         files = FrozenList(
@@ -838,7 +846,9 @@ class FakeGraph:
                 ),
             ),
             symbols=FrozenList(
-                symbol for symbol in self.symbols() if symbol.id.path in paths
+                symbol
+                for symbol in self.stored_symbols()
+                if symbol.id.path in paths
             ),
             mentions=Mentions(
                 literals=FrozenOrderedDict(

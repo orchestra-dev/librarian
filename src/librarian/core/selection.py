@@ -29,7 +29,6 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
-from librarian.core.python_bindings import ModuleName
 from librarian.core.settings import Entry, Setting
 from librarian.core.symbols import (
     TOPLEVEL,
@@ -53,6 +52,7 @@ from librarian.core.tree import (
 lazy from librarian.core.edges import Edge, EdgeKind, Site
 lazy from librarian.core.imports import ModuleLayout, PartyUsers, module_files
 lazy from librarian.core.lockfiles import Configs
+lazy from librarian.core.python_bindings import ModuleName
 lazy from librarian.core.settings import ConfigKey, KeyPath
 lazy from librarian.core.symbols import QualName, Symbol
 
@@ -351,6 +351,13 @@ class ImportGraph:
         )
 
 
+NO_FILE_IMPORTS: Final = ImportGraph(
+    imports=FrozenOrderedDict(),
+    importers=FrozenOrderedDict(),
+    modules=module_layout(()),
+)
+
+
 @final
 @record
 class Graph:
@@ -366,7 +373,7 @@ class Graph:
     @classmethod
     def of(
         cls,
-        files: ImportGraph,
+        files: ImportGraph = NO_FILE_IMPORTS,
         *,
         symbols: OrderedSequence[Symbol],
         edges: OrderedSequence[Edge],

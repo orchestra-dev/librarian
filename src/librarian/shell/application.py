@@ -12,7 +12,6 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.agents import Session, name_of
 from librarian.core.check import (
     Decision,
@@ -28,13 +27,13 @@ from librarian.core.claims import (
     Terms,
     check_commit,
     dropped,
+    edit_sources,
     owner_of,
     plan_claim,
     released,
     resolve,
     touching,
 )
-from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.collection import (
     DEFAULT_DISCOVERY,
     PYTEST_CONFIGS,
@@ -43,7 +42,6 @@ from librarian.core.collection import (
     PytestDiscovery,
 )
 from librarian.core.declarations import Misdeclared
-from librarian.core.declared_reads import misdeclared
 from librarian.core.dependencies import (
     IndexedDependencies,
     dependencies,
@@ -53,7 +51,12 @@ from librarian.core.dependencies import (
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.hermetic import EnvironmentFailed
-from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
+from librarian.core.holds import (
+    AgentName,
+    Commit,
+    EditScope,
+    WorktreeRoot,
+)
 from librarian.core.indexers import (
     INDEXER_PINS,
     TSCONFIG,
@@ -89,18 +92,6 @@ from librarian.core.keys import (
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
-from librarian.core.recordings import (
-    CaseRecording,
-    CodeStart,
-    ModuleRecording,
-    ModuleStart,
-    Recording,
-    UnknownModule,
-    UnparsableTest,
-    declared,
-    ran_by,
-    started,
-)
 from librarian.core.resync import (
     Current,
     Mentions,
@@ -137,9 +128,7 @@ from librarian.core.tree import (
     is_bytecode,
     language_of,
     parse_path,
-    with_files,
 )
-from librarian.core.units import UnknownTest
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.environment import (
     applying,
@@ -147,7 +136,6 @@ from librarian.shell.environment import (
     environment,
     environment_digest,
 )
-from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
@@ -179,24 +167,26 @@ from librarian.shell.manifests import (
     read_lock_graph,
     read_manifest,
 )
-from librarian.shell.outcome_publication import (
-    publish,
-    retire,
-)
-from librarian.shell.outcome_request import Publication
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
-lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import (
     ClaimPlan,
-    Edit,
+    EditSources,
     Held,
     Owned,
     Owner,
     Target,
     UnknownSymbol,
 )
+lazy from librarian.core.codemap import (
+    CodeMap,
+    NoMergeBase,
+    code_edges,
+    code_symbols,
+)
+lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -208,7 +198,21 @@ lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import Start, Started, Unrecorded
+lazy from librarian.core.recordings import (
+    CaseRecording,
+    CodeStart,
+    ModuleRecording,
+    ModuleStart,
+    Recording,
+    Start,
+    Started,
+    UnknownModule,
+    UnparsableTest,
+    Unrecorded,
+    declared,
+    ran_by,
+    started,
+)
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
@@ -220,7 +224,17 @@ lazy from librarian.core.sync import (
     WorktreeStatus,
 )
 lazy from librarian.core.tree import FileTree
+lazy from librarian.core.units import UnknownTest
+lazy from librarian.shell.infrastructure.callers import (
+    CallerStore,
+    callers_path,
+)
 lazy from librarian.shell.infrastructure.notes import OutcomeValues
+lazy from librarian.shell.outcome_publication import (
+    publish,
+    retire,
+)
+lazy from librarian.shell.outcome_request import Publication
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
@@ -259,7 +273,7 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
         case RepoPath() as found:
             return proposed(found, old=old, new=new)
         case _:
-            return Proposed(changes=FrozenList(), edits=FrozenList())
+            return Proposed(changes=FrozenList(), edits=FrozenOrderedSet())
 
 
 def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
@@ -325,7 +339,9 @@ class Worktree(Protocol):
 
     def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]: ...
 
-    def tree(self) -> FileTree | InvalidPath: ...
+    def tree(
+        self, *, mounted: Iterable[RepoPath]
+    ) -> FileTree | InvalidPath: ...
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -408,11 +424,11 @@ class SymbolGraph(Protocol):
         self, symbol_ids: Iterable[SymbolId]
     ) -> OrderedMapping[SymbolId, Symbol]: ...
 
-    def symbols(self) -> OrderedSequence[Symbol]: ...
-
-    def stored_symbols(self) -> FrozenList[Symbol]: ...
+    def stored_symbols(self) -> OrderedSequence[Symbol]: ...
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
+
+    def direct_uses(self, sources: EditSources) -> Graph: ...
 
     def mentions(self) -> Mentions: ...
 
@@ -559,13 +575,11 @@ def _start(code: Code, *, path: RepoPath) -> Start:
 
 def _starts(
     codes: Iterable[Code], *, sources: OrderedMapping[str, RepoPath]
-) -> FrozenList[Start]:
-    return FrozenList(
-        FrozenOrderedSet(
-            _start(code, path=path)
-            for code in codes
-            if (path := sources.get(code.co_filename)) is not None
-        )
+) -> OrderedSet[Start]:
+    return FrozenOrderedSet(
+        _start(code, path=path)
+        for code in codes
+        if (path := sources.get(code.co_filename)) is not None
     )
 
 
@@ -722,11 +736,7 @@ class Librarian:
                 yield path
 
     def _tree(self) -> FileTree | InvalidPath:
-        match self.checkout.tree():
-            case InvalidPath() as invalid:
-                return invalid
-            case tree:
-                return with_files(tree, paths=FrozenList(self._mounted()))
+        return self.checkout.tree(mounted=FrozenList(self._mounted()))
 
     def _digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -818,15 +828,27 @@ class Librarian:
                 )
 
     def _planned(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        match self._holding():
-            case InvalidPath() as invalid:
-                return ClaimResult(
-                    granted=FrozenList(),
-                    conflicts=FrozenList(),
-                    error=str(invalid),
-                )
-            case opened:
-                return self._held(agent, terms=terms, opened=opened)
+        _ = self.refresh()
+        tree = self._tree()
+        if isinstance(tree, InvalidPath):
+            return replace(_NOTHING, error=str(tree))
+
+        def edit_plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
+            graph = self.graph.direct_uses(edit_sources(terms, live=live))
+            return plan_claim(
+                name_of(agent),
+                terms=terms,
+                snapshot=EditScope(tree=tree, graph=graph),
+                live=live,
+                cap=cap,
+            )
+
+        return self.holds.claim(
+            agent,
+            plan=edit_plan,
+            base=self._base(),
+            worktree=self._worktree(),
+        )
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -945,7 +967,9 @@ class Librarian:
             key_format=KEY_FORMAT,
             librarian=VERSION,
             python=python_pin(version),
-            interpreter=self.tree.interpreter(),
+            interpreter=self.tree.interpreter()
+            if LOCKFILE in digests
+            else None,
             indexers=INDEXER_PINS,
             index=_indexed(self.index.built()),
         )
@@ -1012,7 +1036,7 @@ class Librarian:
         locked = self._locked()
         wanted = self._dependencies()
         graph = applying(read_lock_graph(self._lockfile()))
-        tested = self.tree.installed()
+        tested = self.tree.installed() if LOCKFILE in snapshot.files else ()
         unpinned = (
             found
             for each in (self._installed(), *((tested,) if tested else ()))
@@ -1168,7 +1192,7 @@ class Librarian:
             return decide(change.changes, result=_NOTHING)
         return decide(
             change.changes,
-            result=self._planned(agent, terms=_auto(change.edits)),
+            result=self._planned(agent, terms=change.automatic()),
         )
 
     def _committable(
@@ -1183,7 +1207,7 @@ class Librarian:
                 checked = check_commit(
                     author,
                     owner=owner,
-                    terms=_auto(change.edits),
+                    terms=change.automatic(),
                     snapshot=opened.session,
                     live=self.holds.active(),
                 )
@@ -1242,13 +1266,11 @@ class Librarian:
             result=self._committable(author, owner=owner, change=staged),
         )
         if decision.allowed and notify is Notification.SEND and staged.changes:
-            _ = self._notify(author, owner=owner, edits=staged.edits)
+            _ = self._notify(author, owner=owner, terms=staged.automatic())
         _ = self._reindex(paths)
         return decision
 
-    def _notify(
-        self, author: AgentName, *, owner: Owner, edits: OrderedSequence[Edit]
-    ) -> int:
+    def _notify(self, author: AgentName, *, owner: Owner, terms: Terms) -> int:
         match self._snapshot():
             case InvalidPath():
                 return 0
@@ -1259,7 +1281,7 @@ class Librarian:
                         author=Author(
                             agent=author, owner=owner, worktree=self._worktree()
                         ),
-                        edits=edits,
+                        terms=terms,
                         snapshot=snapshot,
                         base=self._base(),
                     )
@@ -1310,18 +1332,16 @@ class Librarian:
                 impact = self.impact(
                     FrozenList(change.symbol_id for change in changes)
                 )
-                symbols = self.graph.symbols()
+                symbols = code_symbols(self.graph.stored_symbols())
                 return CodeMap(
                     base=base,
-                    symbols=FrozenList(symbols),
-                    edges=FrozenList(self._edges(symbols)),
+                    symbols=symbols,
+                    edges=FrozenList(
+                        code_edges(symbols, edges=self.graph.symbol_edges())
+                    ),
                     changes=changes,
                     impact=impact,
                 )
-
-    def _edges(self, symbols: Iterable[Symbol]) -> Iterator[Edge]:
-        for symbol in symbols:
-            yield from self.graph.edges_from(symbol.id)
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
@@ -1428,10 +1448,6 @@ def _within[T](
 _NOTHING: Final = ClaimResult(
     granted=FrozenList(), conflicts=FrozenList(), error=None
 )
-
-
-def _auto(edits: Iterable[Edit]) -> Terms:
-    return Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto())
 
 
 def _tracked_config(

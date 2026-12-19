@@ -4,7 +4,12 @@ lazy from collections.abc import Iterator
 
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import GitError, Object, Oid, Signature, Tree
-from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
+from std.collections import (
+    FrozenList,
+    FrozenOrderedSet,
+    OrderedCollection,
+    OrderedSequence,
+)
 from std.result import Err, Ok, catching
 
 from librarian.core.digests import Digest
@@ -73,7 +78,7 @@ def subtree(tree: Tree | None, *, head: str) -> Tree | None:
 
 
 def found_notes(
-    tree: Tree | None, *, abouts: OrderedSequence[str]
+    tree: Tree | None, *, abouts: OrderedCollection[str]
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return
@@ -88,6 +93,6 @@ def found_notes(
         )
     )
     for head, rests in heads.items():
-        below = found_notes(subtree(tree, head=head), abouts=FrozenList(rests))
+        below = found_notes(subtree(tree, head=head), abouts=rests)
         for rest, entry in below:
             yield f"{head}{rest}", entry

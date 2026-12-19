@@ -1,7 +1,7 @@
 from typing import Final
 lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
 from librarian.core.check import Proposed, config_proposed
@@ -105,7 +105,7 @@ def _claim(
     return claim_of(
         AgentName(agent),
         terms=Terms(
-            edits=FrozenList(
+            edits=FrozenOrderedSet(
                 Edit(target=_setting(text), aspect=Aspect.BODY)
                 for text in writes
             ),
@@ -210,7 +210,7 @@ def test_reads_of_one_setting_do_not_conflict() -> None:
 
 def _edited(before: str, after: str) -> OrderedSequence[str]:
     proposal = config_proposed(
-        Proposed(changes=FrozenList(), edits=FrozenList()),
+        Proposed(changes=FrozenList(), edits=FrozenOrderedSet()),
         path=repo_path(PYPROJECT),
         before=_settings(before),
         after=_settings(after),

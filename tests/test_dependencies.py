@@ -406,7 +406,7 @@ def test_a_lock_graph_keeps_the_edges_whose_markers_apply() -> None:
     value = read_config(repo_path("uv.lock"), text=GRAPHED_LOCK)
     app = PackageName("app")
     assert applying(read_lock_graph(value)) == LockGraph(
-        roots=FrozenList((app,)),
+        roots=FrozenOrderedSet((app,)),
         requires=FrozenList((
             Requires(
                 package=app,
@@ -998,5 +998,7 @@ def test_a_lock_marker_that_does_not_parse_is_a_lock_marker_error() -> None:
     )
     with pytest.raises(LockMarkerError):
         _ = applying(
-            LockGraph(roots=FrozenList((app,)), requires=FrozenList((broken,)))
+            LockGraph(
+                roots=FrozenOrderedSet((app,)), requires=FrozenList((broken,))
+            )
         )

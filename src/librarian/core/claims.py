@@ -61,6 +61,7 @@ lazy from librarian.core.holds import (
     Conflict,
     HoldId,
     Intent,
+    ReadScope,
     Subject,
     WorktreeRoot,
     Written,
@@ -101,7 +102,7 @@ class Reading:
 @final
 @record
 class Terms:
-    edits: FrozenList[Edit]
+    edits: FrozenOrderedSet[Edit]
     reads: FrozenList[Reading]
     intent: Intent
 
@@ -124,6 +125,33 @@ class Held:
     @property
     def agent(self) -> AgentName:
         return name_of(self.holder)
+
+
+@final
+@record
+class EditSources:
+    symbols: FrozenOrderedSet[SymbolId]
+    modules: FrozenOrderedSet[RepoPath]
+
+
+def edit_sources(terms: Terms, *, live: Iterable[Held]) -> EditSources:
+    edits = FrozenList((
+        *terms.edits,
+        *(edit for held in live for edit in held.terms.edits),
+    ))
+    return EditSources(
+        symbols=FrozenOrderedSet(
+            edit.target.id
+            for edit in edits
+            if not isinstance(edit.target, Module | Setting)
+        ),
+        modules=FrozenOrderedSet(
+            edit.target.path
+            for edit in edits
+            if isinstance(edit.target, Module)
+            and edit.aspect in {Aspect.BODY, Aspect.SIGNATURE}
+        ),
+    )
 
 
 @final
@@ -393,7 +421,7 @@ def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
 
 
 def _subjects(
-    live: Iterable[Held], *, snapshot: Snapshot
+    live: Iterable[Held], *, snapshot: ReadScope
 ) -> OrderedMapping[Hold, ClaimSubjects]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedDict(
@@ -403,7 +431,10 @@ def _subjects(
 
 
 def _against(
-    claim: Claim, *, snapshot: Snapshot, live: Iterable[Held]
+    claim: Claim,
+    *,
+    snapshot: ReadScope,
+    holds: OrderedMapping[Hold, ClaimSubjects],
 ) -> FrozenList[Conflict]:
     return FrozenList(
         conflicts(
@@ -411,7 +442,7 @@ def _against(
             subjects=claim_subjects(
                 claim, tree=snapshot.tree, graph=snapshot.graph
             ),
-            holds=_subjects(live, snapshot=snapshot),
+            holds=holds,
         )
     )
 
@@ -432,7 +463,10 @@ def check_commit(
     found = _against(
         claim_of(agent, terms=terms, tree=snapshot.tree),
         snapshot=snapshot,
-        live=(held for held in live if not owns(owner, held=held)),
+        holds=_subjects(
+            (held for held in live if not owns(owner, held=held)),
+            snapshot=snapshot,
+        ),
     )
     return ClaimResult(granted=FrozenList(), conflicts=found, error=None)
 
@@ -441,7 +475,7 @@ def _granted(
     agent: AgentName,
     *,
     terms: Terms,
-    snapshot: Snapshot,
+    snapshot: ReadScope,
     live: OrderedSequence[Held],
 ) -> ClaimPlan:
     refused = next(filter(None, map(_refused, terms.edits)), None)
@@ -456,16 +490,14 @@ def _granted(
     )
     asked = replace(
         terms,
-        edits=FrozenList(
-            edit
-            for edit in FrozenOrderedSet(terms.edits)
-            if not _covered(edit, mine=mine)
+        edits=FrozenOrderedSet(
+            edit for edit in terms.edits if not _covered(edit, mine=mine)
         ),
     )
     if not asked.size:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
     claim = claim_of(agent, terms=asked, tree=snapshot.tree)
-    if found := _against(claim, snapshot=snapshot, live=live):
+    if found := _against(claim, snapshot=snapshot, holds=holds):
         return ClaimPlan(grant=None, conflicts=found, error=None)
     return ClaimPlan(
         grant=Grant(
@@ -480,7 +512,7 @@ def plan_claim(
     agent: AgentName,
     *,
     terms: Terms,
-    snapshot: Snapshot,
+    snapshot: ReadScope,
     live: OrderedSequence[Held],
     cap: int,
 ) -> ClaimPlan:
@@ -502,7 +534,7 @@ def released(
     subjects = FrozenOrderedSet(map(subject_of, symbols))
     terms = replace(
         held.terms,
-        edits=FrozenList(
+        edits=FrozenOrderedSet(
             edit
             for edit in held.terms.edits
             if target_subject(edit.target) not in subjects

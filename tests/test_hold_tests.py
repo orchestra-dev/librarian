@@ -113,7 +113,7 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     return RecordedTest(
         test=repo_path(test),
         content=_digest(entry(SOURCES, test)),
-        ran=FrozenList(ran),
+        ran=FrozenOrderedSet(ran),
     )
 
 
@@ -151,7 +151,7 @@ def test_a_body_hold_writes_its_symbol() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol("calc.py::triple"))
     terms = Terms(
-        edits=FrozenList((Edit(target=triple, aspect=Aspect.BODY),)),
+        edits=FrozenOrderedSet((Edit(target=triple, aspect=Aspect.BODY),)),
         reads=FrozenList(),
         intent=Stated(text=""),
     )

@@ -75,7 +75,7 @@ class Requires:
 @final
 @record
 class LockGraph:
-    roots: FrozenList[PackageName]
+    roots: FrozenOrderedSet[PackageName]
     requires: FrozenList[Requires]
 
 

@@ -366,12 +366,3 @@ def file_tree(paths: OrderedSequence[RepoPath]) -> FileTree:
         root=root,
         nodes=FrozenOrderedDict((node.path, node) for node in _nodes(root)),
     )
-
-
-def with_files(tree: FileTree, *, paths: OrderedSequence[RepoPath]) -> FileTree:
-    if not paths:
-        return tree
-    present = (
-        node.path for node in tree.nodes.values() if isinstance(node, File)
-    )
-    return file_tree(FrozenList((*present, *paths)))

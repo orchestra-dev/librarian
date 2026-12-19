@@ -73,7 +73,7 @@ def claim(
     widening = found.resolve(FrozenList(reads))
     assert isinstance(targets, FrozenOrderedDict)
     assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenList(
+    edits = FrozenOrderedSet(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
