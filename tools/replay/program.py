@@ -9,13 +9,13 @@ from os import environ, killpg
 from pathlib import Path
 from shutil import rmtree, which
 from signal import SIGKILL
-from sys import argv, stdout
+from sys import stdout
 from tempfile import mkdtemp
 from time import monotonic
 from typing import Final, assert_never, final
 
 import std.record
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
 from std.collections import (
@@ -24,15 +24,15 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
-    OrderedSet,
 )
 from std.effect import effect, threaded
-from std.result import Ok, value
+from std.files import read_bytes
+from std.result import Ok, catching, value
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Key, Version
 from librarian.core.observations import Refused
-from librarian.core.outcomes import Observed
+from librarian.core.outcomes import NonDeterministic, Noted, Observed, Passed
 from librarian.core.recordings import file_cases
 from librarian.core.tree import File, RepoPath, parse_path
 from librarian.core.units import (
@@ -53,7 +53,6 @@ from librarian.shell.application import (
     SessionRuns,
     index_stale,
     recorded,
-    share_run,
     sync_notes,
 )
 from librarian.shell.interfaces.library import Keys
@@ -78,31 +77,32 @@ from tools.replay_report import (
     Step,
     Stopped,
     Timings,
-    chosen,
+    compare,
     cost_line,
-    failed_tests,
     file_seconds,
-    missed,
     node_id,
     options,
-    passing,
     row,
     suite_files,
     summary,
+    within,
+)
+from tools.replay_results import (
+    RESULT_ENV,
+    RESULTS,
+    CaseResult,
+    Outcome,
+    Suite,
+    grouped_cases,
 )
 lazy from librarian.core.reaches import UnitKey
 
 USAGE: Final = (
-    "usage: uv run python -m tools.replay"
+    "usage: uv run python -m tools.replay [--correctness]\n"
+    "   or: uv run python -m tools.replay"
     " [--commits N] [--budget SECONDS] [--commit-limit SECONDS]"
     " [--runs N]\n"
 )
-
-
-RAN_TO_END: Final[FrozenOrderedSet[int]] = FrozenOrderedSet((0, 1))
-
-
-KEYED_TO_END: Final[FrozenOrderedSet[int]] = FrozenOrderedSet((0, 1, 5))
 
 
 SYNCED: Final[FrozenOrderedSet[int]] = FrozenOrderedSet((0,))
@@ -127,6 +127,7 @@ PYTEST: Final = FrozenList((
 
 
 RECORDING: Final = FrozenList(("-p", "replay_recorder"))
+RESULT_PLUGIN: Final = ("-p", "replay_results", "-p", "xdist", "-n", "0")
 
 
 SUITE: Final = FrozenList((
@@ -162,7 +163,13 @@ ALTERNATES: Final = Path("objects/info/alternates")
 SYNC: Final = FrozenList(("uv", "sync", "--frozen", "-q"))
 
 
-DROPPED_ENV: Final = FrozenOrderedSet(("VIRTUAL_ENV", "PYTHONPATH", DB_ENV))
+DROPPED_ENV: Final = FrozenOrderedSet((
+    "VIRTUAL_ENV",
+    "PYTHONPATH",
+    DB_ENV,
+    "PYTEST_ADDOPTS",
+    "PYTEST_PLUGINS",
+))
 
 
 PYTEST_CHECK: Final = Check(
@@ -247,23 +254,31 @@ class TimeLimits:
 
 
 @final
+@std.record.record
+class ReplayEnvironment:
+    project: Path
+    variables: FrozenOrderedDict[str, str]
+
+
+@final
 class Context:
     def __init__(
         self,
         *,
-        project: Path,
         scratch: Scratch,
         repository: Repository,
         librarian: Librarian,
         limits: TimeLimits,
+        environment: ReplayEnvironment,
     ) -> None:
-        self.project = project
+        self.project = environment.project
         self.scratch = scratch
         self.repository = repository
         self.librarian = librarian
-        self.environment = _environment()
+        self.environment = environment.variables
         self.limits = limits
         self.keys: Keys | None = None
+        self.passes = FrozenOrderedDict[Key, FrozenList[CaseResult]]()
 
 
 @final
@@ -277,10 +292,24 @@ class Launch:
 
 @final
 @std.record.record
-class Runs:
-    keyed: Finished
-    full: Finished
-    timings: Timings
+class PytestRun:
+    process: Finished
+    suite: Suite
+
+
+@final
+@std.record.record
+class Fresh:
+    first: PytestRun
+    second: PytestRun
+
+
+@final
+@std.record.record
+class Selection:
+    selected: FrozenList[str]
+    reused: FrozenList[CaseResult]
+    uncertain: FrozenOrderedDict[str, str]
 
 
 @final
@@ -290,12 +319,12 @@ class Picked:
         *,
         keys: Keys,
         units: OrderedMapping[str, Unit | None],
-        selected: OrderedSet[str],
+        selection: Selection,
         timings: Timings,
     ) -> None:
         self.keys = keys
         self.units = units
-        self.selected = selected
+        self.selection = selection
         self.timings = timings
 
 
@@ -340,7 +369,7 @@ async def _run_process(
     )
 
 
-def _environment() -> OrderedMapping[str, str]:
+def replay_environment() -> OrderedMapping[str, str]:
     return FrozenOrderedDict(
         (name, value)
         for name, value in environ.items()
@@ -383,7 +412,9 @@ def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
             raise SystemExit(str(failed))
 
 
-def _file_units(file: File, *, keys: Keys) -> Iterator[tuple[str, Unit | None]]:
+def _file_units(
+    file: File, *, keys: Keys, check: Check
+) -> Iterator[tuple[str, Unit | None]]:
     session = keys.session
     graph = session.graph
     match file_cases(
@@ -398,7 +429,7 @@ def _file_units(file: File, *, keys: Keys) -> Iterator[tuple[str, Unit | None]]:
                 (
                     node_id(name.test),
                     Unit(
-                        check=PYTEST_CHECK,
+                        check=check,
                         subject=TestCase(test=test, case=None),
                     ),
                 )
@@ -407,24 +438,20 @@ def _file_units(file: File, *, keys: Keys) -> Iterator[tuple[str, Unit | None]]:
             )
 
 
-def _units(
-    keys: Keys, *, files: OrderedSequence[File]
-) -> OrderedMapping[str, Unit | None]:
+def _units(keys: Keys, *, check: Check) -> OrderedMapping[str, Unit | None]:
     return FrozenOrderedDict(
-        pair for file in files for pair in _file_units(file, keys=keys)
+        pair
+        for file in suite_files(keys.tree, collection=keys.session.collection)
+        for pair in _file_units(file, keys=keys, check=check)
     )
-
-
-def _key(found: UnitKey | None) -> Key | None:
-    return found if isinstance(found, str) else None
 
 
 def _keys(
     keys: Keys, *, units: OrderedMapping[str, Unit | None]
-) -> OrderedMapping[str, Key | None]:
+) -> OrderedMapping[str, UnitKey | None]:
     found = keys.unit_keys(unit for unit in units.values() if unit is not None)
     return FrozenOrderedDict(
-        (node, _key(found.get(unit)) if unit is not None else None)
+        (node, found.get(unit) if unit is not None else None)
         for node, unit in units.items()
     )
 
@@ -462,186 +489,293 @@ async def _ran(dumps: Path) -> Ok[SessionRuns]:
     )
 
 
-def _keyed(
-    context: Context, *, commit: str, nodes: OrderedSequence[str]
-) -> Finished | OutOfTime:
-    if not nodes:
-        return Finished(status=0, output="", seconds=0.0)
-    dumps = context.scratch.dumps / commit
-    dumps.mkdir(parents=True)
-    return _in_tree(
-        (*PYTEST, *RECORDING, *nodes),
-        context=context,
-        log=f"{commit}-keyed.log",
-        extra=FrozenOrderedDict((
-            ("PYTHONPATH", str(context.project / "tools")),
-            (DUMP_ENV, str(dumps)),
-        )),
+def _without_report(result: Finished) -> Suite:
+    return Suite(
+        cases=FrozenList(),
+        problem=f"no case report (pytest exited {result.status})",
     )
 
 
-def _outcome(
-    result: Finished | OutOfTime,
+def _pytest(
+    context: Context,
+    command: OrderedSequence[str],
     *,
-    commit: str,
-    stage: str,
-    ran_to_end: OrderedSet[int],
-) -> Finished | Skipped | Stopped:
-    match result:
+    label: str,
+    nodes: OrderedSequence[str] | None = None,
+) -> PytestRun | OutOfTime:
+    if nodes is not None and not nodes:
+        return PytestRun(
+            process=Finished(status=0, output="", seconds=0.0),
+            suite=Suite(cases=FrozenList()),
+        )
+    target = context.scratch.logs / f"{label}.json"
+    recording = context.scratch.dumps / label
+    if nodes is not None:
+        value(run(threaded(partial(recording.mkdir, parents=True))))
+    match result := _in_tree(
+        (
+            *command,
+            *RESULT_PLUGIN,
+            *(RECORDING if nodes is not None else ()),
+            *(nodes or ()),
+        ),
+        context=context,
+        log=f"{label}.log",
+        extra=FrozenOrderedDict((
+            ("PYTHONPATH", str(context.project / "tools")),
+            (RESULT_ENV, str(target)),
+            (DUMP_ENV, str(recording)),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        )),
+    ):
         case OutOfTime():
-            return Stopped(reason=f"out of budget in {stage}")
-        case Finished(status=status) if status not in ran_to_end:
-            return Skipped(commit=commit, reason=f"{stage} exited {status}")
-        case Finished():
             return result
+        case Finished():
+            match run(read_bytes(target)) >> catching(ValidationError)(
+                RESULTS.validate_json
+            ):
+                case Ok(suite):
+                    return PytestRun(process=result, suite=suite)
+                case _:
+                    return PytestRun(
+                        process=result,
+                        suite=_without_report(result),
+                    )
         case _:
             assert_never(result)
 
 
-def _suite(context: Context, *, commit: str) -> Finished | Skipped | Stopped:
-    match synced := _outcome(
-        _in_tree(
-            SYNC, context=context, log=f"{commit}-sync.log", extra=NO_EXTRA
-        ),
-        commit=commit,
-        stage="uv sync",
-        ran_to_end=SYNCED,
-    ):
-        case Finished():
-            return _outcome(
-                _in_tree(
-                    PYTEST,
-                    context=context,
-                    log=f"{commit}-full.log",
-                    extra=NO_EXTRA,
-                ),
-                commit=commit,
-                stage="the suite",
-                ran_to_end=RAN_TO_END,
-            )
-        case _:
-            return synced
+def _fresh(
+    context: Context, command: OrderedSequence[str], *, label: str
+) -> Fresh | OutOfTime:
+    match _pytest(context, command, label=f"{label}-full"):
+        case OutOfTime() as timed:
+            return timed
+        case first:
+            match _pytest(context, command, label=f"{label}-repeat"):
+                case OutOfTime() as timed:
+                    return timed
+                case second:
+                    return Fresh(first=first, second=second)
 
 
 def _replayed(
-    runs: Runs, *, commit: str, tests: int, ran: OrderedSet[str]
+    picked: Picked,
+    *,
+    fresh: Fresh,
+    keyed: PytestRun,
+    commit: str,
+    timings: Timings,
 ) -> Replayed:
-    failed = FrozenOrderedSet(failed_tests(runs.full.output))
+    full = fresh.first
     return Replayed(
         commit=commit,
-        keyed_status=runs.keyed.status,
-        full_status=runs.full.status,
-        tests=tests,
-        ran=FrozenOrderedSet(ran),
-        keyed_seconds=runs.keyed.seconds,
-        full_seconds=runs.full.seconds,
-        timings=runs.timings,
-        failed=failed,
-        missed=FrozenOrderedSet(missed(failed, ran=ran)),
-        keyed_files=FrozenOrderedDict.of(file_seconds(runs.keyed.output)),
-        full_files=FrozenOrderedDict.of(file_seconds(runs.full.output)),
+        keyed_status=keyed.process.status,
+        full_status=full.process.status,
+        tests=len(picked.units),
+        ran=FrozenOrderedSet(picked.selection.selected),
+        keyed_seconds=keyed.process.seconds,
+        full_seconds=full.process.seconds,
+        timings=timings,
+        failed=FrozenOrderedSet(
+            case.node
+            for case in full.suite.cases
+            if case.outcome in {Outcome.FAILED, Outcome.ERROR}
+        ),
+        comparison=compare(
+            full.suite,
+            repeated=fresh.second.suite,
+            ran=keyed.suite,
+            reused=picked.selection.reused,
+        ),
+        fresh=full.suite,
+        executed=keyed.suite,
+        reused=picked.selection.reused,
+        uncertain=picked.selection.uncertain,
+        keyed_files=FrozenOrderedDict.of(file_seconds(keyed.process.output)),
+        full_files=FrozenOrderedDict.of(file_seconds(full.process.output)),
     )
 
 
-def _picked(context: Context, *, replay: Replay) -> Picked:
+def _uncertainty(
+    node: str, key: UnitKey | None, *, noted: OrderedMapping[Key, Noted | None]
+) -> str | None:
+    match key:
+        case str():
+            return (
+                "conflicting observations"
+                if isinstance(noted.get(key), NonDeterministic)
+                else None
+            )
+        case None:
+            return f"no function key for {node}"
+        case _:
+            return str(key)
+
+
+def _passed_observation(noted: Noted | None) -> bool:
+    return isinstance(noted, Observed) and isinstance(noted.outcome, Passed)
+
+
+def _picked(context: Context, *, check: Check) -> Picked:
     refreshing = monotonic()
     keys = _refreshed(context.librarian, keys=context.keys)
     keying = monotonic()
-    units = _units(keys, files=suite_files(keys.tree))
-    selected = chosen(_keys(keys, units=units), passed=replay.passed)
-    keyed = monotonic()
+    units = _units(keys, check=check)
+    keyed = _keys(keys, units=units)
+    noted = keys.outcomes(key for key in keyed.values() if isinstance(key, str))
+    ready = FrozenOrderedDict(
+        (key, cases)
+        for key, outcome in noted.items()
+        if _passed_observation(outcome) and (cases := context.passes.get(key))
+    )
+    reused = FrozenOrderedDict(
+        (node, cases)
+        for node, key in keyed.items()
+        if isinstance(key, str) and (cases := ready.get(key))
+    )
+    selected = FrozenList(node for node in units if node not in reused)
+    uncertain = FrozenOrderedDict(
+        (node, reason)
+        for node, key in keyed.items()
+        if node not in reused
+        and (reason := _uncertainty(node, key, noted=noted))
+    )
+    elapsed = monotonic() - keying
     return Picked(
         keys=keys,
         units=units,
-        selected=selected,
+        selection=Selection(
+            selected=selected,
+            reused=FrozenList(
+                case for cases in reused.values() for case in cases
+            ),
+            uncertain=uncertain,
+        ),
         timings=Timings(
             rebuild=_rebuilt(context.librarian),
             refresh=keying - refreshing,
-            keying=keyed - keying,
+            keying=elapsed,
         ),
     )
 
 
-def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
-    found = recorded(librarian, runs=value(run(_ran(dumps / commit))))
-    librarian.graph.record(commit, recordings=found.recordings)
-    share_run(librarian, run=commit)
+def _record_run(librarian: Librarian, *, dumps: Path, label: str) -> None:
+    found = recorded(librarian, runs=value(run(_ran(dumps / label))))
+    librarian.graph.record(label, recordings=found.recordings)
 
 
-def _by_keys(
-    replay: Replay, *, context: Context, commit: str, full: Finished
-) -> Replay:
-    picked = _picked(context, replay=replay)
-    keys, units, selected = picked.keys, picked.units, picked.selected
-    keyed = _outcome(
-        _keyed(context, commit=commit, nodes=FrozenList(selected)),
-        commit=commit,
-        stage="the keyed run",
-        ran_to_end=KEYED_TO_END,
+def _passes(
+    keyed: Suite,
+    *,
+    keys: Keys,
+    units: OrderedMapping[str, Unit | None],
+) -> OrderedMapping[Key, FrozenList[CaseResult]]:
+    cases = FrozenOrderedDict(
+        (node, group)
+        for node, group in grouped_cases(keyed.cases)
+        if all(case.outcome is Outcome.PASSED for case in group)
     )
-    match keyed:
-        case Stopped():
-            return replace(replay, stopped=keyed)
-        case Skipped():
-            context.keys = keys
-            return _then(replay, step=keyed)
-        case Finished():
-            pass
-        case _:
-            assert_never(keyed)
-    recording = monotonic()
-    if selected:
-        _record_run(
-            context.librarian, dumps=context.scratch.dumps, commit=commit
-        )
-    rekeyed = _keys(
-        keys,
+    return FrozenOrderedDict(
+        (key, seen)
+        for node, key in _keys(keys, units=units).items()
+        if isinstance(key, str) and (seen := cases.get(node))
+    )
+
+
+def _remember(
+    context: Context,
+    picked: Picked,
+    *,
+    keyed: PytestRun,
+    label: str,
+    commit: str,
+) -> None:
+    selected = picked.selection.selected
+    if not selected or keyed.suite.problem:
+        return
+    _record_run(context.librarian, dumps=context.scratch.dumps, label=label)
+    passed = _passes(
+        keyed.suite,
+        keys=picked.keys,
         units=FrozenOrderedDict(
-            (node, unit) for node, unit in units.items() if node in selected
+            (node, unit)
+            for node, unit in picked.units.items()
+            if any(within(node, entry=entry) for entry in selected)
         ),
+    )
+    picked.keys.observe_all(
+        FrozenOrderedDict(
+            (key, Observed(outcome=Passed(), commit=Commit(commit)))
+            for key in passed
+        )
+    )
+    context.passes |= passed
+
+
+def _pytest_version(
+    context: Context, command: OrderedSequence[str], *, label: str
+) -> Version | Stopped:
+    result = _in_tree(
+        (*command, "--version"),
+        context=context,
+        log=f"{label}-version.log",
+        extra=NO_EXTRA,
+    )
+    if isinstance(result, OutOfTime):
+        return Stopped(
+            reason=f"{label}: out of budget checking the pytest version"
+        )
+    if result.status != 0:
+        return Stopped(
+            reason=f"{label}: pytest --version exited {result.status}"
+        )
+    _, _, version = result.output.strip().rpartition("pytest ")
+    return Version(version)
+
+
+def replay_revision(
+    context: Context,
+    command: OrderedSequence[str],
+    *,
+    commit: str,
+    label: str,
+) -> Replayed | Stopped:
+    match _pytest_version(context, command, label=label):
+        case Stopped() as stopped:
+            return stopped
+        case version:
+            pass
+    check = replace(
+        PYTEST_CHECK, tool=replace(PYTEST_CHECK.tool, version=version)
+    )
+    picked = _picked(context, check=check)
+    match _pytest(
+        context,
+        command,
+        label=f"{label}-keyed",
+        nodes=picked.selection.selected,
+    ):
+        case OutOfTime():
+            return Stopped(reason=f"{label}: out of budget in the keyed run")
+        case keyed:
+            pass
+    match _fresh(context, command, label=label):
+        case OutOfTime():
+            return Stopped(reason=f"{label}: out of budget in fresh runs")
+        case fresh:
+            pass
+    recording = monotonic()
+    _remember(
+        context, picked, keyed=keyed, label=f"{label}-keyed", commit=commit
     )
     timings = replace(
         picked.timings, keying=picked.timings.keying + monotonic() - recording
     )
-    step = _replayed(
-        Runs(keyed=keyed, full=full, timings=timings),
-        commit=commit,
-        tests=len(units),
-        ran=selected,
+    context.keys = picked.keys
+    return _replayed(
+        picked, fresh=fresh, keyed=keyed, commit=commit, timings=timings
     )
-    context.keys = keys
-    return replace(
-        _then(replay, step=step),
-        passed=FrozenOrderedDict.of(
-            passing(
-                replay.passed,
-                rekeyed=FrozenOrderedDict(
-                    (node, key)
-                    for node, key in rekeyed.items()
-                    if key is not None
-                ),
-                failed=failed_tests(keyed.output),
-            )
-        ),
-    )
-
-
-def _after_suite(
-    suite: Finished | Skipped | Stopped,
-    *,
-    context: Context,
-    commit: str,
-    replay: Replay,
-) -> Replay:
-    match suite:
-        case Stopped():
-            return replace(replay, stopped=suite)
-        case Skipped():
-            return _then(replay, step=suite)
-        case Finished():
-            return _by_keys(replay, context=context, commit=commit, full=suite)
-        case _:
-            assert_never(suite)
 
 
 def _checkout(repository: Repository, *, commit: str) -> None:
@@ -667,12 +801,24 @@ def _clone(project: Repository, *, into: Path, at: str) -> Repository:
 
 def _step(replay: Replay, *, context: Context, commit: str) -> Replay:
     _checkout(context.repository, commit=commit)
-    return _after_suite(
-        _suite(context, commit=commit),
-        context=context,
-        commit=commit,
-        replay=replay,
-    )
+    match _in_tree(
+        SYNC, context=context, log=f"{commit}-sync.log", extra=NO_EXTRA
+    ):
+        case OutOfTime():
+            return replace(
+                replay, stopped=Stopped(reason="out of budget in uv sync")
+            )
+        case Finished(status=status) if status not in SYNCED:
+            return _then(
+                replay,
+                step=Skipped(commit=commit, reason=f"uv sync exited {status}"),
+            )
+        case _:
+            match replay_revision(context, PYTEST, commit=commit, label=commit):
+                case Stopped() as stopped:
+                    return replace(replay, stopped=stopped)
+                case step:
+                    return _then(replay, step=step)
 
 
 def _then(replay: Replay, *, step: Step) -> Replay:
@@ -731,7 +877,7 @@ def _replay(
             return replay
 
 
-def _librarian(scratch: Scratch) -> Librarian:
+def replay_librarian(scratch: Scratch) -> Librarian:
     database = FrozenOrderedDict[str, str](((DB_ENV, str(scratch.database)),))
     match Librarian.at(scratch.tree, environment=database):
         case None:
@@ -881,10 +1027,13 @@ def replay_history(project: Path, *, chosen_options: Options) -> Measured:
             at=str(project_repository.head.target),
         )
         context = Context(
-            project=project,
             scratch=scratch,
             repository=repository,
-            librarian=_librarian(scratch),
+            librarian=replay_librarian(scratch),
+            environment=ReplayEnvironment(
+                project=project,
+                variables=FrozenOrderedDict.of(replay_environment()),
+            ),
             limits=TimeLimits(
                 deadline=started + chosen_options.budget,
                 per_commit=chosen_options.commit_limit,
@@ -905,9 +1054,7 @@ def replay_history(project: Path, *, chosen_options: Options) -> Measured:
         value(run(threaded(partial(rmtree, scratch.root))))
 
 
-def main(arguments: Iterable[str] | None = None) -> int:
-    if arguments is None:
-        return main(argv[1:])
+def history_main(arguments: Iterable[str]) -> int:
     match options(arguments):
         case None:
             raise SystemExit(USAGE)

@@ -1,7 +1,6 @@
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import field
-from fnmatch import fnmatchcase
 from heapq import nlargest
 from itertools import batched
 from pathlib import PurePosixPath
@@ -14,13 +13,13 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
-    OrderedSet,
 )
 from std.record import record
 
-from librarian.core.keys import Key
+from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.symbols import SymbolId
-from librarian.core.tree import File, FileTree, Language, Role
+from librarian.core.tree import File, FileTree
+from tools.replay_results import CaseResult, Suite
 
 COMMITS: Final = "--commits"
 
@@ -37,25 +36,10 @@ RUNS: Final = "--runs"
 FLAGS: Final = FrozenOrderedSet((COMMITS, BUDGET, COMMIT_LIMIT, RUNS))
 
 
-PASSED: Final = FrozenOrderedSet((0, 5))
-
-
-PARAMETERS: Final = "["
-
-
 LIMIT: Final = 10.0
 
 
-TEST_FILE: Final = "test_*.py"
-
-
-FAILED: Final = FrozenList(("FAILED ", "ERROR "))
-
-
 NODE_SEPARATOR: Final = "::"
-
-
-REASON_SEPARATOR: Final = " - "
 
 
 DURATION: Final = re.compile(
@@ -69,15 +53,14 @@ SLOWEST: Final = 5
 HEADER: Final = FrozenList((
     "commit",
     "ran",
-    "tests",
+    "selectors",
     "keyed s",
     "full s",
     "rebuild s",
     "refresh s",
     "keying s",
-    "failed",
-    "missed",
-    "stale passed, suite failed",
+    "fresh failures",
+    "comparison",
 ))
 
 
@@ -100,6 +83,134 @@ class Timings:
 
 @final
 @record
+class Comparison:
+    stale: FrozenList[str] = field(default_factory=FrozenList[str])
+    missing: FrozenList[str] = field(default_factory=FrozenList[str])
+    unexpected: FrozenList[str] = field(default_factory=FrozenList[str])
+    changed: FrozenList[str] = field(default_factory=FrozenList[str])
+    flaky: FrozenList[str] = field(default_factory=FrozenList[str])
+    incomparable: FrozenList[str] = field(default_factory=FrozenList[str])
+    redundant: FrozenList[str] = field(default_factory=FrozenList[str])
+
+
+def _inventory(
+    cases: OrderedSequence[CaseResult],
+) -> OrderedMapping[str, CaseResult]:
+    return FrozenOrderedDict((case.node, case) for case in cases)
+
+
+def _suite_problem(name: str, suite: Suite) -> str:
+    if suite.problem:
+        return f"{name}: {suite.problem}"
+    return (
+        f"{name}: duplicate case IDs"
+        if len(_inventory(suite.cases)) != len(suite.cases)
+        else ""
+    )
+
+
+def _problems(
+    full: Suite,
+    *,
+    repeated: Suite,
+    ran: Suite,
+    reused: OrderedSequence[CaseResult],
+) -> FrozenList[str]:
+    suites = FrozenList((
+        ("fresh", full),
+        ("fresh repeat", repeated),
+        ("incremental", ran),
+    ))
+    suite_problems = FrozenList(
+        problem
+        for name, suite in suites
+        if (problem := _suite_problem(name, suite))
+    )
+    if len(_inventory(reused)) != len(reused):
+        return FrozenList((
+            *suite_problems,
+            "incremental: duplicate reused case IDs",
+        ))
+    versions = FrozenOrderedSet(
+        suite.version for _, suite in suites if suite.version
+    )
+    return suite_problems or (
+        FrozenList(("pytest versions differ",))
+        if len(versions) > 1
+        else FrozenList()
+    )
+
+
+def _same_function(case: CaseResult, other: CaseResult | None) -> bool:
+    return other is not None and case.function == other.function
+
+
+def compare(
+    full: Suite,
+    *,
+    repeated: Suite,
+    ran: Suite,
+    reused: OrderedSequence[CaseResult],
+) -> Comparison:
+    if problems := _problems(full, repeated=repeated, ran=ran, reused=reused):
+        return Comparison(incomparable=problems)
+    fresh = _inventory(full.cases)
+    repeat = _inventory(repeated.cases)
+    rerun = _inventory(ran.cases)
+    proposed = FrozenOrderedSet((*(case.node for case in reused), *rerun))
+    unstable = FrozenOrderedSet(
+        node
+        for node, case in fresh.items()
+        if (other := repeat.get(node)) and case.outcome != other.outcome
+    )
+    incomparable = FrozenOrderedSet((
+        *(
+            node
+            for node, case in fresh.items()
+            if not _same_function(case, repeat.get(node))
+        ),
+        *(node for node in repeat if node not in fresh),
+        *(
+            row.node
+            for row in (*full.cases, *repeated.cases, *ran.cases, *reused)
+            if row.outcome is None
+        ),
+    ))
+    stable = FrozenOrderedDict(
+        (node, case)
+        for node, case in fresh.items()
+        if node not in unstable and node not in incomparable
+    )
+    return Comparison(
+        stale=FrozenList(
+            case.node
+            for case in reused
+            if case.node in stable and stable.get(case.node) != case
+        ),
+        missing=FrozenList(node for node in stable if node not in proposed),
+        unexpected=FrozenList(
+            node
+            for node in proposed
+            if node not in fresh and node not in incomparable
+        ),
+        changed=FrozenList(
+            node
+            for node, case in rerun.items()
+            if node in stable and stable.get(node) != case
+        ),
+        flaky=FrozenList(unstable - incomparable),
+        incomparable=FrozenList(incomparable),
+        redundant=FrozenList(
+            case.node
+            for case in reused
+            if case.node in stable
+            and stable.get(case.node) == case == rerun.get(case.node)
+        ),
+    )
+
+
+@final
+@record
 class Replayed:
     commit: str
     keyed_status: int
@@ -110,7 +221,11 @@ class Replayed:
     full_seconds: float
     timings: Timings
     failed: FrozenOrderedSet[str]
-    missed: FrozenOrderedSet[str]
+    comparison: Comparison
+    fresh: Suite
+    executed: Suite
+    reused: FrozenList[CaseResult]
+    uncertain: FrozenOrderedDict[str, str]
     keyed_files: FrozenOrderedDict[PurePosixPath, float] = field(
         default_factory=FrozenOrderedDict[PurePosixPath, float]
     )
@@ -167,9 +282,6 @@ class Overhead:
 @record
 class Replay:
     steps: FrozenList[Step] = field(default_factory=FrozenList[Step])
-    passed: FrozenOrderedDict[str, Key] = field(
-        default_factory=FrozenOrderedDict[str, Key]
-    )
     stopped: Stopped | None = None
     longest: float = 0.0
 
@@ -198,20 +310,13 @@ def options(arguments: Iterable[str]) -> Options | None:
     )
 
 
-def is_test_file(file: File) -> bool:
-    *_, name = file.path.parts
-    return (
-        file.role is Role.TEST
-        and file.language is Language.PYTHON
-        and fnmatchcase(name, TEST_FILE)
-    )
-
-
-def suite_files(tree: FileTree) -> OrderedSequence[File]:
+def suite_files(
+    tree: FileTree, *, collection: PytestDiscovery = DEFAULT_DISCOVERY
+) -> OrderedSequence[File]:
     return FrozenList(
         node
         for node in tree.nodes.values()
-        if isinstance(node, File) and is_test_file(node)
+        if isinstance(node, File) and collection.includes(node)
     )
 
 
@@ -219,64 +324,22 @@ def node_id(test: SymbolId) -> str:
     return NODE_SEPARATOR.join((str(test.path), *test.qualname.parts))
 
 
-def chosen(
-    keys: OrderedMapping[str, Key | None], *, passed: OrderedMapping[str, Key]
-) -> OrderedSet[str]:
-    return FrozenOrderedSet(
-        node
-        for node, key in keys.items()
-        if key is None or passed.get(node) != key
-    )
-
-
 def within(node: str, *, entry: str) -> bool:
     return node == entry or node.startswith(f"{entry}{NODE_SEPARATOR}")
 
 
-def _any_within(node: str, *, entries: Iterable[str]) -> bool:
-    return any(within(node, entry=entry) for entry in entries)
-
-
-def passing(
-    passed: OrderedMapping[str, Key],
-    *,
-    rekeyed: OrderedMapping[str, Key],
-    failed: Iterable[str],
-) -> OrderedMapping[str, Key]:
-    failures = FrozenList(failed)
-    return FrozenOrderedDict(
-        (node, key)
-        for node, key in (FrozenOrderedDict.of(passed) | rekeyed).items()
-        if not _any_within(node, entries=failures)
-    )
-
-
-def missed(failed: Iterable[str], *, ran: Iterable[str]) -> OrderedSet[str]:
-    stale = FrozenList(ran)
-    return FrozenOrderedSet(
-        node for node in failed if not _any_within(node, entries=stale)
-    )
-
-
-def unsafe(step: Replayed) -> bool:
-    return step.keyed_status in PASSED and step.full_status not in PASSED
-
-
-def _failed_test(line: str) -> str | None:
-    for prefix in FAILED:
-        if line.startswith(prefix):
-            node, _, _ = line.removeprefix(prefix).partition(REASON_SEPARATOR)
-            test, _, _ = node.partition(PARAMETERS)
-            return test.strip()
-    return None
-
-
-def failed_tests(output: str) -> OrderedSet[str]:
-    return FrozenOrderedSet(
-        test
-        for line in output.splitlines()
-        if (test := _failed_test(line)) is not None
-    )
+def findings(comparison: Comparison) -> Iterator[str]:
+    for label, cases in (
+        ("stale reuse", comparison.stale),
+        ("missing", comparison.missing),
+        ("unexpected", comparison.unexpected),
+        ("different executed outcome", comparison.changed),
+        ("flaky", comparison.flaky),
+        ("incomparable", comparison.incomparable),
+        ("redundant execution", comparison.redundant),
+    ):
+        if cases:
+            yield f"{label} [{', '.join(cases)}]"
 
 
 def overhead(cost: Cost) -> Overhead | None:
@@ -381,8 +444,7 @@ def row(step: Step) -> str:
                 step.timings.refresh,
                 step.timings.keying,
                 step.failed,
-                step.missed,
-                "UNSAFE" if unsafe(step) else "-",
+                "; ".join(findings(step.comparison)) or "agree",
             )
             return " | ".join(_cell(each) for each in cells)
         case Skipped():
@@ -397,7 +459,8 @@ def summary(replay: Replay) -> str:
     )
     skipped = len(replay.steps) - len(replayed)
     if not replayed:
-        return f"replayed 0 commits, skipped {skipped}\n"
+        stopped = f", {replay.stopped.reason}" if replay.stopped else ""
+        return f"replayed 0 commits, skipped {skipped}{stopped}\n"
     ran = FrozenList(len(step.ran) for step in replayed)
     tests = FrozenList(step.tests for step in replayed)
     keyed = sum(step.keyed_seconds for step in replayed)
@@ -406,16 +469,20 @@ def summary(replay: Replay) -> str:
     refresh = sum(step.timings.refresh for step in replayed)
     keying = sum(step.timings.keying for step in replayed)
     saved = full - keyed
-    misses = FrozenList(
-        f"{step.commit[:7]} {missed}"
+    differences = FrozenList(
+        f"{step.commit[:7]} {finding}"
         for step in replayed
-        for missed in step.missed
+        for finding in findings(step.comparison)
     )
-    flagged = FrozenList(step.commit[:7] for step in replayed if unsafe(step))
+    uncertain = (
+        f"{step.commit[:7]} {node} [{reason}]"
+        for step in replayed
+        for node, reason in step.uncertain.items()
+    )
     stopped = replay.stopped.reason if replay.stopped else "ran to the end"
     return (
         f"replayed {len(replayed)} commits, skipped {skipped}, {stopped}\n"
-        f"tests run by keys: {sum(ran)} of {sum(tests)},"
+        f"selectors run by keys: {sum(ran)} of {sum(tests)},"
         f" median {median(ran):g} of {median(tests):g} per commit\n"
         f"pytest time: keyed {keyed:.0f}s, full {full:.0f}s,"
         f" saved {saved:.0f}s\n"
@@ -423,9 +490,8 @@ def summary(replay: Replay) -> str:
         f" keying {keying:.0f}s\n"
         f"saved after refresh and keying {saved - refresh - keying:.0f}s,"
         f" after rebuild too {saved - refresh - keying - rebuild:.0f}s\n"
-        f"misses: {', '.join(misses) or 'none'}\n"
-        "stale tests passed but the suite failed:"
-        f" {', '.join(flagged) or 'none'}\n"
+        f"execution due to uncertainty: {'; '.join(uncertain) or 'none'}\n"
+        f"case comparison: {'; '.join(differences) or 'agree'}\n"
         "slowest keyed files:\n"
         f"{''.join(map(_slow_line, slowest(replayed)))}"
     )

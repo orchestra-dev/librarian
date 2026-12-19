@@ -4,10 +4,10 @@ lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.keys import Key
 from librarian.core.tree import classify, file_tree
 from tests.support import repo_path, symbol
 from tools.replay_report import (
+    Comparison,
     Cost,
     Options,
     Replay,
@@ -15,29 +15,90 @@ from tools.replay_report import (
     Skipped,
     Stopped,
     Timings,
-    chosen,
+    compare,
     cost_line,
-    failed_tests,
     file_seconds,
-    missed,
     node_id,
     options,
-    passing,
     suite_files,
     summary,
-    unsafe,
 )
+from tools.replay_results import CaseResult, Outcome, Suite
 
 A: Final = "tests/test_a.py::test_one"
 B: Final = "tests/test_a.py::test_two"
 C: Final = "tests/test_b.py::test_three"
-OUTPUT: Final = """....F
-=========================== short test summary info ============================
-FAILED tests/test_a.py::test_one - AssertionError: assert 1 == 2
-FAILED tests/test_a.py::test_two[x::y] - assert False
-ERROR tests/test_b.py - ImportError: no module
-2 failed, 3 passed, 1 error in 0.10s
-"""
+
+
+def _case(node: str, function: str, outcome: Outcome | None) -> CaseResult:
+    return CaseResult(node=node, function=function, outcome=outcome)
+
+
+def test_case_comparison_finds_stale_and_missing_when_selection_already_fails() -> (
+    None
+):
+    fails = _case(A, A, outcome=Outcome.FAILED)
+    quote = f"{B}[x::y]"
+    full = Suite(
+        cases=FrozenList((
+            fails,
+            _case(quote, B, outcome=Outcome.FAILED),
+            _case(f"{B}[other]", B, outcome=Outcome.PASSED),
+            _case(C, C, outcome=Outcome.PASSED),
+        ))
+    )
+    found = compare(
+        full,
+        repeated=full,
+        ran=Suite(cases=FrozenList((fails,))),
+        reused=FrozenList((
+            _case(quote, B, outcome=Outcome.PASSED),
+            _case(f"{B}[other]", B, outcome=Outcome.PASSED),
+        )),
+    )
+    assert found.stale == (quote,)
+    assert found.missing == (C,)
+    assert found.incomparable == ()
+
+
+def test_unstable_and_unreported_cases_do_not_claim_a_correctness_failure() -> (
+    None
+):
+    passed = _case(A, A, outcome=Outcome.PASSED)
+    failed = _case(A, A, outcome=Outcome.FAILED)
+    unknown = _case(B, B, outcome=None)
+    found = compare(
+        Suite(cases=FrozenList((passed, unknown))),
+        repeated=Suite(cases=FrozenList((failed, unknown))),
+        ran=Suite(cases=FrozenList((passed, unknown))),
+        reused=FrozenList(),
+    )
+    assert found.flaky == (A,)
+    assert found.incomparable == (B,)
+    assert found.stale == found.missing == ()
+
+
+def test_case_comparison_reports_removed_cases_when_the_plan_still_reuses_them() -> (
+    None
+):
+    full = Suite(cases=FrozenList((_case(A, A, outcome=Outcome.PASSED),)))
+    found = compare(
+        full,
+        repeated=full,
+        ran=full,
+        reused=FrozenList((_case(B, B, outcome=Outcome.PASSED),)),
+    )
+    assert found.unexpected == (B,)
+
+
+def test_execution_with_an_already_reusable_matching_case_is_redundant() -> (
+    None
+):
+    passed = _case(A, A, outcome=Outcome.PASSED)
+    full = Suite(cases=FrozenList((passed,)))
+    found = compare(full, repeated=full, ran=full, reused=FrozenList((passed,)))
+    assert found.redundant == (A,)
+    assert found.stale == found.incomparable == ()
 
 
 def _replayed(
@@ -60,7 +121,11 @@ def _replayed(
         full_seconds=10.0,
         timings=Timings(rebuild=3.0, refresh=1.0, keying=0.5),
         failed=failures,
-        missed=FrozenOrderedSet(missed),
+        comparison=Comparison(missing=FrozenList(missed)),
+        fresh=Suite(cases=FrozenList()),
+        executed=Suite(cases=FrozenList()),
+        reused=FrozenList(),
+        uncertain=FrozenOrderedDict(),
         keyed_files=FrozenOrderedDict((
             (PurePosixPath("tests/test_0.py"), 1.5),
         )),
@@ -108,48 +173,6 @@ def test_a_node_id_names_a_test_function_as_pytest_does() -> None:
     )
 
 
-def test_tests_run_when_unkeyed_or_their_key_differs_from_their_pass() -> None:
-    keys = FrozenOrderedDict[str, Key | None]((
-        (A, Key("1")),
-        (B, Key("2")),
-        (C, Key("3")),
-        ("tests/test_c.py", None),
-    ))
-    passed = FrozenOrderedDict[str, Key](((A, Key("1")), (B, Key("old"))))
-    assert chosen(keys, passed=passed) == FrozenOrderedSet((
-        B,
-        C,
-        "tests/test_c.py",
-    ))
-
-
-def test_a_pass_keeps_the_new_key_and_a_failure_drops_it() -> None:
-    passed = FrozenOrderedDict[str, Key](((A, Key("1")), (B, Key("2"))))
-    rekeyed = FrozenOrderedDict[str, Key](((B, Key("new")), (C, Key("3"))))
-    assert passing(
-        passed, rekeyed=rekeyed, failed=FrozenOrderedSet(("tests/test_b.py",))
-    ) == (FrozenOrderedDict(((A, Key("1")), (B, Key("new")))))
-
-
-def test_failed_tests_come_from_the_short_summary_without_parameters() -> None:
-    assert failed_tests(OUTPUT) == FrozenOrderedSet((A, B, "tests/test_b.py"))
-
-
-def test_a_failure_the_stale_tests_did_not_run_is_missed() -> None:
-    failed = FrozenOrderedSet((A, C, "tests/test_c.py"))
-    ran = FrozenOrderedSet(("tests/test_b.py", B))
-    assert missed(failed, ran=ran) == FrozenOrderedSet((A, "tests/test_c.py"))
-
-
-def test_a_commit_is_unsafe_when_the_stale_tests_pass_but_the_suite_fails() -> (
-    None
-):
-    assert unsafe(_replayed("aaaaaaaaa", 1, (A,), (A,)))
-    assert unsafe(_replayed("aaaaaaaaa", 0, (A,), (A,), keyed_status=5))
-    assert not unsafe(_replayed("aaaaaaaaa", 1, (A,), (), keyed_status=1))
-    assert not unsafe(_replayed("aaaaaaaaa", 1, (), ()))
-
-
 def test_the_cost_is_the_median_of_each_side_over_whole_pairs() -> None:
     cost = Cost(
         plain=FrozenList((10.0, 9.0, 11.0, 30.0)),
@@ -183,14 +206,21 @@ def test_summary_tallies_runs_times_and_misses() -> None:
     )
     assert summary(replay) == (
         "replayed 3 commits, skipped 1, out of budget before eeeeeee\n"
-        "tests run by keys: 7 of 12, median 2 of 4 per commit\n"
+        "selectors run by keys: 7 of 12, median 2 of 4 per commit\n"
         "pytest time: keyed 6s, full 30s, saved 24s\n"
         "index: rebuild 9s, refresh 3s, keying 2s\n"
         "saved after refresh and keying 20s, after rebuild too 10s\n"
-        "misses: ccccccc tests/test_y.py\n"
-        "stale tests passed but the suite failed: aaaaaaa, ccccccc\n"
+        "execution due to uncertainty: none\n"
+        "case comparison: ccccccc missing [tests/test_y.py]\n"
         "slowest keyed files:\n"
         "  tests/test_0.py: keyed 4s over 3 runs, full 6s\n"
+    )
+
+
+def test_summary_explains_why_history_stopped_without_a_comparison() -> None:
+    replay = Replay(stopped=Stopped(reason="out of budget in fresh runs"))
+    assert summary(replay) == (
+        "replayed 0 commits, skipped 0, out of budget in fresh runs\n"
     )
 
 

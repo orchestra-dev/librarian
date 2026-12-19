@@ -1,4 +1,4 @@
-from tools.replay.program import main
+from tools.replay.cli import main
 
 if __name__ == "__main__":
     raise SystemExit(main())
