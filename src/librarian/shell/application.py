@@ -76,6 +76,7 @@ from librarian.core.keys import (
     KEY_FORMAT,
     IndexBehind,
     Indexed,
+    IndexerMissing,
     KeyingRefused,
     NoIndex,
     Opened,
@@ -589,6 +590,11 @@ class Notification(Enum):
     SKIP = "skip"
 
 
+class Discovery(Enum):
+    ENCLOSING = "enclosing"
+    ROOT = "root"
+
+
 @final
 @stateful
 class Librarian:
@@ -605,42 +611,45 @@ class Librarian:
 
     @classmethod
     def at(
-        cls, start: Path, *, environment: EnvironmentVariables
+        cls,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
+        discovery: Discovery = Discovery.ENCLOSING,
     ) -> Librarian | None:
-        match Checkout.at(start, environment=environment):
-            case None:
-                return None
-            case checkout:
-                override = environment.get(DB_ENV)
-                path = checkout.graph_database(override)
-                tree = TrackedTree.of(checkout.repository)
-                return cls(
-                    checkout=checkout,
-                    collection_error=(
-                        Miscollected(
-                            reason="Unset PYTEST_ADDOPTS before computing test keys"
-                        )
-                        if environment.get("PYTEST_ADDOPTS") is not None
-                        else None
-                    ),
-                    holds=HoldStore(path=checkout.holds_database(override)),
-                    graph=GraphStore.open(path),
-                    notes=RecordingNotes(repository=checkout.repository),
-                    outcomes=outcomes_at(
-                        checkout.repository, environment=environment
-                    ),
-                    index=IndexFiles.beside(
-                        path,
-                        override=environment.get(INDEX_ENV),
-                        cache=dependency_cache(environment),
-                    ),
-                    indexer=ProcessIndexer.beside(
-                        path,
-                        installs=indexer_cache(environment),
-                        venv=tree.venv,
-                    ),
-                    tree=tree,
+        checkout = Checkout.at(start, environment=environment)
+        if checkout is None or (
+            discovery is Discovery.ROOT and not checkout.is_root(start)
+        ):
+            return None
+        override = environment.get(DB_ENV)
+        path = checkout.graph_database(override)
+        tree = TrackedTree.of(checkout.repository)
+        return cls(
+            checkout=checkout,
+            collection_error=(
+                Miscollected(
+                    reason="Unset PYTEST_ADDOPTS before computing test keys"
                 )
+                if environment.get("PYTEST_ADDOPTS") is not None
+                else None
+            ),
+            holds=HoldStore(path=checkout.holds_database(override)),
+            graph=GraphStore.open(path),
+            notes=RecordingNotes(repository=checkout.repository),
+            outcomes=outcomes_at(checkout.repository, environment=environment),
+            index=IndexFiles.beside(
+                path,
+                override=environment.get(INDEX_ENV),
+                cache=dependency_cache(environment),
+            ),
+            indexer=ProcessIndexer.beside(
+                path,
+                installs=indexer_cache(environment),
+                venv=tree.venv,
+            ),
+            tree=tree,
+        )
 
     def relative(self, path: PurePath) -> str:
         return self.checkout.relative(path) or str(path)
@@ -814,15 +823,15 @@ class Librarian:
         )
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        _ = self.build_index()
+        plan = self.build_index()
         match self._holding():
             case InvalidPath() as invalid:
-                return ClaimResult(
-                    granted=FrozenList(),
-                    conflicts=FrozenList(),
-                    error=str(invalid),
-                )
+                return replace(_NOTHING, error=str(invalid))
             case opened:
+                if plan.commands and (
+                    problem := self._unindexed(opened.session, plan=plan)
+                ):
+                    return replace(_NOTHING, error=str(problem))
                 return self._tested(
                     self._held(agent, terms=terms, opened=opened),
                     snapshot=opened.session,
@@ -1025,15 +1034,18 @@ class Librarian:
                     declared, checkout=self.checkout, value=value
                 )
 
-    def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
-        refused = unindexed(
+    def _unindexed(
+        self, snapshot: Snapshot, *, plan: IndexPlan
+    ) -> NoIndex | IndexerMissing | IndexBehind | None:
+        return unindexed(
             snapshot.pins.index,
-            planned=_index_plan(self).commands,
+            planned=plan.commands,
             last=self.index.last_build(),
-        )
-        return refused or self._pinned(snapshot)
+        ) or self._index_behind(snapshot.files)
 
-    def _pinned(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
+    def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
+        if problem := self._unindexed(snapshot, plan=_index_plan(self)):
+            return problem
         locked = self._locked()
         wanted = self._dependencies()
         graph = applying(read_lock_graph(self._lockfile()))
@@ -1048,8 +1060,7 @@ class Librarian:
             is not None
         )
         return (
-            self._index_behind(snapshot.files)
-            or interpreter_lags(snapshot.pins)
+            interpreter_lags(snapshot.pins)
             or dependency_refused(
                 wanted,
                 indexes=self.index.dependency_indexes(wanted),

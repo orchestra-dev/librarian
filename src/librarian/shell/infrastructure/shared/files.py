@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from fcntl import LOCK_EX, flock
 from functools import partial
 from pathlib import Path
-from typing import Final, Never
+from typing import Final
 lazy from collections.abc import Callable, Generator, Iterable
 lazy from os import stat_result
 lazy from typing import BinaryIO
@@ -89,14 +89,29 @@ def cache_home(environment: EnvironmentVariables) -> Path:
     return Path(environment.get(CACHE_ENV) or str(Path.home() / HOME_CACHE))
 
 
+def ensure_directory(path: Path) -> None:
+    value(run(threaded(partial(path.mkdir, exist_ok=True))))
+
+
+def ensure_parents(path: Path) -> None:
+    value(run(threaded(partial(path.mkdir, parents=True, exist_ok=True))))
+
+
 @effect
-async def _open_lock(lock: Path) -> Result[BinaryIO, Never]:
-    _ = await threaded(partial(lock.parent.mkdir, parents=True, exist_ok=True))
-    return await threaded(partial(lock.open, "ab"))
+async def directories_below(root: Path, target: Path) -> Ok[None]:
+    relative = target.relative_to(root)
+    for parent in reversed(relative.parents[:-1]):
+        _ = await threaded(partial((root / parent).mkdir, exist_ok=True))
+    _ = await threaded(partial(target.mkdir, exist_ok=True))
+    return Ok(None)
+
+
+def worktree_state(workdir: Path, *, git_dir: Path, path: Path) -> None:
+    value(run(threaded(workdir.stat) >> directories_below(git_dir, path)))
 
 
 def open_lock(lock: Path) -> BinaryIO:
-    return value(run(_open_lock(lock)))
+    return value(run(threaded(partial(lock.open, "ab"))))
 
 
 @contextmanager

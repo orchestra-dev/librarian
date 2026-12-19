@@ -1,21 +1,86 @@
+from enum import Enum, auto
 from pathlib import Path, PurePosixPath
+from shutil import rmtree
 
+import pytest
 from pygit2 import Repository
-from std.collections import FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import blob_id
 from librarian.core.hermetic import Scratch, tree_run
 from librarian.core.tree import FileTree
 from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.index import IndexFiles
 from librarian.shell.infrastructure.trees import TrackedTree
-from tests.support import commit, init, stage, unrelated_branch, write_file
+from tests.support import (
+    add_worktree,
+    commit,
+    init,
+    stage,
+    unrelated_branch,
+    write_file,
+)
 
 
 def _checkout(repo: Path) -> Checkout:
     found = Checkout.at(repo, environment=FrozenOrderedDict[str, str]())
     assert found is not None
     return found
+
+
+class Removal(Enum):
+    CHECKOUT = auto()
+    PRUNED = auto()
+
+
+def _remove_worktree(
+    repo: Path, *, checkout: Checkout, removal: Removal
+) -> None:
+    state = checkout.graph_database(None).parent
+    rmtree(checkout.root)
+    if removal is Removal.PRUNED:
+        Repository(repo).lookup_worktree("linked").prune()
+    else:
+        rmtree(state)
+    assert state.parent.exists() == (removal is Removal.CHECKOUT)
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("removal", FrozenList(Removal))
+def test_delayed_writers_cannot_restore_a_removed_worktree(
+    repo: Path, removal: Removal
+) -> None:
+    linked = repo / "linked"
+    add_worktree(repo, "linked", linked)
+    checkout = _checkout(linked)
+    tree = TrackedTree.of(checkout.repository)
+    database = checkout.graph_database(None)
+    index = IndexFiles.beside(database, override=None, cache=repo / "cache")
+    _ = tree.synced()
+    assert not index.busy()
+    _remove_worktree(repo, checkout=checkout, removal=removal)
+    with pytest.raises(FileNotFoundError):
+        _ = checkout.graph_database(None)
+    with pytest.raises(FileNotFoundError):
+        _ = tree.synced()
+    with pytest.raises(FileNotFoundError):
+        _ = index.busy()
+    assert not database.parent.exists()
+    assert database.parent.parent.exists() == (removal is Removal.CHECKOUT)
+    assert not linked.exists()
+
+
+def test_explicit_state_paths_can_create_their_parents(repo: Path) -> None:
+    custom = repo / "elsewhere" / "db" / "graph.db"
+    override = repo / "other" / "nested" / "index.scip"
+    assert _checkout(repo).graph_database(str(custom)) == custom
+    assert custom.parent.is_dir()
+    index = IndexFiles.beside(
+        custom, override=str(override), cache=repo / "cache"
+    )
+    assert not index.busy()
+    assert override.parent.is_dir()
 
 
 def test_changes_since_a_commit_come_from_the_diff_of_the_trees(

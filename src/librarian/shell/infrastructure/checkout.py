@@ -46,11 +46,13 @@ from librarian.core.tree import (
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     common_git_dir,
+    ensure_parents,
     lstat_all,
     read_all,
     read_optional,
     resolved,
     stat_all,
+    worktree_state,
 )
 lazy from librarian.core.codemap import NoMergeBase
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -108,12 +110,6 @@ def _revision_blob(repository: Repository, spec: str) -> bytes | None:
     return found.data if isinstance(found, Blob) else None
 
 
-def _database(git_dir: Path, *, override: str | None) -> Path:
-    path = Path(override) if override else git_dir / STATE_DIR / DATABASE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
     return repository.merge_base(base, repository.head.target)
 
@@ -148,11 +144,23 @@ class Checkout:
     def _shared_dir(self) -> Path:
         return common_git_dir(Path(self.repository.path))
 
+    def is_root(self, start: Path) -> bool:
+        return self.root == resolved(start)
+
+    def _database(self, git_dir: Path, *, override: str | None) -> Path:
+        if override:
+            path = Path(override)
+            ensure_parents(path.parent)
+            return path
+        state = git_dir / STATE_DIR
+        worktree_state(self.root, git_dir=git_dir, path=state)
+        return state / DATABASE
+
     def holds_database(self, override: str | None) -> Path:
-        return _database(self._shared_dir(), override=override)
+        return self._database(self._shared_dir(), override=override)
 
     def graph_database(self, override: str | None) -> Path:
-        return _database(Path(self.repository.path), override=override)
+        return self._database(Path(self.repository.path), override=override)
 
     def relative(self, path: PurePath) -> str | None:
         found = _relative(self.root, path)

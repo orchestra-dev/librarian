@@ -290,6 +290,35 @@ def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:
     assert not found.who_owns(repo_path("caller.py"))
 
 
+def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
+    worktree = FakeWorktree(ROOT, FILES)
+    stored = _billing_contents()
+    old = replace(stored, meta=replace(stored.meta, commands=INDEX))
+    index = FakeIndex(
+        stored=old, failed=FailedBuild(commit="0", commands=INDEX)
+    )
+    found = _librarian(worktree, index, INDEX)
+    worktree.write(P, BODY_EDIT)
+    result = _claim(found, "a", Aspect.SIGNATURE, TOTAL)
+    assert result.error == "the index is behind the checkout at billing.py"
+    assert not result.granted
+    assert not found.held(AGENT_A)
+
+
+def test_an_unavailable_index_cannot_grant_a_claim() -> None:
+    index = FakeIndex(
+        stored=NO_CONTENTS,
+        presence=IndexPresence.MISSING,
+        failed=FailedBuild(commit="0", commands=INDEX),
+    )
+    found = _librarian(FakeWorktree(ROOT, FILES), index, INDEX)
+    result = _claim(found, "a", Aspect.BODY, TOTAL)
+    assert (
+        result.error == "the pinned indexers did not index this checkout: index"
+    )
+    assert not found.held(AGENT_A)
+
+
 def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
     worktree, found = _billing()
     assert _claim(found, "a", Aspect.SIGNATURE, TOTAL).ok

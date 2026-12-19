@@ -13,7 +13,9 @@ from std.result import Err, Ok, catching, raised, value
 
 from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
 from librarian.shell.infrastructure.shared.files import (
+    STATE_DIR,
     common_git_dir,
+    directories_below,
     read_optional,
 )
 from librarian.shell.runtime import run
@@ -59,13 +61,9 @@ def read_plan(path: Path) -> OutcomePlan:
     return _validate_keys(plan.value)
 
 
-def _receipt(repository: Repository, plan: OutcomePlan) -> Path:
-    revision = outcome_oid(plan.commit)
+def _receipt(git_dir: Path, plan: OutcomePlan) -> Path:
     return (
-        common_git_dir(Path(repository.path))
-        / "librarian"
-        / "outcome-plans-v1"
-        / str(revision)
+        git_dir / STATE_DIR / "outcome-plans-v1" / str(outcome_oid(plan.commit))
     )
 
 
@@ -81,13 +79,22 @@ def attest_plan(repository: Repository, plan: OutcomePlan) -> None:
         raise InvalidPlanError(
             reason="the plan must describe the checked-out revision"
         )
-    path = _receipt(repository, _validate_keys(plan))
-    value(run(_write_receipt(path, fingerprint=_fingerprint(plan))))
+    git_dir = common_git_dir(Path(repository.path))
+    path = _receipt(git_dir, _validate_keys(plan))
+    value(
+        run(
+            _write_receipt(
+                path, git_dir=git_dir, fingerprint=_fingerprint(plan)
+            )
+        )
+    )
 
 
 @effect
-async def _write_receipt(path: Path, *, fingerprint: bytes) -> Ok[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)
+async def _write_receipt(
+    path: Path, *, git_dir: Path, fingerprint: bytes
+) -> Ok[None]:
+    _ = await directories_below(git_dir, path.parent)
     with TemporaryDirectory(dir=path.parent) as folder:
         written = Path(folder) / "plan"
         raised(await write_bytes(written, fingerprint))
@@ -96,4 +103,5 @@ async def _write_receipt(path: Path, *, fingerprint: bytes) -> Ok[None]:
 
 
 def plan_is_attested(repository: Repository, plan: OutcomePlan) -> bool:
-    return read_optional(_receipt(repository, plan)) == _fingerprint(plan)
+    git_dir = common_git_dir(Path(repository.path))
+    return read_optional(_receipt(git_dir, plan)) == _fingerprint(plan)

@@ -109,6 +109,8 @@ from librarian.core.symbols import Span
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
+    ensure_directory,
+    ensure_parents,
     open_lock,
     read_all,
     read_optional,
@@ -744,12 +746,7 @@ def _clean_tree(path: Path) -> None:
 @contextmanager
 def _staging(target: Path) -> Generator[Path]:
     staging = raised(
-        run(
-            threaded(partial(target.parent.mkdir, parents=True, exist_ok=True))
-            >> allocate_directory(
-                prefix=f".{target.name}-", inside=target.parent
-            )
-        )
+        run(allocate_directory(prefix=f".{target.name}-", inside=target.parent))
     )
     try:
         yield staging
@@ -785,6 +782,7 @@ class SharedInstalls:
         name = PurePosixPath(spec.name).name
         target = self.path / name / spec.version
         if not value(run(threaded(target.is_dir))):
+            ensure_parents(target.parent)
             with _staging(target) as staging:
                 self.install(spec, staging)
                 _published(staging, target)
@@ -899,7 +897,7 @@ class ProcessIndexer:
     ) -> None:
         checkout = resolved(source)
         link = self.workdir / CHECKOUT_LINK
-        self.workdir.mkdir(parents=True, exist_ok=True)
+        ensure_directory(self.workdir)
         link.unlink(missing_ok=True)
         link.symlink_to(checkout, target_is_directory=True)
         config = pyright_config(
@@ -1179,6 +1177,7 @@ class DependencyIndexes:
             ),
         )
         entry = self._entry(indexed)
+        ensure_parents(entry)
         with waiting(entry / LOCK):
             return (
                 indexed
@@ -1274,6 +1273,8 @@ class IndexFiles:
         cls, database: Path, *, override: str | None, cache: Path
     ) -> IndexFiles:
         path = Path(override) if override else database.with_name("index.scip")
+        if override:
+            ensure_parents(path.parent)
         documents = database.with_suffix(".scip-documents.db")
         return cls(
             path=path,

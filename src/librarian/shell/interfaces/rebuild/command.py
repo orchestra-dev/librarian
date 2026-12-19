@@ -6,7 +6,7 @@ lazy from collections.abc import Iterable
 
 from std.collections import FrozenList
 
-from librarian.shell.application import Librarian
+from librarian.shell.application import Discovery, Librarian
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
@@ -27,6 +27,14 @@ class Opener(Protocol):
     ) -> Application | None: ...
 
 
+def _at_root(
+    start: Path, *, environment: EnvironmentVariables
+) -> Application | None:
+    return Librarian.at(
+        start, environment=environment, discovery=Discovery.ROOT
+    )
+
+
 def _rebuild(
     root: Path, *, environment: EnvironmentVariables, open_application: Opener
 ) -> int:
@@ -42,7 +50,7 @@ def main(
     arguments: Iterable[str] | None = None,
     *,
     environment: EnvironmentVariables = os.environ,
-    open_application: Opener = Librarian.at,
+    open_application: Opener = _at_root,
 ) -> int:
     match FrozenList(arguments if arguments is not None else sys.argv):
         case [_, root]:

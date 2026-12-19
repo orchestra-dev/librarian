@@ -151,8 +151,10 @@ class FakeLauncher:
 
 
 def _files(tmp_path: Path) -> IndexFiles:
+    output = tmp_path / "out"
+    output.mkdir(exist_ok=True)
     return IndexFiles(
-        path=tmp_path / "out" / "index.scip",
+        path=output / "index.scip",
         cache=DependencyIndexes(path=tmp_path / "deps"),
     )
 
@@ -267,7 +269,6 @@ def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
 
 def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     assert files.meta() == NO_CONTENTS.meta
     meta = files.write_meta(
@@ -286,7 +287,6 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
 
 def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     data = _stored_meta()
     _ = files.paths.meta_path.write_bytes(data)
@@ -309,7 +309,6 @@ def test_a_reader_recovers_after_metadata_damage_or_removal(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     data = _stored_meta()
     _ = files.paths.meta_path.write_bytes(data)
@@ -325,7 +324,6 @@ def test_a_reader_recovers_after_metadata_damage_or_removal(
 
 def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     meta = files.write_meta(
         "abc",
         commands=("index",),
@@ -337,7 +335,6 @@ def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
 
 def test_meta_that_does_not_decode_counts_as_no_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     _ = files.paths.meta_path.write_bytes(b'{"commit": "abc", "files": []}')
     assert files.built() is None
@@ -347,7 +344,6 @@ def test_meta_that_does_not_decode_counts_as_no_index(tmp_path: Path) -> None:
 def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     files = _files(tmp_path)
     assert files.contents() == NO_CONTENTS
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     meta = files.write_meta(
         "abc",
@@ -365,7 +361,6 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
 def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     database = tmp_path / "documents.db"
     files = replace(_files(tmp_path), documents_db=database)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(ONE)
     log = CallLog()
 
@@ -395,7 +390,6 @@ def test_reloading_leaves_an_older_readers_documents_intact(
 ) -> None:
     database = tmp_path / "documents.db"
     files = replace(_files(tmp_path), documents_db=database)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(ONE)
     with connect(database) as old:
         _ = old.executescript(
@@ -422,7 +416,6 @@ def test_an_unreadable_document_cache_still_loads_the_index(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     database = tmp_path / "damaged.db"
     _ = database.write_bytes(b"invalid SQLite database")
@@ -593,7 +586,6 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    files.path.parent.mkdir()
     _ = files.path.write_bytes(ONE)
     failed = files.build(
         _project(tmp_path),
