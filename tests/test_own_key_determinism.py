@@ -157,7 +157,7 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     keys = Keys.opened(librarian)
     assert isinstance(keys, Keys)
     sample = _sample(keys)
-    found = keys.unit_keys(sample.values())
+    found = keys.static_unit_keys(sample.values())
     return FrozenOrderedDict(
         (label, entry(found, unit)) for label, unit in sample.items()
     )

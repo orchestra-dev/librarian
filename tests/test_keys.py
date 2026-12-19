@@ -458,6 +458,6 @@ def test_a_unit_key_hashes_one_canonical_document() -> None:
     read = _read_document()
     pinned = f'{{"key_format":"{KEY_FORMAT}","librarian":"0.1.0","python":null,"interpreter":null,"indexers":[{{"name":"indexer","version":"1"}}],"index":{{}}}}'
     pins = sha256(pinned.encode()).hexdigest()
-    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
+    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null,"execution":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()
     assert unit_key(UNIT, reads=FrozenList((Key(read),)), pins=PINS) == expected

@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
 from importlib.resources import as_file, files
@@ -7,8 +8,8 @@ from pathlib import Path, PurePosixPath
 from shlex import split
 from shutil import copyfile, rmtree
 from stat import S_ISLNK, S_ISREG, S_IXUSR
-from subprocess import SubprocessError
-from typing import Final, assert_never, final
+from subprocess import CalledProcessError, SubprocessError
+from typing import Final, final
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from os import stat_result
 
@@ -28,10 +29,16 @@ from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.hermetic import (
+    PYTEST,
+    TRACKED_PYTEST,
     EnvironmentFailed,
+    Isolation,
+    PytestProfile,
+    PytestResult,
     Scratch,
     TreeRun,
     Unrunnable,
+    pytest_limitation,
     tree_run,
 )
 from librarian.core.indexers import (
@@ -53,6 +60,7 @@ from librarian.shell.infrastructure.shared.files import (
     worktree_state,
 )
 from librarian.shell.infrastructure.shared.processes import (
+    EnvironmentMode,
     Process,
     ProcessOutput,
     Start,
@@ -70,6 +78,20 @@ EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
+BWRAP: Final = "/usr/bin/bwrap"
+NAMESPACES: Final = FrozenList((
+    BWRAP,
+    "--unshare-net",
+    "--unshare-ipc",
+    "--unshare-pid",
+    "--die-with-parent",
+    "--new-session",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+))
+SYSTEM_MOUNTS: Final = ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache")
 
 
 class _Purpose(Enum):
@@ -201,7 +223,96 @@ def _scratch(runs: Path) -> Generator[Scratch]:
 
 
 def _clean(folder: Path) -> None:
-    value(run(threaded(partial(rmtree, folder, ignore_errors=True))))
+    _ = run(threaded(partial(rmtree, folder), catching=FileNotFoundError))
+
+
+def _python_homes(python: Path) -> Iterator[str]:
+    yield str(resolved(python).parent.parent)
+    if isinstance(
+        linked := run(threaded(python.readlink, catching=OSError)), Ok
+    ):
+        yield str((python.parent / linked.value).parent.parent)
+
+
+def _runtime_mounts(found: TreeRun, *, python: Path) -> Iterator[str]:
+    plugin = found.environment.get("PYTHONPATH")
+    paths = FrozenOrderedSet((
+        str(found.root),
+        str(python.parent.parent),
+        *_python_homes(python),
+        *((plugin,) if plugin is not None else ()),
+    ))
+    yield from (
+        flag for path in SYSTEM_MOUNTS for flag in ("--ro-bind-try", path, path)
+    )
+    yield from (
+        flag
+        for path in paths
+        if path != "/"
+        for flag in ("--ro-bind", path, path)
+    )
+
+
+def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
+    if found.requested.isolation is Isolation.TRACKED_TREE:
+        return found
+    python, *_ = found.command
+    writable = str(scratch.home.parent)
+    prefix = FrozenList((
+        *NAMESPACES,
+        *_runtime_mounts(found, python=Path(python)),
+        "--bind",
+        writable,
+        writable,
+        "--chdir",
+        str(found.root),
+        "--",
+    ))
+    probe = catching(OSError, SubprocessError)(start)(
+        Process(
+            arguments=FrozenList((
+                *prefix,
+                python,
+                "-I",
+                "-S",
+                "-c",
+                "pass",
+            )),
+            cwd=Path(found.root),
+            environment=found.environment,
+            output=ProcessOutput.SILENT,
+            environment_mode=EnvironmentMode.EXACT,
+        )
+    )
+    if isinstance(probe, Err):
+        return found
+    return replace(
+        found,
+        command=FrozenList((*prefix, *found.command)),
+        isolation=Isolation.NAMESPACES,
+        limitation=pytest_limitation(
+            found.requested, isolation=Isolation.NAMESPACES
+        ),
+    )
+
+
+def _executed(
+    found: TreeRun, *, arguments: Iterable[str], start: Start
+) -> PytestResult | EnvironmentFailed:
+    process = Process(
+        arguments=FrozenList((*found.command, *arguments)),
+        cwd=Path(found.root),
+        environment=found.environment,
+        output=ProcessOutput.SILENT,
+        environment_mode=EnvironmentMode.EXACT,
+    )
+    match catching(OSError, CalledProcessError)(start)(process):
+        case Ok():
+            return PytestResult(exit_code=0, limitation=found.limitation)
+        case Err(error=CalledProcessError(returncode=status)):
+            return PytestResult(exit_code=status, limitation=found.limitation)
+        case _:
+            return EnvironmentFailed(command=PYTEST)
 
 
 @final
@@ -245,6 +356,7 @@ class TrackedTree:
                 cwd=self.path,
                 environment=FrozenOrderedDict(),
                 output=ProcessOutput.CAPTURE,
+                environment_mode=EnvironmentMode.EXACT,
             )
         )
         return (
@@ -305,7 +417,7 @@ class TrackedTree:
         )
 
     def _synced(self, purpose: _Purpose) -> TreeSync | EnvironmentFailed:
-        known = self._known()
+        known = self._projection(purpose)
         if not known:
             _clean(self.root)
         ensure_directory(self.root)
@@ -333,7 +445,7 @@ class TrackedTree:
         placed = kept | FrozenOrderedDict(
             (str(each.path), each.stamp) for each in changed
         )
-        if gone or changed:
+        if purpose is _Purpose.KEY and (gone or changed):
             self._recorded(placed)
         if failed := self._prepare(
             _environment_inputs(placed), purpose=purpose
@@ -342,16 +454,24 @@ class TrackedTree:
         return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
 
     def synced(self) -> TreeSync | EnvironmentFailed:
-        return self._locked(_Purpose.KEY)
+        with self._lock():
+            return self._synced(_Purpose.KEY)
 
-    def _locked(self, purpose: _Purpose) -> TreeSync | EnvironmentFailed:
+    @contextmanager
+    def _lock(self) -> Generator[None]:
         worktree_state(
             Path(self.repository.workdir),
             git_dir=resolved(Path(self.repository.path)),
             path=self.path,
         )
         with waiting(self.path / "tree.lock"):
-            return self._synced(purpose)
+            yield
+
+    def _projection(self, purpose: _Purpose) -> OrderedMapping[str, str]:
+        if purpose is _Purpose.KEY:
+            return self._known()
+        value(run(threaded(partial(self._manifest.unlink, missing_ok=True))))
+        return FrozenOrderedDict()
 
     def _prepare(
         self, inputs: bytes | None, *, purpose: _Purpose
@@ -380,28 +500,48 @@ class TrackedTree:
         return None
 
     @contextmanager
-    def run(self) -> Generator[TreeRun | Unrunnable]:
-        match ready := self._locked(_Purpose.RUN):
-            case TreeSync():
-                venv = self.venv
-                with (
-                    _scratch(self.path / "runs") as scratch,
-                    as_file(files(PLUGINS)) as plugins,
-                ):
-                    yield tree_run(
-                        PurePosixPath(self.root),
-                        venv=PurePosixPath(venv),
-                        scratch=scratch,
-                        plugins=PurePosixPath(plugins)
-                        if value(
-                            run(threaded(partial(_has_hypothesis, venv.glob)))
-                        )
-                        else None,
-                    )
-            case EnvironmentFailed() as failed:
-                yield failed
-            case _:
-                assert_never(ready)
+    def run(
+        self, *, profile: PytestProfile = TRACKED_PYTEST
+    ) -> Generator[TreeRun | Unrunnable]:
+        with (
+            self._lock(),
+            self._prepared(
+                self._synced(_Purpose.RUN), profile=profile
+            ) as found,
+        ):
+            yield found
+
+    @contextmanager
+    def _prepared(
+        self, ready: TreeSync | EnvironmentFailed, *, profile: PytestProfile
+    ) -> Generator[TreeRun | Unrunnable]:
+        if isinstance(ready, EnvironmentFailed):
+            yield ready
+            return
+        with (
+            _scratch(self.path / "runs") as scratch,
+            as_file(files(PLUGINS)) as plugins,
+        ):
+            found = tree_run(
+                PurePosixPath(ready.root),
+                venv=PurePosixPath(self.venv),
+                scratch=scratch,
+                plugins=PurePosixPath(plugins)
+                if value(
+                    run(threaded(partial(_has_hypothesis, self.venv.glob)))
+                )
+                else None,
+                profile=profile,
+            )
+            yield _sandbox(found, scratch=scratch, start=self.start)
+
+    def pytest(
+        self, arguments: Iterable[str], *, profile: PytestProfile
+    ) -> PytestResult | Unrunnable:
+        with self.run(profile=profile) as found:
+            if isinstance(found, EnvironmentFailed):
+                return found
+            return _executed(found, arguments=arguments, start=self.start)
 
 
 @catching(ValidationError)

@@ -2,7 +2,7 @@ from asyncio import create_subprocess_exec
 from enum import Enum, auto
 from locale import getpreferredencoding
 from os import environ
-from subprocess import PIPE, CalledProcessError
+from subprocess import DEVNULL, PIPE, CalledProcessError
 from typing import Final, final
 lazy from collections.abc import Callable
 lazy from pathlib import Path
@@ -13,6 +13,7 @@ from std.record import record
 from std.result import Ok, value
 
 from librarian.shell.runtime import run
+lazy from librarian.shell.process_environment import ProcessEnvironment
 
 DIAGNOSTIC_FD: Final = 2
 
@@ -21,6 +22,13 @@ DIAGNOSTIC_FD: Final = 2
 class ProcessOutput(Enum):
     CAPTURE = auto()
     DIAGNOSTIC = auto()
+    SILENT = auto()
+
+
+@final
+class EnvironmentMode(Enum):
+    INHERITED = auto()
+    EXACT = auto()
 
 
 @final
@@ -30,9 +38,12 @@ class Process:
     cwd: Path
     environment: FrozenOrderedDict[str, str]
     output: ProcessOutput
+    environment_mode: EnvironmentMode = EnvironmentMode.INHERITED
 
     @property
     def stdout(self) -> int:
+        if self.output is ProcessOutput.SILENT:
+            return DEVNULL
         return PIPE if self.output is ProcessOutput.CAPTURE else DIAGNOSTIC_FD
 
 
@@ -40,12 +51,17 @@ type Start = Callable[[Process], str]
 
 
 @effect
-async def _start(process: Process) -> Ok[str]:
+async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
+    exact = process.environment_mode is EnvironmentMode.EXACT
     child = await create_subprocess_exec(
         *process.arguments,
         cwd=process.cwd,
         stdout=process.stdout,
-        env=FrozenOrderedDict.of(environ) | process.environment,
+        stderr=DEVNULL if process.output is ProcessOutput.SILENT else None,
+        stdin=DEVNULL if exact else None,
+        env=process.environment
+        if exact
+        else FrozenOrderedDict(inherited.items()) | process.environment,
     )
     try:
         stdout, _ = await child.communicate()
@@ -55,7 +71,7 @@ async def _start(process: Process) -> Ok[str]:
             _ = await child.wait()
     output = (
         stdout
-        .decode(getpreferredencoding(do_setlocale=False))
+        .decode("utf-8" if exact else getpreferredencoding(do_setlocale=False))
         .replace("\r\n", "\n")
         .replace("\r", "\n")
         if process.output is ProcessOutput.CAPTURE
@@ -66,5 +82,7 @@ async def _start(process: Process) -> Ok[str]:
     return Ok(output or "")
 
 
-def start_process(process: Process) -> str:
-    return value(run(_start(process)))
+def start_process(
+    process: Process, *, inherited: ProcessEnvironment = environ
+) -> str:
+    return value(run(_start(process, inherited=inherited)))

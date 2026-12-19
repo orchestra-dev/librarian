@@ -901,7 +901,7 @@ def _shipped_key(found: Librarian, *, config: str, under: str) -> UnitKey:
     keys = Keys.opened(found)
     assert isinstance(keys, Keys)
     unit = _shipped_unit(keys, config=config, under=under)
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.static_unit_keys((unit,)), unit)
 
 
 def _shipped_keys(

@@ -117,7 +117,7 @@ def _keys(repo: Path) -> tuple[UnitKey, UnitKey]:
         check=MUTMUT,
         subject=units.Mutant(symbol=amount, mutation=units.EveryMutation()),
     )
-    found = opened.unit_keys((case, mutant))
+    found = opened.static_unit_keys((case, mutant))
     return entry(found, case), entry(found, mutant)
 
 

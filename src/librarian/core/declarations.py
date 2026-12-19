@@ -5,6 +5,7 @@ from std.record import record
 
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import RepoPath
+lazy from librarian.core.hermetic import ExecutionLimitation
 
 type Target = RepoPath | SymbolId
 type Literals = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
@@ -29,11 +30,16 @@ NO_LITERALS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]()
 @final
 @record
 class AlwaysRuns:
-    test: SymbolId | RepoPath
+    test: SymbolId | RepoPath | None = None
+    execution: ExecutionLimitation | None = None
 
     @override
     def __str__(self) -> str:
-        return f"{self.test} is declared to always run"
+        return (
+            str(self.execution)
+            if self.execution is not None
+            else f"{self.test} is declared to always run"
+        )
 
 
 @final

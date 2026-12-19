@@ -13,6 +13,8 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units
+from librarian.core.declarations import AlwaysRuns
+from librarian.core.hermetic import InputEffect, PytestProfile, PytestResult
 from librarian.core.keys import Version
 from librarian.core.observations import Synced
 from librarian.core.recordings import file_cases
@@ -37,14 +39,16 @@ from librarian.core.units import (
 )
 from librarian.shell.application import Librarian, sync_notes
 from librarian.shell.infrastructure.shared.processes import (
+    EnvironmentMode,
     Process,
     ProcessOutput,
     start_process,
 )
+from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys
 from tests.examples import shop_files
 from tests.fakes import RecordedIndex
-from tests.support import PYTHON, RECORDER
+from tests.support import PYTHON, RECORDER, entry
 from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
@@ -210,6 +214,59 @@ def _keys(clone: Path, environment: OrderedMapping[str, str]) -> Keys:
     return keys
 
 
+def _shop_runner(clone: Path, *, mode: str) -> Keys:
+    environment = _environment(
+        clone.parent, mode, FrozenOrderedDict((("SHOP_MODE", mode),))
+    )
+    librarian = Librarian.at(clone, environment=environment)
+    assert librarian is not None
+
+    def start(process: Process) -> str:
+        if process.environment_mode is EnvironmentMode.EXACT:
+            return start_process(
+                replace(
+                    process,
+                    arguments=FrozenList((PYTHON, *process.arguments[1:])),
+                ),
+                inherited=environment,
+            )
+        return ""
+
+    tree = replace(TrackedTree.of(Repository(clone)), start=start)
+    keys = Keys.opened(replace(librarian, indexer=INDEXED, tree=tree))
+    assert isinstance(keys, Keys)
+    return keys
+
+
+def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
+    tmp_path: Path,
+) -> None:
+    clone = _cloned(_origin(tmp_path), tmp_path / "run" / SHOP)
+    _ = (clone / RATES).write_text('{"vat": 1.50, "service": 2.0}\n')
+    profile = PytestProfile()
+    selected = FrozenList(("tests/test_billing.py::test_quote",))
+    ordinary = _shop_runner(clone, mode="ordinary")
+    fast = _shop_runner(clone, mode="fast")
+    quote = next(
+        unit
+        for unit in _units(ordinary)
+        if isinstance(unit.subject, units.TestCase)
+        and str(unit.subject.test.id).endswith("::test_quote")
+    )
+    profiled = replace(quote, check=replace(quote.check, execution=profile))
+    assert ordinary.static_unit_keys((profiled,)) == fast.static_unit_keys((
+        profiled,
+    ))
+    assert isinstance(
+        entry(ordinary.unit_keys((profiled,)), profiled), AlwaysRuns
+    )
+    failed = ordinary.run_pytest(selected, profile=profile)
+    assert isinstance(failed, PytestResult)
+    assert failed.exit_code == 1
+    assert InputEffect.CLOCK in failed.limitation.inputs
+    assert fast.run_pytest(selected, profile=profile) == failed
+
+
 def _cases(keys: Keys, file: File) -> OrderedSequence[units.TestCase]:
     session = keys.session
     graph = session.graph
@@ -277,7 +334,7 @@ def _where(subject: Subject) -> str:
 
 def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     keys = _keys(clone, environment)
-    found = keys.unit_keys(_units(keys))
+    found = keys.static_unit_keys(_units(keys))
     return FrozenOrderedDict(
         (f"{unit.check.tool.name}:{_where(unit.subject)}", key)
         for unit, key in found.items()

@@ -75,7 +75,12 @@ lazy from librarian.core.dependencies import (
 )
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.hermetic import TreeRun, Unrunnable
+lazy from librarian.core.hermetic import (
+    PytestProfile,
+    PytestResult,
+    TreeRun,
+    Unrunnable,
+)
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.keys import Interpreter, Key, Snapshot
@@ -258,8 +263,17 @@ class FakeTree:
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
-    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
+    def run(
+        self, *, profile: PytestProfile
+    ) -> AbstractContextManager[TreeRun | Unrunnable]:
+        _ = profile
         return nullcontext(self.failed)
+
+    def pytest(
+        self, arguments: Iterable[str], *, profile: PytestProfile
+    ) -> PytestResult | Unrunnable:
+        _ = arguments, profile
+        return self.failed
 
     def installed(self) -> FrozenList[Installed]:
         return self.tested
