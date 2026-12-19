@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/graph.py","span":{"start":{"line":1285,"column":0},"end":{"line":1285,"column":0}},"rule":"PLR0904","message":"Too many public methods (21 > 20)"}]},"commit":"c89ef69c208fc969f494c513ab951407b650de41"}

@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/notes.py","span":{"start":{"line":518,"column":0},"end":{"line":518,"column":0}},"rule":"STR002:_bucket_with_notes","message":"`_bucket_with_notes` has cognitive complexity 12, above 10; flatten it"}]},"commit":"62f8c775492209ddeb17928083cc6390dba9f66e"}

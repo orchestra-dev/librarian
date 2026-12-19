@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/trees.py","span":{"start":{"line":76,"column":0},"end":{"line":76,"column":0}},"rule":"IMM007","message":"raw element access; fix: use a named field, mapping lookup, iteration, or unpacking"}]},"commit":"d7ff01db15b287321321b298fc59a39d7d454292"}

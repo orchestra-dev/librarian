@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tests/test_shared_indexers.py","span":{"start":{"line":213,"column":0},"end":{"line":213,"column":0}},"rule":"SIM300","message":"Yoda condition detected"}]},"commit":"030cc98df9fe4d231b34c3c8d7e76b7796e1c4a8"}

@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tests/test_graph_store.py","span":{"start":{"line":192,"column":0},"end":{"line":192,"column":0}},"rule":"reportImplicitStringConcatenation","message":"Implicit string concatenation not allowed"}]},"commit":"e2bbafa3055db5cfd6a4b9ae1c0b1240fde43e5a"}

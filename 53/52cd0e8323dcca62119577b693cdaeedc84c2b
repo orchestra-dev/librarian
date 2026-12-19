@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/index.py","span":{"start":{"line":967,"column":0},"end":{"line":967,"column":0}},"rule":"unused","message":"unused method 'indexed_paths' (60% confidence)"}]},"commit":"030cc98df9fe4d231b34c3c8d7e76b7796e1c4a8"}

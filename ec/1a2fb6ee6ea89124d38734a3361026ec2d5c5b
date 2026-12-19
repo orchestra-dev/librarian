@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"viewer/src/graph.ts","span":{"start":{"line":64,"column":0},"end":{"line":64,"column":0}},"rule":"eslint(no-magic-numbers)","message":"No magic number: 0"}]},"commit":"31dd5c0fe5d8c924557dd9d47cdc1bfc79543505"}

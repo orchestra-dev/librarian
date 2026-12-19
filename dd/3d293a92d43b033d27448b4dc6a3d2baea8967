@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tests/test_codemap.py","span":{"start":{"line":202,"column":0},"end":{"line":202,"column":0}},"rule":"reportImplicitStringConcatenation","message":"Implicit string concatenation not allowed"}]},"commit":"31dd5c0fe5d8c924557dd9d47cdc1bfc79543505"}

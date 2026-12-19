@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/indexers.py","span":{"start":{"line":47,"column":0},"end":{"line":47,"column":0}},"rule":"unused","message":"unused function 'configured' (60% confidence). Used only by tests. Fix: connect it to the production code that needs it or remove it and its tests."}]},"commit":"e64267410846baa929e532c0bb52f8acd7a55c45"}

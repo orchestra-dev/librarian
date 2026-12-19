@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/units.py","span":{"start":{"line":77,"column":0},"end":{"line":77,"column":0}},"rule":"unused","message":"unused variable 'profile' (60% confidence)"}]},"commit":"527b063328241ab7f281ddc47312e06bcb26f7a8"}

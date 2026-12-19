@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tests/conftest.py","span":null,"rule":"drift:hypothesis.fast","message":"hypothesis `fast` runs fewer than 50 cases; fix: set its max_examples to at least 50, or, if it can't apply, a `drift:hypothesis.fast` exception with its reason"}]},"commit":"e7ba85243cd5c6fe4035ae98bf45ca8bb48ae700"}

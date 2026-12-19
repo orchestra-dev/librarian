@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/keys.py","span":{"start":{"line":379,"column":0},"end":{"line":379,"column":0}},"rule":"unused","message":"unused variable '_platform' (60% confidence)"}]},"commit":"f71333659f2d76c46a1b9c8171288c226d1138d2"}

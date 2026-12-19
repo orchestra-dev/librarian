@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/scip.py","span":{"start":{"line":664,"column":0},"end":{"line":664,"column":0}},"rule":"IMM005","message":"`Collection` promises no order; fix: use OrderedSet or OrderedCollection from std.collections, or Container for membership only"}]},"commit":"f71333659f2d76c46a1b9c8171288c226d1138d2"}
