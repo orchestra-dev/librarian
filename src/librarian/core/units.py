@@ -4,7 +4,7 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.probes import NO_NAMES, NO_SCANS
-lazy from librarian.core.keys import Part, Version
+lazy from librarian.core.keys import Invocation, Part, Version
 lazy from librarian.core.probes import Scan
 lazy from librarian.core.selection import Settings
 lazy from librarian.core.symbols import Symbol, SymbolId
@@ -78,12 +78,6 @@ class Composed:
 
 
 type Reach = Local | Interface | Recorded | Composed
-
-
-@final
-@record
-class Invocation:
-    arguments: FrozenList[str]
 
 
 @final

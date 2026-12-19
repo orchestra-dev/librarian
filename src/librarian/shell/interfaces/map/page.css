@@ -1,0 +1,54 @@
+body {
+  margin: 0;
+  font: 13px system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+header {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+  padding: 6px 10px;
+  border-bottom: 1px solid #ccc;
+  flex-wrap: wrap;
+}
+
+header input {
+  width: 28em;
+}
+
+main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+#graph {
+  flex: 1;
+}
+
+#info {
+  width: 26em;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-left: 1px solid #ccc;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.key {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin: 0 4px 0 8px;
+}
+
+.signature { background: #c0392b; }
+.body { background: #e69500; }
+.added { background: #2e9e4f; }
+.dependent { border: 2px solid #c0392b; }
+.hit { border: 2px solid #2e6bd6; }

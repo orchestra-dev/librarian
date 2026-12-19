@@ -1,5 +1,5 @@
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from sqlite3 import Connection, Cursor, Row
 from typing import Final
 lazy from collections.abc import Generator, Iterable
@@ -14,12 +14,11 @@ TIMEOUT: Final = 60
 
 @contextmanager
 def connect(path: Path) -> Generator[Connection]:
-    db = sqlite3.connect(path, isolation_level=None, timeout=TIMEOUT)
-    try:
+    with closing(
+        sqlite3.connect(path, isolation_level=None, timeout=TIMEOUT)
+    ) as db:
         _ = db.execute("PRAGMA journal_mode=WAL").fetchall()
         yield db
-    finally:
-        db.close()
 
 
 @contextmanager
@@ -27,6 +26,12 @@ def transaction(path: Path) -> Generator[Connection]:
     with connect(path) as db, db:
         _ = db.execute("BEGIN IMMEDIATE")
         yield db
+
+
+def execute_schema(db: Connection, script: str) -> None:
+    for part in script.split(";"):
+        if statement := part.strip():
+            _ = db.execute(statement)
 
 
 def _fetched(cursor: Cursor) -> Iterable[Iterable[object]]:

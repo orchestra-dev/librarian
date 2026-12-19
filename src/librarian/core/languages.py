@@ -26,6 +26,10 @@ class Naming(StrEnum):
 
 
 NO_TYPES: Final = FrozenOrderedSet[str]()
+NAMED_PARAMETERS: Final = FrozenOrderedSet((
+    "default_parameter",
+    "typed_default_parameter",
+))
 NO_FIELDS: Final = FrozenOrderedDict[str, str]()
 IDENTIFIERS: Final = FrozenOrderedSet[str](("identifier",))
 
@@ -212,6 +216,32 @@ def parse(spec: LanguageSpec, *, source: bytes) -> Tree:
 
 def text(node: Node) -> str:
     return (node.text or b"").decode()
+
+
+def _parameter_name(parameter: Node) -> str | None:
+    match parameter:
+        case Node(type="identifier"):
+            return text(parameter)
+        case Node(type=kind) if kind in NAMED_PARAMETERS:
+            name = parameter.child_by_field_name("name")
+            return text(name) if name is not None else None
+        case Node(type="typed_parameter", named_children=[first, *_]) if (
+            first.type == "identifier"
+        ):
+            return text(first)
+        case _:
+            return None
+
+
+def python_parameters(function: Node) -> Iterator[str]:
+    parameters = function.child_by_field_name("parameters")
+    if parameters is None:
+        return
+    yield from (
+        name
+        for parameter in parameters.named_children
+        if (name := _parameter_name(parameter)) is not None
+    )
 
 
 def preorder(node: Node) -> Iterator[Node]:

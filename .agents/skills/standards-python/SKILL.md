@@ -226,7 +226,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 ## Modules
 
-- import `main` from the shell in `__main__.py` and put only raise SystemExit(main()) under if __name__ == "__main__"; point each project.scripts entry to its own <package>.__main__:main (`cli-main`)
+- import `main` from the shell in `__main__.py` and put only raise SystemExit(main()) under if **name** == "**main**"; point each project.scripts entry to its own <package>.**main**:main (`cli-main`)
 - move the call into a function the entry point calls, or under `if __name__ == "__main__":` (`pure-import-time`)
 - write the code in the source and import the module with an `import` statement (`static-builtins`)
 - delete a function, class, variable or import that no code outside tests uses, together with the tests that only exercise it (`unused`)
@@ -235,7 +235,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 These rules apply only to core modules. A core module imports only core modules, the pure standard library modules and what its part's `[tool.standards] pure` lists. The project's settings say which modules are core:
 
-- In `.`, the layer contracts in `pyproject.toml` make `librarian.core` core, and `[tool.standards] pure` lists `std.codec.json` and `std.codec.toml`.
+- In `.`, the layer contracts in `pyproject.toml` make `librarian.core` core, and `[tool.standards] pure` lists `packaging.specifiers`, `packaging.version`, `std.codec.json` and `std.codec.toml`.
 
 ### Functions
 

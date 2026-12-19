@@ -2,6 +2,21 @@
 language = "python"
 path = "."
 
+[[part]]
+language = "typescript"
+path = "viewer"
+
+[[check]]
+name = "map-viewer"
+command = ["uv", "run", "--frozen", "python", "-m", "tools.build_viewer", "--check"]
+tools = ["UV", "PYTHON", "NODE"]
+paths = [
+    "viewer",
+    "tools/build_viewer",
+    "src/librarian/shell/infrastructure/shared/processes.py",
+    "src/librarian/shell/interfaces/map/viewer.js.gz",
+]
+
 [[e2e]]
 path = "tests/test_integration.py"
 

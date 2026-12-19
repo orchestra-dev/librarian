@@ -8,6 +8,7 @@ lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols
 from librarian.core.digests import Digest
+from librarian.core.edges import ALL_KINDS
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -18,6 +19,7 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
+from librarian.core.imports import FileImport
 from librarian.core.keys import KEY_FORMAT, Key, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.mutants import Killed, MutantKeys
@@ -27,10 +29,8 @@ from librarian.core.selection import (
     ByPath,
     Closure,
     Exactly,
-    FileImport,
     Graph,
     ImportedBy,
-    ImportPath,
     Imports,
     Locked,
     OfRole,
@@ -96,8 +96,10 @@ def _snapshot() -> Snapshot:
     tree = file_tree(paths)
     imports = import_graph(
         FrozenList((
-            FileImport(path=ImportPath("a.py"), target="b.py"),
-            FileImport(path=ImportPath("tests/test_a.py"), target="a.py"),
+            FileImport(owner=symbol("a.py::<toplevel>"), target="b.py"),
+            FileImport(
+                owner=symbol("tests/test_a.py::<toplevel>"), target="a.py"
+            ),
         )),
         tree=tree,
     )
@@ -281,7 +283,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     keys = _opened(application)
     edited = replace(application, stored=_synced("9z"))
     refreshed = Keys(
-        session=keys.session, synced=keys.synced, librarian=edited
+        session=keys.session, synced=keys.synced, application=edited
     ).refreshed()
     assert application.log.calls == FrozenList((
         *OPENING,
@@ -298,7 +300,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     ))
     assert isinstance(refreshed, Keys)
     assert refreshed.session == keys.session
-    assert refreshed.librarian is edited
+    assert refreshed.application is edited
     assert refreshed.synced == _synced("9z")
 
 
@@ -315,7 +317,7 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     _ = Keys(
         session=keys.session,
         synced=keys.synced,
-        librarian=replace(application, stored=grown),
+        application=replace(application, stored=grown),
     ).refreshed()
     assert application.log.calls == FrozenList((*OPENING, *OPENING))
 
@@ -433,7 +435,9 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
         (
             "signatures",
             Read(
-                selection=Uses(of=own, within=keys.all_symbols),
+                selection=Uses(
+                    kinds=ALL_KINDS, of=own, within=keys.all_symbols
+                ),
                 aspect=Aspect.SIGNATURE,
             ),
         ),

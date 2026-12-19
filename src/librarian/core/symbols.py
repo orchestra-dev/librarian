@@ -20,6 +20,7 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
 from librarian.core.languages import (
+    PYTHON,
     LanguageSpec,
     Naming,
     Parsers,
@@ -40,6 +41,20 @@ NO_DIGEST: Final = Digest("")
 BOUND_NAME: Final = "left"
 BOUND_VALUE: Final = "right"
 ANNOTATION: Final = "type"
+LITERALS: Final = FrozenOrderedSet((
+    "true",
+    "false",
+    "none",
+    "ellipsis",
+    "integer",
+    "float",
+))
+SEQUENCES: Final = FrozenOrderedSet((
+    "list",
+    "tuple",
+    "parenthesized_expression",
+))
+PATH_METHODS: Final = FrozenOrderedSet(("with_name", "with_suffix", "joinpath"))
 NAME_WRAPPERS: Final = FrozenOrderedSet(("type", "generic_type"))
 NAME_PATTERNS: Final = FrozenOrderedSet((
     "pattern_list",
@@ -215,6 +230,7 @@ class TopLevel:
     path: RepoPath
     span: Span
     body: Digest
+    initializers: FrozenList[SymbolId] = FrozenList()
 
     @property
     def id(self) -> SymbolId:
@@ -286,6 +302,7 @@ class Run:
 class Found:
     symbols: FrozenList[Symbol]
     loose: FrozenList[bytes]
+    initializers: FrozenList[SymbolId] = FrozenList()
 
 
 def module_id(path: RepoPath) -> SymbolId:
@@ -527,6 +544,7 @@ def parsed_source(
         path=path,
         span=Span(start=Position(line=1, column=0), end=end),
         body=_hash(b"\n".join(found.loose)),
+        initializers=FrozenList(_initializers(found, root=root, spec=spec)),
     )
     symbols = keyed((*found.symbols, toplevel))
     return ParsedSource(
@@ -834,6 +852,9 @@ def _scope(
     )
     return Found(
         symbols=FrozenList(chain.from_iterable(part.symbols for part in found)),
+        initializers=FrozenList(
+            chain.from_iterable(part.initializers for part in found)
+        ),
         loose=FrozenList((
             *chain.from_iterable(part.loose for part in found),
             *(_bytes(node, source=source) for node in trailing),
@@ -841,13 +862,132 @@ def _scope(
     )
 
 
+def lazy_import(node: Node, *, spec: LanguageSpec) -> bool:
+    preceding = node.prev_sibling
+    return (
+        node.type in spec.import_types
+        and preceding is not None
+        and preceding.is_error
+        and preceding.end_point.row == node.start_point.row
+        and text(preceding) in spec.import_modifiers
+    )
+
+
 def _importing(node: Node, *, spec: LanguageSpec) -> bool:
     following = node.next_sibling
     return node.type in spec.import_types or (
-        node.is_error
-        and text(node) in spec.import_modifiers
-        and following is not None
-        and following.type in spec.import_types
+        following is not None and lazy_import(following, spec=spec)
+    )
+
+
+def _literal(node: Node) -> bool:
+    match node.type:
+        case "string":
+            return all(
+                part.type != "interpolation" for part in node.named_children
+            )
+        case kind if kind in SEQUENCES:
+            return all(map(_literal, node.named_children))
+        case _:
+            return node.type in LITERALS
+
+
+def _evaluated(declaration: DeclarationSyntax, *, spec: LanguageSpec) -> bool:
+    if spec is not PYTHON or declaration.node.type not in spec.constant_types:
+        return False
+    value = declaration.node.child_by_field_name(BOUND_VALUE)
+    left = declaration.node.child_by_field_name(BOUND_NAME)
+    return value is not None and (
+        left is None or left.type != "identifier" or not _literal(value)
+    )
+
+
+def _path_argument(node: Node) -> bool:
+    return _literal(node) or (
+        node.type == "identifier" and text(node) == "__file__"
+    )
+
+
+def _path_expression(node: Node, *, builders: OrderedSet[str]) -> bool:
+    match node:
+        case Node(type="call", named_children=[callee, args]) if all(
+            map(_path_argument, args.named_children)
+        ):
+            match callee:
+                case Node(type="identifier"):
+                    return text(callee) in builders
+                case Node(type="attribute", named_children=[base, method]):
+                    return text(method) in PATH_METHODS and _path_expression(
+                        base, builders=builders
+                    )
+                case _:
+                    return False
+        case _:
+            return False
+
+
+def _path_import(node: Node) -> OrderedSequence[str]:
+    module = node.child_by_field_name("module_name")
+    if module is None or text(module) != "pathlib":
+        return FrozenList()
+    return FrozenList(
+        bound_name(each)
+        for each in node.children_by_field_name("name")
+        if text(each.child_by_field_name("name") or each) == "Path"
+    )
+
+
+def _path_builders(root: Node, *, found: Found) -> OrderedSet[str]:
+    imports = _imports(root, spec=PYTHON)
+    candidates = FrozenOrderedSet(
+        name for each in imports for name in _path_import(each)
+    )
+    if not candidates or any(
+        _binds_all(node)
+        for node in imports
+        if node.type == "import_from_statement"
+    ):
+        return FrozenOrderedSet()
+    names = _imported_names(imports, spec=PYTHON)
+    defined = FrozenOrderedSet(
+        str(symbol.id.qualname) for symbol in found.symbols
+    )
+    return FrozenOrderedSet(
+        name
+        for name in candidates
+        if name not in defined and len(names.get(name, ())) == 1
+    )
+
+
+def _constructed_path(child: Node, *, builders: OrderedSet[str]) -> str | None:
+    node = _definition(child, spec=PYTHON)
+    if node.type != "assignment":
+        return None
+    left = node.child_by_field_name(BOUND_NAME)
+    value = node.child_by_field_name(BOUND_VALUE)
+    if left is None or left.type != "identifier" or value is None:
+        return None
+    return text(left) if _path_expression(value, builders=builders) else None
+
+
+def _initializers(
+    found: Found, *, root: Node, spec: LanguageSpec
+) -> Iterator[SymbolId]:
+    if spec is not PYTHON or not found.initializers:
+        return iter(found.initializers)
+    builders = _path_builders(root, found=found)
+    if not builders:
+        return iter(found.initializers)
+    paths = FrozenOrderedSet(
+        path
+        for child in root.named_children
+        if (path := _constructed_path(child, builders=builders)) is not None
+    )
+    return (
+        symbol
+        for symbol in found.initializers
+        if str(symbol.qualname) not in paths
+        or found.initializers.count(symbol) > 1
     )
 
 
@@ -863,6 +1003,11 @@ def _run(scope: Scope, *, run: Run, spec: LanguageSpec, source: bytes) -> Found:
             ),
         )
     first = next(iter(run.lead), run.node)
+    executed = FrozenList(
+        SymbolId(path=scope.path, qualname=scope.qualify(syntax.name))
+        for syntax in found
+        if _evaluated(syntax, spec=spec)
+    )
     return Found(
         symbols=FrozenList(
             chain.from_iterable(
@@ -876,7 +1021,10 @@ def _run(scope: Scope, *, run: Run, spec: LanguageSpec, source: bytes) -> Found:
                 for index, syntax in enumerate(found)
             )
         ),
-        loose=FrozenList(),
+        loose=FrozenList((_bytes(run.node, source=source),))
+        if executed
+        else FrozenList(),
+        initializers=executed,
     )
 
 

@@ -28,6 +28,7 @@ from librarian.core.dependencies import (
     dependencies,
     environment_digest,
 )
+from librarian.core.edges import ALL_KINDS
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
 from librarian.core.keys import NO_VERSIONS, Snapshot, Unlocked, Version
 from librarian.core.lockfiles import DistributionFile
@@ -57,12 +58,15 @@ from librarian.shell.infrastructure.index import (
     DEPENDENCY_CACHE,
     META,
     META_FILE,
+    NO_ENVIRONMENT,
+    Package,
+    PythonEnvironment,
     wire_index_meta,
 )
-from librarian.shell.infrastructure.shared.files import CACHE_ENV
+from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock, read_lock_graph
-from tests.fakes import TREE_ROOT, CallLog, FakeTree
+from tests.fakes import TREE_ROOT, CallLog, FakeTree, call
 from tests.program import InProcessLaunch, claim
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
@@ -118,6 +122,7 @@ def unused():
     return 0
 """
 BASE_MODULE: Final = "class Base:\n    pass\n"
+BASE_FILE: Final = "std/base.py"
 RULE_YAML: Final = "std/config/rules/long.yml"
 TOOL_TOML: Final = "std/config/pyproject.toml"
 TOOL_JSON: Final = "std/config/jscpd.json"
@@ -149,7 +154,7 @@ STD_INDEX: Final = index(
         ),
     ),
     doc(
-        "std/base.py",
+        BASE_FILE,
         occ(
             BASE, Range(line=0, start=6, end=10), role=OccurrenceRole.DEFINITION
         ),
@@ -191,6 +196,7 @@ source = {{ editable = "tools" }}
 @final
 @stateful
 class DependencyIndexer:
+    environment: PythonEnvironment = NO_ENVIRONMENT
     log: CallLog = field(default_factory=CallLog)
 
     def index(
@@ -207,10 +213,22 @@ class DependencyIndexer:
             1 for each in self.log.calls if each.method == "index_dependency"
         )
 
+    def dependency_environment(self, _root: Path, /) -> PythonEnvironment:
+        return self.environment
+
     def index_dependency(
-        self, _root: Path, /, *, dependency: Dependency, output: Path
+        self,
+        _root: Path,
+        /,
+        *,
+        dependency: Dependency,
+        environment: PythonEnvironment,
+        source: Path,
+        output: Path,
     ) -> None:
-        self.log.add("index_dependency", dependency.name, dependency.pin)
+        assert environment == self.environment
+        base = read_optional(source / BASE_FILE)
+        self.log.add("index_dependency", dependency.name, dependency.pin, base)
         _ = output.write_bytes(STD_INDEX)
 
 
@@ -252,7 +270,7 @@ def _staged(root: Path) -> Path:
         FrozenOrderedDict((
             ("std/__init__.py", ""),
             ("std/collections.py", COLLECTIONS),
-            ("std/base.py", BASE_MODULE),
+            (BASE_FILE, BASE_MODULE),
             (RULE_YAML, SHIPPED_RULE),
             (TOOL_TOML, SHIPPED_TOML),
             (TOOL_JSON, SHIPPED_JSON),
@@ -302,6 +320,7 @@ def _snapshot(found: Librarian) -> Snapshot:
 def _reach(start: SymbolId, *, snapshot: Snapshot) -> Closure:
     return Closure(
         step=Uses(
+            kinds=ALL_KINDS,
             of=One(symbol=entry(snapshot.graph.by_id, start)),
             within=all_symbols(snapshot.tree),
         )
@@ -324,7 +343,7 @@ def _uses(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
 
 
 def _imported(path: str, *, snapshot: Snapshot) -> OrderedSet[str]:
-    found = entry(snapshot.graph.files.imports, repo_path(path))
+    found = snapshot.graph.files.imported(repo_path(path))
     return FrozenOrderedSet(str(each) for each in found)
 
 
@@ -387,7 +406,7 @@ def test_a_lock_graph_keeps_the_edges_whose_markers_apply() -> None:
     value = read_config(repo_path("uv.lock"), text=GRAPHED_LOCK)
     app = PackageName("app")
     assert applying(read_lock_graph(value)) == LockGraph(
-        roots=FrozenList((app,)),
+        roots=FrozenOrderedSet((app,)),
         requires=FrozenList((
             Requires(
                 package=app,
@@ -614,6 +633,79 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
     assert _closure(MAKE, snapshot=first) == _closure(MAKE, snapshot=second)
 
 
+@pytest.mark.parametrize("installed", FrozenList((CHANGED_BASE, None)))
+def test_alternating_checkouts_reuse_each_dependency_index(
+    tmp_path: Path, installed: str | None
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    first = _repo(tmp_path / "a")
+    second = _repo(tmp_path / "b")
+    if installed is None:
+        (second / SITE / BASE_FILE).unlink()
+    else:
+        write_file(second, f"{SITE}/{BASE_FILE}", installed)
+    cold_first = _keys(_snapshot(_opened(first, cache=cache, indexer=indexer)))
+    cold_second = _keys(
+        _snapshot(_opened(second, cache=cache, indexer=indexer))
+    )
+    warm_first = _keys(_snapshot(_opened(first, cache=cache, indexer=indexer)))
+    warm_second = _keys(
+        _snapshot(_opened(second, cache=cache, indexer=indexer))
+    )
+    assert (warm_first, warm_second) == (cold_first, cold_second)
+    first_make, first_other = cold_first
+    second_make, second_other = cold_second
+    assert first_make != second_make
+    assert first_other == second_other
+    indexed = FrozenList(
+        each for each in indexer.log.calls if each.method == "index_dependency"
+    )
+    expected = installed.encode() if installed is not None else None
+    assert indexed == FrozenList((
+        call("index_dependency", "std", COMMIT, BASE_MODULE.encode()),
+        call("index_dependency", "std", COMMIT, expected),
+    ))
+
+
+def test_a_shared_cache_uses_the_environment_passed_to_the_indexer(
+    tmp_path: Path,
+) -> None:
+    first = DependencyIndexer()
+    package = Package(
+        name="dep", version="1", files=FrozenList(("dep/mod.py",))
+    )
+    second = replace(
+        first,
+        environment=PythonEnvironment(
+            paths=FrozenList(), packages=FrozenList((package,))
+        ),
+    )
+    cache = tmp_path / "cache"
+    left = _repo(tmp_path / "a")
+    right = _repo(tmp_path / "b")
+    _ = _snapshot(_opened(left, cache=cache, indexer=first))
+    _ = _snapshot(_opened(right, cache=cache, indexer=second))
+    assert first.dependency_runs() == TWO
+
+
+def test_dependency_indexes_follow_provider_file_ownership(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    first = _repo(tmp_path / "a")
+    second = _repo(tmp_path / "b")
+    write_file(
+        second,
+        f"{SITE}/pydantic-0.1.0.dist-info/RECORD",
+        "external/__init__.py,,\n",
+    )
+    for root in (first, second, first, second):
+        _ = _snapshot(_opened(root, cache=cache, indexer=indexer))
+    assert indexer.dependency_runs() == TWO
+
+
 def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
     tmp_path: Path,
 ) -> None:
@@ -743,6 +835,7 @@ def _checked(start: SymbolId, *, snapshot: Snapshot) -> str:
     scope = One(symbol=entry(snapshot.graph.by_id, start))
     unit = Closure(
         step=Uses(
+            kinds=ALL_KINDS,
             of=Union(
                 parts=FrozenList((
                     scope,
@@ -905,5 +998,7 @@ def test_a_lock_marker_that_does_not_parse_is_a_lock_marker_error() -> None:
     )
     with pytest.raises(LockMarkerError):
         _ = applying(
-            LockGraph(roots=FrozenList((app,)), requires=FrozenList((broken,)))
+            LockGraph(
+                roots=FrozenOrderedSet((app,)), requires=FrozenList((broken,))
+            )
         )

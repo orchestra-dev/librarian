@@ -1,28 +1,28 @@
 from typing import Final
 
 from hypothesis import given, strategies
-from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 
 from librarian.core.codemap import (
-    CYTOSCAPE,
-    CYTOSCAPE_INTEGRITY,
-    SCRIPT,
-    STYLE,
     CodeMap,
     MapData,
     MapFile,
     MapRole,
     MapSymbol,
     MapSymbolId,
-    embedded,
     groups,
     map_data,
-    page,
     summary,
 )
 from librarian.core.diff import BodyChanged, Change, SymbolAdded, SymbolRemoved
 from librarian.core.graph import Impact
 from librarian.core.symbols import Class, Name, QualName, SymbolId
+from librarian.shell.interfaces.map.render import embedded, page
 from tests.support import class_named, function_named, repo_path, symbol
 
 TOTAL: Final = function_named("a/b.py::total")
@@ -50,43 +50,46 @@ def _changed(*changes: Change) -> CodeMap:
     )
 
 
-def _key(style: str, label: str) -> str:
-    return f'<span class="key" style="{style}"></span>{label}'
-
-
 def test_the_page_lays_out_the_title_controls_legend_and_data() -> None:
-    codemap = _plain("v1 <rc>")
-    title = "Codebase map: changes since v1 &lt;rc&gt;"
-    legend = "".join((
-        _key("background:#c0392b", "signature changed"),
-        _key("background:#e69500", "body changed"),
-        _key("background:#2e9e4f", "added"),
-        _key("border:2px solid #c0392b", "dependent"),
-        _key("border:2px solid #2e6bd6", "affected test"),
-    ))
-    assert page(codemap) == (
-        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        f"<title>{title}</title>\n<style>{STYLE}</style>\n"
-        f'<script src="{CYTOSCAPE}" integrity="{CYTOSCAPE_INTEGRITY}"'
-        ' crossorigin="anonymous"></script>\n'
-        f"</head>\n<body>\n<header><strong>{title}</strong>\n"
-        '<input id="search" list="symbols" placeholder="Find a symbol">\n'
-        '<datalist id="symbols"></datalist>\n'
-        f"<span>{legend}</span></header>\n"
-        '<main><div id="graph"></div><pre id="info"></pre></main>\n'
-        '<script type="application/json" id="map-data">'
-        f"{embedded(map_data(codemap))}"
-        f"</script>\n<script>{SCRIPT}</script>\n</body>\n</html>\n"
+    codemap = _plain("v1 <rc> & $title")
+    rendered = page(codemap)
+    assert (
+        rendered.count("Codebase map: changes since v1 &lt;rc&gt; &amp; $title")
+        == 2
+    )
+    assert embedded(map_data(codemap)) in rendered
+    assert all(
+        rendered.count(f'id="{name}"') == 1
+        for name in (
+            "graph",
+            "info",
+            "search",
+            "symbols",
+            "map-data",
+            "graph-style",
+        )
+    )
+    assert all(
+        label in rendered
+        for label in (
+            "signature changed",
+            "body changed",
+            "added",
+            "dependent",
+            "affected test",
+        )
     )
 
 
 def test_without_a_base_the_page_is_titled_plainly() -> None:
-    assert "<title>Codebase map</title>" in page(_plain(None))
+    rendered = page(_plain(None))
+    assert "Codebase map" in rendered
+    assert "Codebase map: changes since" not in rendered
 
 
 def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
-    assert embedded(map_data(_plain("<b>"))) == (
-        '{"base":"\\u003cb>","groups":[{"id":"a","name":"a","parent":null},'
+    assert embedded(map_data(_plain("a < b"))) == (
+        '{"base":"a \\u003c b","groups":[{"id":"a","name":"a","parent":null},'
         '{"id":"a/b.py","name":"b.py","parent":"a"}],"symbols":[{"id":'
         '"a/b.py::total","name":"total","file":"a/b.py","kind":"function",'
         '"test":false}],"edges":[],"changes":[],"dependents":[],"tests":[]}'
@@ -127,7 +130,7 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
     )
     assert map_data(codemap) == MapData(
         base=None,
-        groups=groups((path,)),
+        groups=groups(FrozenOrderedSet((found.id.path,))),
         symbols=FrozenList((
             MapSymbol(
                 id=MapSymbolId(str(found.id)),

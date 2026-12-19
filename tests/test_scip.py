@@ -6,6 +6,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.codemap import code_symbols
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.scip import (
@@ -34,7 +35,7 @@ from tests.scip_fixtures import (
     occ,
     symbol_info,
 )
-from tests.support import BILLING, entry, symbol
+from tests.support import BILLING, entry, sample, symbol
 
 
 def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:
@@ -108,7 +109,7 @@ def dependencies(
 
 
 def named(graph: GraphStore, *paths: str) -> OrderedSet[str]:
-    found = graph.symbols()
+    found = code_symbols(graph.stored_symbols())
     return FrozenOrderedSet(
         path
         for path in paths
@@ -217,7 +218,7 @@ def test_a_file_of_a_language_the_index_missed_links_by_name(
     graph = edited_graph(
         tmp_path,
         "late.ts",
-        "export function late(items: number[]): number {\n  return total(items);\n}\n",
+        sample("data/web/late.ts"),
     )
     found = FrozenOrderedDict(
         (e.src, e.evidence) for e in graph.edges_to(symbol("billing.py::total"))

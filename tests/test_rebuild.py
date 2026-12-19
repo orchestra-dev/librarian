@@ -54,3 +54,15 @@ def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
             open_application=FakeOpener(application=None),
         )
     assert stopped.value.code == NOT_A_REPOSITORY
+
+
+def test_delayed_rebuild_cannot_fall_back_to_the_parent_project(
+    repo: Path,
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        _ = main(
+            FrozenList(("rebuild", str(repo / "removed"))),
+            environment=FrozenOrderedDict[str, str](),
+        )
+    assert stopped.value.code == NOT_A_REPOSITORY
+    assert not (repo / ".git" / "librarian").exists()

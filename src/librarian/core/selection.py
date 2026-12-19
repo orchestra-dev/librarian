@@ -1,6 +1,6 @@
 from functools import partial
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, NewType, assert_never, final, override
+from typing import Final, assert_never, final, override
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -11,17 +11,16 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    OrderedMapping,
     OrderedSequence,
 )
 from std.record import record, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core import settings
-from librarian.core.edges import ALL_KINDS, ALL_SITES
+from librarian.core.edges import ALL_SITES
 from librarian.core.globs import Reading, globbed
-from librarian.core.grouping import group
-from librarian.core.imports import module_layout
+from librarian.core.grouping import group, regrouped
+from librarian.core.imports import FileImport, module_layout
 from librarian.core.lockfiles import NO_CONFIGS
 from librarian.core.packages import (
     NO_NAMES,
@@ -30,13 +29,13 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
-from librarian.core.python_bindings import ModuleName
 from librarian.core.settings import Entry, Setting
 from librarian.core.symbols import (
     TOPLEVEL,
     Class,
     SymbolId,
     TopLevel,
+    module_id,
     scope_of,
 )
 from librarian.core.tree import (
@@ -54,6 +53,7 @@ from librarian.core.tree import (
 lazy from librarian.core.edges import Edge, EdgeKind, Site
 lazy from librarian.core.imports import ModuleLayout, PartyUsers, module_files
 lazy from librarian.core.lockfiles import Configs
+lazy from librarian.core.python_bindings import ModuleName
 lazy from librarian.core.settings import ConfigKey, KeyPath
 lazy from librarian.core.symbols import QualName, Symbol
 
@@ -157,7 +157,7 @@ class DefinedIn:
 class Uses:
     of: Selection
     within: Selection
-    kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
+    kinds: FrozenOrderedSet[EdgeKind]
     sites: FrozenOrderedSet[Site] = ALL_SITES
 
 
@@ -166,7 +166,7 @@ class Uses:
 class UsedBy:
     of: Selection
     within: Selection
-    kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
+    kinds: FrozenOrderedSet[EdgeKind]
 
 
 @final
@@ -268,16 +268,6 @@ type Selection = (
 type Node = File | Symbol | Setting
 
 
-ImportPath = NewType("ImportPath", str)
-
-
-@final
-@record
-class FileImport:
-    path: ImportPath
-    target: str
-
-
 @final
 @record
 class ImportRows:
@@ -285,12 +275,112 @@ class ImportRows:
     third_party: FrozenOrderedDict[str, PartyUsers]
 
 
+type OwnedImports = FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]
+NO_IMPORTS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]()
+
+
+@final
+@record
+class _Reexports:
+    bindings: FrozenOrderedSet[FileImport]
+    targets: FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]
+    users: FrozenOrderedDict[RepoPath, FrozenOrderedSet[SymbolId]]
+
+
+NO_REEXPORTS: Final = _Reexports(
+    bindings=FrozenOrderedSet(),
+    targets=FrozenOrderedDict(),
+    users=FrozenOrderedDict(),
+)
+
+
 @final
 @record
 class ImportGraph:
-    imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
-    importers: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
+    imports: FrozenOrderedDict[RepoPath, OwnedImports]
+    importers: FrozenOrderedDict[RepoPath, FrozenOrderedSet[SymbolId]]
     modules: ModuleLayout
+    reexports: _Reexports = NO_REEXPORTS
+
+    def targets(self, owner: SymbolId) -> FrozenOrderedSet[RepoPath]:
+        imports = self.imports.get(owner.path, NO_IMPORTS)
+        direct = imports.get(owner, NO_LINKS)
+        return direct | self.reexports.targets.get(owner, NO_LINKS)
+
+    def imported(self, path: RepoPath) -> FrozenOrderedSet[RepoPath]:
+        return FrozenOrderedSet(
+            chain.from_iterable(self.imports.get(path, NO_IMPORTS).values())
+        )
+
+    def owners(self) -> Iterator[SymbolId]:
+        return chain.from_iterable(self.imports.values())
+
+    def imported_by(self, path: RepoPath) -> OrderedSet[SymbolId]:
+        direct = self.importers.get(path, FrozenOrderedSet())
+        return direct | self.reexports.users.get(path, FrozenOrderedSet())
+
+    def importer_paths(self, path: RepoPath) -> OrderedSet[RepoPath]:
+        return FrozenOrderedSet(
+            owner.path for owner in self.importers.get(path, ())
+        )
+
+    def replaced(
+        self,
+        imports: OrderedSequence[FileImport],
+        *,
+        paths: OrderedSet[RepoPath],
+        tree: FileTree,
+    ) -> ImportGraph:
+        changed = FrozenList(
+            file for path in paths if isinstance(file := tree.file(path), File)
+        )
+        edges = FrozenList(import_edges(imports, tree=tree, files=changed))
+        old_owners = chain.from_iterable(
+            owned.items()
+            for path in paths
+            if (owned := self.imports.get(path)) is not None
+        )
+        old = (
+            (target, owner)
+            for owner, targets in old_owners
+            for target in targets
+        )
+        return ImportGraph(
+            reexports=_reexports(
+                chain(
+                    (
+                        row
+                        for row in self.reexports.bindings
+                        if row.owner.path not in paths
+                    ),
+                    imports,
+                ),
+                tree=tree,
+            ),
+            imports=FrozenOrderedDict(
+                chain(
+                    (
+                        (path, owned)
+                        for path, owned in self.imports.items()
+                        if path not in paths
+                    ),
+                    imports_by_path(edges),
+                )
+            ),
+            importers=regrouped(
+                self.importers,
+                removed=old,
+                added=((target, owner) for owner, target in edges),
+            ),
+            modules=modules_of(tree),
+        )
+
+
+NO_FILE_IMPORTS: Final = ImportGraph(
+    imports=FrozenOrderedDict(),
+    importers=FrozenOrderedDict(),
+    modules=module_layout(()),
+)
 
 
 @final
@@ -308,7 +398,7 @@ class Graph:
     @classmethod
     def of(
         cls,
-        files: ImportGraph,
+        files: ImportGraph = NO_FILE_IMPORTS,
         *,
         symbols: OrderedSequence[Symbol],
         edges: OrderedSequence[Edge],
@@ -333,14 +423,6 @@ class Graph:
                 group(FrozenList((edge.dst, edge) for edge in edges))
             ),
         )
-
-
-def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
-    match (parse_path(use.path), parse_path(use.target)):
-        case (RepoPath() as path, RepoPath() as target):
-            return path, target
-        case _:
-            return None
 
 
 def _tracked(tree: FileTree, *, path: RepoPath) -> bool:
@@ -372,11 +454,14 @@ def probed_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
 
 
 def _with_packages(
-    edge: tuple[RepoPath, RepoPath], *, tree: FileTree
-) -> OrderedSequence[tuple[RepoPath, RepoPath]]:
-    path, target = edge
-    inits = (init for init in package_inits(target, tree=tree) if init != path)
-    return FrozenList((path, imported) for imported in (target, *inits))
+    owner: SymbolId, *, target: RepoPath, tree: FileTree
+) -> Iterator[tuple[SymbolId, RepoPath]]:
+    yield owner, target
+    yield from (
+        (owner, init)
+        for init in package_inits(target, tree=tree)
+        if init != owner.path
+    )
 
 
 def enclosing(
@@ -397,7 +482,7 @@ def enclosing(
 
 def conftests(file: File, *, tree: FileTree) -> OrderedSequence[RepoPath]:
     match file:
-        case File(language=Language.PYTHON, role=Role.TEST):
+        case File(language=Language.PYTHON):
             return FrozenList(
                 path
                 for path in enclosing(file.path, names=CONFTESTS, tree=tree)
@@ -409,11 +494,16 @@ def conftests(file: File, *, tree: FileTree) -> OrderedSequence[RepoPath]:
 
 def _own_edges(
     file: File, *, tree: FileTree
-) -> Iterable[tuple[RepoPath, RepoPath]]:
+) -> Iterable[tuple[SymbolId, RepoPath]]:
+    owner = SymbolId(path=file.path, qualname=TOPLEVEL)
     return chain(
-        ((file.path, conftest) for conftest in conftests(file, tree=tree)),
         (
-            (file.path, init)
+            (owner, conftest)
+            for conftest in conftests(file, tree=tree)
+            if file.role is Role.TEST
+        ),
+        (
+            (owner, init)
             for init in package_inits(file.path, tree=tree)
             if init != file.path
         ),
@@ -425,20 +515,31 @@ def import_edges(
     *,
     tree: FileTree,
     files: OrderedSequence[File],
-) -> FrozenList[tuple[RepoPath, RepoPath]]:
-    return FrozenList(
-        FrozenOrderedSet(
-            chain(
-                chain.from_iterable(
-                    _with_packages(edge, tree=tree)
-                    for use in imports
-                    if (edge := _edge(use)) is not None
-                ),
-                chain.from_iterable(
-                    _own_edges(file, tree=tree) for file in files
-                ),
-            )
-        )
+) -> Iterator[tuple[SymbolId, RepoPath]]:
+    loads = FrozenOrderedSet(
+        (module_id(use.owner.path) if use.deferred else use.owner, use.target)
+        for use in imports
+    )
+    yield from (
+        edge
+        for owner, path in loads
+        if isinstance(target := parse_path(path), RepoPath)
+        for edge in _with_packages(owner, target=target, tree=tree)
+    )
+    yield from chain.from_iterable(
+        _own_edges(file, tree=tree) for file in files
+    )
+
+
+def imports_by_path(
+    edges: Iterable[tuple[SymbolId, RepoPath]],
+) -> Iterator[tuple[RepoPath, OwnedImports]]:
+    targets = group(edges)
+    owners = group(
+        (owner.path, (owner, paths)) for owner, paths in targets.items()
+    )
+    yield from (
+        (path, FrozenOrderedDict(found)) for path, found in owners.items()
     )
 
 
@@ -448,14 +549,54 @@ def tree_files(tree: FileTree) -> OrderedSequence[File]:
     )
 
 
+def _reexports(imports: Iterable[FileImport], *, tree: FileTree) -> _Reexports:
+    bindings = FrozenOrderedSet(
+        row for row in imports if row.deferred or row.member
+    )
+    delayed = group(
+        ((str(row.owner.path), name), row)
+        for row in bindings
+        if row.deferred
+        for name in (row.deferred, "*")
+    )
+
+    def reads(row: FileImport) -> Iterable[FileImport]:
+        return delayed.get((row.target, row.member), ())
+
+    def followed(row: FileImport) -> Iterator[tuple[SymbolId, RepoPath]]:
+        accesses = _closure(
+            FrozenOrderedSet[FileImport](),
+            frontier=(row,),
+            links=reads,
+            allowed=bool,
+        )
+        for access in accesses:
+            target = parse_path(access.target)
+            if isinstance(target, RepoPath):
+                yield from _with_packages(row.owner, target=target, tree=tree)
+
+    edges = FrozenOrderedSet(
+        edge
+        for row in bindings
+        if not row.deferred and (row.target, row.member) in delayed
+        for edge in followed(row)
+    )
+    return _Reexports(
+        bindings=bindings,
+        targets=FrozenOrderedDict.of(group(edges)),
+        users=FrozenOrderedDict.of(group((dst, src) for src, dst in edges)),
+    )
+
+
 def import_graph(
     imports: OrderedSequence[FileImport], *, tree: FileTree
 ) -> ImportGraph:
-    edges = import_edges(imports, tree=tree, files=tree_files(tree))
+    edges = FrozenList(import_edges(imports, tree=tree, files=tree_files(tree)))
     return ImportGraph(
-        imports=FrozenOrderedDict.of(group(edges)),
+        reexports=_reexports(imports, tree=tree),
+        imports=FrozenOrderedDict(imports_by_path(edges)),
         importers=FrozenOrderedDict.of(
-            group(FrozenList((target, path) for path, target in edges))
+            group((target, owner) for owner, target in edges)
         ),
         modules=modules_of(tree),
     )
@@ -845,17 +986,12 @@ def _kept(selection: OfLanguage | OfRole, *, file: File) -> bool:
 
 def _file_links(
     selection: Imports | ImportedBy, *, graph: ImportGraph
-) -> Callable[[RepoPath], FrozenOrderedSet[RepoPath]]:
+) -> Callable[[RepoPath], OrderedSet[RepoPath]]:
     match selection:
         case Imports():
-            links = graph.imports
+            return graph.imported
         case _:
-            links = graph.importers
-
-    def following(path: RepoPath) -> FrozenOrderedSet[RepoPath]:
-        return links.get(path, NO_LINKS)
-
-    return following
+            return graph.importer_paths
 
 
 def _used(
@@ -1059,22 +1195,9 @@ def _module_of(symbol: SymbolId, *, graph: Graph) -> OrderedSequence[SymbolId]:
 
 
 def _toplevels(
-    path: RepoPath,
-    *,
-    links: OrderedMapping[RepoPath, FrozenOrderedSet[RepoPath]],
+    paths: Iterable[RepoPath],
 ) -> Iterator[SymbolId]:
-    return (
-        SymbolId(path=linked, qualname=TOPLEVEL)
-        for linked in links.get(path, NO_LINKS)
-    )
-
-
-def _imported(symbol: Symbol | None, *, graph: Graph) -> Iterator[SymbolId]:
-    match symbol:
-        case TopLevel(path=path):
-            return _toplevels(path, links=graph.files.imports)
-        case _:
-            return iter(())
+    return (SymbolId(path=path, qualname=TOPLEVEL) for path in paths)
 
 
 def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
@@ -1082,6 +1205,7 @@ def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     return chain(
         (edge.dst for edge in graph.uses.get(symbol, ())),
         _members_of(symbol, graph=graph) if isinstance(found, Class) else (),
+        found.initializers if isinstance(found, TopLevel) else (),
         _module_of(symbol, graph=graph),
     )
 
@@ -1089,21 +1213,25 @@ def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
 def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     return chain(
         _in_module(symbol, graph=graph),
-        _imported(graph.by_id.get(symbol), graph=graph),
+        _toplevels(graph.files.targets(symbol)),
     )
 
 
 def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
     found = graph.by_id.get(symbol)
+    module = graph.by_id.get(SymbolId(path=symbol.path, qualname=TOPLEVEL))
     return chain(
         (edge.src for edge in graph.users.get(symbol, ())),
         _class_of(found, graph=graph),
+        (module.id,)
+        if isinstance(module, TopLevel) and symbol in module.initializers
+        else (),
         (
             each.id
             for each in graph.defines.get(symbol.path, ())
             if isinstance(found, TopLevel) and each.id != symbol
         ),
-        _toplevels(symbol.path, links=graph.files.importers)
+        graph.files.imported_by(symbol.path)
         if isinstance(found, TopLevel)
         else (),
     )

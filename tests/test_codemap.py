@@ -1,10 +1,10 @@
+from dataclasses import replace
 from typing import Final
 
 from pydantic import JsonValue, TypeAdapter
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.codemap import (
-    CYTOSCAPE_INTEGRITY,
     CodeMap,
     MapChange,
     MapData,
@@ -17,17 +17,18 @@ from librarian.core.codemap import (
     MapRole,
     MapSymbol,
     MapSymbolId,
+    code_edges,
+    code_symbols,
     drawn_edges,
-    embedded,
     groups,
     map_data,
-    page,
     summary,
 )
 from librarian.core.diff import SignatureChanged
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
-from tests.support import function_named, repo_path, symbol
+from librarian.shell.interfaces.map.render import embedded, page
+from tests.support import function_named, repo_path, sample, symbol
 
 JSON: Final = TypeAdapter(JsonValue)
 SOURCE: Final = repo_path("a/b.py")
@@ -67,8 +68,23 @@ PLAIN: Final = CodeMap(
 )
 
 
+def test_map_order_compares_full_file_names_before_qualified_names() -> None:
+    before = function_named("a-file.py::z")
+    after = function_named("a/b.py::z")
+    ordered = code_symbols((after, before, TOTAL))
+    assert ordered == (before, TOTAL, after)
+    first = replace(NAMED, src=before.id)
+    last = replace(NAMED, src=after.id)
+    assert FrozenList(code_edges(ordered, edges=(last, NAMED, first))) == (
+        first,
+        NAMED,
+        last,
+    )
+
+
 def test_files_are_grouped_under_each_of_their_directories() -> None:
-    assert groups(("a/b/c.py", "d.py")) == FrozenList((
+    files = FrozenOrderedSet((repo_path("a/b/c.py"), repo_path("d.py")))
+    assert groups(files) == FrozenList((
         MapGroup(id=MapGroupId("a"), name="a", parent=None),
         MapGroup(id=MapGroupId("a/b"), name="b", parent=MapGroupId("a")),
         MapGroup(
@@ -79,16 +95,29 @@ def test_files_are_grouped_under_each_of_their_directories() -> None:
 
 
 def test_drawn_edges_join_two_mapped_symbols_once() -> None:
-    assert drawn_edges(CHANGED.symbols, edges=CHANGED.edges) == FrozenList((
+    assert drawn_edges(
+        CHANGED.symbols, edges=CHANGED.edges
+    ) == FrozenOrderedSet((
         CALL,
         NAMED,
     ))
 
 
+def test_file_groups_keep_the_first_appearance_of_each_file() -> None:
+    other = function_named("tests/t.py::test_quote")
+    data = map_data(replace(CHANGED, symbols=FrozenList((TEST, TOTAL, other))))
+    assert FrozenList(group.id for group in data.groups) == (
+        "a",
+        "tests",
+        "tests/t.py",
+        "a/b.py",
+    )
+
+
 def test_map_data_marks_tests_changes_and_impact() -> None:
     assert map_data(CHANGED) == MapData(
         base="main",
-        groups=groups(("a/b.py", "tests/t.py")),
+        groups=groups(FrozenOrderedSet((SOURCE, TEST.id.path))),
         symbols=FrozenList((
             MapSymbol(
                 id=MapSymbolId("a/b.py::total"),
@@ -131,7 +160,7 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
 
 def test_embedded_data_cannot_close_its_script() -> None:
     hostile = CodeMap(
-        base="</script><script>alert(1)</script>",
+        base=sample("data/web/hostile.html").rstrip("\n"),
         symbols=PLAIN.symbols,
         edges=PLAIN.edges,
         changes=PLAIN.changes,
@@ -150,7 +179,8 @@ def test_embedded_data_cannot_close_its_script() -> None:
 def test_the_page_pins_the_renderer_and_embeds_the_map() -> None:
     html = page(CHANGED)
     assert (
-        CYTOSCAPE_INTEGRITY in html,
+        "sha384-kp3V5E6ICGTVK17un/PMnK9szzrW0dQW+dEyUb3B7dKhimb1EVzqm1wZ/Ulo7BJf"
+        in html,
         embedded(map_data(CHANGED)) in html,
     ) == (True, True)
 

@@ -10,8 +10,15 @@ from librarian.core import units
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.fixtures import fixture_edges, fixture_sites
+from librarian.core.graph import import_rows
 from librarian.core.holds import Commit
-from librarian.core.imports import Ecosystem, ThirdParty, UsedBy
+from librarian.core.imports import (
+    Ecosystem,
+    FileImport,
+    ThirdParty,
+    UsedBy,
+    imported_paths,
+)
 from librarian.core.keys import Key, Snapshot, Version
 from librarian.core.lockfiles import Configs, Environment
 from librarian.core.mutants import (
@@ -24,14 +31,12 @@ from librarian.core.mutants import (
     noting,
 )
 from librarian.core.outcomes import Finding
-from librarian.core.packages import PackageName
+from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.probes import Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import (
     Exactly,
-    FileImport,
     Graph,
-    ImportPath,
     Settings,
     Unparsed,
     import_graph,
@@ -281,9 +286,9 @@ EDGES: Final = (
     _edge(f"{READY}::N_READY", f"{READY}::ready", kind=EdgeKind.CALL),
 )
 IMPORTS: Final = FrozenList((
-    FileImport(path=ImportPath(TESTS), target=CALC),
-    FileImport(path=ImportPath(CALC), target=READY),
-    FileImport(path=ImportPath(CALC), target=EFFECTS),
+    FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=CALC),
+    FileImport(owner=symbol(f"{CALC}::<toplevel>"), target=READY),
+    FileImport(owner=symbol(f"{CALC}::<toplevel>"), target=EFFECTS),
 ))
 
 
@@ -420,6 +425,20 @@ def test_test_functions_key_alike_over_unchanged_files() -> None:
     assert keys == _test_keys(_snapshot())
 
 
+def test_parameter_cases_share_the_function_key() -> None:
+    snapshot = _snapshot()
+    unit = _test(snapshot, "test_double")
+    assert isinstance(unit.subject, units.TestCase)
+    cases = FrozenList(
+        replace(unit, subject=replace(unit.subject, case=case))
+        for case in (None, "one", "two")
+    )
+    keys = unit_keys(cases, snapshot=snapshot)
+    assert FrozenOrderedSet(keys.values()) == FrozenOrderedSet((
+        entry(keys, unit),
+    ))
+
+
 def _broken(path: str) -> OrderedMapping[str, UnitKey]:
     errors = FrozenOrderedSet((repo_path(path),))
     return _test_keys(replace(_snapshot(), syntax_errors=errors))
@@ -445,13 +464,25 @@ def test_a_raise_in_an_imported_package_init_rekeys_its_importers() -> None:
     assert _rekeyed((PACKAGE_INIT, "raise RuntimeError\n")) == TESTED
 
 
-def test_an_unread_constant_in_an_imported_module_rekeys_nothing() -> None:
+def test_a_failing_assignment_rekeys_the_tests_that_import_it() -> None:
     edited = entry(TEXTS, READY).replace("ready()\n", "1 / 0\n")
-    assert _rekeyed((READY, edited)) == ()
+    assert _rekeyed((READY, edited)) == TESTED
 
 
-def test_a_constant_added_to_a_reached_module_rekeys_nothing() -> None:
-    added = 'LIMIT = list("abc")\n\n\ntype Size'
+def test_a_division_by_zero_in_an_unused_assignment_rekeys_importers() -> None:
+    safe = _snapshot((READY, "N_READY = 1 / 1\n"))
+    broken = _snapshot((READY, "N_READY = 1 / 0\n"))
+    before, after = _test_keys(safe), _test_keys(broken)
+    assert all(entry(before, name) != entry(after, name) for name in TESTED)
+
+
+def test_a_function_called_to_initialize_a_constant_runs_on_import() -> None:
+    edited = entry(TEXTS, READY).replace("return 1", "raise ValueError")
+    assert _rekeyed((READY, edited)) == TESTED
+
+
+def test_a_literal_added_to_a_reached_module_rekeys_nothing() -> None:
+    added = 'LIMIT = ["a", "b", "c"]\n\n\ntype Size'
     assert _rekeyed(_calc("type Size", added)) == ()
 
 
@@ -473,16 +504,28 @@ def _imported(
 
 
 def test_importing_a_module_the_tests_already_run_rekeys_nothing() -> None:
-    assert _imported(FileImport(path=ImportPath(TESTS), target=READY)) == ()
+    assert (
+        _imported(
+            FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=READY)
+        )
+        == ()
+    )
 
 
 def test_importing_a_module_with_an_empty_top_level_rekeys_nothing() -> None:
-    assert _imported(FileImport(path=ImportPath(CALC), target="other.py")) == ()
+    assert (
+        _imported(
+            FileImport(owner=symbol(f"{CALC}::<toplevel>"), target="other.py")
+        )
+        == ()
+    )
 
 
 def test_importing_a_module_with_loose_code_rekeys_its_importers() -> None:
     loose = ("other.py", 'def unrelated():\n    return 0\n\n\nprint("on")\n')
-    imported = FileImport(path=ImportPath(CALC), target="other.py")
+    imported = FileImport(
+        owner=symbol(f"{CALC}::<toplevel>"), target="other.py"
+    )
     assert _imported(imported, edits=(loose,)) == TESTED
 
 
@@ -501,6 +544,121 @@ def test_a_used_name_bound_to_another_module_rekeys_its_users() -> None:
 
 def test_a_module_imported_for_its_side_effects_rekeys_its_importers() -> None:
     assert _rekeyed((EFFECTS, "raise ImportError\n")) == TESTED
+
+
+def _side_effect_keys(
+    source: str, edited: tuple[str, str]
+) -> OrderedMapping[str, UnitKey]:
+    path, _ = edited
+    imports = import_rows(
+        FrozenList(imported_paths(source_of(TESTS, source=source.encode()))),
+        names=FrozenList(),
+        files=FrozenList((*TEXTS, path)),
+        packages=NO_PACKAGES,
+    )
+    return _test_keys(
+        _snapshot(
+            (TESTS, source),
+            edited,
+            imports=FrozenList((*IMPORTS, *imports.files)),
+        )
+    )
+
+
+def _affected_by_import(source: str) -> OrderedSequence[str]:
+    path = "pkg/local_effects.py"
+    before = _side_effect_keys(source, (path, "print('before')\n"))
+    after = _side_effect_keys(source, (path, "raise ImportError\n"))
+    return FrozenList(
+        name for name in TESTED if entry(before, name) != entry(after, name)
+    )
+
+
+def test_a_whole_module_import_inside_a_function_rekeys_only_its_owner() -> (
+    None
+):
+    source = TESTS_TEXT.replace(
+        "    assert double", "    import pkg.local_effects\n    assert double"
+    )
+    assert _affected_by_import(source) == ("test_double",)
+
+
+LAZY_IMPORT: Final = "lazy from pkg.local_effects import run as act\n"
+
+
+def test_a_lazy_import_rekeys_only_the_test_that_uses_its_alias() -> None:
+    source = LAZY_IMPORT + TESTS_TEXT.replace(
+        "    assert double", "    act()\n    assert double"
+    )
+    assert _affected_by_import(source) == ("test_double",)
+
+
+def test_a_lazy_module_import_rekeys_only_the_test_that_reads_it() -> None:
+    source = "lazy import pkg.local_effects as effects\n" + TESTS_TEXT.replace(
+        "    assert Box", "    effects.run()\n    assert Box"
+    )
+    assert _affected_by_import(source) == ("test_box",)
+
+
+def test_a_lazy_import_declaration_alone_runs_nothing() -> None:
+    assert _affected_by_import(LAZY_IMPORT + TESTS_TEXT) == ()
+
+
+def test_a_parameter_shadows_a_lazy_name_without_reading_it() -> None:
+    setup = "def f(act):\n    return act()\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == ()
+
+
+def test_a_deferred_annotation_does_not_load_an_unused_import() -> None:
+    setup = "def f(value: act) -> act:\n    return value\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == ()
+
+
+def test_explicit_import_keeps_the_module_eager_alongside_a_lazy_name() -> None:
+    setup = "import pkg.local_effects\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_sibling_in_a_lazy_from_import_does_not_load_the_other_module() -> (
+    None
+):
+    setup = "lazy from pkg import local_effects, calc\n"
+    source = TESTS_TEXT.replace("assert double", "assert calc.double")
+    assert _affected_by_import(setup + source) == ()
+
+
+def test_a_lazy_import_used_in_a_default_runs_while_defining_the_function() -> (
+    None
+):
+    setup = "def f(value=act()):\n    pass\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_lazy_decorator_runs_while_defining_the_function() -> None:
+    setup = "@act\ndef f():\n    pass\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_lazy_import_read_in_a_class_body_runs_at_definition() -> None:
+    setup = "class Setup:\n    value = act()\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == TESTED
+
+
+def test_a_lazy_import_read_in_an_unused_method_stays_dormant() -> None:
+    setup = "class Setup:\n    def later(self):\n        act()\n"
+    assert _affected_by_import(LAZY_IMPORT + setup + TESTS_TEXT) == ()
+
+
+def test_imports_in_a_class_body_run_when_the_module_defines_the_class() -> (
+    None
+):
+    setup = "class Setup:\n    import pkg.local_effects\n\n"
+    assert _affected_by_import(setup + TESTS_TEXT) == TESTED
+
+
+def test_defining_a_class_does_not_run_its_methods_imports() -> None:
+    setup = "class Setup:\n    def later(self):\n        import pkg.local_effects\n\n"
+    assert _affected_by_import(setup + TESTS_TEXT) == ()
 
 
 def test_a_body_edit_rekeys_the_tests_whose_closure_reaches_it() -> None:
@@ -621,6 +779,109 @@ def test_a_conftest_hook_rekeys_every_test_under_it() -> None:
     assert edited == UNDER_SETUP
 
 
+def _setup_changed(
+    source: str,
+    *extra: tuple[str, str],
+    path: str,
+) -> OrderedSequence[str]:
+    before = _setup_keys(_snapshot(*extra, (path, source)))
+    after = _setup_keys(
+        _snapshot(
+            *extra, (path, source.replace("return 42", "raise ValueError"))
+        )
+    )
+    return FrozenList(
+        name
+        for name in SETUP_TESTED
+        if entry(before, name) != entry(after, name)
+    )
+
+
+def test_a_test_module_hook_only_rekeys_tests_in_its_module() -> None:
+    source = (
+        SETUP_MODULE_TEXT
+        + "\n\ndef pytest_generate_tests(metafunc):\n    return 42\n"
+    )
+    assert _setup_changed(source, path=SETUP_MODULE) == (LOCAL,)
+
+
+def test_a_registered_plugin_hook_rekeys_the_tests_below_its_conftest() -> None:
+    source = "def pytest_collection_modifyitems(items):\n    return 42\n"
+    registered = SETUP_CONFTEST_TEXT + '\npytest_plugins = ("support.hooks",)\n'
+    plugin = "src/support/hooks.py"
+    assert _setup_changed(source, path=plugin) == ()
+    assert (
+        _setup_changed(
+            source,
+            (SETUP_CONFTEST, registered),
+            path=plugin,
+        )
+        == UNDER_SETUP
+    )
+
+
+def test_an_inherited_autouse_fixture_only_rekeys_the_subclass() -> None:
+    grouped = """class Base:
+    @pytest.fixture(autouse=True)
+    def shared(self):
+        return 42
+
+
+class Middle(Base):
+    pass
+
+
+class TestGrouped(Middle):"""
+    source = SETUP_TESTS_TEXT.replace("class TestGrouped:", grouped)
+    assert _setup_changed(source, path=SETUP_TESTS) == (MEMBER,)
+    static = source.replace(
+        "def test_member(self)", "@staticmethod\n    def test_member()"
+    )
+    assert _setup_changed(static, path=SETUP_TESTS) == (MEMBER,)
+
+
+def test_a_mark_on_a_base_class_requests_a_fixture_for_its_subclass() -> None:
+    grouped = """@pytest.fixture
+def audit():
+    return 42
+
+
+@pytest.mark.usefixtures("audit")
+class Base:
+    pass
+
+
+class TestGrouped(Base):"""
+    source = SETUP_TESTS_TEXT.replace("class TestGrouped:", grouped)
+    assert _setup_changed(source, path=SETUP_TESTS) == (MEMBER,)
+
+
+def test_a_class_fixture_does_not_shadow_a_module_fixture_outside_the_class() -> (
+    None
+):
+    shared = """@pytest.fixture
+def selected():
+    return 42
+
+
+class TestGrouped:
+    @pytest.fixture
+    def selected(self):
+        return 1
+"""
+    source = (
+        SETUP_TESTS_TEXT
+        .replace("class TestGrouped:", shared)
+        .replace("test_ledger(ledger)", "test_ledger(ledger, selected)")
+        .replace("test_member(self)", "test_member(self, selected)")
+    )
+    assert _setup_changed(source, path=SETUP_TESTS) == (LEDGER,)
+    flipped = source.replace("return 42", "return 0").replace(
+        "return 1", "return 42"
+    )
+    assert _setup_changed(flipped, path=SETUP_TESTS) == (MEMBER,)
+
+
 def _setup_added(path: str) -> OrderedSequence[str]:
     assert path not in TEXTS
     before = _setup_keys(_snapshot())
@@ -650,8 +911,17 @@ def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
     )
     assert "test/conftest.py" in probed
     assert "test/pytest.ini" in probed
+    assert "test/sub/uv.lock" in probed
+    assert "test/poetry.lock" in probed
+    assert "Cargo.lock" in probed
+    assert "test/sub/package-lock.json" in probed
     assert "test/sub/__init__.py" in probed
     assert "test/__init__.py" not in probed
+
+
+def test_an_added_lockfile_rekeys_only_the_tests_that_probed_it() -> None:
+    assert _setup_added("test/sub/uv.lock") == UNDER_SETUP
+    assert _setup_added("test/sub/elsewhere/uv.lock") == ()
 
 
 def test_an_added_conftest_rekeys_the_tests_whose_reads_probed_it() -> None:
@@ -744,10 +1014,13 @@ def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
-def test_what_only_an_unread_constant_calls_has_no_candidates() -> None:
+def test_importers_are_candidates_for_a_function_that_initializes_a_constant() -> (
+    None
+):
     snapshot = _snapshot()
     ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
-    assert not candidates(ready, keying=keying(snapshot))
+    found = candidates(ready, keying=keying(snapshot))
+    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:

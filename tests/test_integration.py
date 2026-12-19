@@ -1,4 +1,3 @@
-import sqlite3
 from asyncio import run
 from functools import partial
 from io import StringIO
@@ -20,7 +19,11 @@ from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller
 from librarian.shell.application import Notification, callers_at, worktrees
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
-from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
+from librarian.shell.infrastructure.graph import (
+    SCHEMA_VERSION,
+    GraphStore,
+    schema_version,
+)
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.mcp import (
@@ -32,7 +35,7 @@ from librarian.shell.interfaces.mcp import (
     build_server,
 )
 from librarian.shell.wire import Listed
-from tests.fakes import EMPTY_INDEX
+from tests.fakes import EMPTY_INDEX, RecordedIndex
 from tests.program import (
     InProcessLaunch,
     claim,
@@ -68,6 +71,7 @@ PRICING: Final = (
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
 SCIP_PRICE: Final = "py . shop shop.pricing/price()."
 SHOP_INDEX: Final = index(
+    doc("billing.py"),
     doc(
         "shop/pricing.py",
         occ(
@@ -104,24 +108,43 @@ SIG_EDIT: Final = BILLING.replace(
 def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
     found = librarian_at(make_repo(repo))
     assert claim(found, "b", Aspect.BODY, AMOUNT).ok
-    db = sqlite3.connect(holds_path(found))
-    rows = db.execute(
-        "SELECT h.agent, e.src FROM graph_edges e JOIN holds h JOIN json_each(h.terms, '$.edits') w ON json_extract(w.value, '$.target.id') = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
-    ).fetchall()
-    db.close()
+    assert isinstance(found.graph, GraphStore)
+    with connect(found.graph.path) as db:
+        _ = db.execute("ATTACH DATABASE ? AS shared", (str(holds_path(found)),))
+        rows = db.execute(
+            "SELECT h.agent, e.src FROM graph_edges e JOIN shared.holds h JOIN json_each(h.terms, '$.edits') w ON json_extract(w.value, '$.target.id') = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
+        ).fetchall()
     assert rows == [("b", "billing.py::Invoice.amount")]
+
+
+def test_an_older_writer_cannot_replace_an_open_graphs_tables(
+    repo: Path,
+) -> None:
+    found = librarian_at(make_repo(repo))
+    with connect(holds_path(found)) as older:
+        _ = older.executescript(
+            "DROP TABLE IF EXISTS graph_edges; CREATE TABLE graph_edges (src TEXT, dst TEXT, kind TEXT, path TEXT);"
+        )
+        _ = found.refresh()
+        _ = older.execute(
+            "INSERT INTO graph_edges VALUES ('old', 'target', 'call', 'a.py')"
+        )
+        _ = librarian_at(repo).refresh()
+        assert older.execute("SELECT src FROM graph_edges").fetchall() == [
+            ("old",)
+        ]
+    assert AMOUNT in dependents(found, TOTAL)
 
 
 def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     found = librarian_at(make_repo(repo))
-    path = holds_path(found)
+    assert isinstance(found.graph, GraphStore)
+    path = found.graph.path
     assert claim(found, "a", Aspect.BODY, TOTAL).ok
-    db = sqlite3.connect(path)
-    _ = db.executescript(
-        "DROP TABLE graph_files; CREATE TABLE graph_files (path TEXT, hash TEXT, source TEXT); DELETE FROM graph_meta;"
-    )
-    db.commit()
-    db.close()
+    with connect(path) as db:
+        _ = db.executescript(
+            "DROP TABLE graph_files; CREATE TABLE graph_files (path TEXT, hash TEXT, source TEXT); DELETE FROM graph_meta;"
+        )
     graph = librarian_at(repo)
     _ = graph.refresh()
     assert TOTAL in graph.graph.symbols_by_id((TOTAL,))
@@ -210,6 +233,32 @@ def _shop(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     add_worktree(repo, "wa", wa)
     add_worktree(repo, "wb", wb)
     return wa, wb
+
+
+def test_a_claim_reads_a_call_added_since_the_last_index(repo: Path) -> None:
+    write_file(repo, "shop/pricing.py", PRICING)
+    write_file(
+        repo, "shop/report.py", REPORT.replace("price(amount, 1.25)", "amount")
+    )
+    stage(repo)
+    commit(repo, "before the call")
+    commands = FrozenList(("index",))
+    previous = index(
+        doc("billing.py"), doc("shop/pricing.py"), doc("shop/report.py")
+    )
+    initial = InProcessLaunch(
+        indexer=RecordedIndex(data=previous), commands=commands
+    )
+    found = initial.wired(librarian_at(repo))
+    _ = found.build_index()
+    _ = found.refresh()
+    assert not found.graph.edges_from(LINE)
+    write_file(repo, "shop/report.py", REPORT)
+    changed = InProcessLaunch(
+        indexer=RecordedIndex(data=SHOP_INDEX), commands=commands
+    ).wired(found)
+    assert claim(changed, "a", Aspect.BODY, LINE).ok
+    assert claim(changed, "b", Aspect.SIGNATURE, PRICE).conflicts
 
 
 def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(

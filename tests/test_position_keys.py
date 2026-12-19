@@ -135,8 +135,7 @@ def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     )
 
 
-def _rekeyed_by_blank_line_above(name: str) -> OrderedSequence[str]:
-    declared = f"def {name}():"
+def _rekeyed_by_blank_line_before(declared: str) -> OrderedSequence[str]:
     assert declared in WHERE_TEXT
     before = _keys(_snapshot(WHERE_TEXT))
     after = _keys(_snapshot(WHERE_TEXT.replace(declared, f"\n{declared}")))
@@ -156,12 +155,32 @@ def test_symbols_that_name_a_position_source_read_positions() -> None:
 def test_a_blank_line_above_a_line_reader_rekeys_the_tests_reaching_it() -> (
     None
 ):
-    assert _rekeyed_by_blank_line_above("here") == ("test_here", "test_caller")
+    assert _rekeyed_by_blank_line_before("def here():") == (
+        "test_here",
+        "test_caller",
+    )
 
 
 def test_a_blank_line_above_a_line_readers_caller_rekeys_its_tests() -> None:
-    assert _rekeyed_by_blank_line_above("caller") == ("test_caller",)
+    assert _rekeyed_by_blank_line_before("def caller():") == ("test_caller",)
 
 
 def test_a_blank_line_above_code_that_reaches_no_reader_keeps_keys() -> None:
-    assert _rekeyed_by_blank_line_above("plain") == ()
+    assert _rekeyed_by_blank_line_before("def plain():") == ()
+
+
+def test_a_line_inserted_inside_a_position_reader_rekeys_its_callers() -> None:
+    assert _rekeyed_by_blank_line_before("    return inspect") == (
+        "test_here",
+        "test_caller",
+    )
+
+
+def test_a_line_inserted_inside_the_callers_body_rekeys_only_its_tests() -> (
+    None
+):
+    assert _rekeyed_by_blank_line_before("    return here") == ("test_caller",)
+
+
+def test_a_line_inside_an_ordinary_function_rekeys_nothing() -> None:
+    assert _rekeyed_by_blank_line_before("    return 1") == ()

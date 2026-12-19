@@ -4,6 +4,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
+from tests.examples import narrowed_files
 from tests.recorded import recorded_repo
 from tests.support import symbol
 lazy from librarian.shell.infrastructure.graph import GraphStore
@@ -18,7 +19,7 @@ def _sid(qualname: str) -> SymbolId:
 @pytest.fixture(scope="module")
 def indexed(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
     return recorded_repo(
-        "narrowed", tmp_path_factory.mktemp("narrowed") / "graph.db"
+        narrowed_files(), tmp_path_factory.mktemp("narrowed") / "graph.db"
     ).graph
 
 

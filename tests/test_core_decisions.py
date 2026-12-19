@@ -106,16 +106,18 @@ def test_a_new_file_needs_its_module_members_and_its_body() -> None:
 
 def test_an_unchanged_source_proposes_nothing() -> None:
     assert proposed(A, old=SOURCE, new=SOURCE) == Proposed(
-        changes=FrozenList(), edits=FrozenList()
+        changes=FrozenList(), edits=FrozenOrderedSet()
     )
 
 
 def test_combined_proposals_keep_each_edit_once() -> None:
     edit = Edit(target=Module(path=A), aspect=Aspect.MEMBERS)
     change = BodyChanged(symbol_id=F, parent=SCOPE)
-    part = Proposed(changes=FrozenList((change,)), edits=FrozenList((edit,)))
+    part = Proposed(
+        changes=FrozenList((change,)), edits=FrozenOrderedSet((edit,))
+    )
     assert combined(FrozenList((part, part))) == Proposed(
-        changes=FrozenList((change, change)), edits=FrozenList((edit,))
+        changes=FrozenList((change, change)), edits=FrozenOrderedSet((edit,))
     )
 
 

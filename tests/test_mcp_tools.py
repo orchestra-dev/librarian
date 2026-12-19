@@ -3,7 +3,7 @@ from pathlib import Path, PurePath
 from typing import Final
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.agents import Named, Session, SessionId
 from librarian.core.claims import Edit, Module, Reading, Terms, UnknownSymbol
@@ -60,7 +60,7 @@ DESCRIPTIONS: Final = FrozenOrderedDict((
     ("preview", PREVIEW),
 ))
 NO_TERMS: Final = Terms(
-    edits=FrozenList(), reads=FrozenList(), intent=Stated(text="fsum")
+    edits=FrozenOrderedSet(), reads=FrozenList(), intent=Stated(text="fsum")
 )
 
 
@@ -129,7 +129,9 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims(
             "claim",
             NAMED_A,
             Terms(
-                edits=FrozenList((Edit(target=billing, aspect=Aspect.BODY),)),
+                edits=FrozenOrderedSet((
+                    Edit(target=billing, aspect=Aspect.BODY),
+                )),
                 reads=FrozenList((
                     Reading(target=caller, aspect=Aspect.SIGNATURE),
                 )),

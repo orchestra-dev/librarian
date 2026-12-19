@@ -38,6 +38,12 @@ jobs:
       - working-directory: .standards
         run: uv python install
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .standards/packages/typescript/config/tools/package.json
+
+      - run: npm ci --ignore-scripts --prefix viewer
+
       - run: uv sync --frozen
 
       - env:

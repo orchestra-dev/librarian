@@ -1,7 +1,7 @@
+from pathlib import Path
 from sys import executable
 from typing import Final, final
 lazy from collections.abc import Iterable
-lazy from pathlib import Path
 
 from mcp.client import Client
 from pydantic import TypeAdapter
@@ -16,6 +16,7 @@ from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
+from librarian.core.indexers import IndexerPin
 from librarian.core.keys import KEY_FORMAT, NoIndex, Pins, Version
 from librarian.core.languages import parser_for
 from librarian.core.recordings import CaseRecording, ModuleRecording
@@ -42,7 +43,7 @@ PINS: Final = Pins(
     librarian=Version("0.1.0"),
     python=None,
     interpreter=None,
-    indexers=FrozenList(("indexer@1",)),
+    indexers=FrozenList((IndexerPin(name="indexer", version="1"),)),
     index=NoIndex(),
 )
 BILLING: Final = '''\
@@ -67,6 +68,10 @@ class Invoice:
     def vat(self):
         return self.amount() * RATE
 '''
+
+
+def sample(path: str) -> str:
+    return (Path(__file__).parent / path).read_text(encoding="utf-8")
 
 
 def write_file(root: Path, path: str, text: str) -> None:

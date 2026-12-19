@@ -4,6 +4,7 @@ from argparse import ArgumentParser
 from enum import Enum
 from functools import partial
 from pathlib import Path
+from time import time
 from typing import Final, Literal, Protocol, final
 lazy from collections.abc import Iterable
 lazy from typing import IO
@@ -13,8 +14,6 @@ from std.record import record, stateful
 from std.result import Err, catching
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
-from librarian.core.codemap import NoMergeBase, page, summary
-from librarian.core.observations import Refused
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
@@ -25,15 +24,18 @@ from librarian.shell.application import (
     sync_notes,
     worktrees,
 )
-from librarian.shell.interfaces import hook, mcp
-from librarian.shell.outcome_request import (
+lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.codemap import NoMergeBase, summary
+lazy from librarian.core.observations import Refused
+lazy from librarian.shell.interfaces import hook, mcp
+lazy from librarian.shell.interfaces.map.render import page
+lazy from librarian.shell.outcome_request import (
     MainPublication,
     Migration,
     PromotedPublication,
     Publication,
     PullPublication,
 )
-lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
@@ -42,6 +44,7 @@ lazy from librarian.shell.process_environment import (
 NO_AGENT: Final = "error: pass --agent, set LIBRARIAN_AGENT or commit from a Claude Code session"
 OK: Final = 0
 REFUSED: Final = 1
+DAY_SECONDS: Final = 86_400
 
 
 class Opener(Protocol):
@@ -163,10 +166,22 @@ NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 class NotesSyncCommand:
     repo: str
     remote: str
+    keep_days: int | None = None
 
     def run(self, *, environment: ProcessEnvironment) -> int:
+        if self.keep_days is not None and self.keep_days < 1:
+            _ = sys.stderr.write("librarian: --keep-days must be positive\n")
+            return REFUSED
+        before = (
+            int(time()) - self.keep_days * DAY_SECONDS
+            if self.keep_days is not None
+            else None
+        )
         match sync_notes(
-            Path(self.repo), remote=self.remote, environment=environment
+            Path(self.repo),
+            remote=self.remote,
+            environment=environment,
+            prune_before=before,
         ):
             case None:
                 raise SystemExit(NOT_A_REPOSITORY)
@@ -237,6 +252,7 @@ class Arguments:
     base: str | None = None
     summary: bool = False
     remote: str = "origin"
+    keep_days: int | None = None
     action: str = "sync"
     plan: str = ""
     merge_plan: str | None = None
@@ -282,7 +298,9 @@ class Arguments:
             case "retire":
                 return OutcomeCommand(repo=self.repo, operation=self.number)
             case _:
-                return NotesSyncCommand(repo=self.repo, remote=self.remote)
+                return NotesSyncCommand(
+                    repo=self.repo, remote=self.remote, keep_days=self.keep_days
+                )
 
     def publication(self) -> OutcomeCommand | InvalidPublicationCommand:
         if self.retire_legacy and not self.migrate:
@@ -362,6 +380,12 @@ def _notes_parser(notes: ArgumentParser) -> None:
     _ = synced.add_argument(
         "remote", nargs="?", default="origin", help="default: origin"
     )
+    prune = actions.add_parser(
+        "prune-runs",
+        help="sync runs and drop old records absent from all live branches and recent commits",
+    )
+    _ = prune.add_argument("remote", nargs="?", default="origin")
+    _ = prune.add_argument("--keep-days", type=int, required=True)
     publish = actions.add_parser(
         "publish", help="publish outcomes for a complete revision plan"
     )

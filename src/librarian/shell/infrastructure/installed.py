@@ -9,7 +9,7 @@ from librarian.core.sync import FileStat
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
     resolved,
-    stat_optional,
+    stat_paths,
 )
 
 
@@ -26,8 +26,7 @@ class InstalledFiles:
     def _stats(self) -> Iterator[tuple[str, FileStat]]:
         return (
             (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
-            for path, installed in self.files.items()
-            if (found := stat_optional(installed)) is not None
+            for path, found in stat_paths(self.files).items()
         )
 
     def contents(self, paths: Iterable[str]) -> FrozenOrderedDict[str, bytes]:

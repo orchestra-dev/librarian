@@ -1,34 +1,51 @@
 from hashlib import sha256
 from pathlib import Path
-from typing import Final, TypedDict, final
+from typing import Final, final
 lazy from collections.abc import Callable
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from pygit2 import Repository, discover_repository
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.effect import threaded
 from std.record import record
-from std.result import value
+from std.result import Err, catching, value
 
+from librarian.core.indexers import IndexerPin, IndexPlan, detected
 from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
 from tools._files import glob_paths
 
 ROOT: Final = value(run(threaded(Path(__file__).resolve))).parent.parent
-REPOS: Final = ROOT / "tests/data/repos"
-INDEXES: Final = ROOT / "tests/data/indexes"
 RERECORD: Final = "uv run python -m tools.record_indexes"
 
 
-class Tool(TypedDict, closed=True):
-    name: str
-    version: str
+@final
+@record
+class RecordingFiles:
+    repo: Path
+    metadata: Path
+    index: Path
 
 
-class Recording(TypedDict, closed=True):
+def recording_repos() -> Path:
+    return ROOT / "tests/data/repos"
+
+
+def recording_files(repo: Path) -> RecordingFiles:
+    indexes = ROOT / "tests/data/indexes"
+    return RecordingFiles(
+        repo=repo,
+        metadata=indexes / f"{repo.name}.json",
+        index=indexes / f"{repo.name}.scip",
+    )
+
+
+@final
+@record
+class Recording:
     repo: str
-    commands: Listed[str]
-    indexers: Listed[Tool]
+    plan: IndexPlan
+    indexers: Listed[IndexerPin]
 
 
 RECORDING: Final = TypeAdapter(Recording)
@@ -68,38 +85,41 @@ def _ignored(repo: Path) -> Callable[[Path], bool]:
             return no_ignored
 
 
-def repo_files(repo: Path) -> FrozenList[Path]:
+def sources_of(repo: Path) -> OrderedMapping[str, bytes]:
     ignored = _ignored(repo)
     paths = value(run(glob_paths(repo, "**/*")))
 
     def relative(path: Path) -> str:
         return path.relative_to(repo).as_posix()
 
-    return FrozenList(
-        sorted(
-            (path for path in paths if path.is_file() and not ignored(path)),
-            key=relative,
-        )
+    return FrozenOrderedDict(
+        (relative(path), path.read_bytes())
+        for path in sorted(paths, key=relative)
+        if path.is_file() and not ignored(path)
     )
 
 
-def repo_digest(repo: Path) -> str:
+def repo_digest(sources: OrderedMapping[str, bytes]) -> str:
     digest = sha256()
-    for path in repo_files(repo):
-        name = path.relative_to(repo).as_posix().encode()
-        content = path.read_bytes()
+    for path, content in sources.items():
+        name = path.encode()
         digest.update(len(name).to_bytes(8) + name)
         digest.update(len(content).to_bytes(8) + content)
     return digest.hexdigest()
 
 
-def recorded(
-    name: str, *, repos: Path = REPOS, indexes: Path = INDEXES
-) -> Recorded:
-    recording = RECORDING.validate_json((indexes / f"{name}.json").read_bytes())
-    if recording.get("repo") != repo_digest(repos / name):
+def recorded(files: RecordingFiles) -> Recorded:
+    data = files.metadata.read_bytes()
+    loaded = catching(ValidationError)(RECORDING.validate_json)(data)
+    sources = sources_of(files.repo)
+    name = files.repo.name
+    if (
+        isinstance(loaded, Err)
+        or loaded.value.repo != repo_digest(sources)
+        or loaded.value.plan != detected(FrozenList(sources), project=name)
+    ):
         raise StaleRecordingError(name)
     return Recorded(
-        index=(indexes / f"{name}.scip").read_bytes(),
-        commands=recording.get("commands"),
+        index=files.index.read_bytes(),
+        commands=loaded.value.plan.commands,
     )

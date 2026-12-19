@@ -5,14 +5,13 @@ from hypothesis import given, strategies
 from std.collections import FrozenList
 lazy from std.collections import OrderedSequence
 
+from librarian.core.imports import FileImport
 from librarian.core.selection import (
     Closure,
     Exactly,
-    FileImport,
     Graph,
     ImportedBy,
     ImportGraph,
-    ImportPath,
     Imports,
     Minus,
     OfLanguage,
@@ -34,7 +33,7 @@ from librarian.core.tree import (
     Role,
     file_tree,
 )
-from tests.support import repo_path, tracked_directory, tracked_file
+from tests.support import repo_path, symbol, tracked_directory, tracked_file
 
 TRACKED: Final = FrozenList((
     "README.md",
@@ -50,16 +49,19 @@ TRACKED: Final = FrozenList((
     "tests/test_other.py",
 ))
 IMPORTS: Final = FrozenList((
-    FileImport(path=ImportPath("src/a.py"), target="src/b.py"),
-    FileImport(path=ImportPath("src/b.py"), target="src/c.py"),
-    FileImport(path=ImportPath("src/c.py"), target="lib/d.py"),
-    FileImport(path=ImportPath("lib/d.py"), target="src/e.py"),
-    FileImport(path=ImportPath("tests/test_a.py"), target="src/a.py"),
-    FileImport(path=ImportPath("tests/helpers.py"), target="src/b.py"),
+    FileImport(owner=symbol("src/a.py::<toplevel>"), target="src/b.py"),
+    FileImport(owner=symbol("src/b.py::<toplevel>"), target="src/c.py"),
+    FileImport(owner=symbol("src/c.py::<toplevel>"), target="lib/d.py"),
+    FileImport(owner=symbol("lib/d.py::<toplevel>"), target="src/e.py"),
+    FileImport(owner=symbol("tests/test_a.py::<toplevel>"), target="src/a.py"),
+    FileImport(owner=symbol("tests/helpers.py::<toplevel>"), target="src/b.py"),
     FileImport(
-        path=ImportPath("tests/test_helpers.py"), target="tests/helpers.py"
+        owner=symbol("tests/test_helpers.py::<toplevel>"),
+        target="tests/helpers.py",
     ),
-    FileImport(path=ImportPath("tests/test_other.py"), target="lib/d.py"),
+    FileImport(
+        owner=symbol("tests/test_other.py::<toplevel>"), target="lib/d.py"
+    ),
 ))
 TREE: Final = file_tree(FrozenList(repo_path(text) for text in TRACKED))
 GRAPH: Final = import_graph(IMPORTS, tree=TREE)
@@ -198,8 +200,8 @@ def test_minus_drops_the_files_of_without() -> None:
 def test_an_import_cycle_ends_the_walk() -> None:
     graph = import_graph(
         FrozenList((
-            FileImport(path=ImportPath("src/a.py"), target="src/b.py"),
-            FileImport(path=ImportPath("src/b.py"), target="src/a.py"),
+            FileImport(owner=symbol("src/a.py::<toplevel>"), target="src/b.py"),
+            FileImport(owner=symbol("src/b.py::<toplevel>"), target="src/a.py"),
         )),
         tree=TREE,
     )
@@ -214,11 +216,12 @@ def test_an_import_cycle_ends_the_walk() -> None:
 
 
 def test_the_graph_skips_imports_of_paths_that_do_not_parse() -> None:
-    kept = FileImport(path=ImportPath("src/a.py"), target="src/b.py")
+    kept = FileImport(owner=symbol("src/a.py::<toplevel>"), target="src/b.py")
     assert import_graph(
         FrozenList((
-            FileImport(path=ImportPath("src/a.py"), target="../outside.py"),
-            FileImport(path=ImportPath("src//b.py"), target="src/c.py"),
+            FileImport(
+                owner=symbol("src/a.py::<toplevel>"), target="../outside.py"
+            ),
             kept,
         )),
         tree=TREE,
@@ -298,7 +301,9 @@ IMPORTABLE: Final = FrozenList(text for text in TRACKED if text.endswith(".py"))
 RANDOM_IMPORTS: Final = strategies.lists(
     strategies.builds(
         FileImport,
-        path=strategies.sampled_from(IMPORTABLE).map(ImportPath),
+        owner=strategies.sampled_from(
+            FrozenList(symbol(f"{path}::<toplevel>") for path in IMPORTABLE)
+        ),
         target=strategies.sampled_from(IMPORTABLE),
     )
 ).map(_generated_imports)
@@ -414,7 +419,8 @@ def test_an_import_links_the_imported_module_and_its_packages() -> None:
     graph = import_graph(
         FrozenList((
             FileImport(
-                path=ImportPath("tests/t.py"), target="src/pkg/sub/mod.py"
+                owner=symbol("tests/t.py::<toplevel>"),
+                target="src/pkg/sub/mod.py",
             ),
         )),
         tree=PACKAGE_TREE,
@@ -440,7 +446,7 @@ def test_a_package_init_does_not_import_itself() -> None:
     graph = import_graph(
         FrozenList((
             FileImport(
-                path=ImportPath("src/pkg/sub/__init__.py"),
+                owner=symbol("src/pkg/sub/__init__.py::<toplevel>"),
                 target="src/pkg/sub/mod.py",
             ),
         )),
@@ -448,9 +454,7 @@ def test_a_package_init_does_not_import_itself() -> None:
     )
     assert FrozenList(
         str(path)
-        for path in graph.imports.get(
-            repo_path("src/pkg/sub/__init__.py"), FrozenList()
-        )
+        for path in graph.imported(repo_path("src/pkg/sub/__init__.py"))
     ) == FrozenList(("src/pkg/sub/mod.py", "src/pkg/__init__.py"))
 
 
@@ -516,9 +520,7 @@ CONFTEST_TREE: Final = file_tree(
 
 
 def _linked(graph: ImportGraph, text: str) -> OrderedSequence[str]:
-    return FrozenList(
-        str(path) for path in graph.imports.get(repo_path(text), FrozenList())
-    )
+    return FrozenList(str(path) for path in graph.imported(repo_path(text)))
 
 
 def test_a_test_imports_the_conftests_above_it() -> None:
@@ -545,7 +547,9 @@ def test_a_source_file_imports_no_conftest() -> None:
 def test_a_test_reaches_what_its_conftest_imports() -> None:
     graph = import_graph(
         FrozenList((
-            FileImport(path=ImportPath("tests/conftest.py"), target="src/m.py"),
+            FileImport(
+                owner=symbol("tests/conftest.py::<toplevel>"), target="src/m.py"
+            ),
         )),
         tree=CONFTEST_TREE,
     )

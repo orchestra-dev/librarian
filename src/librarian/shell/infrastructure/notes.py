@@ -1,10 +1,9 @@
 from contextlib import suppress
 from enum import Enum, auto
 from functools import lru_cache, partial
-from hashlib import sha1
-from json import dumps
+from itertools import chain
 from re import fullmatch
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from typing import Final, Protocol, final, override
 lazy from collections.abc import (
     Callable,
@@ -50,7 +49,6 @@ from librarian.core.observations import (
     merged,
 )
 from librarian.core.outcomes import agreed
-from librarian.core.recordings import case_names, module_name
 from librarian.shell.infrastructure.outcome_notes.data import (
     ATTEMPTS,
     FANOUT,
@@ -73,22 +71,19 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     SnapshotRemote,
     legacy_lease,
 )
-from librarian.shell.wire import (
-    WireCaseRun,
-    WireModuleRun,
-    wire_case,
-    wire_module,
-    wire_observed,
-)
+from librarian.shell.wire import wire_observed
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
-lazy from librarian.core.recordings import CaseName, ModuleName, Recording
+lazy from librarian.core.recordings import Recording
+lazy from librarian.core.tree import RepoPath
 lazy from librarian.shell.infrastructure.outcome_notes.snapshots import noted
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
 )
+lazy from librarian.shell.run_notes import distinct_runs, fresh_lines, run_lines
+lazy from librarian.shell.run_retention import retained
 lazy from librarian.shell.wire import WireObserved
 
 CONTENDED_SECONDS: Final = 60.0
@@ -100,14 +95,14 @@ OUTCOMES: Final = OUTCOME_KIND
 OBSERVED_WIRE: Final = WIRE_OBSERVATION
 RUNS: Final = Kind(name="runs", merge=Accumulate())
 KINDS: Final = (RUNS, OUTCOMES)
-CASE_WIRE: Final = TypeAdapter(WireCaseRun)
-MODULE_WIRE: Final = TypeAdapter(WireModuleRun)
 ACCESS_USER: Final = "x-access-token"
 SSH_USER: Final = "git"
 UNSIGNED_HTTPS: Final = "set GH_TOKEN or GITHUB_TOKEN to sync notes over https"
 OUTCOME_SCOPE: Final = "LIBRARIAN_OUTCOME_SCOPE"
 OUTCOME_REVISION: Final = "LIBRARIAN_OUTCOME_REVISION"
 WORKTREE_OUTCOMES: Final = "refs/worktree/librarian/outcomes"
+BRANCHES: Final = "refs/heads/*"
+KEEP_REFS: Final = ("refs/heads/", "refs/remotes/")
 
 
 def _ref(kind: Kind) -> str:
@@ -221,7 +216,7 @@ def _texts(
 class OutcomeScope:
     name: str
     number: int | None = None
-    included: FrozenList[int] = FrozenList()
+    included: FrozenOrderedSet[int] = FrozenOrderedSet()
 
     @property
     def writable(self) -> bool:
@@ -257,11 +252,8 @@ def outcome_scope(environment: EnvironmentVariables) -> OutcomeScope | None:
                 name=scope, number=int(scope.removeprefix("pr/"))
             )
         case str() if fullmatch(r"merge/[1-9][0-9]*(,[1-9][0-9]*)*", scope):
-            included = FrozenList(
-                FrozenOrderedSet(
-                    int(part)
-                    for part in scope.removeprefix("merge/").split(",")
-                )
+            included = FrozenOrderedSet(
+                int(part) for part in scope.removeprefix("merge/").split(",")
             )
             return OutcomeScope(name=scope, included=included)
         case _:
@@ -384,45 +376,13 @@ class Outcomes:
         texts = _texts(
             found_notes(
                 _noted_tree(self.repository, tip=tip),
-                abouts=FrozenList(wanted.values()),
+                abouts=wanted.values(),
             )
         )
         return FrozenOrderedDict(
             (key, agreed(decode_observations(texts.get(about, ""))))
             for key, about in wanted.items()
         )
-
-
-def _about_names(*names: str | None) -> Digest:
-    text = dumps(names)
-    return Digest(sha1(text.encode(), usedforsecurity=False).hexdigest())
-
-
-def _about_case(name: CaseName) -> Digest:
-    return _about_names(
-        "case", str(name.test), name.case, name.body, name.module
-    )
-
-
-def _about_module(name: ModuleName) -> Digest:
-    return _about_names("module", str(name.path), name.body)
-
-
-def _run_lines(recording: Recording) -> FrozenList[tuple[str, str]]:
-    module = recording.module
-    return FrozenList((
-        (
-            _about_module(module_name(module)),
-            MODULE_WIRE.dump_json(wire_module(module)).decode(),
-        ),
-        *(
-            (
-                _about_case(name),
-                CASE_WIRE.dump_json(wire_case(name, ran=ran)).decode(),
-            )
-            for name, ran in case_names(recording).items()
-        ),
-    ))
 
 
 def _appending(
@@ -436,15 +396,13 @@ def _appended(
     *,
     lines: OrderedMapping[str, FrozenOrderedSet[str]],
 ) -> OrderedMapping[str, str]:
-    added = (
-        (about, text, new - FrozenOrderedSet(text.splitlines()))
+    return FrozenOrderedDict(
+        (about, text + extra)
         for about, new in lines.items()
         for text in (noted.get(about, ""),)
-    )
-    return FrozenOrderedDict(
-        (about, text + "".join(f"{line}\n" for line in new))
-        for about, text, new in added
-        if new
+        if (
+            extra := "".join(f"{line}\n" for line in fresh_lines(text, new=new))
+        )
     )
 
 
@@ -510,7 +468,7 @@ def _noted_once(
         moving.lock_ref(ref)
         tip = _tip(repository, ref=ref)
         noted = _noted_tree(repository, tip=tip)
-        found = FrozenList(found_notes(noted, abouts=FrozenList(abouts)))
+        found = FrozenList(found_notes(noted, abouts=abouts))
         changed = notes(_texts(found))
         if not changed:
             return
@@ -555,10 +513,14 @@ def _noted_at_once(
 @stateful
 class RecordingNotes:
     repository: Repository
+    clock: Callable[[], float] = time
 
     def put(self, recordings: Iterable[Recording]) -> None:
+        now = int(self.clock())
         lines = group(
-            FrozenList(line for each in recordings for line in _run_lines(each))
+            line
+            for each in recordings
+            for line in run_lines(each, noted_at=now)
         )
         if not lines:
             return
@@ -826,7 +788,12 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     mine = _notes(repository, at=ours)
     theirs = _notes(repository, at=incoming)
     blobs = FrozenOrderedDict(
-        (about, repository.create_blob(note))
+        (
+            about,
+            repository.create_blob(
+                distinct_runs(note) if kind == RUNS else note
+            ),
+        )
         for about in FrozenOrderedSet((*mine, *theirs))
         if (
             note := merged(
@@ -1023,6 +990,151 @@ def _notes_commit(repository: Repository, oid: Oid) -> Commit:
             raise KeyError(oid)
         case found:
             return found.peel(Commit)
+
+
+@final
+class RunHistoryError(OSError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Pruning run notes requires a complete repository with remote branches."
+        )
+
+
+def _local_heads(repository: Repository) -> OrderedSet[Oid]:
+    branches = (
+        ref.peel(Commit).id
+        for ref in repository.references.iterator()
+        if ref.name.startswith(KEEP_REFS)
+    )
+    head = (
+        () if repository.head_is_unborn else (repository.head.peel(Commit).id,)
+    )
+    return FrozenOrderedSet(chain(branches, head))
+
+
+def _protected_trees(
+    repository: Repository, *, heads: OrderedSet[Oid], before: int
+) -> Iterator[Tree]:
+    history = repository.walk(None)
+    for head in heads:
+        history.push(head)
+    for commit in history:
+        if commit.id in heads or commit.commit_time >= before:
+            yield commit.tree
+
+
+def _versions(
+    path: RepoPath, *, trees: OrderedSequence[Tree]
+) -> Iterator[bytes]:
+    name = str(path)
+    blobs = FrozenOrderedDict(
+        (file.id, file)
+        for tree in trees
+        if name in tree and isinstance(file := tree / name, Blob)
+    )
+    return (blob.data for blob in blobs.values())
+
+
+def _pruned(
+    repository: Repository, *, tip: Oid, heads: OrderedSet[Oid], before: int
+) -> Oid:
+    trees = FrozenList(_protected_trees(repository, heads=heads, before=before))
+    notes = _notes(repository, at=tip)
+    keep = retained(
+        notes, before=before, versions=partial(_versions, trees=trees)
+    )
+    if keep == notes:
+        return tip
+    blobs = FrozenOrderedDict(
+        (about, repository.create_blob(text)) for about, text in keep.items()
+    )
+    return repository.create_commit(
+        None,
+        RECORDER,
+        RECORDER,
+        "Prune run notes",
+        _fanned_tree(repository, previous=None, blobs=blobs),
+        [],
+    )
+
+
+def _remote_heads(at: OrderedMapping[str, Oid]) -> OrderedSet[Oid]:
+    return FrozenOrderedSet(
+        oid for ref, oid in at.items() if ref.startswith("refs/heads/")
+    )
+
+
+def _prune_once(remote: SnapshotRemote, *, before: int) -> bool:
+    repository = remote.repository
+    ref = _ref(RUNS)
+    at = remote.refs(ref, BRANCHES)
+    published = at.get(ref)
+    branches = _remote_heads(at)
+    if repository.is_shallow or not branches:
+        raise RunHistoryError
+    match remote.fetch_tips(
+        (*branches, published), at=at, watching=(ref, BRANCHES)
+    ):
+        case FrozenList():
+            if published is not None:
+                _merge(repository, kind=RUNS, incoming=published)
+            return _prune_merged(remote, at=at, before=before)
+        case _:
+            return False
+
+
+def _prune_merged(
+    remote: SnapshotRemote, *, at: OrderedMapping[str, Oid], before: int
+) -> bool:
+    repository = remote.repository
+    match _tip(repository, ref=_ref(RUNS)):
+        case None:
+            return True
+        case tip:
+            local = _local_heads(repository)
+            protected = FrozenOrderedSet(chain(local, _remote_heads(at)))
+            pruned = _pruned(
+                repository, tip=tip, heads=protected, before=before
+            )
+            return _publish_pruned(
+                remote, at=at, tip=tip, pruned=pruned, local=local
+            )
+
+
+def _publish_pruned(
+    remote: SnapshotRemote,
+    *,
+    at: OrderedMapping[str, Oid],
+    tip: Oid,
+    pruned: Oid,
+    local: OrderedSet[Oid],
+) -> bool:
+    ref = _ref(RUNS)
+    repository = remote.repository
+    target = _snapshot_tip(repository, tip=pruned, published=at.get(ref))
+    if remote.refs(ref, BRANCHES) != at or local != _local_heads(repository):
+        return False
+    if target != at.get(ref) and not _update_notes(
+        remote, kind=RUNS, ref=ref, at=at, tip=target
+    ):
+        return False
+    if target != tip:
+        _advanced(repository, ref=ref, at=tip, to=target)
+    return True
+
+
+@catching(GitError, OSError, KeyError, ValueError)
+def _prune(remote: SnapshotRemote, *, before: int) -> bool:
+    return any(_prune_once(remote, before=before) for _ in range(ATTEMPTS))
+
+
+def prune_runs(remote: SnapshotRemote, *, before: int) -> Synced | Refused:
+    result = _prune(remote, before=before)
+    if isinstance(result, Err):
+        return Refused(kind=RUNS, reason=str(result.error))
+    if not result.value:
+        return Refused(kind=RUNS, reason="branches or run notes kept changing")
+    return Synced(kinds=FrozenList((RUNS,)))
 
 
 def _published_notes(remote: SnapshotRemote, *, kind: Kind) -> bool:

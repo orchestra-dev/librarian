@@ -11,7 +11,6 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.claims import hold_of
-from librarian.core.collection import collected_file
 from librarian.core.digests import Digest
 from librarian.core.holds import written
 from librarian.core.recordings import static_reads
@@ -28,7 +27,7 @@ lazy from librarian.core.tree import Directory, RepoPath
 class RecordedTest:
     test: RepoPath
     content: Digest
-    ran: FrozenList[SymbolId]
+    ran: FrozenOrderedSet[SymbolId]
 
 
 def granted_writes(
@@ -53,8 +52,8 @@ def _static_test(
     snapshot: Snapshot,
 ) -> bool:
     match node:
-        case File(path=path) if path not in recorded and collected_file(
-            node, collection=snapshot.collection
+        case File(path=path) if (
+            path not in recorded and snapshot.collection.includes(node)
         ):
             return _reaches(node, writes=writes, snapshot=snapshot)
         case _:

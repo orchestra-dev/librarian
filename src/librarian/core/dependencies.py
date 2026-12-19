@@ -1,5 +1,6 @@
 from dataclasses import replace
 from hashlib import sha256
+from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, final, override
 
@@ -74,7 +75,7 @@ class Requires:
 @final
 @record
 class LockGraph:
-    roots: FrozenList[PackageName]
+    roots: FrozenOrderedSet[PackageName]
     requires: FrozenList[Requires]
 
 
@@ -155,8 +156,10 @@ def _dependency(
 
 
 def environment_digest(installed: OrderedSequence[Installed]) -> str:
-    listed = sorted(f"{each.name}=={each.version}" for each in installed)
-    return sha256("\n".join(listed).encode()).hexdigest()
+    listed = sorted(
+        (each.name, each.version, sorted(each.files)) for each in installed
+    )
+    return sha256(dumps(listed, separators=(",", ":")).encode()).hexdigest()
 
 
 def dependencies(
@@ -285,6 +288,8 @@ def dependency_refused(
         for each in wanted
         if each.name not in indexes
     )
+    if unindexed := next(missing, None):
+        return unindexed
     hashes = FrozenOrderedDict(
         (snap.path, snap.hash)
         for meta in indexes.values()
@@ -305,14 +310,11 @@ def dependency_refused(
         )
     )
     return next(
-        missing,
-        next(
-            (
-                DependencyBehind(package=package, paths=FrozenList(paths))
-                for package, paths in behind.items()
-            ),
-            None,
+        (
+            DependencyBehind(package=package, paths=FrozenList(paths))
+            for package, paths in behind.items()
         ),
+        None,
     )
 
 

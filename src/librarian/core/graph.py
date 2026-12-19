@@ -9,6 +9,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
+    OrderedSet,
 )
 from std.record import record
 
@@ -19,9 +20,9 @@ from librarian.core.edges import (
     kind_for_target,
     of_kinds,
 )
-from librarian.core.imports import resolved
-from librarian.core.selection import FileImport, ImportPath, ImportRows
-from librarian.core.symbols import Function, SymbolId
+from librarian.core.imports import FileImport, resolved
+from librarian.core.selection import ImportRows
+from librarian.core.symbols import TOPLEVEL, Function, SymbolId
 lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
@@ -208,12 +209,6 @@ def nearest_first(
     return FrozenList(sorted(reach.items(), key=_distance_first))
 
 
-def _file_import(use: SymbolImport) -> FileImport:
-    return FileImport(
-        path=ImportPath(str(use.path)), target=str(use.target.path)
-    )
-
-
 def import_rows(
     imports: OrderedSequence[ImportedPath],
     *,
@@ -223,7 +218,7 @@ def import_rows(
 ) -> ImportRows:
     found = resolved(imports, files=files, packages=packages)
     return ImportRows(
-        files=file_imports(names, reach=found.reach),
+        files=file_imports(names, imports=found.files),
         third_party=found.third_party,
     )
 
@@ -231,24 +226,20 @@ def import_rows(
 def file_imports(
     names: OrderedSequence[SymbolImport],
     *,
-    reach: OrderedMapping[str, FrozenOrderedSet[str]],
+    imports: OrderedSet[FileImport],
 ) -> FrozenList[FileImport]:
-    found = (_file_import(use) for use in names)
     imported = (
-        use
-        for use in found
-        if use.target == use.path
-        or use.target in reach.get(use.path, FrozenOrderedSet[str]())
+        FileImport(
+            owner=SymbolId(path=use.path, qualname=TOPLEVEL),
+            target=str(use.path),
+        )
+        for use in names
+        if use.target.path == use.path
     )
-    resolved = (
-        FileImport(path=ImportPath(path), target=target)
-        for path, targets in reach.items()
-        for target in targets
-        if target != path
-    )
+    external = (use for use in imports if use.target != str(use.owner.path))
     return FrozenList(
         sorted(
-            FrozenOrderedSet((*imported, *resolved)),
-            key=attrgetter("path", "target"),
+            FrozenOrderedSet((*imported, *external)),
+            key=attrgetter("owner", "target", "deferred", "member"),
         )
     )

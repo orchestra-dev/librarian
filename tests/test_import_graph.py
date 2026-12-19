@@ -15,10 +15,21 @@ from librarian.core.selection import (
     Union,
 )
 from librarian.core.tree import File, FileTree, Role
+from tests.examples import (
+    imports_py_files,
+    imports_rs_files,
+    imports_ts_files,
+    names_files,
+)
 from tests.recorded import RecordedIndexState, recorded_repo
 from tests.support import tracked_file
+lazy from tools.recordings import RecordingFiles
 
-LANGUAGES: Final = ("py", "ts", "rs")
+LANGUAGES: Final = FrozenList((
+    ("py", imports_py_files()),
+    ("ts", imports_ts_files()),
+    ("rs", imports_rs_files()),
+))
 RUST: Final = "rs"
 CRATE_ROOT: Final = "lib"
 
@@ -29,13 +40,17 @@ def _files(tree: FileTree, language: str, *names: str) -> OrderedSequence[File]:
     )
 
 
-@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize(("language", "files"), LANGUAGES)
 @pytest.mark.parametrize("index_state", RecordedIndexState)
 def test_imports_follow_imports_in_every_language(
-    tmp_path: Path, language: str, *, index_state: RecordedIndexState
+    tmp_path: Path,
+    language: str,
+    files: RecordingFiles,
+    *,
+    index_state: RecordedIndexState,
 ) -> None:
     found = recorded_repo(
-        f"imports-{language}",
+        files,
         tmp_path / "graph.db",
         index=index_state,
     )
@@ -62,7 +77,7 @@ def test_imports_follow_imports_in_every_language(
 
 def test_a_name_links_only_to_files_the_caller_imports(tmp_path: Path) -> None:
     found = recorded_repo(
-        "names", tmp_path / "graph.db", index=RecordedIndexState.OMITTED
+        names_files(), tmp_path / "graph.db", index=RecordedIndexState.OMITTED
     )
     tree = found.tree
     assert found.selected(

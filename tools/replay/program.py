@@ -386,7 +386,11 @@ def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
 def _file_units(file: File, *, keys: Keys) -> Iterator[tuple[str, Unit | None]]:
     session = keys.session
     graph = session.graph
-    match file_cases(file.path, graph=graph, collection=session.collection):
+    match file_cases(
+        file.path,
+        graph=graph,
+        collection=session.collection.for_path(file.path),
+    ):
         case None:
             yield str(file.path), None
         case names:

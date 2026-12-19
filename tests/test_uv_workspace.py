@@ -6,6 +6,7 @@ from std.collections import FrozenOrderedSet
 
 from librarian.core.edges import EdgeKind
 from librarian.core.selection import Exactly, Imports, Under
+from tests.examples import package_files, workspace_files
 from tests.recorded import RecordedRepo, recorded_repo
 from tests.support import symbol, tracked_file
 
@@ -16,14 +17,14 @@ BETA_INIT: Final = "packages/beta/src/beta/__init__.py"
 @pytest.fixture(scope="module")
 def indexed_package(tmp_path_factory: pytest.TempPathFactory) -> RecordedRepo:
     return recorded_repo(
-        "package", tmp_path_factory.mktemp("package") / "graph.db"
+        package_files(), tmp_path_factory.mktemp("package") / "graph.db"
     )
 
 
 def test_python_index_links_calls_between_workspace_packages(
     tmp_path: Path,
 ) -> None:
-    graph = recorded_repo("workspace", tmp_path / "graph.db").graph
+    graph = recorded_repo(workspace_files(), tmp_path / "graph.db").graph
     calls = graph.edges_to(
         symbol(f"{ALPHA_INIT}::total"), kinds=(EdgeKind.CALL,)
     )

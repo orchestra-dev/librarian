@@ -42,15 +42,16 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.interfaces.library import Keys
+from tests.examples import shop_files
 from tests.fakes import RecordedIndex
 from tests.support import PYTHON, RECORDER
-from tools.recordings import REPOS, recorded
+from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.units import Reach, Subject
 
-SHOP: Final = "shop"
-INDEX: Final = recorded(SHOP)
+SHOP: Final = shop_files().repo.name
+INDEX: Final = recorded(shop_files())
 INDEXED: Final = RecordedIndex(data=INDEX.index)
 WHO: Final = Signature("fixture", "fixture@localhost", 0, 0)
 REMOTE: Final = "origin"
@@ -68,6 +69,10 @@ EDITED_RATES: Final = '{"vat": 1.25, "service": 2.0}\n'
 REACHING_RATES: Final = FrozenOrderedSet((
     "pytest:tests/test_billing.py::test_total",
     "pytest:tests/test_billing.py::test_quote",
+))
+REACHING_SCALE: Final = FrozenOrderedSet((
+    "pytest:tests/test_billing.py::test_lazy_first",
+    "pytest:tests/test_other.py::test_lazy_second",
 ))
 SAMPLE: Final = FrozenList((
     "tests/test_billing.py::test_total",
@@ -135,7 +140,6 @@ def _environment(
         ("XDG_CACHE_HOME", str(home / "cache")),
         ("XDG_STATE_HOME", str(home / "state")),
         ("LANG", "C.UTF-8"),
-        ("PYTEST_ADDOPTS", QUIET),
         *extra.items(),
     ))
 
@@ -155,7 +159,7 @@ def _committed(repository: Repository, message: str) -> None:
 
 def _origin(base: Path) -> Path:
     source = base / "source"
-    _ = copytree(REPOS / SHOP, source)
+    _ = copytree(shop_files().repo, source)
     repository = init_repository(source, initial_head=BRANCH)
     _committed(repository, "fixture")
     origin = base / "origin.git"
@@ -185,7 +189,8 @@ def _record(
         Process(
             arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
             cwd=clone,
-            environment=FrozenOrderedDict.of(environment),
+            environment=FrozenOrderedDict((("PYTEST_ADDOPTS", QUIET),))
+            | FrozenOrderedDict.of(environment),
             output=output,
         )
     )
@@ -211,7 +216,9 @@ def _cases(keys: Keys, file: File) -> OrderedSequence[units.TestCase]:
     return FrozenList(
         units.TestCase(test=test, case=None)
         for each in file_cases(
-            file.path, graph=graph, collection=session.collection
+            file.path,
+            graph=graph,
+            collection=session.collection.for_path(file.path),
         )
         or ()
         if (test := graph.by_id.get(each.test)) is not None
@@ -417,8 +424,8 @@ def _rerun(origin: Path, base: Path) -> Rerun:
     )
     clone = _cloned(origin, base / "rerun" / SHOP)
     _sync(clone, environment)
-    other = clone / "tests/test_other.py"
-    _ = other.write_text(other.read_text().replace("== 3", "== 4"))
+    lazy = clone / "shop/lazy.py"
+    _ = lazy.write_text(lazy.read_text().replace("SCALE = 3", "SCALE = 4"))
     _untracked(clone)
     return Rerun(
         keyed=_keyed(clone, environment),
@@ -552,3 +559,9 @@ def test_a_rerun_outside_the_supports_keeps_their_keys_and_outcomes(
     assert checkouts.rerun_outcomes == checkouts.outcomes
     assert checkouts.outcomes
     assert FrozenOrderedSet(_sampled(checkouts.used)) == SAMPLED
+
+
+def test_a_function_local_import_rekeys_only_its_tests(
+    checkouts: Checkouts,
+) -> None:
+    assert _tests(_changed(checkouts.used, checkouts.rerun)) == REACHING_SCALE

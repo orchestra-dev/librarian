@@ -7,7 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 
 from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
 from librarian.core.check import Decision, DecisionStatus
-from librarian.core.codemap import CodeMap, NoMergeBase, page, summary
+from librarian.core.codemap import CodeMap, NoMergeBase, summary
 from librarian.core.holds import AgentName
 from librarian.core.writes import Caller
 from librarian.shell.application import Notification, callers_at
@@ -24,6 +24,7 @@ from librarian.shell.interfaces.cli import (
     main,
     parse,
 )
+from librarian.shell.interfaces.map.render import page
 from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener, call
 
 QUIET: Final = FrozenOrderedDict[str, str]()

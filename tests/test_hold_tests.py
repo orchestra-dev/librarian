@@ -7,7 +7,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.agents import Named
 from librarian.core.claims import Edit, Held, Terms
-from librarian.core.collection import DEFAULT_COLLECTION, CollectionSettings
+from librarian.core.collection import (
+    DEFAULT_COLLECTION,
+    CollectionSettings,
+    PytestDiscovery,
+)
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
@@ -109,7 +113,7 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     return RecordedTest(
         test=repo_path(test),
         content=_digest(entry(SOURCES, test)),
-        ran=FrozenList(ran),
+        ran=FrozenOrderedSet(ran),
     )
 
 
@@ -121,7 +125,9 @@ def _named(
     found = hold_tests(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
-        snapshot=replace(_snapshot(), collection=collection),
+        snapshot=replace(
+            _snapshot(), collection=PytestDiscovery.at_root(collection)
+        ),
     )
     return FrozenList(map(str, found))
 
@@ -145,7 +151,7 @@ def test_a_body_hold_writes_its_symbol() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol("calc.py::triple"))
     terms = Terms(
-        edits=FrozenList((Edit(target=triple, aspect=Aspect.BODY),)),
+        edits=FrozenOrderedSet((Edit(target=triple, aspect=Aspect.BODY),)),
         reads=FrozenList(),
         intent=Stated(text=""),
     )

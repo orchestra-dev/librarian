@@ -1,8 +1,21 @@
 {
   "repo": "9445783bd18c0b28c6f275a4ef896a31d04d6f24a9ba3d2436467b5aea5c43df",
-  "commands": [
-    "scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
-  ],
+  "plan": {
+    "project": "shop",
+    "setup": [],
+    "commands": [
+      "scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
+    ],
+    "environment": null,
+    "tsconfig": null,
+    "python_files": [
+      "shop/__init__.py",
+      "shop/billing.py",
+      "shop/lazy.py",
+      "tests/test_billing.py",
+      "tests/test_other.py"
+    ]
+  },
   "indexers": [
     {
       "name": "scip-python",

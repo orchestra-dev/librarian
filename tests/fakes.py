@@ -28,16 +28,18 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
+from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
+from librarian.core.fixtures import fixture_edges
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
-from librarian.core.indexers import IndexPlan
+from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
-from librarian.core.selection import ImportRows
+from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
     FileStat,
@@ -58,10 +60,14 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.shell.application import Notification
+from librarian.shell.infrastructure.index import (
+    NO_ENVIRONMENT,
+    PythonEnvironment,
+)
 from librarian.shell.infrastructure.notes import OutcomeValues
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Identity
-lazy from librarian.core.claims import ClaimPlan, Owned, Target
+lazy from librarian.core.claims import ClaimPlan, EditSources, Owned, Target
 lazy from librarian.core.dependencies import (
     Dependency,
     IndexedDependencies,
@@ -84,6 +90,12 @@ lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import WriteRequest
 lazy from librarian.shell.process_environment import EnvironmentVariables
+
+
+def configured(steps: Iterable[str]) -> Commands | Disabled:
+    commands = FrozenList(steps)
+    return Commands(steps=commands) if commands else Disabled()
+
 
 ALLOWED: Final = Decision(
     status=DecisionStatus.ALLOWED,
@@ -168,13 +180,11 @@ def _recorded_tests(
         RecordedTest(
             test=each.test,
             content=each.content,
-            ran=FrozenList(
-                FrozenOrderedSet(
-                    ran
-                    for part in (each.module, *each.cases)
-                    for ran in part.symbols
-                    if ran in wanted
-                )
+            ran=FrozenOrderedSet(
+                ran
+                for part in (each.module, *each.cases)
+                for ran in part.symbols
+                if ran in wanted
             ),
         )
         for each in recordings.values()
@@ -502,12 +512,14 @@ class FakeWorktree:
             for path, data in self.contents(paths).items()
         )
 
-    def tree(self) -> FileTree | InvalidPath:
+    def tree(
+        self, *, mounted: Iterable[RepoPath] = ()
+    ) -> FileTree | InvalidPath:
         match parse_paths(FrozenList(self._staged)):
             case InvalidPath() as invalid:
                 return invalid
             case paths:
-                return file_tree(paths)
+                return file_tree(FrozenList((*paths, *mounted)))
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -650,11 +662,19 @@ class FakeHolds:
 
 @final
 class FakeGraph:
-    __slots__ = ("_edges", "_environment", "_files", "_recordings", "_stamp")
+    __slots__ = (
+        "_collection",
+        "_edges",
+        "_environment",
+        "_files",
+        "_recordings",
+        "_stamp",
+    )
 
     def __init__(self) -> None:
+        self._collection = DEFAULT_DISCOVERY
         self._stamp: str | None = None
-        self._environment: Environment | None = None
+        self._environment: tuple[Digest, Environment] | None = None
         self._edges: FrozenList[Edge] = FrozenList()
         self._files: FrozenOrderedDict[str, ReadFile] = FrozenOrderedDict()
         self._recordings: FrozenOrderedDict[RepoPath, Recording] = (
@@ -684,7 +704,9 @@ class FakeGraph:
         present: OrderedMapping[str, FileStat],
         *,
         read: Iterable[ReadFile],
+        collection: PytestDiscovery,
     ) -> SyncReport:
+        self._collection = collection
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(
             (path, file)
@@ -693,7 +715,7 @@ class FakeGraph:
         )
         return SyncReport(files=len(present), parsed=len(fresh), removed=0)
 
-    def symbols(self) -> OrderedSequence[Symbol]:
+    def stored_symbols(self) -> OrderedSequence[Symbol]:
         return FrozenList(
             symbol
             for file in self._files.values()
@@ -701,21 +723,52 @@ class FakeGraph:
             for symbol in extract(path, source=file.data).values()
         )
 
-    def stored_symbols(self) -> FrozenList[Symbol]:
-        return FrozenList(self.symbols())
-
     def symbols_by_id(
         self, symbol_ids: Iterable[SymbolId]
     ) -> OrderedMapping[SymbolId, Symbol]:
         wanted = FrozenOrderedSet(symbol_ids)
         return FrozenOrderedDict(
             (symbol.id, symbol)
-            for symbol in self.symbols()
+            for symbol in self.stored_symbols()
             if symbol.id in wanted
         )
 
+    def _fixtures(self) -> FrozenList[Edge]:
+        paths = FrozenList(
+            path
+            for name in self._files
+            if isinstance(path := parse_path(name), RepoPath)
+        )
+        sites = FrozenList(
+            parsed(path, data=file.data, parsers=parser_for)
+            for path in paths
+            if (file := self._files.get(str(path))) is not None
+        )
+        return FrozenList(
+            fixture_edges(
+                FrozenList(req for site in sites for req in site.requests),
+                fixtures=FrozenList(
+                    each for site in sites for each in site.fixtures
+                ),
+                tree=file_tree(paths),
+                collection=self._collection,
+                inherited=self._edges,
+            )
+        )
+
     def symbol_edges(self) -> FrozenList[Edge]:
-        return self._edges
+        return FrozenList((*self._edges, *self._fixtures()))
+
+    def direct_uses(self, sources: EditSources) -> Graph:
+        return Graph.of(
+            symbols=self.stored_symbols(),
+            edges=FrozenList(
+                edge
+                for edge in self.symbol_edges()
+                if edge.src in sources.symbols
+                or edge.src.path in sources.modules
+            ),
+        )
 
     def mentions(self) -> Mentions:
         files = FrozenList(
@@ -749,16 +802,20 @@ class FakeGraph:
         )
 
     def environment(
-        self, listing: Iterable[str], *, scan: Callable[[], Environment]
+        self,
+        listing: Iterable[str],
+        *,
+        digest: Digest,
+        scan: Callable[[], Environment],
     ) -> Environment:
         match self._environment:
-            case Environment(listing=kept) as found if kept == FrozenList(
-                listing
+            case (kept, found) if (
+                kept == digest and found.listing == FrozenList(listing)
             ):
                 return found
             case _:
                 scanned = scan()
-                self._environment = scanned
+                self._environment = (digest, scanned)
                 return scanned
 
     def synced(self) -> Synced:
@@ -780,7 +837,7 @@ class FakeGraph:
             paths=FrozenOrderedSet(paths),
             imports=ImportRows(
                 files=FrozenList(
-                    each for each in rows.files if each.path in named
+                    each for each in rows.files if each.owner.path in paths
                 ),
                 third_party=FrozenOrderedDict(
                     (path, parties)
@@ -789,7 +846,9 @@ class FakeGraph:
                 ),
             ),
             symbols=FrozenList(
-                symbol for symbol in self.symbols() if symbol.id.path in paths
+                symbol
+                for symbol in self.stored_symbols()
+                if symbol.id.path in paths
             ),
             mentions=Mentions(
                 literals=FrozenOrderedDict(
@@ -808,7 +867,7 @@ class FakeGraph:
                 for edge in self._edges
                 if edge.src.path in paths or edge.dst.path in paths
             ),
-            fixtures=FrozenList(),
+            fixtures=self._fixtures(),
         )
 
     def edges_to(
@@ -869,10 +928,15 @@ class FakeGraph:
         return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
+def fixture_environment(_root: Path, /) -> PythonEnvironment:
+    return NO_ENVIRONMENT
+
+
 @final
 @record
 class RecordedIndex:
     data: bytes
+    dependency_environment = staticmethod(fixture_environment)
 
     def index(
         self, _root: Path, /, *, output: Path, **_options: object

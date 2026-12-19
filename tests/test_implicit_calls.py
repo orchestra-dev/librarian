@@ -3,6 +3,7 @@ from std.collections import FrozenList, FrozenOrderedSet
 lazy from std.collections import OrderedSet
 
 from librarian.core.symbols import SymbolId
+from tests.examples import package_files
 from tests.recorded import recorded_repo
 from tests.support import IMPLICIT_MODULE, symbol
 lazy from librarian.shell.infrastructure.graph import GraphStore
@@ -15,7 +16,7 @@ def _sid(qualname: str) -> SymbolId:
 @pytest.fixture(scope="module")
 def indexed_package(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
     return recorded_repo(
-        "package", tmp_path_factory.mktemp("package") / "graph.db"
+        package_files(), tmp_path_factory.mktemp("package") / "graph.db"
     ).graph
 
 

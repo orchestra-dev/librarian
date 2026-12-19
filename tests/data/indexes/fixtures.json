@@ -1,8 +1,18 @@
 {
   "repo": "7154a484c6cd3ba7e723704866394d74aea52914395e71c39012130849b6ca1e",
-  "commands": [
-    "npx --yes @sourcegraph/scip-python@0.6.8 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --output {output} --quiet"
-  ],
+  "plan": {
+    "project": "fixtures",
+    "setup": [],
+    "commands": [
+      "scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
+    ],
+    "environment": null,
+    "tsconfig": null,
+    "python_files": [
+      "tests/conftest.py",
+      "tests/test_invoice.py"
+    ]
+  },
   "indexers": [
     {
       "name": "scip-python",

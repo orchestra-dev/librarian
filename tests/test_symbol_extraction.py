@@ -24,7 +24,7 @@ from librarian.core.symbols import (
     parse_symbol_id,
     scope_of,
 )
-from tests.support import entry, repo_path, source_of, symbol
+from tests.support import entry, repo_path, sample, source_of, symbol
 
 PY: Final = '''\
 """doc"""
@@ -57,12 +57,7 @@ impl X for [a::B] {}
 #[cfg(test)]
 """
 
-TS: Final = """\
-const p = () => 1, q = function () { return 2; };
-namespace N {
-  function inner() {}
-}
-"""
+TS: Final = sample("data/web/namespace.ts")
 
 
 PY_PATH: Final = repo_path("a.py")
@@ -323,8 +318,8 @@ def test_later_declarator_spans_only_itself() -> None:
             start=Position(line=1, column=19), end=Position(line=1, column=48)
         ),
         name_at=Position(line=1, column=19),
-        signature=digest(b"q = function ( )"),
-        body=joined(b"{ return 2; }"),
+        signature=digest(sample("data/web/signature.ts").rstrip("\n").encode()),
+        body=joined(sample("data/web/body.ts").rstrip("\n").encode()),
     )
     match entry(found, symbol("b.ts::p")):
         case Function(span=span):

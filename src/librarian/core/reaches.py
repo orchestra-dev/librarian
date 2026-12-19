@@ -7,7 +7,7 @@ from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import members, own
-from librarian.core.collection import collected_file
+from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.declared_reads import (
     Reach,
@@ -17,7 +17,7 @@ from librarian.core.declared_reads import (
     declared_reaching,
     test_reads,
 )
-from librarian.core.edges import Site
+from librarian.core.edges import ALL_KINDS, Site
 from librarian.core.holds import (
     Aspect,
     Read,
@@ -27,6 +27,7 @@ from librarian.core.holds import (
 )
 from librarian.core.indexers import expected_index_input
 from librarian.core.probes import (
+    LOCK_NAMES,
     Probe,
     config_probe,
     lookup_digests,
@@ -65,7 +66,6 @@ from librarian.core.tree import (
     File,
     NotADirectory,
     RepoPath,
-    Segment,
     Untracked,
 )
 from librarian.core.units import (
@@ -99,12 +99,6 @@ SIGNATURES: Final = FrozenOrderedSet[Site]((Site.SIGNATURE,))
 PYTEST_SECTION: Final = ROOT_KEY.child(Named(name=ConfigKey("tool"))).child(
     Named(name=ConfigKey("pytest"))
 )
-PYTEST_CONFIGS: Final = FrozenOrderedSet((
-    Segment("pyproject.toml"),
-    Segment("pytest.ini"),
-    Segment("tox.ini"),
-    Segment("setup.cfg"),
-))
 WHOLE_FILE: Final = ""
 
 
@@ -116,7 +110,7 @@ def _rule_reads(rule: Rule, *, tree: FileTree) -> OrderedSequence[Read]:
             ))
         case RuleCode(symbol=symbol):
             own = One(symbol=symbol)
-            uses = Uses(of=own, within=all_symbols(tree))
+            uses = Uses(kinds=ALL_KINDS, of=own, within=all_symbols(tree))
             return FrozenList((
                 Read(selection=own, aspect=Aspect.BODY),
                 Read(selection=Closure(step=uses), aspect=Aspect.BODY),
@@ -187,18 +181,21 @@ def _composed(
 
 def _interface(
     subject: Subject, *, tree: FileTree
-) -> FrozenList[Read] | Unsupported:
+) -> FrozenList[Read | Lookup] | Unsupported:
     match subject:
         case InFile(file=file):
             own = Exactly(file=file)
             within = all_symbols(tree)
-            used = Uses(of=Defines(of=own), within=within)
+            used = Uses(kinds=ALL_KINDS, of=Defines(of=own), within=within)
             closed = Closure(
-                step=Uses(of=used, within=within, sites=SIGNATURES)
+                step=Uses(
+                    kinds=ALL_KINDS, of=used, within=within, sites=SIGNATURES
+                )
             )
             return FrozenList((
                 Read(selection=own, aspect=Aspect.BODY),
                 Read(selection=Locked(of=own), aspect=Aspect.BODY),
+                config_probe(file.path.parent, names=LOCK_NAMES),
                 *(
                     Read(selection=selection, aspect=aspect)
                     for aspect in (Aspect.SIGNATURE, Aspect.MEMBERS)
@@ -252,7 +249,9 @@ def _runner(file: File, *, snapshot: Snapshot) -> OrderedSequence[Read]:
 
 
 def _setup_probe(file: File, *, tree: FileTree) -> Probe:
-    configs = config_probe(file.path.parent, names=PYTEST_CONFIGS | CONFTESTS)
+    configs = config_probe(
+        file.path.parent, names=PYTEST_CONFIGS | CONFTESTS | LOCK_NAMES
+    )
     return Probe(
         paths=configs.paths
         | FrozenOrderedSet(probed_inits(file.path, tree=tree))
@@ -399,7 +398,11 @@ class Keying:
 def _test_file(file: File, *, reach: Reach) -> _TestFile:
     snapshot = reach.snapshot
     graph = snapshot.graph
-    names = file_cases(file.path, graph=graph, collection=snapshot.collection)
+    names = file_cases(
+        file.path,
+        graph=graph,
+        collection=snapshot.collection.for_path(file.path),
+    )
     return _TestFile(
         file=file,
         setup=_setup_paths(file, tree=snapshot.tree),
@@ -422,8 +425,7 @@ def keying(snapshot: Snapshot) -> Keying:
     tests = FrozenList(
         _test_file(node, reach=reach)
         for node in snapshot.tree.nodes.values()
-        if isinstance(node, File)
-        and collected_file(node, collection=snapshot.collection)
+        if isinstance(node, File) and snapshot.collection.includes(node)
     )
     setup = FrozenOrderedSet(path for test in tests for path in test.setup)
     return Keying(

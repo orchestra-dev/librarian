@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.edges import Edge, EdgeKind
+from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.holds import Aspect, Read, read_digests
 from librarian.core.keys import Snapshot
 from librarian.core.python_bindings import ModuleName
@@ -48,6 +48,7 @@ from librarian.core.symbols import (
     parse_qualname,
 )
 from librarian.core.tree import File, file_tree
+from tests.examples import calls_files
 from tests.recorded import recorded_repo
 from tests.support import (
     PINS,
@@ -351,7 +352,7 @@ def _ids(nodes: OrderedSet[Node]) -> OrderedSequence[SymbolId]:
 def test_a_refreshed_repo_selects_what_its_functions_call(
     tmp_path: Path,
 ) -> None:
-    found = recorded_repo("calls", tmp_path / "graph.db")
+    found = recorded_repo(calls_files(), tmp_path / "graph.db")
     tree = found.tree
     graph = found.graph_of()
     uses = Uses(
@@ -380,7 +381,9 @@ def test_a_selection_reaching_a_file_with_a_syntax_error_is_unparsed() -> None:
     selections = (
         One(symbol=LEAF),
         Exactly(file=_file("lib/c.py")),
-        Closure(step=Uses(of=One(symbol=RUN), within=EVERYTHING)),
+        Closure(
+            step=Uses(kinds=ALL_KINDS, of=One(symbol=RUN), within=EVERYTHING)
+        ),
     )
     assert FrozenList(
         _unparsed(selection, "lib/c.py") for selection in selections
@@ -390,8 +393,12 @@ def test_a_selection_reaching_a_file_with_a_syntax_error_is_unparsed() -> None:
 def test_a_selection_away_from_the_syntax_errors_is_parsed() -> None:
     selections = (
         One(symbol=RUN),
-        Uses(of=One(symbol=RUN), within=EVERYTHING),
-        Closure(step=UsedBy(of=One(symbol=HELPER), within=EVERYTHING)),
+        Uses(kinds=ALL_KINDS, of=One(symbol=RUN), within=EVERYTHING),
+        Closure(
+            step=UsedBy(
+                kinds=ALL_KINDS, of=One(symbol=HELPER), within=EVERYTHING
+            )
+        ),
     )
     assert FrozenList(
         _unparsed(selection, "lib/c.py") for selection in selections

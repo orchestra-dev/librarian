@@ -11,7 +11,7 @@ from std.collections import (
 )
 
 from librarian.core.digests import Digest, FileDigest
-from librarian.core.edges import Edge, EdgeKind
+from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -115,7 +115,9 @@ def _snapshot(
 
 SNAPSHOT: Final = _snapshot()
 USES_OF_RUN: Final = Uses(
-    of=Union(parts=FrozenList((One(symbol=RUN),))), within=all_symbols(TREE)
+    kinds=ALL_KINDS,
+    of=Union(parts=FrozenList((One(symbol=RUN),))),
+    within=all_symbols(TREE),
 )
 GRAPH: Final = SNAPSHOT.graph
 

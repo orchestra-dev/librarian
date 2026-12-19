@@ -1,23 +1,38 @@
 from dataclasses import replace
+from enum import StrEnum, auto
+from shlex import split
 from typing import Final, NewType, final, override
 lazy from collections.abc import Iterable, Iterator
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import symbols
-from librarian.core.collection import DEFAULT_COLLECTION
+from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
 from librarian.core.edges import Evidence
 from librarian.core.grouping import group
-from librarian.core.indexers import FailedBuild, expected_index_input
+from librarian.core.indexers import (
+    FailedBuild,
+    expected_index_input,
+    index_setting,
+)
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS, PackageName
 from librarian.core.symbols import owner_of
-from librarian.core.tree import DEPENDENCIES, File, RepoPath, Untracked
-lazy from librarian.core.collection import CollectionSettings, Miscollected
+from librarian.core.tree import (
+    DEPENDENCIES,
+    File,
+    RepoPath,
+    Untracked,
+    parse_path,
+)
+lazy from librarian.core.collection import Miscollected, PytestDiscovery
 lazy from librarian.core.declarations import Declarations, Literals, Misdeclared
 lazy from librarian.core.dependencies import (
     DependencyRefused,
@@ -29,7 +44,8 @@ lazy from librarian.core.dependencies import (
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.indexers import Build
+lazy from librarian.core.hermetic import EnvironmentFailed
+lazy from librarian.core.indexers import Build, IndexerPin
 lazy from librarian.core.packages import DuplicatePackage, Manifest
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.selection import Graph
@@ -41,15 +57,15 @@ Key = NewType("Key", str)
 
 type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
 
-KEY_FORMAT: Final = "5"
+KEY_FORMAT: Final = "6"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_READERS: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()
 NO_LOCK: Final = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]()
 INTERPRETER_PROBE: Final = (
-    "import os, platform, sys; print(sys.implementation.name,"
+    "import os, platform, sys, sysconfig; print(sys.implementation.name,"
     " platform.python_version(), sys.version.replace(chr(10), ' '),"
-    " os.uname().machine, sep=chr(10))"
+    " os.uname().machine, sysconfig.get_config_var('Py_GIL_DISABLED') or 0, sep=chr(10))"
 )
 
 
@@ -61,8 +77,23 @@ class Part:
 
 @final
 @record
+class Invocation:
+    arguments: FrozenList[str]
+
+
+@final
+@record
 class Indexed:
-    commands: FrozenList[str]
+    commands: FrozenList[Invocation]
+
+    @classmethod
+    def by(cls, commands: Iterable[str]) -> Indexed:
+        return cls(
+            commands=FrozenList(
+                Invocation(arguments=FrozenList(split(command)))
+                for command in commands
+            )
+        )
 
 
 @final
@@ -73,6 +104,11 @@ class NoIndex:
         return "no index is built for this checkout"
 
 
+class Threading(StrEnum):
+    GIL = auto()
+    FREE_THREADED = auto()
+
+
 @final
 @record
 class Interpreter:
@@ -80,6 +116,7 @@ class Interpreter:
     version: Version
     build: str
     machine: str
+    threading: Threading
 
 
 @final
@@ -89,7 +126,7 @@ class Pins:
     librarian: Version
     python: Version | None
     interpreter: Interpreter | None
-    indexers: FrozenList[str]
+    indexers: FrozenList[IndexerPin]
     index: Indexed | NoIndex
 
 
@@ -128,7 +165,7 @@ def unindexed(
 ) -> NoIndex | IndexerMissing | None:
     wanted = FrozenList(planned)
     match index:
-        case Indexed(commands=commands) if commands == wanted:
+        case Indexed() if index == Indexed.by(wanted):
             return None
         case NoIndex() as missing if not _failed(last, planned=wanted):
             return missing
@@ -167,7 +204,7 @@ class Snapshot:
     literals: Literals = NO_LITERALS
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS
-    collection: CollectionSettings = DEFAULT_COLLECTION
+    collection: PytestDiscovery = DEFAULT_DISCOVERY
 
     @property
     def trees(self) -> FrozenOrderedDict[RepoPath, TreeId]:
@@ -227,10 +264,23 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
 
 
-def _indexed(path: RepoPath) -> bool:
-    return (
-        expected_index_input(str(path)) and DEPENDENCIES not in path.parts[:1]
+def _indexed(path: RepoPath, *, built: IndexMeta) -> bool:
+    return DEPENDENCIES not in path.parts[:1] and (
+        expected_index_input(str(path))
+        or (built.revision is not None and index_setting(str(path)))
     )
+
+
+def _settings_hashes(built: IndexMeta) -> OrderedMapping[RepoPath, Digest]:
+    match built.revision:
+        case None:
+            return FrozenOrderedDict()
+        case revision:
+            return FrozenOrderedDict(
+                (path, digest)
+                for name, digest in revision.settings.items()
+                if isinstance(path := parse_path(name), RepoPath)
+            )
 
 
 def index_behind(
@@ -238,9 +288,11 @@ def index_behind(
 ) -> IndexBehind | None:
     if not built.commands:
         return None
-    hashes = FrozenOrderedDict((snap.path, snap.hash) for snap in built.files)
+    hashes = FrozenOrderedDict(
+        (snap.path, snap.hash) for snap in built.files
+    ) | _settings_hashes(built)
     wanted = FrozenOrderedSet(
-        path for path in files if _indexed(path)
+        path for path in files if _indexed(path, built=built)
     ) | FrozenOrderedSet(hashes)
     behind = FrozenList(
         path
@@ -329,10 +381,9 @@ def unlocked(
 ) -> Unlocked | None:
     listed = FrozenList(installed)
     found = (_unlocked(each, lock=lock) for each in listed)
-    return next(
-        (each for each in found if each is not None),
-        _missing(listed, applying=applying),
-    )
+    if wrong := next((each for each in found if each is not None), None):
+        return wrong
+    return _missing(listed, applying=applying)
 
 
 def python_pin(data: bytes | None) -> Version | None:
@@ -342,12 +393,21 @@ def python_pin(data: bytes | None) -> Version | None:
 
 def interpreter_of(printed: str) -> Interpreter | None:
     match printed.splitlines():
-        case [implementation, version, build, machine]:
+        case [
+            implementation,
+            version,
+            build,
+            machine,
+            ("0" | "1") as threading,
+        ]:
             return Interpreter(
                 implementation=implementation,
                 version=Version(version),
                 build=build,
                 machine=machine,
+                threading=Threading.FREE_THREADED
+                if threading == "1"
+                else Threading.GIL,
             )
         case _:
             return None
@@ -371,28 +431,51 @@ class InterpreterLags:
 @final
 @record
 class PythonRequest:
-    implementation: str | None
-    version: FrozenList[str]
+    version: str
+    threading: Threading
 
 
 def _parts(version: str) -> FrozenList[str]:
     return FrozenList(version.split("."))
 
 
-def _request_of(pin: Version) -> PythonRequest:
-    implementation, separator, rest = pin.replace("@", "-", 1).partition("-")
-    if not separator:
-        return PythonRequest(implementation=None, version=_parts(pin))
-    version, _, _ = rest.partition("-")
-    return PythonRequest(implementation=implementation, version=_parts(version))
+def _request_of(requested: str) -> PythonRequest:
+    version, _, _ = (
+        requested.partition("-")
+        if requested[:1].isdigit()
+        else (requested, "", "")
+    )
+    return PythonRequest(
+        version=version.removesuffix("+freethreaded").removesuffix("t"),
+        threading=Threading.FREE_THREADED
+        if version.endswith(("t", "+freethreaded"))
+        else Threading.GIL,
+    )
+
+
+@catching(InvalidSpecifier, InvalidVersion)
+def _satisfies_specifier(specifier: str, *, version: Version) -> bool:
+    found = SpecifierSet(specifier)
+    return bool(found) and found.contains(version)
 
 
 def satisfies(pin: Version, interpreter: Interpreter) -> bool:
-    request = _request_of(pin)
-    resolved = _parts(interpreter.version)
-    return request.implementation in {None, interpreter.implementation} and (
-        resolved[: len(request.version)] == request.version
-    )
+    prefix, separator, rest = pin.replace("@", "-", 1).partition("-")
+    implementation = prefix if separator and prefix.isalpha() else None
+    if (
+        implementation is not None
+        and implementation != interpreter.implementation
+    ):
+        return False
+    request = _request_of(rest if implementation is not None else pin)
+    if request.threading is not interpreter.threading:
+        return False
+    if request.version[:1].isdigit():
+        parts = _parts(request.version)
+        return _parts(interpreter.version)[: len(parts)] == parts
+    return _satisfies_specifier(
+        request.version, version=interpreter.version
+    ) == Ok(True)
 
 
 def interpreter_lags(pins: Pins) -> InterpreterLags | None:
@@ -407,6 +490,7 @@ def interpreter_lags(pins: Pins) -> InterpreterLags | None:
 
 type KeyingRefused = (
     InvalidPath
+    | EnvironmentFailed
     | DuplicatePackage
     | NoIndex
     | IndexerMissing

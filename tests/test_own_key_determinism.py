@@ -4,6 +4,7 @@ from sys import prefix
 from typing import Final
 lazy from collections.abc import Iterable
 
+import pytest
 from pygit2 import (
     IndexEntry,
     Repository,
@@ -162,6 +163,7 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     )
 
 
+@pytest.mark.slow
 def test_librarian_keys_change_only_inside_their_supports(
     tmp_path: Path,
 ) -> None:

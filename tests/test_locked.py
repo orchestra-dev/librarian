@@ -13,7 +13,13 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.imports import Ecosystem, PartyUsers, ThirdParty, resolved
+from librarian.core.imports import (
+    Ecosystem,
+    FileImport,
+    PartyUsers,
+    ThirdParty,
+    resolved,
+)
 from librarian.core.keys import Snapshot
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import (
@@ -30,9 +36,7 @@ from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import (
     Closure,
     Exactly,
-    FileImport,
     Graph,
-    ImportPath,
     Imports,
     Locked,
     One,
@@ -52,6 +56,7 @@ from tests.support import (
     manifest_of,
     regular,
     repo_path,
+    sample,
     symbol,
     tracked_file,
 )
@@ -109,7 +114,7 @@ SOURCES: Final = FrozenOrderedDict[str, str]((
     ("web/ui/src/index.ts", ""),
     (
         "web/main.ts",
-        'import pad from "left-pad";\nimport { w } from "@w/ui";\n',
+        sample("data/web/vendor.ts"),
     ),
 ))
 LOCKFILES: Final = FrozenOrderedDict[str, str]((
@@ -156,10 +161,11 @@ INSTALLED: Final = Environment(
 )
 LOCAL: Final = FrozenList((
     FileImport(
-        path=ImportPath("pkg/src/pkg/models.py"), target="pkg/src/pkg/lint.py"
+        owner=symbol("pkg/src/pkg/models.py::<toplevel>"),
+        target="pkg/src/pkg/lint.py",
     ),
     FileImport(
-        path=ImportPath("pkg/src/pkg/plain.py"),
+        owner=symbol("pkg/src/pkg/plain.py::<toplevel>"),
         target="pkg/src/pkg/__init__.py",
     ),
 ))

@@ -4,16 +4,14 @@ from enum import Enum
 from functools import cache, partial
 from hashlib import sha256
 from itertools import chain
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Iterable, Iterator
-lazy from pathlib import PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.agents import Session, name_of
 from librarian.core.check import (
     Decision,
@@ -29,16 +27,21 @@ from librarian.core.claims import (
     Terms,
     check_commit,
     dropped,
+    edit_sources,
     owner_of,
     plan_claim,
     released,
     resolve,
     touching,
 )
-from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.collection import CollectionSettings, Miscollected
+from librarian.core.collection import (
+    DEFAULT_DISCOVERY,
+    PYTEST_CONFIGS,
+    UNCOLLECTED,
+    Miscollected,
+    PytestDiscovery,
+)
 from librarian.core.declarations import Misdeclared
-from librarian.core.declared_reads import misdeclared
 from librarian.core.dependencies import (
     IndexedDependencies,
     dependencies,
@@ -47,18 +50,26 @@ from librarian.core.dependencies import (
 )
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
-from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
+from librarian.core.hermetic import EnvironmentFailed
+from librarian.core.holds import (
+    AgentName,
+    Commit,
+    EditScope,
+    WorktreeRoot,
+)
 from librarian.core.indexers import (
     INDEXER_PINS,
     TSCONFIG,
     UV_LOCK,
     BuildSources,
+    Commands,
+    Detect,
+    Disabled,
     IndexSource,
-    TsconfigPresence,
-    UvLockPresence,
+    detected,
     given,
+    index_setting,
     indexed,
-    plan,
     project_name,
     stale,
 )
@@ -66,6 +77,7 @@ from librarian.core.keys import (
     KEY_FORMAT,
     IndexBehind,
     Indexed,
+    IndexerMissing,
     KeyingRefused,
     NoIndex,
     Opened,
@@ -82,18 +94,6 @@ from librarian.core.keys import (
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, Author, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
-from librarian.core.recordings import (
-    CaseRecording,
-    CodeStart,
-    ModuleRecording,
-    ModuleStart,
-    Recording,
-    UnknownModule,
-    UnparsableTest,
-    declared,
-    ran_by,
-    started,
-)
 from librarian.core.resync import (
     Current,
     Mentions,
@@ -126,20 +126,18 @@ from librarian.core.tree import (
     Language,
     RepoPath,
     Segment,
+    classify,
     is_bytecode,
     language_of,
     parse_path,
-    with_files,
 )
-from librarian.core.units import UnknownTest
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.environment import (
     applying,
     dist_infos,
     environment,
-    installed,
+    environment_digest,
 )
-from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
@@ -155,50 +153,69 @@ from librarian.shell.infrastructure.notes import (
     KINDS,
     RecordingNotes,
     outcomes_at,
+    prune_runs,
     sync,
 )
 from librarian.shell.infrastructure.outcome_notes.transport import (
     SnapshotRemote,
 )
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
+from librarian.shell.installations import installed
 from librarian.shell.manifests import (
-    read_collection,
+    collection_settings,
+    discovery,
     read_config,
     read_declarations,
     read_lock,
     read_lock_graph,
     read_manifest,
 )
-from librarian.shell.outcome_publication import (
-    publish,
-    retire,
-)
-from librarian.shell.outcome_request import Publication
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
-lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import (
     ClaimPlan,
-    Edit,
+    EditSources,
     Held,
     Owned,
     Owner,
     Target,
     UnknownSymbol,
 )
+lazy from librarian.core.codemap import (
+    CodeMap,
+    NoMergeBase,
+    code_edges,
+    code_symbols,
+)
+lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
-lazy from librarian.core.indexers import Build, IndexPlan
+lazy from librarian.core.indexers import Build, Indexing, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.packages import PackageGraph
-lazy from librarian.core.recordings import Start, Started, Unrecorded
+lazy from librarian.core.recordings import (
+    CaseRecording,
+    CodeStart,
+    ModuleRecording,
+    ModuleStart,
+    Recording,
+    Start,
+    Started,
+    UnknownModule,
+    UnparsableTest,
+    Unrecorded,
+    declared,
+    ran_by,
+    started,
+)
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
@@ -210,7 +227,17 @@ lazy from librarian.core.sync import (
     WorktreeStatus,
 )
 lazy from librarian.core.tree import FileTree
+lazy from librarian.core.units import UnknownTest
+lazy from librarian.shell.infrastructure.callers import (
+    CallerStore,
+    callers_path,
+)
 lazy from librarian.shell.infrastructure.notes import OutcomeValues
+lazy from librarian.shell.outcome_publication import (
+    publish,
+    retire,
+)
+lazy from librarian.shell.outcome_request import Publication
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
@@ -249,7 +276,7 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
         case RepoPath() as found:
             return proposed(found, old=old, new=new)
         case _:
-            return Proposed(changes=FrozenList(), edits=FrozenList())
+            return Proposed(changes=FrozenList(), edits=FrozenOrderedSet())
 
 
 def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
@@ -261,10 +288,12 @@ def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
 
 
 def _collected(
-    snapshot: Snapshot, *, value: ConfigValue | None
+    snapshot: Snapshot, *, checkout: Worktree, value: ConfigValue | None
 ) -> Snapshot | Miscollected:
-    match read_collection(value):
-        case CollectionSettings() as collection:
+    match discovery(
+        tree_files(snapshot.tree), read=checkout.read, project=value
+    ):
+        case PytestDiscovery() as collection:
             return replace(snapshot, collection=collection)
         case wrong:
             return wrong
@@ -313,7 +342,9 @@ class Worktree(Protocol):
 
     def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]: ...
 
-    def tree(self) -> FileTree | InvalidPath: ...
+    def tree(
+        self, *, mounted: Iterable[RepoPath]
+    ) -> FileTree | InvalidPath: ...
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -389,24 +420,29 @@ class SymbolGraph(Protocol):
         present: OrderedMapping[str, FileStat],
         *,
         read: Iterable[ReadFile],
+        collection: PytestDiscovery,
     ) -> SyncReport: ...
 
     def symbols_by_id(
         self, symbol_ids: Iterable[SymbolId]
     ) -> OrderedMapping[SymbolId, Symbol]: ...
 
-    def symbols(self) -> OrderedSequence[Symbol]: ...
-
-    def stored_symbols(self) -> FrozenList[Symbol]: ...
+    def stored_symbols(self) -> OrderedSequence[Symbol]: ...
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
+
+    def direct_uses(self, sources: EditSources) -> Graph: ...
 
     def mentions(self) -> Mentions: ...
 
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
     def environment(
-        self, listing: Iterable[str], *, scan: Callable[[], Environment]
+        self,
+        listing: Iterable[str],
+        *,
+        digest: Digest,
+        scan: Callable[[], Environment],
     ) -> Environment: ...
 
     def changed_rows(
@@ -467,7 +503,7 @@ class Index(Protocol):
 
 
 class Tree(Protocol):
-    def synced(self) -> TreeSync: ...
+    def synced(self) -> TreeSync | EnvironmentFailed: ...
 
     def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
@@ -523,7 +559,7 @@ def _indexed(built: IndexMeta | None) -> Indexed | NoIndex:
         case None:
             return NoIndex()
         case _:
-            return Indexed(commands=built.commands)
+            return Indexed.by(built.commands)
 
 
 def _indexed_sources(built: IndexMeta | None) -> FrozenOrderedSet[RepoPath]:
@@ -542,19 +578,22 @@ def _start(code: Code, *, path: RepoPath) -> Start:
 
 def _starts(
     codes: Iterable[Code], *, sources: OrderedMapping[str, RepoPath]
-) -> FrozenList[Start]:
-    return FrozenList(
-        FrozenOrderedSet(
-            _start(code, path=path)
-            for code in codes
-            if (path := sources.get(code.co_filename)) is not None
-        )
+) -> OrderedSet[Start]:
+    return FrozenOrderedSet(
+        _start(code, path=path)
+        for code in codes
+        if (path := sources.get(code.co_filename)) is not None
     )
 
 
 class Notification(Enum):
     SEND = "send"
     SKIP = "skip"
+
+
+class Discovery(Enum):
+    ENCLOSING = "enclosing"
+    ROOT = "root"
 
 
 @final
@@ -568,39 +607,50 @@ class Librarian:
     index: Index
     indexer: Indexer
     tree: Tree
-    index_commands: FrozenList[str] | None = None
+    indexers: Indexing = Detect()
+    collection_error: Miscollected | None = None
 
     @classmethod
     def at(
-        cls, start: Path, *, environment: EnvironmentVariables
+        cls,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
+        discovery: Discovery = Discovery.ENCLOSING,
     ) -> Librarian | None:
-        match Checkout.at(start, environment=environment):
-            case None:
-                return None
-            case checkout:
-                override = environment.get(DB_ENV)
-                path = checkout.graph_database(override)
-                tree = TrackedTree.of(checkout.repository)
-                return cls(
-                    checkout=checkout,
-                    holds=HoldStore(path=checkout.holds_database(override)),
-                    graph=GraphStore.open(path),
-                    notes=RecordingNotes(repository=checkout.repository),
-                    outcomes=outcomes_at(
-                        checkout.repository, environment=environment
-                    ),
-                    index=IndexFiles.beside(
-                        path,
-                        override=environment.get(INDEX_ENV),
-                        cache=dependency_cache(environment),
-                    ),
-                    indexer=ProcessIndexer.beside(
-                        path,
-                        installs=indexer_cache(environment),
-                        venv=tree.venv,
-                    ),
-                    tree=tree,
+        checkout = Checkout.at(start, environment=environment)
+        if checkout is None or (
+            discovery is Discovery.ROOT and not checkout.is_root(start)
+        ):
+            return None
+        override = environment.get(DB_ENV)
+        path = checkout.graph_database(override)
+        tree = TrackedTree.of(checkout.repository)
+        return cls(
+            checkout=checkout,
+            collection_error=(
+                Miscollected(
+                    reason="Unset PYTEST_ADDOPTS before computing test keys"
                 )
+                if environment.get("PYTEST_ADDOPTS") is not None
+                else None
+            ),
+            holds=HoldStore(path=checkout.holds_database(override)),
+            graph=GraphStore.open(path),
+            notes=RecordingNotes(repository=checkout.repository),
+            outcomes=outcomes_at(checkout.repository, environment=environment),
+            index=IndexFiles.beside(
+                path,
+                override=environment.get(INDEX_ENV),
+                cache=dependency_cache(environment),
+            ),
+            indexer=ProcessIndexer.beside(
+                path,
+                installs=indexer_cache(environment),
+                venv=tree.venv,
+            ),
+            tree=tree,
+        )
 
     def relative(self, path: PurePath) -> str:
         return self.checkout.relative(path) or str(path)
@@ -611,12 +661,34 @@ class Librarian:
     def refresh(self) -> Refresh:
         return self._refreshed(self.checkout.status())
 
+    def _collection(self, paths: Iterable[str]) -> PytestDiscovery:
+        candidates = (
+            name
+            for name in paths
+            if Segment(PurePath(name).name) in PYTEST_CONFIGS
+        )
+        configs = (
+            path
+            for name in candidates
+            if isinstance(path := parse_path(name), RepoPath)
+            and classify(path).role not in UNCOLLECTED
+        )
+        selected = collection_settings(
+            configs, read=self.checkout.read, project=self._pyproject()
+        )
+        return (
+            selected
+            if isinstance(selected, PytestDiscovery)
+            else DEFAULT_DISCOVERY
+        )
+
     def _refreshed(self, status: WorktreeStatus) -> Refresh:
         stamp = self.index.stamp()
         reindexed = self.graph.load_index(stamp, contents=self.index.contents)
         checkout = self.checkout
         mounted = InstalledFiles(files=self.index.mounts())
-        tracked = checkout.stats(graphed(checkout.tracked_files(status=status)))
+        paths = checkout.tracked_files(status=status)
+        tracked = checkout.stats(graphed(paths))
         present = FrozenOrderedDict(
             chain(tracked.items(), mounted.stats().items())
         )
@@ -625,7 +697,9 @@ class Librarian:
             stale, contents=self._contents(FrozenList(stale), mounted=mounted)
         )
         return Refresh(
-            files=self.graph.store(present, read=read),
+            files=self.graph.store(
+                present, read=read, collection=self._collection(paths)
+            ),
             index=IndexRefresh.PERFORMED
             if reindexed
             else IndexRefresh.UNCHANGED,
@@ -673,11 +747,7 @@ class Librarian:
                 yield path
 
     def _tree(self) -> FileTree | InvalidPath:
-        match self.checkout.tree():
-            case InvalidPath() as invalid:
-                return invalid
-            case tree:
-                return with_files(tree, paths=FrozenList(self._mounted()))
+        return self.checkout.tree(mounted=FrozenList(self._mounted()))
 
     def _digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -741,7 +811,9 @@ class Librarian:
         if not writes:
             return result
         recorded = self.graph.recorded_tests(writes)
-        match _collected(snapshot, value=self._pyproject()):
+        match _collected(
+            snapshot, checkout=self.checkout, value=self._pyproject()
+        ):
             case Snapshot() as collected:
                 tested = collected
             case _:
@@ -752,29 +824,42 @@ class Librarian:
         )
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
+        plan = self.build_index()
         match self._holding():
             case InvalidPath() as invalid:
-                return ClaimResult(
-                    granted=FrozenList(),
-                    conflicts=FrozenList(),
-                    error=str(invalid),
-                )
+                return replace(_NOTHING, error=str(invalid))
             case opened:
+                if plan.commands and (
+                    problem := self._unindexed(opened.session, plan=plan)
+                ):
+                    return replace(_NOTHING, error=str(problem))
                 return self._tested(
                     self._held(agent, terms=terms, opened=opened),
                     snapshot=opened.session,
                 )
 
     def _planned(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        match self._holding():
-            case InvalidPath() as invalid:
-                return ClaimResult(
-                    granted=FrozenList(),
-                    conflicts=FrozenList(),
-                    error=str(invalid),
-                )
-            case opened:
-                return self._held(agent, terms=terms, opened=opened)
+        _ = self.refresh()
+        tree = self._tree()
+        if isinstance(tree, InvalidPath):
+            return replace(_NOTHING, error=str(tree))
+
+        def edit_plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
+            graph = self.graph.direct_uses(edit_sources(terms, live=live))
+            return plan_claim(
+                name_of(agent),
+                terms=terms,
+                snapshot=EditScope(tree=tree, graph=graph),
+                live=live,
+                cap=cap,
+            )
+
+        return self.holds.claim(
+            agent,
+            plan=edit_plan,
+            base=self._base(),
+            worktree=self._worktree(),
+        )
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -893,13 +978,15 @@ class Librarian:
             key_format=KEY_FORMAT,
             librarian=VERSION,
             python=python_pin(version),
-            interpreter=self.tree.interpreter(),
+            interpreter=self.tree.interpreter()
+            if LOCKFILE in digests
+            else None,
             indexers=INDEXER_PINS,
             index=_indexed(self.index.built()),
         )
 
     def _lockfile(self) -> ConfigValue | None:
-        return _config(LOCKFILE, data=self.checkout.read(str(LOCKFILE)))
+        return _tracked_config(self.checkout, path=LOCKFILE)
 
     def _locked(self) -> FrozenList[Locked]:
         return read_lock(self._lockfile())
@@ -933,7 +1020,7 @@ class Librarian:
                 ) is not None
 
     def _pyproject(self) -> ConfigValue | None:
-        return _config(PYPROJECT, data=self.checkout.read(str(PYPROJECT)))
+        return _tracked_config(self.checkout, path=PYPROJECT)
 
     def _declared(
         self, snapshot: Snapshot
@@ -945,22 +1032,25 @@ class Librarian:
             case declarations:
                 declared = replace(snapshot, declarations=declarations)
                 return misdeclared(declared) or _collected(
-                    declared, value=value
+                    declared, checkout=self.checkout, value=value
                 )
 
-    def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
-        refused = unindexed(
+    def _unindexed(
+        self, snapshot: Snapshot, *, plan: IndexPlan
+    ) -> NoIndex | IndexerMissing | IndexBehind | None:
+        return unindexed(
             snapshot.pins.index,
-            planned=_index_plan(self).commands,
+            planned=plan.commands,
             last=self.index.last_build(),
-        )
-        return refused or self._pinned(snapshot)
+        ) or self._index_behind(snapshot.files)
 
-    def _pinned(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
+    def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
+        if problem := self._unindexed(snapshot, plan=_index_plan(self)):
+            return problem
         locked = self._locked()
         wanted = self._dependencies()
         graph = applying(read_lock_graph(self._lockfile()))
-        tested = self.tree.installed()
+        tested = self.tree.installed() if LOCKFILE in snapshot.files else ()
         unpinned = (
             found
             for each in (self._installed(), *((tested,) if tested else ()))
@@ -971,8 +1061,7 @@ class Librarian:
             is not None
         )
         return (
-            self._index_behind(snapshot.files)
-            or interpreter_lags(snapshot.pins)
+            interpreter_lags(snapshot.pins)
             or dependency_refused(
                 wanted,
                 indexes=self.index.dependency_indexes(wanted),
@@ -983,6 +1072,10 @@ class Librarian:
         )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
+        if self.collection_error is not None:
+            return self.collection_error
+        if isinstance(synced := self.tree.synced(), EnvironmentFailed):
+            return synced
         match since:
             case Since(session=snapshot, changed=changed) if self._same_files(
                 snapshot.tree
@@ -1102,7 +1195,9 @@ class Librarian:
         root = self.checkout.root
         listing = dist_infos(root)
         return self.graph.environment(
-            listing, scan=partial(environment, root, listing=listing)
+            listing,
+            digest=environment_digest(root, listing=listing),
+            scan=partial(environment, root, listing=listing),
         )
 
     def _check(self, agent: Identity, *, change: Proposed) -> Decision:
@@ -1110,7 +1205,7 @@ class Librarian:
             return decide(change.changes, result=_NOTHING)
         return decide(
             change.changes,
-            result=self._planned(agent, terms=_auto(change.edits)),
+            result=self._planned(agent, terms=change.automatic()),
         )
 
     def _committable(
@@ -1125,7 +1220,7 @@ class Librarian:
                 checked = check_commit(
                     author,
                     owner=owner,
-                    terms=_auto(change.edits),
+                    terms=change.automatic(),
                     snapshot=opened.session,
                     live=self.holds.active(),
                 )
@@ -1184,13 +1279,11 @@ class Librarian:
             result=self._committable(author, owner=owner, change=staged),
         )
         if decision.allowed and notify is Notification.SEND and staged.changes:
-            _ = self._notify(author, owner=owner, edits=staged.edits)
+            _ = self._notify(author, owner=owner, terms=staged.automatic())
         _ = self._reindex(paths)
         return decision
 
-    def _notify(
-        self, author: AgentName, *, owner: Owner, edits: OrderedSequence[Edit]
-    ) -> int:
+    def _notify(self, author: AgentName, *, owner: Owner, terms: Terms) -> int:
         match self._snapshot():
             case InvalidPath():
                 return 0
@@ -1201,7 +1294,7 @@ class Librarian:
                         author=Author(
                             agent=author, owner=owner, worktree=self._worktree()
                         ),
-                        edits=edits,
+                        terms=terms,
                         snapshot=snapshot,
                         base=self._base(),
                     )
@@ -1215,10 +1308,14 @@ class Librarian:
 
     def _build_sources(self) -> BuildSources:
         checkout = self.checkout
+        paths = checkout.tracked_files()
         return BuildSources(
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(
-                checkout.contents(filter(indexed, checkout.tracked_files()))
+                checkout.contents(filter(indexed, paths))
+            ),
+            settings=FrozenOrderedDict.of(
+                checkout.contents(filter(index_setting, paths))
             ),
             dependencies=FrozenList(self._dependencies()),
         )
@@ -1252,18 +1349,16 @@ class Librarian:
                 impact = self.impact(
                     FrozenList(change.symbol_id for change in changes)
                 )
-                symbols = self.graph.symbols()
+                symbols = code_symbols(self.graph.stored_symbols())
                 return CodeMap(
                     base=base,
-                    symbols=FrozenList(symbols),
-                    edges=FrozenList(self._edges(symbols)),
+                    symbols=symbols,
+                    edges=FrozenList(
+                        code_edges(symbols, edges=self.graph.symbol_edges())
+                    ),
                     changes=changes,
                     impact=impact,
                 )
-
-    def _edges(self, symbols: Iterable[Symbol]) -> Iterator[Edge]:
-        for symbol in symbols:
-            yield from self.graph.edges_from(symbol.id)
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
@@ -1271,8 +1366,10 @@ class Librarian:
         empty = not chosen.commands and (built is None or bool(built.commands))
         if not (empty or index_stale(self, staged=()) or self._behind()):
             return chosen
+        if isinstance(synced := self.tree.synced(), EnvironmentFailed):
+            return chosen
         _ = self.index.build(
-            self.tree.synced().root,
+            synced.root,
             plan=chosen,
             indexer=self.indexer,
             snapshot=self._build_sources,
@@ -1298,11 +1395,24 @@ def publish_notes(
 
 
 def sync_notes(
-    start: Path, *, remote: str, environment: ProcessEnvironment
+    start: Path,
+    *,
+    remote: str,
+    environment: ProcessEnvironment,
+    prune_before: int | None = None,
 ) -> Synced | Refused | None:
     match Checkout.at(start, environment=environment):
         case None:
             return None
+        case checkout if prune_before is not None:
+            return prune_runs(
+                SnapshotRemote(
+                    repository=checkout.repository,
+                    remote=remote,
+                    environment=environment,
+                ),
+                before=prune_before,
+            )
         case checkout:
             return sync(
                 checkout.repository,
@@ -1370,38 +1480,42 @@ _NOTHING: Final = ClaimResult(
 )
 
 
-def _auto(edits: Iterable[Edit]) -> Terms:
-    return Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto())
-
-
-def _project(checkout: Worktree) -> str:
-    manifest = read_manifest(
-        PYPROJECT,
-        value=_config(PYPROJECT, data=checkout.read(str(PYPROJECT))),
+def _tracked_config(
+    checkout: Worktree, *, path: RepoPath
+) -> ConfigValue | None:
+    name = str(path)
+    return (
+        _config(path, data=checkout.read(name))
+        if name in checkout.tracked_files()
+        else None
     )
-    return project_name(manifest.name if manifest is not None else None)
 
 
 def _index_plan(librarian: Librarian) -> IndexPlan:
     checkout = librarian.checkout
-    project = _project(checkout)
-    if librarian.index_commands is not None:
-        return given(librarian.index_commands, project=project)
-    present = checkout.stats(FrozenList((TSCONFIG, UV_LOCK)))
-    return plan(
-        checkout.tracked_files(),
-        project=project,
-        has_tsconfig=(
-            TsconfigPresence.PRESENT
-            if TSCONFIG in present
-            else TsconfigPresence.ABSENT
-        ),
-        has_uv_lock=(
-            UvLockPresence.PRESENT
-            if UV_LOCK in present
-            else UvLockPresence.ABSENT
-        ),
+    manifest = read_manifest(
+        PYPROJECT, value=_tracked_config(checkout, path=PYPROJECT)
     )
+    project = project_name(manifest.name if manifest is not None else None)
+    match librarian.indexers:
+        case Disabled():
+            return given((), project=project)
+        case Commands(steps=steps):
+            return given(steps, project=project)
+        case _:
+            tracked = checkout.tracked_files()
+            configs = FrozenOrderedSet((TSCONFIG, UV_LOCK))
+            present = checkout.stats(
+                FrozenList(path for path in configs if path in tracked)
+            )
+            return detected(
+                FrozenList(
+                    path
+                    for path in tracked
+                    if path not in configs or path in present
+                ),
+                project=project,
+            )
 
 
 def _index_source(

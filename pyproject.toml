@@ -13,6 +13,7 @@ dependencies = [
     "pygit2>=1.21",
     "pydantic>=2.14",
     "packaging>=26",
+    "iniconfig>=2.3",
     "typeshed-client>=2.15.0",
 ]
 
@@ -118,7 +119,7 @@ ignore_imports = [
 ]
 
 [tool.standards]
-pure = ["std.codec.json", "std.codec.toml"]
+pure = ["packaging.specifiers", "packaging.version", "std.codec.json", "std.codec.toml"]
 interfaces = [
     "librarian.core.digests",
     "librarian.core.holds",
@@ -135,6 +136,7 @@ interfaces = [
 data = ["tests/data"]
 
 [tool.librarian.reads]
+"src/librarian/shell/interfaces/map/render.py::page" = ["src/librarian/shell/interfaces/map/page.html", "src/librarian/shell/interfaces/map/page.css", "src/librarian/shell/interfaces/map/graph.css", "src/librarian/shell/interfaces/map/viewer.js.gz"]
 "tests/test_key_determinism.py::_record" = ["src/librarian/shell/interfaces/recorder.py"]
 "tests/test_own_key_determinism.py::_sample" = ["src/librarian/core/indexers.py::command_for", "tests/test_graph_core.py::test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"]
 "tests/test_own_key_determinism.py::_widened" = ["src/librarian/core/indexers.py::command_for"]

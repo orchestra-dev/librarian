@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>$title</title>
+    <style>$style</style>
+    <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.35.0/dist/cytoscape.min.js"
+            integrity="sha384-kp3V5E6ICGTVK17un/PMnK9szzrW0dQW+dEyUb3B7dKhimb1EVzqm1wZ/Ulo7BJf"
+            crossorigin="anonymous"></script>
+  </head>
+  <body>
+    <header>
+      <strong>$title</strong>
+      <input id="search" list="symbols" placeholder="Find a symbol" aria-label="Find a symbol">
+      <datalist id="symbols"></datalist>
+      <span>
+        <span class="key signature"></span>signature changed
+        <span class="key body"></span>body changed
+        <span class="key added"></span>added
+        <span class="key dependent"></span>dependent
+        <span class="key hit"></span>affected test
+      </span>
+    </header>
+    <main>
+      <div id="graph"></div>
+      <pre id="info"></pre>
+    </main>
+    <script type="text/plain" id="graph-style">$graph</script>
+    <script type="application/json" id="map-data">$data</script>
+    <!--
+MIT License
+
+Copyright (c) 2023 Effectful Technologies Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+    -->
+    <script>$viewer</script>
+  </body>
+</html>

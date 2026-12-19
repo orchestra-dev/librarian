@@ -1,3 +1,4 @@
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 from typing import Final
@@ -17,7 +18,11 @@ from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
-from librarian.core.indexers import BuildSources, FailedBuild
+from librarian.core.indexers import (
+    BuildSources,
+    Detect,
+    FailedBuild,
+)
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -53,6 +58,7 @@ from tests.fakes import (
     FakeWorktree,
     IndexPresence,
     call,
+    configured,
 )
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import (
@@ -169,7 +175,7 @@ def _librarian(
         else FakeIndex(stored=_billing_contents()),
         indexer=EMPTY_INDEX,
         tree=FakeTree(root=TREE_ROOT),
-        index_commands=FrozenList(commands),
+        indexers=configured(commands),
     )
 
 
@@ -198,7 +204,7 @@ def _claim(
     widening = found.resolve(FrozenList(reads))
     assert isinstance(targets, FrozenOrderedDict)
     assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenList(
+    edits = FrozenOrderedSet(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
@@ -263,11 +269,54 @@ def test_free_symbol_is_auto_claimed() -> None:
     ] == [("a", [Aspect.BODY])]
 
 
+def test_the_hook_and_a_claim_record_the_same_signature_reads() -> None:
+    worktree, found = _billing()
+    before = CALLER.encode()
+    after = before.replace(b"return t(", b"return 2 * t(")
+    assert _edit(worktree, found, "a", "caller.py", (before, after)).allowed
+    (held,) = found.held(AGENT_A)
+    assert found.release(AGENT_A) == 1
+    (claimed,) = _claim(found, "a", Aspect.BODY, REPORT).granted
+    assert held.fingerprint == claimed.fingerprint
+    decision = _edit(worktree, found, "b", P, (SRC, SIG_EDIT))
+    assert not decision.allowed
+    assert "you change its signature, which a reads" in decision.message
+
+
 def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:
     _, found = _billing()
     assert _claim(found, "a", Aspect.BODY, AMOUNT).ok
     assert [held.agent for held in found.who_owns(repo_path(P))] == ["a"]
     assert not found.who_owns(repo_path("caller.py"))
+
+
+def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
+    worktree = FakeWorktree(ROOT, FILES)
+    stored = _billing_contents()
+    old = replace(stored, meta=replace(stored.meta, commands=INDEX))
+    index = FakeIndex(
+        stored=old, failed=FailedBuild(commit="0", commands=INDEX)
+    )
+    found = _librarian(worktree, index, INDEX)
+    worktree.write(P, BODY_EDIT)
+    result = _claim(found, "a", Aspect.SIGNATURE, TOTAL)
+    assert result.error == "the index is behind the checkout at billing.py"
+    assert not result.granted
+    assert not found.held(AGENT_A)
+
+
+def test_an_unavailable_index_cannot_grant_a_claim() -> None:
+    index = FakeIndex(
+        stored=NO_CONTENTS,
+        presence=IndexPresence.MISSING,
+        failed=FailedBuild(commit="0", commands=INDEX),
+    )
+    found = _librarian(FakeWorktree(ROOT, FILES), index, INDEX)
+    result = _claim(found, "a", Aspect.BODY, TOTAL)
+    assert (
+        result.error == "the pinned indexers did not index this checkout: index"
+    )
+    assert not found.held(AGENT_A)
 
 
 def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
@@ -569,6 +618,18 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
     assert index.log.calls == FrozenList((
         call("build", Path(TREE_ROOT), sources),
     ))
+
+
+def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:
+    worktree = FakeWorktree(ROOT, FILES)
+    detected = replace(_librarian(worktree), indexers=Detect())
+    before = detected.build_index()
+    worktree.write(PYPROJECT, b'[project]\nname = "ignored"\n')
+    worktree.write("uv.lock", b"version = 1\n")
+    assert detected.build_index() == before
+    worktree.stage()
+    assert detected.build_index().project == "ignored"
+    assert detected.build_index().commands != before.commands
 
 
 def test_the_index_names_the_project_from_its_pyproject() -> None:

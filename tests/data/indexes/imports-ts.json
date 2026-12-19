@@ -1,8 +1,17 @@
 {
   "repo": "205ba3021600b2d0c4a01e95b74ceb3122c83d73e9d029a5bc315affbc258c7b",
-  "commands": [
-    "npx --yes @sourcegraph/scip-typescript@0.6.2 index --output {output} --infer-tsconfig"
-  ],
+  "plan": {
+    "project": "imports-ts",
+    "setup": [],
+    "commands": [
+      "npx --yes @sourcegraph/scip-typescript@0.6.2 index --output {output} {workdir}/tsconfig.json"
+    ],
+    "environment": null,
+    "tsconfig": {
+      "allow_js": 2
+    },
+    "python_files": []
+  },
   "indexers": [
     {
       "name": "scip-typescript",

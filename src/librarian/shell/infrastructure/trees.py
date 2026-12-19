@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from enum import Enum, auto
 from functools import partial
 from importlib.resources import as_file, files
 from os import fspath
@@ -22,7 +23,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.effect import Effect, collected, threaded
-from std.files import allocate_directory
+from std.files import allocate_directory, write_bytes
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 
@@ -33,15 +34,23 @@ from librarian.core.hermetic import (
     Unrunnable,
     tree_run,
 )
-from librarian.core.indexers import UV_ENVIRONMENT, UV_SYNC
+from librarian.core.indexers import (
+    ENVIRONMENT_INPUTS,
+    PYPROJECT,
+    UV_ENVIRONMENT,
+    UV_LOCK,
+    UV_SYNC,
+)
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
-from librarian.shell.environment import installed, venv_listing
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
+    directories_below,
+    ensure_directory,
     lstat_all,
     read_optional,
     resolved,
     waiting,
+    worktree_state,
 )
 from librarian.shell.infrastructure.shared.processes import (
     Process,
@@ -49,6 +58,7 @@ from librarian.shell.infrastructure.shared.processes import (
     Start,
     start_process,
 )
+from librarian.shell.installations import installed, venv_listing
 from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
@@ -60,6 +70,11 @@ EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
+
+
+class _Purpose(Enum):
+    KEY = auto()
+    RUN = auto()
 
 
 @final
@@ -79,6 +94,17 @@ class TreeSync:
 
 type Manifest = Listed[Placed]
 MANIFEST: Final = TypeAdapter(Manifest)
+
+
+def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:
+    if UV_LOCK not in placed or PYPROJECT not in placed:
+        return None
+    inputs = (
+        Placed(path=PurePosixPath(name), stamp=stamp)
+        for name, stamp in sorted(placed.items())
+        if PurePosixPath(name).name in ENVIRONMENT_INPUTS
+    )
+    return MANIFEST.dump_json(FrozenList(inputs))
 
 
 def _stamp(found: stat_result) -> str:
@@ -126,11 +152,7 @@ async def _placed(
     if isinstance(written, Err):
         value(await threaded(partial(target.unlink, missing_ok=True)))
         return Ok(None)
-    value(
-        await threaded(
-            partial(target.parent.mkdir, parents=True, exist_ok=True)
-        )
-    )
+    value(await directories_below(staging.parent, target.parent))
     return Ok(value(await threaded(partial(staging.replace, target))))
 
 
@@ -156,7 +178,7 @@ def _has_hypothesis(glob: Callable[[str], Iterator[Path]]) -> bool:
 def _scratch(runs: Path) -> Generator[Scratch]:
     folder = raised(
         run(
-            threaded(partial(runs.mkdir, parents=True, exist_ok=True))
+            threaded(partial(runs.mkdir, exist_ok=True))
             >> allocate_directory(prefix="tmp", inside=runs)
         )
     )
@@ -282,10 +304,11 @@ class TrackedTree:
             else None
         )
 
-    def _synced(self) -> TreeSync:
+    def _synced(self, purpose: _Purpose) -> TreeSync | EnvironmentFailed:
         known = self._known()
         if not known:
             _clean(self.root)
+        ensure_directory(self.root)
         current = self._current()
         gone = FrozenList(path for path in known if path not in current)
         if gone:
@@ -307,21 +330,38 @@ class TrackedTree:
         kept = FrozenOrderedDict(
             (path, stamp) for path, stamp in known.items() if path in current
         )
+        placed = kept | FrozenOrderedDict(
+            (str(each.path), each.stamp) for each in changed
+        )
         if gone or changed:
-            self._recorded(
-                kept
-                | FrozenOrderedDict(
-                    (str(each.path), each.stamp) for each in changed
-                )
-            )
+            self._recorded(placed)
+        if failed := self._prepare(
+            _environment_inputs(placed), purpose=purpose
+        ):
+            return failed
         return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
 
-    def synced(self) -> TreeSync:
-        self.root.mkdir(parents=True, exist_ok=True)
-        with waiting(self.path / "tree.lock"):
-            return self._synced()
+    def synced(self) -> TreeSync | EnvironmentFailed:
+        return self._locked(_Purpose.KEY)
 
-    def _environment(self) -> Path | EnvironmentFailed:
+    def _locked(self, purpose: _Purpose) -> TreeSync | EnvironmentFailed:
+        worktree_state(
+            Path(self.repository.workdir),
+            git_dir=resolved(Path(self.repository.path)),
+            path=self.path,
+        )
+        with waiting(self.path / "tree.lock"):
+            return self._synced(purpose)
+
+    def _prepare(
+        self, inputs: bytes | None, *, purpose: _Purpose
+    ) -> EnvironmentFailed | None:
+        marker = self.venv / ".librarian-inputs"
+        if purpose is _Purpose.KEY and (
+            inputs is None or read_optional(marker) == inputs
+        ):
+            return None
+        value(run(threaded(partial(marker.unlink, missing_ok=True))))
         arguments = FrozenList(split(UV_SYNC))
         synced = catching(OSError, SubprocessError)(self.start)(
             Process(
@@ -333,17 +373,17 @@ class TrackedTree:
                 output=ProcessOutput.CAPTURE,
             )
         )
-        return (
-            self.venv
-            if isinstance(synced, Ok)
-            else EnvironmentFailed(command=arguments)
-        )
+        if isinstance(synced, Err):
+            return EnvironmentFailed(command=arguments)
+        if inputs is not None:
+            _ = raised(run(write_bytes(marker, inputs)))
+        return None
 
     @contextmanager
     def run(self) -> Generator[TreeRun | Unrunnable]:
-        _ = self.synced()
-        match ready := self._environment():
-            case Path() as venv:
+        match ready := self._locked(_Purpose.RUN):
+            case TreeSync():
+                venv = self.venv
                 with (
                     _scratch(self.path / "runs") as scratch,
                     as_file(files(PLUGINS)) as plugins,

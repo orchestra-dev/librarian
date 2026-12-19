@@ -29,6 +29,7 @@ from std.effect import effect, threaded
 from std.record import record
 from std.result import Ok, value
 
+from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
 from librarian.core.keys import Snapshot
 from librarian.core.selection import Closure, One, Uses, all_symbols, select
@@ -472,13 +473,9 @@ def _executed(
     functions: OrderedMapping[RepoPath, FrozenOrderedSet[Function]],
 ) -> OrderedMapping[str, FrozenOrderedSet[SymbolId]]:
     return group(
-        FrozenList(
-            FrozenOrderedSet(
-                pair
-                for data in map(_data, paths)
-                for pair in _data_runs(data, root=root, functions=functions)
-            )
-        )
+        pair
+        for data in map(_data, paths)
+        for pair in _data_runs(data, root=root, functions=functions)
     )
 
 
@@ -537,7 +534,11 @@ def _callers(
 
 def _reached(seed: Symbol, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
     walk = Closure(
-        step=Uses(of=One(symbol=seed), within=all_symbols(snapshot.tree))
+        step=Uses(
+            kinds=ALL_KINDS,
+            of=One(symbol=seed),
+            within=all_symbols(snapshot.tree),
+        )
     )
     return FrozenOrderedSet(
         found.id

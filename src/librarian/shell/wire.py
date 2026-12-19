@@ -18,11 +18,6 @@ from std.record import record
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
-from librarian.core.recordings import (
-    CaseName,
-    CaseRecording,
-    ModuleRecording,
-)
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -259,10 +254,16 @@ class WireTopLevel:
     path: WirePath
     span: Span
     body: Digest
+    initializers: Listed[WireId]
 
     @property
     def symbol(self) -> TopLevel:
-        return TopLevel(path=self.path, span=self.span, body=self.body)
+        return TopLevel(
+            path=self.path,
+            span=self.span,
+            body=self.body,
+            initializers=self.initializers,
+        )
 
 
 @final
@@ -349,6 +350,7 @@ def wire_symbol(symbol: Symbol) -> WireSymbol:
                 path=symbol.path,
                 span=symbol.span,
                 body=symbol.body,
+                initializers=symbol.initializers,
             )
         case File():
             return WireFile(
@@ -390,46 +392,6 @@ def wire_intent(intent: Intent) -> WireAuto | WireStated:
             return WireStated(kind="stated", text=text)
         case _:
             assert_never(intent)
-
-
-@final
-@record
-class WireCaseRun:
-    test: WireId
-    case: str | None
-    body: Digest
-    module: Digest
-    symbols: Listed[WireId]
-    opened: Listed[WirePath]
-
-
-def wire_case(name: CaseName, *, ran: CaseRecording) -> WireCaseRun:
-    return WireCaseRun(
-        test=name.test,
-        case=name.case,
-        body=name.body,
-        module=name.module,
-        symbols=FrozenList(ran.symbols),
-        opened=FrozenList(ran.opened),
-    )
-
-
-@final
-@record
-class WireModuleRun:
-    path: WirePath
-    body: Digest
-    symbols: Listed[WireId]
-    opened: Listed[WirePath]
-
-
-def wire_module(module: ModuleRecording) -> WireModuleRun:
-    return WireModuleRun(
-        path=module.path,
-        body=module.body,
-        symbols=FrozenList(module.symbols),
-        opened=FrozenList(module.opened),
-    )
 
 
 @final

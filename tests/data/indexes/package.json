@@ -1,8 +1,26 @@
 {
   "repo": "0ab0a6bdaeee0f76813b731d426ec133649cd80b0cf1fcd7917cc46fdc14f892",
-  "commands": [
-    "uv run --frozen --all-packages npx --yes @sourcegraph/scip-python@0.6.8 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --output {output} --quiet"
-  ],
+  "plan": {
+    "project": "package",
+    "setup": [
+      "uv sync --frozen --all-packages --all-groups --quiet"
+    ],
+    "commands": [
+      "uv run --frozen --all-packages scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet --environment {workdir}/environment.json"
+    ],
+    "environment": "uv run --frozen --all-packages python -I -c 'import json, sys, importlib.metadata as m; print(json.dumps({\"paths\": sys.path, \"packages\": [{\"name\": d.name, \"version\": d.version, \"files\": [str(f) for f in d.files or ()]} for d in m.distributions()]}))'",
+    "tsconfig": null,
+    "python_files": [
+      "src/pkg/__init__.py",
+      "src/pkg/implicit.py",
+      "src/pkg/mod.py",
+      "src/pkg/other.py",
+      "src/pkg/sub/__init__.py",
+      "src/pkg/sub/mod.py",
+      "tests/aliased.py",
+      "tests/t.py"
+    ]
+  },
   "indexers": [
     {
       "name": "scip-python",

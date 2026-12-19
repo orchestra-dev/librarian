@@ -9,6 +9,7 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
+    OrderedCollection,
     OrderedMapping,
     OrderedSequence,
 )
@@ -54,7 +55,7 @@ def _combined(earlier: Blob | str | None, *, incoming: Blob) -> Blob | str:
 def _retained(
     repository: Repository,
     *,
-    keys: OrderedSequence[str],
+    keys: OrderedCollection[str],
     sources: Iterable[Oid],
 ) -> FrozenOrderedDict[str, Blob | str]:
     def accumulated(
@@ -113,7 +114,7 @@ def materialize(
     sources: Iterable[Oid],
     message: str = "Snapshot outcomes",
 ) -> Oid:
-    abouts = FrozenList(FrozenOrderedSet(about_key(key) for key in keys))
+    abouts = FrozenOrderedSet(about_key(key) for key in keys)
     retained = _retained(repository, keys=abouts, sources=sources)
     tree = _tree(
         repository,
@@ -135,9 +136,7 @@ def noted(
     repository: Repository, *, keys: Iterable[Key], sources: Iterable[Oid]
 ) -> OrderedMapping[Key, Noted | None]:
     wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
-    retained = _retained(
-        repository, keys=FrozenList(wanted.values()), sources=sources
-    )
+    retained = _retained(repository, keys=wanted.values(), sources=sources)
     return FrozenOrderedDict(
         (
             key,

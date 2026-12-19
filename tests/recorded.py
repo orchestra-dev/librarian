@@ -26,24 +26,20 @@ from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import unwrapped
-from tools.recordings import REPOS, recorded, repo_files
+from tools.recordings import RecordingFiles, recorded, sources_of
 lazy from librarian.core.selection import Selection
 
 RECORDED_STAMP: Final = "recorded"
 
 
-def repo_sources(name: str) -> OrderedMapping[str, bytes]:
-    root = REPOS / name
-    return FrozenOrderedDict(
-        (path.relative_to(root).as_posix(), path.read_bytes())
-        for path in repo_files(root)
-    )
+def repo_sources(files: RecordingFiles) -> OrderedMapping[str, bytes]:
+    return sources_of(files.repo)
 
 
 def recorded_contents(
-    name: str, sources: OrderedMapping[str, bytes]
+    files: RecordingFiles, sources: OrderedMapping[str, bytes]
 ) -> IndexContents:
-    recording = recorded(name)
+    recording = recorded(files)
     documents = unwrapped(decode_index(recording.index))
     meta = index_meta(
         None,
@@ -106,16 +102,16 @@ class RecordedIndexState(Enum):
 
 
 def recorded_repo(
-    name: str,
+    files: RecordingFiles,
     db: Path,
     *,
     index: RecordedIndexState = RecordedIndexState.INCLUDED,
 ) -> RecordedRepo:
-    sources = repo_sources(name)
+    sources = repo_sources(files)
     graph = GraphStore.open(db)
     if index is RecordedIndexState.INCLUDED:
         _ = graph.load_index(
-            RECORDED_STAMP, contents=partial(recorded_contents, name, sources)
+            RECORDED_STAMP, contents=partial(recorded_contents, files, sources)
         )
     _ = stored(graph, sources)
     return RecordedRepo(
