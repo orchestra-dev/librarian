@@ -72,7 +72,7 @@ from tests.fakes import (
     FakeWorktree,
     IndexPresence,
 )
-from tests.support import PINS, regular, repo_path, tracked_file
+from tests.support import PINS, regular, repo_path, sample, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Modules
 lazy from librarian.core.settings import SettingDigests
@@ -418,8 +418,8 @@ def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
 WORKSPACE: Final = FrozenOrderedDict[str, str]((
     ("web/package.json", '{"name": "app", "workspaces": []}'),
     ("web/ui/package.json", '{"name": "@w/ui"}'),
-    ("web/ui/src/index.ts", "export const w = 1;\n"),
-    ("web/main.ts", 'import { w } from "@w/ui";\n'),
+    ("web/ui/src/index.ts", sample("data/web/export-ui.ts")),
+    ("web/main.ts", sample("data/web/import-ui.ts")),
 ))
 
 

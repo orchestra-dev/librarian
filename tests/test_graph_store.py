@@ -45,6 +45,7 @@ from tests.support import (
     module_ran,
     ran_case,
     repo_path,
+    sample,
     symbol,
     symbols,
     tracked_directory,
@@ -370,8 +371,11 @@ def test_import_rows_under_new_packages_match_a_fresh_build(
 ) -> None:
     sources = FrozenOrderedDict[str, bytes]((
         ("packages/core/package.json", b'{"name": "@w/core"}'),
-        ("packages/core/src/index.ts", b"export const f = 1;\n"),
-        ("packages/app/a.ts", b'import { f } from "@w/core";\n'),
+        (
+            "packages/core/src/index.ts",
+            sample("data/web/export-core.ts").encode(),
+        ),
+        ("packages/app/a.ts", sample("data/web/import-core.ts").encode()),
     ))
     packages = _core_package(file_tree(FrozenList(map(repo_path, sources))))
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)

@@ -13,7 +13,7 @@ from std.record import record, stateful
 from std.result import Err, catching
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
-from librarian.core.codemap import NoMergeBase, page, summary
+from librarian.core.codemap import NoMergeBase, summary
 from librarian.core.observations import Refused
 from librarian.core.writes import report
 from librarian.shell.application import (
@@ -26,6 +26,7 @@ from librarian.shell.application import (
     worktrees,
 )
 from librarian.shell.interfaces import hook, mcp
+from librarian.shell.interfaces.map.render import page
 from librarian.shell.outcome_request import (
     MainPublication,
     Migration,

@@ -1,7 +1,7 @@
+from pathlib import Path
 from sys import executable
 from typing import Final, final
 lazy from collections.abc import Iterable
-lazy from pathlib import Path
 
 from mcp.client import Client
 from pydantic import TypeAdapter
@@ -67,6 +67,10 @@ class Invoice:
     def vat(self):
         return self.amount() * RATE
 '''
+
+
+def sample(path: str) -> str:
+    return (Path(__file__).parent / path).read_text(encoding="utf-8")
 
 
 def write_file(root: Path, path: str, text: str) -> None:

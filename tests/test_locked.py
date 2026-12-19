@@ -51,6 +51,7 @@ from tests.support import (
     manifest_of,
     regular,
     repo_path,
+    sample,
     symbol,
     tracked_file,
 )
@@ -108,7 +109,7 @@ SOURCES: Final = FrozenOrderedDict[str, str]((
     ("web/ui/src/index.ts", ""),
     (
         "web/main.ts",
-        'import pad from "left-pad";\nimport { w } from "@w/ui";\n',
+        sample("data/web/vendor.ts"),
     ),
 ))
 LOCKFILES: Final = FrozenOrderedDict[str, str]((

@@ -19,7 +19,7 @@ from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import FileImport
 from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
-from tests.support import manifest_of, repo_path, source_of, symbol
+from tests.support import manifest_of, repo_path, sample, source_of, symbol
 lazy from librarian.core.symbols import SymbolId
 
 FILES: Final = (
@@ -32,12 +32,7 @@ FILES: Final = (
     "pkg/tests/support.py",
     "other/types.py",
 )
-SCRIPT: Final = """\
-import { f } from "./b.js";
-import g from "./lib";
-import "../c";
-import h from "c";
-"""
+SCRIPT: Final = sample("data/web/relative.ts")
 RUST: Final = """\
 use crate::c::{f, g as h};
 use super::d::*;
@@ -46,14 +41,7 @@ use util::e::k;
 extern crate std;
 """
 APP: Final = "packages/app/a.ts"
-APP_SOURCE: Final = """\
-import { f } from "@w/core";
-import "@w/shell";
-import "@w/ui";
-import "@w/ui/widgets";
-import "kit/sub";
-import "effect";
-"""
+APP_SOURCE: Final = sample("data/web/workspace.ts")
 WORKSPACE: Final = FrozenOrderedDict((
     ("package.json", '{"name": "root", "workspaces": ["packages/*"]}'),
     (
@@ -304,12 +292,7 @@ class Case:
     def attribute(self) -> None:
         self.pytest = 1
 """
-SCRIPT_USERS: Final = """\
-import pad from "left-pad";
-import "effect";
-export function padded(): string { return pad(); }
-export function plain(): void {}
-"""
+SCRIPT_USERS: Final = sample("data/web/users.ts")
 RUST_USERS: Final = """\
 use serde_json::Value;
 use anyhow::*;

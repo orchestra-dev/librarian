@@ -13,7 +13,7 @@ from librarian.core.languages import (
     spec_for,
     text,
 )
-from tests.support import repo_path, symbol
+from tests.support import repo_path, sample, symbol
 
 
 def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
@@ -68,8 +68,8 @@ def test_a_path_picks_the_language_of_its_suffix() -> None:
     ("spec", "source", "root"),
     FrozenList((
         (PYTHON, b"def f(): pass\n", "module"),
-        (TYPESCRIPT, b"let x = <number>y;\n", "program"),
-        (TSX, b"const a = <div/>;\n", "program"),
+        (TYPESCRIPT, sample("data/web/assertion.ts").encode(), "program"),
+        (TSX, sample("data/web/jsx.tsx").encode(), "program"),
         (RUST, b"fn f() {}\n", "source_file"),
     )),
 )

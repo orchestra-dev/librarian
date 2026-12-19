@@ -1,14 +1,10 @@
-from dataclasses import asdict
 from enum import Enum, auto
-from html import escape
-from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
 lazy from collections.abc import Iterable
 
 from std.collections import (
     FrozenList,
-    FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedSequence,
 )
@@ -24,106 +20,7 @@ lazy from librarian.core.edges import Edge
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.symbols import Symbol, SymbolId
 
-CYTOSCAPE: Final = (
-    "https://cdn.jsdelivr.net/npm/cytoscape@3.35.0/dist/cytoscape.min.js"
-)
-CYTOSCAPE_INTEGRITY: Final = (
-    "sha384-kp3V5E6ICGTVK17un/PMnK9szzrW0dQW+dEyUb3B7dKhimb1EVzqm1wZ/Ulo7BJf"
-)
 CURRENT: Final = "."
-STYLE: Final = """
-body { margin: 0; font: 13px system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
-header { display: flex; gap: 1em; align-items: center; padding: 6px 10px; border-bottom: 1px solid #ccc; flex-wrap: wrap; }
-header input { width: 28em; }
-main { flex: 1; display: flex; min-height: 0; }
-#graph { flex: 1; }
-#info { width: 26em; margin: 0; padding: 8px; overflow: auto; border-left: 1px solid #ccc; font-size: 12px; white-space: pre-wrap; }
-.key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 8px; }
-"""
-SCRIPT: Final = """
-const data = JSON.parse(document.getElementById("map-data").textContent);
-const changed = new Map(data.changes.map(c => [c.symbol, c.kind]));
-const reached = new Set(data.dependents.map(h => h.symbol));
-const hit = new Set(data.tests);
-const marks = s => [s.kind, s.test ? "test" : "", changed.get(s.id) || "", reached.has(s.id) ? "impact" : "", hit.has(s.id) ? "hit" : ""].join(" ");
-const elements = [
-  ...data.groups.map(g => ({data: {id: g.id, label: g.name, parent: g.parent ?? undefined}})),
-  ...data.symbols.map(s => ({data: {id: s.id, label: s.name, parent: s.file}, classes: marks(s)})),
-  ...data.edges.map((e, i) => ({data: {id: "e" + i, source: e.src, target: e.dst, kind: e.kind}, classes: e.exact ? "exact" : "named"})),
-];
-const cy = cytoscape({
-  container: document.getElementById("graph"),
-  elements,
-  layout: {name: "cose", animate: false, randomize: true},
-  style: [
-    {selector: "node", style: {label: "data(label)", "font-size": 7, width: 10, height: 10, "background-color": "#8a9ba8"}},
-    {selector: ":parent", style: {"background-color": "#f4f6f8", "background-opacity": 0.6, "border-color": "#b0b8c0", "border-width": 1, "text-valign": "top", "font-size": 9, color: "#555"}},
-    {selector: "node.class, node.contract", style: {shape: "round-rectangle"}},
-    {selector: "node.toplevel", style: {shape: "hexagon", "background-color": "#c0c8d0"}},
-    {selector: "node.test", style: {shape: "diamond"}},
-    {selector: "node.impact", style: {"border-width": 2, "border-color": "#c0392b"}},
-    {selector: "node.hit", style: {"border-width": 2, "border-color": "#2e6bd6"}},
-    {selector: "node.body", style: {"background-color": "#e69500", width: 16, height: 16}},
-    {selector: "node.added", style: {"background-color": "#2e9e4f", width: 16, height: 16}},
-    {selector: "node.signature", style: {"background-color": "#c0392b", width: 18, height: 18}},
-    {selector: "edge", style: {width: 0.5, "line-color": "#c8cdd2", "curve-style": "haystack", opacity: 0.6}},
-    {selector: "edge.named", style: {"line-style": "dashed"}},
-    {selector: ".faded", style: {opacity: 0.08}},
-    {selector: "node.dependent", style: {"background-color": "#8e44ad"}},
-    {selector: "node.dependency", style: {"background-color": "#16a085"}},
-    {selector: "node.tested", style: {"background-color": "#2e6bd6"}},
-    {selector: "node.focus", style: {"background-color": "#111", width: 18, height: 18}},
-    {selector: "edge.lit", style: {opacity: 1, width: 1.2, "line-color": "#555", "curve-style": "straight", "target-arrow-shape": "triangle", "target-arrow-color": "#555", "arrow-scale": 0.6}},
-  ],
-});
-const info = document.getElementById("info");
-const names = list => list.map(n => n.id()).sort().join("\\n") || "none";
-const summary = () => data.base === null
-  ? `${data.symbols.length} symbols, ${data.edges.length} edges.\\nClick a symbol for its dependents, dependencies and tests.`
-  : `Changed since ${data.base}:\\n${data.changes.map(c => `${c.kind.padEnd(9)} ${c.symbol}`).join("\\n") || "none"}\\n\\nDependents:\\n${data.dependents.map(h => h.symbol).join("\\n") || "none"}\\n\\nAffected tests:\\n${data.tests.join("\\n") || "none"}`;
-const symbols = () => cy.nodes().filter(n => !n.isParent());
-const reset = () => {
-  cy.elements().removeClass("faded focus dependent dependency tested lit");
-  info.textContent = summary();
-};
-const focus = node => {
-  reset();
-  const dependencies = node.outgoers("node");
-  const dependents = node.incomers("node");
-  const tests = node.predecessors("node").filter(n => n.hasClass("test"));
-  const near = node.union(dependencies).union(dependents).union(tests);
-  symbols().difference(near).addClass("faded");
-  cy.edges().difference(node.connectedEdges()).addClass("faded");
-  node.connectedEdges().addClass("lit");
-  dependencies.addClass("dependency");
-  dependents.addClass("dependent");
-  tests.addClass("tested");
-  node.addClass("focus");
-  info.textContent = `${node.id()}\\n\\nDependents (${dependents.length}):\\n${names(dependents)}\\n\\nDependencies (${dependencies.length}):\\n${names(dependencies)}\\n\\nTests (${tests.length}):\\n${names(tests)}`;
-};
-cy.on("tap", "node", e => e.target.isParent() || focus(e.target));
-cy.on("tap", e => e.target === cy && reset());
-const search = document.getElementById("search");
-document.getElementById("symbols").append(...data.symbols.map(s => new Option(s.id)));
-search.addEventListener("change", () => {
-  const term = search.value.trim().toLowerCase();
-  const found = symbols().filter(n => n.id().toLowerCase().includes(term));
-  if (term && found.length) {
-    cy.fit(found, 60);
-    if (found.length === 1) focus(found);
-  }
-});
-const marked = symbols().filter(n => changed.has(n.id()));
-if (marked.length) cy.fit(marked.union(marked.incomers("node")), 60);
-reset();
-"""
-LEGEND: Final = (
-    ('<span class="key" style="background:#c0392b"></span>signature changed'),
-    ('<span class="key" style="background:#e69500"></span>body changed'),
-    ('<span class="key" style="background:#2e9e4f"></span>added'),
-    ('<span class="key" style="border:2px solid #c0392b"></span>dependent'),
-    ('<span class="key" style="border:2px solid #2e6bd6"></span>affected test'),
-)
 
 
 @final
@@ -322,58 +219,12 @@ def map_data(codemap: CodeMap) -> MapData:
     )
 
 
-def embedded(data: MapData) -> str:
-    symbols = FrozenList(
-        FrozenOrderedDict((
-            ("id", symbol.id),
-            ("name", symbol.name),
-            ("file", symbol.file),
-            ("kind", symbol.kind),
-            ("test", symbol.test),
-        ))
-        for symbol in data.symbols
-    )
-    edges = FrozenList(
-        FrozenOrderedDict((
-            ("src", edge.src),
-            ("dst", edge.dst),
-            ("kind", edge.kind),
-            ("exact", edge.exact),
-        ))
-        for edge in data.edges
-    )
-    document = FrozenOrderedDict.of(asdict(data)) | FrozenOrderedDict((
-        ("symbols", symbols),
-        ("edges", edges),
-    ))
-    return dumps(document, separators=(",", ":"), default=dict).replace(
-        "<", "\\u003c"
-    )
-
-
-def _title(base: str | None) -> str:
+def title(base: str | None) -> str:
     match base:
         case None:
             return "Codebase map"
         case revision:
             return f"Codebase map: changes since {revision}"
-
-
-def page(codemap: CodeMap) -> str:
-    title = escape(_title(codemap.base))
-    return "".join((
-        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n',
-        f"<title>{title}</title>\n<style>{STYLE}</style>\n",
-        f'<script src="{CYTOSCAPE}" integrity="{CYTOSCAPE_INTEGRITY}" crossorigin="anonymous"></script>\n',
-        f"</head>\n<body>\n<header><strong>{title}</strong>\n",
-        '<input id="search" list="symbols" placeholder="Find a symbol">\n',
-        '<datalist id="symbols"></datalist>\n',
-        f"<span>{''.join(LEGEND)}</span></header>\n",
-        '<main><div id="graph"></div><pre id="info"></pre></main>\n',
-        '<script type="application/json" id="map-data">',
-        embedded(map_data(codemap)),
-        f"</script>\n<script>{SCRIPT}</script>\n</body>\n</html>\n",
-    ))
 
 
 def _code(text: str) -> str:
@@ -430,7 +281,7 @@ def _impact(codemap: CodeMap) -> str:
 
 
 def summary(codemap: CodeMap) -> str:
-    header = f"## {_title(codemap.base)}\n\n{_counts(codemap)}"
+    header = f"## {title(codemap.base)}\n\n{_counts(codemap)}"
     match codemap.base:
         case None:
             return header

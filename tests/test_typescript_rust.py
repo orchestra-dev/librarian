@@ -9,43 +9,9 @@ from librarian.core.diff import BodyChanged, Change, SignatureChanged
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.symbols import Contract, SymbolId, extract, scope_of
-from tests.support import entry, repo_path, source_of, symbol
+from tests.support import entry, repo_path, sample, source_of, symbol
 
-TS: Final = """\
-import { sum } from "./math";
-
-export const add = (a: number): number => {
-  return a + 1;
-};
-
-export function total(items: Item[]): number {
-  return sum(items.map((i) => i.price));
-}
-
-@Component({ selector: "invoice" })
-export class Invoice extends Base {
-  currency = "SEK";
-
-  @memo
-  amount(): number {
-    return total(this.items);
-  }
-
-  onClick = (e: Event) => {
-    this.save();
-  };
-
-  static of(items: Item[]): Invoice {
-    return new Invoice(items);
-  }
-}
-
-export interface Item {
-  price: number;
-}
-
-export type Id = string;
-"""
+TS: Final = sample("data/web/invoice.ts")
 
 RS: Final = """\
 use std::fmt;
@@ -117,9 +83,7 @@ def test_ts_symbols() -> None:
 )
 def test_ts_family_extensions(path: str) -> None:
     assert spec_for(path) is not None
-    src = (
-        "export const f = (x) => { return x };\nfunction g() { return f(1) }\n"
-    )
+    src = sample("data/web/family.ts")
     assert FrozenOrderedSet((
         symbol(f"{path}::f"),
         symbol(f"{path}::g"),
@@ -127,44 +91,40 @@ def test_ts_family_extensions(path: str) -> None:
 
 
 def test_ts_arrow_function_body_vs_signature() -> None:
-    assert kinds(
-        "app.ts", TS, TS.replace("return a + 1;", "return a + 2;")
-    ) == FrozenOrderedDict(((symbol("app.ts::add"), BodyChanged),))
+    assert kinds("app.ts", TS, TS.replace("1", "2", 1)) == FrozenOrderedDict((
+        (symbol("app.ts::add"), BodyChanged),
+    ))
     assert kinds(
         "app.ts",
         TS,
-        TS.replace("(a: number): number =>", "(a: number, b = 0): number =>"),
+        TS.replace("number", "bigint", 1),
     ) == FrozenOrderedDict(((symbol("app.ts::add"), SignatureChanged),))
 
 
 def test_ts_method_decorator_is_part_of_its_signature() -> None:
     assert kinds(
-        "app.ts", TS, TS.replace("  @memo\n", "")
+        "app.ts", TS, TS.replace("memo", "cached")
     ) == FrozenOrderedDict((
         (symbol("app.ts::Invoice.amount"), SignatureChanged),
     ))
 
 
 def test_ts_method_body_does_not_touch_class() -> None:
-    new = TS.replace(
-        "return total(this.items);", "return total(this.items) || 0;"
-    )
+    new = TS.replace(".items", ".entries")
     assert kinds("app.ts", TS, new) == FrozenOrderedDict((
         (symbol("app.ts::Invoice.amount"), BodyChanged),
     ))
 
 
 def test_ts_class_field_arrow_is_a_method() -> None:
-    new = TS.replace("this.save();", "this.save(e);")
+    new = TS.replace("save", "submit")
     assert kinds("app.ts", TS, new) == FrozenOrderedDict((
         (symbol("app.ts::Invoice.onClick"), BodyChanged),
     ))
 
 
 def test_ts_interface_edit_is_a_contract_change() -> None:
-    new = TS.replace(
-        "  price: number;\n", "  price: number;\n  vat?: number;\n"
-    )
+    new = "cost".join(TS.rsplit("price", 1))
     assert kinds("app.ts", TS, new) == FrozenOrderedDict((
         (symbol("app.ts::Item"), SignatureChanged),
     ))
