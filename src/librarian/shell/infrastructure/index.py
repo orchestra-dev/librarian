@@ -54,7 +54,12 @@ from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.dependencies import Dependency, merged, mounted
-from librarian.core.digests import Digest, chunks_digest, source_chunks
+from librarian.core.digests import (
+    Digest,
+    chunks_digest,
+    content_digest,
+    source_chunks,
+)
 from librarian.core.graph import NO_INDEX
 from librarian.core.implicit import (
     Access,
@@ -67,6 +72,13 @@ from librarian.core.implicit import (
     TypeAlias,
     Typed,
     TypeRef,
+)
+from librarian.core.incremental import (
+    index_context,
+    narrowed,
+    refreshed_index,
+    revision,
+    updated_meta,
 )
 from librarian.core.indexers import (
     CHECKOUT_LINK,
@@ -95,6 +107,7 @@ from librarian.core.scip import (
     Document,
     IndexContents,
     IndexMeta,
+    IndexRevision,
     Snapshot,
     decode_index,
     document,
@@ -135,7 +148,6 @@ lazy from librarian.core.indexers import (
     InferredTsconfig,
 )
 lazy from librarian.core.keys import Version
-lazy from librarian.core.tree import RepoPath
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
@@ -394,6 +406,7 @@ class WireIndexMeta:
     files: Listed[WireSnapshot]
     commands: Listed[str]
     syntax_errors: Listed[WirePath]
+    revision: IndexRevision | None
     rust_source_version: int = 0
 
     @property
@@ -404,6 +417,7 @@ class WireIndexMeta:
             commands=self.commands,
             syntax_errors=self.syntax_errors,
             rust_source_version=self.rust_source_version,
+            revision=self.revision,
         )
 
 
@@ -413,6 +427,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         files=FrozenList(map(_wire_snapshot, meta.files)),
         commands=meta.commands,
         syntax_errors=meta.syntax_errors,
+        revision=meta.revision,
         rust_source_version=meta.rust_source_version,
     )
 
@@ -1245,6 +1260,87 @@ class IndexPaths:
 
 @final
 @stateful
+class _Job:
+    root: Path
+    plan: IndexPlan
+    taken: BuildSources
+    indexer: Indexer
+    mounted: bytes
+    context: Digest | None
+
+    def _output(self, plan: IndexPlan, *, staging: Path) -> bytes | None:
+        attempted = (
+            catching(OSError, SubprocessError)(self.indexer.index)(
+                self.root, plan=plan, output=staging
+            )
+            if plan.commands
+            else run(write_bytes(staging, b""))
+        )
+        return read_optional(staging) if isinstance(attempted, Ok) else None
+
+    def compatible(self, recorded: IndexMeta) -> bool:
+        previous = recorded.revision
+        return (
+            recorded.commands == self.plan.commands
+            and recorded.rust_source_version
+            == rust_source_version(self.plan.commands)
+            and self.context
+            == (previous.context if previous is not None else None)
+        )
+
+    def incremental(
+        self, recorded: IndexMeta, *, path: Path, staging: Path
+    ) -> IndexMeta | None:
+        match (
+            recorded.revision,
+            narrowed(self.plan, taken=self.taken, recorded=recorded),
+        ):
+            case IndexRevision() as basis, IndexPlan() as plan:
+                pass
+            case _:
+                return None
+        previous = read_optional(path)
+        if previous is None or content_digest(previous) != basis.data:
+            return None
+        patch = self._output(plan, staging=staging.with_suffix(".partial"))
+        if patch is None:
+            return None
+        data = refreshed_index(previous, output=patch, files=plan.python_files)
+        if data is None or isinstance(run(write_bytes(staging, data)), Err):
+            return None
+        return updated_meta(
+            recorded, taken=self.taken, data=data, files=plan.python_files
+        )
+
+    def complete(self, staging: Path) -> IndexMeta | None:
+        plan = self.plan
+        data = self._output(plan, staging=staging)
+        if data is None or isinstance(decoded := decode_index(data), Err):
+            return None
+        indexed = FrozenOrderedSet(indexable(decoded.value))
+        meta = index_meta(
+            self.taken.commit,
+            commands=plan.commands,
+            sources=FrozenOrderedDict(
+                (path, source)
+                for path, source in self.taken.sources.items()
+                if path in indexed or PurePosixPath(path).name == "Cargo.toml"
+            ),
+            errors=syntax_errors(decoded.value),
+            rust_source_version=rust_source_version(plan.commands),
+        )
+        return replace(
+            meta,
+            revision=revision(
+                data, taken=self.taken, plan=plan, context=self.context
+            )
+            if self.context is not None
+            else None,
+        )
+
+
+@final
+@stateful
 class IndexFiles:
     path: Path
     cache: DependencyIndexes
@@ -1439,26 +1535,7 @@ class IndexFiles:
     def documents(self) -> FrozenList[Document]:
         return unwrapped(decode_index(self.path.read_bytes()))
 
-    def write_meta(
-        self,
-        commit: str | None,
-        *,
-        commands: Iterable[str],
-        sources: OrderedMapping[str, bytes],
-        errors: Iterable[RepoPath] = (),
-    ) -> IndexMeta:
-        used = FrozenList(commands)
-        return self._recorded_as(
-            index_meta(
-                commit,
-                commands=used,
-                sources=sources,
-                errors=FrozenList(errors),
-                rust_source_version=rust_source_version(used),
-            )
-        )
-
-    def _recorded_as(self, meta: IndexMeta) -> IndexMeta:
+    def write_meta(self, meta: IndexMeta) -> IndexMeta:
         _ = self.paths.meta_path.write_bytes(
             META.dump_json(wire_index_meta(meta))
         )
@@ -1515,21 +1592,18 @@ class IndexFiles:
 
     def _kept(
         self,
-        root: Path,
-        *,
         recorded: IndexMeta,
-        indexer: Indexer,
-        taken: BuildSources,
+        *,
+        job: _Job,
     ) -> IndexMeta:
-        mounted = self._mounted(root, indexer=indexer, taken=taken)
         self.paths.failed_path.unlink(missing_ok=True)
         if (
-            recorded.commit == taken.commit
-            and read_optional(self.paths.dependencies_path) == mounted
+            recorded.commit == job.taken.commit
+            and read_optional(self.paths.dependencies_path) == job.mounted
         ):
             return recorded
-        _ = self.paths.dependencies_path.write_bytes(mounted)
-        return self._recorded_as(replace(recorded, commit=taken.commit))
+        _ = self.paths.dependencies_path.write_bytes(job.mounted)
+        return self.write_meta(replace(recorded, commit=job.taken.commit))
 
     def _built(
         self,
@@ -1539,62 +1613,53 @@ class IndexFiles:
         indexer: Indexer,
         taken: BuildSources,
     ) -> Build:
-        match self.built():
-            case IndexMeta() as recorded if (
-                recorded.rust_source_version
-                == rust_source_version(plan.commands)
-                and unchanged(
-                    recorded, commands=plan.commands, sources=taken.sources
-                )
-            ):
-                return self._kept(
-                    root, recorded=recorded, indexer=indexer, taken=taken
-                )
-            case _:
-                return self._indexed(
-                    root, plan=plan, indexer=indexer, taken=taken
-                )
+        mounted = self._mounted(root, indexer=indexer, taken=taken)
+        job = _Job(
+            root=root,
+            plan=plan,
+            taken=taken,
+            indexer=indexer,
+            mounted=mounted,
+            context=index_context(
+                plan,
+                taken=taken,
+                location=str(root),
+                version=VERSION,
+                mounted=mounted,
+            ),
+        )
+        recorded = self.built()
+        if recorded is None or not job.compatible(recorded):
+            return self._indexed(job, recorded=None)
+        if unchanged(recorded, commands=plan.commands, sources=taken.sources):
+            return self._kept(recorded, job=job)
+        return self._indexed(job, recorded=recorded)
 
     def _indexed(
         self,
-        root: Path,
+        job: _Job,
         *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        taken: BuildSources,
+        recorded: IndexMeta | None,
     ) -> Build:
         with _staging(self.path) as work:
             staging = work / STAGING
-            attempted = (
-                catching(OSError, SubprocessError)(indexer.index)(
-                    root, plan=plan, output=staging
-                )
-                if plan.commands
-                else run(write_bytes(staging, b""))
+            updated = (
+                job.incremental(recorded, path=self.path, staging=staging)
+                if recorded is not None
+                else None
             )
-            if isinstance(attempted, Err) or isinstance(
+            meta = updated or job.complete(staging)
+            if meta is None or isinstance(
                 run(renamed(staging, to=self.path)), Err
             ):
                 return self._failure(
-                    FailedBuild(commit=taken.commit, commands=plan.commands)
+                    FailedBuild(
+                        commit=job.taken.commit, commands=job.plan.commands
+                    )
                 )
-        _ = self.paths.dependencies_path.write_bytes(
-            self._mounted(root, indexer=indexer, taken=taken)
-        )
-        documents = self.documents()
-        indexed = FrozenOrderedSet(indexable(documents))
-        meta = self.write_meta(
-            taken.commit,
-            commands=plan.commands,
-            sources=FrozenOrderedDict(
-                (path, data)
-                for path, data in taken.sources.items()
-                if path in indexed or PurePosixPath(path).name == "Cargo.toml"
-            ),
-            errors=syntax_errors(documents),
-        )
+        _ = self.paths.dependencies_path.write_bytes(job.mounted)
         self.paths.failed_path.unlink(missing_ok=True)
-        return meta
+        return self.write_meta(meta)
 
 
 @catching(ValidationError)

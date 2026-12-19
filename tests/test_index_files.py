@@ -8,6 +8,7 @@ from sys import executable
 from typing import Final, final
 lazy from collections.abc import Iterable
 
+import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -27,6 +28,7 @@ from librarian.core.indexers import (
     PythonSourcePath,
     TsconfigPresence,
     UvLockPresence,
+    detected,
     plan,
 )
 from librarian.core.keys import Version
@@ -66,11 +68,13 @@ from tests.examples import package_files
 from tests.fakes import CallLog, call, fixture_environment
 from tests.scip_fixtures import (
     CALLER,
+    Range,
     billing_index,
     doc,
     field_bytes,
     field_int,
     index,
+    occ,
 )
 from tests.support import BILLING, entry
 from tools.recordings import recorded
@@ -272,9 +276,11 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     assert files.meta() == NO_CONTENTS.meta
     meta = files.write_meta(
-        "abc",
-        commands=(),
-        sources=FrozenOrderedDict((("billing.py", b"x = 1\n"),)),
+        index_meta(
+            "abc",
+            commands=FrozenList(),
+            sources=FrozenOrderedDict((("billing.py", b"x = 1\n"),)),
+        )
     )
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
@@ -325,9 +331,11 @@ def test_a_reader_recovers_after_metadata_damage_or_removal(
 def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
     files = _files(tmp_path)
     meta = files.write_meta(
-        "abc",
-        commands=("index",),
-        sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
+        index_meta(
+            "abc",
+            commands=FrozenList(("index",)),
+            sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
+        )
     )
     assert files.paths.meta_path.read_bytes() == _stored_meta()
     assert files.meta() == meta
@@ -346,12 +354,14 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     assert files.contents() == NO_CONTENTS
     _ = files.path.write_bytes(billing_index())
     meta = files.write_meta(
-        "abc",
-        commands=(),
-        sources=FrozenOrderedDict((
-            ("billing.py", BILLING.encode()),
-            ("caller.py", CALLER.encode()),
-        )),
+        index_meta(
+            "abc",
+            commands=FrozenList(),
+            sources=FrozenOrderedDict((
+                ("billing.py", BILLING.encode()),
+                ("caller.py", CALLER.encode()),
+            )),
+        )
     )
     contents = files.contents()
     assert contents.meta == meta
@@ -798,6 +808,233 @@ def test_a_changed_source_rebuilds_the_index(tmp_path: Path) -> None:
     assert indexer.starts() == REBUILT
 
 
+PRICE: Final = "def price(x: int) -> int:\n    return x + 1\n"
+DISCOUNTED: Final = PRICE.replace("x + 1", "x - 1")
+SHOP: Final = detected(
+    FrozenList(("item.py", "use.py", "ui.ts")), project="shop"
+)
+USE: Final = doc("use.py")
+UI: Final = doc("ui.ts")
+
+
+@final
+class ShopIndex:
+    dependency_environment = staticmethod(fixture_environment)
+
+    def __init__(self, *, partial_output: bytes | None = None) -> None:
+        self.log = CallLog()
+        self.partial_output = partial_output
+
+    def index(self, root: Path, /, *, output: Path, plan: IndexPlan) -> None:
+        self.log.add("index", plan.python_files, plan.commands)
+        item = (
+            doc("item.py", occ("local 0", Range(line=1, start=11, end=12)))
+            if (root / "item.py").read_text() == DISCOUNTED
+            else doc("item.py")
+        )
+        if plan.python_files == SHOP.python_files:
+            data = index(USE, item) + index(UI)
+        elif self.partial_output is not None:
+            data = self.partial_output
+        else:
+            data = index(item, USE)
+        _ = output.write_bytes(data)
+
+    def index_dependency(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        self.log.add("index_dependency")
+        _ = output.write_bytes(b"")
+
+
+def _shop(root: Path) -> None:
+    _ = (root / "item.py").write_text(PRICE)
+    _ = (root / "use.py").write_text("from item import price\n")
+    _ = (root / "ui.ts").write_text("const version = 1\n")
+
+
+def _shop_build(
+    root: Path,
+    *,
+    files: IndexFiles,
+    indexer: ShopIndex,
+    chosen: IndexPlan = SHOP,
+) -> IndexMeta:
+    result = files.build(
+        root,
+        indexer=indexer,
+        plan=chosen,
+        snapshot=partial(_taken, root, "item.py", "use.py", "ui.ts"),
+    )
+    assert isinstance(result, IndexMeta)
+    return result
+
+
+def test_a_typed_return_edit_only_reindexes_its_python_document(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _shop(root)
+    indexer = ShopIndex()
+    first = _shop_build(root, files=files, indexer=indexer)
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    second = _shop_build(root, files=_files(tmp_path), indexer=indexer)
+    assert indexer.log.calls == FrozenList((
+        call("index", SHOP.python_files, SHOP.commands),
+        call(
+            "index",
+            FrozenList((PythonSourcePath("item.py"),)),
+            SHOP.commands[:1],
+        ),
+    ))
+    assert first.files != second.files
+    fresh = _files(root)
+    assert _shop_build(root, files=fresh, indexer=ShopIndex()) == second
+    assert files.path.read_bytes() == fresh.path.read_bytes()
+    assert files.contents() == fresh.contents()
+
+
+@pytest.mark.parametrize(
+    "source",
+    FrozenList((
+        DISCOUNTED.replace("-> int", "-> float"),
+        DISCOUNTED.replace("return", "yield"),
+        DISCOUNTED.replace("return", "global default\n    return"),
+        DISCOUNTED.replace(" -> int", ""),
+        f"@memoize\n{DISCOUNTED}",
+        f"import tax\n{DISCOUNTED}",
+        f"{DISCOUNTED}\nTAX = 1\n",
+        DISCOUNTED.replace("x - 1", "cost(x)"),
+    )),
+)
+def test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan(
+    tmp_path: Path,
+    source: str,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _shop(root)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    _ = (root / "item.py").write_text(source)
+    _ = _shop_build(root, files=files, indexer=indexer)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
+
+
+def test_a_different_project_cannot_reuse_the_same_source_index(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _shop(root)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    _ = _shop_build(
+        root,
+        files=files,
+        indexer=indexer,
+        chosen=replace(SHOP, project="store"),
+    )
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
+
+
+def test_new_resolution_inputs_prevent_reusing_a_typed_body(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    taken = replace(
+        _taken(root, "item.py", "use.py", "ui.ts"),
+        settings=FrozenOrderedDict((
+            ("pyproject.toml", b'[project]\nname = "shop"\n'),
+        )),
+    )
+
+    def snapshot() -> BuildSources:
+        return taken
+
+    _ = files.build(root, plan=SHOP, indexer=indexer, snapshot=snapshot)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
+
+
+def test_a_simultaneous_typescript_change_keeps_both_indexers(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    _ = (root / "ui.ts").write_text("const version = 2\n")
+    _ = _shop_build(root, files=files, indexer=indexer)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
+
+
+@pytest.mark.parametrize(
+    "partial_output",
+    FrozenList((
+        b"\x80",
+        index(USE),
+        index(doc("item.py"))[:-1],
+        index(doc("item.py"), doc("item.py")),
+        index(doc("item.py"), doc("extra.py")),
+        index(doc("item.py"), doc("use.py", field_int(3, 1))),
+        index(doc("item.py", field_bytes(6, field_int(1, 1)))),
+        index(doc("item.py", field_bytes(2, b"\xff"))),
+    )),
+)
+def test_an_unusable_partial_index_falls_back_to_a_full_build(
+    tmp_path: Path,
+    partial_output: bytes,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _shop(root)
+    indexer = ShopIndex(partial_output=partial_output)
+    _ = _shop_build(root, files=files, indexer=indexer)
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    updated = _shop_build(root, files=files, indexer=indexer)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((
+        full,
+        call(
+            "index",
+            FrozenList((PythonSourcePath("item.py"),)),
+            SHOP.commands[:1],
+        ),
+        full,
+    ))
+    fresh = _files(root)
+    assert _shop_build(root, files=fresh, indexer=ShopIndex()) == updated
+    assert files.path.read_bytes() == fresh.path.read_bytes()
+
+
+def test_a_replaced_index_cannot_supply_documents_for_a_body_edit(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _shop(root)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    _ = files.path.write_bytes(index(USE, doc("item.py")))
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    _ = _shop_build(root, files=files, indexer=indexer)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
+    assert files.path.read_bytes().endswith(index(UI))
+
+
 def test_touching_a_source_without_changing_it_keeps_the_index(
     tmp_path: Path,
 ) -> None:
@@ -978,6 +1215,7 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     tmp_path: Path,
 ) -> None:
     root = _project(tmp_path)
+    rust = index(doc("src/lib.rs"))
     chosen = plan(
         ("Cargo.toml",),
         project="app",
@@ -1011,11 +1249,11 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                     OUTPUT,
                     _part(0),
                 ),
-                Reply(output=b"rust"),
+                Reply(output=rust),
             ),
         )),
     )
-    assert _built(tmp_path, root, chosen, starter) == b"rust"
+    assert _built(tmp_path, root, chosen, starter) == rust
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(

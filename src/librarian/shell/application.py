@@ -68,6 +68,7 @@ from librarian.core.indexers import (
     IndexSource,
     detected,
     given,
+    index_setting,
     indexed,
     project_name,
     stale,
@@ -1307,10 +1308,14 @@ class Librarian:
 
     def _build_sources(self) -> BuildSources:
         checkout = self.checkout
+        paths = checkout.tracked_files()
         return BuildSources(
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(
-                checkout.contents(filter(indexed, checkout.tracked_files()))
+                checkout.contents(filter(indexed, paths))
+            ),
+            settings=FrozenOrderedDict.of(
+                checkout.contents(filter(index_setting, paths))
             ),
             dependencies=FrozenList(self._dependencies()),
         )

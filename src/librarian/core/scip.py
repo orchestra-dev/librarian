@@ -160,7 +160,17 @@ class UnsupportedWireError(ValueError):
         return f"unsupported wire type {self.wire}"
 
 
-type DecodeError = TruncatedVarintError | UnsupportedWireError
+@final
+@error
+class InvalidFieldError(ValueError):
+    @override
+    def __str__(self) -> str:
+        return "invalid SCIP field"
+
+
+type DecodeError = (
+    TruncatedVarintError | UnsupportedWireError | InvalidFieldError
+)
 type Decoded[T] = Result[T, DecodeError]
 type Read[T] = Decoded[tuple[T, int]]
 
@@ -240,12 +250,22 @@ class Snapshot:
 
 @final
 @record
+class IndexRevision:
+    context: Digest
+    interfaces: FrozenOrderedDict[str, Digest]
+    settings: FrozenOrderedDict[str, Digest]
+    data: Digest
+
+
+@final
+@record
 class IndexMeta:
     commit: str | None
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
     syntax_errors: FrozenList[RepoPath] = FrozenList()
     rust_source_version: int = 0
+    revision: IndexRevision | None = None
 
     def snapshots(self) -> OrderedMapping[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
@@ -361,6 +381,15 @@ def _varint(buf: bytes, *, start: int) -> Read[int]:
     return Ok((value, start + size))
 
 
+def _bytes_field(
+    buf: bytes, *, number: int, begin: int, size: int
+) -> Read[Field]:
+    end = begin + size
+    if end > len(buf):
+        return Err(InvalidFieldError())
+    return Ok((Field(number=number, value=buf[begin:end]), end))
+
+
 def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
     tag, start = tagged
     number = tag >> 3
@@ -368,13 +397,11 @@ def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
         case Wire.VARINT, Ok((value, end)):
             return Ok((Field(number=number, value=value), end))
         case Wire.LENGTH, Ok((size, begin)):
-            end = begin + size
-            return Ok((Field(number=number, value=buf[begin:end]), end))
+            return _bytes_field(buf, number=number, begin=begin, size=size)
         case Wire.VARINT | Wire.LENGTH, Err(error):
             return Err(error)
         case wire, _ if (width := FIXED_WIDTHS.get(wire)) is not None:
-            end = start + width
-            return Ok((Field(number=number, value=buf[start:end]), end))
+            return _bytes_field(buf, number=number, begin=start, size=width)
         case wire, _:
             return Err(UnsupportedWireError(wire=wire))
 
@@ -684,6 +711,57 @@ def document_blobs(data: bytes) -> Decoded[OrderedSequence[bytes]]:
         fields(data),
         step=blobs,
     )
+
+
+@final
+@record
+class EncodedDocument:
+    encoded: bytes
+    path: bytes
+    payload: bytes
+
+
+type IndexField = EncodedDocument | bytes
+
+
+def _encoded(payload: bytes, *, encoded: bytes) -> Decoded[EncodedDocument]:
+    match _field(payload, start=0):
+        case Ok((Field(number=number, value=bytes() as path), _)) if (
+            number == DOCUMENT_PATH and path
+        ):
+            return Ok(
+                EncodedDocument(encoded=encoded, path=path, payload=payload)
+            )
+        case _:
+            return Err(InvalidFieldError())
+
+
+def _index_field(data: bytes, *, start: int) -> Read[IndexField]:
+    match read := _field(data, start=start):
+        case Err(error):
+            return Err(error)
+        case Ok((field, end)):
+            encoded = data[start:end]
+            if field.number != INDEX_DOCUMENTS:
+                return Ok((encoded, end))
+            if isinstance(field.value, int):
+                return Err(InvalidFieldError())
+            match result := _encoded(field.value, encoded=encoded):
+                case Ok(found):
+                    return Ok((found, end))
+                case Err(error):
+                    return Err(error)
+                case _:
+                    assert_never(result)
+        case _:
+            assert_never(read)
+
+
+def index_fields(data: bytes) -> Decoded[FrozenList[IndexField]]:
+    def read(start: int) -> Read[IndexField]:
+        return _index_field(data, start=start)
+
+    return _repeated(read, size=len(data))
 
 
 def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:

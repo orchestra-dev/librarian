@@ -46,7 +46,7 @@ from librarian.core.keys import (
 )
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
-from librarian.core.scip import index_meta
+from librarian.core.scip import IndexRevision, index_meta
 from librarian.core.tree import RepoPath, Segment
 from tests.support import regular, repo_path
 
@@ -112,6 +112,32 @@ def _installed(name: str, version: str) -> Installed:
 def test_an_index_of_the_same_files_is_current() -> None:
     built = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
     assert index_behind(built, files=_files(SOURCES)) is None
+
+
+def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
+    None
+):
+    lock, manifest = "uv.lock", "pyproject.toml"
+    revision = IndexRevision(
+        context=blob_id(b"config"),
+        interfaces=FrozenOrderedDict(),
+        settings=FrozenOrderedDict(((lock, blob_id(b"original")),)),
+        data=blob_id(b"index"),
+    )
+    built = replace(
+        index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES),
+        revision=revision,
+    )
+    paths = IndexBehind(paths=FrozenList((repo_path(lock),)))
+    assert index_behind(built, files=_files(SOURCES)) == paths
+    original = SOURCES | FrozenOrderedDict(((lock, b"original"),))
+    assert index_behind(built, files=_files(original)) is None
+    changed = SOURCES | FrozenOrderedDict(((lock, b"changed"),))
+    assert index_behind(built, files=_files(changed)) == paths
+    added = original | FrozenOrderedDict(((manifest, b"[project]"),))
+    assert index_behind(built, files=_files(added)) == IndexBehind(
+        paths=FrozenList((repo_path(manifest),))
+    )
 
 
 def test_an_index_of_an_older_file_is_behind_at_that_file() -> None:

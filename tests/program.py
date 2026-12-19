@@ -15,7 +15,7 @@ from std.record import stateful
 from librarian.core.agents import Named
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.holds import AgentName, Aspect, Stated
-from librarian.core.scip import indexable
+from librarian.core.scip import index_meta, indexable
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles
@@ -105,9 +105,11 @@ def write_index(repo: Path, data: bytes) -> None:
     assert isinstance(index, IndexFiles)
     _ = index.path.write_bytes(data)
     _ = index.write_meta(
-        None,
-        commands=FrozenList(),
-        sources=found.checkout.contents(indexable(index.documents())),
+        index_meta(
+            None,
+            commands=FrozenList(),
+            sources=found.checkout.contents(indexable(index.documents())),
+        )
     )
 
 

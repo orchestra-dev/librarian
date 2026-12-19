@@ -17,11 +17,21 @@ from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
 from librarian.core.edges import Evidence
 from librarian.core.grouping import group
-from librarian.core.indexers import FailedBuild, expected_index_input
+from librarian.core.indexers import (
+    FailedBuild,
+    expected_index_input,
+    index_setting,
+)
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS, PackageName
 from librarian.core.symbols import owner_of
-from librarian.core.tree import DEPENDENCIES, File, RepoPath, Untracked
+from librarian.core.tree import (
+    DEPENDENCIES,
+    File,
+    RepoPath,
+    Untracked,
+    parse_path,
+)
 lazy from librarian.core.collection import Miscollected, PytestDiscovery
 lazy from librarian.core.declarations import Declarations, Literals, Misdeclared
 lazy from librarian.core.dependencies import (
@@ -254,10 +264,23 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
 
 
-def _indexed(path: RepoPath) -> bool:
-    return (
-        expected_index_input(str(path)) and DEPENDENCIES not in path.parts[:1]
+def _indexed(path: RepoPath, *, built: IndexMeta) -> bool:
+    return DEPENDENCIES not in path.parts[:1] and (
+        expected_index_input(str(path))
+        or (built.revision is not None and index_setting(str(path)))
     )
+
+
+def _settings_hashes(built: IndexMeta) -> OrderedMapping[RepoPath, Digest]:
+    match built.revision:
+        case None:
+            return FrozenOrderedDict()
+        case revision:
+            return FrozenOrderedDict(
+                (path, digest)
+                for name, digest in revision.settings.items()
+                if isinstance(path := parse_path(name), RepoPath)
+            )
 
 
 def index_behind(
@@ -265,9 +288,11 @@ def index_behind(
 ) -> IndexBehind | None:
     if not built.commands:
         return None
-    hashes = FrozenOrderedDict((snap.path, snap.hash) for snap in built.files)
+    hashes = FrozenOrderedDict(
+        (snap.path, snap.hash) for snap in built.files
+    ) | _settings_hashes(built)
     wanted = FrozenOrderedSet(
-        path for path in files if _indexed(path)
+        path for path in files if _indexed(path, built=built)
     ) | FrozenOrderedSet(hashes)
     behind = FrozenList(
         path

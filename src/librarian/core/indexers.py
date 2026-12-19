@@ -47,6 +47,23 @@ type Indexing = Detect | Disabled | Commands
 PYTHON_SOURCES: Final = FrozenOrderedSet[str]((".py", ".pyi"))
 TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
+PYPROJECT: Final = "pyproject.toml"
+ENVIRONMENT_INPUTS: Final = FrozenOrderedSet((
+    UV_LOCK,
+    PYPROJECT,
+    "uv.toml",
+    ".python-version",
+))
+INDEX_SETTINGS: Final = ENVIRONMENT_INPUTS | FrozenOrderedSet((
+    TSCONFIG,
+    "py.typed",
+    "pyrightconfig.json",
+    "package.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "Cargo.lock",
+))
 TSCONFIG_PROJECT: Final = f" {{workdir}}/{TSCONFIG}"
 TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
 TYPE_ROOTS: Final = "node_modules/@types"
@@ -405,6 +422,10 @@ def indexed(path: str) -> bool:
     return any(indexer.matches(path) for indexer in INDEXERS)
 
 
+def index_setting(path: str) -> bool:
+    return PurePosixPath(path).name in INDEX_SETTINGS
+
+
 def expected_index_input(path: str) -> bool:
     return any(indexer.starts_on(path) for indexer in INDEXERS)
 
@@ -419,6 +440,7 @@ class BuildSources:
     commit: str | None
     sources: FrozenOrderedDict[str, bytes]
     dependencies: FrozenList[Dependency] = FrozenList()
+    settings: FrozenOrderedDict[str, bytes] = FrozenOrderedDict()
 
 
 @final
@@ -447,7 +469,7 @@ def _outdated(built: Build, *, source: IndexSource) -> bool:
             touched = (*changed, *source.staged)
             return (
                 built.commands != source.commands
-                or UV_LOCK in touched
+                or any(map(index_setting, touched))
                 or any(map(indexed, touched))
             )
 

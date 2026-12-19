@@ -34,7 +34,13 @@ from librarian.core.hermetic import (
     Unrunnable,
     tree_run,
 )
-from librarian.core.indexers import UV_ENVIRONMENT, UV_LOCK, UV_SYNC
+from librarian.core.indexers import (
+    ENVIRONMENT_INPUTS,
+    PYPROJECT,
+    UV_ENVIRONMENT,
+    UV_LOCK,
+    UV_SYNC,
+)
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
@@ -64,13 +70,6 @@ EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
-PYPROJECT: Final = "pyproject.toml"
-ENVIRONMENT_INPUTS: Final = FrozenOrderedSet((
-    UV_LOCK,
-    PYPROJECT,
-    "uv.toml",
-    ".python-version",
-))
 
 
 class _Purpose(Enum):
