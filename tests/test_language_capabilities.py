@@ -5,9 +5,11 @@ from typing import Final
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence
 
-from librarian.core.capabilities import Limit, ReuseScope, language_capability
+from librarian.core.capabilities import ReuseScope, language_capability
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.dependency_graph import dependency_graph
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
+from librarian.core.hermetic import FixedInput, InputEffect, RunnerProfile
 from librarian.core.holds import Aspect, Read
 from librarian.core.imports import imported_paths, resolved
 from librarian.core.indexers import (
@@ -44,11 +46,13 @@ from librarian.core.units import (
     Tool,
     ToolName,
     Unit,
+    Unstated,
 )
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener
 from tests.support import (
     PINS,
+    entry,
     repo_path,
     source_of,
     symbol,
@@ -63,7 +67,12 @@ LIB: Final = "lib.py"
 TEST: Final = "tests/test_lib.py"
 RUST: Final = "src/lib.rs"
 VALUE: Final = "def value() -> int:\n    return 1\n"
+PROFILE: Final = RunnerProfile(
+    recipe=repo_path("runner.toml"),
+    inputs=FrozenOrderedDict((effect, FixedInput()) for effect in InputEffect),
+)
 SOURCE: Final = FrozenOrderedDict((
+    ("runner.toml", "runner = 'isolated'\n"),
     (APP, "from lib import value\ndef use() -> int:\n    return value()\n"),
     (LIB, VALUE),
     (
@@ -82,7 +91,7 @@ def _imports(texts: OrderedMapping[str, str]) -> OrderedSequence[FileImport]:
             (
                 row
                 for path, text in texts.items()
-                if path != "Cargo.toml"
+                if not path.endswith(".toml")
                 for row in imported_paths(source_of(path, source=text.encode()))
             ),
             files=texts,
@@ -177,7 +186,14 @@ def test_python_interface_reports_the_analyzer_for_its_resolved_support() -> (
         ),
     )
     assert isinstance(keys, Keys)
-    report = keys.language_capability(_interface(snapshot, APP))
+    unit = _interface(snapshot, APP)
+    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    assert keys.analysis.language_capability(unit).reuse is ReuseScope.RUN
+    assert (
+        Limit.RUNNER_INPUTS
+        in keys.analysis.language_capability(profiled).limits
+    )
+    report = keys.analysis.language_capability(profiled, enforced=(PROFILE,))
     assert report.reuse is ReuseScope.FILE
     assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet((
         SCIP_PYTHON,
@@ -195,7 +211,8 @@ def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() 
 ):
     raw = _snapshot()
     unit = _interface(raw, APP)
-    checks = (unit,)
+    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    checks = (profiled,)
     opened = Keys.opened(FakeApplication(snapshot=raw, plan=PLAN))
     assert isinstance(opened, Keys)
     refreshed = opened.refreshed()
@@ -203,9 +220,13 @@ def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() 
     graph = dependency_graph(checks, snapshot=raw)
     assert graph.keys == unit_keys(checks, snapshot=without_names(raw))
     for session in (opened, refreshed):
-        assert session.unit_keys(checks) == graph.keys
-        (detail,) = session.explain(checks).values()
-        assert detail.key == graph.keys.get(unit)
+        assert session.analysis.static_unit_keys(checks) == graph.keys
+        assert session.unit_keys(checks, enforced=(PROFILE,)) == graph.keys
+        (detail,) = session.analysis.explain(
+            checks, enforced=(PROFILE,)
+        ).values()
+        assert detail.key == graph.keys.get(profiled)
+        assert detail.execution is None
 
 
 def test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution() -> (
@@ -214,14 +235,18 @@ def test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution() ->
     snapshot = _snapshot()
     unit = _interface(snapshot, RUST)
     report = language_capability(unit, snapshot=snapshot, plan=PLAN)
-    local = replace(unit, check=replace(unit.check, reach=Local()))
+    local = replace(
+        unit, check=replace(unit.check, reach=Local(), execution=PROFILE)
+    )
     assert report.reuse is ReuseScope.RUN
     assert Limit.CARGO_CONFIGURATION in report.limits
     assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet((
         RUST_ANALYZER,
     ))
     assert (
-        language_capability(local, snapshot=snapshot, plan=PLAN).reuse
+        language_capability(
+            local, snapshot=snapshot, plan=PLAN, enforced=(PROFILE,)
+        ).reuse
         is ReuseScope.FILE
     )
 
@@ -324,6 +349,14 @@ def test_an_implementation_edit_preserves_only_the_interface_key() -> None:
         read.aspect for read in report.reads if isinstance(read, Read)
     ) == FrozenOrderedSet((Aspect.BODY,))
     assert Limit.RUNNER_INPUTS in report.limits
+    bounded = replace(
+        behavior, check=replace(behavior.check, execution=PROFILE)
+    )
+    allowed = language_capability(
+        bounded, snapshot=before, plan=PLAN, enforced=(PROFILE,)
+    )
+    assert Limit.RUNNER_INPUTS not in allowed.limits
+    assert allowed.reuse is ReuseScope.TEST
 
 
 def test_import_redirection_changes_the_key_with_identical_local_signature() -> (
@@ -353,3 +386,67 @@ def test_import_redirection_changes_the_key_with_identical_local_signature() -> 
     assert unit_keys((unit,), snapshot=before).get(unit) != unit_keys(
         (unit,), snapshot=after
     ).get(unit)
+
+
+def test_an_enforced_profile_still_requires_the_resolved_language_context() -> (
+    None
+):
+    snapshot = without_names(_snapshot(rust_edge=Evidence.SCIP))
+    keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
+    assert isinstance(keys, Keys)
+    base = _interface(snapshot, APP)
+    unit = replace(base, check=replace(base.check, execution=PROFILE))
+    report = keys.analysis.language_capability(unit, enforced=(PROFILE,))
+    assert report.reuse is ReuseScope.RUN
+    assert Limit.CARGO_CONFIGURATION in report.limits
+    limited = entry(keys.unit_keys((unit,), enforced=(PROFILE,)), unit)
+    assert isinstance(limited, AlwaysRuns)
+    assert limited.limits == report.limits
+    explanation = entry(
+        keys.analysis.explain((unit,), enforced=(PROFILE,)), unit
+    )
+    assert isinstance(explanation.key, str)
+    assert explanation.execution == limited
+
+
+def test_only_the_fully_resolved_check_can_use_its_static_key() -> None:
+    snapshot = without_names(_snapshot())
+    keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
+    assert isinstance(keys, Keys)
+    base = _interface(snapshot, APP)
+    unit = replace(base, check=replace(base.check, execution=PROFILE))
+    wanted = (unit,)
+    assert keys.unit_keys(
+        wanted, enforced=(PROFILE,)
+    ) == keys.analysis.static_unit_keys(wanted)
+    stale = replace(
+        keys,
+        session=replace(
+            snapshot, indexed_sources=FrozenOrderedSet((repo_path(APP),))
+        ),
+    )
+    report = stale.analysis.language_capability(unit, enforced=(PROFILE,))
+    assert report.unresolved_sources == FrozenOrderedSet((repo_path(LIB),))
+    blocked = entry(stale.unit_keys(wanted, enforced=(PROFILE,)), unit)
+    assert isinstance(blocked, AlwaysRuns)
+    assert blocked.limits == FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+    assert (
+        entry(
+            stale.analysis.explain(wanted, enforced=(PROFILE,)), unit
+        ).execution
+        == blocked
+    )
+
+
+def test_an_unstated_invocation_cannot_authorize_reuse() -> None:
+    snapshot = without_names(_snapshot())
+    keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
+    assert isinstance(keys, Keys)
+    base = _interface(snapshot, LIB)
+    unit = replace(
+        base,
+        check=replace(base.check, execution=PROFILE, invocation=Unstated()),
+    )
+    blocked = entry(keys.unit_keys((unit,), enforced=(PROFILE,)), unit)
+    assert isinstance(blocked, AlwaysRuns)
+    assert blocked.limits == FrozenOrderedSet((Limit.CHECK_INVOCATION,))

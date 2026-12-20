@@ -9,7 +9,11 @@ from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
+    InputEffect,
+    Isolation,
     PreparationFailure,
+    PytestProfile,
+    PytestResult,
     Scratch,
     TreeRun,
     tree_run,
@@ -209,7 +213,7 @@ def test_the_interpreter_is_the_one_the_trees_environment_resolves(
                 cwd=tree.path,
                 environment=FrozenOrderedDict(),
                 output=ProcessOutput.CAPTURE,
-                inherit=Inherit.TOOLCHAIN,
+                inherit=Inherit.NONE,
             ),
         ),
     ))
@@ -413,6 +417,57 @@ def test_a_run_whose_environment_fails_to_sync_says_so(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     with _keyed(root, starts=_failed_start).tree_run() as found:
         assert found == EnvironmentFailed(command=UV_SYNC)
+
+
+def test_unavailable_namespaces_leave_a_fixed_tree_run_without_reuse(
+    tmp_path: Path,
+) -> None:
+    def start(process: Process) -> str:
+        if process.arguments != UV_SYNC:
+            raise FileNotFoundError
+        return ""
+
+    keys = _keyed(_repo(tmp_path), starts=start)
+    profile = PytestProfile(isolation=Isolation.NAMESPACES)
+    with keys.tree_run(profile=profile) as found:
+        assert isinstance(found, TreeRun)
+        python, *_ = found.command
+        assert python == str(found.root.parent / "venv/bin/python")
+        assert found.isolation is Isolation.TRACKED_TREE
+        assert found.requested == profile
+        assert InputEffect.NETWORK in found.limitation.inputs
+        assert "namespace isolation is unavailable" in str(found.limitation)
+
+
+def test_namespace_fallback_executes_pytest_with_an_exact_environment(
+    tmp_path: Path,
+) -> None:
+    log = CallLog()
+
+    def start(process: Process) -> str:
+        executable, *_ = process.arguments
+        if executable == "/usr/bin/bwrap":
+            raise FileNotFoundError
+        log.add("start", process.arguments[1:], process.inherit)
+        return ""
+
+    keys = _keyed(_repo(tmp_path), starts=start)
+    profile = PytestProfile(isolation=Isolation.NAMESPACES)
+    result = keys.pytest.run(("test_example.py",), profile=profile)
+    assert isinstance(result, PytestResult)
+    assert result.exit_code == 0
+    assert result.limitation.unavailable is Isolation.NAMESPACES
+    assert next(reversed(log.calls)) == call(
+        "start",
+        FrozenList((
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "test_example.py",
+        )),
+        Inherit.NONE,
+    )
 
 
 def _locked_project(root: Path, version: str) -> None:

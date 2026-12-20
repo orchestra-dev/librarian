@@ -7,11 +7,13 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.explanations import ChangedKey, UnavailableKey, UnitPair
 from librarian.core.fixtures import fixture_edges, fixture_sites
 from librarian.core.graph import import_rows
+from librarian.core.hermetic import FixedInput, InputEffect, RunnerProfile
 from librarian.core.holds import Aspect, Commit, ReadFact
 from librarian.core.imports import (
     Ecosystem,
@@ -20,7 +22,7 @@ from librarian.core.imports import (
     UsedBy,
     imported_paths,
 )
-from librarian.core.keys import Key, Snapshot, Version
+from librarian.core.keys import Invocation, Key, Snapshot, Version
 from librarian.core.lockfiles import Configs, Environment
 from librarian.core.mutants import (
     Killed,
@@ -28,7 +30,7 @@ from librarian.core.mutants import (
     Survived,
     TimedOut,
     kept,
-    mutant_keys,
+    keyed_mutants,
     noting,
 )
 from librarian.core.outcomes import Finding, NonDeterministic, Observed, Passed
@@ -546,7 +548,9 @@ def test_a_shadowing_file_was_an_absent_import_probe() -> None:
     before = _snapshot()
     after = _snapshot(("pkg/calc/__init__.py", ""))
     unit = _test(before, "test_double")
-    (comparison,) = _opened(before).compare(_opened(after), units=(unit,))
+    (comparison,) = _opened(before).analysis.compare(
+        _opened(after), units=(unit,)
+    )
     assert comparison.key_change == ChangedKey()
     assert comparison.changes is not None
     shadow = repo_path("pkg/calc/__init__.py")
@@ -570,7 +574,9 @@ def test_a_removed_definition_remains_visible_in_the_old_check_support() -> (
     after = _snapshot((TESTS, changed_tests))
     original = _test(before, "test_double")
     removed = UnitPair(before=original, after=None)
-    (comparison,) = _opened(before).compare(_opened(after), units=(removed,))
+    (comparison,) = _opened(before).analysis.compare(
+        _opened(after), units=(removed,)
+    )
     assert comparison.key_change == UnavailableKey()
     assert comparison.after is None
     assert comparison.changes is not None
@@ -1098,11 +1104,15 @@ def _triple_unit(snapshot: Snapshot) -> Unit:
     return Unit(check=MUTMUT, subject=Mutant(symbol=found, mutation=mutation))
 
 
-def _tripled(snapshot: Snapshot) -> MutantKeys:
-    unit = _triple_unit(snapshot)
-    keys = entry(mutant_keys((unit,), snapshot=snapshot), unit)
+def _static_mutant(unit: Unit, *, snapshot: Snapshot) -> MutantKeys:
+    keyed = keyed_units((unit,), snapshot=snapshot)
+    keys = entry(keyed_mutants(keyed, units=(unit,), pins=snapshot.pins), unit)
     assert isinstance(keys, MutantKeys)
     return keys
+
+
+def _tripled(snapshot: Snapshot) -> MutantKeys:
+    return _static_mutant(_triple_unit(snapshot), snapshot=snapshot)
 
 
 def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
@@ -1115,9 +1125,7 @@ def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
     configured = replace(
         unit, check=replace(unit.check, config=FrozenList((config,)))
     )
-    result = entry(mutant_keys((configured,), snapshot=snapshot), configured)
-    assert isinstance(result, MutantKeys)
-    return result
+    return _static_mutant(configured, snapshot=snapshot)
 
 
 def test_mutation_settings_rekey_exact_kills_and_survivors() -> None:
@@ -1159,11 +1167,7 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
             reach=Composed(by=test_check),
         )
         adapted_unit = replace(unit, check=adapted)
-        found = entry(
-            mutant_keys((adapted_unit,), snapshot=snapshot), adapted_unit
-        )
-        assert isinstance(found, MutantKeys)
-        return found
+        return _static_mutant(adapted_unit, snapshot=snapshot)
 
     source = "def run():\n    return 1\n"
     changed = source.replace("1", "2")
@@ -1261,6 +1265,49 @@ def test_conflicting_killing_evidence_cannot_confirm_a_survivor() -> None:
         assert kept(keys, noted=reported) is None
 
 
+def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
+    None
+):
+    initial = _snapshot()
+    excluded = symbol(f"{TESTS}::test_box")
+    snapshot = replace(
+        initial,
+        declarations=replace(
+            initial.declarations, always=FrozenOrderedSet((excluded,))
+        ),
+    )
+    keys = _opened(snapshot)
+    profile = RunnerProfile(
+        recipe=repo_path(PYPROJECT),
+        inputs=FrozenOrderedDict(
+            (effect, FixedInput()) for effect in InputEffect
+        ),
+    )
+    check = replace(
+        PYTEST,
+        invocation=Invocation(arguments=FrozenList(("pytest",))),
+        execution=profile,
+    )
+    base = _triple_unit(snapshot)
+    unit = replace(
+        base,
+        check=replace(
+            base.check,
+            reach=Composed(by=check),
+            execution=profile,
+            invocation=Invocation(arguments=FrozenList(("mutmut",))),
+        ),
+    )
+    details = entry(keys.analysis.explain((unit,), enforced=(profile,)), unit)
+    assert details.key == AlwaysRuns(test=excluded)
+    assert details.mutation is not None
+    assert len(details.mutation.candidates) == 2
+    decision = entry(keys.mutant_keys((unit,), enforced=(profile,)), unit)
+    assert isinstance(decision, AlwaysRuns)
+    assert Limit.SOURCE_COVERAGE in decision.limits
+    assert details.execution == decision
+
+
 def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> (
     None
 ):
@@ -1274,7 +1321,7 @@ def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> 
         FrozenOrderedDict(((mutant, SURVIVED),)), commit=survivor
     )
 
-    (changed,) = before.compare(after, units=(unit,))
+    (changed,) = before.analysis.compare(after, units=(unit,))
     assert changed.key_change == ChangedKey()
     assert changed.before is not None
     assert changed.after is not None
@@ -1301,8 +1348,10 @@ def test_a_mutation_explanation_traces_a_kill_to_the_matching_test() -> None:
     killed = Killed(by=killer)
     origin = Commit("killed")
     before.observe_fates(FrozenOrderedDict(((mutant, killed),)), commit=origin)
-    explained = entry(after.explain((unit,)), unit)
-    assert explained.key == entry(after.unit_keys((unit,)), unit)
+    explained = entry(after.analysis.explain((unit,)), unit)
+    assert explained.key == entry(
+        after.analysis.static_unit_keys((unit,)), unit
+    )
     assert explained.mutation is not None
     assert explained.mutation.kept == killed
     kill = entry(explained.mutation.candidates, killer).kill

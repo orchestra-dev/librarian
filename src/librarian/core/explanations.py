@@ -11,6 +11,7 @@ from librarian.core.mutants import MutantKeys, kept, keyed_mutants
 from librarian.core.probes import lookup_presences
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Composed, Mutant, Unit
+lazy from librarian.core.declarations import AlwaysRuns
 lazy from librarian.core.holds import PositionFact, ReadFact, ReadFacts
 lazy from librarian.core.keys import Key, Pins, Snapshot
 lazy from librarian.core.mutants import Kept
@@ -73,6 +74,7 @@ class CheckExplanation:
     support: Support | None
     outcome: Noted | None
     mutation: MutationEvidence | None
+    execution: AlwaysRuns | None
 
 
 @final
@@ -189,7 +191,10 @@ def _mutation(
 
 
 def explained(
-    plan: Explaining, *, noted: OrderedMapping[Key, Noted | None]
+    plan: Explaining,
+    *,
+    noted: OrderedMapping[Key, Noted | None],
+    blocked: OrderedMapping[Unit, AlwaysRuns],
 ) -> OrderedMapping[Unit, CheckExplanation]:
     return FrozenOrderedDict(
         (
@@ -201,6 +206,7 @@ def explained(
                 support=plan.support.get(unit),
                 outcome=noted.get(key) if isinstance(key, str) else None,
                 mutation=_mutation(plan, unit=unit, noted=noted),
+                execution=blocked.get(unit),
             ),
         )
         for unit, key in plan.keyed.keys.items()

@@ -13,7 +13,9 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import holds, units
+from librarian.core.declarations import AlwaysRuns
 from librarian.core.explanations import ChangedKey, UnchangedKey
+from librarian.core.hermetic import InputEffect, PytestProfile, PytestResult
 from librarian.core.holds import Aspect, ReadFact
 from librarian.core.keys import Version
 from librarian.core.observations import Synced
@@ -40,14 +42,16 @@ from librarian.core.units import (
 )
 from librarian.shell.application import Librarian, sync_notes
 from librarian.shell.infrastructure.shared.processes import (
+    Inherit,
     Process,
     ProcessOutput,
     start_process,
 )
+from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys
 from tests.examples import shop_files
 from tests.fakes import RecordedIndex
-from tests.support import PYTHON, RECORDER, repo_path
+from tests.support import PYTHON, RECORDER, entry, repo_path
 from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
@@ -214,6 +218,59 @@ def _keys(clone: Path, environment: OrderedMapping[str, str]) -> Keys:
     return keys
 
 
+def _shop_runner(clone: Path, *, mode: str) -> Keys:
+    environment = _environment(
+        clone.parent, mode, FrozenOrderedDict((("SHOP_MODE", mode),))
+    )
+    librarian = Librarian.at(clone, environment=environment)
+    assert librarian is not None
+
+    def start(process: Process) -> str:
+        if process.inherit is Inherit.NONE:
+            return start_process(
+                replace(
+                    process,
+                    arguments=FrozenList((PYTHON, *process.arguments[1:])),
+                ),
+                inherited=environment,
+            )
+        return ""
+
+    tree = replace(TrackedTree.of(Repository(clone)), start=start)
+    keys = Keys.opened(replace(librarian, indexer=INDEXED, tree=tree))
+    assert isinstance(keys, Keys)
+    return keys
+
+
+def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
+    tmp_path: Path,
+) -> None:
+    clone = _cloned(_origin(tmp_path), tmp_path / "run" / SHOP)
+    _ = (clone / RATES).write_text('{"vat": 1.50, "service": 2.0}\n')
+    profile = PytestProfile()
+    selected = FrozenList(("tests/test_billing.py::test_quote",))
+    ordinary = _shop_runner(clone, mode="ordinary")
+    fast = _shop_runner(clone, mode="fast")
+    quote = next(
+        unit
+        for unit in _units(ordinary)
+        if isinstance(unit.subject, units.TestCase)
+        and str(unit.subject.test.id).endswith("::test_quote")
+    )
+    profiled = replace(quote, check=replace(quote.check, execution=profile))
+    assert ordinary.analysis.static_unit_keys((
+        profiled,
+    )) == fast.analysis.static_unit_keys((profiled,))
+    assert isinstance(
+        entry(ordinary.unit_keys((profiled,)), profiled), AlwaysRuns
+    )
+    failed = ordinary.pytest.run(selected, profile=profile)
+    assert isinstance(failed, PytestResult)
+    assert failed.exit_code == 1
+    assert InputEffect.CLOCK in failed.limitation.inputs
+    assert fast.pytest.run(selected, profile=profile) == failed
+
+
 def _cases(keys: Keys, file: File) -> OrderedSequence[units.TestCase]:
     session = keys.session
     graph = session.graph
@@ -284,7 +341,7 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
 
 
 def _labels(keys: Keys) -> Keyed:
-    found = keys.unit_keys(_units(keys))
+    found = keys.analysis.static_unit_keys(_units(keys))
     return FrozenOrderedDict(
         (f"{unit.check.tool.name}:{_where(unit.subject)}", key)
         for unit, key in found.items()
@@ -563,7 +620,7 @@ def _passed(
     keys: Keys, *, tests: Iterable[Unit], commit: holds.Commit
 ) -> Observed:
     observed = Observed(outcome=Passed(), commit=commit)
-    for key in keys.unit_keys(tests).values():
+    for key in keys.analysis.static_unit_keys(tests).values():
         assert isinstance(key, str)
         keys.observe(key, observed=observed)
     return observed
@@ -607,12 +664,12 @@ def test_shop_explains_the_vat_edit_and_the_result_restored_by_a_revert(
     _ = rates.write_text(original.replace("1.25", "1.50"))
     _committed(repo, "edit VAT")
     after = _keys(clone, environment)
-    _vat_effects(before.compare(after, units=tests), passed=observed)
+    _vat_effects(before.analysis.compare(after, units=tests), passed=observed)
 
     _ = rates.write_text(original)
     _committed(repo, "restore VAT")
     restored = _keys(clone, environment)
-    assert restored.explain(tests) == before.explain(tests)
+    assert restored.analysis.explain(tests) == before.analysis.explain(tests)
 
 
 def test_a_rerun_outside_the_supports_keeps_their_keys_and_outcomes(

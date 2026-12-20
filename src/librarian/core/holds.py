@@ -19,6 +19,7 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
+from librarian.core.hermetic import PytestProfile, RunnerProfile, VersionedInput
 from librarian.core.keys import NO_READERS, Invocation, Key
 from librarian.core.selection import (
     Exactly,
@@ -49,6 +50,7 @@ from librarian.core.symbols import (
 )
 lazy from librarian.core import units
 lazy from librarian.core.components import merkle
+lazy from librarian.core.hermetic import ExecutionProfile
 lazy from librarian.core.keys import Pins, Snapshot
 lazy from librarian.core.selection import (
     Graph,
@@ -426,12 +428,20 @@ class _AgentDocument:
 
 @final
 @record
+class _RunnerDocument:
+    recipe: str
+    inputs: FrozenList[tuple[str, FrozenList[str] | None]]
+
+
+@final
+@record
 class _UnitCheckDocument:
     tool: str
     version: str
     rule: FrozenList[str]
     reach: str | _UnitCheckDocument
     invocation: Invocation | None
+    execution: str | _RunnerDocument | None
 
 
 @final
@@ -501,6 +511,31 @@ def _invocation(invocation: Invocation | Unstated) -> Invocation | None:
             return None
 
 
+def _execution(
+    profile: ExecutionProfile | None,
+) -> str | _RunnerDocument | None:
+    match profile:
+        case None:
+            return None
+        case PytestProfile(isolation=isolation):
+            return isolation
+        case RunnerProfile(recipe=recipe, inputs=inputs):
+            return _RunnerDocument(
+                recipe=str(recipe),
+                inputs=FrozenList(
+                    (
+                        name,
+                        FrozenList(sorted(map(str, input_.files)))
+                        if isinstance(input_, VersionedInput)
+                        else None,
+                    )
+                    for name, input_ in sorted(inputs.items())
+                ),
+            )
+        case _:
+            assert_never(profile)
+
+
 def _unit_check(check: Check) -> _UnitCheckDocument:
     return _UnitCheckDocument(
         tool=check.tool.name,
@@ -508,6 +543,7 @@ def _unit_check(check: Check) -> _UnitCheckDocument:
         rule=_rule(check.rule),
         reach=_reach(check.reach),
         invocation=_invocation(check.invocation),
+        execution=_execution(check.execution),
     )
 
 

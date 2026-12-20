@@ -441,7 +441,9 @@ def _units(keys: Keys, *, check: Check) -> OrderedMapping[str, Unit | None]:
 def _keys(
     keys: Keys, *, units: OrderedMapping[str, Unit | None]
 ) -> OrderedMapping[str, UnitKey | None]:
-    found = keys.unit_keys(unit for unit in units.values() if unit is not None)
+    found = keys.analysis.static_unit_keys(
+        unit for unit in units.values() if unit is not None
+    )
     return FrozenOrderedDict(
         (node, found.get(unit) if unit is not None else None)
         for node, unit in units.items()

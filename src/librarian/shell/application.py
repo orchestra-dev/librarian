@@ -213,7 +213,12 @@ lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.hermetic import TreeRun, Unrunnable
+lazy from librarian.core.hermetic import (
+    PytestProfile,
+    PytestResult,
+    TreeRun,
+    Unrunnable,
+)
 lazy from librarian.core.indexers import Build, Indexing, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
@@ -523,8 +528,17 @@ class Tree(Protocol):
     ) -> AbstractContextManager[TreeSync | EnvironmentFailed]: ...
 
     def run(
-        self, snapshot: Snapshot, /
+        self, snapshot: Snapshot, /, *, profile: PytestProfile
     ) -> AbstractContextManager[TreeRun | Unrunnable]: ...
+
+    def pytest(
+        self,
+        snapshot: Snapshot,
+        arguments: Iterable[str],
+        /,
+        *,
+        profile: PytestProfile,
+    ) -> PytestResult | Unrunnable: ...
 
     def installed(self) -> FrozenList[Installed]: ...
 

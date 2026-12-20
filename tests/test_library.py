@@ -550,12 +550,12 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
     )
     after = _opened(replace(application, snapshot=edited))
     unit = _lint(before)
-    key = entry(before.unit_keys((unit,)), unit)
+    key = entry(before.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     noted = Observed(outcome=Passed(), commit=Commit("original"))
     before.observe(key, observed=noted)
 
-    (restored,) = after.compare(before, units=(unit,))
+    (restored,) = after.analysis.compare(before, units=(unit,))
     assert restored.before is not None
     assert restored.after is not None
     assert restored.before.outcome is None
@@ -567,7 +567,7 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
 def test_observations_are_independent_of_the_key_comparison() -> None:
     keys = _keys()
     unit = _lint(keys)
-    key = entry(keys.unit_keys((unit,)), unit)
+    key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     failed = Failed(
         first=Finding(
@@ -577,11 +577,11 @@ def test_observations_are_independent_of_the_key_comparison() -> None:
     )
     original = Observed(outcome=failed, commit=Commit("failed"))
     keys.observe(key, observed=original)
-    assert entry(keys.explain((unit,)), unit).outcome == original
+    assert entry(keys.analysis.explain((unit,)), unit).outcome == original
 
     passed = Observed(outcome=Passed(), commit=Commit("passed"))
     keys.observe(key, observed=passed)
-    (same,) = keys.compare(keys, units=(unit,))
+    (same,) = keys.analysis.compare(keys, units=(unit,))
     assert same.key_change == UnchangedKey()
     assert same.after is not None
     assert same.after.outcome == NonDeterministic(
@@ -593,7 +593,7 @@ def test_a_refused_key_has_a_reason_and_no_observation() -> None:
     keys = _keys()
     unit = _lint(keys)
     refused = replace(unit, check=replace(unit.check, reach=Recorded()))
-    explained = entry(keys.explain((refused,)), refused)
+    explained = entry(keys.analysis.explain((refused,)), refused)
     assert explained.key == Unsupported(reach=Recorded(), subject=unit.subject)
     assert explained.outcome is None
     assert explained.support is None

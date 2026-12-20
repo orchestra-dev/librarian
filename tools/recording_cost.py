@@ -88,7 +88,7 @@ def recording_keys(keys: Keys) -> FrozenList[Key] | None:
         case None | []:
             return None
         case units:
-            found = FrozenList(keys.unit_keys(units).values())
+            found = FrozenList(keys.analysis.static_unit_keys(units).values())
             keyed = FrozenList(key for key in found if isinstance(key, str))
             return keyed if len(keyed) == len(found) else None
 

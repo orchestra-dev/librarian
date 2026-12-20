@@ -1,13 +1,14 @@
 from enum import StrEnum, auto
 from itertools import product
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedSequence, OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.collection import PYTEST_CONFIGS
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.declared_reads import Reach
 from librarian.core.grouping import group
 from librarian.core.holds import Read
@@ -28,7 +29,12 @@ from librarian.core.keys import (
     unindexed,
     without_names,
 )
-from librarian.core.reaches import checked_reads, covering_units, keying
+from librarian.core.reaches import (
+    checked_reads,
+    covering_units,
+    execution_required,
+    keying,
+)
 from librarian.core.scip import IndexMeta
 from librarian.core.selection import CONFTESTS, Closure, Reached, Uses, select
 from librarian.core.settings import Setting
@@ -48,6 +54,7 @@ from librarian.core.units import (
 lazy from librarian.core.collection import PytestDiscovery
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
+lazy from librarian.core.hermetic import RunnerProfile
 lazy from librarian.core.indexers import Build, IndexerPin, IndexPlan
 lazy from librarian.core.keys import (
     IndexBehind,
@@ -57,7 +64,7 @@ lazy from librarian.core.keys import (
     Snapshot,
 )
 lazy from librarian.core.probes import Lookup
-lazy from librarian.core.reaches import Unkeyable
+lazy from librarian.core.reaches import Keyed, Unkeyable
 lazy from librarian.core.selection import Node
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
@@ -82,18 +89,6 @@ SCRIPT_LANGUAGES: Final = FrozenOrderedSet((
     Language.TYPESCRIPT,
     Language.JAVASCRIPT,
 ))
-
-
-class Limit(StrEnum):
-    SOURCE_COVERAGE = auto()
-    ANALYZER_COMMAND = auto()
-    TEST_DISCOVERY = auto()
-    LANGUAGE_RESOLUTION = auto()
-    CARGO_CONFIGURATION = auto()
-    RUST_TOOLCHAIN_VERSION = auto()
-    SCRIPT_CONFIGURATION = auto()
-    CHECK_INVOCATION = auto()
-    RUNNER_INPUTS = auto()
 
 
 class ReuseScope(StrEnum):
@@ -207,6 +202,20 @@ def _read_paths(read: Read, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
     )
 
 
+def _covered(path: RepoPath, *, snapshot: Snapshot, analysis: Analysis) -> bool:
+    return (
+        isinstance(analysis, Indexed)
+        and language_of(path) in CODE
+        and path in snapshot.indexed_sources
+        and path not in snapshot.syntax_errors
+        and any(
+            (indexer := ANALYZER_COMMANDS.get(command)) is not None
+            and indexer.matches(str(path))
+            for command in analysis.commands
+        )
+    )
+
+
 def _source(
     file: File,
     *,
@@ -220,16 +229,7 @@ def _source(
         for definition in definitions
         for edge in snapshot.graph.uses.get(definition.id, ())
     )
-    covered = (
-        isinstance(analysis, Indexed)
-        and file.path in snapshot.indexed_sources
-        and file.path not in snapshot.syntax_errors
-        and any(
-            (indexer := ANALYZER_COMMANDS.get(command)) is not None
-            and indexer.matches(str(file.path))
-            for command in analysis.commands
-        )
-    )
+    covered = _covered(file.path, snapshot=snapshot, analysis=analysis)
     return SourceEvidence(
         file=file,
         definitions=definitions,
@@ -365,16 +365,52 @@ def _discovery_check(unit: Unit) -> Check | None:
             return None
 
 
+@final
+@record
+class _Coverage:
+    analysis: Analysis
+    paths: FrozenOrderedSet[RepoPath]
+    missing: FrozenOrderedSet[RepoPath]
+
+    def incomplete(self) -> bool:
+        return bool(self.missing) or not isinstance(self.analysis, Indexed)
+
+
+def _coverage(
+    unit: Unit,
+    *,
+    paths: Iterable[RepoPath],
+    snapshot: Snapshot,
+    analysis: Analysis,
+) -> _Coverage:
+    subject = (
+        ()
+        if isinstance(unit.check.reach, Local)
+        else (_subject_path(unit.subject),)
+    )
+    needed = FrozenOrderedSet((*subject, *paths))
+    return _Coverage(
+        analysis=analysis,
+        paths=needed,
+        missing=FrozenOrderedSet(
+            path
+            for path in needed
+            if not _covered(path, snapshot=snapshot, analysis=analysis)
+        ),
+    )
+
+
 def _limits(
     unit: Unit,
     *,
     commands: OrderedSequence[Invocation],
-    missing: OrderedSet[RepoPath],
-    languages: OrderedSet[Language],
+    coverage: _Coverage,
+    enforced: Iterable[RunnerProfile],
 ) -> FrozenOrderedSet[Limit]:
     discovery = _discovery_check(unit)
+    languages = FrozenOrderedSet(map(language_of, coverage.paths))
     return FrozenOrderedSet((
-        *((Limit.SOURCE_COVERAGE,) if missing else ()),
+        *((Limit.SOURCE_COVERAGE,) if coverage.incomplete() else ()),
         *(
             (Limit.ANALYZER_COMMAND,)
             if languages
@@ -399,7 +435,10 @@ def _limits(
         ),
         *(
             (Limit.RUNNER_INPUTS,)
-            if isinstance(unit.check.reach, Recorded | Composed)
+            if execution_required(
+                unit.check, enforced=FrozenOrderedSet(enforced)
+            )
+            is not None
             else ()
         ),
         *((Limit.CHECK_INVOCATION,) if _unstated(unit) else ()),
@@ -412,6 +451,7 @@ def language_capability(
     snapshot: Snapshot,
     plan: IndexPlan | None = None,
     built: Build | None = None,
+    enforced: Iterable[RunnerProfile] = (),
 ) -> LanguageCapability:
     analysis = _analysis(snapshot, plan=plan, built=built)
     verified = without_names(snapshot)
@@ -430,19 +470,23 @@ def language_capability(
             for path in _read_paths(read, snapshot=verified)
         ),
     ))
+    coverage = _coverage(
+        unit,
+        snapshot=verified,
+        analysis=analysis,
+        paths=(
+            path
+            for read in selections
+            if _graph_read(read)
+            for path in _graph_read_paths(read, snapshot=verified)
+        ),
+    )
     sources = FrozenOrderedDict(
-        _sources(paths, snapshot=verified, analysis=analysis)
+        _sources(paths | coverage.paths, snapshot=verified, analysis=analysis)
     )
-    graph_paths = _graph_paths(unit, reads=selections, snapshot=verified)
-    languages = FrozenOrderedSet(map(language_of, graph_paths))
     commands = _commands(snapshot.pins, plan=plan)
-    missing = FrozenOrderedSet(
-        path
-        for path in graph_paths
-        if (source := sources.get(path)) is None or source.resolved is None
-    )
     limits = _limits(
-        unit, commands=commands, missing=missing, languages=languages
+        unit, commands=commands, coverage=coverage, enforced=enforced
     )
     discovery = _discovery_check(unit)
     return LanguageCapability(
@@ -451,40 +495,79 @@ def language_capability(
         analysis=analysis,
         sources=sources,
         reads=reads,
-        unresolved_sources=missing,
-        analyzers=FrozenOrderedDict(_analyzers(commands, paths=graph_paths)),
+        unresolved_sources=coverage.missing,
+        analyzers=FrozenOrderedDict(_analyzers(commands, paths=coverage.paths)),
         discovery=snapshot.collection
         if discovery is not None and discovery.tool.name == "pytest"
         else NoTestDiscovery(),
         limits=limits,
         reuse=_scope(unit.subject)
-        if isinstance(analysis, Indexed)
-        and isinstance(reads, FrozenList)
-        and not limits
+        if isinstance(reads, FrozenList) and not limits
         else ReuseScope.RUN,
     )
 
 
-def _graph_paths(
+def restrictions(
+    keyed: Keyed,
+    *,
+    snapshot: Snapshot,
+    plan: IndexPlan | None,
+    enforced: OrderedSet[RunnerProfile],
+) -> FrozenOrderedDict[Unit, AlwaysRuns]:
+    blocked = FrozenOrderedDict(
+        (unit, reason)
+        for unit in keyed.keys
+        if (reason := execution_required(unit.check, enforced=enforced))
+        is not None
+    )
+    if len(blocked) == len(keyed.keys):
+        return blocked
+    analysis = _analysis(snapshot, plan=plan, built=None)
+    commands = _commands(snapshot.pins, plan=plan)
+    support = FrozenOrderedDict(
+        (read, _graph_read_paths(read, snapshot=snapshot))
+        for read in keyed.digests
+        if isinstance(read, Read) and _graph_read(read)
+    )
+    candidates = (
+        unit
+        for unit in keyed.keys
+        if unit not in blocked and isinstance(keyed.found.get(unit), FrozenList)
+    )
+    return blocked | FrozenOrderedDict(
+        (unit, AlwaysRuns(limits=limits))
+        for unit in candidates
+        if (
+            limits := _limits(
+                unit,
+                commands=commands,
+                enforced=enforced,
+                coverage=_coverage(
+                    unit,
+                    snapshot=snapshot,
+                    analysis=analysis,
+                    paths=_support_paths(unit, keyed=keyed, support=support),
+                ),
+            )
+        )
+    )
+
+
+def _support_paths(
     unit: Unit,
     *,
-    reads: OrderedSequence[Read],
-    snapshot: Snapshot,
-) -> OrderedSet[RepoPath]:
-    subject = (
-        ()
-        if isinstance(unit.check.reach, Local)
-        else (_subject_path(unit.subject),)
+    keyed: Keyed,
+    support: OrderedMapping[Read, OrderedSet[RepoPath]],
+) -> Iterator[RepoPath]:
+    lookups = (
+        read
+        for target in (unit, *keyed.covered.get(unit, ()))
+        if isinstance(reads := keyed.found.get(target), FrozenList)
+        for read in reads
+        if isinstance(read, Read)
     )
-    return FrozenOrderedSet((
-        *subject,
-        *(
-            path
-            for read in reads
-            if _graph_read(read)
-            for path in _graph_read_paths(read, snapshot=snapshot)
-        ),
-    ))
+    for read in lookups:
+        yield from support.get(read, ())
 
 
 def _graph_read_paths(

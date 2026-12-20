@@ -7,10 +7,9 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.holds import digested, unit_keyer
 from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
-from librarian.core.reaches import keyed_units
 from librarian.core.units import Mutation
 lazy from librarian.core.holds import Commit, Read, UnitKeyer
-lazy from librarian.core.keys import Key, Pins, Snapshot
+lazy from librarian.core.keys import Key, Pins
 lazy from librarian.core.outcomes import Finding, Noted
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
@@ -149,13 +148,6 @@ def _mutant_keys(
             )
         case failed:
             return failed
-
-
-def mutant_keys(
-    units: Iterable[Unit], *, snapshot: Snapshot
-) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-    keyed = keyed_units(units, snapshot=snapshot)
-    return keyed_mutants(keyed, units=keyed.keys, pins=snapshot.pins)
 
 
 def keyed_mutants(

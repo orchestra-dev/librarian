@@ -17,7 +17,15 @@ from librarian.core.declared_reads import (
     declared_reaching,
     test_reads,
 )
+from librarian.core.digests import Mode
 from librarian.core.edges import ALL_KINDS, Site
+from librarian.core.hermetic import (
+    MissingProfile,
+    ProfileInputUnavailable,
+    ProfileUnavailable,
+    RunnerProfile,
+    uncontrolled,
+)
 from librarian.core.holds import (
     Aspect,
     Read,
@@ -523,6 +531,43 @@ type Unkeyable = Unreached | UnknownName | Unparsed | Unindexed | AlwaysRuns
 type UnitKey = Key | Unkeyable
 
 
+def _profile_paths(check: Check) -> Iterator[RepoPath]:
+    if isinstance(check.execution, RunnerProfile):
+        yield from check.execution.files()
+    if isinstance(check.reach, Composed):
+        yield from _profile_paths(check.reach.by)
+
+
+def _profile_file(path: RepoPath, *, snapshot: Snapshot) -> File | None:
+    found = snapshot.tree.file(path)
+    digest = snapshot.files.get(path)
+    if (
+        isinstance(found, File)
+        and digest is not None
+        and digest.mode is not Mode.SYMLINK
+    ):
+        return found
+    return None
+
+
+def _profile_reads(
+    check: Check, *, snapshot: Snapshot
+) -> OrderedSequence[Read] | AlwaysRuns:
+    files = FrozenOrderedDict(
+        (path, _profile_file(path, snapshot=snapshot))
+        for path in FrozenOrderedSet(_profile_paths(check))
+    )
+    if missing := next(
+        (path for path, file in files.items() if file is None), None
+    ):
+        return AlwaysRuns(execution=ProfileInputUnavailable(path=missing))
+    return FrozenList(
+        Read(selection=Exactly(file=file), aspect=Aspect.BODY)
+        for file in files.values()
+        if file is not None
+    )
+
+
 def _unknown(reads: Iterable[Read], *, graph: Graph) -> UnknownName | None:
     unknown = (
         missing
@@ -602,6 +647,9 @@ def checked_reads(
     always = always_runs(unit.subject, declarations=snapshot.declarations)
     if always is not None:
         return always
+    profile = _profile_reads(unit.check, snapshot=snapshot)
+    if isinstance(profile, AlwaysRuns):
+        return profile
     match unit_reads(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
@@ -612,7 +660,11 @@ def checked_reads(
                 or _unparsed(reads, reach=reach)
                 or _unindexed(reads, reach=reach)
             )
-            return missing if missing is not None else found
+            return (
+                missing
+                if missing is not None
+                else FrozenList((*found, *profile))
+            )
 
 
 def _keyed(
@@ -732,3 +784,22 @@ def unit_keys(
     units: Iterable[Unit], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     return keyed_units(units, snapshot=snapshot).keys
+
+
+def execution_required(
+    check: Check, *, enforced: OrderedSet[RunnerProfile]
+) -> AlwaysRuns | None:
+    if check.execution is None:
+        return AlwaysRuns(execution=MissingProfile())
+    if blocked := uncontrolled(check.execution):
+        return AlwaysRuns(execution=blocked)
+    if (
+        isinstance(check.execution, RunnerProfile)
+        and check.execution not in enforced
+    ):
+        return AlwaysRuns(
+            execution=ProfileUnavailable(recipe=check.execution.recipe)
+        )
+    if isinstance(check.reach, Composed):
+        return execution_required(check.reach.by, enforced=enforced)
+    return None

@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from shlex import split
 from shutil import copyfile, rmtree
 from stat import S_ISLNK, S_ISREG, S_IXUSR
-from subprocess import SubprocessError
+from subprocess import CalledProcessError, SubprocessError
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from os import stat_result
@@ -30,11 +30,17 @@ lazy from std.collections import OrderedSequence
 
 from librarian.core.dependencies import dependencies
 from librarian.core.hermetic import (
+    PYTEST,
+    TRACKED_PYTEST,
     EnvironmentFailed,
+    Isolation,
     PreparationFailure,
+    PytestProfile,
+    PytestResult,
     Scratch,
     TreeRun,
     Unrunnable,
+    pytest_limitation,
     tree_run,
 )
 from librarian.core.indexers import (
@@ -86,6 +92,20 @@ REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
 SYNC_COMMAND: Final = FrozenList(split(UV_SYNC))
+BWRAP: Final = "/usr/bin/bwrap"
+NAMESPACES: Final = FrozenList((
+    BWRAP,
+    "--unshare-net",
+    "--unshare-ipc",
+    "--unshare-pid",
+    "--die-with-parent",
+    "--new-session",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+))
+SYSTEM_MOUNTS: Final = ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache")
 
 
 @final
@@ -217,6 +237,95 @@ def _matches(root: Path, *, snapshot: Snapshot) -> bool:
     )
 
 
+def _python_homes(python: Path) -> Iterator[str]:
+    yield str(resolved(python).parent.parent)
+    if isinstance(
+        linked := run(threaded(python.readlink, catching=OSError)), Ok
+    ):
+        yield str((python.parent / linked.value).parent.parent)
+
+
+def _runtime_mounts(found: TreeRun, *, python: Path) -> Iterator[str]:
+    plugin = found.environment.get("PYTHONPATH")
+    paths = FrozenOrderedSet((
+        str(found.root),
+        str(python.parent.parent),
+        *_python_homes(python),
+        *((plugin,) if plugin is not None else ()),
+    ))
+    yield from (
+        flag for path in SYSTEM_MOUNTS for flag in ("--ro-bind-try", path, path)
+    )
+    yield from (
+        flag
+        for path in paths
+        if path != "/"
+        for flag in ("--ro-bind", path, path)
+    )
+
+
+def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
+    if found.requested.isolation is Isolation.TRACKED_TREE:
+        return found
+    python, *_ = found.command
+    writable = str(scratch.home.parent)
+    prefix = FrozenList((
+        *NAMESPACES,
+        *_runtime_mounts(found, python=Path(python)),
+        "--bind",
+        writable,
+        writable,
+        "--chdir",
+        str(found.root),
+        "--",
+    ))
+    probe = catching(OSError, SubprocessError)(start)(
+        Process(
+            arguments=FrozenList((
+                *prefix,
+                python,
+                "-I",
+                "-S",
+                "-c",
+                "pass",
+            )),
+            cwd=Path(found.root),
+            environment=found.environment,
+            output=ProcessOutput.SILENT,
+            inherit=Inherit.NONE,
+        )
+    )
+    if isinstance(probe, Err):
+        return found
+    return replace(
+        found,
+        command=FrozenList((*prefix, *found.command)),
+        isolation=Isolation.NAMESPACES,
+        limitation=pytest_limitation(
+            found.requested, isolation=Isolation.NAMESPACES
+        ),
+    )
+
+
+def _executed(
+    found: TreeRun, *, arguments: Iterable[str], start: Start
+) -> PytestResult | EnvironmentFailed:
+    process = Process(
+        arguments=FrozenList((*found.command, *arguments)),
+        cwd=Path(found.root),
+        environment=found.environment,
+        output=ProcessOutput.SILENT,
+        inherit=Inherit.NONE,
+    )
+    match catching(OSError, CalledProcessError)(start)(process):
+        case Ok():
+            return PytestResult(exit_code=0, limitation=found.limitation)
+        case Err(error=CalledProcessError(returncode=status)):
+            return PytestResult(exit_code=status, limitation=found.limitation)
+        case _:
+            return EnvironmentFailed(command=PYTEST)
+
+
 @final
 @stateful
 class TrackedTree:
@@ -258,7 +367,7 @@ class TrackedTree:
                 cwd=self.path,
                 environment=FrozenOrderedDict(),
                 output=ProcessOutput.CAPTURE,
-                inherit=Inherit.TOOLCHAIN,
+                inherit=Inherit.NONE,
             )
         )
         return (
@@ -457,12 +566,16 @@ class TrackedTree:
             _clean(folder)
 
     @contextmanager
-    def run(self, snapshot: Snapshot, /) -> Generator[TreeRun | Unrunnable]:
+    def run(
+        self, snapshot: Snapshot, /, *, profile: PytestProfile = TRACKED_PYTEST
+    ) -> Generator[TreeRun | Unrunnable]:
         with self._private() as projection, as_file(files(PLUGINS)) as plugins:
-            yield projection.prepared(snapshot, plugins=plugins)
+            yield projection.prepared(
+                snapshot, plugins=plugins, profile=profile
+            )
 
     def prepared(
-        self, snapshot: Snapshot, *, plugins: Path
+        self, snapshot: Snapshot, *, plugins: Path, profile: PytestProfile
     ) -> TreeRun | Unrunnable:
         match ready := self._synced(snapshot, known=FrozenOrderedDict()):
             case TreeSync():
@@ -472,14 +585,30 @@ class TrackedTree:
             case _:
                 assert_never(ready)
         venv = self.venv
-        return tree_run(
+        scratch = _scratch(self.path / "runs")
+        found = tree_run(
             PurePosixPath(self.root),
             venv=PurePosixPath(venv),
-            scratch=_scratch(self.path / "runs"),
+            scratch=scratch,
+            profile=profile,
             plugins=PurePosixPath(plugins)
             if value(run(threaded(partial(_has_hypothesis, venv.glob))))
             else None,
         )
+        return _sandbox(found, scratch=scratch, start=self.start)
+
+    def pytest(
+        self,
+        snapshot: Snapshot,
+        arguments: Iterable[str],
+        /,
+        *,
+        profile: PytestProfile,
+    ) -> PytestResult | Unrunnable:
+        with self.run(snapshot, profile=profile) as found:
+            if isinstance(found, EnvironmentFailed):
+                return found
+            return _executed(found, arguments=arguments, start=self.start)
 
 
 @catching(ValidationError)

@@ -4,6 +4,7 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.probes import NO_NAMES, NO_SCANS
+lazy from librarian.core.hermetic import ExecutionProfile
 lazy from librarian.core.keys import Invocation, Part, Version
 lazy from librarian.core.probes import Scan
 lazy from librarian.core.selection import Settings
@@ -97,6 +98,7 @@ class Check:
     config: FrozenList[Settings]
     reach: Reach
     invocation: Invocation | Unstated = UNSTATED
+    execution: ExecutionProfile | None = None
 
 
 @final

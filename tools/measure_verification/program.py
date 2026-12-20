@@ -203,7 +203,9 @@ def _keyed(keys: Keys, inventory: Suite) -> OrderedSequence[KeyedUnit]:
         )
         for node, collected in grouped_cases(inventory.cases)
     )
-    found = keys.unit_keys(unit for _, _, unit in units if unit is not None)
+    found = keys.analysis.static_unit_keys(
+        unit for _, _, unit in units if unit is not None
+    )
     return FrozenList(
         KeyedUnit(
             node=node,
