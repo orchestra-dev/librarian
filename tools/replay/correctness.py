@@ -22,17 +22,19 @@ from std.record import record
 from std.result import Ok, value
 
 from librarian.core.holds import Commit
+from librarian.core.units import TestCase
 from librarian.shell.runtime import run
 from tools.replay.program import (
     Context,
     ReplayEnvironment,
     Scratch,
     TimeLimits,
+    audit_baseline,
     replay_environment,
     replay_librarian,
     replay_revision,
 )
-from tools.replay_report import Replayed, Stopped, findings
+from tools.replay_report import Replayed, Stopped, findings, node_id
 from tools.replay_results import Outcome
 
 FIXTURE: Final = Path("tests/data/repos/shop")
@@ -388,12 +390,12 @@ def check_extra() -> None:
         yield revision.name, _revision(context, revision)
 
 
-def _unsafe(context: Context) -> Iterator[Replayed]:
+def _undeclared(context: Context, *, label: str) -> Replayed:
     tree = context.scratch.tree
-    _ = _revision(
+    return _revision(
         context,
         Revision(
-            name="unsafe-baseline",
+            name=f"{label}-baseline",
             fact="remove vat data declaration before the baseline",
             edits=FrozenList((
                 Edit(
@@ -404,14 +406,66 @@ def _unsafe(context: Context) -> Iterator[Replayed]:
             )),
         ),
     )
-    yield _revision(
+
+
+def _vat(context: Context, *, label: str) -> Replayed:
+    return _revision(
         context,
         Revision(
-            name="unsafe-vat",
+            name=f"{label}-vat",
             fact="only shop/rates.json changes, to VAT 1.50",
             edits=FrozenList((Edit(path=RATES, text='{"vat": 1.50}\n'),)),
         ),
     )
+
+
+def _audited(context: Context) -> bool:
+    baseline = _undeclared(context, label="audited")
+    audit = audit_baseline(context, command=PYTEST, step=baseline)
+    if context.keys is None:
+        return False
+    explanations = context.keys.analysis.explain(audit.units)
+    rejected = FrozenOrderedSet(
+        test
+        for detail in explanations.values()
+        for test in detail.rejected_tests()
+    )
+    if rejected != FrozenOrderedSet(
+        unit for unit, finding in audit.units.items() if finding.undeclared
+    ):
+        return False
+    unmodeled = FrozenOrderedSet(
+        (node_id(unit.subject.test.id), str(path))
+        for unit, finding in audit.units.items()
+        if isinstance(unit.subject, TestCase)
+        for path in finding.undeclared
+    )
+    for test, path in unmodeled:
+        _ = stdout.write(
+            f"  Rejected a previous match for {test} after reading {path}\n"
+        )
+    after = _vat(context, label="audited")
+    billing = FrozenOrderedSet((
+        f"{TEST_BILLING}::test_total",
+        f"{TEST_BILLING}::test_quote",
+    ))
+    return (
+        not audit.gaps
+        and baseline.comparison.agrees
+        and unmodeled
+        == FrozenOrderedSet((test, str(RATES)) for test in billing)
+        and after.comparison.agrees
+        and FrozenOrderedSet(case.function for case in after.executed.cases)
+        == billing
+        and len(after.reused) == SHOP_CASES - len(STALE)
+        and after.failed == STALE
+    )
+
+
+def _unsafe(context: Context) -> Iterator[Replayed]:
+    tree = context.scratch.tree
+    _ = _undeclared(context, label="unsafe")
+    yield _vat(context, label="unsafe")
     yield _revision(
         context,
         Revision(
@@ -507,10 +561,14 @@ def main(project: Path) -> int:
         _ = stdout.write(
             f"Fixture {FIXTURE} at working tree, Python {executable}\n"
         )
+        _ = stdout.write(
+            "Static key experiment in local copies. The audit can veto a match. Fresh runs validate all candidate reuse.\n"
+        )
         vat, mixed = _unsafe(_context(project, root / "unsafe"))
+        audited = _audited(_context(project, root / "audited"))
         steps = FrozenOrderedDict(
             _protected(_context(project, root / "protected"))
         )
-    valid = _unsafe_detected(vat, mixed) and _expected(steps)
+    valid = _unsafe_detected(vat, mixed) and audited and _expected(steps)
     _ = stdout.write(f"Correctness checks {'passed' if valid else 'failed'}\n")
     return 0 if valid else 1

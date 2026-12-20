@@ -625,6 +625,7 @@ def test_a_runner_reports_an_unavailable_profile_even_with_a_matching_result() -
     assert explained.key == key
     assert explained.outcome == _failed()
     assert explained.execution == blocked
+    assert explained.rejection is None
     (same,) = keys.analysis.compare(
         keys, units=(unit,), enforced=iter((profile,))
     )

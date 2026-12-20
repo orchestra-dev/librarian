@@ -96,6 +96,7 @@ CHECK: Final = Check(
     invocation=Invocation(arguments=FrozenList((PYTEST, *OPTIONS))),
 )
 CACHE_STATE: Final = (
+    "This experiment measures candidate reuse by static key against fresh pytest. "
     "Each sequence starts with an empty worktree graph, index and outcome store. "
     "Python, pytest and indexer installations, the shared home cache and filesystem "
     "page cache are warm or inherited. Fixture copying, Git edits and validation "

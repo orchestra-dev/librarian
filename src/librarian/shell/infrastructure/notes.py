@@ -2,9 +2,10 @@ from contextlib import suppress
 from enum import Enum, auto
 from functools import lru_cache, partial
 from itertools import chain
+from operator import contains
 from re import fullmatch
 from time import monotonic, sleep, time
-from typing import Final, Protocol, final, override
+from typing import Final, Literal, Protocol, final, override
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -48,7 +49,7 @@ from librarian.core.observations import (
     Synced,
     merged,
 )
-from librarian.core.outcomes import agreed
+from librarian.core.outcomes import Evidence, agreed
 from librarian.shell.infrastructure.outcome_notes.data import (
     ATTEMPTS,
     FANOUT,
@@ -94,7 +95,9 @@ SQUASHED: Final = "Squash notes"
 OUTCOMES: Final = OUTCOME_KIND
 OBSERVED_WIRE: Final = WIRE_OBSERVATION
 RUNS: Final = Kind(name="runs", merge=Accumulate())
-KINDS: Final = (RUNS, OUTCOMES)
+READ_REJECTIONS: Final = Kind(name="read-rejections", merge=Accumulate())
+READ_REJECTION: Final = TypeAdapter(Literal["pytest-audit-rejected"])
+KINDS: Final = (READ_REJECTIONS, RUNS, OUTCOMES)
 ACCESS_USER: Final = "x-access-token"
 SSH_USER: Final = "git"
 UNSIGNED_HTTPS: Final = "set GH_TOKEN or GITHUB_TOKEN to sync notes over https"
@@ -355,7 +358,53 @@ class Outcomes:
             known=_same_outcome,
         )
 
+    def reject_reads(self, keys: Iterable[Key]) -> None:
+        rejected = Log(
+            repository=self.repository,
+            kind=READ_REJECTIONS,
+            wire=READ_REJECTION,
+        )
+        rejected.add(
+            FrozenOrderedDict(
+                (about_key(key), "pytest-audit-rejected") for key in keys
+            ),
+            known=contains,
+        )
+
+    def rejected_reads(self, keys: Iterable[Key]) -> OrderedSet[Key]:
+        return self._rejected(
+            FrozenOrderedDict((key, about_key(key)) for key in keys)
+        )
+
+    def _rejected(self, wanted: OrderedMapping[Key, Digest]) -> OrderedSet[Key]:
+        if not wanted:
+            return FrozenOrderedSet()
+        tip = _tip(self.repository, ref=_ref(READ_REJECTIONS))
+        rejected = FrozenOrderedSet(
+            about
+            for about, _ in found_notes(
+                _noted_tree(self.repository, tip=tip), abouts=wanted.values()
+            )
+        )
+        return FrozenOrderedSet(
+            key for key, about in wanted.items() if about in rejected
+        )
+
     def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
+        wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
+        rejected = self._rejected(wanted)
+        reusable = self._noted(
+            FrozenOrderedDict(
+                (key, about)
+                for key, about in wanted.items()
+                if key not in rejected
+            )
+        )
+        return FrozenOrderedDict((key, reusable.get(key)) for key in wanted)
+
+    def _noted(
+        self, wanted: OrderedMapping[Key, Digest]
+    ) -> OrderedMapping[Key, Noted | None]:
         if self.sources:
             refs = (
                 (*self.sources, self.local)
@@ -364,14 +413,13 @@ class Outcomes:
             )
             return noted(
                 self.repository,
-                keys=keys,
+                keys=wanted,
                 sources=(
                     tip
                     for ref in refs
                     if (tip := _tip(self.repository, ref=ref)) is not None
                 ),
             )
-        wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
         tip = _tip(self.repository, ref=_ref(OUTCOMES))
         texts = _texts(
             found_notes(
@@ -421,7 +469,12 @@ def _same_outcome(
     noted: OrderedSequence[WireObserved], value: WireObserved
 ) -> bool:
     return any(
-        each.observed.outcome == value.observed.outcome for each in noted
+        each.observed.outcome == value.observed.outcome
+        and (
+            each.evidence is value.evidence
+            or value.evidence is Evidence.UNAUDITED
+        )
+        for each in noted
     )
 
 

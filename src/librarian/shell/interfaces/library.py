@@ -31,9 +31,11 @@ from librarian.core.explanations import (
 from librarian.core.hermetic import TRACKED_PYTEST
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
+from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.reaches import keyed_units, unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
+from librarian.shell import pytest_audit
 from librarian.shell.application import Librarian
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.declarations import AlwaysRuns
@@ -53,7 +55,7 @@ lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
-lazy from librarian.core.outcomes import Noted, Observed
+lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
@@ -252,8 +254,12 @@ class Keys:
         noted = self.outcomes(
             key for keys in keyed.values() for key in keys.noted
         )
+        rejected = self.application.outcomes.rejected_reads(
+            key for keys in keyed.values() for key in keys.tests.values()
+        )
         return FrozenOrderedDict(
-            (unit, kept(keys, noted=noted)) for unit, keys in keyed.items()
+            (unit, kept(keys, noted=noted, rejected=rejected))
+            for unit, keys in keyed.items()
         )
 
     def observe_fates(
@@ -308,6 +314,9 @@ class CheckAnalysis:
         return explained(
             plan,
             noted=noted,
+            rejected=self.keys.application.outcomes.rejected_reads(
+                plan.test_keys()
+            ),
             blocked=self.restrictions(plan.keyed, enforced=enforced),
         )
 
@@ -360,6 +369,48 @@ class PytestRunner:
         return self.keys.application.tree.pytest(
             self.keys.session, arguments, profile=profile
         )
+
+    def audited_outcomes(
+        self, wanted: Iterable[keys.Key]
+    ) -> OrderedMapping[keys.Key, Observed | None]:
+        return FrozenOrderedDict(
+            (
+                key,
+                note
+                if (
+                    isinstance(note, Observed)
+                    and isinstance(note.outcome, Passed)
+                    and note.evidence is Evidence.PYTEST_READS
+                )
+                else None,
+            )
+            for key, note in self.keys.outcomes(wanted).items()
+        )
+
+    def prepare_audit(
+        self, units: Iterable[Unit], *, root: Path, directory: Path
+    ) -> pytest_audit.PytestAudit:
+        return pytest_audit.prepare(
+            units, snapshot=self.keys.session, root=root, directory=directory
+        )
+
+    def audit(
+        self,
+        execution: pytest_audit.PytestRun,
+        *,
+        commit: Commit,
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> pytest_audit.AuditResult:
+        result = pytest_audit.assess(
+            execution,
+            snapshot=self.keys.session,
+            plan=self.keys.index_plan,
+            enforced=enforced,
+        )
+        pytest_audit.publish(
+            result, store=self.keys.application.outcomes, commit=commit
+        )
+        return result
 
 
 def dependencies(

@@ -1265,6 +1265,83 @@ def test_conflicting_killing_evidence_cannot_confirm_a_survivor() -> None:
         assert kept(keys, noted=reported) is None
 
 
+def _reject_test(keys: Keys, name: str) -> Key:
+    candidate = entry(_test_keys(keys.session), name)
+    assert isinstance(candidate, str)
+    keys.application.outcomes.reject_reads((candidate,))
+    return candidate
+
+
+def _assert_rejected_kill(keys: Keys, *, killer: Key) -> None:
+    unit = _triple_unit(keys.session)
+    explained = entry(keys.analysis.explain((unit,)), unit)
+    assert explained.mutation is not None
+    assert explained.mutation.kept is None
+    candidate = entry(
+        explained.mutation.candidates, _test(keys.session, "test_double")
+    )
+    assert candidate.rejection is not None
+    assert candidate.rejection.key == killer
+    assert FrozenOrderedSet(explained.rejected_tests()) == FrozenOrderedSet((
+        _test(keys.session, "test_box"),
+        _test(keys.session, "test_double"),
+    ))
+    assert candidate.kill is not None
+    assert candidate.kill.outcome == Observed(
+        outcome=Passed(), commit=Commit("c1")
+    )
+
+
+def test_rejecting_an_input_invalidates_only_kills_that_needed_that_test() -> (
+    None
+):
+    snapshot = _snapshot()
+    keys = _opened(snapshot)
+    mutation = _tripled(snapshot)
+    unit = _triple_unit(snapshot)
+    repeated = FrozenOrderedDict(((unit, mutation),))
+    killed = _killed(snapshot)
+    keys.observe_fates(
+        FrozenOrderedDict(((mutation, killed),)), commit=Commit("c1")
+    )
+    _ = _reject_test(keys, "test_box")
+    assert entry(keys.kept(repeated), unit) == killed
+    first = entry(keys.analysis.explain((unit,)), unit)
+    assert first.mutation is not None
+    assert first.mutation.kept == killed
+    assert FrozenList(first.rejected_tests()) == (_test(snapshot, "test_box"),)
+    killer = _reject_test(keys, "test_double")
+    assert _tripled(snapshot) == mutation
+    _assert_rejected_kill(keys, killer=killer)
+    assert keys.kept(repeated) == FrozenOrderedDict(((unit, None),))
+
+
+def test_a_survivor_loses_reuse_if_any_candidate_had_an_undeclared_read() -> (
+    None
+):
+    snapshot = _snapshot()
+    keys = _opened(snapshot)
+    mutation = _tripled(snapshot)
+    unit = _triple_unit(snapshot)
+    repeated = FrozenOrderedDict(((unit, mutation),))
+    keys.observe_fates(
+        FrozenOrderedDict(((mutation, SURVIVED),)), commit=Commit("c1")
+    )
+    assert entry(keys.kept(repeated), unit) == SURVIVED
+    candidate = _reject_test(keys, "test_box")
+    explained = entry(keys.analysis.explain((unit,)), unit)
+    assert explained.mutation is not None
+    assert explained.mutation.kept is None
+    assert isinstance(explained.outcome, Observed)
+    test = _test(snapshot, "test_box")
+    rejected = entry(keys.analysis.explain((test,)), test)
+    assert rejected.rejection is not None
+    assert rejected.rejection.key == candidate
+    assert FrozenList(rejected.rejected_tests()) == (test,)
+    assert rejected.outcome is None
+    assert keys.kept(repeated) == FrozenOrderedDict(((unit, None),))
+
+
 def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
     None
 ):

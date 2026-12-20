@@ -5,7 +5,7 @@ lazy from os import stat_result
 
 from std.collections import FrozenOrderedDict
 from std.effect import threaded
-from std.result import Ok, Result, catching, value
+from std.result import Err, Ok, Result, catching, value
 lazy from std.collections import OrderedMapping
 
 from librarian.shell.runtime import run
@@ -65,3 +65,17 @@ def lstat_all(
     root: Path, paths: Iterable[str]
 ) -> OrderedMapping[str, stat_result]:
     return read_values(root, paths, reader=catching(OSError)(Path.lstat))
+
+
+def _missing(path: Path) -> bool:
+    found = catching(OSError)(Path.lstat)(path)
+    return isinstance(found, Err) and isinstance(found.error, FileNotFoundError)
+
+
+def _absent(paths: Iterable[Path]) -> bool:
+    return all(map(_missing, paths))
+
+
+def paths_absent(root: Path, paths: Iterable[str]) -> bool:
+    checked = partial(_absent, _paths(root, paths).values())
+    return value(run(threaded(checked)))

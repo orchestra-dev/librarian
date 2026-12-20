@@ -1,9 +1,9 @@
-from typing import assert_never, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.holds import digested, unit_keyer
 from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
@@ -15,12 +15,15 @@ lazy from librarian.core.probes import Lookup
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.units import Change, Unit
 
+NO_REJECTIONS: Final[FrozenOrderedSet[Key]] = FrozenOrderedSet()
+
 
 @final
 @record
 class MutantKeys:
     full: UnitKey
     kills: FrozenOrderedDict[Unit, Key]
+    tests: FrozenOrderedDict[Unit, Key]
     inputs: Key | None = None
 
     @property
@@ -81,16 +84,29 @@ def _killer(
 
 
 def kept(
-    keys: MutantKeys, *, noted: OrderedMapping[Key, Noted | None]
+    keys: MutantKeys,
+    *,
+    noted: OrderedMapping[Key, Noted | None],
+    rejected: OrderedSet[Key] = NO_REJECTIONS,
 ) -> Kept | None:
-    killer = _killer(keys.kills, noted=noted)
+    usable = FrozenOrderedDict(
+        (test, key)
+        for test, key in keys.kills.items()
+        if (candidate := keys.tests.get(test)) is not None
+        and candidate not in rejected
+    )
+    killer = _killer(usable, noted=noted)
     match noted.get(keys.full) if isinstance(keys.full, str) else None:
         case NonDeterministic():
             return None
         case Observed(outcome=Failed(first=first)):
-            if killer is not None or any(
-                isinstance(noted.get(key), NonDeterministic)
-                for key in keys.kills.values()
+            if (
+                len(usable) != len(keys.kills)
+                or killer is not None
+                or any(
+                    isinstance(noted.get(key), NonDeterministic)
+                    for key in keys.kills.values()
+                )
             ):
                 return None
             return Survived(finding=first)
@@ -134,16 +150,21 @@ def _mutant_keys(
     match found:
         case OrderedSequence() as reads:
             inputs = key_for(unit, reads=digested(reads, digests=keyed.digests))
+            tests = FrozenOrderedDict(
+                (test, key)
+                for test in keyed.covered.get(unit, FrozenList[Unit]())
+                if isinstance(key := keyed.tested.get(test), str)
+            )
             return MutantKeys(
                 full=full,
+                tests=tests,
                 inputs=inputs,
                 kills=FrozenOrderedDict(
                     (
                         test,
                         key_for(unit, reads=FrozenList((inputs, key))),
                     )
-                    for test in keyed.covered.get(unit, FrozenList[Unit]())
-                    if isinstance(key := keyed.tested.get(test), str)
+                    for test, key in tests.items()
                 ),
             )
         case failed:

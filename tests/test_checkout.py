@@ -10,6 +10,7 @@ from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import Digest, blob_id
 from librarian.core.hermetic import Scratch, tree_run
 from librarian.core.tree import FileTree
+from librarian.shell.file_reads import paths_absent
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.index import IndexFiles
 from librarian.shell.infrastructure.trees import TrackedTree
@@ -195,3 +196,13 @@ def test_a_tree_run_inside_the_git_dir_discovers_no_repository(
     )
     assert Checkout.at(tree.root, environment=found.environment) is None
     assert Checkout.at(repo, environment=found.environment) is not None
+
+
+def test_an_inaccessible_lookup_is_not_evidence_of_absence(
+    tmp_path: Path,
+) -> None:
+    candidate = "pkg/config.py"
+    assert paths_absent(tmp_path, (candidate,))
+    pkg = tmp_path / "pkg"
+    pkg.symlink_to("pkg")
+    assert not paths_absent(tmp_path, (candidate,))

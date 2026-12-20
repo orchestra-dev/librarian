@@ -45,6 +45,7 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
+from librarian.shell import pytest_audit
 from librarian.shell.application import (
     DB_ENV,
     CaseRun,
@@ -715,6 +716,57 @@ def _pytest_version(
     return Version(version)
 
 
+def _check(command: OrderedSequence[str], *, version: Version) -> Check:
+    return replace(
+        PYTEST_CHECK,
+        tool=replace(PYTEST_CHECK.tool, version=version),
+        invocation=Invocation(arguments=FrozenList((*command, *RESULT_PLUGIN))),
+    )
+
+
+NO_BASELINE: Final = "the audit requires a baseline snapshot"
+AUDIT_TIMEOUT: Final = "out of budget auditing the baseline"
+
+
+def audit_baseline(
+    context: Context, *, command: OrderedSequence[str], step: Replayed
+) -> pytest_audit.AuditResult:
+    keys = context.keys
+    if keys is None:
+        raise SystemExit(NO_BASELINE)
+    check = _check(command, version=Version(step.fresh.version))
+    request = keys.pytest.prepare_audit(
+        (
+            unit
+            for unit in _units(keys, check=check).values()
+            if unit is not None
+        ),
+        root=context.scratch.tree,
+        directory=context.scratch.logs,
+    )
+    finished = _in_tree(
+        (
+            *command,
+            *RESULT_PLUGIN,
+            "-p",
+            "librarian.shell.interfaces.pytest_reads",
+        ),
+        context=context,
+        log="audit.log",
+        extra=FrozenOrderedDict((
+            ("PYTHONPATH", str(context.project / "tools")),
+            *request.environment.items(),
+            ("PYTHONDONTWRITEBYTECODE", "1"),
+        )),
+    )
+    if isinstance(finished, OutOfTime):
+        raise SystemExit(AUDIT_TIMEOUT)
+    return keys.pytest.audit(
+        pytest_audit.PytestRun(request=request, status=finished.status),
+        commit=Commit(step.commit),
+    )
+
+
 def replay_revision(
     context: Context,
     command: OrderedSequence[str],
@@ -727,11 +779,7 @@ def replay_revision(
             return stopped
         case version:
             pass
-    check = replace(
-        PYTEST_CHECK,
-        tool=replace(PYTEST_CHECK.tool, version=version),
-        invocation=Invocation(arguments=FrozenList((*command, *RESULT_PLUGIN))),
-    )
+    check = _check(command, version=version)
     picked = _picked(context, check=check)
     match _pytest(
         context,
@@ -1027,6 +1075,9 @@ def replay_history(project: Path, *, chosen_options: Options) -> Measured:
             context,
             runs=chosen_options.runs,
             at=str(project_repository.head.target),
+        )
+        _ = stdout.write(
+            "Experimental reuse of static keys. Every plan is compared with fresh runs.\n"
         )
         _ = stdout.write(" | ".join(HEADER) + " | wall\n")
         _ = stdout.flush()

@@ -613,6 +613,7 @@ def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:
     mutant = MutantKeys(
         full=Key("5e" * 32),
         kills=FrozenOrderedDict(((killer, Key("6f" * 32)),)),
+        tests=FrozenOrderedDict(((killer, Key("7a" * 32)),)),
     )
     kept = FrozenOrderedDict(((killer, mutant),))
     assert keys.kept(kept) == FrozenOrderedDict(((killer, None),))

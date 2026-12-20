@@ -18,6 +18,7 @@ from librarian.core.outcomes import (
 )
 from librarian.shell.infrastructure.notes import (
     OUTCOMES,
+    READ_REJECTIONS,
     Outcomes,
     clear_published_staging,
     fetched,
@@ -190,6 +191,33 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
     ))
     assert not repository.references.get(REF)
     assert remote.lookup_reference(REF).target == legacy
+
+
+def test_a_read_rejection_hides_a_published_pass(tmp_path: Path) -> None:
+    remote = init_repository(tmp_path / "remote", bare=True)
+    repository = init_repository(tmp_path / "checkout")
+    _ = repository.remotes.create("origin", remote.path)
+    outcomes = Outcomes(repository=remote)
+    outcomes.put(FrozenOrderedDict(((UNCHANGED, PASSED), (NEW, PASSED))))
+    base = remote.lookup_reference(REF).peel(Commit).id
+    _ = remote.references.create(MAIN_REF, base)
+    outcomes.reject_reads((UNCHANGED,))
+    environment = FrozenOrderedDict[str, str]((
+        ("LIBRARIAN_OUTCOME_SCOPE", "main"),
+    ))
+    assert isinstance(
+        fetched(
+            repository,
+            kinds=(READ_REJECTIONS, OUTCOMES),
+            remote="origin",
+            environment=environment,
+        ),
+        Synced,
+    )
+    assert outcomes_at(repository, environment=environment).noted((
+        UNCHANGED,
+        NEW,
+    )) == FrozenOrderedDict(((UNCHANGED, None), (NEW, PASSED)))
 
 
 def test_staged_outcomes_stay_in_their_scope_and_revision(

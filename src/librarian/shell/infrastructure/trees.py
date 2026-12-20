@@ -226,11 +226,7 @@ def _matches(root: Path, *, snapshot: Snapshot) -> bool:
     paths = parse_paths(listed)
     if isinstance(paths, InvalidPath):
         return False
-    expected = FrozenOrderedDict(
-        (path, digest)
-        for path, digest in snapshot.files.items()
-        if DEPENDENCIES not in path.parts[:1]
-    )
+    expected = snapshot.project_files
     return (
         len(listed) == len(expected)
         and tracked_digests(root, paths) == expected

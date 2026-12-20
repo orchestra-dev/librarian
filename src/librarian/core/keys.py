@@ -207,6 +207,14 @@ class Snapshot:
     name_edges: FrozenOrderedSet[Edge] = FrozenOrderedSet[Edge]()
 
     @property
+    def project_files(self) -> OrderedMapping[RepoPath, FileDigest]:
+        return FrozenOrderedDict(
+            (path, digest)
+            for path, digest in self.files.items()
+            if DEPENDENCIES not in path.parts[:1]
+        )
+
+    @property
     def trees(self) -> FrozenOrderedDict[RepoPath, TreeId]:
         return tree_ids(self.files)
 

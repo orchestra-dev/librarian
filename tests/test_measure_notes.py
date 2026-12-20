@@ -31,6 +31,7 @@ def test_measurement_recognises_current_note_readers_and_lease_slots() -> None:
         LEGACY_LEASE,
         pr_ref(128),
         RUNS_REF,
+        "refs/notes/librarian-read-rejections",
     ):
         assert usage(ref) is Usage.LIVE
     for slot in range(LEASE_SLOTS):

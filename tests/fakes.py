@@ -238,10 +238,11 @@ class FakeNotes:
 
 @final
 class FakeOutcomes:
-    __slots__ = ("_observed",)
+    __slots__ = ("_observed", "_rejected")
 
     def __init__(self) -> None:
         self._observed = FrozenOrderedDict[Key, FrozenList[Observed]]()
+        self._rejected = FrozenOrderedSet[Key]()
 
     def put(self, observed: OutcomeValues) -> None:
         self._observed |= FrozenOrderedDict(
@@ -249,9 +250,21 @@ class FakeOutcomes:
             for key, found in observed.items()
         )
 
+    def reject_reads(self, keys: Iterable[Key]) -> None:
+        self._rejected |= FrozenOrderedSet(keys)
+
+    def rejected_reads(self, keys: Iterable[Key]) -> FrozenOrderedSet[Key]:
+        return self._rejected & FrozenOrderedSet(keys)
+
     def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
         return FrozenOrderedDict(
-            (key, agreed(self._observed.get(key, ()))) for key in keys
+            (
+                key,
+                None
+                if key in self._rejected
+                else agreed(self._observed.get(key, ())),
+            )
+            for key in keys
         )
 
 

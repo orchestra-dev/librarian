@@ -4,7 +4,7 @@ lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping
+lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.holds import Read, read_facts
 from librarian.core.mutants import MutantKeys, kept, keyed_mutants
@@ -51,10 +51,27 @@ class KillEvidence:
 
 @final
 @record
+class RejectedReads:
+    key: Key
+
+
+def _rejection(
+    key: UnitKey, *, rejected: OrderedSet[Key]
+) -> RejectedReads | None:
+    return (
+        RejectedReads(key=key)
+        if isinstance(key, str) and key in rejected
+        else None
+    )
+
+
+@final
+@record
 class CandidateEvidence:
     key: UnitKey
     support: Support | None
     kill: KillEvidence | None
+    rejection: RejectedReads | None
 
 
 @final
@@ -75,6 +92,18 @@ class CheckExplanation:
     outcome: Noted | None
     mutation: MutationEvidence | None
     execution: AlwaysRuns | None
+    rejection: RejectedReads | None
+
+    def rejected_tests(self) -> Iterator[Unit]:
+        if self.rejection is not None:
+            yield self.unit
+        if self.mutation is None:
+            return
+        yield from (
+            test
+            for test, evidence in self.mutation.candidates.items()
+            if evidence.rejection is not None
+        )
 
 
 @final
@@ -84,6 +113,15 @@ class Explaining:
     pins: Pins
     support: FrozenOrderedDict[Unit, Support]
     mutants: FrozenOrderedDict[Unit, MutantKeys]
+
+    def test_keys(self) -> Iterator[Key]:
+        yield from (
+            key
+            for key in chain(
+                self.keyed.keys.values(), self.keyed.tested.values()
+            )
+            if isinstance(key, str)
+        )
 
     def observation_keys(self) -> Iterator[Key]:
         yield from (
@@ -162,7 +200,11 @@ def explaining(units: Iterable[Unit], *, snapshot: Snapshot) -> Explaining:
 
 
 def _mutation(
-    plan: Explaining, *, unit: Unit, noted: OrderedMapping[Key, Noted | None]
+    plan: Explaining,
+    *,
+    unit: Unit,
+    noted: OrderedMapping[Key, Noted | None],
+    rejected: OrderedSet[Key],
 ) -> MutationEvidence | None:
     if not isinstance(unit.check.reach, Composed) or not isinstance(
         unit.subject, Mutant
@@ -177,6 +219,7 @@ def _mutation(
                 CandidateEvidence(
                     key=key,
                     support=plan.support.get(test),
+                    rejection=_rejection(key, rejected=rejected),
                     kill=KillEvidence(key=kill, outcome=noted.get(kill))
                     if (kill := kills.get(test)) is not None
                     else None,
@@ -186,7 +229,9 @@ def _mutation(
             if (key := plan.keyed.tested.get(test)) is not None
         ),
         inputs=keys.inputs if keys is not None else None,
-        kept=kept(keys, noted=noted) if keys is not None else None,
+        kept=kept(keys, noted=noted, rejected=rejected)
+        if keys is not None
+        else None,
     )
 
 
@@ -194,6 +239,7 @@ def explained(
     plan: Explaining,
     *,
     noted: OrderedMapping[Key, Noted | None],
+    rejected: OrderedSet[Key],
     blocked: OrderedMapping[Unit, AlwaysRuns],
 ) -> OrderedMapping[Unit, CheckExplanation]:
     return FrozenOrderedDict(
@@ -205,8 +251,11 @@ def explained(
                 key=key,
                 support=plan.support.get(unit),
                 outcome=noted.get(key) if isinstance(key, str) else None,
-                mutation=_mutation(plan, unit=unit, noted=noted),
+                mutation=_mutation(
+                    plan, unit=unit, noted=noted, rejected=rejected
+                ),
                 execution=blocked.get(unit),
+                rejection=_rejection(key, rejected=rejected),
             ),
         )
         for unit, key in plan.keyed.keys.items()
