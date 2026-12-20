@@ -15,7 +15,7 @@ from librarian.core import symbols
 from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
-from librarian.core.edges import Evidence
+from librarian.core.edges import Edge, Evidence
 from librarian.core.grouping import group
 from librarian.core.indexers import (
     FailedBuild,
@@ -43,7 +43,6 @@ lazy from librarian.core.dependencies import (
     Requires,
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
-lazy from librarian.core.edges import Edge
 lazy from librarian.core.hermetic import EnvironmentFailed
 lazy from librarian.core.indexers import Build, IndexerPin
 lazy from librarian.core.packages import DuplicatePackage, Manifest
@@ -205,6 +204,7 @@ class Snapshot:
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS
     collection: PytestDiscovery = DEFAULT_DISCOVERY
+    name_edges: FrozenOrderedSet[Edge] = FrozenOrderedSet[Edge]()
 
     @property
     def trees(self) -> FrozenOrderedDict[RepoPath, TreeId]:
@@ -256,6 +256,13 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     graph = snapshot.graph
     return replace(
         snapshot,
+        name_edges=snapshot.name_edges
+        | FrozenOrderedSet(
+            edge
+            for edges in graph.uses.values()
+            for edge in edges
+            if edge.evidence is Evidence.NAME
+        ),
         graph=replace(
             graph,
             uses=FrozenOrderedDict(_resolved(graph.uses)),

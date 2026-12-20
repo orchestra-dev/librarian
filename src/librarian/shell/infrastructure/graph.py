@@ -1817,6 +1817,7 @@ class GraphStore:
                 mentions=_mentions(db, within=within),
                 touching=_touching(db, within=within),
                 fixtures=_fixture_uses(db),
+                guesses=FrozenOrderedSet(_named(db)),
             )
 
     def record(self, run: str, *, recordings: Iterable[Recording]) -> None:

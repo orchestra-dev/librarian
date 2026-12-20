@@ -174,7 +174,7 @@ def _anchors(directory: RepoPath) -> OrderedSequence[RepoPath]:
     )
 
 
-def _data_paths(
+def declared_data_paths(
     snapshot: Snapshot,
 ) -> OrderedMapping[SymbolId, OrderedSet[RepoPath]]:
     roots = snapshot.declarations.data
@@ -212,7 +212,7 @@ class Reach:
         forward = closures(
             order, links=relation_links(Followed(), tree=tree, graph=graph)
         )
-        data = _data_paths(snapshot)
+        data = declared_data_paths(snapshot)
         declared = snapshot.declarations.reads
         self.snapshot = snapshot
         self.forward = forward
