@@ -46,7 +46,6 @@ from librarian.core.dependencies import (
     IndexedDependencies,
     dependencies,
     dependency_refused,
-    reinstalled,
 )
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, affected_tests
@@ -88,7 +87,6 @@ from librarian.core.keys import (
     lock_of,
     python_pin,
     unindexed,
-    unlocked,
     without_names,
 )
 from librarian.core.lockfiles import Configs, third_party_paths
@@ -133,7 +131,7 @@ from librarian.core.tree import (
 )
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.environment import (
-    applying,
+    ProjectLock,
     dist_infos,
     environment,
     environment_digest,
@@ -162,12 +160,12 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.installations import installed
 from librarian.shell.manifests import (
+    LOCKFILE,
     collection_settings,
+    config_value,
     discovery,
-    read_config,
     read_declarations,
     read_lock,
-    read_lock_graph,
     read_manifest,
 )
 from librarian.shell.version import VERSION
@@ -246,7 +244,6 @@ lazy from librarian.shell.process_environment import (
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 MODULE_CODE: Final = "<module>"
-LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 PYPROJECT: Final = RepoPath(parts=FrozenList((Segment("pyproject.toml"),)))
 PYTHON_VERSION: Final = RepoPath(
     parts=FrozenList((Segment(".python-version"),))
@@ -259,7 +256,7 @@ def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
             return NO_KEYS
         case _:
             return config_settings(
-                _config(path, data=data),
+                config_value(path, data=data),
                 content=Digest(sha256(data).hexdigest()),
             )
 
@@ -277,14 +274,6 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
             return proposed(found, old=old, new=new)
         case _:
             return Proposed(changes=FrozenList(), edits=FrozenOrderedSet())
-
-
-def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
-    return (
-        read_config(path, text=data.decode(errors="replace"))
-        if data is not None
-        else None
-    )
 
 
 def _collected(
@@ -412,7 +401,7 @@ class SymbolGraph(Protocol):
     ) -> bool: ...
 
     def stale(
-        self, present: OrderedMapping[str, FileStat]
+        self, present: OrderedMapping[str, FileStat], *, status: WorktreeStatus
     ) -> OrderedMapping[str, FileStat]: ...
 
     def store(
@@ -505,7 +494,13 @@ class Index(Protocol):
 class Tree(Protocol):
     def synced(self) -> TreeSync | EnvironmentFailed: ...
 
-    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
+    def indexing(
+        self,
+    ) -> AbstractContextManager[TreeSync | EnvironmentFailed]: ...
+
+    def run(
+        self, snapshot: Snapshot, /
+    ) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
     def installed(self) -> FrozenList[Installed]: ...
 
@@ -692,7 +687,7 @@ class Librarian:
         present = FrozenOrderedDict(
             chain(tracked.items(), mounted.stats().items())
         )
-        stale = self.graph.stale(present)
+        stale = self.graph.stale(present, status=status)
         read = read_files(
             stale, contents=self._contents(FrozenList(stale), mounted=mounted)
         )
@@ -1047,18 +1042,13 @@ class Librarian:
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         if problem := self._unindexed(snapshot, plan=_index_plan(self)):
             return problem
-        locked = self._locked()
+        lock = ProjectLock.of(self._lockfile(), versions=snapshot.lock)
         wanted = self._dependencies()
-        graph = applying(read_lock_graph(self._lockfile()))
         tested = self.tree.installed() if LOCKFILE in snapshot.files else ()
         unpinned = (
             found
             for each in (self._installed(), *((tested,) if tested else ()))
-            if (
-                found := unlocked(each, lock=snapshot.lock, applying=graph)
-                or reinstalled(each, locked=locked)
-            )
-            is not None
+            if (found := lock.refused(each)) is not None
         )
         return (
             interpreter_lags(snapshot.pins)
@@ -1175,7 +1165,7 @@ class Librarian:
             mounted=InstalledFiles(files=self.index.mounts()),
         )
         values = FrozenOrderedDict(
-            (path, _config(path, data=contents.get(str(path))))
+            (path, config_value(path, data=contents.get(str(path))))
             for path in paths
         )
         return ConfigFiles(
@@ -1374,14 +1364,15 @@ class Librarian:
         empty = not chosen.commands and (built is None or bool(built.commands))
         if not (empty or index_stale(self, staged=()) or self._behind()):
             return chosen
-        if isinstance(synced := self.tree.synced(), EnvironmentFailed):
-            return chosen
-        _ = self.index.build(
-            synced.root,
-            plan=chosen,
-            indexer=self.indexer,
-            snapshot=self._build_sources,
-        )
+        with self.tree.indexing() as synced:
+            if isinstance(synced, EnvironmentFailed):
+                return chosen
+            _ = self.index.build(
+                synced.root,
+                plan=chosen,
+                indexer=self.indexer,
+                snapshot=self._build_sources,
+            )
         return chosen
 
 
@@ -1493,7 +1484,7 @@ def _tracked_config(
 ) -> ConfigValue | None:
     name = str(path)
     return (
-        _config(path, data=checkout.read(name))
+        config_value(path, data=checkout.read(name))
         if name in checkout.tracked_files()
         else None
     )

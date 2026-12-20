@@ -109,6 +109,7 @@ def write_index(repo: Path, data: bytes) -> None:
             None,
             commands=FrozenList(),
             sources=found.checkout.contents(indexable(index.documents())),
+            data=data,
         )
     )
 

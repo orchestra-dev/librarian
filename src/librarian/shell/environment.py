@@ -15,13 +15,16 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
+from std.record import record
 from std.result import Err, catching
 
 from librarian.core.dependencies import (
     LockGraph,
     Requires,
+    reinstalled,
 )
 from librarian.core.digests import Digest, chunks_digest, source_chunks
+from librarian.core.keys import unlocked
 from librarian.core.lockfiles import (
     NO_TOP_LEVEL,
     Distribution,
@@ -31,8 +34,12 @@ from librarian.core.lockfiles import (
     module_distributions,
     pytest_plugins,
 )
-from librarian.shell.infrastructure.shared.files import read_all
+from librarian.shell.file_reads import read_all
 from librarian.shell.installations import venv_listing
+from librarian.shell.manifests import read_lock, read_lock_graph
+lazy from librarian.core.dependencies import Installed, Locked, Reinstalled
+lazy from librarian.core.keys import Lock, Unlocked
+lazy from librarian.core.settings import ConfigValue
 
 VENV: Final = ".venv"
 DISTRIBUTION_METADATA: Final = FrozenList((
@@ -127,3 +134,26 @@ def applying(graph: LockGraph) -> LockGraph:
         roots=graph.roots,
         requires=FrozenList(filter(_applies, graph.requires)),
     )
+
+
+@final
+@record
+class ProjectLock:
+    versions: Lock
+    sources: FrozenList[Locked]
+    graph: LockGraph
+
+    @classmethod
+    def of(cls, config: ConfigValue | None, *, versions: Lock) -> ProjectLock:
+        return cls(
+            versions=versions,
+            sources=read_lock(config),
+            graph=applying(read_lock_graph(config)),
+        )
+
+    def refused(
+        self, packages: OrderedSequence[Installed]
+    ) -> Unlocked | Reinstalled | None:
+        return unlocked(
+            packages, lock=self.versions, applying=self.graph
+        ) or reinstalled(packages, locked=self.sources)

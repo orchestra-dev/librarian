@@ -31,7 +31,7 @@ from librarian.core.mutants import (
     mutant_keys,
     noting,
 )
-from librarian.core.outcomes import Finding, Observed, Passed
+from librarian.core.outcomes import Finding, NonDeterministic, Observed, Passed
 from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.probes import ImportProbes, Presence, Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
@@ -1221,6 +1221,44 @@ def test_a_survivor_is_kept_under_its_full_key() -> None:
 
 def test_a_survivor_reruns_when_any_candidate_changes() -> None:
     assert _kept(_survived, (TESTS, BOX_EDITED)) is None
+
+
+def _contradictory(
+    keys: MutantKeys, *, before: Snapshot
+) -> OrderedMapping[Key, Observed]:
+    killed = noting(
+        FrozenOrderedDict(((keys, _killed(before)),)), commit=Commit("c1")
+    )
+    survived = noting(
+        FrozenOrderedDict(((keys, SURVIVED),)), commit=Commit("c2")
+    )
+    return FrozenOrderedDict((*killed.items(), *survived.items()))
+
+
+def test_a_matching_survivor_and_a_killing_witness_require_a_fresh_run() -> (
+    None
+):
+    before = _snapshot()
+    keys = _tripled(before)
+    both = FrozenOrderedDict[Key, Noted | None](
+        _contradictory(keys, before=before).items()
+    )
+    assert kept(keys, noted=both) is None
+    other = _tripled(_snapshot((TESTS, BOX_EDITED)))
+    assert kept(other, noted=both) == _killed(before)
+
+
+def test_conflicting_killing_evidence_cannot_confirm_a_survivor() -> None:
+    before = _snapshot()
+    keys = _tripled(before)
+    both = _contradictory(keys, before=before)
+    conflict = NonDeterministic(observed=FrozenList(both.values()))
+    for disputed in both:
+        reported = FrozenOrderedDict[Key, Noted | None](
+            (key, conflict if key == disputed else observed)
+            for key, observed in both.items()
+        )
+        assert kept(keys, noted=reported) is None
 
 
 def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> (

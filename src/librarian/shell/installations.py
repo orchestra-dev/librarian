@@ -6,11 +6,12 @@ lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.codec import as_type
 from std.codec.json import Value, decode
-from std.collections import FrozenList, OrderedSequence
+from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
 from std.effect import effect, threaded
 from std.result import Ok, value
 
 from librarian.core.dependencies import Git, Installed, Local, Registry, Source
+from librarian.core.indexers import UV_ENVIRONMENT
 from librarian.core.lockfiles import DistributionFile, distribution_name
 from librarian.shell.runtime import run
 
@@ -26,6 +27,13 @@ class VcsInfo(TypedDict, total=False, extra_items=Value):
 class DirectUrl(TypedDict, total=False, extra_items=Value):
     url: str
     vcs_info: VcsInfo
+
+
+def uv_environment(venv: Path) -> FrozenOrderedDict[str, str]:
+    return FrozenOrderedDict((
+        (UV_ENVIRONMENT, str(venv)),
+        ("UV_LINK_MODE", "copy"),
+    ))
 
 
 def venv_listing(venv: Path) -> FrozenList[str]:

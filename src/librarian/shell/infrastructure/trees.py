@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from enum import Enum, auto
+from dataclasses import replace
 from functools import partial
 from importlib.resources import as_file, files
 from os import fspath
@@ -26,9 +26,12 @@ from std.effect import Effect, collected, threaded
 from std.files import allocate_directory, write_bytes
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
+lazy from std.collections import OrderedSequence
 
+from librarian.core.dependencies import dependencies
 from librarian.core.hermetic import (
     EnvironmentFailed,
+    PreparationFailure,
     Scratch,
     TreeRun,
     Unrunnable,
@@ -37,32 +40,44 @@ from librarian.core.hermetic import (
 from librarian.core.indexers import (
     ENVIRONMENT_INPUTS,
     PYPROJECT,
-    UV_ENVIRONMENT,
     UV_LOCK,
     UV_SYNC,
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
+from librarian.core.tree import DEPENDENCIES, InvalidPath, parse_paths
+from librarian.shell.environment import ProjectLock
+from librarian.shell.file_reads import lstat_all
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     directories_below,
     ensure_directory,
-    lstat_all,
     read_optional,
     resolved,
     waiting,
     worktree_state,
 )
 from librarian.shell.infrastructure.shared.processes import (
+    Inherit,
     Process,
     ProcessOutput,
     Start,
     start_process,
 )
-from librarian.shell.installations import installed, venv_listing
+from librarian.shell.installations import (
+    installed,
+    uv_environment,
+    venv_listing,
+)
+from librarian.shell.manifests import LOCKFILE, config_value
 from librarian.shell.runtime import run
+from librarian.shell.tracked_files import (
+    file_stamp,
+    mounted_digests,
+    tracked_digests,
+)
 from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
-lazy from librarian.core.keys import Interpreter
+lazy from librarian.core.keys import Interpreter, Snapshot
 
 TREE: Final = "tree"
 GITLINK: Final = 0o160000
@@ -70,11 +85,7 @@ EXECUTABLE: Final = 0o755
 REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
-
-
-class _Purpose(Enum):
-    KEY = auto()
-    RUN = auto()
+SYNC_COMMAND: Final = FrozenList(split(UV_SYNC))
 
 
 @final
@@ -107,13 +118,6 @@ def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:
     return MANIFEST.dump_json(FrozenList(inputs))
 
 
-def _stamp(found: stat_result) -> str:
-    return (
-        f"{found.st_mode}:{found.st_mtime_ns}:{found.st_ctime_ns}"
-        f":{found.st_size}:{found.st_ino}"
-    )
-
-
 def _copyable(found: stat_result) -> bool:
     return S_ISREG(found.st_mode) or S_ISLNK(found.st_mode)
 
@@ -134,11 +138,13 @@ def _tracked(repository: Repository) -> OrderedSet[str]:
 
 @effect.catching(FileNotFoundError)
 async def _written(source: Path, *, staging: Path, found: stat_result) -> None:
+    _ = value(
+        await threaded(
+            partial(copyfile, source, staging, follow_symlinks=False)
+        )
+    )
     if S_ISLNK(found.st_mode):
-        link = value(await threaded(source.readlink))
-        value(await threaded(partial(staging.symlink_to, link)))
         return
-    _ = value(await threaded(partial(copyfile, source, staging)))
     mode = EXECUTABLE if found.st_mode & S_IXUSR else REGULAR
     value(await threaded(partial(staging.chmod, mode)))
 
@@ -174,34 +180,41 @@ def _has_hypothesis(glob: Callable[[str], Iterator[Path]]) -> bool:
     return any(glob(HYPOTHESIS))
 
 
-@contextmanager
-def _scratch(runs: Path) -> Generator[Scratch]:
-    folder = raised(
-        run(
-            threaded(partial(runs.mkdir, exist_ok=True))
-            >> allocate_directory(prefix="tmp", inside=runs)
-        )
-    )
+def _scratch(folder: Path) -> Scratch:
+    ensure_directory(folder)
     scratch = Scratch.within(PurePosixPath(folder))
-    try:
-        _ = value(
-            run(
-                collected(
-                    (
-                        threaded(Path(folder).mkdir)
-                        for folder in scratch.folders()
-                    ),
-                    at_once=1,
-                )
-            )
-        )
-        yield scratch
-    finally:
-        _clean(folder)
+    for path in scratch.folders():
+        ensure_directory(Path(path))
+    return scratch
 
 
 def _clean(folder: Path) -> None:
     value(run(threaded(partial(rmtree, folder, ignore_errors=True))))
+
+
+def _projected(root: Path) -> OrderedSequence[str]:
+    walk = root.walk
+    return FrozenList(
+        (folder / name).relative_to(root).as_posix()
+        for folder, _, names in walk()
+        for name in names
+    )
+
+
+def _matches(root: Path, *, snapshot: Snapshot) -> bool:
+    listed = value(run(threaded(partial(_projected, root))))
+    paths = parse_paths(listed)
+    if isinstance(paths, InvalidPath):
+        return False
+    expected = FrozenOrderedDict(
+        (path, digest)
+        for path, digest in snapshot.files.items()
+        if DEPENDENCIES not in path.parts[:1]
+    )
+    return (
+        len(listed) == len(expected)
+        and tracked_digests(root, paths) == expected
+    )
 
 
 @final
@@ -245,6 +258,7 @@ class TrackedTree:
                 cwd=self.path,
                 environment=FrozenOrderedDict(),
                 output=ProcessOutput.CAPTURE,
+                inherit=Inherit.TOOLCHAIN,
             )
         )
         return (
@@ -299,13 +313,14 @@ class TrackedTree:
             found=found,
         )
         return Ok(
-            Placed(path=PurePosixPath(path), stamp=_stamp(found))
+            Placed(path=PurePosixPath(path), stamp=file_stamp(found))
             if value(placed) is not None
             else None
         )
 
-    def _synced(self, purpose: _Purpose) -> TreeSync | EnvironmentFailed:
-        known = self._known()
+    def _synced(
+        self, snapshot: Snapshot | None, *, known: OrderedMapping[str, str]
+    ) -> TreeSync | EnvironmentFailed:
         if not known:
             _clean(self.root)
         ensure_directory(self.root)
@@ -320,7 +335,7 @@ class TrackedTree:
                     (
                         self._copied(path, workdir=workdir, found=found)
                         for path, found in current.items()
-                        if known.get(path) != _stamp(found)
+                        if known.get(path) != file_stamp(found)
                     ),
                     at_once=1,
                 )
@@ -333,75 +348,138 @@ class TrackedTree:
         placed = kept | FrozenOrderedDict(
             (str(each.path), each.stamp) for each in changed
         )
-        if gone or changed:
+        if snapshot is None and (gone or changed or not known):
             self._recorded(placed)
         if failed := self._prepare(
-            _environment_inputs(placed), purpose=purpose
+            _environment_inputs(placed), snapshot=snapshot
         ):
             return failed
         return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
 
-    def synced(self) -> TreeSync | EnvironmentFailed:
-        return self._locked(_Purpose.KEY)
-
-    def _locked(self, purpose: _Purpose) -> TreeSync | EnvironmentFailed:
+    def _ensure_state(self) -> None:
         worktree_state(
             Path(self.repository.workdir),
             git_dir=resolved(Path(self.repository.path)),
             path=self.path,
         )
+
+    def synced(self) -> TreeSync | EnvironmentFailed:
+        self._ensure_state()
         with waiting(self.path / "tree.lock"):
-            return self._synced(purpose)
+            return self._synced(None, known=self._known())
+
+    @contextmanager
+    def indexing(self) -> Generator[TreeSync | EnvironmentFailed]:
+        self._ensure_state()
+        with waiting(self.path / "tree.lock"):
+            yield self._synced(None, known=FrozenOrderedDict())
 
     def _prepare(
-        self, inputs: bytes | None, *, purpose: _Purpose
+        self, inputs: bytes | None, *, snapshot: Snapshot | None
     ) -> EnvironmentFailed | None:
         marker = self.venv / ".librarian-inputs"
-        if purpose is _Purpose.KEY and (
+        if snapshot is None and (
             inputs is None or read_optional(marker) == inputs
         ):
             return None
         value(run(threaded(partial(marker.unlink, missing_ok=True))))
-        arguments = FrozenList(split(UV_SYNC))
+        if snapshot is not None and not _matches(self.root, snapshot=snapshot):
+            return EnvironmentFailed(
+                command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
+            )
         synced = catching(OSError, SubprocessError)(self.start)(
             Process(
-                arguments=arguments,
+                arguments=SYNC_COMMAND,
                 cwd=self.root,
-                environment=FrozenOrderedDict((
-                    (UV_ENVIRONMENT, str(self.venv)),
-                )),
+                environment=uv_environment(self.venv),
                 output=ProcessOutput.CAPTURE,
+                inherit=Inherit.TOOLCHAIN,
             )
         )
         if isinstance(synced, Err):
-            return EnvironmentFailed(command=arguments)
+            return EnvironmentFailed(command=SYNC_COMMAND)
+        if snapshot is not None:
+            return self._validated(snapshot)
         if inputs is not None:
             _ = raised(run(write_bytes(marker, inputs)))
         return None
 
+    def _validated(self, snapshot: Snapshot) -> EnvironmentFailed | None:
+        if not _matches(self.root, snapshot=snapshot):
+            return EnvironmentFailed(
+                command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
+            )
+        interpreter = snapshot.pins.interpreter
+        if interpreter is not None and self.interpreter() != interpreter:
+            return EnvironmentFailed(
+                command=SYNC_COMMAND,
+                reason=PreparationFailure.INTERPRETER_CHANGED,
+            )
+        if LOCKFILE in snapshot.files and not self._dependencies_match(
+            snapshot
+        ):
+            return EnvironmentFailed(
+                command=SYNC_COMMAND,
+                reason=PreparationFailure.DEPENDENCIES_CHANGED,
+            )
+        return None
+
+    def _dependencies_match(self, snapshot: Snapshot) -> bool:
+        config = config_value(LOCKFILE, data=read_optional(self.root / UV_LOCK))
+        lock = ProjectLock.of(config, versions=snapshot.lock)
+        packages = self.installed()
+        if lock.refused(packages) is not None:
+            return False
+        expected = FrozenOrderedDict(
+            (path, digest.content)
+            for path, digest in snapshot.files.items()
+            if DEPENDENCIES in path.parts[:1]
+        )
+        shipped = dependencies(lock.sources, installed=packages)
+        return (
+            FrozenOrderedDict(
+                item
+                for dependency in shipped
+                for item in mounted_digests(dependency)
+            )
+            == expected
+        )
+
     @contextmanager
-    def run(self) -> Generator[TreeRun | Unrunnable]:
-        match ready := self._locked(_Purpose.RUN):
+    def _private(self) -> Generator[TrackedTree]:
+        self._ensure_state()
+        folder = raised(
+            run(allocate_directory(prefix="run-", inside=self.path))
+        )
+        try:
+            yield replace(self, path=folder)
+        finally:
+            _clean(folder)
+
+    @contextmanager
+    def run(self, snapshot: Snapshot, /) -> Generator[TreeRun | Unrunnable]:
+        with self._private() as projection, as_file(files(PLUGINS)) as plugins:
+            yield projection.prepared(snapshot, plugins=plugins)
+
+    def prepared(
+        self, snapshot: Snapshot, *, plugins: Path
+    ) -> TreeRun | Unrunnable:
+        match ready := self._synced(snapshot, known=FrozenOrderedDict()):
             case TreeSync():
-                venv = self.venv
-                with (
-                    _scratch(self.path / "runs") as scratch,
-                    as_file(files(PLUGINS)) as plugins,
-                ):
-                    yield tree_run(
-                        PurePosixPath(self.root),
-                        venv=PurePosixPath(venv),
-                        scratch=scratch,
-                        plugins=PurePosixPath(plugins)
-                        if value(
-                            run(threaded(partial(_has_hypothesis, venv.glob)))
-                        )
-                        else None,
-                    )
+                pass
             case EnvironmentFailed() as failed:
-                yield failed
+                return failed
             case _:
                 assert_never(ready)
+        venv = self.venv
+        return tree_run(
+            PurePosixPath(self.root),
+            venv=PurePosixPath(venv),
+            scratch=_scratch(self.path / "runs"),
+            plugins=PurePosixPath(plugins)
+            if value(run(threaded(partial(_has_hypothesis, venv.glob))))
+            else None,
+        )
 
 
 @catching(ValidationError)

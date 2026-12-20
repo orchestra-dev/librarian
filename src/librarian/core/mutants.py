@@ -6,7 +6,7 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.holds import digested, unit_keyer
-from librarian.core.outcomes import Failed, Observed, Passed
+from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Mutation
 lazy from librarian.core.holds import Commit, Read, UnitKeyer
@@ -81,24 +81,22 @@ def _killer(
     )
 
 
-def _survived(
-    full: UnitKey, *, noted: OrderedMapping[Key, Noted | None]
-) -> Kept | None:
-    match noted.get(full) if isinstance(full, str) else None:
-        case Observed(outcome=Failed(first=first)):
-            return Survived(finding=first)
-        case _:
-            return None
-
-
 def kept(
     keys: MutantKeys, *, noted: OrderedMapping[Key, Noted | None]
 ) -> Kept | None:
-    match _killer(keys.kills, noted=noted):
-        case None:
-            return _survived(keys.full, noted=noted)
-        case killer:
-            return Killed(by=killer)
+    killer = _killer(keys.kills, noted=noted)
+    match noted.get(keys.full) if isinstance(keys.full, str) else None:
+        case NonDeterministic():
+            return None
+        case Observed(outcome=Failed(first=first)):
+            if killer is not None or any(
+                isinstance(noted.get(key), NonDeterministic)
+                for key in keys.kills.values()
+            ):
+                return None
+            return Survived(finding=first)
+        case _:
+            return Killed(by=killer) if killer is not None else None
 
 
 def _noting(

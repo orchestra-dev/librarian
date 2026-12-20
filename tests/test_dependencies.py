@@ -1,9 +1,11 @@
 from dataclasses import field, replace
-from shutil import rmtree
+from os import utime
+from pathlib import Path
+from shutil import copytree, rmtree
 from typing import Final, final
-lazy from pathlib import Path
 
 import pytest
+from pygit2 import Repository
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -29,6 +31,7 @@ from librarian.core.dependencies import (
     environment_digest,
 )
 from librarian.core.edges import ALL_KINDS
+from librarian.core.hermetic import EnvironmentFailed, TreeRun
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
 from librarian.core.keys import NO_VERSIONS, Snapshot, Unlocked, Version
 from librarian.core.lockfiles import DistributionFile
@@ -64,6 +67,7 @@ from librarian.shell.infrastructure.index import (
     wire_index_meta,
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
+from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_lock, read_lock_graph
 from tests.fakes import TREE_ROOT, CallLog, FakeTree, call
@@ -81,6 +85,7 @@ from tests.support import (
 )
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
+lazy from librarian.shell.infrastructure.shared.processes import Process
 
 COMMIT: Final = "1" * 40
 BUMPED: Final = "2" * 40
@@ -747,6 +752,26 @@ def test_a_rebuilt_dependency_index_reloads_the_checkouts_graph(
     assert _opened(root, cache=cache, indexer=indexer).index.stamp() != stamp
 
 
+def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    root = _repo(tmp_path / "a")
+    found = _opened(root, cache=cache, indexer=indexer)
+    stamp = found.index.stamp()
+    (meta,) = cache.rglob(META_FILE)
+    data = meta.with_suffix("")
+    stat = data.stat()
+    _ = data.write_bytes(STD_INDEX.replace(b"base.py", b"lost.py"))
+    utime(data, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert found.index.stamp() != stamp
+    assert isinstance(found.keys(), DependencyUnindexed)
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=_snapshot(found))
+    assert indexer.dependency_runs() == TWO
+    assert data.read_bytes() == STD_INDEX
+
+
 def test_another_environment_indexes_the_dependency_apart(
     tmp_path: Path,
 ) -> None:
@@ -792,6 +817,33 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     assert indexer.dependency_runs() == TWO
     assert after_make != make
     assert after_other == other
+
+
+def test_a_run_requires_the_dependency_files_used_to_key_it(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    snapshot = _snapshot(found)
+
+    def install(process: Process) -> str:
+        target = Path(entry(process.environment, "UV_PROJECT_ENVIRONMENT"))
+        _ = copytree(root / ".venv", target)
+        return ""
+
+    tree = replace(TrackedTree.of(Repository(root)), start=install)
+    with tree.run(snapshot) as original:
+        assert isinstance(original, TreeRun)
+    write_file(root, f"{SITE}/{BASE_FILE}", CHANGED_BASE)
+    with tree.run(snapshot) as changed:
+        assert isinstance(changed, EnvironmentFailed)
+    (root / SITE / BASE_FILE).unlink()
+    with tree.run(snapshot) as missing:
+        assert isinstance(missing, EnvironmentFailed)
+    write_file(root, f"{SITE}/{BASE_FILE}", BASE_MODULE)
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
+    with tree.run(snapshot) as replaced:
+        assert isinstance(replaced, EnvironmentFailed)
 
 
 def test_claiming_dependency_code_is_refused(tmp_path: Path) -> None:
@@ -866,6 +918,21 @@ def test_a_check_unit_key_follows_the_std_function_its_scope_calls(
     called = _checked(OTHER, snapshot=_snapshot(found))
     assert unrelated == before
     assert called != before
+
+
+def test_a_mounted_edit_can_change_a_key_without_a_stat_change(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    found = _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    before = _checked(OTHER, snapshot=_snapshot(found))
+    installed = root / SITE / "std/collections.py"
+    stat = installed.stat()
+    _edited(root, old="len(items)", new="sum(items)")
+    utime(installed, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert _checked(OTHER, snapshot=_snapshot(found)) != before
+    assert indexer.dependency_runs() == TWO
 
 
 def _shipped(root: Path, path: str, *, old: str, new: str) -> None:

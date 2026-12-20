@@ -38,6 +38,7 @@ from librarian.core.dependencies import (
     Requires,
 )
 from librarian.core.fixtures import collect_ignore
+from librarian.core.indexers import UV_LOCK
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -54,8 +55,16 @@ from librarian.core.packages import (
 from librarian.core.selection import CONFTESTS
 from librarian.core.settings import ConfigFormat, ConfigValue, config_format
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, parse_symbol_id
-from librarian.core.tree import ROOT, File, RepoPath, normalized, parse_path
+from librarian.core.tree import (
+    ROOT,
+    File,
+    RepoPath,
+    Segment,
+    normalized,
+    parse_path,
+)
 
+LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
@@ -590,6 +599,14 @@ def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
                     return None
         case None:
             return None
+
+
+def config_value(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
+    return (
+        read_config(path, text=data.decode(errors="replace"))
+        if data is not None
+        else None
+    )
 
 
 def _path(text: str) -> RepoPath | Misdeclared:
