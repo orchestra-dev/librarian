@@ -51,6 +51,7 @@ class Limit(StrEnum):
     TEST_DISCOVERY = auto()
     LANGUAGE_RESOLUTION = auto()
     CARGO_CONFIGURATION = auto()
+    CARGO_BUILD_INPUTS = auto()
     RUST_TOOLCHAIN_VERSION = auto()
     SCRIPT_CONFIGURATION = auto()
     CHECK_INVOCATION = auto()

@@ -50,6 +50,7 @@ from librarian.core.units import (
     Unstated,
     Whole,
 )
+lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.collection import PytestDiscovery
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
@@ -106,6 +107,7 @@ class BuildContext:
     settings: FrozenOrderedDict[RepoPath, FileDigest]
     lock: Lock
     unidentified_commands: FrozenOrderedSet[Invocation]
+    cargo: CargoBuild | None = None
 
 
 @final
@@ -177,6 +179,7 @@ def _covered(path: RepoPath, *, snapshot: Snapshot, analysis: Analysis) -> bool:
     return (
         isinstance(analysis, Indexed)
         and language_of(path) in CODE
+        and language_of(path) is not Language.RUST
         and path in snapshot.indexed_sources
         and path not in snapshot.syntax_errors
         and any(
@@ -237,12 +240,17 @@ def _sources(
 
 
 def _build(
-    snapshot: Snapshot, *, plan: IndexPlan | None, paths: OrderedSet[RepoPath]
+    snapshot: Snapshot,
+    *,
+    plan: IndexPlan | None,
+    paths: OrderedSet[RepoPath],
+    cargo: CargoBuild | None,
 ) -> BuildContext:
     return BuildContext(
         pins=snapshot.pins,
         plan=plan,
         lock=snapshot.lock,
+        cargo=cargo,
         unidentified_commands=FrozenOrderedSet(
             command
             for command in _commands(snapshot.pins, plan=plan)
@@ -351,6 +359,7 @@ def _limits(
     commands: OrderedSequence[Invocation],
     coverage: _Coverage,
     enforced: Iterable[RunnerProfile],
+    cargo: CargoBuild | None,
 ) -> FrozenOrderedSet[Limit]:
     discovery = _discovery_check(unit)
     languages = FrozenOrderedSet(map(language_of, coverage.paths))
@@ -366,11 +375,7 @@ def _limits(
             else ()
         ),
         *((Limit.LANGUAGE_RESOLUTION,) if not languages <= CODE else ()),
-        *(
-            (Limit.CARGO_CONFIGURATION, Limit.RUST_TOOLCHAIN_VERSION)
-            if Language.RUST in languages
-            else ()
-        ),
+        *_cargo_limits(unit, cargo=cargo, languages=languages),
         *(
             (Limit.SCRIPT_CONFIGURATION,)
             if not languages.isdisjoint(SCRIPT_LANGUAGES)
@@ -393,15 +398,46 @@ def _limits(
     ))
 
 
+def _cargo_limits(
+    unit: Unit, *, cargo: CargoBuild | None, languages: OrderedSet[Language]
+) -> FrozenOrderedSet[Limit]:
+    if unit.check.tool.name != "cargo" and Language.RUST not in languages:
+        return FrozenOrderedSet()
+    if cargo is not None:
+        return FrozenOrderedSet((Limit.CARGO_BUILD_INPUTS,))
+    return FrozenOrderedSet((
+        Limit.CARGO_CONFIGURATION,
+        Limit.RUST_TOOLCHAIN_VERSION,
+        Limit.CARGO_BUILD_INPUTS,
+    ))
+
+
+@final
+@record
+class BuildEvidence:
+    index: Build | None = None
+    cargo: CargoBuild | None = None
+
+
+NO_EVIDENCE: Final = BuildEvidence()
+
+
 def language_capability(
     unit: Unit,
     *,
     snapshot: Snapshot,
     plan: IndexPlan | None = None,
-    built: Build | None = None,
+    evidence: BuildEvidence = NO_EVIDENCE,
     enforced: Iterable[RunnerProfile] = (),
 ) -> LanguageCapability:
-    analysis = _analysis(snapshot, plan=plan, built=built)
+    analysis = _analysis(snapshot, plan=plan, built=evidence.index)
+    cargo_build = _cargo_build(
+        unit,
+        cargo=evidence.cargo,
+        analysis=analysis,
+        built=evidence.index,
+        snapshot=snapshot,
+    )
     verified = without_names(snapshot)
     reach = Reach(verified)
     reads = _reads(unit, reach=reach)
@@ -413,6 +449,7 @@ def language_capability(
     )
     paths = FrozenOrderedSet((
         subject,
+        *((cargo_build.crate.root,) if cargo_build is not None else ()),
         *(
             path
             for read in selections
@@ -430,12 +467,16 @@ def language_capability(
     )
     commands = _commands(snapshot.pins, plan=plan)
     limits = _limits(
-        unit, commands=commands, coverage=coverage, enforced=enforced
+        unit,
+        commands=commands,
+        coverage=coverage,
+        enforced=enforced,
+        cargo=cargo_build,
     )
     discovery = _discovery_check(unit)
     return LanguageCapability(
         unit=unit,
-        build=_build(snapshot, plan=plan, paths=paths),
+        build=_build(snapshot, plan=plan, paths=paths, cargo=cargo_build),
         analysis=analysis,
         sources=sources,
         reads=reads,
@@ -449,6 +490,32 @@ def language_capability(
         if isinstance(reads, FrozenList) and not limits
         else ReuseScope.RUN,
     )
+
+
+def _cargo_build(
+    unit: Unit,
+    *,
+    cargo: CargoBuild | None,
+    analysis: Analysis,
+    built: Build | None,
+    snapshot: Snapshot,
+) -> CargoBuild | None:
+    match (cargo, analysis, built):
+        case (
+            CargoBuild() as evidence,
+            Indexed(commands=commands),
+            IndexMeta(data=str() as digest),
+        ) if (
+            unit.check.tool.name == "cargo"
+            and evidence.invocation == unit.check.invocation
+            and evidence.analyzer in commands
+            and evidence.index_digest == digest
+            and evidence.package_tree
+            == snapshot.trees.get(evidence.crate.manifest.parent)
+        ):
+            return evidence
+        case _:
+            return None
 
 
 def restrictions(
@@ -481,6 +548,7 @@ def restrictions(
                 unit,
                 commands=commands,
                 enforced=enforced,
+                cargo=None,
                 coverage=_coverage(
                     _support_paths(unit, keyed=keyed),
                     snapshot=snapshot,

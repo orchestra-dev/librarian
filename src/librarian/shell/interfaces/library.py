@@ -14,7 +14,11 @@ from std.collections import (
 from std.record import record, stateful
 
 from librarian.core import keys, mutants, selection, symbols
-from librarian.core.capabilities import language_capability, restrictions
+from librarian.core.capabilities import (
+    BuildEvidence,
+    language_capability,
+    restrictions,
+)
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
@@ -38,6 +42,7 @@ from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
 from librarian.shell.application import Librarian
 lazy from librarian.core.capabilities import LanguageCapability
+lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
 lazy from librarian.core.explanations import (
     CheckExplanation,
@@ -52,7 +57,7 @@ lazy from librarian.core.hermetic import (
     Unrunnable,
 )
 lazy from librarian.core.holds import Commit
-lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted
@@ -289,13 +294,19 @@ class CheckAnalysis:
         return unit_keys(FrozenList(units), snapshot=self.keys.session)
 
     def language_capability(
-        self, unit: Unit, *, enforced: Iterable[RunnerProfile] = ()
+        self,
+        unit: Unit,
+        *,
+        enforced: Iterable[RunnerProfile] = (),
+        cargo: CargoBuild | None = None,
+        built: Build | None = None,
     ) -> LanguageCapability:
         return language_capability(
             unit,
             snapshot=self.keys.session,
             plan=self.keys.index_plan,
             enforced=enforced,
+            evidence=BuildEvidence(index=built, cargo=cargo),
         )
 
     def explain(
