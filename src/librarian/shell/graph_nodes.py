@@ -12,7 +12,6 @@ from librarian.core.digests import Digest, chunks_digest, source_chunks
 from librarian.core.grouping import group
 from librarian.core.imports import UsedBy, WholeModule
 from librarian.core.languages import parser_for
-from librarian.core.resolution import ResolutionGraph
 from librarian.core.resync import SyncedFilePath
 from librarian.core.scip import (
     IndexContents,
@@ -23,7 +22,7 @@ from librarian.core.scip import (
 from librarian.core.sync import parsed
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.history_objects import Object, Update
-from librarian.shell.index_wire import SNAPSHOT, wire_snapshot
+from librarian.shell.resolution_nodes import Analysis, analyze
 from librarian.shell.wire import WireSymbol, wire_symbol
 lazy from librarian.core.imports import ImportUsers
 lazy from librarian.core.scip import IndexInput
@@ -271,6 +270,7 @@ class Resolved:
     id: Digest
     index: Index
     loaded: FrozenOrderedDict[SyncedFilePath, IndexedFile]
+    recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
 
     def file(
         self, store: Store, path: SyncedFilePath, *, digest: Digest
@@ -280,76 +280,17 @@ class Resolved:
         )
 
 
-GRAPH: Final = TypeAdapter(ResolutionGraph)
-
-
-def _graph(source: IndexDocuments) -> ResolutionGraph | None:
-    documents = FrozenOrderedDict(
-        (str(version.document.relative_path), version.digest.encode())
-        for version in source.versions
-    )
-    snapshots = source.meta.snapshots()
-    paths = FrozenOrderedSet(chain(documents, snapshots))
-    inputs = FrozenOrderedDict(
-        (
-            path,
-            chunks_digest(
-                chain(
-                    source_chunks(path, data=documents.get(path)),
-                    source_chunks(
-                        "snapshot",
-                        data=SNAPSHOT.dump_json(wire_snapshot(snapshot))
-                        if (snapshot := snapshots.get(path)) is not None
-                        else None,
-                    ),
-                )
-            ),
-        )
-        for path in paths
-    )
-    return ResolutionGraph.of(source, inputs=inputs)
-
-
-@final
-@record
-class _Selection:
-    contents: IndexContents
-    kept: FrozenOrderedDict[SyncedFilePath, Digest] = FrozenOrderedDict()
-    graph: ResolutionGraph | None = None
-
-    def roots(
-        self, stamp: str, *, index: Object
-    ) -> Iterator[tuple[str, Object]]:
-        yield f"indexes/1/{stamp}", index
-        if self.graph is not None:
-            yield f"analysis/1/{stamp}", Object.of(GRAPH.dump_json(self.graph))
-
-
-def _selected(
-    store: Store, source: IndexInput, *, previous: str | None
-) -> _Selection:
-    if isinstance(source, IndexContents):
-        return _Selection(contents=source)
-    graph = _graph(source)
-    if graph is None:
-        return _Selection(contents=source.contents())
-    if (
-        previous is None
-        or not (prior := store.target(f"analysis/1/{previous}"))
-        or not (root := store.target(f"indexes/1/{previous}"))
-    ):
-        return _Selection(contents=source.contents(), graph=graph)
-    before = INDEX.validate_json(store.read(root))
-    selected = graph.affected(GRAPH.validate_json(store.read(prior)))
+def _kept(
+    store: Store, source: IndexInput, *, previous: Digest | None
+) -> Iterator[tuple[SyncedFilePath, Digest]]:
+    if previous is None:
+        return
     current = source.meta.snapshots()
-    return _Selection(
-        contents=graph.resolve(source, selected=selected),
-        kept=FrozenOrderedDict(
-            (path, digest)
-            for path, digest in before.files.items()
-            if path in current and path not in selected
-        ),
-        graph=graph,
+    before = INDEX.validate_json(store.read(previous))
+    yield from (
+        (path, digest)
+        for path, digest in before.files.items()
+        if path in current
     )
 
 
@@ -368,14 +309,26 @@ def index_for(
             loaded=FrozenOrderedDict(),
         )
     source = contents()
-    selection = _selected(store, source, previous=previous)
+    prior = (
+        store.target(f"indexes/1/{previous}")
+        if previous is not None and isinstance(source, IndexDocuments)
+        else None
+    )
+    selection = (
+        analyze(store, source, previous=previous if prior is not None else None)
+        if isinstance(source, IndexDocuments)
+        else Analysis(contents=source)
+    )
     files = FrozenOrderedDict(_indexed_files(selection.contents))
     nodes = FrozenOrderedDict(
         (path, Object.of(INDEXED.dump_json(file)))
         for path, file in files.items()
     )
-    updated = selection.kept | FrozenOrderedDict(
-        (path, node.id) for path, node in nodes.items()
+    updated = FrozenOrderedDict(
+        chain(
+            _kept(store, source, previous=prior),
+            ((path, node.id) for path, node in nodes.items()),
+        )
     )
     index = Index(
         grammars=" ".join(sorted(indexed_grammars(source.meta))),
@@ -388,6 +341,8 @@ def index_for(
             Update(name=key, expected=None, target=node.id)
             for key, node in roots.items()
         ),
-        objects=chain(nodes.values(), roots.values()),
+        objects=chain(selection.objects, nodes.values(), roots.values()),
     )
-    return Resolved(id=root.id, index=index, loaded=files)
+    return Resolved(
+        id=root.id, index=index, loaded=files, recomputed=selection.recomputed
+    )

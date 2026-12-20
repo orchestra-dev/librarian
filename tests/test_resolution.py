@@ -122,7 +122,7 @@ def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_us
     )
 
 
-def test_changing_a_member_of_a_cycle_reaches_its_callers_once(
+def test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers(
     tmp_path: Path,
 ) -> None:
     recursive = document(
@@ -139,11 +139,8 @@ def test_changing_a_member_of_a_cycle_reaches_its_callers_once(
         UNRELATED,
     )
     updated = _refresh(tmp_path, original, after=after)
-    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
-        "a.py",
-        "b.py",
-        "user.py",
-    ))
+    assert FrozenList(updated.loaded) == ("b.py",)
+    assert not updated.recomputed
 
 
 def test_a_new_inherited_constructor_reaches_an_unchanged_call(
@@ -173,7 +170,6 @@ def test_a_new_inherited_constructor_reaches_an_unchanged_call(
     )
     assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
         "base.py",
-        "child.py",
         "main.py",
     ))
 
@@ -220,7 +216,7 @@ def test_duplicate_documents_resolve_together(tmp_path: Path) -> None:
     ) == FrozenOrderedSet(("a.py", "b.py", "other.py"))
 
 
-def test_an_unnamed_base_cannot_narrow_constructor_lookup(
+def test_an_unnamed_base_still_tracks_the_constructor_lookup(
     tmp_path: Path,
 ) -> None:
     child = "py child/Child#"
@@ -288,3 +284,106 @@ def test_a_type_alias_reaches_implicit_dispatch_by_qualified_module_name(
         "types.py",
         "reader.py",
     ))
+
+
+def test_rebinding_one_of_two_functions_only_resolves_its_own_caller(
+    tmp_path: Path,
+) -> None:
+    other = "py b/side()."
+    callers = document(
+        "a.py",
+        occurrence(BASE, 4, 11, 13),
+        occurrence(other, 8, 11, 12),
+        occurrence(BASE, 4, 11, 13),
+    )
+    provider = document(
+        "b.py",
+        occurrence(BASE, 0, 4, 8, DEFINITION),
+        occurrence(other, 2, 4, 8, DEFINITION),
+    )
+    data = index(callers, provider)
+    source = BASE_SOURCE + b"def side(): return 2\n"
+    before = _source(data, ("a.py", SOURCE), ("b.py", source))
+    after = _source(
+        data, ("a.py", SOURCE), ("b.py", source.replace(b"base", b"cost"))
+    )
+    updated = _refresh(tmp_path, before, after=after)
+    assert FrozenList(updated.recomputed) == ("a.py::f",)
+    assert FrozenList(
+        (str(edge.src), str(edge.dst)) for edge in after.contents().edges
+    ) == (
+        ("a.py::f", "b.py::cost"),
+        ("a.py::ff", "b.py::side"),
+    )
+
+
+def test_a_new_call_reuses_its_sibling_even_when_the_lines_shift(
+    tmp_path: Path,
+) -> None:
+    before = _source(
+        index(document("a.py", occurrence(BASE, 8, 11, 12)), PROVIDER),
+        ("a.py", SOURCE),
+        ("b.py", BASE_SOURCE),
+    )
+    after = _source(
+        index(
+            document(
+                "a.py", occurrence(BASE, 9, 11, 12), occurrence(BASE, 5, 11, 13)
+            ),
+            PROVIDER,
+        ),
+        ("a.py", b"\n" + SOURCE),
+        ("b.py", BASE_SOURCE),
+    )
+    updated = _refresh(tmp_path, before, after=after)
+    assert FrozenList(updated.recomputed) == ("a.py::f",)
+    assert FrozenList(str(edge.src) for edge in after.contents().edges) == (
+        "a.py::ff",
+        "a.py::f",
+    )
+
+
+def test_removing_a_generic_alias_drops_the_implicit_element_method(
+    tmp_path: Path,
+) -> None:
+    module = "scip-python python pkg 1 types/"
+    sequence = "scip-python python python-stdlib 3.12 typing/Sequence#"
+    label = "scip-python python pkg 1 event/Label#"
+    alias = document(
+        "types.py",
+        occurrence(module, 0, 5, 9, DEFINITION),
+        occurrence(sequence, 0, 15, 23),
+    )
+    provider = document(
+        "event.py",
+        occurrence(label, 0, 6, 11, DEFINITION),
+        occurrence(f"{label}__str__().", 1, 8, 15, DEFINITION),
+    )
+    reader = document(
+        "reader.py",
+        occurrence("local 0", 0, 6, 11, DEFINITION),
+        occurrence(module, 0, 13, 17),
+        occurrence(label, 0, 18, 23),
+        occurrence("local 1", 1, 16, 17),
+        occurrence("local 1", 1, 23, 24, DEFINITION),
+        occurrence("local 0", 1, 28, 33),
+    )
+    sources = (
+        ("event.py", b"class Label:\n    def __str__(self): return 'label'\n"),
+        (
+            "reader.py",
+            b"def f(items: Held[Label]):\n    return [str(x) for x in items]\n",
+        ),
+    )
+    before = _source(
+        index(alias, provider, reader),
+        *sources,
+        ("types.py", b"type Held[T] = Sequence[T]\n"),
+    )
+    after = _source(index(provider, reader), *sources)
+    method = symbol("event.py::Label.__str__")
+    assert method in FrozenList(edge.dst for edge in before.contents().edges)
+    assert method not in FrozenList(edge.dst for edge in after.contents().edges)
+    assert FrozenList(_refresh(tmp_path, before, after=after).recomputed) == (
+        "reader.py::f",
+    )
