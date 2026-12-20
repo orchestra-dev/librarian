@@ -6,11 +6,8 @@ lazy from pathlib import PurePath
 from std.collections import FrozenOrderedDict, OrderedMapping
 
 from librarian.core.sync import FileStat
-from librarian.shell.infrastructure.shared.files import (
-    read_optional,
-    resolved,
-    stat_paths,
-)
+from librarian.shell.file_reads import read_paths, stat_paths
+from librarian.shell.infrastructure.shared.files import resolved
 
 
 @final
@@ -30,15 +27,12 @@ class InstalledFiles:
         )
 
     def contents(self, paths: Iterable[str]) -> FrozenOrderedDict[str, bytes]:
-        return FrozenOrderedDict(self._contents(paths))
-
-    def _contents(self, paths: Iterable[str]) -> Iterator[tuple[str, bytes]]:
-        return (
-            (path, data)
+        wanted = FrozenOrderedDict(
+            (path, installed)
             for path in paths
             if (installed := self.files.get(path)) is not None
-            and (data := read_optional(installed)) is not None
         )
+        return FrozenOrderedDict.of(read_paths(wanted))
 
     def mounted(self, target: PurePath) -> str | None:
         installed = resolved(Path(target))

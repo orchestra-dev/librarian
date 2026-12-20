@@ -1,5 +1,5 @@
 from dataclasses import replace
-from os import environ
+from os import environ, utime
 from shutil import copytree, rmtree
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Iterator
@@ -280,7 +280,10 @@ def _where(subject: Subject) -> str:
 
 
 def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
-    keys = _keys(clone, environment)
+    return _labels(_keys(clone, environment))
+
+
+def _labels(keys: Keys) -> Keyed:
     found = keys.unit_keys(_units(keys))
     return FrozenOrderedDict(
         (f"{unit.check.tool.name}:{_where(unit.subject)}", key)
@@ -625,3 +628,26 @@ def test_a_function_local_import_rekeys_only_its_tests(
     checkouts: Checkouts,
 ) -> None:
     assert _tests(_changed(checkouts.used, checkouts.rerun)) == REACHING_SCALE
+
+
+def test_same_size_edits_and_reverts_rekey_even_with_the_original_timestamp(
+    tmp_path: Path,
+) -> None:
+    clone = _cloned(_origin(tmp_path), tmp_path / SHOP)
+    environment = _environment(tmp_path, "used")
+    original = _keys(clone, environment)
+    path = clone / "shop/lazy.py"
+    stat = path.stat()
+    times = (stat.st_atime_ns, stat.st_mtime_ns)
+    source = path.read_text()
+    _ = path.write_text(source.replace("SCALE = 3", "SCALE = 4"))
+    utime(path, ns=times)
+    edited = original.refreshed()
+    assert isinstance(edited, Keys)
+    assert (
+        _tests(_changed(_labels(original), _labels(edited))) == REACHING_SCALE
+    )
+    _ = path.write_text(source)
+    utime(path, ns=times)
+    _committed(Repository(clone), "restore scale")
+    assert _keyed(clone, environment) == _labels(original)

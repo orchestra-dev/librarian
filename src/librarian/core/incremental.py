@@ -166,7 +166,7 @@ def _sources(
 
 
 def revision(
-    data: bytes, *, taken: BuildSources, plan: IndexPlan, context: Digest
+    *, taken: BuildSources, plan: IndexPlan, context: Digest
 ) -> IndexRevision:
     return IndexRevision(
         context=context,
@@ -177,7 +177,6 @@ def revision(
         settings=FrozenOrderedDict(
             (name, blob_id(source)) for name, source in taken.settings.items()
         ),
-        data=content_digest(data),
     )
 
 
@@ -301,7 +300,5 @@ def updated_meta(
             else each
             for each in recorded.files
         ),
-        revision=replace(recorded.revision, data=content_digest(data))
-        if recorded.revision is not None
-        else None,
+        data=content_digest(data),
     )

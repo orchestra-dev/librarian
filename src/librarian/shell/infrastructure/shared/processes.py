@@ -7,14 +7,31 @@ from typing import Final, final
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
 from std.record import record
 from std.result import Ok, value
 
 from librarian.shell.runtime import run
+lazy from librarian.shell.process_environment import ProcessEnvironment
 
 DIAGNOSTIC_FD: Final = 2
+TOOLCHAIN_VARIABLES: Final = FrozenOrderedSet((
+    "PATH",
+    "HOME",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+    "UV_CACHE_DIR",
+    "UV_PYTHON_INSTALL_DIR",
+    "UV_PYTHON_DOWNLOADS",
+    "UV_OFFLINE",
+))
+
+
+@final
+class Inherit(Enum):
+    CALLER = auto()
+    TOOLCHAIN = auto()
 
 
 @final
@@ -30,6 +47,19 @@ class Process:
     cwd: Path
     environment: FrozenOrderedDict[str, str]
     output: ProcessOutput
+    inherit: Inherit = Inherit.CALLER
+
+    def variables(
+        self, caller: ProcessEnvironment
+    ) -> FrozenOrderedDict[str, str]:
+        return (
+            FrozenOrderedDict(
+                (name, value)
+                for name, value in caller.items()
+                if self.inherit is Inherit.CALLER or name in TOOLCHAIN_VARIABLES
+            )
+            | self.environment
+        )
 
     @property
     def stdout(self) -> int:
@@ -45,7 +75,7 @@ async def _start(process: Process) -> Ok[str]:
         *process.arguments,
         cwd=process.cwd,
         stdout=process.stdout,
-        env=FrozenOrderedDict.of(environ) | process.environment,
+        env=process.variables(environ),
     )
     try:
         stdout, _ = await child.communicate()

@@ -46,7 +46,7 @@ lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
-lazy from librarian.shell.application import OutcomeStore
+lazy from librarian.shell.application import OutcomeStore, Tree
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 
@@ -56,10 +56,6 @@ def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
 
 class SyncedGraph(Protocol):
     def synced(self) -> Synced: ...
-
-
-class Tree(Protocol):
-    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
 
 class Application(Protocol):
@@ -167,7 +163,7 @@ class Keys:
                 return failed
 
     def tree_run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
-        return self.application.tree.run()
+        return self.application.tree.run(self.session)
 
     @property
     def key_format(self) -> str:

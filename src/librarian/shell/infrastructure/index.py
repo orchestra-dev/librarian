@@ -15,7 +15,6 @@ from os import (
     devnull,
     environ,
     posix_spawn,
-    stat_result,
     waitpid,
 )
 from pathlib import Path, PurePosixPath
@@ -89,7 +88,6 @@ from librarian.core.indexers import (
     SCIP_TYPESCRIPT,
     TSCONFIG,
     UNNAMED,
-    UV_ENVIRONMENT,
     FailedBuild,
     IndexerPin,
     JavaScript,
@@ -119,26 +117,29 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.core.symbols import Span
+from librarian.shell.file_reads import read_all
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     cache_home,
     ensure_directory,
     ensure_parents,
     open_lock,
-    read_all,
     read_optional,
     resolved,
     stat_optional,
     waiting,
 )
 from librarian.shell.infrastructure.shared.processes import (
+    Inherit,
     Process,
     ProcessOutput,
     Start,
     start_process,
 )
+from librarian.shell.installations import uv_environment
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
+from librarian.shell.tracked_files import file_stamp
 from librarian.shell.version import VERSION
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
 lazy from librarian.core.indexers import (
@@ -407,6 +408,7 @@ class WireIndexMeta:
     commands: Listed[str]
     syntax_errors: Listed[WirePath]
     revision: IndexRevision | None
+    data: Digest | None
     rust_source_version: int = 0
 
     @property
@@ -418,6 +420,7 @@ class WireIndexMeta:
             syntax_errors=self.syntax_errors,
             rust_source_version=self.rust_source_version,
             revision=self.revision,
+            data=self.data,
         )
 
 
@@ -428,6 +431,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         commands=meta.commands,
         syntax_errors=meta.syntax_errors,
         revision=meta.revision,
+        data=meta.data,
         rust_source_version=meta.rust_source_version,
     )
 
@@ -850,7 +854,7 @@ class ProcessIndexer:
             installs=SharedInstalls(path=installs),
             workdir=database.with_name("scip-python"),
             version=VERSION,
-            environment=FrozenOrderedDict(((UV_ENVIRONMENT, str(venv)),)),
+            environment=uv_environment(venv),
         )
 
     def _resolved(self, arguments: OrderedSequence[str]) -> FrozenList[str]:
@@ -867,12 +871,17 @@ class ProcessIndexer:
     def _started(
         self, command: str, *, root: Path, output: ProcessOutput
     ) -> str:
+        arguments = self._resolved(FrozenList(split(command)))
+        program, *_ = arguments
         return self.start(
             Process(
-                arguments=self._resolved(FrozenList(split(command))),
+                arguments=arguments,
                 cwd=root,
                 environment=self.environment,
                 output=output,
+                inherit=Inherit.TOOLCHAIN
+                if program == "uv"
+                else Inherit.CALLER,
             )
         )
 
@@ -1027,8 +1036,32 @@ class ProcessIndexer:
         )
 
 
-def _stat_stamp(found: stat_result) -> str:
-    return f"{found.st_mtime_ns}:{found.st_size}"
+def _index_stamp(path: Path, meta: Path) -> str:
+    data = stat_optional(path)
+    if data is None or not S_ISREG(data.st_mode):
+        return NO_INDEX
+    found = stat_optional(meta)
+    return (
+        f"{file_stamp(found)}:{file_stamp(data)}"
+        if found is not None
+        else NO_INDEX
+    )
+
+
+@lru_cache(maxsize=128)
+def _digest(path: Path, _stamp: str) -> Digest | None:
+    data = read_optional(path)
+    return content_digest(data) if data is not None else None
+
+
+def _matches(path: Path, *, meta: IndexMeta) -> bool:
+    found = stat_optional(path)
+    return (
+        meta.data is not None
+        and found is not None
+        and S_ISREG(found.st_mode)
+        and _digest(path, file_stamp(found)) == meta.data
+    )
 
 
 def dependency_cache(environment: EnvironmentVariables) -> Path:
@@ -1080,16 +1113,14 @@ class DependencyIndexes:
 
     def _current(self, indexed: DependencyIndex) -> IndexMeta | None:
         entry = self._entry(indexed)
-        data = stat_optional(entry / INDEX)
-        if data is None or not S_ISREG(data.st_mode):
-            return None
-        match _decoded(read_optional(entry / META_FILE)):
-            case IndexMeta() as meta if meta.commands == dependency_identity(
-                indexed.dependency
-            ):
-                return meta
-            case _:
-                return None
+        meta = _decoded(read_optional(entry / META_FILE))
+        return (
+            meta
+            if meta is not None
+            and meta.commands == dependency_identity(indexed.dependency)
+            and _matches(entry / INDEX, meta=meta)
+            else None
+        )
 
     def indexed(
         self, dependencies: Iterable[DependencyIndex]
@@ -1101,12 +1132,9 @@ class DependencyIndexes:
         )
 
     def stamp(self, indexed: DependencyIndex) -> str:
-        found = stat_optional(self._entry(indexed) / META_FILE)
-        return (
-            f"{indexed.digest}:{_stat_stamp(found)}"
-            if found is not None
-            else NO_INDEX
-        )
+        entry = self._entry(indexed)
+        stamp = _index_stamp(entry / INDEX, entry / META_FILE)
+        return f"{indexed.digest}:{stamp}"
 
     def mounted(
         self,
@@ -1116,7 +1144,9 @@ class DependencyIndexes:
     ) -> IndexDocuments | None:
         entry = self._entry(indexed)
         match self._current(indexed), read_optional(entry / INDEX):
-            case IndexMeta() as meta, bytes() as data:
+            case IndexMeta() as meta, bytes() as data if (
+                content_digest(data) == meta.data
+            ):
                 return IndexDocuments(
                     documents=FrozenList(
                         mounted(
@@ -1140,11 +1170,6 @@ class DependencyIndexes:
     ) -> bool:
         dependency = indexed.dependency
         entry = self._entry(indexed)
-        meta = index_meta(
-            None,
-            commands=dependency_identity(dependency),
-            sources=_mounted_sources(dependency, sources=sources),
-        )
         with _staging(entry) as work:
             source = work / SOURCE
             raised(run(_stage_sources(source, sources=sources)))
@@ -1158,8 +1183,15 @@ class DependencyIndexes:
                 source=source,
                 output=staging,
             )
-            if isinstance(built, Err):
+            data = None if isinstance(built, Err) else read_optional(staging)
+            if data is None:
                 return False
+            meta = index_meta(
+                None,
+                commands=dependency_identity(dependency),
+                sources=_mounted_sources(dependency, sources=sources),
+                data=data,
+            )
             written = work / META_FILE
             raised(
                 run(write_bytes(written, META.dump_json(wire_index_meta(meta))))
@@ -1295,12 +1327,12 @@ class _Job:
             recorded.revision,
             narrowed(self.plan, taken=self.taken, recorded=recorded),
         ):
-            case IndexRevision() as basis, IndexPlan() as plan:
+            case IndexRevision(), IndexPlan() as plan:
                 pass
             case _:
                 return None
         previous = read_optional(path)
-        if previous is None or content_digest(previous) != basis.data:
+        if previous is None or content_digest(previous) != recorded.data:
             return None
         patch = self._output(plan, staging=staging.with_suffix(".partial"))
         if patch is None:
@@ -1326,14 +1358,13 @@ class _Job:
                 for path, source in self.taken.sources.items()
                 if path in indexed or PurePosixPath(path).name == "Cargo.toml"
             ),
-            errors=syntax_errors(decoded.value),
+            data=data,
             rust_source_version=rust_source_version(plan.commands),
         )
         return replace(
             meta,
-            revision=revision(
-                data, taken=self.taken, plan=plan, context=self.context
-            )
+            syntax_errors=FrozenList(syntax_errors(decoded.value)),
+            revision=revision(taken=self.taken, plan=plan, context=self.context)
             if self.context is not None
             else None,
         )
@@ -1417,26 +1448,24 @@ class IndexFiles:
         )
 
     def stamp(self) -> str:
-        found = stat_optional(self.paths.meta_path)
-        if found is None or not self.path.exists():
+        stamp = _index_stamp(self.path, self.paths.meta_path)
+        if stamp == NO_INDEX:
             return NO_INDEX
         return STAMP_SEPARATOR.join((
-            _stat_stamp(found),
+            stamp,
             *map(self.cache.stamp, self._dependencies()),
         ))
 
-    def _recorded(self) -> IndexMeta | None:
-        return self._read_meta(read_optional(self.paths.meta_path))
-
     def meta(self) -> IndexMeta:
-        match self._recorded():
-            case None:
-                return NO_CONTENTS.meta
-            case recorded:
-                return recorded
+        return self.built() or NO_CONTENTS.meta
 
     def built(self) -> IndexMeta | None:
-        return None if self.stamp() == NO_INDEX else self._recorded()
+        meta = self._read_meta(read_optional(self.paths.meta_path))
+        return (
+            meta
+            if meta is not None and _matches(self.path, meta=meta)
+            else None
+        )
 
     def last_build(self) -> Build | None:
         return _failed(read_optional(self.paths.failed_path)) or self.built()
@@ -1471,8 +1500,14 @@ class IndexFiles:
         data = read_optional(self.path)
         if data is None:
             return NO_CONTENTS
+        payload = read_optional(self.paths.meta_path)
+        meta = self._read_meta(payload)
+        if payload is not None and (
+            meta is None or meta.data != content_digest(data)
+        ):
+            return NO_CONTENTS
         return self._read_index(
-            data, meta=self.meta(), decode=decode
+            data, meta=meta or NO_CONTENTS.meta, decode=decode
         ).contents()
 
     def _read_index(
@@ -1613,6 +1648,11 @@ class IndexFiles:
         indexer: Indexer,
         taken: BuildSources,
     ) -> Build:
+        inputs = taken.sources | taken.settings
+        if read_all(root, inputs) != inputs:
+            return self._failure(
+                FailedBuild(commit=taken.commit, commands=plan.commands)
+            )
         mounted = self._mounted(root, indexer=indexer, taken=taken)
         job = _Job(
             root=root,

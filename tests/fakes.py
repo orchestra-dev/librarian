@@ -49,6 +49,7 @@ from librarian.core.sync import (
     SyncReport,
     WorktreeStatus,
     parsed,
+    to_read,
 )
 from librarian.core.tree import (
     Fault,
@@ -264,7 +265,12 @@ class FakeTree:
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
-    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
+    def indexing(self) -> AbstractContextManager[TreeSync | EnvironmentFailed]:
+        return nullcontext(self.synced())
+
+    def run(
+        self, _snapshot: Snapshot, /
+    ) -> AbstractContextManager[TreeRun | Unrunnable]:
         return nullcontext(self.failed)
 
     def installed(self) -> FrozenList[Installed]:
@@ -488,13 +494,14 @@ class FakeWorktree:
     def status(self) -> WorktreeStatus:
         staged = self._staged
         return WorktreeStatus(
+            tracked=FrozenOrderedSet(staged),
             untracked=FrozenOrderedSet(
                 path for path in self._files if path not in staged
             ),
-            edited=FrozenOrderedSet(
-                path
+            unchanged=FrozenOrderedDict(
+                (path, blob_id(data))
                 for path, data in staged.items()
-                if self._files.get(path) != data
+                if self._files.get(path) == data
             ),
         )
 
@@ -538,7 +545,7 @@ class FakeWorktree:
                 digest := _digest(
                     (
                         self._files
-                        if str(node.path) in status.edited
+                        if str(node.path) not in status.unchanged
                         else self._staged
                     ).get(str(node.path))
                 )
@@ -697,13 +704,9 @@ class FakeGraph:
         return True
 
     def stale(
-        self, present: OrderedMapping[str, FileStat]
+        self, present: OrderedMapping[str, FileStat], *, status: WorktreeStatus
     ) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict(
-            (path, stat)
-            for path, stat in present.items()
-            if (known := self._files.get(path)) is None or known.stat != stat
-        )
+        return to_read(self._files, present=present, status=status)
 
     def store(
         self,

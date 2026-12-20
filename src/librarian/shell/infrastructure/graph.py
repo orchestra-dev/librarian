@@ -121,7 +121,12 @@ lazy from librarian.core.recordings import (
     Recording,
 )
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import FileStat, ParsedFile, ReadFile
+lazy from librarian.core.sync import (
+    FileStat,
+    ParsedFile,
+    ReadFile,
+    WorktreeStatus,
+)
 
 SCHEMA_VERSION: Final = "25"
 FIXTURE_NAMES: Final = "fixture_names"
@@ -1588,10 +1593,13 @@ class GraphStore:
         return True
 
     def stale(
-        self, present: OrderedMapping[str, FileStat]
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus | None = None,
     ) -> OrderedMapping[str, FileStat]:
         with connect(self.path) as db:
-            return to_read(_stored(db), present=present)
+            return to_read(_stored(db), present=present, status=status)
 
     def store(
         self,

@@ -3,10 +3,11 @@
 A change to one function can break a test three packages away and leave the function next to it untouched. Librarian's goal is to show that relationship for any language whose tools can resolve it, and to explain which previous checks still count.
 
 ## The codebase as a graph
-
-[Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) identifies definitions by content, including references to other definitions. Names point to those definitions. Librarian reconstructs dependencies from a checkout that people edit with their existing tools. Git and the language still decide what the source means.
+[Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) identifies definitions by content, including references to other definitions. Names point to those definitions. Librarian reconstructs dependencies from a checkout that people edit with their existing tools. Each language's rules and build settings determine what a reference means.
 
 A path and a qualified name tell us where to find a symbol. A digest tells us which version of a particular aspect we read. An interface check can depend on a signature while a test depends on the implementation. A move can matter when the program observes a path or resolves an import differently.
+
+Librarian should define version identity and ancestry. Moving a history between Git and SQLite should preserve the exact source, the dependency graph for each build and the parents of each revision. A revert creates a new revision that can point to an earlier graph. Reanalysing the same source with a different compiler can produce a different graph.
 
 The graph must account for what the code reads outside definitions. A test can depend on a fixture, a setting, a data file, or the absence of a file that would take precedence in a search. A useful view lets a reader follow any of those facts to the work that depends on it.
 
@@ -26,5 +27,4 @@ Each language earns finer reuse as its analysis improves. Start with a whole pac
 
 Judge changes against fresh runs. A different result under the same key is a correctness failure. Measure the time spent indexing, computing keys and running checks together. A narrower dependency set pays off only if it saves work overall.
 
-## Where these decisions live
 The [core](src/librarian/core) selects inputs and computes keys without I/O. The [application](src/librarian/shell/application.py) coordinates the stores for the checkout, graph, index, holds and outcomes. The [interfaces](src/librarian/shell/interfaces) expose those operations to tools and people.

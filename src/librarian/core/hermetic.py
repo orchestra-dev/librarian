@@ -1,3 +1,4 @@
+from enum import Enum, auto
 from pathlib import PurePosixPath
 from typing import Final, final
 
@@ -40,10 +41,18 @@ class TreeRun:
     environment: FrozenOrderedDict[str, str]
 
 
+class PreparationFailure(Enum):
+    SYNC = auto()
+    FILES_CHANGED = auto()
+    INTERPRETER_CHANGED = auto()
+    DEPENDENCIES_CHANGED = auto()
+
+
 @final
 @record
 class EnvironmentFailed:
     command: FrozenList[str]
+    reason: PreparationFailure = PreparationFailure.SYNC
 
 
 type Unrunnable = EnvironmentFailed
