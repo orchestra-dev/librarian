@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from dataclasses import field, replace
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import lru_cache, partial
-from hashlib import sha256
 from itertools import chain
 from logging import getLogger
 from os import (
@@ -106,15 +105,18 @@ from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
+    DocumentVersion,
     IndexContents,
+    IndexDocuments,
     IndexerPin,
+    IndexInput,
     IndexMeta,
     decode_index,
     document,
     document_blobs,
     index_meta,
     indexable,
-    scip_edges,
+    resolved_contents,
     syntax_errors,
     unchanged,
 )
@@ -164,6 +166,7 @@ lazy from librarian.core.indexers import (
 lazy from librarian.core.keys import Version
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
+type VersionReader = Callable[[bytes], Iterator[DocumentVersion]]
 
 DOCUMENT: Final = TypeAdapter(Document)
 PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
@@ -196,9 +199,8 @@ def _validated_document(db: Connection, *, digest: bytes) -> Document | None:
 
 
 def _read_document(
-    data: bytes, *, db: Connection, decode: DocumentReader
+    data: bytes, *, db: Connection, decode: DocumentReader, digest: bytes
 ) -> Decoded[Document]:
-    digest = sha256(data).digest()
     _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", (digest,))
     if cached := _cached_document(db, digest=digest):
         return Ok(cached)
@@ -362,8 +364,22 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
             assert_never(decoded)
 
 
-def _documents(data: bytes, *, read: DocumentReader) -> Iterator[Document]:
-    return (unwrapped(read(blob)) for blob in unwrapped(document_blobs(data)))
+def document_versions(
+    data: bytes,
+    *,
+    decode: DocumentReader = document,
+    db: Connection | None = None,
+) -> Iterator[DocumentVersion]:
+    for blob in unwrapped(document_blobs(data)):
+        digest = content_digest(blob)
+        decoded = (
+            _read_document(
+                blob, db=db, decode=decode, digest=bytes.fromhex(digest)
+            )
+            if db is not None
+            else decode(blob)
+        )
+        yield DocumentVersion(document=unwrapped(decoded), digest=digest)
 
 
 @contextmanager
@@ -1015,18 +1031,6 @@ def _mounted_sources(
 
 @final
 @record
-class IndexDocuments:
-    documents: FrozenList[Document]
-    meta: IndexMeta
-
-    def contents(self) -> IndexContents:
-        return IndexContents(
-            edges=scip_edges(self.documents, meta=self.meta), meta=self.meta
-        )
-
-
-@final
-@record
 class DependencyIndexes:
     path: Path
 
@@ -1069,7 +1073,7 @@ class DependencyIndexes:
         self,
         indexed: DependencyIndex,
         *,
-        read: DocumentReader = document,
+        read: VersionReader,
     ) -> IndexDocuments | None:
         entry = self._entry(indexed)
         match self._current(indexed), read_optional(entry / INDEX):
@@ -1077,9 +1081,9 @@ class DependencyIndexes:
                 content_digest(data) == meta.data
             ):
                 return IndexDocuments(
-                    documents=FrozenList(
+                    versions=FrozenList(
                         mounted(
-                            FrozenList(_documents(data, read=read)),
+                            FrozenList(read(data)),
                             dependency=indexed.dependency,
                         )
                     ),
@@ -1296,7 +1300,10 @@ class _Job:
 class IndexView:
     stamp: str
     dependencies: FrozenList[Dependency]
-    contents: Callable[[], IndexContents]
+    load: Callable[[], IndexInput]
+
+    def contents(self) -> IndexContents:
+        return resolved_contents(self.load())
 
 
 @final
@@ -1379,7 +1386,7 @@ class IndexFiles:
                 if data is not None
                 else NO_INDEX,
                 dependencies=FrozenList(),
-                contents=partial(self._supplied, data, decode=decode),
+                load=partial(self._supplied, data, decode=decode),
             )
         return IndexView(
             stamp=STAMP_SEPARATOR.join((
@@ -1389,7 +1396,9 @@ class IndexFiles:
             dependencies=FrozenList(
                 each.dependency for each in found.dependencies
             ),
-            contents=partial(self._contents, found, decode=decode),
+            load=partial(
+                self._read_index, found.data, analysis=found, decode=decode
+            ),
         )
 
     def built(self) -> IndexMeta | None:
@@ -1427,17 +1436,10 @@ class IndexFiles:
 
     def _supplied(
         self, data: bytes | None, *, decode: DocumentReader
-    ) -> IndexContents:
+    ) -> IndexInput:
         if data is None:
             return NO_CONTENTS
-        return self._read_index(data, analysis=None, decode=decode).contents()
-
-    def _contents(
-        self, analysis: Analysis, *, decode: DocumentReader
-    ) -> IndexContents:
-        return self._read_index(
-            analysis.data, analysis=analysis, decode=decode
-        ).contents()
+        return self._read_index(data, analysis=None, decode=decode)
 
     def _read_index(
         self, data: bytes, *, analysis: Analysis | None, decode: DocumentReader
@@ -1456,7 +1458,11 @@ class IndexFiles:
                 self.documents_db,
                 loaded.error,
             )
-        return self._load_documents(data, analysis=analysis, read=decode)
+        return self._load_documents(
+            data,
+            analysis=analysis,
+            read=partial(document_versions, decode=decode),
+        )
 
     @catching(DatabaseError)
     def _load_cached_documents(
@@ -1475,7 +1481,7 @@ class IndexFiles:
             loaded = self._load_documents(
                 data,
                 analysis=analysis,
-                read=partial(_read_document, db=db, decode=decode),
+                read=partial(document_versions, db=db, decode=decode),
             )
             _ = db.execute(
                 "DELETE FROM scip_documents_v2 WHERE digest NOT IN (SELECT digest FROM used)"
@@ -1483,7 +1489,7 @@ class IndexFiles:
             return loaded
 
     def _load_documents(
-        self, data: bytes, *, analysis: Analysis | None, read: DocumentReader
+        self, data: bytes, *, analysis: Analysis | None, read: VersionReader
     ) -> IndexDocuments:
         meta = analysis.meta if analysis is not None else NO_CONTENTS.meta
         found = FrozenList(
@@ -1493,12 +1499,12 @@ class IndexFiles:
             )
             if (each := self.cache.mounted(indexed, read=read)) is not None
         )
-        documents = FrozenList((
-            *_documents(data, read=read),
-            *(doc for each in found for doc in each.documents),
+        versions = FrozenList((
+            *read(data),
+            *(version for each in found for version in each.versions),
         ))
         return IndexDocuments(
-            documents=documents,
+            versions=versions,
             meta=merged(meta, mounted=FrozenList(each.meta for each in found)),
         )
 

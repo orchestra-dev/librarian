@@ -40,6 +40,7 @@ from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
 from librarian.core.outcomes import agreed
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
+from librarian.core.scip import resolved_contents
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
@@ -92,7 +93,7 @@ lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Since
-lazy from librarian.core.scip import IndexContents, IndexMeta
+lazy from librarian.core.scip import IndexContents, IndexInput, IndexMeta
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
@@ -727,12 +728,12 @@ class FakeGraph:
         )
 
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexContents]
+        self, stamp: str, *, contents: Callable[[], IndexInput]
     ) -> bool:
         if self._stamp == stamp:
             return False
         self._stamp = stamp
-        self._edges = contents().edges
+        self._edges = resolved_contents(contents()).edges
         return True
 
     def stale(
@@ -1003,7 +1004,7 @@ class FakeIndex:
         return IndexView(
             stamp=self.stamped,
             dependencies=self.mounted,
-            contents=self.contents,
+            load=self.contents,
         )
 
     def mounted_dependencies(self) -> Iterator[Dependency]:

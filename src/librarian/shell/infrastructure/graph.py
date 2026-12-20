@@ -52,7 +52,7 @@ from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.scip import (
-    IndexContents,
+    IndexInput,
     SymbolHashes,
     exact_symbols,
     links_by_name,
@@ -1327,14 +1327,19 @@ class GraphStore:
         return cls(path=database, nodes=path.with_stem(f"{path.stem}.nodes"))
 
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexContents]
+        self, stamp: str, *, contents: Callable[[], IndexInput]
     ) -> bool:
         with connect(self.path) as db:
             if SCHEMA.get(db, key="stamp") == stamp:
                 return False
         with transaction(self.path) as db, connect(self.nodes) as objects:
             store = SQLiteHistory(db=objects)
-            resolved = index_for(store, stamp, contents=contents)
+            resolved = index_for(
+                store,
+                stamp,
+                contents=contents,
+                previous=SCHEMA.get(db, key="stamp"),
+            )
             _replace_index(db, store=store, resolved=resolved)
             SCHEMA.set(db, key="stamp", value=stamp)
             SCHEMA.set(db, key="index_root", value=resolved.id)

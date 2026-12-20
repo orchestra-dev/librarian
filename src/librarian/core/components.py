@@ -11,12 +11,11 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
-    OrderedSet,
     grouped,
 )
 from std.record import record
 
-from librarian.core.closures import reachable
+from librarian.core.closures import connected
 from librarian.core.grouping import group
 from librarian.core.keys import Key
 
@@ -303,15 +302,6 @@ def callers_of[K](
     )
 
 
-def _affected[K](
-    changed: OrderedSet[K], *, callers: OrderedMapping[K, FrozenOrderedSet[K]]
-) -> OrderedSet[K]:
-    def users(node: K) -> FrozenOrderedSet[K]:
-        return callers.get(node, FrozenOrderedSet[K]())
-
-    return FrozenOrderedSet(node for node, _ in reachable(changed, links=users))
-
-
 def versions[K](
     links: OrderedMapping[K, FrozenOrderedSet[K]],
     *,
@@ -343,7 +333,7 @@ def versions[K](
     if not changed and len(edges) == len(previous.edges):
         return previous
     callers = previous.callers if previous.edges == edges else callers_of(edges)
-    affected = _affected(changed, callers=callers)
+    affected = connected(changed, edges=callers)
     kept = FrozenOrderedDict(
         (node, digest)
         for node, digest in previous.digests.items()

@@ -248,7 +248,7 @@ lazy from librarian.core.recordings import (
     started,
 )
 lazy from librarian.core.resync import ChangedRows
-lazy from librarian.core.scip import IndexContents, IndexMeta
+lazy from librarian.core.scip import IndexInput, IndexMeta
 lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import ConfigValue, SettingDigests
 lazy from librarian.core.sync import (
@@ -436,7 +436,7 @@ class Holds(Protocol):
 
 class SymbolGraph(Protocol):
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexContents]
+        self, stamp: str, *, contents: Callable[[], IndexInput]
     ) -> bool: ...
 
     def stale(
@@ -767,7 +767,7 @@ class Librarian:
 
     def _refreshed(self, status: WorktreeStatus) -> Refresh:
         view = self.index.view()
-        reindexed = self.graph.load_index(view.stamp, contents=view.contents)
+        reindexed = self.graph.load_index(view.stamp, contents=view.load)
         checkout = self.checkout
         mounted = InstalledFiles(view.dependencies)
         paths = checkout.tracked_files(status=status)

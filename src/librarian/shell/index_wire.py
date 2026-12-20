@@ -23,7 +23,12 @@ from librarian.core.implicit import (
 )
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
-from librarian.core.scip import IndexerPin, IndexMeta, IndexRevision, Snapshot
+from librarian.core.scip import (
+    IndexerPin,
+    IndexMeta,
+    IndexRevision,
+    Snapshot,
+)
 from librarian.core.symbols import Span
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
 
@@ -170,7 +175,7 @@ class WireSnapshot:
         )
 
 
-def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
+def wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
     return WireSnapshot(
         path=snapshot.path,
         hash=snapshot.hash,
@@ -257,7 +262,7 @@ class WireIndexMeta:
 def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
     return WireIndexMeta(
         commit=meta.commit,
-        files=FrozenList(map(_wire_snapshot, meta.files)),
+        files=FrozenList(map(wire_snapshot, meta.files)),
         commands=meta.commands,
         syntax_errors=meta.syntax_errors,
         revision=meta.revision,
@@ -266,6 +271,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
     )
 
 
+SNAPSHOT: Final = TypeAdapter(WireSnapshot)
 META: Final = TypeAdapter(WireIndexMeta)
 type WireDependencies = Listed[WireDependencyIndex]
 DEPENDENCIES: Final = TypeAdapter[WireDependencies](WireDependencies)

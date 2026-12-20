@@ -1017,41 +1017,28 @@ def _defined(
     )
 
 
-def _declared_implementations(
-    documents: OrderedSequence[Document],
-    *,
-    defined: OrderedMapping[str, Target],
-) -> OrderedSequence[tuple[Target, Target]]:
-    return FrozenList(
-        (implementer, implemented)
-        for doc in documents
-        for pair in doc.implementations
-        if (implementer := defined.get(pair.implementer)) is not None
-        and (implemented := defined.get(pair.implemented)) is not None
-    )
-
-
-def _rust_implementations(
-    defined: OrderedMapping[str, Target],
-) -> OrderedSequence[tuple[Target, Target]]:
+def rust_implementations(
+    symbols: OrderedSequence[str],
+) -> Iterator[Implementation]:
     methods = group(
         FrozenList(
             (match.groups(), symbol)
-            for symbol in defined
+            for symbol in symbols
             if (match := METHOD.search(symbol)) is not None
         )
     )
-    return FrozenList(
-        (implementer, implemented)
-        for symbol, implementer in defined.items()
+    return (
+        Implementation(implementer=symbol, implemented=target)
+        for symbol in symbols
         if (match := RUST_TRAIT_IMPL.search(symbol)) is not None
         for target in methods.get(match.groups(), ())
-        if (implemented := defined.get(target)) is not None
     )
 
 
 def _implementation_edges(
-    pairs: OrderedSequence[tuple[Target, Target]],
+    pairs: Iterable[Implementation],
+    *,
+    defined: OrderedMapping[str, Target],
 ) -> OrderedSequence[Edge]:
     return FrozenList(
         Edge(
@@ -1060,7 +1047,9 @@ def _implementation_edges(
             kind=EdgeKind.IMPLEMENTS,
             path=implementer.id.path,
         )
-        for implementer, implemented in pairs
+        for pair in pairs
+        if (implementer := defined.get(pair.implementer)) is not None
+        and (implemented := defined.get(pair.implemented)) is not None
     )
 
 
@@ -1259,7 +1248,7 @@ def _classes(
     )
 
 
-def _scoped(found: Occurrence, *, path: str) -> str:
+def scoped(found: Occurrence, *, path: str) -> str:
     if found.symbol.startswith(LOCAL):
         return f"{found.symbol} {path}"
     return found.symbol
@@ -1274,7 +1263,7 @@ def _spans(doc: Document, *, role: OccurrenceRole) -> OrderedMapping[Span, str]:
     return FrozenOrderedDict(
         (
             Span(start=found.start, end=found.end),
-            _scoped(found, path=doc.relative_path),
+            scoped(found, path=doc.relative_path),
         )
         for found in doc.occurrences
         if found.is_definition == (role is OccurrenceRole.DEFINITION)
@@ -1438,6 +1427,10 @@ def type_key(ref: TypeRef, *, names: Names, classes: Classes) -> str | None:
     cls = classes.constructed(symbol)
     if cls is not None:
         return cls
+    return module_member(symbol, ref=ref)
+
+
+def module_member(symbol: str, *, ref: TypeRef) -> str | None:
     module = module_name(symbol)
     return f"{module}.{ref.text}" if module is not None else None
 
@@ -1684,6 +1677,7 @@ def _typed_edges(
     *,
     containers: OrderedMapping[str, Container],
     classes: Classes,
+    selected: OrderedSet[str],
 ) -> FrozenList[Edge]:
     found = FrozenList(
         (container, names_of(doc))
@@ -1702,6 +1696,7 @@ def _typed_edges(
                 container, names=names, types=types, classes=classes
             )
             for container, names in found
+            if str(container.path) in selected
         )
     )
 
@@ -1767,10 +1762,44 @@ NO_CONTENTS: Final = IndexContents(
 )
 
 
+@final
+@record
+class DocumentVersion:
+    document: Document
+    digest: Digest
+
+
+@final
+@record
+class IndexDocuments:
+    versions: FrozenList[DocumentVersion]
+    meta: IndexMeta
+
+    @property
+    def documents(self) -> OrderedSequence[Document]:
+        return FrozenList(version.document for version in self.versions)
+
+    def contents(self) -> IndexContents:
+        return IndexContents(
+            edges=scip_edges(self.documents, meta=self.meta), meta=self.meta
+        )
+
+
+type IndexInput = IndexDocuments | IndexContents
+
+
+def resolved_contents(source: IndexInput) -> IndexContents:
+    return source.contents() if isinstance(source, IndexDocuments) else source
+
+
 def scip_edges(
-    documents: OrderedSequence[Document], *, meta: IndexMeta
+    documents: OrderedSequence[Document],
+    *,
+    meta: IndexMeta,
+    selected: OrderedSet[str] | None = None,
 ) -> FrozenList[Edge]:
     containers = _containers(documents, snapshots=meta.snapshots())
+    wanted = selected if selected is not None else FrozenOrderedSet(containers)
     defined = _defined(documents, containers=containers)
     classes = _classes(documents, defined=defined)
     referable = Referable(
@@ -1779,12 +1808,22 @@ def scip_edges(
             _aliases(documents, containers=containers)
         ),
     )
-    edges = chain(
-        _implementation_edges(
-            _declared_implementations(documents, defined=defined)
+    implementations = _implementation_edges(
+        chain(
+            (pair for doc in documents for pair in doc.implementations),
+            rust_implementations(FrozenList(defined)),
         ),
-        _implementation_edges(_rust_implementations(defined)),
-        _reference_edges(documents, containers=containers, referable=referable),
-        _typed_edges(documents, containers=containers, classes=classes),
+        defined=defined,
+    )
+    edges = chain(
+        (edge for edge in implementations if str(edge.src.path) in wanted),
+        _reference_edges(
+            FrozenList(doc for doc in documents if doc.relative_path in wanted),
+            containers=containers,
+            referable=referable,
+        ),
+        _typed_edges(
+            documents, containers=containers, classes=classes, selected=wanted
+        ),
     )
     return FrozenList(_signature_first(edge for edge in edges if _kept(edge)))
