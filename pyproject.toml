@@ -125,6 +125,7 @@ interfaces = [
     "librarian.core.dependency_graph",
     "librarian.core.digests",
     "librarian.core.holds",
+    "librarian.shell.history",
     "librarian.shell.interfaces.digests",
     "librarian.shell.interfaces.library",
     "librarian.shell.python_symbols",

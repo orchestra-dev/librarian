@@ -59,6 +59,7 @@ from librarian.shell.application import Librarian, affected, saved_inventory
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.explanations import (
     CheckExplanation,
@@ -85,7 +86,15 @@ lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
 lazy from librarian.shell.application import OutcomeStore, Tree
+lazy from librarian.shell.history import (
+    Advance,
+    HistoricalView,
+    History,
+    Observation,
+    RevisionInfo,
+)
 lazy from librarian.shell.process_environment import EnvironmentVariables
+lazy from librarian.shell.tracked_files import source_files
 
 
 def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
@@ -229,6 +238,24 @@ class Keys:
                 )
             case failed:
                 return failed
+
+    def record_revision(
+        self,
+        history: History,
+        *,
+        root: Path,
+        advance: Advance,
+        info: RevisionInfo,
+        context: str,
+    ) -> Digest:
+        return history.record(
+            advance,
+            info=info,
+            files=source_files(root, self.session.project_files),
+            observation=Observation(
+                context=context, snapshot=self.session, plan=self.index_plan
+            ),
+        )
 
     def tree_run(
         self, *, profile: PytestProfile = TRACKED_PYTEST
@@ -478,7 +505,7 @@ class PytestRunner:
 
 
 def dependencies(
-    session: Keys,
+    session: Keys | HistoricalView,
     units: Iterable[Unit],
     *,
     annotations: Annotations = NO_ANNOTATIONS,

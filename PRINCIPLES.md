@@ -8,7 +8,7 @@ A change to one function can break a test three packages away and leave the func
 
 A path and a qualified name locate a symbol. A digest identifies the version of the aspect a check reads. An interface check can depend on a signature while a test depends on the body. A move can redirect an import. Mutually recursive definitions share a group fingerprint. A caller still depends on which member it calls.
 
-Today Librarian requires a Git checkout. In [the design for portable history](https://github.com/orchestra-dev/librarian/issues/315), a revision records the source tree and its parents. The same revision can have several analyses because build settings, installed dependencies and tools can change what a reference means. A revert creates a new revision that can reuse an earlier analysis when all its inputs match. Checking those inputs should leave the working graph untouched. Refresh builds the graph from the selected analysis and the current files.
+A branch names the latest recorded revision. Each revision keeps the exact source, ordered parents, author and message. Editing a definition creates a new version for it and its resolved callers. Removing a name leaves older views intact. A revert creates a revision that can point back to the original source and graph. [History](src/librarian/shell/history.py) stores the same objects in SQLite or under the Git ref refs/librarian/history. The working index can be rebuilt independently. Each source tree can have several analyses when build settings, installed dependencies or tools change what a reference means. Every view keeps its own coverage and unresolved references.
 
 ## When a result still counts
 
