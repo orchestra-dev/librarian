@@ -1,10 +1,12 @@
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from itertools import accumulate, chain, islice
+from shlex import join
 from typing import NewType, final, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
+    FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedSequence,
     grouped,
@@ -14,7 +16,12 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.diff import BodyChanged, SignatureChanged, change_label
 from librarian.core.edges import Evidence, of_kinds
-from librarian.core.graph import affected_tests, nearest_first
+from librarian.core.graph import nearest_first
+from librarian.core.inventory import (
+    NO_COLLECTION,
+    InventoryReport,
+    InventoryStatus,
+)
 from librarian.core.symbols import File, kind_of
 from librarian.core.tree import ROOT, RepoPath
 lazy from librarian.core.diff import Change
@@ -32,6 +39,10 @@ class CodeMap:
     changes: FrozenList[Change]
     impact: Impact
     unmapped: FrozenList[str] = FrozenList()
+    test_units: FrozenOrderedDict[SymbolId, FrozenList[str]] = (
+        FrozenOrderedDict()
+    )
+    candidates: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
 
 
 @final
@@ -49,9 +60,10 @@ MapSymbolId = NewType("MapSymbolId", str)
 MapFile = NewType("MapFile", str)
 
 
-class MapRole(Enum):
+class MapRole(StrEnum):
     CODE = auto()
-    TEST = auto()
+    CONFIRMED_TEST = auto()
+    TEST_CANDIDATE = auto()
 
 
 class MapLink(Enum):
@@ -76,9 +88,7 @@ class MapSymbol:
     kind: str
     role: MapRole
 
-    @property
-    def test(self) -> bool:
-        return self.role is MapRole.TEST
+    cases: FrozenList[str] = FrozenList()
 
 
 @final
@@ -119,6 +129,8 @@ class MapData:
     dependents: FrozenList[MapHop]
     tests: FrozenList[str]
     unmapped: FrozenList[str] = FrozenList()
+    candidates: FrozenList[str] = FrozenList()
+    collection: InventoryReport = NO_COLLECTION
 
 
 def _group(path: RepoPath) -> MapGroup:
@@ -166,17 +178,25 @@ def code_edges(
     )
 
 
-def _symbols(symbols: OrderedSequence[Symbol]) -> Iterator[MapSymbol]:
-    tests = FrozenOrderedSet(affected_tests(symbols))
+def _role(symbol: SymbolId, *, codemap: CodeMap) -> MapRole:
+    if symbol in codemap.test_units:
+        return MapRole.CONFIRMED_TEST
+    return (
+        MapRole.TEST_CANDIDATE if symbol in codemap.candidates else MapRole.CODE
+    )
+
+
+def _symbols(codemap: CodeMap) -> Iterator[MapSymbol]:
     return (
         MapSymbol(
             id=MapSymbolId(str(symbol.id)),
             name=str(symbol.id.qualname),
             file=MapFile(str(symbol.id.path)),
             kind=kind_of(symbol).value,
-            role=MapRole.TEST if symbol.id in tests else MapRole.CODE,
+            role=_role(symbol.id, codemap=codemap),
+            cases=codemap.test_units.get(symbol.id, FrozenList()),
         )
-        for symbol in symbols
+        for symbol in codemap.symbols
     )
 
 
@@ -225,7 +245,7 @@ def map_data(codemap: CodeMap) -> MapData:
     return MapData(
         base=codemap.base,
         groups=groups(files),
-        symbols=FrozenList(_symbols(symbols)),
+        symbols=FrozenList(_symbols(codemap)),
         edges=FrozenList(map_edges(drawn_edges(symbols, edges=codemap.edges))),
         changes=FrozenList(
             MapChange(symbol=str(change.symbol_id), kind=change_label(change))
@@ -234,6 +254,8 @@ def map_data(codemap: CodeMap) -> MapData:
         dependents=FrozenList(_dependents(codemap.impact)),
         tests=FrozenList(str(test) for test in codemap.impact.tests),
         unmapped=codemap.unmapped,
+        candidates=FrozenList(map(str, codemap.impact.candidates)),
+        collection=codemap.impact.collection,
     )
 
 
@@ -305,17 +327,43 @@ def _impact(codemap: CodeMap) -> str:
             ),
         ),
         _section(
-            "Tests linked to changed symbols",
-            entries=FrozenList(_code(str(test)) for test in impact.tests),
+            "Confirmed tests linked to changed symbols",
+            entries=FrozenList(
+                f"{_code(str(test))} ({len(cases)} cases)"
+                for test, cases in impact.tests.items()
+            ),
+        ),
+        _section(
+            "Test candidates linked to changed symbols",
+            entries=FrozenList(_code(str(test)) for test in impact.candidates),
         ),
         _unmapped(codemap.unmapped),
     ))
 
 
+def _collection(report: InventoryReport) -> str:
+    status = f"\nPytest collection {report.status.value}."
+    counts = (
+        f" {report.case_count} cases, {report.function_count} function units, {report.unmapped_count} unmapped cases."
+        if report.status in {InventoryStatus.COMPLETE, InventoryStatus.PARTIAL}
+        else ""
+    )
+    invocation = report.invocation
+    if not invocation.directory:
+        return f"{status}{counts}\n"
+    command = _code(join(("pytest", *invocation.arguments)))
+    directory = _code(invocation.directory)
+    version = _code(invocation.version)
+    return (
+        f"{status}{counts}\n\n{command} from {directory} (pytest {version}).\n"
+    )
+
+
 def summary(codemap: CodeMap) -> str:
     header = f"## {title(codemap.base)}\n\n{_counts(codemap)}"
+    collected = header + _collection(codemap.impact.collection)
     match codemap.base:
         case None:
-            return header
+            return collected
         case _:
-            return header + _impact(codemap)
+            return collected + _impact(codemap)

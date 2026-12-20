@@ -220,14 +220,18 @@ def test_gate_without_notify_asks_for_none() -> None:
 def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
     application = FakeApplication(codemapped=CHANGED_MAP)
     assert _run(application, QUIET, "map") == OK
-    assert application.log.calls == FrozenList((call("codemap", None),))
+    assert application.log.calls == FrozenList((
+        call("codemap", None, "default"),
+    ))
     assert capsys.readouterr().out == page(CHANGED_MAP)
 
 
 def test_map_marks_changes_since_the_base() -> None:
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--base", "HEAD") == OK
-    assert application.log.calls == FrozenList((call("codemap", "HEAD"),))
+    assert application.log.calls == FrozenList((
+        call("codemap", "HEAD", "default"),
+    ))
 
 
 def test_map_without_a_merge_base_is_refused(

@@ -550,7 +550,7 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
         FrozenList(
             (change.symbol_id, type(change)) for change in codemap.changes
         ),
-        codemap.impact.tests,
+        codemap.impact.candidates,
         AMOUNT in codemap.impact.reach,
         FrozenOrderedSet(target.id for target in codemap.symbols)
         >= FrozenOrderedSet((TOTAL, REPORT)),

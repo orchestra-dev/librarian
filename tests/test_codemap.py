@@ -56,15 +56,17 @@ CHANGED: Final = CodeMap(
         SignatureChanged(symbol_id=TOTAL.id, parent=symbol("a/b.py::")),
     )),
     impact=Impact(
-        reach=FrozenOrderedDict(((TEST.id, 1),)), tests=FrozenList((TEST.id,))
+        reach=FrozenOrderedDict(((TEST.id, 1),)),
+        candidates=FrozenList((TEST.id,)),
     ),
+    candidates=FrozenOrderedSet((TEST.id,)),
 )
 PLAIN: Final = CodeMap(
     base=None,
     symbols=FrozenList((TOTAL,)),
     edges=FrozenList(),
     changes=FrozenList(),
-    impact=Impact(reach=FrozenOrderedDict(), tests=FrozenList()),
+    impact=Impact(reach=FrozenOrderedDict()),
 )
 
 
@@ -131,7 +133,7 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
                 name="test_total",
                 file=MapFile("tests/t.py"),
                 kind="function",
-                role=MapRole.TEST,
+                role=MapRole.TEST_CANDIDATE,
             ),
         )),
         edges=FrozenList((
@@ -154,7 +156,8 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
         dependents=FrozenList((
             MapHop(symbol=MapSymbolId("tests/t.py::test_total"), hops=1),
         )),
-        tests=FrozenList((MapSymbolId("tests/t.py::test_total"),)),
+        tests=FrozenList(),
+        candidates=FrozenList((MapSymbolId("tests/t.py::test_total"),)),
     )
 
 
@@ -188,9 +191,11 @@ def test_the_page_pins_the_renderer_and_embeds_the_map() -> None:
 def test_the_summary_lists_changes_dependents_and_tests() -> None:
     assert summary(CHANGED) == (
         "## Codebase map: changes since main\n\n2 symbols in 2 files, 2 edges.\n"
+        "\nPytest collection missing.\n"
         "\n### Changed symbols\n\n- `a/b.py::total`: signature changed\n"
         "\n### Dependents\n\n- `tests/t.py::test_total` at distance 1\n"
-        "\n### Tests linked to changed symbols\n\n- `tests/t.py::test_total`\n"
+        "\n### Confirmed tests linked to changed symbols\n\nNone.\n"
+        "\n### Test candidates linked to changed symbols\n\n- `tests/t.py::test_total`\n"
     )
 
 
@@ -206,7 +211,7 @@ def test_changes_outside_the_graph_reach_the_viewer_and_summary() -> None:
     assert summary(data).endswith(expected)
 
 
-def test_without_a_base_the_summary_only_counts() -> None:
+def test_without_a_base_the_summary_counts_and_reports_collection() -> None:
     assert summary(PLAIN) == (
-        "## Codebase map\n\n1 symbols in 1 files, 0 edges.\n"
+        "## Codebase map\n\n1 symbols in 1 files, 0 edges.\n\nPytest collection missing.\n"
     )

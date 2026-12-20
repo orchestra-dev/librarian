@@ -14,6 +14,7 @@ from std.record import record, stateful
 from std.result import Err, catching
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
+from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
@@ -141,10 +142,12 @@ class MapCommand:
     repo: str
     base: str | DefaultBase = DefaultBase()
     output: MapOutput
+    inventory: str = DEFAULT_INVENTORY
 
     def run(self, invocation: Invocation) -> int:
         match invocation.librarian.codemap(
-            self.base if isinstance(self.base, str) else None
+            self.base if isinstance(self.base, str) else None,
+            inventory=self.inventory,
         ):
             case NoMergeBase() as unrelated:
                 _ = sys.stderr.write(f"librarian: {unrelated}\n")
@@ -251,6 +254,7 @@ class Arguments:
     no_notify: bool = False
     base: str | None = None
     summary: bool = False
+    inventory: str = DEFAULT_INVENTORY
     remote: str = "origin"
     keep_days: int | None = None
     action: str = "sync"
@@ -283,6 +287,7 @@ class Arguments:
             case _:
                 return MapCommand(
                     repo=self.repo,
+                    inventory=self.inventory,
                     base=self.base if self.base is not None else DefaultBase(),
                     output=MapOutput.MARKDOWN
                     if self.summary
@@ -367,6 +372,11 @@ def build_parser() -> ArgumentParser:
         "--summary",
         action="store_true",
         help="write a Markdown summary instead of the HTML",
+    )
+    _ = drawn.add_argument(
+        "--inventory",
+        default=DEFAULT_INVENTORY,
+        help="saved pytest collection to show (default: default)",
     )
     notes = sub.add_parser("notes", help="share observed metadata in git notes")
     _notes_parser(notes)
