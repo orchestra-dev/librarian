@@ -32,7 +32,8 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.keys import Snapshot, Version
+from librarian.core.indexers import detected, indexer_pins
+from librarian.core.keys import Indexed, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.recordings import CaseRecording, ModuleRecording, Recording
@@ -155,6 +156,32 @@ def test_a_check_names_its_selected_setting_and_lock_entry() -> None:
         ("uv.lock::package[pytest].name", DependencyKind.LOCK, Aspect.BODY),
         ("uv.lock::package[pytest].version", DependencyKind.LOCK, Aspect.BODY),
     ))
+
+
+def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() -> (
+    None
+):
+    text = entry(TEST_SOURCES, PROJECT) + "[project]\nname = 'shop'\n"
+    sources = TEST_SOURCES | FrozenOrderedDict(((PROJECT, text),))
+    plan = detected(FrozenList(sources), project="shop")
+    snapshot = replace(
+        _snapshot(sources),
+        pins=replace(
+            PINS,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
+        indexed_sources=FrozenOrderedSet(map(repo_path, (TESTS, SOURCE))),
+    )
+    unit = _case(snapshot)
+    graph = dependency_graph((unit,), snapshot=snapshot)
+    assert isinstance(graph.keys.get(unit), str)
+    assert FrozenOrderedSet(
+        str(edge.input)
+        for edge in graph.inputs(unit)
+        if edge.relationship
+        == AspectLink(kind=DependencyKind.ANALYZER_SETTING, aspect=Aspect.BODY)
+    ) == FrozenOrderedSet(("pyproject.toml::project.name",))
 
 
 def test_a_check_can_read_the_source_position_of_its_test() -> None:

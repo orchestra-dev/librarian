@@ -83,16 +83,20 @@ from librarian.core.indexers import (
     CHECKOUT_LINK,
     ENVIRONMENT_FILE,
     PYRIGHT_CONFIG,
+    RUST_ANALYZER,
+    RUST_ANALYZER_VERSION,
+    RUST_ARGUMENTS,
     SCIP_PYTHON,
     SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
     TSCONFIG,
     UNNAMED,
     FailedBuild,
-    IndexerPin,
     JavaScript,
+    compatible_index,
     dependency_identity,
     dependency_plan,
+    indexer_pins,
     pyright_config,
     rust_source_version,
     typescript_config,
@@ -104,6 +108,7 @@ from librarian.core.scip import (
     Decoded,
     Document,
     IndexContents,
+    IndexerPin,
     IndexMeta,
     IndexRevision,
     Snapshot,
@@ -410,6 +415,7 @@ class WireIndexMeta:
     revision: IndexRevision | None
     data: Digest | None
     rust_source_version: int = 0
+    indexers: Listed[IndexerPin] = FrozenList()
 
     @property
     def meta(self) -> IndexMeta:
@@ -421,6 +427,7 @@ class WireIndexMeta:
             rust_source_version=self.rust_source_version,
             revision=self.revision,
             data=self.data,
+            indexers=self.indexers,
         )
 
 
@@ -433,6 +440,7 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         revision=meta.revision,
         data=meta.data,
         rust_source_version=meta.rust_source_version,
+        indexers=meta.indexers,
     )
 
 
@@ -664,6 +672,12 @@ class Indexer(Protocol):
 type Install = Callable[[IndexerPin, Path], None]
 
 
+@final
+class RustAnalyzerVersionError(SubprocessError):
+    def __init__(self, version: str) -> None:
+        super().__init__(f"unexpected rust-analyzer version: {version}")
+
+
 def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
     _ = start_process(
         Process(
@@ -888,6 +902,12 @@ class ProcessIndexer:
     def _run(
         self, command: str, *, root: Path, target: Target, part: Path
     ) -> Path:
+        if FrozenList(split(command)) == RUST_ARGUMENTS:
+            version = self._started(
+                RUST_ANALYZER_VERSION, root=root, output=ProcessOutput.CAPTURE
+            ).strip()
+            if version != f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}":
+                raise RustAnalyzerVersionError(version)
         _ = self._started(
             command.format(
                 project=quote(target.project),
@@ -1298,7 +1318,7 @@ class _Job:
     taken: BuildSources
     indexer: Indexer
     mounted: bytes
-    context: Digest | None
+    context: Digest
 
     def _output(self, plan: IndexPlan, *, staging: Path) -> bytes | None:
         attempted = (
@@ -1312,12 +1332,10 @@ class _Job:
 
     def compatible(self, recorded: IndexMeta) -> bool:
         previous = recorded.revision
-        return (
+        return previous is not None and (
             recorded.commands == self.plan.commands
-            and recorded.rust_source_version
-            == rust_source_version(self.plan.commands)
-            and self.context
-            == (previous.context if previous is not None else None)
+            and compatible_index(recorded)
+            and self.context == previous.context
         )
 
     def incremental(
@@ -1364,9 +1382,10 @@ class _Job:
         return replace(
             meta,
             syntax_errors=FrozenList(syntax_errors(decoded.value)),
-            revision=revision(taken=self.taken, plan=plan, context=self.context)
-            if self.context is not None
-            else None,
+            indexers=indexer_pins(plan.commands),
+            revision=revision(
+                taken=self.taken, plan=plan, context=self.context
+            ),
         )
 
 

@@ -258,6 +258,17 @@ class IndexRevision:
 
 @final
 @record
+class IndexerPin:
+    name: str
+    version: str
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.name}@{self.version}"
+
+
+@final
+@record
 class IndexMeta:
     commit: str | None
     files: FrozenList[Snapshot]
@@ -266,6 +277,7 @@ class IndexMeta:
     rust_source_version: int = 0
     revision: IndexRevision | None = None
     data: Digest | None = None
+    indexers: FrozenList[IndexerPin] = FrozenList()
 
     def snapshots(self) -> OrderedMapping[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)

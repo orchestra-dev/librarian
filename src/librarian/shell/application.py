@@ -64,7 +64,6 @@ from librarian.core.holds import (
     WorktreeRoot,
 )
 from librarian.core.indexers import (
-    INDEXER_PINS,
     TSCONFIG,
     UV_LOCK,
     BuildSources,
@@ -72,6 +71,7 @@ from librarian.core.indexers import (
     Detect,
     Disabled,
     IndexSource,
+    compatible_index,
     detected,
     given,
     index_setting,
@@ -1071,7 +1071,7 @@ class Librarian:
                 ),
             ),
             files=FrozenOrderedDict.of(digests),
-            pins=self._pins(digests),
+            pins=self._pins(digests, built=built),
             lock=lock_of(self._locked()),
             manifests=configs.manifests,
             syntax_errors=FrozenOrderedSet(
@@ -1082,7 +1082,12 @@ class Librarian:
             position_readers=mentions.position_readers,
         )
 
-    def _pins(self, digests: OrderedMapping[RepoPath, FileDigest]) -> Pins:
+    def _pins(
+        self,
+        digests: OrderedMapping[RepoPath, FileDigest],
+        *,
+        built: IndexMeta | None,
+    ) -> Pins:
         version = (
             self.checkout.read(str(PYTHON_VERSION))
             if PYTHON_VERSION in digests
@@ -1095,8 +1100,8 @@ class Librarian:
             interpreter=self.tree.interpreter()
             if LOCKFILE in digests
             else None,
-            indexers=INDEXER_PINS,
-            index=_indexed(self.index.built()),
+            indexers=built.indexers if built is not None else FrozenList(),
+            index=_indexed(built),
         )
 
     def _lockfile(self) -> ConfigValue | None:
@@ -1152,11 +1157,22 @@ class Librarian:
     def _unindexed(
         self, snapshot: Snapshot, *, plan: IndexPlan
     ) -> NoIndex | IndexerMissing | IndexBehind | None:
+        built = self.index.built()
+        if built is not None and (
+            not compatible_index(built)
+            or built.indexers != snapshot.pins.indexers
+            or Indexed.by(built.commands) != snapshot.pins.index
+        ):
+            return IndexerMissing(commands=plan.commands)
         return unindexed(
             snapshot.pins.index,
             planned=plan.commands,
             last=self.index.last_build(),
-        ) or self._index_behind(snapshot.files)
+        ) or (
+            index_behind(built, files=snapshot.files)
+            if built is not None
+            else None
+        )
 
     def _refused(self, snapshot: Snapshot) -> Snapshot | KeyingRefused:
         if problem := self._unindexed(snapshot, plan=_index_plan(self)):
@@ -1207,6 +1223,7 @@ class Librarian:
         stale = stale_configs(snapshot, digests=digests)
         configs = carried(snapshot, fresh=self._decoded(stale, digests=digests))
         environment = self._environment()
+        built = self.index.built()
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
@@ -1226,9 +1243,9 @@ class Librarian:
                     rows=self.graph.changed_rows(changed, packages=packages),
                     current=Current(
                         files=FrozenOrderedDict.of(digests),
-                        pins=self._pins(digests),
+                        pins=self._pins(digests, built=built),
                         lock=lock_of(self._locked()),
-                        indexed_sources=_indexed_sources(self.index.built()),
+                        indexed_sources=_indexed_sources(built),
                     ),
                     configs=configs,
                     environment=environment,

@@ -12,12 +12,20 @@ from librarian.core.probes import lookup_presences
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Composed, Mutant, Unit
 lazy from librarian.core.declarations import AlwaysRuns
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.holds import PositionFact, ReadFact, ReadFacts
-lazy from librarian.core.keys import Key, Pins, Snapshot
+lazy from librarian.core.keys import (
+    AnalyzerInputs,
+    AnalyzerSetting,
+    Key,
+    Pins,
+    Snapshot,
+)
 lazy from librarian.core.mutants import Kept
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.probes import Lookup, Presence
 lazy from librarian.core.reaches import Keyed, UnitKey
+lazy from librarian.core.settings import Setting
 lazy from librarian.core.tree import RepoPath
 
 
@@ -40,6 +48,7 @@ class LookupEvidence:
 class Support:
     reads: FrozenOrderedDict[Read, ReadEvidence]
     lookups: FrozenOrderedDict[Lookup, LookupEvidence]
+    analyzer_settings: FrozenList[AnalyzerSetting]
 
 
 @final
@@ -72,6 +81,7 @@ class CandidateEvidence:
     support: Support | None
     kill: KillEvidence | None
     rejection: RejectedReads | None
+    analyzers: AnalyzerInputs | None
 
 
 @final
@@ -159,6 +169,9 @@ def _support(
         (
             unit,
             Support(
+                analyzer_settings=scoped.settings
+                if (scoped := keyed.analyzers(unit)) is not None
+                else FrozenList(),
                 reads=FrozenOrderedDict(
                     (read, read_evidence)
                     for read in inputs
@@ -220,6 +233,7 @@ def _mutation(
                     key=key,
                     support=plan.support.get(test),
                     rejection=_rejection(key, rejected=rejected),
+                    analyzers=plan.keyed.analyzers(test),
                     kill=KillEvidence(key=kill, outcome=noted.get(kill))
                     if (kill := kills.get(test)) is not None
                     else None,
@@ -245,20 +259,37 @@ def explained(
     return FrozenOrderedDict(
         (
             unit,
-            CheckExplanation(
-                unit=unit,
-                pins=plan.pins,
-                key=key,
-                support=plan.support.get(unit),
-                outcome=noted.get(key) if isinstance(key, str) else None,
-                mutation=_mutation(
-                    plan, unit=unit, noted=noted, rejected=rejected
-                ),
+            _explanation(
+                plan,
+                request=(unit, key),
+                noted=noted,
+                rejected=rejected,
                 execution=blocked.get(unit),
-                rejection=_rejection(key, rejected=rejected),
             ),
         )
         for unit, key in plan.keyed.keys.items()
+    )
+
+
+def _explanation(
+    plan: Explaining,
+    *,
+    request: tuple[Unit, UnitKey],
+    noted: OrderedMapping[Key, Noted | None],
+    rejected: OrderedSet[Key],
+    execution: AlwaysRuns | None,
+) -> CheckExplanation:
+    unit, key = request
+    inputs = plan.keyed.analyzers(unit)
+    return CheckExplanation(
+        unit=unit,
+        pins=inputs.pinned(plan.pins) if inputs is not None else plan.pins,
+        key=key,
+        support=plan.support.get(unit),
+        outcome=noted.get(key) if isinstance(key, str) else None,
+        mutation=_mutation(plan, unit=unit, noted=noted, rejected=rejected),
+        execution=execution,
+        rejection=_rejection(key, rejected=rejected),
     )
 
 
@@ -302,6 +333,9 @@ class InputChange[V]:
 class SupportChanges:
     reads: FrozenOrderedDict[ReadFact | PositionFact, InputChange[Key]]
     lookups: FrozenOrderedDict[RepoPath, InputChange[Presence]]
+    analyzer_settings: FrozenOrderedDict[
+        RepoPath | Setting, InputChange[Digest]
+    ]
 
 
 def _changes[K, V](
@@ -333,6 +367,16 @@ def _paths(supports: Iterable[Support]) -> OrderedMapping[RepoPath, Presence]:
         (path, presence)
         for lookup in lookups
         for path, presence in lookup.paths.items()
+    )
+
+
+def _settings(
+    supports: Iterable[Support],
+) -> OrderedMapping[RepoPath | Setting, Digest]:
+    return FrozenOrderedDict(
+        (setting.target, setting.digest)
+        for support in supports
+        for setting in support.analyzer_settings
     )
 
 
@@ -377,6 +421,9 @@ def support_changes(
         case FrozenList() as left, FrozenList() as right:
             return SupportChanges(
                 reads=FrozenOrderedDict(_changes(_facts(left), _facts(right))),
+                analyzer_settings=FrozenOrderedDict(
+                    _changes(_settings(left), _settings(right))
+                ),
                 lookups=FrozenOrderedDict(
                     _changes(_paths(left), _paths(right))
                 ),

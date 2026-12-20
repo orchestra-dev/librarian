@@ -25,6 +25,7 @@ from librarian.core.hermetic import (
     RunnerProfile,
 )
 from librarian.core.holds import Aspect, ReadFact
+from librarian.core.indexers import RUST_ANALYZER, SCIP_PYTHON
 from librarian.core.keys import Invocation, Version
 from librarian.core.observations import Synced
 from librarian.core.outcomes import Observed, Passed
@@ -66,6 +67,7 @@ from tests.scip_fixtures import doc
 from tests.support import PYTEST_READS, PYTHON, RECORDER, entry, repo_path
 from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
+lazy from librarian.core.scip import IndexerPin
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.units import Reach, Subject
 lazy from librarian.shell.interfaces.library import UnitComparison
@@ -785,6 +787,39 @@ def _units(keys: Keys) -> FrozenList[Unit]:
             for unit in _file_units(keys, node)
         ),
     ))
+
+
+def _repinned(keys: Keys, pin: IndexerPin) -> Keys:
+    snapshot = keys.session
+    pins = FrozenList((
+        *(each for each in snapshot.pins.indexers if each.name != pin.name),
+        pin,
+    ))
+    return replace(
+        keys,
+        session=replace(snapshot, pins=replace(snapshot.pins, indexers=pins)),
+    )
+
+
+def test_shop_keys_ignore_rust_analyzer_and_recover_after_a_python_pin_revert(
+    tmp_path: Path,
+) -> None:
+    clone = _cloned(_origin(tmp_path), tmp_path / SHOP)
+    keys = _keys(clone, _environment(tmp_path, "pins"))
+    wanted = _units(keys)
+    baseline = keys.analysis.static_unit_keys(wanted)
+    assert all(isinstance(key, str) for key in baseline.values())
+    rust = _repinned(keys, replace(RUST_ANALYZER, version="other"))
+    python = _repinned(keys, replace(SCIP_PYTHON, version="other"))
+    assert rust.analysis.static_unit_keys(wanted) == baseline
+    changed = python.analysis.static_unit_keys(wanted)
+    assert FrozenOrderedSet(
+        unit for unit in wanted if entry(changed, unit) != entry(baseline, unit)
+    ) == FrozenOrderedSet(unit for unit in wanted if unit.check != LOCAL)
+    assert (
+        _repinned(python, SCIP_PYTHON).analysis.static_unit_keys(wanted)
+        == baseline
+    )
 
 
 def _case(test: SymbolId, case: str | None) -> str:

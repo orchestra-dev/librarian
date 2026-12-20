@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
-from librarian.core.declarations import Misdeclared
+from librarian.core.declarations import Misdeclared, product_inputs
 from librarian.core.declared_reads import declared_data_paths
 from librarian.core.edges import Evidence, Site
 from librarian.core.grouping import group
@@ -40,6 +40,7 @@ lazy from librarian.core.units import Unit
 
 class DependencyKind(StrEnum):
     READ = auto()
+    ANALYZER_SETTING = auto()
     LOCK = auto()
     POSITION = auto()
     LOOKUP = auto()
@@ -232,6 +233,7 @@ def _advance(
 
 
 NO_KEYS: Final = Keyed(
+    scopes=FrozenOrderedDict(),
     found=FrozenOrderedDict(),
     digests=FrozenOrderedDict(),
     covered=FrozenOrderedDict(),
@@ -328,6 +330,18 @@ def _unit_edges(keyed: Keyed, *, snapshot: Snapshot) -> Iterator[Dependency]:
             for request in found
             if (digest := keyed.digests.get(request)) is not None
         )
+    yield from (
+        Dependency(
+            consumer=unit,
+            input=setting.target,
+            relationship=AspectLink(
+                kind=DependencyKind.ANALYZER_SETTING, aspect=Aspect.BODY
+            ),
+            evidence=Source.KEY_PLAN,
+        )
+        for unit, scope in keyed.scopes.items()
+        for setting in scope.inputs.settings
+    )
     yield from (
         Dependency(
             consumer=unit,
@@ -433,16 +447,6 @@ def _declarations(snapshot: Snapshot) -> Iterator[Dependency]:
         )
 
 
-def _build_inputs(path: RepoPath, *, snapshot: Snapshot) -> Iterator[RepoPath]:
-    yield path
-    if isinstance(snapshot.tree.nodes.get(path), Directory):
-        yield from (
-            file
-            for file in snapshot.files
-            if file.parts[: len(path.parts)] == path.parts
-        )
-
-
 def _product_edges(
     product: Product, *, snapshot: Snapshot
 ) -> Iterator[Dependency]:
@@ -470,7 +474,9 @@ def _product_edges(
             else Resolution.UNRESOLVED,
         )
         for named in product.inputs
-        for path in _build_inputs(named, snapshot=snapshot)
+        for path in product_inputs(
+            named, tree=snapshot.tree, files=snapshot.files
+        )
     )
     yield from (
         Dependency(

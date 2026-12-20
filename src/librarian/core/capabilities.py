@@ -1,12 +1,16 @@
 from enum import StrEnum, auto
-from itertools import product
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.collections import OrderedSequence, OrderedSet
 
+from librarian.core.analyzers import (
+    analyzer_scope,
+    named_analyzers,
+    subject_path,
+)
 from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.declared_reads import Reach
@@ -14,12 +18,9 @@ from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.imports import search_roots
 from librarian.core.indexers import (
-    INDEXERS,
-    TsconfigPresence,
-    UvLockPresence,
-    command_for,
+    ANALYZER_COMMANDS,
+    compatible_index,
     index_setting,
-    rust_source_version,
 )
 from librarian.core.keys import (
     Indexed,
@@ -36,14 +37,12 @@ from librarian.core.reaches import (
     keying,
 )
 from librarian.core.scip import IndexMeta
-from librarian.core.selection import CONFTESTS, Closure, Reached, Uses, select
-from librarian.core.settings import Setting
-from librarian.core.tree import CODE, ROOT, File, Language, language_of
+from librarian.core.selection import CONFTESTS, node_path, select
+from librarian.core.tree import CODE, File, Language, language_of
 from librarian.core.units import (
     Composed,
     InFile,
     InPart,
-    Local,
     Mutant,
     NamedTest,
     Recorded,
@@ -55,7 +54,7 @@ lazy from librarian.core.collection import PytestDiscovery
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.hermetic import RunnerProfile
-lazy from librarian.core.indexers import Build, IndexerPin, IndexPlan
+lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import (
     IndexBehind,
     Invocation,
@@ -65,26 +64,11 @@ lazy from librarian.core.keys import (
 )
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.reaches import Keyed, Unkeyable
-lazy from librarian.core.selection import Node
+lazy from librarian.core.scip import IndexerPin
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 lazy from librarian.core.units import Check, Subject, Unit
 
-ANALYZER_COMMANDS: Final = FrozenOrderedDict(
-    (invocation, indexer)
-    for indexer, tsconfig, uv_lock in product(
-        INDEXERS, TsconfigPresence, UvLockPresence
-    )
-    for invocation in Indexed.by((
-        command_for(indexer, has_tsconfig=tsconfig, has_uv_lock=uv_lock),
-    )).commands
-)
-CARGO_SETTINGS: Final = FrozenOrderedSet((
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    ".cargo/config",
-    ".cargo/config.toml",
-))
 SCRIPT_LANGUAGES: Final = FrozenOrderedSet((
     Language.TYPESCRIPT,
     Language.JAVASCRIPT,
@@ -173,29 +157,16 @@ def _built_index_problem(
 ) -> IndexerMissing | IndexBehind | None:
     if (
         Indexed.by(built.commands) != snapshot.pins.index
-        or built.rust_source_version != rust_source_version(built.commands)
+        or built.indexers != snapshot.pins.indexers
+        or not compatible_index(built)
     ):
         return IndexerMissing(commands=built.commands)
     return index_behind(built, files=snapshot.files)
 
 
-def _subject_path(subject: Subject) -> RepoPath:
-    match subject:
-        case InFile(file=file) | NamedTest(file=file):
-            return file.path
-        case TestCase(test=symbol) | Mutant(symbol=symbol):
-            return symbol.id.path
-        case InPart(part=part):
-            return part.path
-        case Whole():
-            return ROOT
-        case _:
-            assert_never(subject)
-
-
 def _read_paths(read: Read, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
     return FrozenOrderedSet(
-        _node_path(node)
+        node_path(node)
         for node in select(
             read.selection, tree=snapshot.tree, graph=snapshot.graph
         )
@@ -209,8 +180,9 @@ def _covered(path: RepoPath, *, snapshot: Snapshot, analysis: Analysis) -> bool:
         and path in snapshot.indexed_sources
         and path not in snapshot.syntax_errors
         and any(
-            (indexer := ANALYZER_COMMANDS.get(command)) is not None
+            (indexer := ANALYZER_COMMANDS.get(command.arguments)) is not None
             and indexer.matches(str(path))
+            and indexer.pin in snapshot.pins.indexers
             for command in analysis.commands
         )
     )
@@ -264,21 +236,6 @@ def _sources(
     )
 
 
-def _graph_read(read: Read) -> bool:
-    return isinstance(read.selection, Uses | Closure | Reached)
-
-
-def _analyzers(
-    commands: OrderedSequence[Invocation], *, paths: OrderedSet[RepoPath]
-) -> Iterator[tuple[Invocation, IndexerPin]]:
-    yield from (
-        (command, indexer.pin)
-        for command in commands
-        if (indexer := ANALYZER_COMMANDS.get(command)) is not None
-        and any(indexer.matches(str(path)) for path in paths)
-    )
-
-
 def _build(
     snapshot: Snapshot, *, plan: IndexPlan | None, paths: OrderedSet[RepoPath]
 ) -> BuildContext:
@@ -289,7 +246,7 @@ def _build(
         unidentified_commands=FrozenOrderedSet(
             command
             for command in _commands(snapshot.pins, plan=plan)
-            if command not in ANALYZER_COMMANDS
+            if command.arguments not in ANALYZER_COMMANDS
         ),
         settings=FrozenOrderedDict(
             (path, digest)
@@ -303,8 +260,6 @@ def _build_setting(path: RepoPath, *, paths: OrderedSet[RepoPath]) -> bool:
     return (
         index_setting(str(path))
         or path.name in PYTEST_CONFIGS | CONFTESTS
-        or str(path) in CARGO_SETTINGS
-        or path.name == "Cargo.toml"
         or (path in paths and language_of(path) not in CODE)
     )
 
@@ -377,21 +332,11 @@ class _Coverage:
 
 
 def _coverage(
-    unit: Unit,
-    *,
-    paths: Iterable[RepoPath],
-    snapshot: Snapshot,
-    analysis: Analysis,
+    needed: OrderedSet[RepoPath], *, snapshot: Snapshot, analysis: Analysis
 ) -> _Coverage:
-    subject = (
-        ()
-        if isinstance(unit.check.reach, Local)
-        else (_subject_path(unit.subject),)
-    )
-    needed = FrozenOrderedSet((*subject, *paths))
     return _Coverage(
         analysis=analysis,
-        paths=needed,
+        paths=FrozenOrderedSet(needed),
         missing=FrozenOrderedSet(
             path
             for path in needed
@@ -414,7 +359,10 @@ def _limits(
         *(
             (Limit.ANALYZER_COMMAND,)
             if languages
-            and any(command not in ANALYZER_COMMANDS for command in commands)
+            and any(
+                command.arguments not in ANALYZER_COMMANDS
+                for command in commands
+            )
             else ()
         ),
         *((Limit.LANGUAGE_RESOLUTION,) if not languages <= CODE else ()),
@@ -455,8 +403,9 @@ def language_capability(
 ) -> LanguageCapability:
     analysis = _analysis(snapshot, plan=plan, built=built)
     verified = without_names(snapshot)
-    reads = _reads(unit, reach=Reach(verified))
-    subject = _subject_path(unit.subject)
+    reach = Reach(verified)
+    reads = _reads(unit, reach=reach)
+    subject = subject_path(unit.subject)
     selections = (
         FrozenList(read for read in reads if isinstance(read, Read))
         if isinstance(reads, FrozenList)
@@ -470,16 +419,11 @@ def language_capability(
             for path in _read_paths(read, snapshot=verified)
         ),
     ))
+    scoped = analyzer_scope(reach)(unit, selections)
     coverage = _coverage(
-        unit,
+        scoped.graph_paths,
         snapshot=verified,
         analysis=analysis,
-        paths=(
-            path
-            for read in selections
-            if _graph_read(read)
-            for path in _graph_read_paths(read, snapshot=verified)
-        ),
     )
     sources = FrozenOrderedDict(
         _sources(paths | coverage.paths, snapshot=verified, analysis=analysis)
@@ -496,7 +440,7 @@ def language_capability(
         sources=sources,
         reads=reads,
         unresolved_sources=coverage.missing,
-        analyzers=FrozenOrderedDict(_analyzers(commands, paths=coverage.paths)),
+        analyzers=FrozenOrderedDict(named_analyzers(scoped.inputs)),
         discovery=snapshot.collection
         if discovery is not None and discovery.tool.name == "pytest"
         else NoTestDiscovery(),
@@ -524,11 +468,6 @@ def restrictions(
         return blocked
     analysis = _analysis(snapshot, plan=plan, built=None)
     commands = _commands(snapshot.pins, plan=plan)
-    support = FrozenOrderedDict(
-        (read, _graph_read_paths(read, snapshot=snapshot))
-        for read in keyed.digests
-        if isinstance(read, Read) and _graph_read(read)
-    )
     candidates = (
         unit
         for unit in keyed.keys
@@ -543,51 +482,22 @@ def restrictions(
                 commands=commands,
                 enforced=enforced,
                 coverage=_coverage(
-                    unit,
+                    _support_paths(unit, keyed=keyed),
                     snapshot=snapshot,
                     analysis=analysis,
-                    paths=_support_paths(unit, keyed=keyed, support=support),
                 ),
             )
         )
     )
 
 
-def _support_paths(
-    unit: Unit,
-    *,
-    keyed: Keyed,
-    support: OrderedMapping[Read, OrderedSet[RepoPath]],
-) -> Iterator[RepoPath]:
-    lookups = (
-        read
+def _support_paths(unit: Unit, *, keyed: Keyed) -> OrderedSet[RepoPath]:
+    return FrozenOrderedSet(
+        path
         for target in (unit, *keyed.covered.get(unit, ()))
-        if isinstance(reads := keyed.found.get(target), FrozenList)
-        for read in reads
-        if isinstance(read, Read)
+        if (scope := keyed.scopes.get(target)) is not None
+        for path in scope.graph_paths
     )
-    for read in lookups:
-        yield from support.get(read, ())
-
-
-def _graph_read_paths(
-    read: Read, *, snapshot: Snapshot
-) -> OrderedSet[RepoPath]:
-    match read.selection:
-        case Uses(of=of) | Closure(step=Uses(of=of)) | Reached(of=of):
-            return _read_paths(read, snapshot=snapshot) | _read_paths(
-                Read(selection=of, aspect=read.aspect), snapshot=snapshot
-            )
-        case _:
-            return _read_paths(read, snapshot=snapshot)
-
-
-def _node_path(node: Node) -> RepoPath:
-    match node:
-        case File(path=path) | Setting(file=File(path=path)):
-            return path
-        case _:
-            return node.id.path
 
 
 def _commands(

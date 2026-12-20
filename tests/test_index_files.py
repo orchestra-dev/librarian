@@ -21,7 +21,6 @@ from librarian.core.indexers import (
     Build,
     BuildSources,
     FailedBuild,
-    IndexerPin,
     IndexPlan,
     JavaScript,
     PythonSearchPath,
@@ -36,6 +35,7 @@ from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
+    IndexerPin,
     IndexMeta,
     document,
     index_meta,
@@ -697,7 +697,8 @@ def test_a_build_records_the_sources_taken_before_it_ran(
             _taken, root, "billing.py", "unindexed.py", "Cargo.toml"
         ),
     )
-    assert meta == index_meta(
+    assert isinstance(meta, IndexMeta)
+    assert replace(meta, revision=None) == index_meta(
         "abc",
         commands=FrozenList(("index",)),
         data=billing_index(),
@@ -1263,8 +1264,13 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     assert not (root / "tsconfig.json").exists()
 
 
-def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
+@pytest.mark.parametrize(
+    "version",
+    FrozenList(("1.100.0 (0ef1bc3 2026-11-09)", "1.100.0 (unrecognized)")),
+)
+def test_rust_analyzer_indexes_only_with_the_pinned_release(
     tmp_path: Path,
+    version: str,
 ) -> None:
     root = _project(tmp_path)
     rust = index(doc("src/lib.rs"))
@@ -1281,11 +1287,16 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                 _process(
                     root,
                     "rustup",
-                    "component",
-                    "add",
-                    "--toolchain",
-                    "stable",
+                    "toolchain",
+                    "install",
+                    "1.100.0",
+                    "--profile",
+                    "minimal",
+                    "--component",
                     "rust-analyzer",
+                    "--component",
+                    "rust-src",
+                    "--no-self-update",
                 ),
                 Reply(),
             ),
@@ -1294,7 +1305,19 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                     root,
                     "rustup",
                     "run",
-                    "stable",
+                    "1.100.0",
+                    "rust-analyzer",
+                    "--version",
+                    output=ProcessOutput.CAPTURE,
+                ),
+                Reply(stdout=f"rust-analyzer {version}\n"),
+            ),
+            (
+                _process(
+                    root,
+                    "rustup",
+                    "run",
+                    "1.100.0",
                     "rust-analyzer",
                     "scip",
                     ".",
@@ -1305,7 +1328,20 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
             ),
         )),
     )
-    assert _built(tmp_path, root, chosen, starter) == rust
+    if version == "1.100.0 (0ef1bc3 2026-11-09)":
+        assert _built(tmp_path, root, chosen, starter) == rust
+        return
+    files = _files(tmp_path)
+    assert isinstance(
+        files.build(
+            root,
+            plan=chosen,
+            indexer=_indexer(tmp_path, starter),
+            snapshot=_no_sources,
+        ),
+        FailedBuild,
+    )
+    assert not files.path.exists()
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(

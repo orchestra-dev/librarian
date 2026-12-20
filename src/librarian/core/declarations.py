@@ -1,13 +1,15 @@
 from enum import StrEnum, auto
 from typing import Final, NewType, final, override
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.symbols import SymbolId
-from librarian.core.tree import RepoPath
+from librarian.core.tree import Directory, RepoPath
 lazy from librarian.core.hermetic import ExecutionLimitation
 lazy from librarian.core.settings import Setting
+lazy from librarian.core.tree import FileTree
 
 type Target = RepoPath | SymbolId
 type Literals = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
@@ -29,6 +31,18 @@ class Product:
     artifact: RepoPath
     consumers: FrozenList[Target]
     verifies: FrozenList[Setting]
+
+
+def product_inputs(
+    path: RepoPath, *, tree: FileTree, files: Iterable[RepoPath]
+) -> Iterator[RepoPath]:
+    yield path
+    if isinstance(tree.nodes.get(path), Directory):
+        yield from (
+            file
+            for file in files
+            if file.parts[: len(path.parts)] == path.parts
+        )
 
 
 class Limit(StrEnum):

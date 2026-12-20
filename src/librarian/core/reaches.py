@@ -6,9 +6,10 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.analyzers import analyzer_scope
 from librarian.core.closures import members, own
 from librarian.core.collection import PYTEST_CONFIGS
-from librarian.core.declarations import AlwaysRuns
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.declared_reads import (
     Reach,
     always_runs,
@@ -95,8 +96,9 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
+lazy from librarian.core.analyzers import AnalyzerSelection
 lazy from librarian.core.holds import UnitKeyer
-lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.keys import AnalyzerInputs, Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol
@@ -531,13 +533,6 @@ type Unkeyable = Unreached | UnknownName | Unparsed | Unindexed | AlwaysRuns
 type UnitKey = Key | Unkeyable
 
 
-def _profile_paths(check: Check) -> Iterator[RepoPath]:
-    if isinstance(check.execution, RunnerProfile):
-        yield from check.execution.files()
-    if isinstance(check.reach, Composed):
-        yield from _profile_paths(check.reach.by)
-
-
 def _profile_file(path: RepoPath, *, snapshot: Snapshot) -> File | None:
     found = snapshot.tree.file(path)
     digest = snapshot.files.get(path)
@@ -555,7 +550,7 @@ def _profile_reads(
 ) -> OrderedSequence[Read] | AlwaysRuns:
     files = FrozenOrderedDict(
         (path, _profile_file(path, snapshot=snapshot))
-        for path in FrozenOrderedSet(_profile_paths(check))
+        for path in FrozenOrderedSet(check.profile_files())
     )
     if missing := next(
         (path for path, file in files.items() if file is None), None
@@ -667,12 +662,19 @@ def checked_reads(
             )
 
 
+@final
+@record
+class _KeyInputs:
+    digests: FrozenOrderedDict[Read | Lookup, Key]
+    scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
+
+
 def _keyed(
     unit: Unit,
     *,
     found: Iterable[Read | Lookup] | Unkeyable,
     covering: Iterable[UnitKey],
-    digests: OrderedMapping[Read | Lookup, Key],
+    inputs: _KeyInputs,
     key_for: UnitKeyer,
 ) -> UnitKey:
     match found:
@@ -692,10 +694,15 @@ def _keyed(
             )
             if blocked is not None:
                 return blocked
+            if not (scope := inputs.scopes.get(unit)):
+                return AlwaysRuns(
+                    limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+                )
             return key_for(
                 unit,
+                analyzers=scope.inputs,
                 reads=FrozenList((
-                    *digested(reads, digests=digests),
+                    *digested(reads, digests=inputs.digests),
                     *(each for each in covering if isinstance(each, str)),
                 )),
             )
@@ -709,6 +716,30 @@ class Keyed:
     covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
+    scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
+
+    def analyzers(self, unit: Unit) -> AnalyzerInputs | None:
+        scope = self.scopes.get(unit)
+        return scope.inputs if scope is not None else None
+
+
+def _analyzer_scopes(
+    found: OrderedMapping[Unit, FrozenList[Read | Lookup] | Unkeyable],
+    *,
+    reach: Reach,
+) -> Iterator[tuple[Unit, AnalyzerSelection]]:
+    scope = analyzer_scope(reach)
+    yield from (
+        (
+            unit,
+            scope(
+                unit,
+                FrozenList(read for read in reads if isinstance(read, Read)),
+            ),
+        )
+        for unit, reads in found.items()
+        if isinstance(reads, FrozenList)
+    )
 
 
 def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
@@ -740,6 +771,8 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
         ).items(),
     ))
     key_for = unit_keyer(snapshot.pins)
+    scopes = FrozenOrderedDict(_analyzer_scopes(found, reach=keyed.reach))
+    inputs = _KeyInputs(digests=digests, scopes=scopes)
     tested = FrozenOrderedDict(
         (
             test,
@@ -747,7 +780,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
                 test,
                 found=reads,
                 covering=(),
-                digests=digests,
+                inputs=inputs,
                 key_for=key_for,
             ),
         )
@@ -756,6 +789,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
     )
     return Keyed(
         found=found,
+        scopes=scopes,
         digests=digests,
         covered=covered,
         tested=tested,
@@ -770,7 +804,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
                         for each in covered.get(unit, FrozenList())
                         if (key := tested.get(each)) is not None
                     ),
-                    digests=digests,
+                    inputs=inputs,
                     key_for=key_for,
                 ),
             )

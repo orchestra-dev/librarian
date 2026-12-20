@@ -1,26 +1,18 @@
 from enum import Enum, auto
 from hashlib import sha256
+from itertools import product
 from pathlib import PurePosixPath
-from typing import Final, NewType, final, override
+from shlex import split
+from typing import Final, NewType, final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSequence
 
+from librarian.core.scip import IndexerPin
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexMeta
-
-
-@final
-@record
-class IndexerPin:
-    name: str
-    version: str
-
-    @override
-    def __str__(self) -> str:
-        return f"{self.name}@{self.version}"
 
 
 @final
@@ -54,15 +46,26 @@ ENVIRONMENT_INPUTS: Final = FrozenOrderedSet((
     "uv.toml",
     ".python-version",
 ))
-INDEX_SETTINGS: Final = ENVIRONMENT_INPUTS | FrozenOrderedSet((
-    TSCONFIG,
-    "py.typed",
+PYTHON_RESOLUTION: Final = FrozenOrderedSet[str]((
+    "uv.toml",
     "pyrightconfig.json",
+    "py.typed",
+))
+SCRIPT_RESOLUTION: Final = FrozenOrderedSet[str]((
+    "tsconfig*.json",
+    "jsconfig*.json",
     "package.json",
     "package-lock.json",
     "pnpm-lock.yaml",
     "yarn.lock",
+))
+CARGO_RESOLUTION: Final = FrozenOrderedSet[str]((
     "Cargo.lock",
+    "Cargo.toml",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    ".cargo/config",
+    ".cargo/config.toml",
 ))
 TSCONFIG_PROJECT: Final = f" {{workdir}}/{TSCONFIG}"
 TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
@@ -83,11 +86,17 @@ SCIP_TYPESCRIPT: Final = IndexerPin(
     name="@sourcegraph/scip-typescript", version="0.6.2"
 )
 DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 2"
-RUST_ANALYZER: Final = IndexerPin(name="rust-analyzer", version="stable")
-RUST_TOOLCHAIN: Final = RUST_ANALYZER.version
+RUST_TOOLCHAIN: Final = "1.100.0"
+RUST_ANALYZER: Final = IndexerPin(
+    name="rust-analyzer", version=f"{RUST_TOOLCHAIN} (0ef1bc3 2026-11-09)"
+)
+RUST_ANALYZER_VERSION: Final = (
+    f"rustup run {RUST_TOOLCHAIN} rust-analyzer --version"
+)
 RUST_SCIP: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}"
 )
+RUST_ARGUMENTS: Final = FrozenList(split(RUST_SCIP))
 RUST_SOURCE_VERSION: Final = 1
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
@@ -143,6 +152,7 @@ class Indexer:
     names: FrozenOrderedSet[str]
     tsconfig_support: TsconfigSupport
     runtime: IndexerRuntime
+    resolution: FrozenOrderedSet[str]
 
     def manifest(self, path: PurePosixPath) -> bool:
         return path.name in self.names and len(path.parts) <= MANIFEST_LEVELS
@@ -155,6 +165,9 @@ class Indexer:
         if self.names:
             return self.manifest(PurePosixPath(path))
         return self.matches(path)
+
+    def resolves(self, path: PurePosixPath) -> bool:
+        return any(path.match(setting) for setting in self.resolution)
 
 
 @final
@@ -205,6 +218,7 @@ PYTHON_INDEXER: Final = Indexer(
     names=FrozenOrderedSet(),
     tsconfig_support=TsconfigSupport.UNUSED,
     runtime=IndexerRuntime.UV,
+    resolution=PYTHON_RESOLUTION,
 )
 INDEXERS: Final = FrozenList((
     PYTHON_INDEXER,
@@ -226,21 +240,22 @@ INDEXERS: Final = FrozenList((
         names=FrozenOrderedSet(),
         tsconfig_support=TsconfigSupport.INFER,
         runtime=IndexerRuntime.SYSTEM,
+        resolution=SCRIPT_RESOLUTION,
     ),
     Indexer(
         language="rust",
         pin=RUST_ANALYZER,
         setup=FrozenList((
-            f"rustup component add --toolchain {RUST_TOOLCHAIN} rust-analyzer",
+            f"rustup toolchain install {RUST_TOOLCHAIN} --profile minimal --component rust-analyzer --component rust-src --no-self-update",
         )),
         command=RUST_SCIP,
         suffixes=FrozenOrderedSet((".rs",)),
         names=FrozenOrderedSet(("Cargo.toml",)),
         tsconfig_support=TsconfigSupport.UNUSED,
         runtime=IndexerRuntime.SYSTEM,
+        resolution=CARGO_RESOLUTION,
     ),
 ))
-INDEXER_PINS: Final = FrozenList(indexer.pin for indexer in INDEXERS)
 
 
 def wanted(files: OrderedSequence[str]) -> OrderedSequence[Indexer]:
@@ -270,6 +285,32 @@ def command_for(
         else ""
     )
     return prefix + indexer.command + environment + tsconfig
+
+
+ANALYZER_COMMANDS: Final = FrozenOrderedDict(
+    (
+        FrozenList(
+            split(
+                command_for(indexer, has_tsconfig=tsconfig, has_uv_lock=uv_lock)
+            )
+        ),
+        indexer,
+    )
+    for indexer, tsconfig, uv_lock in product(
+        INDEXERS, TsconfigPresence, UvLockPresence
+    )
+)
+
+
+def indexer_pins(commands: Iterable[str]) -> FrozenList[IndexerPin]:
+    return FrozenList(
+        FrozenOrderedSet(
+            indexer.pin
+            for command in commands
+            if (indexer := ANALYZER_COMMANDS.get(FrozenList(split(command))))
+            is not None
+        )
+    )
 
 
 def environment_command(
@@ -427,7 +468,10 @@ def indexed(path: str) -> bool:
 
 
 def index_setting(path: str) -> bool:
-    return PurePosixPath(path).name in INDEX_SETTINGS
+    pure = PurePosixPath(path)
+    return pure.name in ENVIRONMENT_INPUTS or any(
+        indexer.resolves(pure) for indexer in INDEXERS
+    )
 
 
 def expected_index_input(path: str) -> bool:
@@ -435,7 +479,19 @@ def expected_index_input(path: str) -> bool:
 
 
 def rust_source_version(commands: Iterable[str]) -> int:
-    return RUST_SOURCE_VERSION if RUST_SCIP in commands else 0
+    return (
+        RUST_SOURCE_VERSION
+        if any(
+            FrozenList(split(command)) == RUST_ARGUMENTS for command in commands
+        )
+        else 0
+    )
+
+
+def compatible_index(built: IndexMeta) -> bool:
+    return built.rust_source_version == rust_source_version(
+        built.commands
+    ) and built.indexers == indexer_pins(built.commands)
 
 
 @final
@@ -484,10 +540,6 @@ def stale(built: Build | None, *, source: IndexSource) -> bool:
             return bool(source.commands)
         case meta:
             return bool(source.commands) and (
-                (
-                    isinstance(meta, IndexMeta)
-                    and meta.rust_source_version
-                    != rust_source_version(source.commands)
-                )
+                (isinstance(meta, IndexMeta) and not compatible_index(meta))
                 or _outdated(meta, source=source)
             )

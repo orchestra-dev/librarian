@@ -5,6 +5,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.holds import digested, unit_keyer
 from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
 from librarian.core.units import Mutation
@@ -149,7 +150,16 @@ def _mutant_keys(
 ) -> MutantKeys | Unkeyable:
     match found:
         case OrderedSequence() as reads:
-            inputs = key_for(unit, reads=digested(reads, digests=keyed.digests))
+            analyzers = keyed.analyzers(unit)
+            if analyzers is None:
+                return AlwaysRuns(
+                    limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+                )
+            inputs = key_for(
+                unit,
+                reads=digested(reads, digests=keyed.digests),
+                analyzers=analyzers,
+            )
             tests = FrozenOrderedDict(
                 (test, key)
                 for test in keyed.covered.get(unit, FrozenList[Unit]())
@@ -162,7 +172,11 @@ def _mutant_keys(
                 kills=FrozenOrderedDict(
                     (
                         test,
-                        key_for(unit, reads=FrozenList((inputs, key))),
+                        key_for(
+                            unit,
+                            reads=FrozenList((inputs, key)),
+                            analyzers=analyzers,
+                        ),
                     )
                     for test, key in tests.items()
                 ),

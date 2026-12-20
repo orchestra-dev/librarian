@@ -949,7 +949,7 @@ def unknown_names(
     )
 
 
-def _path_of(node: Node) -> RepoPath:
+def node_path(node: Node) -> RepoPath:
     match node:
         case File(path=path):
             return path
@@ -971,7 +971,7 @@ def unparsed_in(
     found = (
         path
         for node in select(selection, tree=tree, graph=graph)
-        if (path := _path_of(node)) in errors
+        if (path := node_path(node)) in errors
     )
     return next((Unparsed(path=path) for path in found), None)
 

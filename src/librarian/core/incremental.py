@@ -113,13 +113,7 @@ def index_context(
     location: str,
     version: str,
     mounted: bytes,
-) -> Digest | None:
-    if (
-        not plan.python_files
-        or next(iter(plan.commands), None) not in PYTHON_COMMANDS
-        or any(path not in taken.sources for path in plan.python_files)
-    ):
-        return None
+) -> Digest:
     identity = FrozenList((
         location,
         version,
@@ -196,7 +190,13 @@ def narrowed(
     plan: IndexPlan, *, taken: BuildSources, recorded: IndexMeta
 ) -> IndexPlan | None:
     basis = recorded.revision
-    if basis is None or recorded.syntax_errors:
+    if (
+        basis is None
+        or recorded.syntax_errors
+        or not plan.python_files
+        or next(iter(plan.commands), None) not in PYTHON_COMMANDS
+        or any(path not in taken.sources for path in plan.python_files)
+    ):
         return None
     known = recorded.snapshots()
     changed = FrozenList(

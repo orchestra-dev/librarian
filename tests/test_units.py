@@ -24,7 +24,7 @@ from librarian.core.hermetic import (
     VersionedInput,
 )
 from librarian.core.holds import Aspect, Commit, ReadFact
-from librarian.core.indexers import detected
+from librarian.core.indexers import detected, indexer_pins
 from librarian.core.keys import Indexed, Invocation, Part, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
@@ -562,7 +562,11 @@ def _profile_keys(*edits: tuple[str, str]) -> Keys:
     plan = detected(FrozenList(TEXTS), project="profiles")
     snapshot = replace(
         keys.session,
-        pins=replace(PINS, index=Indexed.by(plan.commands)),
+        pins=replace(
+            PINS,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
         indexed_sources=FrozenOrderedSet(
             repo_path(path) for path in TEXTS if path.endswith(".py")
         ),
