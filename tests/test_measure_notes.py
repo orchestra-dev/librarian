@@ -2,8 +2,6 @@ from typing import Final
 
 from librarian.shell.infrastructure.outcome_notes.transport import (
     LEASE_SLOTS,
-    LEGACY_LEASE,
-    LEGACY_REF,
     MAIN_BACKUP,
     MAIN_REF,
     pr_ref,
@@ -27,10 +25,9 @@ def test_measurement_recognises_current_note_readers_and_lease_slots() -> None:
     for ref in (
         MAIN_REF,
         MAIN_BACKUP,
-        LEGACY_REF,
-        LEGACY_LEASE,
         pr_ref(128),
         RUNS_REF,
+        "refs/notes/librarian-read-rejections",
     ):
         assert usage(ref) is Usage.LIVE
     for slot in range(LEASE_SLOTS):

@@ -19,10 +19,13 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import (
+    RUST_ANALYZER,
+    RUST_SCIP,
     BuildSources,
     Detect,
     FailedBuild,
 )
+from librarian.core.keys import IndexerMissing
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -545,11 +548,12 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
     worktree.commit()
     codemap = found.codemap(base)
     assert isinstance(codemap, CodeMap)
+    assert not codemap.unmapped
     assert (
         FrozenList(
             (change.symbol_id, type(change)) for change in codemap.changes
         ),
-        codemap.impact.tests,
+        codemap.impact.candidates,
         AMOUNT in codemap.impact.reach,
         FrozenOrderedSet(target.id for target in codemap.symbols)
         >= FrozenOrderedSet((TOTAL, REPORT)),
@@ -561,6 +565,21 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
     )
 
 
+def test_the_map_reports_a_data_change_even_when_no_symbol_changed() -> None:
+    worktree, found = _billing()
+    base = worktree.head_commit()
+    assert base is not None
+    worktree.write("rates.json", b'{"vat": 1.5}')
+    worktree.stage()
+    worktree.commit()
+    worktree.write("uncommitted.toml", b"")
+    codemap = found.codemap(base)
+    assert isinstance(codemap, CodeMap)
+    assert codemap.unmapped == ("rates.json",)
+    assert not codemap.changes
+    assert not codemap.impact.tests
+
+
 def test_the_map_without_a_base_has_no_changes() -> None:
     _, found = _billing()
     codemap = found.codemap()
@@ -570,6 +589,17 @@ def test_the_map_without_a_base_has_no_changes() -> None:
         FrozenList(),
         FrozenOrderedDict(),
     )
+
+
+def test_opening_a_map_with_no_index_keeps_the_symbols_without_running_a_build() -> (
+    None
+):
+    index = FakeIndex(stored=NO_CONTENTS, presence=IndexPresence.MISSING)
+    found = _librarian(FakeWorktree(ROOT, FILES), index, INDEX)
+    codemap = found.codemap()
+    assert isinstance(codemap, CodeMap)
+    assert TOTAL in FrozenOrderedSet(symbol.id for symbol in codemap.symbols)
+    assert not index.log.calls
 
 
 def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
@@ -675,6 +705,22 @@ def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
     worktree.write(P, b"RATE = 2\n")
     _ = _librarian(worktree, index, INDEX).build_index()
     assert FrozenList(call.method for call in index.log.calls) == ("build",)
+
+
+def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
+    commands = FrozenList((RUST_SCIP,))
+    built = IndexMeta(
+        commit="0",
+        files=FrozenList(),
+        commands=commands,
+        indexers=FrozenList((replace(RUST_ANALYZER, version="other"),)),
+    )
+    index = FakeIndex(
+        stored=replace(NO_CONTENTS, meta=built),
+        failed=FailedBuild(commit="0", commands=commands),
+    )
+    found = _librarian(FakeWorktree(ROOT, FrozenOrderedDict()), index, commands)
+    assert found.keys() == IndexerMissing(commands=commands)
 
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:

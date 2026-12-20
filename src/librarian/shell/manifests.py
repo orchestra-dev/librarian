@@ -4,7 +4,7 @@ from dataclasses import replace
 from functools import partial
 from itertools import chain, pairwise, starmap
 from shlex import split
-from typing import Final, Never, TypedDict, assert_never
+from typing import Final, Never, TypedDict, assert_never, final
 
 from iniconfig import IniConfig, ParseError
 from std.codec import as_type, json, toml
@@ -16,6 +16,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
+from std.record import record
 from std.result import Err, Ok, Result, catching
 from std.schema import Malformed
 
@@ -28,7 +29,13 @@ from librarian.core.collection import (
     Miscollected,
     PytestDiscovery,
 )
-from librarian.core.declarations import Declarations, Misdeclared
+from librarian.core.declarations import (
+    ActionName,
+    BuildAction,
+    Declarations,
+    Misdeclared,
+    Product,
+)
 from librarian.core.dependencies import (
     Git,
     Local,
@@ -38,6 +45,7 @@ from librarian.core.dependencies import (
     Requires,
 )
 from librarian.core.fixtures import collect_ignore
+from librarian.core.indexers import UV_LOCK
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -52,16 +60,34 @@ from librarian.core.packages import (
     Workspace,
 )
 from librarian.core.selection import CONFTESTS
-from librarian.core.settings import ConfigFormat, ConfigValue, config_format
+from librarian.core.settings import (
+    ConfigFormat,
+    ConfigValue,
+    InvalidKeyPath,
+    KeyPath,
+    Setting,
+    config_format,
+    key_path,
+)
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, parse_symbol_id
-from librarian.core.tree import ROOT, File, RepoPath, normalized, parse_path
+from librarian.core.tree import (
+    ROOT,
+    File,
+    RepoPath,
+    Segment,
+    classify,
+    normalized,
+    parse_path,
+)
 
+LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
 CURRENT: Final = "."
 COMMIT: Final = "#"
 DEFAULT_GROUP: Final = "dev"
+PRODUCTS_SECTION: Final = "tool.librarian-products"
 DEDICATED_INI: Final = FrozenOrderedSet(("pytest.ini", ".pytest.ini"))
 IGNORE: Final = "--ignore"
 IGNORE_GLOB: Final = "--ignore-glob"
@@ -154,8 +180,22 @@ class LibrarianTool(TypedDict, total=False, closed=True):
     always: FrozenList[str]
 
 
-class DeclaringTools(TypedDict, total=False, extra_items=TomlValue):
-    librarian: LibrarianTool
+@final
+@record
+class ProductTable:
+    command: FrozenList[str]
+    inputs: FrozenList[str]
+    artifact: str
+    consumers: FrozenList[str]
+    verifies: FrozenOrderedDict[str, FrozenList[str]]
+
+
+DeclaringTools: Final = TypedDict(
+    "DeclaringTools",
+    {"librarian": LibrarianTool, "librarian-products": TomlValue},
+    total=False,
+    extra_items=TomlValue,
+)
 
 
 class Declaring(TypedDict, total=False, extra_items=TomlValue):
@@ -592,6 +632,14 @@ def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
             return None
 
 
+def config_value(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
+    return (
+        read_config(path, text=data.decode(errors="replace"))
+        if data is not None
+        else None
+    )
+
+
 def _path(text: str) -> RepoPath | Misdeclared:
     match parse_path(text):
         case RepoPath() as found:
@@ -632,7 +680,8 @@ def _read(
     return symbol, FrozenOrderedSet(found)
 
 
-def _declarations(tool: LibrarianTool) -> Declarations | Misdeclared:
+def _declarations(tools: DeclaringTools) -> Declarations | Misdeclared:
+    tool = tools.get("librarian", LibrarianTool())
     data = _valid(map(_path, tool.get("data", ())))
     reads = _valid(starmap(_read, tool.get("reads", EMPTY).items()))
     always = _valid(map(_symbol, tool.get("always", ())))
@@ -646,14 +695,76 @@ def _declarations(tool: LibrarianTool) -> Declarations | Misdeclared:
         data=FrozenOrderedSet(data),
         reads=FrozenOrderedDict(reads),
         always=FrozenOrderedSet(always),
+        products=_products(tools.get("librarian-products", EMPTY)),
     )
+
+
+def _verification(manifest: str, key: str) -> Setting | Misdeclared:
+    match target := (_path(manifest), key_path(key)):
+        case RepoPath() as file, KeyPath() as path:
+            return Setting(file=classify(file), path=path)
+        case Misdeclared() as wrong, _:
+            return wrong
+        case _, InvalidKeyPath(text=text):
+            return Misdeclared(entry=text, reason="not a setting path")
+        case _:
+            assert_never(target)
+
+
+def _product(name: str, entry: ProductTable) -> Product | Misdeclared:
+    artifact = _path(entry.artifact)
+    inputs = _valid(map(_path, entry.inputs))
+    consumers = _valid(map(_target, entry.consumers))
+    verifies = _valid(
+        _verification(manifest, key)
+        for manifest, settings in entry.verifies.items()
+        for key in settings
+    )
+    if isinstance(artifact, Misdeclared):
+        return artifact
+    if isinstance(inputs, Misdeclared):
+        return inputs
+    if isinstance(consumers, Misdeclared):
+        return consumers
+    if isinstance(verifies, Misdeclared):
+        return verifies
+    if not entry.command:
+        return Misdeclared(entry=name, reason="no producer command")
+    return Product(
+        producer=BuildAction(
+            name=ActionName(name),
+            command=entry.command,
+        ),
+        inputs=FrozenList(inputs),
+        artifact=artifact,
+        consumers=FrozenList(consumers),
+        verifies=FrozenList(verifies),
+    )
+
+
+def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
+    match decoded := as_type[FrozenOrderedDict[str, ProductTable]](value):
+        case Ok(products):
+            found = _valid(starmap(_product, products.items()))
+            return (
+                replace(found, section=PRODUCTS_SECTION)
+                if isinstance(found, Misdeclared)
+                else FrozenList(found)
+            )
+        case Err(malformed):
+            return Misdeclared(
+                entry="products",
+                reason=malformed.message,
+                section=PRODUCTS_SECTION,
+            )
+        case _:
+            assert_never(decoded)
 
 
 def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
     match checked := as_type[Declaring](value or EMPTY):
         case Ok(declaring):
-            tool = declaring.get("tool", DeclaringTools())
-            return _declarations(tool.get("librarian", LibrarianTool()))
+            return _declarations(declaring.get("tool", DeclaringTools()))
         case Err(malformed):
             return Misdeclared(entry="tool.librarian", reason=malformed.message)
         case _:

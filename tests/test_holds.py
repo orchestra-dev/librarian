@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import pairwise
 from typing import Final
 
 from hypothesis import given, strategies
@@ -10,6 +11,7 @@ from std.collections import (
     OrderedSequence,
 )
 
+from librarian.core import declared_reads
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.holds import (
@@ -23,7 +25,9 @@ from librarian.core.holds import (
     Conflict,
     Hold,
     HoldId,
+    PositionFact,
     Read,
+    ReadFact,
     Stated,
     Write,
     WriteUnderRead,
@@ -33,7 +37,10 @@ from librarian.core.holds import (
     conflicts,
     drifted,
     fingerprint,
+    read_digests,
+    read_facts,
     read_subjects,
+    read_traces,
     touched,
     widened,
     written,
@@ -44,10 +51,12 @@ from librarian.core.selection import (
     Exactly,
     Graph,
     One,
+    Reached,
     Union,
     Uses,
     all_symbols,
     import_graph,
+    select,
 )
 from librarian.core.symbols import Class, Function, Position, Span, Symbol
 from librarian.core.tree import RepoPath, file_tree
@@ -457,3 +466,142 @@ def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:
     assert touched(
         claim, writes=FrozenOrderedSet((reshaped,)), tree=TREE, graph=GRAPH
     ) == FrozenOrderedSet((reshaped,))
+
+
+def _closure_of(start: Function) -> Read:
+    return Read(selection=Reached(of=One(symbol=start)), aspect=Aspect.BODY)
+
+
+def test_overlapping_walks_preserve_each_callers_position_evidence() -> None:
+    snapshot = replace(
+        SNAPSHOT, position_readers=FrozenOrderedSet((HELPER.id,))
+    )
+    whole = _closure_of(RUN)
+    tail = _closure_of(HELPER)
+    leaf = _closure_of(LEAF)
+    evidence = read_facts((whole, tail, leaf), snapshot=snapshot)
+    assert evidence == FrozenOrderedDict(
+        pair
+        for read in (leaf, tail, whole)
+        for pair in read_facts((read,), snapshot=snapshot).items()
+    )
+    assert FrozenOrderedSet(
+        evidence.get(tail, FrozenOrderedDict())
+    ) == FrozenOrderedSet((
+        ReadFact(target=HELPER.id, aspect=Aspect.BODY),
+        ReadFact(target=LEAF.id, aspect=Aspect.BODY),
+        PositionFact(symbol=HELPER.id),
+    ))
+    assert PositionFact(symbol=RUN.id) in evidence.get(
+        whole, FrozenOrderedDict()
+    )
+
+
+CHAIN_LENGTH: Final = 1100
+
+
+def _chain() -> FrozenList[Function]:
+    return FrozenList((
+        RUN,
+        *(_symbol(f"src/a.py::f{index}") for index in range(CHAIN_LENGTH)),
+        LEAF,
+    ))
+
+
+def test_a_deep_chain_can_be_explained_as_far_as_it_can_be_keyed() -> None:
+    functions = _chain()
+    edges = FrozenList(
+        Edge(
+            src=caller.id,
+            dst=callee.id,
+            kind=EdgeKind.CALL,
+            path=caller.id.path,
+        )
+        for caller, callee in pairwise(functions)
+    )
+    graph = Graph.of(symbols=functions, edges=edges)
+    snapshot = replace(SNAPSHOT, graph=graph)
+    read = _closure_of(RUN)
+    (facts,) = read_facts((read,), snapshot=snapshot).values()
+    assert len(facts) == len(functions)
+    assert ReadFact(target=LEAF.id, aspect=Aspect.BODY) in facts
+    assert read in read_digests((read,), snapshot=snapshot)
+    assert LEAF in select(read.selection, tree=TREE, graph=graph)
+
+
+def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
+    None
+):
+    functions = _chain()
+    declarations = replace(
+        SNAPSHOT.declarations,
+        reads=FrozenOrderedDict(
+            (caller.id, FrozenOrderedSet((callee.id,)))
+            for caller, callee in pairwise(functions)
+        ),
+    )
+    graph = Graph.of(symbols=functions, edges=FrozenList())
+    snapshot = replace(SNAPSHOT, graph=graph, declarations=declarations)
+    reach = declared_reads.Reach(snapshot)
+    inputs = declared_reads.test_reads(
+        FrozenList((One(symbol=RUN),)), reach=reach
+    )
+    (evidence,) = read_facts(
+        (each for each in inputs if isinstance(each, Read)), snapshot=snapshot
+    ).values()
+    assert len(evidence) == len(functions)
+    assert ReadFact(target=LEAF.id, aspect=Aspect.BODY) in evidence
+    assert declared_reads.declared_reaching(
+        LEAF.id, reach=reach
+    ).bit_count() == len(functions)
+
+
+def _recursive(target: Function) -> Snapshot:
+    return replace(
+        SNAPSHOT,
+        graph=Graph.of(
+            symbols=SYMBOLS,
+            edges=FrozenList((
+                Edge(
+                    src=RUN.id,
+                    dst=target.id,
+                    path=RUN.id.path,
+                    kind=EdgeKind.CALL,
+                ),
+                Edge(
+                    src=HELPER.id,
+                    dst=LEAF.id,
+                    path=HELPER.id.path,
+                    kind=EdgeKind.CALL,
+                ),
+                Edge(
+                    src=LEAF.id,
+                    dst=HELPER.id,
+                    path=LEAF.id.path,
+                    kind=EdgeKind.CALL,
+                ),
+            )),
+        ),
+    )
+
+
+def test_a_closure_distinguishes_entry_points_in_one_recursive_group() -> None:
+    closure = Read(selection=Closure(step=USES_OF_RUN), aspect=Aspect.BODY)
+    before, after = _recursive(HELPER), _recursive(LEAF)
+    assert read_facts((closure,), snapshot=before) == read_facts(
+        (closure,), snapshot=after
+    )
+    assert read_digests((closure,), snapshot=before) != read_digests(
+        (closure,), snapshot=after
+    )
+
+
+def test_a_checks_reference_evidence_is_independent_of_the_batch() -> None:
+    before = _recursive(HELPER)
+    read = _closure_of(RUN)
+    other = _closure_of(LEAF)
+    combined = read_traces((other, read), snapshot=before)
+    assert combined.get(read) == read_traces((read,), snapshot=before).get(read)
+    assert combined.get(other) == read_traces((other,), snapshot=before).get(
+        other
+    )

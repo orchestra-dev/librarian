@@ -11,7 +11,7 @@ from librarian.core.indexers import (
     FailedBuild,
     IndexPlan,
     IndexSource,
-    rust_source_version,
+    indexer_pins,
     stale,
 )
 from librarian.core.scip import IndexMeta
@@ -69,17 +69,17 @@ def test_index_built_by_other_indexers_is_stale() -> None:
     assert stale(BUILT, source=_source(commands=("index", "other")))
 
 
-def test_rust_index_metadata_from_before_source_coverage_is_stale() -> None:
+def test_rust_index_requires_its_analyzer_pin() -> None:
     commands = FrozenList((RUST_SCIP,))
-    old = IndexMeta(commit="abc", files=FrozenList(), commands=commands)
+    unpinned = IndexMeta(commit="abc", files=FrozenList(), commands=commands)
     current = IndexMeta(
         commit="abc",
         files=FrozenList(),
         commands=commands,
-        rust_source_version=rust_source_version(commands),
+        indexers=indexer_pins(commands),
     )
     source = _source(commands=commands)
-    assert stale(old, source=source)
+    assert stale(unpinned, source=source)
     assert not stale(current, source=source)
 
 

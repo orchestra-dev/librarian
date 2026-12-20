@@ -40,7 +40,6 @@ BLOCKED: Final = Decision(
 CHANGED_MAP: Final = CodeMap(
     base="HEAD",
     symbols=EMPTY_MAP.symbols,
-    edges=EMPTY_MAP.edges,
     changes=EMPTY_MAP.changes,
     impact=EMPTY_MAP.impact,
 )
@@ -78,19 +77,19 @@ def test_help_names_every_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert text.startswith("usage: librarian ")
     assert _says(
         text,
-        "Symbol-level holds for parallel coding agents.",
+        "Explore the codebase graph behind check reuse and agent holds.",
         "path inside the repository (default: cwd)",
         "run the MCP server over stdio",
         "Claude Code PreToolUse hook (reads JSON on stdin)",
         "pre-commit check of staged changes",
-        "write an HTML map of the codebase to stdout for CI",
+        "write an HTML map of symbol dependencies to stdout",
     )
 
 
 def test_map_help_names_its_options(capsys: pytest.CaptureFixture[str]) -> None:
     assert _says(
         _help(capsys, "map", "--help"),
-        "mark the symbols changed since this revision",
+        "show committed changes since the merge base with this revision",
         "write a Markdown summary instead of the HTML",
     )
 
@@ -220,14 +219,29 @@ def test_gate_without_notify_asks_for_none() -> None:
 def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
     application = FakeApplication(codemapped=CHANGED_MAP)
     assert _run(application, QUIET, "map") == OK
-    assert application.log.calls == FrozenList((call("codemap", None),))
+    assert application.log.calls == FrozenList((
+        call("codemap", None, "default"),
+    ))
     assert capsys.readouterr().out == page(CHANGED_MAP)
+
+
+def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (
+    None
+):
+    application = FakeApplication()
+    assert _run(application, QUIET, "map", "--build-index", "--summary") == OK
+    assert application.log.calls == FrozenList((
+        call("build_index"),
+        call("codemap", None, "default"),
+    ))
 
 
 def test_map_marks_changes_since_the_base() -> None:
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--base", "HEAD") == OK
-    assert application.log.calls == FrozenList((call("codemap", "HEAD"),))
+    assert application.log.calls == FrozenList((
+        call("codemap", "HEAD", "default"),
+    ))
 
 
 def test_map_without_a_merge_base_is_refused(

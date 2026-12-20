@@ -1,9 +1,7 @@
 from os import fspath
 from pathlib import Path
-from stat import S_ISLNK, S_IXUSR
 from typing import Final, final
 lazy from collections.abc import Iterable
-lazy from os import stat_result
 lazy from pathlib import PurePath
 
 from pygit2 import (
@@ -33,7 +31,7 @@ from std.collections import (
 from std.record import stateful
 from std.result import Err, Ok, catching
 
-from librarian.core.digests import Digest, FileDigest, Mode, blob_id
+from librarian.core.digests import Digest, FileDigest, blob_id
 from librarian.core.sync import FileStat, WorktreeStatus
 from librarian.core.tree import (
     File,
@@ -43,17 +41,16 @@ from librarian.core.tree import (
     file_tree,
     parse_paths,
 )
+from librarian.shell.file_reads import read_all, stat_all
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     common_git_dir,
     ensure_parents,
-    lstat_all,
-    read_all,
     read_optional,
     resolved,
-    stat_all,
     worktree_state,
 )
+from librarian.shell.tracked_files import tracked_digests, unchanged
 lazy from librarian.core.codemap import NoMergeBase
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
@@ -114,12 +111,6 @@ def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
     return repository.merge_base(base, repository.head.target)
 
 
-def _mode(found: stat_result) -> Mode:
-    if S_ISLNK(found.st_mode):
-        return Mode.SYMLINK
-    return Mode.EXECUTABLE if found.st_mode & S_IXUSR else Mode.REGULAR
-
-
 @final
 @stateful
 class Checkout:
@@ -174,50 +165,38 @@ class Checkout:
 
     def status(self) -> WorktreeStatus:
         found = self.repository.status()
+        entries = self._entries()
+        edited = FrozenOrderedSet(
+            path for path, flags in found.items() if flags & WORKTREE_CHANGES
+        )
         return WorktreeStatus(
+            tracked=FrozenOrderedSet(entries),
             untracked=FrozenOrderedSet(
                 path
                 for path, flags in found.items()
                 if flags & GIT_STATUS_WT_NEW
             ),
-            edited=FrozenOrderedSet(
-                path
-                for path, flags in found.items()
-                if flags & WORKTREE_CHANGES
+            unchanged=unchanged(
+                self.root,
+                FrozenOrderedDict(
+                    (path, Digest(str(oid)))
+                    for path, oid in entries.items()
+                    if path not in edited
+                ),
             ),
         )
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
     ) -> FrozenOrderedDict[RepoPath, FileDigest]:
-        blob_ids = self._entries()
-        changed = status.edited
-        files = FrozenList(
-            (file.path, str(file.path))
-            for file in tree.nodes.values()
-            if isinstance(file, File)
-        )
-        edited = self.contents(
-            FrozenList(path for _, path in files if path in changed)
-        )
-        clean = (
-            (repo_path, Digest(str(entry)), path)
-            for repo_path, path in files
-            if path not in changed and (entry := blob_ids.get(path)) is not None
-        )
-        hashed = (
-            (repo_path, blob_id(data), path)
-            for repo_path, path in files
-            if (data := edited.get(path)) is not None
-        )
-        entries = FrozenList((*clean, *hashed))
-        stats = lstat_all(self.root, (path for _, _, path in entries))
-        return FrozenOrderedDict(
-            sorted(
-                (repo_path, FileDigest(content=content, mode=_mode(found)))
-                for repo_path, content, path in entries
-                if (found := stats.get(path)) is not None
-            )
+        return tracked_digests(
+            self.root,
+            (
+                file.path
+                for file in tree.nodes.values()
+                if isinstance(file, File) and str(file.path) in status.tracked
+            ),
+            indexed=status.unchanged,
         )
 
     def digest(self, path: str) -> Digest | None:
@@ -283,8 +262,9 @@ class Checkout:
     def tracked_files(
         self, *, status: WorktreeStatus | None = None
     ) -> FrozenList[str]:
-        new = status.untracked if status is not None else ()
-        return FrozenList(sorted(FrozenOrderedSet((*self._indexed(), *new))))
+        if status is None:
+            return FrozenList(sorted(self._indexed()))
+        return FrozenList(sorted(status.tracked | status.untracked))
 
     def merge_base(self, revision: str) -> str | NoMergeBase:
         repository = self.repository

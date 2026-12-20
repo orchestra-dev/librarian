@@ -67,17 +67,10 @@ class ModuleOrigin(Enum):
 
 
 type Point = tuple[int, int]
+type Site = tuple[Point, tuple[int | None, int | None]]
 type Located = stmt | expr | pattern | type_param | arg | ExceptHandler
 type Function = FunctionDef | AsyncFunctionDef
 type Comprehension = ListComp | SetComp | GeneratorExp | DictComp
-
-
-@final
-@record
-class Site:
-    start: Point
-    end_line: int | None
-    end_column: int | None
 
 
 def point(node: Located) -> Point:
@@ -85,11 +78,7 @@ def point(node: Located) -> Point:
 
 
 def site(node: expr) -> Site:
-    return Site(
-        start=point(node),
-        end_line=node.end_lineno,
-        end_column=node.end_col_offset,
-    )
+    return point(node), (node.end_lineno, node.end_col_offset)
 
 
 @final

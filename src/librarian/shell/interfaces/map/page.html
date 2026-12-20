@@ -4,28 +4,19 @@
     <meta charset="utf-8">
     <title>$title</title>
     <style>$style</style>
-    <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.35.0/dist/cytoscape.min.js"
-            integrity="sha384-kp3V5E6ICGTVK17un/PMnK9szzrW0dQW+dEyUb3B7dKhimb1EVzqm1wZ/Ulo7BJf"
-            crossorigin="anonymous"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
   </head>
   <body>
     <header>
-      <strong>$title</strong>
-      <input id="search" list="symbols" placeholder="Find a symbol" aria-label="Find a symbol">
-      <datalist id="symbols"></datalist>
-      <span>
-        <span class="key signature"></span>signature changed
-        <span class="key body"></span>body changed
-        <span class="key added"></span>added
-        <span class="key dependent"></span>dependent
-        <span class="key hit"></span>affected test
-      </span>
+      <h1>$title</h1>
+      <label for="search">Find a file, definition or build product</label>
+      <input id="search" type="search">
+      <button id="back" type="button" disabled>Back</button>
     </header>
     <main>
-      <div id="graph"></div>
-      <pre id="info"></pre>
+      <nav id="graph" aria-label="Browse source" aria-live="polite"></nav>
+      <section id="info" tabindex="-1" aria-label="Review details"></section>
     </main>
-    <script type="text/plain" id="graph-style">$graph</script>
     <script type="application/json" id="map-data">$data</script>
     <!--
 MIT License

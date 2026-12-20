@@ -1,15 +1,17 @@
 from functools import lru_cache, partial, reduce
-from itertools import accumulate, compress, pairwise, repeat
+from itertools import accumulate, compress, pairwise, repeat, takewhile
 from typing import Final, final
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
+    FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
 )
-lazy from std.collections import OrderedCollection
+from std.record import record
+lazy from std.collections import OrderedCollection, OrderedSet
 
 from librarian.core.grouping import group
 lazy from librarian.core.symbols import SymbolId
@@ -45,7 +47,7 @@ def _gathered[K](keys: Iterable[K], *, mask: Callable[[K], int]) -> int:
 
 
 def _round(
-    masks: Masks, *, successors: OrderedMapping[int, FrozenList[int]]
+    masks: Masks, successors: OrderedMapping[int, FrozenList[int]]
 ) -> Masks:
     def mask(bit: int) -> int:
         return masks.get(bit, 0)
@@ -59,20 +61,14 @@ def _round(
     )
 
 
-def _fixed(start: Masks, *, step: Callable[[Masks], Masks]) -> Masks:
-    def advance(masks: Masks, apply: Callable[[Masks], Masks]) -> Masks:
-        return apply(masks)
-
-    rounds = accumulate(repeat(step), advance, initial=start)
+def fixed_point[T](rounds: Iterable[T]) -> T:
     return next(after for before, after in pairwise(rounds) if before == after)
 
 
 @lru_cache(maxsize=DIRECTIONS)
 def _masks(successors: OrderedMapping[int, FrozenList[int]]) -> Masks:
-    return _fixed(
-        FrozenOrderedDict((bit, 1 << bit) for bit in successors),
-        step=partial(_round, successors=successors),
-    )
+    start = FrozenOrderedDict((bit, 1 << bit) for bit in successors)
+    return fixed_point(accumulate(repeat(successors), _round, initial=start))
 
 
 def closures(order: OrderedSequence[SymbolId], *, links: Links) -> Closures:
@@ -134,4 +130,46 @@ def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
     return FrozenOrderedDict(
         (path, own(symbols, closures=closures))
         for path, symbols in sorted(grouped.items())
+    )
+
+
+type Neighbors[K] = Callable[[K], FrozenOrderedSet[K]]
+
+
+@final
+@record
+class _Layer[K]:
+    seen: FrozenOrderedSet[K]
+    outgoing: FrozenOrderedDict[K, FrozenOrderedSet[K]]
+
+
+def _advance[K](layer: _Layer[K], links: Neighbors[K]) -> _Layer[K]:
+    new = FrozenOrderedSet(
+        target
+        for targets in layer.outgoing.values()
+        for target in targets
+        if target not in layer.seen
+    )
+    return _Layer(
+        seen=layer.seen | new,
+        outgoing=FrozenOrderedDict((node, links(node)) for node in new),
+    )
+
+
+def _more[K](layer: _Layer[K]) -> bool:
+    return bool(layer.outgoing)
+
+
+def reachable[K](
+    starts: OrderedSet[K], *, links: Neighbors[K]
+) -> Iterator[tuple[K, FrozenOrderedSet[K]]]:
+    first = _Layer(
+        seen=FrozenOrderedSet(starts),
+        outgoing=FrozenOrderedDict((node, links(node)) for node in starts),
+    )
+    layers = accumulate(repeat(links), _advance, initial=first)
+    yield from (
+        pair
+        for layer in takewhile(_more, layers)
+        for pair in layer.outgoing.items()
     )

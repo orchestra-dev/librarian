@@ -10,7 +10,7 @@ from std.collections import (
 )
 from std.record import record
 
-from librarian.core.digests import blob_id
+from librarian.core.digests import Digest, blob_id
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
@@ -37,12 +37,28 @@ class FileStat:
     mtime_ns: int
     size: int
 
+    def stale(
+        self,
+        known: StoredFile | ReadFile | None,
+        *,
+        status: WorktreeStatus | None,
+    ) -> bool:
+        return (
+            known is None
+            or known.stat != self
+            or (
+                status is not None
+                and status.unchanged.get(known.path) != known.hash
+            )
+        )
+
 
 @final
 @record
 class WorktreeStatus:
+    tracked: FrozenOrderedSet[str]
     untracked: FrozenOrderedSet[str]
-    edited: FrozenOrderedSet[str]
+    unchanged: FrozenOrderedDict[str, Digest]
 
 
 WorktreePath = NewType("WorktreePath", str)
@@ -68,6 +84,13 @@ class ReadFile:
     hash: str
     stat: FileStat
     data: bytes
+
+    def only_touched(self, known: StoredFile | None) -> bool:
+        return (
+            known is not None
+            and known.hash == self.hash
+            and known.stat != self.stat
+        )
 
 
 @final
@@ -140,15 +163,16 @@ def removed(
     return FrozenList(path for path in stored if path not in present)
 
 
-def to_read(
-    stored: OrderedMapping[str, StoredFile],
+def to_read[T: StoredFile | ReadFile](
+    stored: OrderedMapping[str, T],
     *,
     present: OrderedMapping[str, FileStat],
+    status: WorktreeStatus | None = None,
 ) -> OrderedMapping[str, FileStat]:
     return FrozenOrderedDict(
         (path, stat)
         for path, stat in present.items()
-        if (known := stored.get(path)) is None or known.stat != stat
+        if stat.stale(stored.get(path), status=status)
     )
 
 
@@ -166,10 +190,7 @@ def touched(
     stored: OrderedMapping[str, StoredFile], *, read: OrderedSequence[ReadFile]
 ) -> OrderedSequence[ReadFile]:
     return FrozenList(
-        file
-        for file in read
-        if (known := stored.get(file.path)) is not None
-        and known.hash == file.hash
+        file for file in read if file.only_touched(stored.get(file.path))
     )
 
 

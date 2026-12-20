@@ -189,7 +189,6 @@ def test_a_current_index_serves_indexed_files_without_names(
 ) -> None:
     graph = indexed_graph(tmp_path)
     assert not graph.edges_to(symbol("caller.py::total"))
-    assert not graph.impact((symbol("caller.py::total"),))
     assert all(
         edge.evidence is Evidence.SCIP
         for edge in graph.edges_to(symbol("billing.py::total"))

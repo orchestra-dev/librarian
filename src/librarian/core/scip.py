@@ -22,7 +22,7 @@ from std.collections import (
 from std.record import error, record, stateful
 from std.result import Err, Ok, Result, collected
 
-from librarian.core.digests import Digest, blob_id
+from librarian.core.digests import Digest, blob_id, content_digest
 from librarian.core.edges import Edge, EdgeKind, Site, kind_for_target
 from librarian.core.grouping import group
 from librarian.core.implicit import (
@@ -254,7 +254,17 @@ class IndexRevision:
     context: Digest
     interfaces: FrozenOrderedDict[str, Digest]
     settings: FrozenOrderedDict[str, Digest]
-    data: Digest
+
+
+@final
+@record
+class IndexerPin:
+    name: str
+    version: str
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.name}@{self.version}"
 
 
 @final
@@ -264,8 +274,9 @@ class IndexMeta:
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
     syntax_errors: FrozenList[RepoPath] = FrozenList()
-    rust_source_version: int = 0
     revision: IndexRevision | None = None
+    data: Digest | None = None
+    indexers: FrozenList[IndexerPin] = FrozenList()
 
     def snapshots(self) -> OrderedMapping[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
@@ -524,7 +535,7 @@ def _span(values: OrderedSequence[int]) -> Span:
             )
 
 
-def _legacy_range(found: OrderedSequence[Field]) -> Decoded[FrozenList[int]]:
+def _numeric_range(found: OrderedSequence[Field]) -> Decoded[FrozenList[int]]:
     def joined(packed: Iterable[Iterable[int]]) -> Decoded[FrozenList[int]]:
         return Ok(
             FrozenList(
@@ -613,7 +624,7 @@ def _occurrence(found: OrderedSequence[Field]) -> Decoded[Occurrence]:
         )
 
     return _then(
-        _typed_range(found) or _legacy_range(found),
+        _typed_range(found) or _numeric_range(found),
         step=with_range,
     )
 
@@ -813,8 +824,7 @@ def index_meta(
     *,
     commands: OrderedSequence[str],
     sources: OrderedMapping[str, bytes],
-    errors: Iterable[RepoPath] = (),
-    rust_source_version: int = 0,
+    data: bytes | None = None,
 ) -> IndexMeta:
     return IndexMeta(
         commit=commit,
@@ -824,8 +834,7 @@ def index_meta(
             if isinstance(path := parse_path(text), RepoPath)
         ),
         commands=FrozenList(commands),
-        syntax_errors=FrozenList(errors),
-        rust_source_version=rust_source_version,
+        data=content_digest(data) if data is not None else None,
     )
 
 

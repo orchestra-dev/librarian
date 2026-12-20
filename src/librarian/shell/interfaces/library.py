@@ -11,27 +11,78 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import stateful
+from std.record import record, stateful
 
 from librarian.core import keys, mutants, selection, symbols
+from librarian.core.capabilities import (
+    BuildEvidence,
+    index_evidence,
+    language_capability,
+    restrictions,
+)
+from librarian.core.codemap import (
+    CodeMap,
+    MapFile,
+    code_symbols,
+    map_check,
+    removed_check,
+    review_relationships,
+)
+from librarian.core.dependency_graph import (
+    NO_ANNOTATIONS,
+    Annotations,
+    DependencyGraph,
+    dependency_graph,
+    planned_graph,
+)
+from librarian.core.diff import diff_symbols
+from librarian.core.explanations import (
+    UnitPair,
+    explained,
+    explaining,
+    key_change,
+    support_changes,
+)
+from librarian.core.graph import test_candidates
+from librarian.core.hermetic import TRACKED_PYTEST
+from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
-from librarian.core.mutants import kept, mutant_keys, noting
-from librarian.core.reaches import unit_keys
+from librarian.core.mutants import kept, keyed_mutants, noting
+from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.core.reaches import keyed_units, unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
-from librarian.shell.application import Librarian
-lazy from librarian.core.hermetic import TreeRun, Unrunnable
+from librarian.shell import pytest_audit
+from librarian.shell.application import Librarian, affected, saved_inventory
+lazy from librarian.core.capabilities import LanguageCapability
+lazy from librarian.core.cargo import CargoBuild
+lazy from librarian.core.declarations import AlwaysRuns
+lazy from librarian.core.edges import Edge
+lazy from librarian.core.explanations import (
+    CheckExplanation,
+    Explaining,
+    KeyChange,
+    SupportChanges,
+)
+lazy from librarian.core.hermetic import (
+    PytestProfile,
+    PytestResult,
+    RunnerProfile,
+    TreeRun,
+    Unrunnable,
+)
 lazy from librarian.core.holds import Commit
-lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
-lazy from librarian.core.outcomes import Noted, Observed
-lazy from librarian.core.reaches import UnitKey, Unkeyable
+lazy from librarian.core.outcomes import Noted
+lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
-lazy from librarian.shell.application import OutcomeStore
+lazy from librarian.shell.application import OutcomeStore, Tree
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 
@@ -39,12 +90,16 @@ def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
     return mutants.mutations(FrozenList(changes))
 
 
+def _eligible[V](
+    keyed: OrderedMapping[Unit, V], *, blocked: OrderedMapping[Unit, AlwaysRuns]
+) -> OrderedMapping[Unit, V | AlwaysRuns]:
+    return FrozenOrderedDict[Unit, V | AlwaysRuns](
+        (unit, blocked.get(unit, key)) for unit, key in keyed.items()
+    )
+
+
 class SyncedGraph(Protocol):
     def synced(self) -> Synced: ...
-
-
-class Tree(Protocol):
-    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
 
 class Application(Protocol):
@@ -73,11 +128,40 @@ class Opener(Protocol):
 
 
 @final
+@record
+class UnitComparison:
+    before: CheckExplanation | None
+    after: CheckExplanation | None
+    key_change: KeyChange
+    changes: SupportChanges | None
+
+
+@final
+@record
+class _Comparison:
+    before: Explaining
+    after: Explaining
+    units: FrozenList[UnitComparison]
+
+
+def _compared(
+    before: CheckExplanation | None, after: CheckExplanation | None
+) -> UnitComparison:
+    return UnitComparison(
+        before=before,
+        after=after,
+        key_change=key_change(before, after),
+        changes=support_changes(before, after),
+    )
+
+
+@final
 @stateful
 class Keys:
     session: Snapshot
     synced: Synced
     application: Application
+    index_plan: IndexPlan | None = None
 
     @classmethod
     def at(
@@ -96,19 +180,22 @@ class Keys:
 
     @classmethod
     def opened(cls, application: Application) -> Keys | KeyingRefused:
-        _ = application.build_index()
+        plan = application.build_index()
         _ = application.refresh()
         synced = application.graph.synced()
         match application.keys():
             case Snapshot() as snapshot:
                 return cls(
-                    session=snapshot, synced=synced, application=application
+                    session=keys.without_names(snapshot),
+                    synced=synced,
+                    application=application,
+                    index_plan=plan,
                 )
             case failed:
                 return failed
 
     def refreshed(self) -> Keys | KeyingRefused:
-        _ = self.application.build_index()
+        plan = self.application.build_index()
         _ = self.application.refresh()
         synced = self.application.graph.synced()
         match resync_paths(self.synced, after=synced):
@@ -119,15 +206,26 @@ class Keys:
         match self.application.keys(since=since):
             case Snapshot() as snapshot:
                 return Keys(
-                    session=snapshot,
+                    session=keys.without_names(snapshot),
                     synced=synced,
                     application=self.application,
+                    index_plan=plan,
                 )
             case failed:
                 return failed
 
-    def tree_run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
-        return self.application.tree.run()
+    def tree_run(
+        self, *, profile: PytestProfile = TRACKED_PYTEST
+    ) -> AbstractContextManager[TreeRun | Unrunnable]:
+        return self.application.tree.run(self.session, profile=profile)
+
+    @property
+    def analysis(self) -> CheckAnalysis:
+        return CheckAnalysis(keys=self)
+
+    @property
+    def pytest(self) -> PytestRunner:
+        return PytestRunner(keys=self)
 
     @property
     def key_format(self) -> str:
@@ -152,24 +250,26 @@ class Keys:
     ) -> OrderedMapping[keys.Key, Noted | None]:
         return self.application.outcomes.noted(wanted)
 
-    def outcome(self, key: keys.Key) -> Noted | None:
-        return self.outcomes((key,)).get(key)
-
-    def observe(self, key: keys.Key, *, observed: Observed) -> None:
-        self.observe_all(FrozenOrderedDict(((key, observed),)))
-
     def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
         self.application.outcomes.put(observed)
 
     def unit_keys(
-        self, units: Iterable[Unit]
-    ) -> FrozenOrderedDict[Unit, UnitKey]:
-        return unit_keys(FrozenList(units), snapshot=self.session)
+        self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
+    ) -> OrderedMapping[Unit, UnitKey]:
+        keyed = keyed_units(units, snapshot=self.session)
+        return _eligible(
+            keyed.keys,
+            blocked=self.analysis.restrictions(keyed, enforced=enforced),
+        )
 
     def mutant_keys(
-        self, units: Iterable[Unit]
+        self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-        return mutant_keys(FrozenList(units), snapshot=self.session)
+        keyed = keyed_units(units, snapshot=self.session)
+        return _eligible(
+            keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
+            blocked=self.analysis.restrictions(keyed, enforced=enforced),
+        )
 
     def kept(
         self, keyed: OrderedMapping[Unit, MutantKeys]
@@ -177,11 +277,326 @@ class Keys:
         noted = self.outcomes(
             key for keys in keyed.values() for key in keys.noted
         )
+        rejected = self.application.outcomes.rejected_reads(
+            key for keys in keyed.values() for key in keys.tests.values()
+        )
         return FrozenOrderedDict(
-            (unit, kept(keys, noted=noted)) for unit, keys in keyed.items()
+            (unit, kept(keys, noted=noted, rejected=rejected))
+            for unit, keys in keyed.items()
         )
 
     def observe_fates(
         self, fates: OrderedMapping[MutantKeys, Fate], *, commit: Commit
     ) -> None:
         self.observe_all(noting(fates, commit=commit))
+
+
+@final
+@stateful
+class CheckAnalysis:
+    keys: Keys
+
+    def restrictions(
+        self, keyed: Keyed, *, enforced: Iterable[RunnerProfile]
+    ) -> OrderedMapping[Unit, AlwaysRuns]:
+        return restrictions(
+            keyed,
+            snapshot=self.keys.session,
+            plan=self.keys.index_plan,
+            enforced=FrozenOrderedSet(enforced),
+        )
+
+    def static_unit_keys(
+        self, units: Iterable[Unit]
+    ) -> FrozenOrderedDict[Unit, UnitKey]:
+        return unit_keys(FrozenList(units), snapshot=self.keys.session)
+
+    def language_capability(
+        self,
+        unit: Unit,
+        *,
+        enforced: Iterable[RunnerProfile] = (),
+        cargo: CargoBuild | None = None,
+        built: Build | None = None,
+    ) -> LanguageCapability:
+        return language_capability(
+            unit,
+            snapshot=self.keys.session,
+            plan=self.keys.index_plan,
+            enforced=enforced,
+            evidence=BuildEvidence(index=built, cargo=cargo),
+        )
+
+    def explain(
+        self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
+    ) -> OrderedMapping[Unit, CheckExplanation]:
+        return _results(
+            self.keys,
+            explaining(units, snapshot=self.keys.session),
+            enforced=enforced,
+        )
+
+    def compare(
+        self,
+        after: Keys,
+        *,
+        units: Iterable[Unit | UnitPair],
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> OrderedSequence[UnitComparison]:
+        return _comparison(
+            self.keys, after, units=units, enforced=enforced
+        ).units
+
+
+def _results(
+    session: Keys, plan: Explaining, *, enforced: Iterable[RunnerProfile]
+) -> OrderedMapping[Unit, CheckExplanation]:
+    if not plan.keyed.keys:
+        return FrozenOrderedDict()
+    wanted = FrozenOrderedSet(plan.observation_keys())
+    noted = (
+        session.outcomes(wanted)
+        if wanted
+        else FrozenOrderedDict[keys.Key, Noted | None]()
+    )
+    return explained(
+        plan,
+        noted=noted,
+        rejected=session.application.outcomes.rejected_reads(plan.test_keys()),
+        blocked=session.analysis.restrictions(plan.keyed, enforced=enforced),
+    )
+
+
+def _comparison(
+    before: Keys,
+    after: Keys,
+    *,
+    units: Iterable[Unit | UnitPair],
+    enforced: Iterable[RunnerProfile],
+) -> _Comparison:
+    pairs = FrozenList(
+        unit
+        if isinstance(unit, UnitPair)
+        else UnitPair(before=unit, after=unit)
+        for unit in units
+    )
+    available = FrozenOrderedSet(enforced)
+    left = explaining(
+        (pair.before for pair in pairs if pair.before is not None),
+        snapshot=before.session,
+    )
+    right = explaining(
+        (pair.after for pair in pairs if pair.after is not None),
+        snapshot=after.session,
+    )
+    before_explained = _results(before, left, enforced=available)
+    after_explained = _results(after, right, enforced=available)
+    comparisons = FrozenList(
+        _compared(
+            before_explained.get(pair.before)
+            if pair.before is not None
+            else None,
+            after_explained.get(pair.after) if pair.after is not None else None,
+        )
+        for pair in pairs
+    )
+    return _Comparison(before=left, after=right, units=comparisons)
+
+
+@final
+@stateful
+class PytestRunner:
+    keys: Keys
+
+    def run(
+        self,
+        arguments: Iterable[str],
+        *,
+        profile: PytestProfile = TRACKED_PYTEST,
+    ) -> PytestResult | Unrunnable:
+        return self.keys.application.tree.pytest(
+            self.keys.session, arguments, profile=profile
+        )
+
+    def audited_outcomes(
+        self, wanted: Iterable[keys.Key]
+    ) -> OrderedMapping[keys.Key, Observed | None]:
+        return FrozenOrderedDict(
+            (
+                key,
+                note
+                if (
+                    isinstance(note, Observed)
+                    and isinstance(note.outcome, Passed)
+                    and note.evidence is Evidence.PYTEST_READS
+                )
+                else None,
+            )
+            for key, note in self.keys.outcomes(wanted).items()
+        )
+
+    def prepare_audit(
+        self, units: Iterable[Unit], *, root: Path, directory: Path
+    ) -> pytest_audit.PytestAudit:
+        return pytest_audit.prepare(
+            units, snapshot=self.keys.session, root=root, directory=directory
+        )
+
+    def audit(
+        self,
+        execution: pytest_audit.PytestRun,
+        *,
+        commit: Commit,
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> pytest_audit.AuditResult:
+        result = pytest_audit.assess(
+            execution,
+            snapshot=self.keys.session,
+            plan=self.keys.index_plan,
+            enforced=enforced,
+        )
+        pytest_audit.publish(
+            result, store=self.keys.application.outcomes, commit=commit
+        )
+        return result
+
+
+def dependencies(
+    session: Keys,
+    units: Iterable[Unit],
+    *,
+    annotations: Annotations = NO_ANNOTATIONS,
+) -> DependencyGraph:
+    return dependency_graph(
+        units, snapshot=session.session, annotations=annotations
+    )
+
+
+@final
+@record
+class MapRun:
+    base: str
+    units: FrozenList[Unit | UnitPair]
+    reusable: FrozenOrderedDict[keys.Key, Observed | None] = FrozenOrderedDict()
+    enforced: FrozenList[RunnerProfile] = FrozenList()
+    inventory: str = DEFAULT_INVENTORY
+    mutations: FrozenOrderedDict[Unit, Kept | None] = FrozenOrderedDict()
+
+    def approved(self, explanation: CheckExplanation) -> Observed | Kept | None:
+        if explanation.mutation is not None:
+            return self.mutations.get(explanation.unit)
+        return (
+            self.reusable.get(explanation.key)
+            if isinstance(explanation.key, str)
+            else None
+        )
+
+
+def _index_limit(session: Keys) -> str | None:
+    match index_evidence(session.session, plan=session.index_plan, built=None):
+        case keys.Indexed():
+            return None
+        case keys.IndexerMissing():
+            return "The available index uses a different analyzer invocation."
+        case missing:
+            return str(missing)
+
+
+def verification_map(
+    before: Keys,
+    after: Keys,
+    *,
+    run: MapRun,
+) -> CodeMap:
+    compared = _comparison(
+        before, after, units=run.units, enforced=run.enforced
+    )
+    comparisons = compared.units
+    previous = before.session
+    current = after.session
+    changes = diff_symbols(previous.graph.by_id, new=current.graph.by_id)
+    paths = FrozenList(
+        str(path)
+        for path in sorted(
+            previous.files.keys() | current.files.keys(), key=str
+        )
+        if previous.files.get(path) != current.files.get(path)
+    )
+    mapped = FrozenOrderedSet(str(change.symbol_id.path) for change in changes)
+    checked = FrozenList(
+        map_check(
+            comparison.after,
+            reusable=run.approved(comparison.after),
+            previous=comparison.before,
+            changes=comparison.changes,
+        )
+        for comparison in comparisons
+        if comparison.after is not None
+    )
+    removed = FrozenList(
+        removed_check(each.before)
+        for each in comparisons
+        if each.before is not None and each.after is None
+    )
+    graph = planned_graph(compared.after)
+    inventory = (
+        saved_inventory(
+            after.application,
+            FrozenList(current.graph.symbols),
+            name=run.inventory,
+            expected=current,
+        )
+        if isinstance(after.application, Librarian)
+        else NO_INVENTORY
+    )
+    candidates = FrozenOrderedSet(
+        test_candidates(
+            current.graph.by_id,
+            discovery=current.collection,
+            inventory=inventory,
+        )
+    )
+
+    def users(symbol: SymbolId) -> Iterable[Edge]:
+        return current.graph.users.get(symbol, ())
+
+    return CodeMap(
+        base=run.base,
+        symbols=code_symbols(current.graph.symbols),
+        changes=changes,
+        impact=affected(
+            (change.symbol_id for change in changes),
+            users=users,
+            inventory=inventory,
+            candidates=candidates,
+        ),
+        candidates=candidates,
+        test_units=inventory.units,
+        limitations=FrozenList(
+            str(error)
+            for error in (_index_limit(after), graph.declaration_error)
+            if error is not None
+        ),
+        unmapped=FrozenList(path for path in paths if path not in mapped),
+        relationships=FrozenList(
+            review_relationships(
+                graph,
+                before=compared.before,
+                paired=FrozenOrderedDict(
+                    (
+                        each.before.unit,
+                        each.after.unit if each.after is not None else None,
+                    )
+                    for each in comparisons
+                    if each.before is not None
+                ),
+            )
+        ),
+        changed_files=FrozenList(map(MapFile, paths)),
+        verification=FrozenList()
+        if checked
+        else FrozenList(("The runner supplied no current checks.",)),
+        checks=FrozenList((*checked, *removed)),
+        files=FrozenList(current.files),
+        packages=current.graph.packages,
+    )

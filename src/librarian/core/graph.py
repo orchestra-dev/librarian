@@ -2,6 +2,7 @@ import re
 from itertools import chain
 from operator import attrgetter
 from typing import Final, final
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -13,6 +14,7 @@ from std.collections import (
 )
 from std.record import record
 
+from librarian.core.collection import PytestDiscovery
 from librarian.core.edges import (
     Edge,
     EdgeKind,
@@ -21,8 +23,15 @@ from librarian.core.edges import (
     of_kinds,
 )
 from librarian.core.imports import FileImport, resolved
+from librarian.core.inventory import (
+    NO_COLLECTION,
+    InventoryReport,
+    TestInventory,
+)
+from librarian.core.recordings import collected_definition
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import TOPLEVEL, Function, SymbolId
+from librarian.core.tree import Language, classify
 lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
@@ -70,7 +79,9 @@ class Walk:
 @record
 class Impact:
     reach: FrozenOrderedDict[SymbolId, int]
-    tests: FrozenList[SymbolId]
+    tests: FrozenOrderedDict[SymbolId, FrozenList[str]] = FrozenOrderedDict()
+    candidates: FrozenList[SymbolId] = FrozenList()
+    collection: InventoryReport = NO_COLLECTION
 
 
 def edges_to(
@@ -144,14 +155,11 @@ def start_walk(seeds: OrderedSequence[SymbolId], *, depth: int | None) -> Walk:
 def step(
     walk: Walk,
     *,
-    uses: OrderedMapping[SymbolId, FrozenList[Edge]],
+    uses: Iterable[Edge],
     depth: int | None,
 ) -> Walk:
     new = FrozenOrderedSet(
-        edge.src
-        for sid in walk.frontier
-        for edge in uses.get(sid, ())
-        if edge.src not in walk.seen
+        edge.src for edge in uses if edge.src not in walk.seen
     )
     distance = walk.distance + 1
     expand = depth is None or distance < depth
@@ -180,21 +188,36 @@ def is_test(symbol_id: SymbolId) -> bool:
     )
 
 
-def _is_test(symbol: Symbol) -> bool:
-    match symbol:
-        case Function(id=symbol_id):
-            return is_test(symbol_id)
-        case _:
-            return False
+def _candidate(
+    symbol: Function,
+    *,
+    discovery: PytestDiscovery,
+    symbols: OrderedMapping[SymbolId, Symbol],
+) -> bool:
+    path = symbol.id.path
+    file = classify(path)
+    if file.language is not Language.PYTHON:
+        return is_test(symbol.id)
+    return discovery.includes(file) and collected_definition(
+        symbol, symbols=symbols, collection=discovery.for_path(path)
+    )
 
 
-def affected_tests(symbols: OrderedSequence[Symbol]) -> FrozenList[SymbolId]:
-    return FrozenList(
-        sorted(
-            FrozenOrderedSet(
-                symbol.id for symbol in symbols if _is_test(symbol)
-            )
-        )
+def test_candidates(
+    symbols: OrderedMapping[SymbolId, Symbol],
+    *,
+    discovery: PytestDiscovery,
+    inventory: TestInventory,
+) -> Iterator[SymbolId]:
+    functions = (
+        symbol
+        for symbol in symbols.values()
+        if isinstance(symbol, Function) and symbol.id not in inventory.units
+    )
+    return (
+        symbol.id
+        for symbol in functions
+        if _candidate(symbol, discovery=discovery, symbols=symbols)
     )
 
 

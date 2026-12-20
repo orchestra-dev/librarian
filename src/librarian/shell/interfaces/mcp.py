@@ -44,6 +44,7 @@ from librarian.core.diff import change_line
 from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
 from librarian.core.holds import Aspect, Stated
+from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.symbols import (
     ID_SEPARATOR,
     InvalidSymbolId,
@@ -67,6 +68,8 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.holds import AgentName
+lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.inventory import InventoryReport
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.shell.application import Notification
@@ -85,10 +88,14 @@ MY_HOLDS: Final = "Everything you currently hold."
 NOTICES: Final = (
     "Changes by other agents to code your holds read. Check before finishing."
 )
-SYMBOLS: Final = "List the symbols in a file with their ids, kinds and line ranges, to know what to claim."
-DEPENDENTS: Final = "Who uses this symbol, and how (kind: call | type | member | import | implements | ref; exact: from the SCIP index, else matched by name). Their holds read it, so changing its signature clashes with them."
-DEPENDENCIES: Final = "What this symbol uses, and how."
-IMPACT: Final = "Everything that transitively depends on these symbols (callers of callers, implementors, ...), with distance in hops, plus the tests that reach them. Use it to judge how risky a signature change is and which tests to run."
+SYMBOLS: Final = (
+    "List the symbols in a file with their ids, kinds and line ranges."
+)
+DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. The exact flag marks SCIP edges. Other edges include name matches and fixture links."
+DEPENDENCIES: Final = (
+    "List the symbols this symbol uses directly and the kind of each reference."
+)
+IMPACT: Final = "Follow symbol references back to dependents, confirmed tests and test candidates. The collection report describes the saved pytest invocation. Check keys also account for inputs such as data and configuration."
 PREVIEW: Final = (
     "Symbol-level diff of a file against HEAD: what you would need to hold."
 )
@@ -148,9 +155,16 @@ class Hop(TypedDict, closed=True):
     hops: int
 
 
+class TestView(TypedDict, closed=True):
+    symbol: str
+    cases: Listed[str]
+
+
 class ImpactView(TypedDict, closed=True):
     affected: NotRequired[Listed[Hop]]
-    tests: Listed[str]
+    tests: Listed[TestView]
+    candidates: Listed[str]
+    collection: InventoryReport
 
 
 def _aspect_view(target: Target, *, aspect: Aspect) -> AspectView:
@@ -220,15 +234,23 @@ class ImpactDetail(Enum):
 
 
 def impact_view(impact: Impact, *, view: ImpactDetail) -> ImpactView:
-    tests = FrozenList(str(test) for test in impact.tests)
+    tests = FrozenList(
+        TestView(symbol=str(test), cases=cases)
+        for test, cases in impact.tests.items()
+    )
+    candidates = FrozenList(map(str, impact.candidates))
     if view is ImpactDetail.TESTS:
-        return ImpactView(tests=tests)
+        return ImpactView(
+            tests=tests, candidates=candidates, collection=impact.collection
+        )
     return ImpactView(
         affected=FrozenList(
             Hop(symbol=str(sid), hops=hops)
             for sid, hops in nearest_first(impact.reach)
         ),
         tests=tests,
+        candidates=candidates,
+        collection=impact.collection,
     )
 
 
@@ -237,6 +259,8 @@ class Callers(Protocol):
 
 
 class Application(Protocol):
+    def build_index(self) -> IndexPlan: ...
+
     def relative(self, path: PurePath) -> str: ...
 
     def resolve(
@@ -268,7 +292,7 @@ class Application(Protocol):
     ) -> FrozenList[Edge]: ...
 
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None
+        self, symbols: Iterable[SymbolId], *, depth: int | None, inventory: str
     ) -> Impact: ...
 
     def diff(self, path: str) -> FrozenList[Change]: ...
@@ -277,7 +301,9 @@ class Application(Protocol):
         self, committer: Identity, *, notify: Notification
     ) -> Decision: ...
 
-    def codemap(self, base: str | None) -> CodeMap | NoMergeBase: ...
+    def codemap(
+        self, base: str | None, *, inventory: str
+    ) -> CodeMap | NoMergeBase: ...
 
 
 @final
@@ -576,12 +602,15 @@ class Tools:
         *,
         depth: int | None = None,
         tests_only: TestsOnly = ImpactDetail.ALL,
+        inventory: str = DEFAULT_INVENTORY,
         context: Context | None = None,
     ) -> ImpactView | OutsideRepository:
         def impact_for(librarian: Application) -> ImpactView:
             return impact_view(
                 librarian.impact(
-                    FrozenList(map(read_symbol_id, symbols)), depth=depth
+                    FrozenList(map(read_symbol_id, symbols)),
+                    depth=depth,
+                    inventory=inventory,
                 ),
                 view=_detail(tests_only),
             )

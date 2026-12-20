@@ -227,27 +227,18 @@ def _probe(
             assert_never(lookup)
 
 
-def _lookup_digest(
-    lookup: Lookup,
-    *,
-    shadows: OrderedMapping[
-        SymbolId, OrderedMapping[RepoPath, FrozenList[RepoPath]]
-    ],
-    trees: OrderedSet[RepoPath],
-    snapshot: Snapshot,
-) -> Key:
-    found = sorted(
-        (str(path), _presence(path, files=snapshot.files, trees=trees))
-        for path in _probe(lookup, shadows=shadows, snapshot=snapshot).paths
-    )
+def _lookup_digest(paths: OrderedMapping[RepoPath, Presence]) -> Key:
+    found = sorted((str(path), presence) for path, presence in paths.items())
     encoded = dumps(found, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
 
 
-def lookup_digests(
+def lookup_presences(
     lookups: Iterable[Lookup], *, snapshot: Snapshot
-) -> OrderedMapping[Lookup, Key]:
+) -> OrderedMapping[Lookup, FrozenOrderedDict[RepoPath, Presence]]:
     unique = FrozenOrderedSet(lookups)
+    if not unique:
+        return FrozenOrderedDict()
     importers = FrozenOrderedSet(
         importer
         for lookup in unique
@@ -262,9 +253,23 @@ def lookup_digests(
     return FrozenOrderedDict(
         (
             lookup,
-            _lookup_digest(
-                lookup, shadows=shadows, trees=trees, snapshot=snapshot
+            FrozenOrderedDict(
+                (path, _presence(path, files=snapshot.files, trees=trees))
+                for path in _probe(
+                    lookup, shadows=shadows, snapshot=snapshot
+                ).paths
             ),
         )
         for lookup in unique
+    )
+
+
+def lookup_digests(
+    lookups: Iterable[Lookup], *, snapshot: Snapshot
+) -> OrderedMapping[Lookup, Key]:
+    return FrozenOrderedDict(
+        (lookup, _lookup_digest(paths))
+        for lookup, paths in lookup_presences(
+            lookups, snapshot=snapshot
+        ).items()
     )

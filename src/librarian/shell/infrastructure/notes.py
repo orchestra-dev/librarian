@@ -1,10 +1,10 @@
-from contextlib import suppress
 from enum import Enum, auto
 from functools import lru_cache, partial
 from itertools import chain
+from operator import contains
 from re import fullmatch
 from time import monotonic, sleep, time
-from typing import Final, Protocol, final, override
+from typing import Final, Literal, Protocol, final
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -16,16 +16,11 @@ from pygit2 import (
     Blob,
     Commit,
     GitError,
-    KeypairFromAgent,
     Object,
     Oid,
-    RemoteCallbacks,
     Repository,
     Tree,
-    TreeBuilder,
-    UserPass,
 )
-from pygit2.enums import FileMode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -35,41 +30,30 @@ from std.collections import (
 )
 from std.record import record, stateful
 from std.result import Err, Ok, catching
-lazy from pygit2.credentials import Keypair, Username
-lazy from pygit2.enums import CredentialType
-lazy from pygit2.remotes import PushUpdate, Remote
 lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.observations import (
-    Accumulate,
     Kind,
     Refused,
     Synced,
     merged,
 )
-from librarian.core.outcomes import agreed
+from librarian.core.outcomes import Evidence
 from librarian.shell.infrastructure.outcome_notes.data import (
     ATTEMPTS,
-    FANOUT,
-    OUTCOME_KIND,
     RECORDER,
-    TOKENS,
     WIRE_OBSERVATION,
     about_key,
-    decode_observations,
-    decoded,
+    encoded,
     found_notes,
     lines,
+    notes_tree,
     outcome_oid,
-    subtree,
 )
 from librarian.shell.infrastructure.outcome_notes.transport import (
-    LEGACY_LEASE,
-    MAIN_BACKUP,
-    MAIN_REF,
+    ReplaceRefs,
     SnapshotRemote,
-    legacy_lease,
 )
 from librarian.shell.wire import wire_observed
 lazy from librarian.core.digests import Digest
@@ -77,7 +61,10 @@ lazy from librarian.core.keys import Key
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.tree import RepoPath
-lazy from librarian.shell.infrastructure.outcome_notes.snapshots import noted
+lazy from librarian.shell.infrastructure.outcome_notes.snapshots import (
+    noted,
+    rejected_reads,
+)
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
@@ -89,18 +76,15 @@ lazy from librarian.shell.wire import WireObserved
 CONTENDED_SECONDS: Final = 60.0
 BACKOFF_SECONDS: Final = 0.002
 CONTENDED_ATTEMPTS: Final = 1000
-MERGED: Final = "Merge notes"
-SQUASHED: Final = "Squash notes"
-OUTCOMES: Final = OUTCOME_KIND
-OBSERVED_WIRE: Final = WIRE_OBSERVATION
-RUNS: Final = Kind(name="runs", merge=Accumulate())
-KINDS: Final = (RUNS, OUTCOMES)
-ACCESS_USER: Final = "x-access-token"
-SSH_USER: Final = "git"
-UNSIGNED_HTTPS: Final = "set GH_TOKEN or GITHUB_TOKEN to sync notes over https"
+OUTCOMES: Final = Kind(name="outcomes")
+RUNS: Final = Kind(name="runs")
+READ_REJECTIONS: Final = Kind(name="read-rejections")
+READ_REJECTION: Final = TypeAdapter(Literal["pytest-audit-rejected"])
+KINDS: Final = (READ_REJECTIONS, RUNS, OUTCOMES)
 OUTCOME_SCOPE: Final = "LIBRARIAN_OUTCOME_SCOPE"
 OUTCOME_REVISION: Final = "LIBRARIAN_OUTCOME_REVISION"
 WORKTREE_OUTCOMES: Final = "refs/worktree/librarian/outcomes"
+LOCAL_OUTCOMES: Final = f"{WORKTREE_OUTCOMES}/local"
 BRANCHES: Final = "refs/heads/*"
 KEEP_REFS: Final = ("refs/heads/", "refs/remotes/")
 
@@ -109,92 +93,49 @@ def _ref(kind: Kind) -> str:
     return f"refs/notes/librarian-{kind.name}"
 
 
-def _incoming(kind: Kind) -> str:
-    return f"{_ref(kind)}-incoming"
-
-
-@catching(KeyError)
-def _read_message(repository: Repository, *, about: Digest, ref: str) -> str:
-    return repository.lookup_note(about, ref).message
-
-
-def _message(repository: Repository, *, about: Digest, ref: str) -> str:
-    found = _read_message(repository, about=about, ref=ref)
-    return found.value if isinstance(found, Ok) else ""
-
-
-@final
-@stateful
-class Single[T]:
-    repository: Repository
-    kind: Kind
-    wire: TypeAdapter[T]
-
-    def put(self, about: Digest, *, value: T) -> None:
-        _noted_at_once(
-            self.repository,
-            kind=self.kind,
-            abouts=FrozenOrderedSet[str](),
-            notes=_replacing(
-                FrozenOrderedDict((
-                    (about, self.wire.dump_json(value).decode()),
-                ))
-            ),
-        )
-
-    def get(self, about: Digest) -> T | None:
-        found = _message(self.repository, about=about, ref=_ref(self.kind))
-        return decoded(self.wire, text=found) if found else None
-
-
-def _never_known[T](_noted: OrderedSequence[T], _value: T) -> bool:
-    return False
-
-
 @final
 @stateful
 class Log[T]:
     repository: Repository
-    kind: Kind
+    ref: str
     wire: TypeAdapter[T]
-    target: str | None = None
 
     def add(
         self,
         values: OrderedMapping[Digest, T],
         *,
-        known: Callable[[OrderedSequence[T], T], bool] = _never_known,
+        known: Callable[[OrderedSequence[T], T], bool] = contains,
     ) -> None:
         if not values:
             return
         _noted_at_once(
             self.repository,
-            kind=self.kind,
+            ref=self.ref,
             abouts=FrozenOrderedSet[str](values),
             notes=partial(self.appended, values=values, known=known),
-            target=self.target,
         )
 
     def appended(
         self,
-        noted: OrderedMapping[str, str],
+        noted: OrderedMapping[str, bytes],
         *,
         values: OrderedMapping[Digest, T],
         known: Callable[[OrderedSequence[T], T], bool],
-    ) -> OrderedMapping[str, str]:
+    ) -> OrderedMapping[str, bytes]:
         return FrozenOrderedDict(
-            (about, f"{text}{self.wire.dump_json(value).decode()}\n")
+            (about, encoded(self.wire, values=(*prior, value)))
             for about, value in values.items()
             if not known(
-                lines(self.wire, text=(text := noted.get(about, ""))), value
+                prior := lines(self.wire, data=noted.get(about, b"")), value
             )
         )
 
     def get(self, about: Digest) -> OrderedSequence[T]:
-        found = _message(
-            self.repository, about=about, ref=self.target or _ref(self.kind)
+        tree = _noted_tree(
+            self.repository, tip=_tip(self.repository, ref=self.ref)
         )
-        return lines(self.wire, text=found)
+        found = _contents(found_notes(tree, abouts=FrozenList((about,))))
+        return lines(self.wire, data=found.get(about, b""))
 
 
 @lru_cache(maxsize=1)
@@ -203,11 +144,11 @@ def _noted_tree(repository: Repository, *, tip: Oid | None) -> Tree | None:
     return found.peel(Tree) if found is not None else None
 
 
-def _texts(
+def _contents(
     found: Iterable[tuple[str, Object]],
-) -> OrderedMapping[str, str]:
+) -> OrderedMapping[str, bytes]:
     return FrozenOrderedDict(
-        (about, entry.peel(Blob).data.decode()) for about, entry in found
+        (about, entry.peel(Blob).data) for about, entry in found
     )
 
 
@@ -233,6 +174,9 @@ class OutcomeScope:
         )
 
 
+MAIN_SCOPE: Final = OutcomeScope(name="main")
+
+
 @final
 class InvalidOutcomeScopeError(ValueError):
     def __init__(self) -> None:
@@ -246,7 +190,7 @@ def outcome_scope(environment: EnvironmentVariables) -> OutcomeScope | None:
         case None | "":
             return None
         case "main":
-            return OutcomeScope(name=scope)
+            return MAIN_SCOPE
         case str() if fullmatch(r"pr/[1-9][0-9]*", scope):
             return OutcomeScope(
                 name=scope, number=int(scope.removeprefix("pr/"))
@@ -332,22 +276,18 @@ class OutcomeValues(Protocol):
 @stateful
 class Outcomes:
     repository: Repository
-    local: str | None = None
-    sources: OrderedSequence[str] = FrozenList()
-
-    @property
-    def _log(self) -> Log[WireObserved]:
-        return Log(
-            repository=self.repository,
-            kind=OUTCOMES,
-            wire=OBSERVED_WIRE,
-            target=self.local,
-        )
+    local: str | None = LOCAL_OUTCOMES
+    sources: OrderedSequence[str] = MAIN_SCOPE.source_refs()
 
     def put(self, observed: OutcomeValues) -> None:
-        if self.sources and self.local is None:
+        if self.local is None:
             return
-        self._log.add(
+        log = Log(
+            repository=self.repository,
+            ref=self.local,
+            wire=WIRE_OBSERVATION,
+        )
+        log.add(
             FrozenOrderedDict(
                 (about_key(key), wire_observed(seen))
                 for key, seen in observed.items()
@@ -355,73 +295,69 @@ class Outcomes:
             known=_same_outcome,
         )
 
-    def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
-        if self.sources:
-            refs = (
-                (*self.sources, self.local)
-                if self.local is not None
-                else self.sources
-            )
-            return noted(
-                self.repository,
-                keys=keys,
-                sources=(
-                    tip
-                    for ref in refs
-                    if (tip := _tip(self.repository, ref=ref)) is not None
-                ),
-            )
+    def reject_reads(self, keys: Iterable[Key]) -> None:
+        rejected = Log(
+            repository=self.repository,
+            ref=_ref(READ_REJECTIONS),
+            wire=READ_REJECTION,
+        )
+        rejected.add(
+            FrozenOrderedDict(
+                (about_key(key), "pytest-audit-rejected") for key in keys
+            ),
+        )
+
+    def _rejections(self) -> Tree | None:
+        tip = _tip(self.repository, ref=_ref(READ_REJECTIONS))
+        return _noted_tree(self.repository, tip=tip)
+
+    def rejected_reads(self, keys: Iterable[Key]) -> OrderedSet[Key]:
         wanted = FrozenOrderedDict((key, about_key(key)) for key in keys)
-        tip = _tip(self.repository, ref=_ref(OUTCOMES))
-        texts = _texts(
-            found_notes(
-                _noted_tree(self.repository, tip=tip),
-                abouts=wanted.values(),
-            )
-        )
-        return FrozenOrderedDict(
-            (key, agreed(decode_observations(texts.get(about, ""))))
-            for key, about in wanted.items()
-        )
+        return rejected_reads(wanted, tree=self._rejections())
 
-
-def _appending(
-    lines: OrderedMapping[str, FrozenOrderedSet[str]],
-) -> Callable[[OrderedMapping[str, str]], OrderedMapping[str, str]]:
-    return partial(_appended, lines=lines)
+    def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
+        refs = (
+            (*self.sources, self.local)
+            if self.local is not None
+            else self.sources
+        )
+        return noted(
+            self.repository,
+            keys=keys,
+            rejections=self._rejections(),
+            sources=(
+                tip
+                for ref in refs
+                if (tip := _tip(self.repository, ref=ref)) is not None
+            ),
+        )
 
 
 def _appended(
-    noted: OrderedMapping[str, str],
+    noted: OrderedMapping[str, bytes],
     *,
     lines: OrderedMapping[str, FrozenOrderedSet[str]],
-) -> OrderedMapping[str, str]:
+) -> OrderedMapping[str, bytes]:
     return FrozenOrderedDict(
-        (about, text + extra)
+        (about, (text + extra).encode())
         for about, new in lines.items()
-        for text in (noted.get(about, ""),)
+        for text in (noted.get(about, b"").decode(),)
         if (
             extra := "".join(f"{line}\n" for line in fresh_lines(text, new=new))
         )
     )
 
 
-def _replacing(
-    notes: OrderedMapping[str, str],
-) -> Callable[[OrderedMapping[str, str]], OrderedMapping[str, str]]:
-    def replacement(
-        _noted: OrderedMapping[str, str],
-    ) -> OrderedMapping[str, str]:
-        return notes
-
-    return replacement
-
-
 def _same_outcome(
     noted: OrderedSequence[WireObserved], value: WireObserved
 ) -> bool:
     return any(
-        each.observed.outcome == value.observed.outcome for each in noted
+        each.observed.outcome == value.observed.outcome
+        and (
+            each.evidence is value.evidence
+            or value.evidence is Evidence.UNAUDITED
+        )
+        for each in noted
     )
 
 
@@ -458,32 +394,29 @@ def _contended(write: Callable[[], None], *, until: float) -> None:
 def _noted_once(
     repository: Repository,
     *,
-    kind: Kind,
+    ref: str,
     abouts: OrderedSet[str],
-    notes: Callable[[OrderedMapping[str, str]], OrderedMapping[str, str]],
-    target: str | None,
+    notes: Callable[[OrderedMapping[str, bytes]], OrderedMapping[str, bytes]],
 ) -> None:
-    ref = target or _ref(kind)
     with repository.transaction() as moving:
         moving.lock_ref(ref)
         tip = _tip(repository, ref=ref)
         noted = _noted_tree(repository, tip=tip)
-        found = FrozenList(found_notes(noted, abouts=abouts))
-        changed = notes(_texts(found))
+        changed = notes(_contents(found_notes(noted, abouts=abouts)))
         if not changed:
             return
         blobs = FrozenOrderedDict(
-            (about, repository.create_blob(text))
-            for about, text in changed.items()
+            (about, repository.create_blob(data))
+            for about, data in changed.items()
         )
-        tree = _fanned_tree(repository, previous=noted, blobs=blobs)
+        tree = notes_tree(repository, previous=noted, blobs=blobs)
         commit = repository.create_commit(
             None,
             RECORDER,
             RECORDER,
-            f"Note {kind.name}",
+            "Record notes",
             tree,
-            list[Oid]((tip,) if target is None and tip is not None else ()),
+            [],
         )
         moving.set_target(ref, commit)
 
@@ -491,19 +424,17 @@ def _noted_once(
 def _noted_at_once(
     repository: Repository,
     *,
-    kind: Kind,
+    ref: str,
     abouts: OrderedSet[str],
-    notes: Callable[[OrderedMapping[str, str]], OrderedMapping[str, str]],
-    target: str | None = None,
+    notes: Callable[[OrderedMapping[str, bytes]], OrderedMapping[str, bytes]],
 ) -> None:
     _contended(
         partial(
             _noted_once,
             repository,
-            kind=kind,
+            ref=ref,
             abouts=abouts,
             notes=notes,
-            target=target,
         ),
         until=monotonic() + CONTENDED_SECONDS,
     )
@@ -526,75 +457,10 @@ class RecordingNotes:
             return
         _noted_at_once(
             self.repository,
-            kind=RUNS,
+            ref=_ref(RUNS),
             abouts=FrozenOrderedSet[str](lines),
-            notes=_appending(lines),
+            notes=partial(_appended, lines=lines),
         )
-
-
-@final
-@record
-class Rejected:
-    reason: str
-
-
-@final
-@stateful
-class Connection:
-    repository: Repository
-    remote: str
-    callbacks: RemoteCallbacks
-
-    def fresh_remote(self) -> Remote:
-        return _remote(self.repository, name=self.remote)
-
-
-class Push(Protocol):
-    def __call__(
-        self, connection: Connection, *, ref: str, tip: Oid
-    ) -> Rejected | None: ...
-
-
-def _ssh_user(url: str) -> str | None:
-    if url.startswith("ssh://"):
-        host, _, _ = url.removeprefix("ssh://").partition("/")
-        user, at, _ = host.rpartition("@")
-        return user if at and user else SSH_USER
-    if "://" in url:
-        return None
-    before, colon, _ = url.partition(":")
-    if not colon or "/" in before:
-        return None
-    user, at, _ = before.rpartition("@")
-    return user if at and user else SSH_USER
-
-
-def credentials(
-    remote: Remote, *, environment: EnvironmentVariables
-) -> RemoteCallbacks | Rejected:
-    url = remote.url or ""
-    tokens = (environment.get(name) for name in TOKENS)
-    token = next((each for each in tokens if each), None)
-    user = _ssh_user(url)
-    if url.startswith("https://") and token is None:
-        return Rejected(reason=UNSIGNED_HTTPS)
-    found = _credential_callbacks(url=url, token=token, user=user)
-    return (
-        found.value
-        if isinstance(found, Ok)
-        else Rejected(reason=str(found.error))
-    )
-
-
-@catching(GitError)
-def _credential_callbacks(
-    *, url: str, token: str | None, user: str | None
-) -> RemoteCallbacks:
-    if url.startswith("https://") and token is not None:
-        return RemoteCallbacks(credentials=UserPass(ACCESS_USER, token))
-    if user is not None:
-        return RemoteCallbacks(credentials=KeypairFromAgent(user))
-    return RemoteCallbacks()
 
 
 def _tip(repository: Repository, *, ref: str) -> Oid | None:
@@ -602,75 +468,10 @@ def _tip(repository: Repository, *, ref: str) -> Oid | None:
     return found.peel(Commit).id if found is not None else None
 
 
-def _advertised(connection: Connection, *, ref: str) -> Oid | None:
-    heads = connection.fresh_remote().list_heads(callbacks=connection.callbacks)
-    return next((head.oid for head in heads if head.name == ref), None)
-
-
-@final
-class OutcomeGitError(GitError):
-    def __init__(self, *, reason: str) -> None:
-        super().__init__(reason)
-
-
 @final
 class UnavailableSnapshotError(OSError):
     def __init__(self) -> None:
         super().__init__("main outcome snapshot is unavailable")
-
-
-def _lease_callbacks(
-    callbacks: RemoteCallbacks, *, at: Oid | None
-) -> RemoteCallbacks:
-    expected = str(at) if at is not None else "0" * 40
-
-    @final
-    class LeaseCallbacks(RemoteCallbacks):
-        @override
-        def credentials(
-            self,
-            url: str,
-            username_from_url: str | None,
-            allowed_types: CredentialType,
-        ) -> Username | UserPass | Keypair:
-            return callbacks.credentials(url, username_from_url, allowed_types)
-
-        @override
-        def push_negotiation(self, updates: list[PushUpdate]) -> None:
-            if any(str(update.src) != expected for update in updates):
-                raise OutcomeGitError(
-                    reason="the remote outcomes ref moved during publication"
-                )
-
-    return LeaseCallbacks(certificate_check=callbacks.certificate_check)
-
-
-def pushed(connection: Connection, *, ref: str, tip: Oid) -> Rejected | None:
-    return _pushed(connection, ref=ref, tip=tip, callbacks=connection.callbacks)
-
-
-def _pushed(
-    connection: Connection, *, ref: str, tip: Oid, callbacks: RemoteCallbacks
-) -> Rejected | None:
-    found = _push_and_read(connection, ref=ref, callbacks=callbacks)
-    if isinstance(found, Err):
-        return Rejected(reason=str(found.error))
-    kept = found.value
-    return (
-        None
-        if kept == tip
-        else Rejected(reason=f"the remote kept {kept} for {ref}")
-    )
-
-
-@catching(GitError)
-def _push_and_read(
-    connection: Connection, *, ref: str, callbacks: RemoteCallbacks
-) -> Oid | None:
-    connection.fresh_remote().push(
-        list[str]((f"{ref}:{ref}",)), callbacks=callbacks
-    )
-    return _advertised(connection, ref=ref)
 
 
 def _leaves(tree: Tree, *, prefix: str) -> Iterator[tuple[str, Object]]:
@@ -683,89 +484,11 @@ def _leaves(tree: Tree, *, prefix: str) -> Iterator[tuple[str, Object]]:
                 yield path, entry
 
 
-def _blobs(tree: Tree, *, prefix: str = "") -> OrderedMapping[str, Oid]:
+def _notes(tree: Tree) -> OrderedMapping[str, str]:
     return FrozenOrderedDict(
-        (about, entry.id) for about, entry in _leaves(tree, prefix=prefix)
+        (about, entry.peel(Blob).data.decode())
+        for about, entry in _leaves(tree, prefix="")
     )
-
-
-def _fanned(tree: Tree) -> bool:
-    return all(
-        len(entry.name or "") == FANOUT and isinstance(entry, Tree)
-        for entry in tree
-    )
-
-
-def _bucket_with_notes(
-    repository: Repository,
-    *,
-    previous: Tree | None,
-    blobs: OrderedSet[tuple[str, Oid]],
-) -> Oid:
-    bucket = _existing_bucket(repository, previous=previous)
-    for about, blob in blobs:
-        bucket.insert(about, blob, FileMode.BLOB)
-    return bucket.write()
-
-
-def _existing_bucket(
-    repository: Repository, *, previous: Tree | None
-) -> TreeBuilder:
-    if previous is None:
-        return repository.TreeBuilder()
-    if not any(isinstance(entry, Tree) for entry in previous):
-        return repository.TreeBuilder(previous)
-    bucket = repository.TreeBuilder()
-    for about, blob in _blobs(previous).items():
-        bucket.insert(about, blob, FileMode.BLOB)
-    return bucket
-
-
-def _fanned_tree(
-    repository: Repository,
-    *,
-    previous: Tree | None,
-    blobs: OrderedMapping[str, Oid],
-) -> Oid:
-    if previous is not None and not _fanned(previous):
-        return _fanned_tree(
-            repository,
-            previous=None,
-            blobs=FrozenOrderedDict.of(_blobs(previous)) | blobs,
-        )
-    root = (
-        repository.TreeBuilder(previous)
-        if previous is not None
-        else repository.TreeBuilder()
-    )
-    buckets = group(
-        FrozenList(
-            (about[:FANOUT], (about[FANOUT:], blob))
-            for about, blob in blobs.items()
-        )
-    )
-    for head, notes in buckets.items():
-        found = _bucket_with_notes(
-            repository, previous=subtree(previous, head=head), blobs=notes
-        )
-        root.insert(head, found, FileMode.TREE)
-    return root.write()
-
-
-def _entries(tree: Tree, *, prefix: str) -> Iterator[tuple[str, str]]:
-    return (
-        (path, entry.peel(Blob).data.decode())
-        for path, entry in _leaves(tree, prefix=prefix)
-    )
-
-
-def _notes(
-    repository: Repository, *, at: Oid | None
-) -> FrozenOrderedDict[str, str]:
-    found = repository.get(at) if at is not None else None
-    if found is None:
-        return FrozenOrderedDict()
-    return FrozenOrderedDict(_entries(found.peel(Tree), prefix=""))
 
 
 def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
@@ -777,16 +500,21 @@ def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
 
 def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     ref = _ref(kind)
-    at = repository.references.get(ref)
-    ours = at.peel(Commit).id if at is not None else None
-    if ours is None or repository.descendant_of(incoming, ours):
-        _advanced(repository, ref=ref, at=ours, to=incoming)
+    local = _tip(repository, ref=ref)
+    match local:
+        case None:
+            _advanced(repository, ref=ref, at=None, to=incoming)
+            return
+        case _ if local == incoming:
+            return
+        case _:
+            pass
+    ours = repository.revparse_single(str(local)).peel(Tree)
+    theirs = repository.revparse_single(str(incoming)).peel(Tree)
+    if ours.id == theirs.id:
+        _advanced(repository, ref=ref, at=local, to=incoming)
         return
-    if ours == incoming or repository.descendant_of(ours, incoming):
-        return
-    base = _notes(repository, at=repository.merge_base(ours, incoming))
-    mine = _notes(repository, at=ours)
-    theirs = _notes(repository, at=incoming)
+    mine, other = _notes(ours), _notes(theirs)
     blobs = FrozenOrderedDict(
         (
             about,
@@ -794,202 +522,20 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
                 distinct_runs(note) if kind == RUNS else note
             ),
         )
-        for about in FrozenOrderedSet((*mine, *theirs))
-        if (
-            note := merged(
-                kind.merge,
-                base=base.get(about),
-                ours=mine.get(about),
-                theirs=theirs.get(about),
-            )
+        for about in FrozenOrderedSet((*mine, *other))
+        for note in (merged(mine.get(about, ""), theirs=other.get(about, "")),)
+    )
+    tree = notes_tree(repository, blobs=blobs)
+    if tree == ours.id:
+        return
+    commit = (
+        incoming
+        if tree == theirs.id
+        else repository.create_commit(
+            None, RECORDER, RECORDER, "Merge notes", tree, []
         )
-        is not None
     )
-    commit = repository.create_commit(
-        None,
-        RECORDER,
-        RECORDER,
-        MERGED,
-        _fanned_tree(repository, previous=None, blobs=blobs),
-        list[Oid]((ours, incoming)),
-    )
-    _advanced(repository, ref=ref, at=ours, to=commit)
-
-
-def _fetched(
-    repository: Repository, *, connection: Connection, kind: Kind
-) -> Oid | None:
-    heads = connection.fresh_remote().list_heads(callbacks=connection.callbacks)
-    names = FrozenOrderedSet(head.name for head in heads)
-    if _ref(kind) not in names:
-        if kind == OUTCOMES and (MAIN_REF in names or MAIN_BACKUP in names):
-            raise OutcomeGitError(
-                reason=f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
-            )
-        return None
-    incoming = _incoming(kind)
-    force = "+" if kind in KINDS else ""
-    _ = connection.fresh_remote().fetch(
-        list[str]((f"{force}{_ref(kind)}:{incoming}",)),
-        callbacks=connection.callbacks,
-    )
-    found = _tip(repository, ref=incoming)
-    if found is None:
-        return None
-    _merge(repository, kind=kind, incoming=found)
-    repository.references.delete(incoming)
-    return found
-
-
-def _landed(
-    repository: Repository, *, connection: Connection, kind: Kind
-) -> Refused | Oid | None:
-    found = catching(GitError)(_fetched)(
-        repository, connection=connection, kind=kind
-    )
-    return (
-        found.value
-        if isinstance(found, Ok)
-        else Refused(kind=kind, reason=str(found.error))
-    )
-
-
-def _received(
-    repository: Repository, *, connection: Connection, kind: Kind
-) -> Refused | None:
-    match _landed(repository, connection=connection, kind=kind):
-        case Refused() as refused:
-            return refused
-        case _:
-            return None
-
-
-def _squashed_once(
-    repository: Repository, *, ref: str, onto: Oid | None
-) -> None:
-    with repository.transaction() as moving:
-        moving.lock_ref(ref)
-        tip = _tip(repository, ref=ref)
-        if tip is None or tip == onto:
-            return
-        if onto is not None and not repository.descendant_of(tip, onto):
-            return
-        noted = _noted_tree(repository, tip=tip)
-        if noted is None:
-            return
-        commit = repository.create_commit(
-            None,
-            RECORDER,
-            RECORDER,
-            SQUASHED,
-            noted.id
-            if _fanned(noted)
-            else _fanned_tree(
-                repository, previous=noted, blobs=FrozenOrderedDict()
-            ),
-            list[Oid]((onto,) if onto is not None else ()),
-        )
-        moving.set_target(ref, commit)
-
-
-def _outcome(
-    kinds: Iterable[Kind], *, refusals: Iterable[Refused | None]
-) -> Synced | Refused:
-    found = (each for each in refusals if each is not None)
-    return next(found, Synced(kinds=FrozenList(kinds)))
-
-
-def _shared(
-    repository: Repository,
-    *,
-    connection: Connection,
-    kind: Kind,
-    push: Push,
-    attempts: int,
-) -> Refused | None:
-    match _landed(repository, connection=connection, kind=kind):
-        case Refused() as refused:
-            return refused
-        case remote:
-            _contended(
-                partial(
-                    _squashed_once, repository, ref=_ref(kind), onto=remote
-                ),
-                until=monotonic() + CONTENDED_SECONDS,
-            )
-    tip = _tip(repository, ref=_ref(kind))
-    if tip is None:
-        return None
-    match (
-        _pushed(
-            connection,
-            ref=_ref(kind),
-            tip=tip,
-            callbacks=_lease_callbacks(connection.callbacks, at=remote),
-        )
-        if kind == OUTCOMES and push is pushed
-        else push(connection, ref=_ref(kind), tip=tip)
-    ):
-        case None:
-            return None
-        case Rejected(reason=reason) if attempts <= 1:
-            return Refused(kind=kind, reason=reason)
-        case _:
-            return _shared(
-                repository,
-                connection=connection,
-                kind=kind,
-                push=push,
-                attempts=attempts - 1,
-            )
-
-
-def _notes_snapshot(
-    repository: Repository, *, ref: str, published: Oid | None
-) -> Oid | None:
-    tip = _tip(repository, ref=ref)
-    if tip is None:
-        return None
-    snapshot = _snapshot_tip(repository, tip=tip, published=published)
-    if snapshot != tip:
-        with suppress(MovedNotesError, GitError):
-            _advanced(repository, ref=ref, at=tip, to=snapshot)
-    return snapshot
-
-
-def _snapshot_tip(
-    repository: Repository, *, tip: Oid, published: Oid | None
-) -> Oid:
-    commit = _notes_commit(repository, tip)
-    tree = commit.tree
-    fanned = _fanned(tree)
-    remote = _notes_commit(repository, published) if published else None
-    if (
-        remote is not None
-        and not remote.parent_ids
-        and remote.tree_id == tree.id
-    ):
-        return remote.id
-    if not commit.parent_ids and fanned:
-        return tip
-    return repository.create_commit(
-        None,
-        RECORDER,
-        RECORDER,
-        SQUASHED,
-        tree.id
-        if fanned
-        else _fanned_tree(repository, previous=tree, blobs=FrozenOrderedDict()),
-        [],
-    )
-
-
-def _notes_commit(repository: Repository, oid: Oid) -> Commit:
-    match repository.get(oid):
-        case None:
-            raise KeyError(oid)
-        case found:
-            return found.peel(Commit)
+    _advanced(repository, ref=ref, at=local, to=commit)
 
 
 @final
@@ -1039,7 +585,7 @@ def _pruned(
     repository: Repository, *, tip: Oid, heads: OrderedSet[Oid], before: int
 ) -> Oid:
     trees = FrozenList(_protected_trees(repository, heads=heads, before=before))
-    notes = _notes(repository, at=tip)
+    notes = _notes(repository.revparse_single(str(tip)).peel(Tree))
     keep = retained(
         notes, before=before, versions=partial(_versions, trees=trees)
     )
@@ -1053,7 +599,7 @@ def _pruned(
         RECORDER,
         RECORDER,
         "Prune run notes",
-        _fanned_tree(repository, previous=None, blobs=blobs),
+        notes_tree(repository, blobs=blobs),
         [],
     )
 
@@ -1111,15 +657,14 @@ def _publish_pruned(
 ) -> bool:
     ref = _ref(RUNS)
     repository = remote.repository
-    target = _snapshot_tip(repository, tip=pruned, published=at.get(ref))
-    if remote.refs(ref, BRANCHES) != at or local != _local_heads(repository):
-        return False
-    if target != at.get(ref) and not _update_notes(
-        remote, kind=RUNS, ref=ref, at=at, tip=target
+    if (
+        remote.refs(ref, BRANCHES) != at
+        or local != _local_heads(repository)
+        or not _publish_tip(remote, ref=ref, at=at, tip=pruned)
     ):
         return False
-    if target != tip:
-        _advanced(repository, ref=ref, at=tip, to=target)
+    if pruned != tip:
+        _advanced(repository, ref=ref, at=tip, to=pruned)
     return True
 
 
@@ -1137,170 +682,38 @@ def prune_runs(remote: SnapshotRemote, *, before: int) -> Synced | Refused:
     return Synced(kinds=FrozenList((RUNS,)))
 
 
-def _published_notes(remote: SnapshotRemote, *, kind: Kind) -> bool:
-    ref = _ref(kind)
-    watching = (
-        (ref, MAIN_REF, MAIN_BACKUP, LEGACY_LEASE)
-        if kind == OUTCOMES
-        else (ref,)
-    )
-    at = remote.refs(*watching)
-    published = at.get(ref)
-    if (
-        kind == OUTCOMES
-        and published is None
-        and (MAIN_REF in at or MAIN_BACKUP in at)
-    ):
-        raise OutcomeGitError(
-            reason=f"Legacy outcomes were retired. Set {OUTCOME_SCOPE}."
-        )
-    match remote.fetch_tips((published,), at=at, watching=watching):
-        case FrozenList() as tips:
-            return _replace_notes(remote, kind=kind, ref=ref, at=at, tips=tips)
-        case _:
-            return False
-
-
-def _replace_notes(
+def _publish_tip(
     remote: SnapshotRemote,
     *,
-    kind: Kind,
     ref: str,
     at: OrderedMapping[str, Oid],
-    tips: Iterable[Oid],
+    tip: Oid | None,
 ) -> bool:
-    published = at.get(ref)
-    for incoming in tips:
-        _merge(remote.repository, kind=kind, incoming=incoming)
-    tip = _notes_snapshot(remote.repository, ref=ref, published=published)
     return (
         tip is None
-        or tip == published
-        or _update_notes(remote, kind=kind, ref=ref, at=at, tip=tip)
-    )
-
-
-def _update_notes(
-    remote: SnapshotRemote,
-    *,
-    kind: Kind,
-    ref: str,
-    at: OrderedMapping[str, Oid],
-    tip: Oid,
-) -> bool:
-    lease = ((LEGACY_LEASE, legacy_lease(remote)),) if kind == OUTCOMES else ()
-    return remote.replace_refs(
-        at=at, updates=FrozenOrderedDict[str, Oid | None](((ref, tip), *lease))
-    )
-
-
-def _shared_snapshot(remote: SnapshotRemote, *, kind: Kind) -> Refused | None:
-    found = _publish_notes(remote, kind=kind)
-    if isinstance(found, Err):
-        return Refused(kind=kind, reason=str(found.error))
-    return (
-        None
-        if found.value
-        else Refused(
-            kind=kind, reason=f"the remote {kind.name} ref kept changing"
+        or tip == at.get(ref)
+        or remote.replace_refs(
+            at=at, updates=FrozenOrderedDict[str, Oid | None](((ref, tip),))
         )
     )
 
 
-@catching(OSError, GitError)
-def _publish_notes(remote: SnapshotRemote, *, kind: Kind) -> bool:
-    return any(_published_notes(remote, kind=kind) for _ in range(ATTEMPTS))
-
-
-def synced_through(
-    repository: Repository,
-    *,
-    kinds: Iterable[Kind],
-    connection: Connection,
-    push: Push,
-    snapshot_remote: SnapshotRemote | None = None,
-) -> Synced | Refused:
-    requested = FrozenList(kinds)
-    return _outcome(
-        requested,
-        refusals=(
-            _shared_snapshot(snapshot_remote, kind=kind)
-            if kind in KINDS and snapshot_remote is not None
-            else _shared(
-                repository,
-                connection=connection,
-                kind=kind,
-                push=push,
-                attempts=ATTEMPTS,
-            )
-            for kind in requested
-        ),
-    )
-
-
-def _remote(repository: Repository, *, name: str) -> Remote:
-    named = (each for each in repository.remotes if each.name == name)
-    return next(named, None) or repository.remotes.create_anonymous(name)
-
-
-def _connection(
-    repository: Repository, *, remote: str, environment: EnvironmentVariables
-) -> Connection | Rejected:
-    match credentials(
-        _remote(repository, name=remote), environment=environment
-    ):
-        case Rejected() as rejected:
-            return rejected
-        case callbacks:
-            return Connection(
-                repository=repository, remote=remote, callbacks=callbacks
-            )
-
-
-def _rejected(kinds: Iterable[Kind], *, reason: str) -> Synced | Refused:
-    return _outcome(
-        kinds, refusals=(Refused(kind=kind, reason=reason) for kind in kinds)
-    )
-
-
-def _snapshot_sources(
-    connection: SnapshotRemote,
-    *,
-    scope: OutcomeScope,
-) -> None:
-    repository = connection.repository
+def _snapshot_sources(remote: SnapshotRemote) -> None:
+    scope = outcome_scope(remote.environment) or MAIN_SCOPE
+    repository = remote.repository
     refs = scope.source_refs()
     with repository.transaction() as updating:
         for ref in refs:
             updating.lock_ref(ref)
-        tips = (
-            connection.sources(included=scope.included)
-            if scope.included
-            else connection.sources(scope.number)
-        )
-        if not tips:
-            raise UnavailableSnapshotError
+        tips = remote.sources(scope.number, included=scope.included)
         sources = iter(tips)
         for destination in refs:
             if tip := next(sources, None):
                 updating.set_target(destination, tip)
             elif _tip(repository, ref=destination) is not None:
                 updating.remove(destination)
-
-
-def _snapshot_received(connection: SnapshotRemote) -> Refused | None:
-    found = _receive_snapshot(connection)
-    return (
-        Refused(kind=OUTCOMES, reason=str(found.error))
-        if isinstance(found, Err)
-        else None
-    )
-
-
-@catching(GitError, OSError, ValueError)
-def _receive_snapshot(connection: SnapshotRemote) -> None:
-    if scope := outcome_scope(connection.environment):
-        _snapshot_sources(connection, scope=scope)
+    if not tips and scope != MAIN_SCOPE:
+        raise UnavailableSnapshotError
 
 
 class _Exchange(Enum):
@@ -1308,58 +721,50 @@ class _Exchange(Enum):
     FETCH = auto()
 
 
+def _exchange_once(
+    remote: SnapshotRemote, *, kind: Kind, exchange: _Exchange
+) -> bool:
+    ref = _ref(kind)
+    at = remote.refs(ref)
+    match remote.fetch_tips((at.get(ref),), at=at, watching=(ref,)):
+        case FrozenList() as tips:
+            for incoming in tips:
+                _merge(remote.repository, kind=kind, incoming=incoming)
+            return exchange is _Exchange.FETCH or _publish_tip(
+                remote, ref=ref, at=at, tip=_tip(remote.repository, ref=ref)
+            )
+        case _:
+            return False
+
+
+@catching(GitError, OSError, KeyError, ValueError)
+def _exchange(
+    remote: SnapshotRemote, *, kind: Kind, exchange: _Exchange
+) -> bool:
+    if kind != OUTCOMES:
+        return any(
+            _exchange_once(remote, kind=kind, exchange=exchange)
+            for _ in range(ATTEMPTS)
+        )
+    _snapshot_sources(remote)
+    return True
+
+
 def _communicated(
-    snapshot_remote: SnapshotRemote,
+    remote: SnapshotRemote,
     *,
     kinds: OrderedSequence[Kind],
     exchange: _Exchange,
 ) -> Synced | Refused:
-    repository = snapshot_remote.repository
-    remote = snapshot_remote.remote
-    environment = snapshot_remote.environment
-    bounded = OUTCOMES in kinds and bool(environment.get(OUTCOME_SCOPE))
-    if remaining := FrozenList(
-        kind for kind in kinds if not bounded or kind != OUTCOMES
-    ):
-        match _connection(repository, remote=remote, environment=environment):
-            case Rejected(reason=reason):
-                return _rejected(remaining, reason=reason)
-            case connection if exchange is _Exchange.SYNC:
-                synced = synced_through(
-                    repository,
-                    kinds=remaining,
-                    connection=connection,
-                    push=pushed,
-                    snapshot_remote=snapshot_remote,
-                )
-                if isinstance(synced, Refused):
-                    return synced
-            case connection:
-                if isinstance(
-                    received := _outcome(
-                        remaining,
-                        refusals=(
-                            _received(
-                                repository, connection=connection, kind=kind
-                            )
-                            for kind in remaining
-                        ),
-                    ),
-                    Refused,
-                ):
-                    return received
-    refused = _snapshot_received(snapshot_remote) if bounded else None
-    return _outcome(kinds, refusals=(refused,))
-
-
-class SnapshotRemoteFactory(Protocol):
-    def __call__(
-        self,
-        *,
-        repository: Repository,
-        remote: str,
-        environment: ProcessEnvironment,
-    ) -> SnapshotRemote: ...
+    for kind in kinds:
+        result = _exchange(remote, kind=kind, exchange=exchange)
+        if isinstance(result, Err):
+            return Refused(kind=kind, reason=str(result.error))
+        if not result.value:
+            return Refused(
+                kind=kind, reason=f"the remote {kind.name} ref kept changing"
+            )
+    return Synced(kinds=FrozenList(kinds))
 
 
 def sync(
@@ -1368,11 +773,14 @@ def sync(
     kinds: Iterable[Kind],
     remote: str,
     environment: ProcessEnvironment,
-    snapshot_remote_factory: SnapshotRemoteFactory = SnapshotRemote,
+    replacing: ReplaceRefs | None = None,
 ) -> Synced | Refused:
     return _communicated(
-        snapshot_remote_factory(
-            repository=repository, remote=remote, environment=environment
+        SnapshotRemote(
+            repository=repository,
+            remote=remote,
+            environment=environment,
+            replacing=replacing,
         ),
         kinds=FrozenList(kinds),
         exchange=_Exchange.SYNC,

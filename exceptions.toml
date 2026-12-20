@@ -3,10 +3,8 @@ path = "src/librarian/shell/**/*.py"
 rule = "unused"
 names = [
     "Renewed.renewed",
-    "ImpactView.affected",
-    "_lease_callbacks.LeaseCallbacks.push_negotiation",
 ]
-reason = "external-caller: MCP clients read both result fields and pygit2 calls the push negotiation hook"
+reason = "external-caller: MCP clients read the renewal count"
 
 [[exception]]
 path = "src/librarian/shell/infrastructure/shared/database.py"

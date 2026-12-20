@@ -17,7 +17,7 @@ from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
-from librarian.core.outcomes import Failed, Finding, Observed, Passed
+from librarian.core.outcomes import Evidence, Failed, Finding, Observed, Passed
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -441,10 +441,15 @@ type WireOutcome = Annotated[
 class WireObserved:
     outcome: WireOutcome
     commit: Commit
+    evidence: Evidence
 
     @property
     def observed(self) -> Observed:
-        return Observed(outcome=self.outcome.outcome, commit=self.commit)
+        return Observed(
+            outcome=self.outcome.outcome,
+            commit=self.commit,
+            evidence=self.evidence,
+        )
 
 
 def _wire_finding(finding: Finding) -> WireFinding:
@@ -471,5 +476,7 @@ def _wire_outcome(outcome: Outcome) -> WirePassed | WireFailed:
 
 def wire_observed(observed: Observed) -> WireObserved:
     return WireObserved(
-        outcome=_wire_outcome(observed.outcome), commit=observed.commit
+        outcome=_wire_outcome(observed.outcome),
+        commit=observed.commit,
+        evidence=observed.evidence,
     )

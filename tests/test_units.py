@@ -7,10 +7,25 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Site
-from librarian.core.holds import Commit
-from librarian.core.keys import Part, Snapshot, Version
+from librarian.core.explanations import ChangedKey, UnchangedKey
+from librarian.core.hermetic import (
+    FixedInput,
+    InputEffect,
+    Isolation,
+    MissingProfile,
+    ProfileInputUnavailable,
+    ProfileUnavailable,
+    PytestProfile,
+    RequiresExecution,
+    RunnerProfile,
+    VersionedInput,
+)
+from librarian.core.holds import Aspect, Commit, ReadFact
+from librarian.core.indexers import detected, indexer_pins
+from librarian.core.keys import Indexed, Invocation, Part, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
 from librarian.core.python_bindings import ModuleName
@@ -226,6 +241,7 @@ def _check(
         rule=rule,
         config=FrozenList((_ruff(keys),)),
         reach=reach,
+        invocation=Invocation(arguments=FrozenList(("ast-grep", "scan"))),
     )
 
 
@@ -248,7 +264,7 @@ def _units(keys: Keys) -> OrderedSequence[Unit]:
 
 
 def _keyed(keys: Keys) -> FrozenList[UnitKey]:
-    return FrozenList(keys.unit_keys(_units(keys)).values())
+    return FrozenList(keys.analysis.static_unit_keys(_units(keys)).values())
 
 
 def _one(
@@ -262,7 +278,7 @@ def _one(
         check=_check(keys, _file_rule(keys, rule), version=version),
         subject=_in(keys, subject),
     )
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
 
 
 def test_a_local_unit_keys_alike_over_unchanged_files() -> None:
@@ -321,15 +337,15 @@ def test_a_unit_gets_its_finding_back_until_its_subject_changes() -> None:
     keys = _keys(outcomes=outcomes)
     key = _one(keys)
     assert isinstance(key, str)
-    keys.observe(key, observed=_failed())
+    keys.observe_all(FrozenOrderedDict(((key, _failed()),)))
     unrelated = _keys(("c.py", "z = 4\n"), outcomes=outcomes)
     assert _one(unrelated) == key
-    assert unrelated.outcome(key) == _failed()
+    assert entry(unrelated.outcomes((key,)), key) == _failed()
     edited = _keys(("a.py", "x = 2\n"), outcomes=outcomes)
     rekeyed = _one(edited)
     assert isinstance(rekeyed, str)
     assert rekeyed != key
-    assert edited.outcome(rekeyed) is None
+    assert edited.outcomes((rekeyed,)) == FrozenOrderedDict(((rekeyed, None),))
 
 
 def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
@@ -339,8 +355,11 @@ def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
 
 def test_editing_one_rule_file_changes_only_that_rules_unit_keys() -> None:
     keys = _keys()
-    before = keys.unit_keys(_units(keys))
-    after = _keys((LONG, "id: long\nseverity: error\n")).unit_keys(_units(keys))
+    before = keys.analysis.static_unit_keys(_units(keys))
+    after = _keys((
+        LONG,
+        "id: long\nseverity: error\n",
+    )).analysis.static_unit_keys(_units(keys))
     assert FrozenOrderedSet(
         (unit.check.rule, unit.subject)
         for unit, key in before.items()
@@ -355,7 +374,7 @@ def _coded(keys: Keys) -> UnitKey:
     unit = Unit(
         check=_check(keys, RuleCode(symbol=rule)), subject=_in(keys, "a.py")
     )
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
 
 
 def _code(helper: str, other: str) -> str:
@@ -384,7 +403,7 @@ def _grouped(keys: Keys, *, tool: str = "lint") -> UnitKey:
         )),
     )
     unit = Unit(check=_check(keys, rule), subject=_in(keys, "a.py"))
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
 
 
 def test_a_grouped_rule_keys_on_its_tool_rule_file_and_code_dependencies() -> (
@@ -401,7 +420,7 @@ def _tooled(keys: Keys, rule: str) -> UnitKey:
     unit = Unit(
         check=_check(keys, RuleTool(id=RuleId(rule))), subject=_in(keys, "a.py")
     )
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
 
 
 def test_rules_inside_one_tool_key_apart() -> None:
@@ -416,7 +435,7 @@ def test_a_tool_rule_unit_key_stays_when_rule_files_change() -> None:
 
 def _spanning(keys: Keys, subject: Subject) -> UnitKey:
     unit = Unit(check=_check(keys, _file_rule(keys, LONG)), subject=subject)
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
 
 
 def _in_part(keys: Keys, path: str) -> UnitKey:
@@ -466,7 +485,7 @@ def test_a_unit_whose_config_names_no_symbol_keys_as_the_unknown_name() -> None:
         config=FrozenList((Settings(of=missing, under=under),)),
     )
     unit = Unit(check=check, subject=_in(keys, "a.py"))
-    found = keys.unit_keys((unit,))
+    found = keys.analysis.static_unit_keys((unit,))
     assert entry(found, unit) == UnknownName(name=missing)
 
 
@@ -474,6 +493,7 @@ def _pytest(keys: Keys) -> Check:
     return replace(
         _check(keys, RuleTool(id=RuleId("pytest"))),
         tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
+        invocation=Invocation(arguments=FrozenList(("pytest",))),
         reach=Recorded(),
     )
 
@@ -486,6 +506,7 @@ def _mutant(
         check=replace(
             _check(keys, RuleTool(id=RuleId("mutmut"))),
             tool=Tool(name=ToolName("mutmut"), version=Version("3.0.0")),
+            invocation=Invocation(arguments=FrozenList(("mutmut", "run"))),
             reach=Composed(by=_pytest(keys)),
         ),
         subject=Mutant(
@@ -498,7 +519,7 @@ def _mutant(
 def _mutated(*edits: tuple[str, str]) -> UnitKey:
     keys = _keys(*edits)
     unit = _mutant(keys)
-    return entry(keys.unit_keys((unit,)), unit)
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:
@@ -527,13 +548,172 @@ def test_a_mutant_key_stays_when_a_test_that_cannot_reach_it_changes() -> None:
 def test_mutations_of_one_symbol_key_apart() -> None:
     keys = _keys()
     units = FrozenList((_mutant(keys), _mutant(keys, occurrence=1)))
-    found = keys.unit_keys(units)
+    found = keys.analysis.static_unit_keys(units)
     assert len(FrozenOrderedSet(found.values())) == len(units)
 
 
 def _composed_by(keys: Keys, by: Check) -> Unit:
     mutant = _mutant(keys)
     return replace(mutant, check=replace(mutant.check, reach=Composed(by=by)))
+
+
+def _profile_keys(*edits: tuple[str, str]) -> Keys:
+    keys = _keys(*edits)
+    plan = detected(FrozenList(TEXTS), project="profiles")
+    snapshot = replace(
+        keys.session,
+        pins=replace(
+            PINS,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
+        indexed_sources=FrozenOrderedSet(
+            repo_path(path) for path in TEXTS if path.endswith(".py")
+        ),
+    )
+    return replace(keys, session=snapshot, index_plan=plan)
+
+
+def _runner_profile() -> RunnerProfile:
+    return RunnerProfile(
+        recipe=repo_path(LONG),
+        inputs=FrozenOrderedDict(
+            (
+                effect,
+                VersionedInput(files=FrozenOrderedSet((repo_path(PRINTS),)))
+                if effect is InputEffect.ENVIRONMENT
+                else FixedInput(),
+            )
+            for effect in InputEffect
+        ),
+    )
+
+
+def test_a_static_key_without_a_profile_cannot_reuse_a_result() -> None:
+    keys = _profile_keys()
+    unit = next(iter(_units(keys)))
+    static = entry(keys.analysis.static_unit_keys((unit,)), unit)
+    assert isinstance(static, str)
+    keys.observe_all(FrozenOrderedDict(((static, _failed()),)))
+    assert entry(keys.unit_keys((unit,)), unit) == AlwaysRuns(
+        execution=MissingProfile()
+    )
+
+
+def test_a_runner_profile_keys_the_tracked_inputs_it_enforces() -> None:
+    keys = _profile_keys()
+    base = next(iter(_units(keys)))
+    profile = _runner_profile()
+    unit = replace(base, check=replace(base.check, execution=profile))
+    before = entry(keys.unit_keys((unit,), enforced=(profile,)), unit)
+    changed = _profile_keys((PRINTS, "id: a-different-value\n"))
+    assert isinstance(before, str)
+    assert (
+        entry(changed.unit_keys((unit,), enforced=(profile,)), unit) != before
+    )
+
+
+def test_a_runner_reports_an_unavailable_profile_even_with_a_matching_result() -> (
+    None
+):
+    keys = _profile_keys()
+    base = next(iter(_units(keys)))
+    profile = _runner_profile()
+    unit = replace(base, check=replace(base.check, execution=profile))
+    key = entry(keys.unit_keys((unit,), enforced=(profile,)), unit)
+    assert isinstance(key, str)
+    keys.observe_all(FrozenOrderedDict(((key, _failed()),)))
+    blocked = AlwaysRuns(execution=ProfileUnavailable(recipe=profile.recipe))
+    assert entry(keys.unit_keys((unit,)), unit) == blocked
+    explained = entry(keys.analysis.explain((unit,)), unit)
+    assert explained.key == key
+    assert explained.outcome == _failed()
+    assert explained.execution == blocked
+    assert explained.rejection is None
+    (same,) = keys.analysis.compare(
+        keys, units=(unit,), enforced=iter((profile,))
+    )
+    assert same.before is not None
+    assert same.before.execution is None
+    assert same.after == same.before
+    assert same.key_change == UnchangedKey()
+
+
+def test_a_runner_cannot_bound_an_input_with_an_untracked_path() -> None:
+    keys = _profile_keys()
+    base = next(iter(_units(keys)))
+    path = repo_path("missing.py")
+    profile = replace(_runner_profile(), recipe=path)
+    unit = replace(base, check=replace(base.check, execution=profile))
+    assert entry(
+        keys.unit_keys((unit,), enforced=(profile,)), unit
+    ) == AlwaysRuns(execution=ProfileInputUnavailable(path=path))
+
+
+def test_an_omitted_runner_input_requires_execution() -> None:
+    keys = _profile_keys()
+    base = next(iter(_units(keys)))
+    profile = replace(_runner_profile(), inputs=FrozenOrderedDict())
+    unit = replace(base, check=replace(base.check, execution=profile))
+    assert entry(keys.unit_keys((unit,)), unit) == AlwaysRuns(
+        execution=RequiresExecution(inputs=FrozenOrderedSet(InputEffect))
+    )
+
+
+def test_pytest_limitations_force_the_composed_check_to_execute() -> None:
+    keys = _profile_keys()
+    check = replace(_pytest(keys), execution=PytestProfile())
+    base = _composed_by(keys, check)
+    profile = _runner_profile()
+    unit = replace(base, check=replace(base.check, execution=profile))
+    blocked = entry(keys.unit_keys((unit,), enforced=(profile,)), unit)
+    assert isinstance(blocked, AlwaysRuns)
+    assert isinstance(blocked.execution, RequiresExecution)
+    assert InputEffect.CLOCK in blocked.execution.inputs
+    assert InputEffect.ENVIRONMENT not in blocked.execution.inputs
+    assert (
+        entry(
+            keys.analysis.explain((unit,), enforced=(profile,)), unit
+        ).execution
+        == blocked
+    )
+    assert (
+        entry(keys.mutant_keys((unit,), enforced=(profile,)), unit) == blocked
+    )
+
+
+def test_a_composed_check_keys_its_covering_profiles_versioned_inputs() -> None:
+    keys = _profile_keys()
+    profile = _runner_profile()
+    check = replace(_pytest(keys), execution=profile)
+    base = _composed_by(keys, check)
+    outer = replace(
+        profile,
+        inputs=FrozenOrderedDict(
+            (effect, FixedInput()) for effect in InputEffect
+        ),
+    )
+    unit = replace(base, check=replace(base.check, execution=outer))
+    changed = _profile_keys((PRINTS, "id: new\n"))
+    before = entry(keys.unit_keys((unit,), enforced=(profile, outer)), unit)
+    after = entry(changed.unit_keys((unit,), enforced=(profile, outer)), unit)
+    assert isinstance(before, str)
+    assert isinstance(after, str)
+    assert before != after
+
+
+def test_a_change_to_pytest_isolation_changes_its_static_key() -> None:
+    keys = _keys()
+    base = next(iter(_units(keys)))
+    first = replace(base, check=replace(base.check, execution=PytestProfile()))
+    second = replace(
+        base,
+        check=replace(
+            base.check, execution=PytestProfile(isolation=Isolation.NAMESPACES)
+        ),
+    )
+    keyed = keys.analysis.static_unit_keys((first, second))
+    assert entry(keyed, first) != entry(keyed, second)
 
 
 def test_a_mutant_whose_covering_test_is_unsupported_comes_back_so() -> None:
@@ -543,7 +723,7 @@ def test_a_mutant_whose_covering_test_is_unsupported_comes_back_so() -> None:
     test = entry(
         keys.session.graph.by_id, symbol(f"{TEST_HELPER}::test_helper")
     )
-    assert entry(keys.unit_keys((unit,)), unit) == Unsupported(
+    assert entry(keys.analysis.static_unit_keys((unit,)), unit) == Unsupported(
         reach=LOCAL, subject=units.TestCase(test=test, case=None)
     )
 
@@ -559,7 +739,9 @@ def test_a_mutant_whose_covering_test_names_no_symbol_keys_as_it() -> None:
         _pytest(keys), config=FrozenList((Settings(of=missing, under=under),))
     )
     unit = _composed_by(keys, by)
-    assert entry(keys.unit_keys((unit,)), unit) == UnknownName(name=missing)
+    assert entry(keys.analysis.static_unit_keys((unit,)), unit) == UnknownName(
+        name=missing
+    )
 
 
 def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
@@ -569,7 +751,7 @@ def test_a_composed_unit_on_a_file_comes_back_unsupported() -> None:
         reach=Composed(by=_pytest(keys)),
     )
     unit = Unit(check=check, subject=_in(keys, "a.py"))
-    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
+    assert keys.analysis.static_unit_keys((unit,)) == FrozenOrderedDict((
         (unit, Unsupported(reach=check.reach, subject=unit.subject)),
     ))
 
@@ -580,7 +762,7 @@ def _interfaced(keys: Keys) -> OrderedMapping[str, UnitKey]:
         (path, Unit(check=check, subject=_in(keys, path)))
         for path in INTERFACED
     )
-    keyed = keys.unit_keys(wanted.values())
+    keyed = keys.analysis.static_unit_keys(wanted.values())
     return FrozenOrderedDict(
         (path, entry(keyed, unit)) for path, unit in wanted.items()
     )
@@ -636,6 +818,29 @@ def test_a_signature_edit_changes_the_interface_keys_of_its_importers() -> None:
     assert _changed((LIB, edited)) == FrozenOrderedSet(INTERFACED)
 
 
+def test_the_comparison_names_the_signature_read_by_the_importer() -> None:
+    before = _keys()
+    body = _keys((LIB, LIB_TEXT.replace("return x", "return x + 1")))
+    signature = _keys((LIB, LIB_TEXT.replace("x: int)", "x: int, y: int = 0)")))
+    unit = Unit(
+        check=_check(before, _file_rule(before, LONG), reach=Interface()),
+        subject=_in(before, APP),
+    )
+    (unchanged,) = before.analysis.compare(body, units=(unit,))
+    assert unchanged.key_change == UnchangedKey()
+    assert unchanged.changes is not None
+    assert not unchanged.changes.reads
+
+    (changed,) = before.analysis.compare(signature, units=(unit,))
+    assert changed.key_change == ChangedKey()
+    assert changed.changes is not None
+    fact = ReadFact(target=symbol("lib.py::f"), aspect=Aspect.SIGNATURE)
+    read = entry(changed.changes.reads, fact)
+    assert read.before
+    assert read.after
+    assert read.before != read.after
+
+
 def test_a_new_class_member_changes_the_interface_keys_of_its_users() -> None:
     edited = LIB_TEXT.replace(
         "pass", "def area(self) -> int:\n        return 0"
@@ -648,6 +853,84 @@ def test_an_interface_unit_without_a_file_comes_back_unsupported() -> None:
     subject: Subject = Whole()
     check = _check(keys, _file_rule(keys, LONG), reach=Interface())
     unit = Unit(check=check, subject=subject)
-    assert keys.unit_keys((unit,)) == FrozenOrderedDict((
+    assert keys.analysis.static_unit_keys((unit,)) == FrozenOrderedDict((
         (unit, Unsupported(reach=Interface(), subject=subject)),
     ))
+
+
+def test_a_removed_file_cannot_receive_a_new_local_check_key() -> None:
+    keys = _profile_keys()
+    unit = next(iter(_units(keys)))
+    profile = _runner_profile()
+    check = replace(unit.check, execution=profile)
+    subject = replace(unit, check=check)
+    assert isinstance(subject.subject, InFile)
+    absent = subject.subject.file.path
+    remaining = FrozenOrderedDict(
+        (path, digest)
+        for path, digest in keys.session.files.items()
+        if path != absent
+    )
+    snapshot = replace(
+        keys.session, files=remaining, tree=file_tree(FrozenList(remaining))
+    )
+    after = replace(keys, session=snapshot)
+    assert isinstance(
+        entry(keys.unit_keys((subject,), enforced=(profile,)), subject), str
+    )
+    assert entry(
+        after.unit_keys((subject,), enforced=(profile,)), subject
+    ) == Untracked(path=absent)
+
+
+def test_a_removed_definition_in_an_indexed_file_cannot_be_reused() -> None:
+    before = _profile_keys()
+    profile = _runner_profile()
+    test = entry(
+        before.session.graph.by_id, symbol(f"{TEST_HELPER}::test_plain")
+    )
+    unit = Unit(
+        check=replace(_pytest(before), execution=profile),
+        subject=units.TestCase(test=test, case=None),
+    )
+    after = _profile_keys((
+        TEST_HELPER,
+        HELPER_TESTS.replace("test_plain", "former"),
+    ))
+    assert isinstance(
+        entry(before.unit_keys((unit,), enforced=(profile,)), unit), str
+    )
+    (comparison,) = before.analysis.compare(
+        after, units=(unit,), enforced=(profile,)
+    )
+    assert comparison.after is not None
+    assert isinstance(comparison.after.key, AlwaysRuns)
+    assert comparison.after.support is None
+    assert (
+        entry(after.unit_keys((unit,), enforced=(profile,)), unit)
+        == comparison.after.key
+    )
+
+
+def test_a_removed_rule_or_mutation_target_cannot_be_keyed() -> None:
+    before = _profile_keys()
+    helper = entry(before.session.graph.by_id, symbol("checks.py::helper"))
+    rule = RuleGroup(
+        rules=FrozenList((_file_rule(before, LONG), RuleCode(symbol=helper)))
+    )
+    local = Unit(check=_check(before, rule), subject=_in(before, "a.py"))
+    mutant = _mutant(before)
+    after = _profile_keys((CODE, RULE.decode().replace("helper", "moved")))
+    cases = FrozenList((local, mutant))
+    assert all(
+        isinstance(key, str)
+        for key in before.analysis.static_unit_keys(cases).values()
+    )
+    blocked = AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
+    assert after.analysis.static_unit_keys(cases) == FrozenOrderedDict(
+        (unit, blocked) for unit in cases
+    )
+    assert (
+        Limit.MISSING_DEFINITION
+        in after.analysis.language_capability(local).limits
+    )

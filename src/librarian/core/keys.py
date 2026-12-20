@@ -15,7 +15,7 @@ from librarian.core import symbols
 from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
 from librarian.core.digests import tree_ids
-from librarian.core.edges import Evidence
+from librarian.core.edges import Edge, Evidence
 from librarian.core.grouping import group
 from librarian.core.indexers import (
     FailedBuild,
@@ -43,12 +43,12 @@ lazy from librarian.core.dependencies import (
     Requires,
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
-lazy from librarian.core.edges import Edge
 lazy from librarian.core.hermetic import EnvironmentFailed
-lazy from librarian.core.indexers import Build, IndexerPin
+lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import DuplicatePackage, Manifest
-lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.scip import IndexerPin, IndexMeta
 lazy from librarian.core.selection import Graph
+lazy from librarian.core.settings import Setting
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree, InvalidPath
 
@@ -57,7 +57,7 @@ Key = NewType("Key", str)
 
 type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
 
-KEY_FORMAT: Final = "6"
+KEY_FORMAT: Final = "9"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_READERS: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()
@@ -128,6 +128,24 @@ class Pins:
     interpreter: Interpreter | None
     indexers: FrozenList[IndexerPin]
     index: Indexed | NoIndex
+
+
+@final
+@record
+class AnalyzerSetting:
+    target: RepoPath | Setting
+    digest: Digest
+
+
+@final
+@record
+class AnalyzerInputs:
+    index: Indexed | NoIndex
+    indexers: FrozenList[IndexerPin]
+    settings: FrozenList[AnalyzerSetting] = FrozenList()
+
+    def pinned(self, pins: Pins) -> Pins:
+        return replace(pins, index=self.index, indexers=self.indexers)
 
 
 @final
@@ -205,6 +223,15 @@ class Snapshot:
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS
     collection: PytestDiscovery = DEFAULT_DISCOVERY
+    name_edges: FrozenOrderedSet[Edge] = FrozenOrderedSet[Edge]()
+
+    @property
+    def project_files(self) -> OrderedMapping[RepoPath, FileDigest]:
+        return FrozenOrderedDict(
+            (path, digest)
+            for path, digest in self.files.items()
+            if DEPENDENCIES not in path.parts[:1]
+        )
 
     @property
     def trees(self) -> FrozenOrderedDict[RepoPath, TreeId]:
@@ -254,8 +281,17 @@ def _resolved(
 
 def without_names(snapshot: Snapshot) -> Snapshot:
     graph = snapshot.graph
+    guesses = FrozenOrderedSet(
+        edge
+        for edges in graph.uses.values()
+        for edge in edges
+        if edge.evidence is Evidence.NAME
+    )
+    if not guesses:
+        return snapshot
     return replace(
         snapshot,
+        name_edges=snapshot.name_edges | guesses,
         graph=replace(
             graph,
             uses=FrozenOrderedDict(_resolved(graph.uses)),

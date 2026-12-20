@@ -8,6 +8,7 @@ import pytest
 from hypothesis import settings
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 
+from librarian.core.hermetic import NO_CACHE, PYTEST
 from librarian.core.indexers import UV_RUN, UV_SYNC
 from librarian.core.keys import INTERPRETER_PROBE
 from librarian.shell.infrastructure.callers import CallerStore
@@ -26,13 +27,34 @@ PR_AUTHORIZATION: Final = (
 )
 BACKUPS: Final = "tests/test_outcome_transport.py::test_fresh_backups"
 INDEXING: Final = "tests/test_own_key_determinism.py::"
+PROFILE_RUN: Final = "tests/test_key_determinism.py::test_shop_quotes_use_the_tracked_tree_in_both_caller_environments"
+QUOTE_RUN: Final = FrozenList((
+    support.PYTHON,
+    *PYTEST,
+    *NO_CACHE,
+    "tests/test_billing.py::test_quote",
+))
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
 
 def _records(arguments: OrderedSequence[object]) -> bool:
     match arguments:
-        case (_, [support.PYTHON, "-m", "pytest", "-p", support.RECORDER], *_):
+        case (
+            _,
+            [
+                support.PYTHON,
+                "-m",
+                "pytest",
+                "-p",
+                support.RECORDER | support.PYTEST_READS,
+            ],
+            *_,
+        ):
             return True
+        case (_, command, *_) if isinstance(command, Iterable) and environ.get(
+            CURRENT, ""
+        ).startswith(PROFILE_RUN):
+            return FrozenList(command) == QUOTE_RUN
         case _:
             return False
 
@@ -74,7 +96,7 @@ def _allows_remote(current: str, words: OrderedSequence[str]) -> bool:
         or current.startswith((
             "tests/test_outcome_transport.py::",
             "tests/test_outcome_snapshots.py::",
-            "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+            "tests/test_outcome_publication.py::test_publication_keeps_only_staged_keys_in_the_attested_plan",
             PR_AUTHORIZATION,
         ))
     )

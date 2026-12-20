@@ -26,7 +26,6 @@ from librarian.shell.infrastructure.outcome_notes.plans import (
     read_plan,
 )
 from librarian.shell.infrastructure.outcome_notes.transport import (
-    LEGACY_REF,
     Promotion,
     SnapshotPlan,
     SnapshotRemote,
@@ -35,7 +34,6 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     retire_pr,
 )
 from librarian.shell.outcome_request import (
-    MainPublication,
     PromotedPublication,
     Publication,
     PullPublication,
@@ -94,13 +92,16 @@ def _project(repository: Repository) -> str:
         raise InvalidPlanError(
             reason="origin must fetch and publish to the same repository"
         )
-    match = fullmatch(
+    match fullmatch(
         r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)",
         url.removesuffix(".git"),
-    )
-    if match is None:
-        raise InvalidPlanError(reason="PR publication requires a GitHub origin")
-    return match.group(1)
+    ):
+        case None:
+            raise InvalidPlanError(
+                reason="PR publication requires a GitHub origin"
+            )
+        case found:
+            return found.group(1)
 
 
 def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
@@ -189,18 +190,10 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
         remote.environment.items()
     ) | FrozenOrderedDict((("LIBRARIAN_OUTCOME_SCOPE", scope),))
     staged = staged_tip(repository, revision=revision, environment=environment)
-    legacy = (
-        _legacy_tip(repository)
-        if isinstance(request, MainPublication)
-        and request.migration is not None
-        else None
-    )
     plan = SnapshotPlan(
         revision=revision,
         keys=FrozenList(Key(key) for key in manifest.keys),
-        observations=FrozenList(
-            tip for tip in (staged, legacy) if tip is not None
-        ),
+        observations=(staged,) if staged is not None else (),
     )
     done = _publish(remote, request=request, plan=plan)
     if done and staged is not None:
@@ -212,12 +205,6 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
             keys=plan.keys,
         )
     return done
-
-
-def _legacy_tip(repository: Repository) -> Oid | None:
-    if ref := repository.references.get(LEGACY_REF):
-        return ref.peel(Commit).id
-    return None
 
 
 def _verified_plan(repository: Repository, path: Path) -> OutcomePlan:
@@ -255,9 +242,6 @@ def _publish(
         plan=plan,
         current=current,
         promotion=_promotion(remote, request=request),
-        migration=request.migration
-        if isinstance(request, MainPublication)
-        else None,
     )
 
 

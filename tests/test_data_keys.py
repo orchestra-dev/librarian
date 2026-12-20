@@ -16,11 +16,18 @@ from librarian.core.declarations import (
     Declarations,
     Misdeclared,
 )
-from librarian.core.declared_reads import misdeclared
+from librarian.core.declared_reads import Reach, misdeclared
+from librarian.core.dependency_graph import (
+    AspectLink,
+    DependencyKind,
+    LookupLink,
+    dependency_graph,
+)
 from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import Aspect
 from librarian.core.keys import Snapshot, Version
 from librarian.core.names import literals
-from librarian.core.probes import Probe
+from librarian.core.probes import Presence, Probe
 from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
@@ -210,6 +217,48 @@ def test_a_data_file_edit_rekeys_the_tests_that_name_it() -> None:
     assert _rekeyed((RATES, '{"vat": 2}')) == ("test_rates", "test_listing")
 
 
+def test_data_support_can_be_followed_in_both_directions_after_removal() -> (
+    None
+):
+    present = _snapshot()
+    path = repo_path(RATES)
+    removed = replace(
+        present,
+        files=FrozenOrderedDict(
+            (file, digest)
+            for file, digest in present.files.items()
+            if file != path
+        ),
+    )
+    unit = _test(present, "test_rates")
+    unrelated = _test(present, "test_plain")
+    before = dependency_graph((unit, unrelated), snapshot=present)
+    after = dependency_graph((unit, unrelated), snapshot=removed)
+    assert any(
+        edge.input == path
+        and edge.relationship
+        == AspectLink(kind=DependencyKind.READ, aspect=Aspect.BODY)
+        for edge in before.inputs(unit)
+    )
+    assert FrozenOrderedSet(
+        edge.consumer
+        for edge in before.consumers(path)
+        if isinstance(edge.consumer, Unit)
+    ) == FrozenOrderedSet((unit,))
+    assert any(
+        edge.consumer == unit
+        and edge.relationship == LookupLink(presence=Presence.ABSENT)
+        for edge in after.consumers(path)
+    )
+    assert all(
+        edge.relationship
+        != AspectLink(kind=DependencyKind.READ, aspect=Aspect.BODY)
+        for edge in after.consumers(path)
+    )
+    assert entry(before.keys, unit) != entry(after.keys, unit)
+    assert entry(before.keys, unrelated) == entry(after.keys, unrelated)
+
+
 def _spawn_reads_rates(setup: str) -> bool:
     module = (LOAD, setup + "\n\n" + LOAD_TEXT)
     before = _keys(_snapshot(module))
@@ -258,7 +307,7 @@ def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
     )
     assert rekeyed == ("test_listing", "test_plain")
     unit = _test(snapshot, "test_plain")
-    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert any(
         isinstance(read, Probe) and repo_path(added) in read.paths
@@ -271,7 +320,7 @@ def test_a_test_probes_an_unseen_name_from_a_parent_directory() -> None:
     quoting = (TESTS, TESTS_TEXT.replace("1 == 1", '"fixtures/unseen.csv"'))
     snapshot = _snapshot(quoting)
     unit = _test(snapshot, "test_plain")
-    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert repo_path(added) in FrozenOrderedSet(
         path for read in reads if isinstance(read, Probe) for path in read.paths
@@ -291,12 +340,24 @@ def test_a_declared_read_rekeys_the_tests_reaching_its_reader() -> None:
     edited = (WORKER, "def work():\n    return 2\n")
     assert _rekeyed(edited) == ("test_spawn",)
     assert _rekeyed(edited, declarations=NO_DECLARATIONS) == ()
+    snapshot = _snapshot()
+    unit = _test(snapshot, "test_spawn")
+    graph = dependency_graph((unit,), snapshot=snapshot)
+    assert any(
+        edge.consumer == symbol(f"{LOAD}::spawn")
+        and edge.relationship
+        == AspectLink(kind=DependencyKind.DECLARED_READ, aspect=Aspect.BODY)
+        for edge in graph.consumers(repo_path(WORKER))
+    )
+    assert any(
+        edge.input == symbol(f"{WORKER}::work") for edge in graph.inputs(unit)
+    )
 
 
 def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
     snapshot = _snapshot()
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
-    found = candidates(work, keying=keying(snapshot))
+    found = candidates(work, keying=keying(Reach(snapshot)))
     assert found == (_test(snapshot, "test_spawn").subject,)
 
 

@@ -1,4 +1,5 @@
 from enum import Enum, auto
+from itertools import chain
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
 
@@ -6,9 +7,10 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.analyzers import analyzer_scope
 from librarian.core.closures import members, own
 from librarian.core.collection import PYTEST_CONFIGS
-from librarian.core.declarations import AlwaysRuns
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.declared_reads import (
     Reach,
     always_runs,
@@ -17,7 +19,15 @@ from librarian.core.declared_reads import (
     declared_reaching,
     test_reads,
 )
+from librarian.core.digests import Mode
 from librarian.core.edges import ALL_KINDS, Site
+from librarian.core.hermetic import (
+    MissingProfile,
+    ProfileInputUnavailable,
+    ProfileUnavailable,
+    RunnerProfile,
+    uncontrolled,
+)
 from librarian.core.holds import (
     Aspect,
     Read,
@@ -87,8 +97,9 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
+lazy from librarian.core.analyzers import AnalyzerSelection
 lazy from librarian.core.holds import UnitKeyer
-lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.keys import AnalyzerInputs, Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol
@@ -419,8 +430,8 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
     )
 
 
-def keying(snapshot: Snapshot) -> Keying:
-    reach = Reach(snapshot)
+def keying(reach: Reach) -> Keying:
+    snapshot = reach.snapshot
     forward = reach.forward
     tests = FrozenList(
         _test_file(node, reach=reach)
@@ -496,19 +507,6 @@ def candidates(
     )
 
 
-def _covering(unit: Unit, *, keying: Keying) -> Iterator[Unit]:
-    match unit:
-        case Unit(
-            check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
-        ):
-            yield from (
-                Unit(check=by, subject=each)
-                for each in candidates(symbol, keying=keying)
-            )
-        case _:
-            return
-
-
 @final
 @record
 class Unindexed:
@@ -521,6 +519,36 @@ class Unindexed:
 
 type Unkeyable = Unreached | UnknownName | Unparsed | Unindexed | AlwaysRuns
 type UnitKey = Key | Unkeyable
+
+
+def _profile_file(path: RepoPath, *, snapshot: Snapshot) -> File | None:
+    found = snapshot.tree.file(path)
+    digest = snapshot.files.get(path)
+    if (
+        isinstance(found, File)
+        and digest is not None
+        and digest.mode is not Mode.SYMLINK
+    ):
+        return found
+    return None
+
+
+def _profile_reads(
+    check: Check, *, snapshot: Snapshot
+) -> OrderedSequence[Read] | AlwaysRuns:
+    files = FrozenOrderedDict(
+        (path, _profile_file(path, snapshot=snapshot))
+        for path in FrozenOrderedSet(check.profile_files())
+    )
+    if missing := next(
+        (path for path, file in files.items() if file is None), None
+    ):
+        return AlwaysRuns(execution=ProfileInputUnavailable(path=missing))
+    return FrozenList(
+        Read(selection=Exactly(file=file), aspect=Aspect.BODY)
+        for file in files.values()
+        if file is not None
+    )
 
 
 def _unknown(reads: Iterable[Read], *, graph: Graph) -> UnknownName | None:
@@ -595,116 +623,250 @@ def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
     return next(found, None)
 
 
-def _reads(
+def _missing_input(
+    target: RepoPath | SymbolId, *, snapshot: Snapshot
+) -> Untracked | Unparsed | AlwaysRuns | None:
+    path = target.path if isinstance(target, SymbolId) else target
+    if path not in snapshot.files or not isinstance(
+        snapshot.tree.file(path), File
+    ):
+        return Untracked(path=path)
+    if isinstance(target, SymbolId) and target not in snapshot.graph.by_id:
+        if path in snapshot.syntax_errors:
+            return Unparsed(path=path)
+        return AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
+    return None
+
+
+def _required(unit: Unit) -> Iterator[RepoPath | SymbolId]:
+    match unit.subject:
+        case TestCase(test=symbol) | Mutant(symbol=symbol):
+            yield symbol.id
+        case InFile(file=file) | NamedTest(file=file):
+            yield file.path
+        case Whole() | InPart():
+            pass
+        case _:
+            assert_never(unit.subject)
+    yield from _rule_inputs(unit.check.rule)
+
+
+def _rule_inputs(rule: Rule) -> Iterator[RepoPath | SymbolId]:
+    match rule:
+        case RuleFile(file=file):
+            yield file.path
+        case RuleCode(symbol=symbol):
+            yield symbol.id
+        case RuleGroup(rules=rules):
+            yield from (
+                target for item in rules for target in _rule_inputs(item)
+            )
+        case RuleTool():
+            return
+        case _:
+            assert_never(rule)
+
+
+def _unavailable(
+    unit: Unit, *, snapshot: Snapshot
+) -> Untracked | Unparsed | AlwaysRuns | None:
+    return next(
+        (
+            reason
+            for target in _required(unit)
+            if (reason := _missing_input(target, snapshot=snapshot)) is not None
+        ),
+        None,
+    )
+
+
+def _checked_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
     always = always_runs(unit.subject, declarations=snapshot.declarations)
     if always is not None:
         return always
+    profile = _profile_reads(unit.check, snapshot=snapshot)
+    if isinstance(profile, AlwaysRuns):
+        return profile
     match unit_reads(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case found:
             reads = FrozenList(each for each in found if isinstance(each, Read))
             missing = (
-                _unknown(reads, graph=snapshot.graph)
+                _unavailable(unit, snapshot=snapshot)
+                or _unknown(reads, graph=snapshot.graph)
                 or _unparsed(reads, reach=reach)
                 or _unindexed(reads, reach=reach)
             )
-            return missing if missing is not None else found
-
-
-def _keyed(
-    unit: Unit,
-    *,
-    found: Iterable[Read | Lookup] | Unkeyable,
-    covering: Iterable[UnitKey],
-    digests: OrderedMapping[Read | Lookup, Key],
-    key_for: UnitKeyer,
-) -> UnitKey:
-    match found:
-        case (
-            Unsupported()
-            | Untracked()
-            | NotADirectory()
-            | UnknownName()
-            | Unparsed()
-            | Unindexed()
-            | AlwaysRuns() as failed
-        ):
-            return failed
-        case reads:
-            blocked = next(
-                (each for each in covering if not isinstance(each, str)), None
-            )
-            if blocked is not None:
-                return blocked
-            return key_for(
-                unit,
-                reads=FrozenList((
-                    *digested(reads, digests=digests),
-                    *(each for each in covering if isinstance(each, str)),
-                )),
+            return (
+                missing
+                if missing is not None
+                else FrozenList((*found, *profile))
             )
 
 
 @final
 @record
-class Keyed:
-    found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
+class _KeyInputs:
     digests: FrozenOrderedDict[Read | Lookup, Key]
+    scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
+
+
+def _keyed(
+    unit: Unit,
+    *,
+    found: OrderedSequence[Read | Lookup] | Unkeyable,
+    covering: OrderedSequence[UnitKey],
+    inputs: _KeyInputs,
+    key_for: UnitKeyer,
+) -> UnitKey:
+    match found:
+        case OrderedSequence() as reads:
+            blocked = next(
+                (each for each in covering if not isinstance(each, str)), None
+            )
+            if blocked is not None:
+                return blocked
+            if not (scope := inputs.scopes.get(unit)):
+                return AlwaysRuns(
+                    limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+                )
+            return key_for(
+                unit,
+                analyzers=scope.inputs,
+                reads=FrozenList((
+                    *digested(reads, digests=inputs.digests),
+                    *(each for each in covering if isinstance(each, str)),
+                )),
+            )
+        case refused:
+            return refused
+
+
+@final
+@record
+class ReadPlan:
+    found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
     covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
+    scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
+
+    def reads(self) -> Iterator[Read | Lookup]:
+        yield from (
+            read
+            for inputs in self.found.values()
+            if isinstance(inputs, FrozenList)
+            for read in inputs
+        )
+
+    def analyzers(self, unit: Unit) -> AnalyzerInputs | None:
+        scope = self.scopes.get(unit)
+        return scope.inputs if scope is not None else None
+
+
+@final
+@record
+class Keyed:
+    plan: ReadPlan
+    digests: FrozenOrderedDict[Read | Lookup, Key]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
 
 
-def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
-    wanted = FrozenOrderedSet(units)
-    keyed = keying(snapshot)
-    covered = FrozenOrderedDict(
-        (unit, FrozenList(_covering(unit, keying=keyed))) for unit in wanted
+def _analyzer_scopes(
+    found: OrderedMapping[Unit, FrozenList[Read | Lookup] | Unkeyable],
+    *,
+    reach: Reach,
+) -> Iterator[tuple[Unit, AnalyzerSelection]]:
+    scope = analyzer_scope(reach)
+    yield from (
+        (
+            unit,
+            scope(
+                unit,
+                FrozenList(read for read in reads if isinstance(read, Read)),
+            ),
+        )
+        for unit, reads in found.items()
+        if isinstance(reads, FrozenList)
     )
-    tests = FrozenOrderedSet(test for each in covered.values() for test in each)
+
+
+def _covering(
+    wanted: OrderedSet[Unit], *, reach: Reach
+) -> Iterator[tuple[Unit, FrozenList[Unit]]]:
+    if not (
+        composed := FrozenList(
+            (unit, kind.by, subject.symbol)
+            for unit in wanted
+            if isinstance(kind := unit.check.reach, Composed)
+            if isinstance(subject := unit.subject, Mutant)
+        )
+    ):
+        return
+    tests = keying(reach)
+    yield from (
+        (
+            unit,
+            FrozenList(
+                Unit(check=by, subject=each)
+                for each in candidates(symbol, keying=tests)
+            ),
+        )
+        for unit, by, symbol in composed
+    )
+
+
+def read_plan(wanted: OrderedSet[Unit], *, snapshot: Snapshot) -> ReadPlan:
+    reach = Reach(snapshot)
+    covered = FrozenOrderedDict(_covering(wanted, reach=reach))
+    tests = chain.from_iterable(covered.values())
     found = FrozenOrderedDict(
-        (unit, _reads(unit, reach=keyed.reach))
+        (unit, _checked_reads(unit, reach=reach))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
-    reads = FrozenList(
-        read
-        for each in found.values()
-        if isinstance(each, FrozenList)
-        for read in each
+    return ReadPlan(
+        found=found,
+        covered=covered,
+        scopes=FrozenOrderedDict(_analyzer_scopes(found, reach=reach)),
     )
+
+
+def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
+    wanted = FrozenOrderedSet(units)
+    plan = read_plan(wanted, snapshot=snapshot)
     digests = FrozenOrderedDict[Read | Lookup, Key]((
         *read_digests(
-            FrozenList(read for read in reads if isinstance(read, Read)),
+            (read for read in plan.reads() if isinstance(read, Read)),
             snapshot=snapshot,
         ).items(),
         *lookup_digests(
-            FrozenList(read for read in reads if not isinstance(read, Read)),
+            (read for read in plan.reads() if not isinstance(read, Read)),
             snapshot=snapshot,
         ).items(),
     ))
     key_for = unit_keyer(snapshot.pins)
+    inputs = _KeyInputs(digests=digests, scopes=plan.scopes)
+    tests = FrozenOrderedSet(chain.from_iterable(plan.covered.values()))
     tested = FrozenOrderedDict(
         (
             test,
             _keyed(
                 test,
                 found=reads,
-                covering=(),
-                digests=digests,
+                covering=FrozenList(),
+                inputs=inputs,
                 key_for=key_for,
             ),
         )
-        for test, reads in found.items()
+        for test, reads in plan.found.items()
         if test in tests
     )
     return Keyed(
-        found=found,
+        plan=plan,
         digests=digests,
-        covered=covered,
         tested=tested,
         keys=FrozenOrderedDict(
             (
@@ -714,14 +876,14 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
                     found=reads,
                     covering=FrozenList(
                         key
-                        for each in covered.get(unit, FrozenList())
+                        for each in plan.covered.get(unit, FrozenList())
                         if (key := tested.get(each)) is not None
                     ),
-                    digests=digests,
+                    inputs=inputs,
                     key_for=key_for,
                 ),
             )
-            for unit, reads in found.items()
+            for unit, reads in plan.found.items()
             if unit in wanted
         ),
     )
@@ -731,3 +893,22 @@ def unit_keys(
     units: Iterable[Unit], *, snapshot: Snapshot
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     return keyed_units(units, snapshot=snapshot).keys
+
+
+def execution_required(
+    check: Check, *, enforced: OrderedSet[RunnerProfile]
+) -> AlwaysRuns | None:
+    if check.execution is None:
+        return AlwaysRuns(execution=MissingProfile())
+    if blocked := uncontrolled(check.execution):
+        return AlwaysRuns(execution=blocked)
+    if (
+        isinstance(check.execution, RunnerProfile)
+        and check.execution not in enforced
+    ):
+        return AlwaysRuns(
+            execution=ProfileUnavailable(recipe=check.execution.recipe)
+        )
+    if isinstance(check.reach, Composed):
+        return execution_required(check.reach.by, enforced=enforced)
+    return None

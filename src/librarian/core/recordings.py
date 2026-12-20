@@ -285,22 +285,28 @@ def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
 
 
 def _in_classes(
-    scope: SymbolId | None, *, graph: Graph, collection: CollectionSettings
+    scope: SymbolId | None,
+    *,
+    symbols: OrderedMapping[SymbolId, Symbol],
+    collection: CollectionSettings,
 ) -> bool:
     return scope is None or _in_class(
-        graph.by_id.get(scope), graph=graph, collection=collection
+        symbols.get(scope), symbols=symbols, collection=collection
     )
 
 
 def _in_class(
-    symbol: Symbol | None, *, graph: Graph, collection: CollectionSettings
+    symbol: Symbol | None,
+    *,
+    symbols: OrderedMapping[SymbolId, Symbol],
+    collection: CollectionSettings,
 ) -> bool:
     match symbol:
         case Class(id=symbol_id, parent=parent) if (
             collected_name(symbol_id.name, patterns=collection.classes)
-            and _constructor(symbol_id) not in graph.by_id
+            and _constructor(symbol_id) not in symbols
         ):
-            return _in_classes(parent, graph=graph, collection=collection)
+            return _in_classes(parent, symbols=symbols, collection=collection)
         case _:
             return False
 
@@ -309,14 +315,17 @@ def _constructor(owner: SymbolId) -> SymbolId:
     return SymbolId(path=owner.path, qualname=owner.qualname.child(CONSTRUCTOR))
 
 
-def _collected(
-    symbol: Symbol, *, graph: Graph, collection: CollectionSettings
+def collected_definition(
+    symbol: Symbol,
+    *,
+    symbols: OrderedMapping[SymbolId, Symbol],
+    collection: CollectionSettings,
 ) -> bool:
     match symbol:
         case Function(id=symbol_id, parent=parent):
             return collected_name(
                 symbol_id.name, patterns=collection.functions
-            ) and _in_classes(parent, graph=graph, collection=collection)
+            ) and _in_classes(parent, symbols=symbols, collection=collection)
         case _:
             return False
 
@@ -339,7 +348,9 @@ def file_cases(
     named = FrozenList(
         case_name(each, case=None, graph=graph)
         for each in defined
-        if _collected(each, graph=graph, collection=collection)
+        if collected_definition(
+            each, symbols=graph.by_id, collection=collection
+        )
     )
     names = FrozenList(each for each in named if each is not None)
     return names if names and len(names) == len(named) else None

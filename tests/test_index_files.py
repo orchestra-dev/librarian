@@ -21,7 +21,6 @@ from librarian.core.indexers import (
     Build,
     BuildSources,
     FailedBuild,
-    IndexerPin,
     IndexPlan,
     JavaScript,
     PythonSearchPath,
@@ -36,6 +35,7 @@ from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
+    IndexerPin,
     IndexMeta,
     document,
     index_meta,
@@ -61,6 +61,7 @@ from librarian.shell.infrastructure.index import (
 )
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.infrastructure.shared.processes import (
+    Inherit,
     Process,
     ProcessOutput,
 )
@@ -89,6 +90,7 @@ TYPESCRIPT: Final = index(doc("app.ts"))
 VENV: Final = "/trees/venv"
 IN_VENV: Final = FrozenOrderedDict[str, str]((
     ("UV_PROJECT_ENVIRONMENT", VENV),
+    ("UV_LINK_MODE", "copy"),
 ))
 META_SOURCE: Final = b"""\
 type Ids = list[int]
@@ -222,12 +224,14 @@ def _process(
     root: Path,
     *arguments: str,
     output: ProcessOutput = ProcessOutput.DIAGNOSTIC,
+    inherit: Inherit = Inherit.CALLER,
 ) -> Process:
     return Process(
         arguments=FrozenList(arguments),
         cwd=root,
         environment=IN_VENV,
         output=output,
+        inherit=inherit,
     )
 
 
@@ -280,13 +284,13 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
             "abc",
             commands=FrozenList(),
             sources=FrozenOrderedDict((("billing.py", b"x = 1\n"),)),
+            data=billing_index(),
         )
     )
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     _ = files.path.write_bytes(billing_index())
-    found = files.paths.meta_path.stat()
-    assert files.stamp() == f"{found.st_mtime_ns}:{found.st_size}"
+    assert files.stamp() != NO_INDEX
     assert files.meta() == meta
     assert files.built() == meta
 
@@ -301,6 +305,7 @@ def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     assert files.meta() is original
     assert _files(tmp_path).meta() is not original
 
+    before = files.stamp()
     stamp = files.paths.meta_path.stat()
     replacement = tmp_path / "new-meta"
     _ = replacement.write_bytes(data.replace(b'"abc"', b'"xyz"', 1))
@@ -309,6 +314,7 @@ def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     changed = files.built()
     assert changed is not None
     assert changed.commit == "xyz"
+    assert files.stamp() != before
 
 
 def test_a_reader_recovers_after_metadata_damage_or_removal(
@@ -330,11 +336,13 @@ def test_a_reader_recovers_after_metadata_damage_or_removal(
 
 def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
     files = _files(tmp_path)
+    _ = files.path.write_bytes(billing_index())
     meta = files.write_meta(
         index_meta(
             "abc",
             commands=FrozenList(("index",)),
             sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
+            data=billing_index(),
         )
     )
     assert files.paths.meta_path.read_bytes() == _stored_meta()
@@ -361,6 +369,7 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
                 ("billing.py", BILLING.encode()),
                 ("caller.py", CALLER.encode()),
             )),
+            data=billing_index(),
         )
     )
     contents = files.contents()
@@ -688,9 +697,11 @@ def test_a_build_records_the_sources_taken_before_it_ran(
             _taken, root, "billing.py", "unindexed.py", "Cargo.toml"
         ),
     )
-    assert meta == index_meta(
+    assert isinstance(meta, IndexMeta)
+    assert replace(meta, revision=None) == index_meta(
         "abc",
         commands=FrozenList(("index",)),
+        data=billing_index(),
         sources=FrozenOrderedDict((
             ("billing.py", BILLING.encode()),
             ("Cargo.toml", b"[workspace]"),
@@ -780,6 +791,26 @@ def _billing_project(tmp_path: Path) -> Path:
     root = _project(tmp_path)
     _ = (root / "billing.py").write_text(BILLING, encoding="utf-8")
     return root
+
+
+def test_the_index_build_rejects_sources_that_changed_after_the_copy(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    changed = tmp_path / "live"
+    changed.mkdir()
+    _ = (changed / "billing.py").write_text(f"{BILLING}\nLATE = 1\n")
+    indexer = CountingIndex()
+    built = files.build(
+        root,
+        plan=_plan("index"),
+        indexer=indexer,
+        snapshot=partial(_taken, changed, "billing.py"),
+    )
+    assert isinstance(built, FailedBuild)
+    assert not indexer.starts()
+    assert files.built() is None
 
 
 def test_a_build_with_no_indexed_source_changed_starts_no_indexer(
@@ -950,11 +981,11 @@ def test_new_resolution_inputs_prevent_reusing_a_typed_body(
     indexer = ShopIndex()
     _ = _shop_build(root, files=files, indexer=indexer)
     _ = (root / "item.py").write_text(DISCOUNTED)
+    settings = b'[project]\nname = "shop"\n'
+    _ = (root / "pyproject.toml").write_bytes(settings)
     taken = replace(
         _taken(root, "item.py", "use.py", "ui.ts"),
-        settings=FrozenOrderedDict((
-            ("pyproject.toml", b'[project]\nname = "shop"\n'),
-        )),
+        settings=FrozenOrderedDict((("pyproject.toml", settings),)),
     )
 
     def snapshot() -> BuildSources:
@@ -1033,6 +1064,25 @@ def test_a_replaced_index_cannot_supply_documents_for_a_body_edit(
     full = call("index", SHOP.python_files, SHOP.commands)
     assert indexer.log.calls == FrozenList((full, full))
     assert files.path.read_bytes().endswith(index(UI))
+
+
+def test_unedited_sources_cannot_keep_a_replaced_index(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    original = _rebuilt(files, root, indexer=indexer)
+    stamp = files.stamp()
+    stat = files.path.stat()
+    replacement = tmp_path / "other-index"
+    _ = replacement.write_bytes(billing_index().replace(b"caller", b"absent"))
+    utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    _ = replacement.replace(files.path)
+    assert files.stamp() != stamp
+    assert files.built() is None
+    assert files.contents() == NO_CONTENTS
+    assert _rebuilt(files, root, indexer=indexer) == original
+    assert indexer.starts() == REBUILT
+    assert files.path.read_bytes() == billing_index()
 
 
 def test_touching_a_source_without_changing_it_keeps_the_index(
@@ -1121,6 +1171,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                     "--all-packages",
                     "--all-groups",
                     "--quiet",
+                    inherit=Inherit.TOOLCHAIN,
                 ),
                 Reply(),
             ),
@@ -1130,6 +1181,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                     *uv,
                     *split(PYTHON_ENVIRONMENT),
                     output=ProcessOutput.CAPTURE,
+                    inherit=Inherit.TOOLCHAIN,
                 ),
                 Reply(
                     stdout=ENVIRONMENT.dump_json(
@@ -1163,6 +1215,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                     "--quiet",
                     "--environment",
                     f"{work}/environment.json",
+                    inherit=Inherit.TOOLCHAIN,
                 ),
                 Reply(output=package),
             ),
@@ -1211,8 +1264,13 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     assert not (root / "tsconfig.json").exists()
 
 
-def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
+@pytest.mark.parametrize(
+    "version",
+    FrozenList(("1.100.0 (0ef1bc3 2026-11-09)", "1.100.0 (unrecognized)")),
+)
+def test_rust_analyzer_indexes_only_with_the_pinned_release(
     tmp_path: Path,
+    version: str,
 ) -> None:
     root = _project(tmp_path)
     rust = index(doc("src/lib.rs"))
@@ -1229,11 +1287,16 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                 _process(
                     root,
                     "rustup",
-                    "component",
-                    "add",
-                    "--toolchain",
-                    "stable",
+                    "toolchain",
+                    "install",
+                    "1.100.0",
+                    "--profile",
+                    "minimal",
+                    "--component",
                     "rust-analyzer",
+                    "--component",
+                    "rust-src",
+                    "--no-self-update",
                 ),
                 Reply(),
             ),
@@ -1242,7 +1305,19 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                     root,
                     "rustup",
                     "run",
-                    "stable",
+                    "1.100.0",
+                    "rust-analyzer",
+                    "--version",
+                    output=ProcessOutput.CAPTURE,
+                ),
+                Reply(stdout=f"rust-analyzer {version}\n"),
+            ),
+            (
+                _process(
+                    root,
+                    "rustup",
+                    "run",
+                    "1.100.0",
                     "rust-analyzer",
                     "scip",
                     ".",
@@ -1253,7 +1328,20 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
             ),
         )),
     )
-    assert _built(tmp_path, root, chosen, starter) == rust
+    if version == "1.100.0 (0ef1bc3 2026-11-09)":
+        assert _built(tmp_path, root, chosen, starter) == rust
+        return
+    files = _files(tmp_path)
+    assert isinstance(
+        files.build(
+            root,
+            plan=chosen,
+            indexer=_indexer(tmp_path, starter),
+            snapshot=_no_sources,
+        ),
+        FailedBuild,
+    )
+    assert not files.path.exists()
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(

@@ -1,0 +1,29 @@
+# Verify what changed
+
+A change to one function can break a test three packages away and leave the function next to it untouched. Librarian's goal is to show that relationship for any language whose tools can resolve it, and to explain which previous checks still count.
+
+## The codebase as a graph
+
+[Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) identifies definitions by content, including references to other definitions. Names point to those definitions. Librarian reconstructs dependencies from source that people edit with their existing tools. Each language's rules and build settings determine what a reference means.
+
+A path and a qualified name locate a symbol. A digest identifies the version of the aspect a check reads. An interface check can depend on a signature while a test depends on the body. A move can redirect an import. Mutually recursive definitions share a group fingerprint. A caller still depends on which member it calls.
+
+Today Librarian requires a Git checkout. [The design for portable history](https://github.com/orchestra-dev/librarian/issues/315) gives Librarian ownership of revision identity and ancestry. Moving history between Git and SQLite should preserve the exact source, the graph for each build and the parents of each revision. A revert creates a new revision that can point to an earlier graph.
+
+## When a result still counts
+
+A unit is one check on one subject. Its **support** includes every fact that can affect the result, even the absence of a file that would redirect an import. A pass can count on another branch or after a revert when the runner controls those inputs, the key matches and the observations agree.
+
+In the [shop example](tests/data/repos/shop), changing VAT changes the keys for `test_total` and `test_quote`. The two scaling tests keep their keys, even though one shares a file with the billing tests. Remove the [data declaration](tests/data/repos/shop/pyproject.toml) before both runs and all four keys stay the same while three cases fail.
+
+[Unison caches ordinary tests](https://www.unison-lang.org/docs/usage-topics/testing/) and runs I/O tests separately. In other languages a test can read the clock or contact a service without saying so in its type. Control the input and include it in the key, or run the test every time. A trace can reveal a missing dependency. It cannot rule out a different path tomorrow.
+
+## What the graph should explain
+
+The [core](src/librarian/core) computes keys without I/O. The [application](src/librarian/shell/application.py) supplies the snapshot and recorded results. Show which input changed, how it reaches the check and which result applies. Distinguish unresolved dependencies from a known empty set. A name match can help navigation. Narrow reuse from packages to files, definitions or individual aspects only where the language and check support it.
+
+Compare decisions with fresh runs. A different result under the same key is a correctness failure. Count time spent indexing, computing keys and running checks together. Narrower dependencies pay off only when they save work overall.
+
+## Remove what a change replaces
+
+Change the model, its stored format and its callers together. Delete the code they replace. Keep one implementation of each decision so the graph, the runner and the report agree. Set incompatible data aside and rerun checks whose results are missing. Review removals alongside additions. Keep regressions that explain a decision and delete tests that serve only a retired interface.

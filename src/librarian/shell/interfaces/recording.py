@@ -9,6 +9,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import stateful
 
+from librarian.core.symbols import SymbolId, parse_symbol_id
 lazy from librarian.core.recordings import Unrecorded, unrecorded_reason
 lazy from librarian.shell.application import CaseRun, ModuleRun, SessionRuns
 
@@ -68,6 +69,16 @@ def _qualname(item: pytest.Function) -> str:
         node.name for node in item.listchain() if isinstance(node, pytest.Class)
     )
     return ".".join((*owners, item.originalname))
+
+
+def collected_symbol(item: pytest.Item, *, root: Path) -> SymbolId | None:
+    if not isinstance(item, pytest.Function) or not item.path.is_relative_to(
+        root
+    ):
+        return None
+    path = item.path.relative_to(root).as_posix()
+    identity = parse_symbol_id(f"{path}::{_qualname(item)}")
+    return identity if isinstance(identity, SymbolId) else None
 
 
 def _case(item: pytest.Function) -> str | None:

@@ -19,7 +19,6 @@ from librarian.core.holds import (
     fingerprint,
     unit_key,
 )
-from librarian.core.indexers import IndexerPin
 from librarian.core.keys import (
     KEY_FORMAT,
     Indexed,
@@ -31,6 +30,7 @@ from librarian.core.keys import (
     Threading,
     Version,
 )
+from librarian.core.scip import IndexerPin
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -253,7 +253,7 @@ def test_the_index_keys_on_arguments_including_their_boundaries() -> None:
     assert _made_by(first) != _made_by(split)
 
 
-def test_key_format_and_indexer_versions_change_every_unit_key() -> None:
+def test_key_format_and_selected_indexer_versions_change_the_unit_key() -> None:
     bumped = replace(PINS, key_format="0")
     pinned = replace(
         PINS, indexers=FrozenList((IndexerPin(name="indexer", version="2"),))
@@ -457,7 +457,7 @@ def test_a_hold_key_hashes_one_canonical_document() -> None:
 def test_a_unit_key_hashes_one_canonical_document() -> None:
     read = _read_document()
     pinned = f'{{"key_format":"{KEY_FORMAT}","librarian":"0.1.0","python":null,"interpreter":null,"indexers":[{{"name":"indexer","version":"1"}}],"index":{{}}}}'
-    pins = sha256(pinned.encode()).hexdigest()
-    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
+    pins = sha256(f"[{pinned},[]]".encode()).hexdigest()
+    document = f'{{"check":{{"tool":"ruff","version":"1","rule":["tool","E501"],"reach":"local","invocation":null,"execution":null}},"subject":["whole"],"reads":["{read}"],"pins":"{pins}"}}'
     expected = sha256(document.encode()).hexdigest()
     assert unit_key(UNIT, reads=FrozenList((Key(read),)), pins=PINS) == expected

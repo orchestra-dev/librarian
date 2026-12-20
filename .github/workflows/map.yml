@@ -25,7 +25,7 @@ jobs:
 
       - env:
           BASE_REF: ${{ github.base_ref }}
-        run: uv run --frozen librarian map --base "origin/$BASE_REF" > map.html
+        run: uv run --frozen librarian map --build-index --base "origin/$BASE_REF" > map.html
 
       - id: upload
         uses: actions/upload-artifact@v7

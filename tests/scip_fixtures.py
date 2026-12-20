@@ -39,7 +39,7 @@ class OccurrenceRole(Enum):
 
 
 class RangeEncoding(Enum):
-    LEGACY = "legacy"
+    NUMERIC = "numeric"
     TYPED = "typed"
 
 
@@ -48,7 +48,7 @@ def occ(
     at: Range,
     *,
     role: OccurrenceRole = OccurrenceRole.REFERENCE,
-    encoding: RangeEncoding = RangeEncoding.LEGACY,
+    encoding: RangeEncoding = RangeEncoding.NUMERIC,
 ) -> bytes:
     span = (
         field_bytes(
@@ -94,7 +94,7 @@ def total(x):
 """
 
 
-def billing_index(*, encoding: RangeEncoding = RangeEncoding.LEGACY) -> bytes:
+def billing_index(*, encoding: RangeEncoding = RangeEncoding.NUMERIC) -> bytes:
     return index(
         doc(
             "billing.py",

@@ -1,5 +1,4 @@
 from dataclasses import field
-from sqlite3 import OperationalError
 from time import time
 from typing import Annotated, Final, Literal, assert_never, final
 lazy from collections.abc import Callable, Iterator
@@ -9,7 +8,6 @@ lazy from sqlite3 import Connection
 from pydantic import Field, PlainValidator, TypeAdapter
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record, stateful
-from std.result import Ok, catching
 
 from librarian.core.agents import Named, Session, Subagent, name_of
 from librarian.core.claims import (
@@ -28,9 +26,8 @@ from librarian.core.settings import Setting
 from librarian.core.tree import classify
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
-    execute_schema,
+    Schema,
     fetch,
-    first,
     transaction,
 )
 from librarian.shell.wire import (
@@ -48,8 +45,13 @@ lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "11"
-SCHEMA: Final = """
+SCHEMA: Final = Schema(
+    version="11",
+    read="SELECT value FROM hold_meta WHERE key = ?",
+    write="INSERT OR REPLACE INTO hold_meta VALUES (?, ?)",
+    reset="""
+DROP TABLE IF EXISTS holds;
+DROP TABLE IF EXISTS notices;
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -73,13 +75,8 @@ CREATE TABLE IF NOT EXISTS notices (
     message    TEXT NOT NULL,
     created_at REAL NOT NULL
 );
-"""
-DROP: Final = """
-DROP TABLE IF EXISTS leases;
-DROP TABLE IF EXISTS holds;
-DROP TABLE IF EXISTS notices;
-DROP TABLE IF EXISTS callers;
-"""
+""",
+)
 
 
 @final
@@ -271,16 +268,6 @@ def _holder(agent: Identity) -> str:
     return IDENTITY.dump_json(wire_identity(agent)).decode()
 
 
-@final
-@record
-class MetaValue:
-    value: str
-
-
-type MetaRows = Listed[MetaValue]
-META: Final = TypeAdapter[MetaRows](MetaRows)
-
-
 def _holds(
     db: Connection, *, sql: str, parameters: Parameters = ()
 ) -> Iterator[Held]:
@@ -288,23 +275,6 @@ def _holds(
         row.held
         for row in fetch(db, adapter=HOLDS, sql=sql, parameters=parameters)
     )
-
-
-@catching(OperationalError)
-def _schema(db: Connection) -> MetaValue | None:
-    return first(
-        db,
-        adapter=META,
-        sql="SELECT value FROM hold_meta WHERE key = 'schema'",
-    )
-
-
-def _version(db: Connection) -> str | None:
-    match _schema(db):
-        case Ok(MetaValue(value=value)):
-            return value
-        case _:
-            return None
 
 
 def _purge(db: Connection, *, now: float) -> None:
@@ -342,14 +312,7 @@ class HoldStore:
     clock: Callable[[], float] = field(default=time)
 
     def __post_init__(self) -> None:
-        with transaction(self.path) as db:
-            if _version(db) == SCHEMA_VERSION:
-                return
-            execute_schema(db, DROP + SCHEMA)
-            _ = db.execute(
-                "INSERT OR REPLACE INTO hold_meta VALUES ('schema', ?)",
-                (SCHEMA_VERSION,),
-            )
+        SCHEMA.ensure(self.path)
 
     def claim(
         self,

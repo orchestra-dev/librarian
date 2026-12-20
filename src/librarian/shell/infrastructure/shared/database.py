@@ -1,12 +1,14 @@
 import sqlite3
 from contextlib import closing, contextmanager
-from sqlite3 import Connection, Cursor, Row
-from typing import Final
+from sqlite3 import Connection, Cursor, OperationalError, Row
+from typing import Final, final
 lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
 
+from pydantic import TypeAdapter
 from std.collections import FrozenList
-lazy from pydantic import TypeAdapter
+from std.record import record
+from std.result import Ok, catching
 
 type Parameters = Iterable[str | int | float | None]
 TIMEOUT: Final = 60
@@ -26,12 +28,6 @@ def transaction(path: Path) -> Generator[Connection]:
     with connect(path) as db, db:
         _ = db.execute("BEGIN IMMEDIATE")
         yield db
-
-
-def execute_schema(db: Connection, script: str) -> None:
-    for part in script.split(";"):
-        if statement := part.strip():
-            _ = db.execute(statement)
 
 
 def _fetched(cursor: Cursor) -> Iterable[Iterable[object]]:
@@ -71,3 +67,35 @@ def first[T](
     return next(
         iter(fetch(db, adapter=adapter, sql=sql, parameters=parameters)), None
     )
+
+
+META: Final = TypeAdapter[tuple[str] | None](tuple[str] | None)
+
+
+@final
+@record
+class Schema:
+    version: str
+    read: str
+    write: str
+    reset: str
+
+    def get(self, db: Connection, *, key: str) -> str | None:
+        found = META.validate_python(db.execute(self.read, (key,)).fetchone())
+        if found is None:
+            return None
+        (value,) = found
+        return value
+
+    def set(self, db: Connection, *, key: str, value: str) -> None:
+        _ = db.execute(self.write, (key, value))
+
+    def ensure(self, path: Path) -> None:
+        with transaction(path) as db:
+            version = catching(OperationalError)(self.get)(db, key="schema")
+            if version == Ok(self.version):
+                return
+            for part in self.reset.split(";"):
+                if statement := part.strip():
+                    _ = db.execute(statement)
+            self.set(db, key="schema", value=self.version)

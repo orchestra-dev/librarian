@@ -3,10 +3,10 @@
   "plan": {
     "project": "imports-rs",
     "setup": [
-      "rustup component add --toolchain stable rust-analyzer"
+      "rustup toolchain install 1.100.0 --profile minimal --component rust-analyzer --component rust-src --no-self-update"
     ],
     "commands": [
-      "rustup run stable rust-analyzer scip . --output {output}"
+      "rustup run 1.100.0 rust-analyzer scip . --output {output}"
     ],
     "environment": null,
     "tsconfig": null,

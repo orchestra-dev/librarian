@@ -31,13 +31,14 @@ from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.fixtures import fixture_edges
-from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
+from librarian.core.graph import Impact, import_rows
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
 from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
+from librarian.core.outcomes import agreed
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
@@ -48,6 +49,7 @@ from librarian.core.sync import (
     SyncReport,
     WorktreeStatus,
     parsed,
+    to_read,
 )
 from librarian.core.tree import (
     Fault,
@@ -75,7 +77,12 @@ lazy from librarian.core.dependencies import (
 )
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.hermetic import TreeRun, Unrunnable
+lazy from librarian.core.hermetic import (
+    PytestProfile,
+    PytestResult,
+    TreeRun,
+    Unrunnable,
+)
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.keys import Interpreter, Key, Snapshot
@@ -103,11 +110,10 @@ ALLOWED: Final = Decision(
     conflicts=FrozenList(),
     message="",
 )
-NO_IMPACT: Final = Impact(reach=FrozenOrderedDict(), tests=FrozenList())
+NO_IMPACT: Final = Impact(reach=FrozenOrderedDict())
 EMPTY_MAP: Final = CodeMap(
     base=None,
     symbols=FrozenList(),
-    edges=FrozenList(),
     changes=FrozenList(),
     impact=NO_IMPACT,
 )
@@ -231,16 +237,34 @@ class FakeNotes:
 
 @final
 class FakeOutcomes:
-    __slots__ = ("_observed",)
+    __slots__ = ("_observed", "_rejected")
 
     def __init__(self) -> None:
-        self._observed = FrozenOrderedDict[Key, Observed]()
+        self._observed = FrozenOrderedDict[Key, FrozenList[Observed]]()
+        self._rejected = FrozenOrderedSet[Key]()
 
     def put(self, observed: OutcomeValues) -> None:
-        self._observed |= FrozenOrderedDict(observed.items())
+        self._observed |= FrozenOrderedDict(
+            (key, FrozenList((*self._observed.get(key, ()), found)))
+            for key, found in observed.items()
+        )
+
+    def reject_reads(self, keys: Iterable[Key]) -> None:
+        self._rejected |= FrozenOrderedSet(keys)
+
+    def rejected_reads(self, keys: Iterable[Key]) -> FrozenOrderedSet[Key]:
+        return self._rejected & FrozenOrderedSet(keys)
 
     def noted(self, keys: Iterable[Key]) -> OrderedMapping[Key, Noted | None]:
-        return FrozenOrderedDict((key, self._observed.get(key)) for key in keys)
+        return FrozenOrderedDict(
+            (
+                key,
+                None
+                if key in self._rejected
+                else agreed(self._observed.get(key, ())),
+            )
+            for key in keys
+        )
 
 
 TREE_ROOT: Final = PurePosixPath("/trees/tree")
@@ -258,8 +282,25 @@ class FakeTree:
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
-    def run(self) -> AbstractContextManager[TreeRun | Unrunnable]:
+    def indexing(self) -> AbstractContextManager[TreeSync | EnvironmentFailed]:
+        return nullcontext(self.synced())
+
+    def run(
+        self, _snapshot: Snapshot, /, *, profile: PytestProfile
+    ) -> AbstractContextManager[TreeRun | Unrunnable]:
+        _ = profile
         return nullcontext(self.failed)
+
+    def pytest(
+        self,
+        _snapshot: Snapshot,
+        arguments: Iterable[str],
+        /,
+        *,
+        profile: PytestProfile,
+    ) -> PytestResult | Unrunnable:
+        _ = arguments, profile
+        return self.failed
 
     def installed(self) -> FrozenList[Installed]:
         return self.tested
@@ -325,8 +366,10 @@ class FakeApplication:
         self._called("gate", committer, notify)
         return self.decision
 
-    def codemap(self, base: str | None) -> CodeMap | NoMergeBase:
-        self._called("codemap", base)
+    def codemap(
+        self, base: str | None, *, inventory: str
+    ) -> CodeMap | NoMergeBase:
+        self._called("codemap", base, inventory)
         return self.codemapped
 
     def relative(self, path: PurePath) -> str:
@@ -380,9 +423,9 @@ class FakeApplication:
         return self.edges
 
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None
+        self, symbols: Iterable[SymbolId], *, depth: int | None, inventory: str
     ) -> Impact:
-        self._called("impact", FrozenList(symbols), depth)
+        self._called("impact", FrozenList(symbols), depth, inventory)
         return self.reached
 
     def diff(self, path: str) -> FrozenList[Change]:
@@ -482,13 +525,14 @@ class FakeWorktree:
     def status(self) -> WorktreeStatus:
         staged = self._staged
         return WorktreeStatus(
+            tracked=FrozenOrderedSet(staged),
             untracked=FrozenOrderedSet(
                 path for path in self._files if path not in staged
             ),
-            edited=FrozenOrderedSet(
-                path
+            unchanged=FrozenOrderedDict(
+                (path, blob_id(data))
                 for path, data in staged.items()
-                if self._files.get(path) != data
+                if self._files.get(path) == data
             ),
         )
 
@@ -532,7 +576,7 @@ class FakeWorktree:
                 digest := _digest(
                     (
                         self._files
-                        if str(node.path) in status.edited
+                        if str(node.path) not in status.unchanged
                         else self._staged
                     ).get(str(node.path))
                 )
@@ -691,13 +735,9 @@ class FakeGraph:
         return True
 
     def stale(
-        self, present: OrderedMapping[str, FileStat]
+        self, present: OrderedMapping[str, FileStat], *, status: WorktreeStatus
     ) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict(
-            (path, stat)
-            for path, stat in present.items()
-            if (known := self._files.get(path)) is None or known.stat != stat
-        )
+        return to_read(self._files, present=present, status=status)
 
     def store(
         self,
@@ -891,21 +931,6 @@ class FakeGraph:
             if edge.src == symbol_id
             and (allowed is None or edge.kind in allowed)
         )
-
-    def _walked(self, walk: Walk, depth: int | None) -> Walk:
-        if not walk.frontier:
-            return walk
-        reached = FrozenOrderedDict(
-            (each, FrozenList(self.edges_to(each))) for each in walk.frontier
-        )
-        return self._walked(step(walk, uses=reached, depth=depth), depth)
-
-    def impact(
-        self, symbol_ids: Iterable[SymbolId], *, depth: int | None = None
-    ) -> FrozenOrderedDict[SymbolId, int]:
-        return self._walked(
-            start_walk(FrozenList(symbol_ids), depth=depth), depth
-        ).reached
 
     def record(self, _run: str, /, *, recordings: Iterable[Recording]) -> None:
         self._recordings = FrozenOrderedDict((

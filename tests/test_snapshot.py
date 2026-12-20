@@ -122,7 +122,6 @@ def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
         context=blob_id(b"config"),
         interfaces=FrozenOrderedDict(),
         settings=FrozenOrderedDict(((lock, blob_id(b"original")),)),
-        data=blob_id(b"index"),
     )
     built = replace(
         index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES),

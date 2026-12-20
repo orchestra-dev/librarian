@@ -15,6 +15,7 @@ from librarian.core.collection import (
     PytestDiscovery,
     collected_file,
 )
+from librarian.core.declared_reads import Reach
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.keys import Snapshot
 from librarian.core.reaches import candidates, keying
@@ -148,7 +149,7 @@ def _candidates(pyproject: str) -> OrderedSequence[str]:
     double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
     return FrozenList(
         str(each.test.id)
-        for each in candidates(double, keying=keying(snapshot))
+        for each in candidates(double, keying=keying(Reach(snapshot)))
         if isinstance(each, units.TestCase)
     )
 

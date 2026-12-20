@@ -1,20 +1,22 @@
-from typing import assert_never, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.holds import digested, unit_keyer
-from librarian.core.outcomes import Failed, Observed, Passed
-from librarian.core.reaches import keyed_units
+from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
 from librarian.core.units import Mutation
 lazy from librarian.core.holds import Commit, Read, UnitKeyer
-lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.keys import Key, Pins
 lazy from librarian.core.outcomes import Finding, Noted
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.units import Change, Unit
+
+NO_REJECTIONS: Final[FrozenOrderedSet[Key]] = FrozenOrderedSet()
 
 
 @final
@@ -22,6 +24,7 @@ lazy from librarian.core.units import Change, Unit
 class MutantKeys:
     full: UnitKey
     kills: FrozenOrderedDict[Unit, Key]
+    tests: FrozenOrderedDict[Unit, Key]
     inputs: Key | None = None
 
     @property
@@ -81,24 +84,35 @@ def _killer(
     )
 
 
-def _survived(
-    full: UnitKey, *, noted: OrderedMapping[Key, Noted | None]
+def kept(
+    keys: MutantKeys,
+    *,
+    noted: OrderedMapping[Key, Noted | None],
+    rejected: OrderedSet[Key] = NO_REJECTIONS,
 ) -> Kept | None:
-    match noted.get(full) if isinstance(full, str) else None:
+    usable = FrozenOrderedDict(
+        (test, key)
+        for test, key in keys.kills.items()
+        if (candidate := keys.tests.get(test)) is not None
+        and candidate not in rejected
+    )
+    killer = _killer(usable, noted=noted)
+    match noted.get(keys.full) if isinstance(keys.full, str) else None:
+        case NonDeterministic():
+            return None
         case Observed(outcome=Failed(first=first)):
+            if (
+                len(usable) != len(keys.kills)
+                or killer is not None
+                or any(
+                    isinstance(noted.get(key), NonDeterministic)
+                    for key in keys.kills.values()
+                )
+            ):
+                return None
             return Survived(finding=first)
         case _:
-            return None
-
-
-def kept(
-    keys: MutantKeys, *, noted: OrderedMapping[Key, Noted | None]
-) -> Kept | None:
-    match _killer(keys.kills, noted=noted):
-        case None:
-            return _survived(keys.full, noted=noted)
-        case killer:
-            return Killed(by=killer)
+            return Killed(by=killer) if killer is not None else None
 
 
 def _noting(
@@ -136,28 +150,45 @@ def _mutant_keys(
 ) -> MutantKeys | Unkeyable:
     match found:
         case OrderedSequence() as reads:
-            inputs = key_for(unit, reads=digested(reads, digests=keyed.digests))
+            analyzers = keyed.plan.analyzers(unit)
+            if analyzers is None:
+                return AlwaysRuns(
+                    limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
+                )
+            inputs = key_for(
+                unit,
+                reads=digested(reads, digests=keyed.digests),
+                analyzers=analyzers,
+            )
+            tests = FrozenOrderedDict(
+                (test, key)
+                for test in keyed.plan.covered.get(unit, FrozenList[Unit]())
+                if isinstance(key := keyed.tested.get(test), str)
+            )
             return MutantKeys(
                 full=full,
+                tests=tests,
                 inputs=inputs,
                 kills=FrozenOrderedDict(
                     (
                         test,
-                        key_for(unit, reads=FrozenList((inputs, key))),
+                        key_for(
+                            unit,
+                            reads=FrozenList((inputs, key)),
+                            analyzers=analyzers,
+                        ),
                     )
-                    for test in keyed.covered.get(unit, FrozenList[Unit]())
-                    if isinstance(key := keyed.tested.get(test), str)
+                    for test, key in tests.items()
                 ),
             )
         case failed:
             return failed
 
 
-def mutant_keys(
-    units: Iterable[Unit], *, snapshot: Snapshot
+def keyed_mutants(
+    keyed: Keyed, *, units: Iterable[Unit], pins: Pins
 ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-    keyed = keyed_units(units, snapshot=snapshot)
-    key_for = unit_keyer(snapshot.pins)
+    key_for = unit_keyer(pins)
     return FrozenOrderedDict(
         (
             unit,
@@ -165,6 +196,7 @@ def mutant_keys(
                 unit, full=full, found=found, keyed=keyed, key_for=key_for
             ),
         )
-        for unit, full in keyed.keys.items()
-        if (found := keyed.found.get(unit)) is not None
+        for unit in units
+        if (full := keyed.keys.get(unit)) is not None
+        if (found := keyed.plan.found.get(unit)) is not None
     )

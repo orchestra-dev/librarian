@@ -11,7 +11,8 @@ lazy from std.collections import OrderedSequence
 from librarian.core import holds
 from librarian.core.digests import Digest
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import OBSERVED_WIRE, OUTCOMES, Log
+from librarian.shell.infrastructure.notes import LOCAL_OUTCOMES, Log
+from librarian.shell.infrastructure.outcome_notes.data import WIRE_OBSERVATION
 from librarian.shell.wire import WireObserved, wire_observed
 
 SEEN: Final = wire_observed(
@@ -29,7 +30,9 @@ ONCE: Final = "computed\n"
 
 def _log(path: Path) -> Log[WireObserved]:
     return Log(
-        repository=Repository(str(path)), kind=OUTCOMES, wire=OBSERVED_WIRE
+        repository=Repository(str(path)),
+        ref=LOCAL_OUTCOMES,
+        wire=WIRE_OBSERVATION,
     )
 
 

@@ -8,6 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
 from librarian.core.collection import Miscollected
+from librarian.core.declared_reads import Reach
 from librarian.core.digests import Digest
 from librarian.core.holds import (
     Agent,
@@ -18,7 +19,7 @@ from librarian.core.holds import (
     Stated,
     fingerprint,
 )
-from librarian.core.indexers import INDEXER_PINS, Commands, Disabled
+from librarian.core.indexers import Commands, Disabled
 from librarian.core.keys import (
     KEY_FORMAT,
     IndexBehind,
@@ -377,7 +378,7 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         librarian=VERSION,
         python=Version("3.15.2"),
         interpreter=RESOLVED,
-        indexers=INDEXER_PINS,
+        indexers=FrozenList(),
         index=Indexed.by(commands),
     )
 
@@ -887,7 +888,7 @@ def _collected_names(*files: tuple[str, str]) -> Iterator[str]:
     snapshot = _keys(worktree).session
     return (
         str(name)
-        for found in keying(snapshot).tests
+        for found in keying(Reach(snapshot)).tests
         for name in found.cases or ()
     )
 

@@ -14,6 +14,7 @@ from std.record import record, stateful
 from std.result import Err, catching
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
+from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.writes import report
 from librarian.shell.application import (
     Librarian,
@@ -31,7 +32,6 @@ lazy from librarian.shell.interfaces import hook, mcp
 lazy from librarian.shell.interfaces.map.render import page
 lazy from librarian.shell.outcome_request import (
     MainPublication,
-    Migration,
     PromotedPublication,
     Publication,
     PullPublication,
@@ -124,6 +124,11 @@ class McpCommand:
         return OK
 
 
+class MapIndex(Enum):
+    SAVED = "saved"
+    BUILD = "build"
+
+
 class MapOutput(Enum):
     HTML = "html"
     MARKDOWN = "markdown"
@@ -141,10 +146,15 @@ class MapCommand:
     repo: str
     base: str | DefaultBase = DefaultBase()
     output: MapOutput
+    inventory: str = DEFAULT_INVENTORY
+    index: MapIndex = MapIndex.SAVED
 
     def run(self, invocation: Invocation) -> int:
+        if self.index is MapIndex.BUILD:
+            _ = invocation.librarian.build_index()
         match invocation.librarian.codemap(
-            self.base if isinstance(self.base, str) else None
+            self.base if isinstance(self.base, str) else None,
+            inventory=self.inventory,
         ):
             case NoMergeBase() as unrelated:
                 _ = sys.stderr.write(f"librarian: {unrelated}\n")
@@ -251,6 +261,8 @@ class Arguments:
     no_notify: bool = False
     base: str | None = None
     summary: bool = False
+    build_index: bool = False
+    inventory: str = DEFAULT_INVENTORY
     remote: str = "origin"
     keep_days: int | None = None
     action: str = "sync"
@@ -259,8 +271,6 @@ class Arguments:
     pr: int | None = None
     promote: int | None = None
     number: int = 0
-    migrate: bool = False
-    retire_legacy: bool = False
 
     def parsed(self) -> Command:
         match self.command:
@@ -283,6 +293,10 @@ class Arguments:
             case _:
                 return MapCommand(
                     repo=self.repo,
+                    inventory=self.inventory,
+                    index=MapIndex.BUILD
+                    if self.build_index
+                    else MapIndex.SAVED,
                     base=self.base if self.base is not None else DefaultBase(),
                     output=MapOutput.MARKDOWN
                     if self.summary
@@ -303,14 +317,6 @@ class Arguments:
                 )
 
     def publication(self) -> OutcomeCommand | InvalidPublicationCommand:
-        if self.retire_legacy and not self.migrate:
-            return InvalidPublicationCommand(
-                reason="--retire-legacy requires --migrate"
-            )
-        if self.migrate and (self.promote is not None or self.pr is not None):
-            return InvalidPublicationCommand(
-                reason="migration requires the main scope"
-            )
         if (self.promote is None) != (self.merge_plan is None):
             return InvalidPublicationCommand(
                 reason="--promote requires the complete plan for the actual merge commit"
@@ -326,20 +332,13 @@ class Arguments:
             return PromotedPublication(
                 path=path, number=self.promote, merge_plan=Path(self.merge_plan)
             )
-        if self.migrate:
-            return MainPublication(
-                path=path,
-                migration=Migration.RETIRE_LEGACY
-                if self.retire_legacy
-                else Migration.RETAIN_LEGACY,
-            )
         return MainPublication(path=path)
 
 
 def build_parser() -> ArgumentParser:
     parser = ArgumentParser(
         prog="librarian",
-        description="Symbol-level holds for parallel coding agents.",
+        description="Explore the codebase graph behind check reuse and agent holds.",
     )
     _ = parser.add_argument(
         "--repo", default=".", help="path inside the repository (default: cwd)"
@@ -357,15 +356,26 @@ def build_parser() -> ArgumentParser:
     _ = found.add_argument("--no-notify", action="store_true")
 
     drawn = sub.add_parser(
-        "map", help="write an HTML map of the codebase to stdout for CI"
+        "map", help="write an HTML map of symbol dependencies to stdout"
     )
     _ = drawn.add_argument(
-        "--base", help="mark the symbols changed since this revision"
+        "--base",
+        help="show committed changes since the merge base with this revision",
     )
     _ = drawn.add_argument(
         "--summary",
         action="store_true",
         help="write a Markdown summary instead of the HTML",
+    )
+    _ = drawn.add_argument(
+        "--build-index",
+        action="store_true",
+        help="refresh the index before mapping a trusted checkout (may run project code)",
+    )
+    _ = drawn.add_argument(
+        "--inventory",
+        default=DEFAULT_INVENTORY,
+        help="saved pytest collection to show (default: default)",
     )
     notes = sub.add_parser("notes", help="share observed metadata in git notes")
     _notes_parser(notes)
@@ -375,7 +385,8 @@ def build_parser() -> ArgumentParser:
 def _notes_parser(notes: ArgumentParser) -> None:
     actions = notes.add_subparsers(dest="action", required=True)
     synced = actions.add_parser(
-        "sync", help="fetch, merge and push every kind of note"
+        "sync",
+        help="share runs and read rejections and fetch published outcomes",
     )
     _ = synced.add_argument(
         "remote", nargs="?", default="origin", help="default: origin"
@@ -394,8 +405,6 @@ def _notes_parser(notes: ArgumentParser) -> None:
     _ = scope.add_argument("--pr", type=int)
     _ = scope.add_argument("--promote", type=int)
     _ = publish.add_argument("--merge-plan")
-    _ = publish.add_argument("--migrate", action="store_true")
-    _ = publish.add_argument("--retire-legacy", action="store_true")
     retire = actions.add_parser(
         "retire", help="retire a closed unmerged PR's outcomes"
     )

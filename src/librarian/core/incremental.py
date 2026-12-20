@@ -113,13 +113,7 @@ def index_context(
     location: str,
     version: str,
     mounted: bytes,
-) -> Digest | None:
-    if (
-        not plan.python_files
-        or next(iter(plan.commands), None) not in PYTHON_COMMANDS
-        or any(path not in taken.sources for path in plan.python_files)
-    ):
-        return None
+) -> Digest:
     identity = FrozenList((
         location,
         version,
@@ -166,7 +160,7 @@ def _sources(
 
 
 def revision(
-    data: bytes, *, taken: BuildSources, plan: IndexPlan, context: Digest
+    *, taken: BuildSources, plan: IndexPlan, context: Digest
 ) -> IndexRevision:
     return IndexRevision(
         context=context,
@@ -177,7 +171,6 @@ def revision(
         settings=FrozenOrderedDict(
             (name, blob_id(source)) for name, source in taken.settings.items()
         ),
-        data=content_digest(data),
     )
 
 
@@ -197,7 +190,13 @@ def narrowed(
     plan: IndexPlan, *, taken: BuildSources, recorded: IndexMeta
 ) -> IndexPlan | None:
     basis = recorded.revision
-    if basis is None or recorded.syntax_errors:
+    if (
+        basis is None
+        or recorded.syntax_errors
+        or not plan.python_files
+        or next(iter(plan.commands), None) not in PYTHON_COMMANDS
+        or any(path not in taken.sources for path in plan.python_files)
+    ):
         return None
     known = recorded.snapshots()
     changed = FrozenList(
@@ -301,7 +300,5 @@ def updated_meta(
             else each
             for each in recorded.files
         ),
-        revision=replace(recorded.revision, data=content_digest(data))
-        if recorded.revision is not None
-        else None,
+        data=content_digest(data),
     )

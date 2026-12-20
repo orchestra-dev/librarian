@@ -13,8 +13,11 @@ tools = ["UV", "PYTHON", "NODE"]
 paths = [
     "viewer",
     "tools/build_viewer",
-    "src/librarian/shell/infrastructure/shared/processes.py",
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
     "src/librarian/shell/interfaces/map/viewer.js.gz",
+    "src/librarian/shell/runtime.py",
 ]
 
 [[e2e]]

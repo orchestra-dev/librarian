@@ -1,7 +1,7 @@
 [project]
 name = "librarian"
 version = "0.3.0"
-description = "Symbol-level holds for parallel coding agents (part of Orchestra)"
+description = "Orchestra's codebase graph for incremental verification and coordinated edits"
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
@@ -121,6 +121,8 @@ ignore_imports = [
 [tool.standards]
 pure = ["packaging.specifiers", "packaging.version", "std.codec.json", "std.codec.toml"]
 interfaces = [
+    "librarian.core.capabilities",
+    "librarian.core.dependency_graph",
     "librarian.core.digests",
     "librarian.core.holds",
     "librarian.shell.interfaces.digests",
@@ -136,11 +138,19 @@ interfaces = [
 data = ["tests/data"]
 
 [tool.librarian.reads]
-"src/librarian/shell/interfaces/map/render.py::page" = ["src/librarian/shell/interfaces/map/page.html", "src/librarian/shell/interfaces/map/page.css", "src/librarian/shell/interfaces/map/graph.css", "src/librarian/shell/interfaces/map/viewer.js.gz"]
+"src/librarian/shell/interfaces/map/render.py::page" = ["src/librarian/shell/interfaces/map/page.html", "src/librarian/shell/interfaces/map/page.css", "src/librarian/shell/interfaces/map/viewer.js.gz"]
 "tests/test_key_determinism.py::_record" = ["src/librarian/shell/interfaces/recorder.py"]
+"tests/test_key_determinism.py::_audit_shop" = ["src/librarian/shell/interfaces/pytest_reads.py"]
 "tests/test_own_key_determinism.py::_sample" = ["src/librarian/core/indexers.py::command_for", "tests/test_graph_core.py::test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"]
 "tests/test_own_key_determinism.py::_widened" = ["src/librarian/core/indexers.py::command_for"]
 "src/librarian/shell/interfaces/mcp.py::build_server" = ["src/librarian/shell/interfaces/mcp.py::Tools"]
+
+[tool.librarian-products.viewer-bundle]
+command = ["uv", "run", "--frozen", "python", "-m", "tools.build_viewer"]
+inputs = ["viewer/src", "viewer/package.json", "viewer/package-lock.json", "tools/build_viewer", ".python-version", "pyproject.toml", "uv.lock", "src/librarian/shell/runtime.py"]
+artifact = "src/librarian/shell/interfaces/map/viewer.js.gz"
+consumers = ["src/librarian/shell/interfaces/map/render.py::page"]
+verifies = {"checks.toml" = ["check[map-viewer].command"]}
 
 [tool.pytest]
 strict = true

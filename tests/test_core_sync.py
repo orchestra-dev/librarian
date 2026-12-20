@@ -96,6 +96,10 @@ def test_read_files_split_into_changed_and_only_touched() -> None:
     batch = FrozenList((same, edited, new))
     assert changed(files, read=batch) == FrozenList((edited, new))
     assert touched(files, read=batch) == FrozenList((same,))
+    unchanged = ReadFile(
+        path=same.path, hash=same.hash, stat=OLD, data=same.data
+    )
+    assert not touched(files, read=FrozenList((unchanged,)))
 
 
 def test_a_stored_file_reports_its_stat() -> None:
