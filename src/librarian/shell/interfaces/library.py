@@ -196,29 +196,45 @@ class Keys:
         *,
         environment: EnvironmentVariables | None = None,
         open_application: Opener = Librarian.at,
+        view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused | None:
         supplied = environment if environment is not None else os.environ
         match open_application(repo, environment=supplied):
             case None:
                 return None
             case application:
-                return cls.opened(application)
+                return cls.opened(application, view=view)
 
     @classmethod
-    def opened(cls, application: Application) -> Keys | KeyingRefused:
-        return cls._prepared(application, previous=None)
+    def opened(
+        cls, application: Application, *, view: HistoricalView | None = None
+    ) -> Keys | KeyingRefused:
+        return cls._prepared(application, previous=None, view=view)
 
-    def refreshed(self) -> Keys | KeyingRefused:
-        return self._prepared(self.application, previous=self)
+    def refreshed(
+        self, *, view: HistoricalView | None = None
+    ) -> Keys | KeyingRefused:
+        return self._prepared(self.application, previous=self, view=view)
 
     @classmethod
     def _prepared(
-        cls, application: Application, *, previous: Keys | None
+        cls,
+        application: Application,
+        *,
+        previous: Keys | None,
+        view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
         plan = application.build_index()
         _ = application.refresh()
         synced = application.graph.synced()
-        if previous is not None and isinstance(
+        if (
+            view is not None
+            and view.projection is not None
+            and view.projection == synced.projection
+            and view.plan == plan
+        ):
+            since = Since(session=view.session, changed=FrozenOrderedSet())
+        elif previous is not None and isinstance(
             changed := resync_paths(previous.synced, after=synced),
             FrozenOrderedSet,
         ):
@@ -253,7 +269,10 @@ class Keys:
             info=info,
             files=source_files(root, self.session.project_files),
             observation=Observation(
-                context=context, snapshot=self.session, plan=self.index_plan
+                context=context,
+                snapshot=self.session,
+                plan=self.index_plan,
+                projection=self.synced.projection,
             ),
         )
 

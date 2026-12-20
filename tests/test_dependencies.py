@@ -65,6 +65,7 @@ from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.environment import LockMarkerError, applying
+from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.index_wire import META, wire_index_meta
 from librarian.shell.infrastructure.index import (
     DEPENDENCY_CACHE,
@@ -860,6 +861,39 @@ def _detected(
     )
     assert found is not None
     return replace(found, indexer=indexer)
+
+
+def test_a_recorded_graph_is_reused_only_with_matching_bindings(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    state = tmp_path / "state"
+    indexer = DependencyIndexer()
+    opened = Keys.opened(_detected(root, state=state, indexer=indexer))
+    assert isinstance(opened, Keys)
+    with History.sqlite(tmp_path / "history.db") as history:
+        revision = opened.record_revision(
+            history,
+            root=root,
+            advance=Advance(branch="main", expected=None),
+            info=RevisionInfo(author="Ada", message="first"),
+            context="python",
+        )
+        view = history.view(revision, context="python")
+    assert view is not None
+    write_file(root, f"{SITE}/{BASE_FILE}", CHANGED_BASE)
+    changed = opened.refreshed(view=view)
+    assert isinstance(changed, Keys)
+    assert _keys(changed.session) != _keys(view.session)
+    write_file(root, f"{SITE}/{BASE_FILE}", BASE_MODULE)
+    restored = Keys.opened(
+        _detected(root, state=state, indexer=indexer), view=view
+    )
+    assert isinstance(restored, Keys)
+    assert restored.session.graph is view.session.graph
+    assert restored.session == opened.session
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
+    assert isinstance(restored.refreshed(view=view), Reinstalled)
 
 
 def test_restoring_dependency_bytes_recovers_the_clean_graph_and_keys(

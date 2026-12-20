@@ -26,7 +26,7 @@ from librarian.shell.history_graph import (
     project,
 )
 from librarian.shell.history_objects import HistoryError, Object, Update
-from librarian.shell.infrastructure.history_sqlite import SQLiteHistory
+from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.shared.database import connect
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.indexers import IndexPlan
@@ -45,6 +45,7 @@ class HistoricalView:
     session: Snapshot
     plan: IndexPlan | None
     versions: FrozenOrderedDict[SymbolId, Digest]
+    projection: Digest | None
 
     def version(self, name: SymbolId) -> Digest | None:
         return self.versions.get(name)
@@ -66,8 +67,9 @@ class Observation:
     context: str
     snapshot: Snapshot
     plan: IndexPlan | None = None
+    projection: Digest | None = None
 
-    def projection(
+    def project(
         self, source: Digest, *, files: Iterable[SourceFile]
     ) -> Projection:
         if (
@@ -78,7 +80,11 @@ class Observation:
                 reason="Analysis does not match the recorded source"
             )
         return project(
-            self.snapshot, source=source, context=self.context, plan=self.plan
+            self.snapshot,
+            source=source,
+            context=self.context,
+            plan=self.plan,
+            projection=self.projection,
         )
 
 
@@ -227,7 +233,7 @@ class History:
         if observation is None:
             self._store.publish((update,), objects=objects)
         else:
-            graph = observation.projection(source.id, files=ordered)
+            graph = observation.project(source.id, files=ordered)
             self._publish(
                 graph,
                 name=_view(source.id, observation.context),
@@ -256,7 +262,7 @@ class History:
 
     def analyze(self, key: Digest, observation: Observation) -> Digest:
         source = self.revision(key).source
-        graph = observation.projection(
+        graph = observation.project(
             source, files=map(self._file, self._source(source).entries)
         )
         self._publish(graph, name=_view(source, observation.context))
@@ -284,6 +290,7 @@ class History:
             id=selected,
             session=analysis.restore(items),
             plan=analysis.plan,
+            projection=analysis.projection,
             versions=FrozenOrderedDict(
                 (item.name, item.version) for item in items
             ),

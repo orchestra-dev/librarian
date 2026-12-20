@@ -1368,10 +1368,18 @@ class IndexFiles:
     def view(self, *, decode: DocumentReader = document) -> IndexView:
         found = self.store.current()
         if found is None:
+            data = (
+                read_optional(self.supplied)
+                if self.supplied is not None
+                and stat_optional(self.store.catalog_path) is None
+                else None
+            )
             return IndexView(
-                stamp=NO_INDEX,
+                stamp=f"supplied/{content_digest(data)}"
+                if data is not None
+                else NO_INDEX,
                 dependencies=FrozenList(),
-                contents=partial(self._supplied, decode=decode),
+                contents=partial(self._supplied, data, decode=decode),
             )
         return IndexView(
             stamp=STAMP_SEPARATOR.join((
@@ -1417,13 +1425,9 @@ class IndexFiles:
             )
         )
 
-    def _supplied(self, *, decode: DocumentReader) -> IndexContents:
-        if (
-            self.supplied is None
-            or stat_optional(self.store.catalog_path) is not None
-        ):
-            return NO_CONTENTS
-        data = read_optional(self.supplied)
+    def _supplied(
+        self, data: bytes | None, *, decode: DocumentReader
+    ) -> IndexContents:
         if data is None:
             return NO_CONTENTS
         return self._read_index(data, analysis=None, decode=decode).contents()

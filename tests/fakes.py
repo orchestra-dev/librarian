@@ -746,7 +746,9 @@ class FakeGraph:
         *,
         read: Iterable[ReadFile],
         collection: PytestDiscovery,
+        untracked: OrderedSet[str],
     ) -> SyncReport:
+        _ = untracked
         self._collection = collection
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(

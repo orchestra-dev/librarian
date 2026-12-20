@@ -449,6 +449,7 @@ class SymbolGraph(Protocol):
         *,
         read: Iterable[ReadFile],
         collection: PytestDiscovery,
+        untracked: OrderedSet[str],
     ) -> SyncReport: ...
 
     def symbols_by_id(
@@ -780,7 +781,10 @@ class Librarian:
         )
         return Refresh(
             files=self.graph.store(
-                present, read=read, collection=self._collection(paths)
+                present,
+                read=read,
+                collection=self._collection(paths),
+                untracked=status.untracked,
             ),
             index=IndexRefresh.PERFORMED
             if reindexed
@@ -1221,9 +1225,15 @@ class Librarian:
         tree = snapshot.tree
         checkout = self.checkout
         digests = self._digests(tree, status=checkout.status())
+        built = self.index.built()
+        if (
+            not changed
+            and digests == snapshot.files
+            and self._matches(snapshot, built=built)
+        ):
+            return snapshot
         stale = stale_configs(snapshot, digests=digests)
         configs = carried(snapshot, fresh=self._decoded(stale, digests=digests))
-        built = self.index.built()
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
@@ -1253,6 +1263,18 @@ class Librarian:
                     configs=configs,
                     environment=self._environment(),
                 )
+
+    def _matches(self, snapshot: Snapshot, *, built: IndexMeta | None) -> bool:
+        return (
+            snapshot.pins == self._pins(snapshot.files, built=built)
+            and snapshot.indexed_sources == _indexed_sources(built)
+            and snapshot.syntax_errors
+            == FrozenOrderedSet(
+                built.syntax_errors if built is not None else ()
+            )
+            and snapshot.graph.configs.environment == self._environment()
+            and snapshot.lock == lock_of(self._lockfile().sources)
+        )
 
     def _same_files(self, tree: FileTree) -> bool:
         tracked = FrozenOrderedSet((

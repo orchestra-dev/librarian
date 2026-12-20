@@ -6,7 +6,6 @@ from typing import (
     Final,
     Literal,
     NewType,
-    assert_never,
     final,
 )
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -14,7 +13,7 @@ lazy from pathlib import Path
 
 from pydantic import ConfigDict, Json, TypeAdapter, ValidateAs
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
@@ -47,9 +46,8 @@ from librarian.core.imports import (
     ImportUsers,
     ThirdParty,
     UsedBy,
-    WholeModule,
 )
-from librarian.core.languages import Grammar, parser_for
+from librarian.core.languages import Grammar
 from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
@@ -57,10 +55,7 @@ from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
     exact_symbols,
-    indexed_grammars,
-    indexed_hashes,
     links_by_name,
-    symbol_hashes,
 )
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, SymbolKind
@@ -68,7 +63,6 @@ from librarian.core.sync import (
     StoredFile,
     SyncReport,
     changed,
-    parsed,
     removed,
     to_read,
     touched,
@@ -77,9 +71,14 @@ from librarian.core.tree import (
     InvalidPath,
     RepoPath,
     file_tree,
-    parse_path,
     parse_paths,
 )
+from librarian.shell.graph_nodes import (
+    files_for,
+    index_for,
+    stored_users,
+)
+from librarian.shell.history_objects import HistoryError, Object, Roots
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
     Schema,
@@ -93,7 +92,6 @@ from librarian.shell.wire import (
     WireId,
     WirePath,
     WireSymbol,
-    wire_symbol,
 )
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import EditSources
@@ -107,14 +105,89 @@ lazy from librarian.core.recordings import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import (
     FileStat,
-    ParsedFile,
     ReadFile,
     WorktreeStatus,
 )
+lazy from librarian.shell.graph_nodes import Files, Resolved
+lazy from librarian.shell.history_objects import Store, Update
 
+REFERENCES: Final = TypeAdapter(FrozenList[tuple[str, Digest]])
+TARGET: Final = TypeAdapter(tuple[Digest] | None)
+PAYLOAD: Final = TypeAdapter(tuple[bytes] | None)
+
+
+@final
+@stateful
+class SQLiteHistory:
+    db: Connection
+
+    def __post_init__(self) -> None:
+        _ = self.db.execute("PRAGMA foreign_keys=ON")
+        _ = self.db.execute(
+            "CREATE TABLE IF NOT EXISTS history_objects (id TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID"
+        )
+        _ = self.db.execute(
+            "CREATE TABLE IF NOT EXISTS history_roots (name TEXT PRIMARY KEY, target TEXT NOT NULL REFERENCES history_objects(id)) WITHOUT ROWID"
+        )
+
+    def roots(self) -> Roots:
+        return FrozenOrderedDict(
+            REFERENCES.validate_python(
+                self.db.execute(
+                    "SELECT name,target FROM history_roots ORDER BY name"
+                ).fetchall()
+            )
+        )
+
+    def target(self, name: str) -> Digest | None:
+        row = TARGET.validate_python(
+            self.db.execute(
+                "SELECT target FROM history_roots WHERE name=?", (name,)
+            ).fetchone()
+        )
+        if row is None:
+            return None
+        (target,) = row
+        return target
+
+    def read(self, key: Digest) -> bytes:
+        row = PAYLOAD.validate_python(
+            self.db.execute(
+                "SELECT data FROM history_objects WHERE id=?", (key,)
+            ).fetchone()
+        )
+        if row is None:
+            raise HistoryError(reason=f"Missing history object {key}")
+        (data,) = row
+        return Object(id=key, data=data).checked()
+
+    def publish(
+        self, updates: Iterable[Update], *, objects: Iterable[Object]
+    ) -> None:
+        changes = FrozenList(updates)
+        with self.db:
+            _ = self.db.execute("BEGIN IMMEDIATE")
+            for update in changes:
+                update.check(self.target(update.name))
+            for item in objects:
+                inserted = self.db.execute(
+                    "INSERT INTO history_objects VALUES (?,?) ON CONFLICT(id) DO NOTHING",
+                    (item.id, item.checked()),
+                )
+                if not inserted.rowcount:
+                    _ = self.read(item.id)
+            for change in changes:
+                _ = self.read(change.target)
+            _ = self.db.executemany(
+                "INSERT INTO history_roots VALUES (?,?) ON CONFLICT(name) DO UPDATE SET target=excluded.target",
+                ((change.name, change.target) for change in changes),
+            )
+
+
+NO_UNTRACKED: Final = FrozenOrderedSet[str]()
 FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = Schema(
-    version="27",
+    version="28",
     read="SELECT value FROM graph_meta WHERE key = ?",
     write="INSERT OR REPLACE INTO graph_meta VALUES (?, ?)",
     reset="""
@@ -141,7 +214,8 @@ CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
     hash     TEXT NOT NULL,
     mtime_ns INTEGER NOT NULL,
-    size     INTEGER NOT NULL
+    size     INTEGER NOT NULL,
+    node     TEXT
 );
 CREATE TABLE IF NOT EXISTS graph_meta (
     key   TEXT PRIMARY KEY,
@@ -481,16 +555,6 @@ class ModuleRow:
     package: PackageName
 
 
-def _stored_users(users: ImportUsers) -> str | None:
-    match users:
-        case WholeModule():
-            return None
-        case UsedBy(symbols=symbols):
-            return dumps(FrozenList(map(str, symbols)))
-        case _:
-            assert_never(users)
-
-
 @final
 @record
 class FixtureRow:
@@ -546,7 +610,6 @@ class RecordedTestRow:
 
 DEFER: Final = ConfigDict(defer_build=True)
 
-SYMBOL: Final = TypeAdapter[WireSymbol](WireSymbol, config=DEFER)
 type SymbolRows = Listed[tuple[Json[WireSymbol]]]
 SYMBOL_ROWS: Final = TypeAdapter[SymbolRows](SymbolRows, config=DEFER)
 type NamePairRows = Listed[NamePair]
@@ -684,9 +747,14 @@ def _forget(db: Connection, *, paths: Iterable[str]) -> None:
     )
 
 
-def _mark_exact(
-    db: Connection, *, symbols: OrderedSequence[SymbolHashes]
-) -> None:
+def _mark_exact(db: Connection, *, paths: str) -> None:
+    symbols = FrozenList(
+        _hashes(
+            db,
+            sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols WHERE path IN (SELECT value FROM json_each(?))",
+            parameters=(paths,),
+        )
+    )
     ids = _ids(symbol.id for symbol in symbols)
     indexed = FrozenList(
         _hashes(
@@ -708,107 +776,75 @@ def _update_stats(db: Connection, *, files: Iterable[ReadFile]) -> None:
     )
 
 
-def _owned_literals(contents: ParsedFile) -> Iterator[tuple[SymbolId, str]]:
-    for src, literals in contents.literals.items():
-        for literal in literals:
-            yield src, literal
-
-
-def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
-    found = FrozenList(
-        (path, parsed(path, data=file.data, parsers=parser_for))
-        for file in files
-        if isinstance(path := parse_path(file.path), RepoPath)
-    )
+def _insert(
+    db: Connection,
+    *,
+    files: OrderedSequence[ReadFile],
+    found: Files,
+) -> None:
+    rows = found.rows
     _ = db.executemany(
         "INSERT OR REPLACE INTO graph_symbols (id, path, name, payload, exact) VALUES (?, ?, ?, ?, 0)",
         (
-            (
-                str(symbol.id),
-                str(path),
-                symbol.id.name,
-                SYMBOL.dump_json(wire_symbol(symbol)).decode(),
-            )
-            for path, contents in found
-            for symbol in contents.symbols
+            (row.symbol, file.path, row.name, row.payload)
+            for file in rows
+            for row in file.symbols
         ),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_names VALUES (?, ?, ?)",
-        (
-            (str(row.src), row.name, str(row.path))
-            for _, contents in found
-            for row in contents.names
-        ),
+        ((*row, file.path) for file in rows for row in file.names),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_literals VALUES (?, ?, ?)",
-        (
-            (str(src), literal, str(path))
-            for path, contents in found
-            for src, literal in _owned_literals(contents)
-        ),
+        ((*row, file.path) for file in rows for row in file.literals),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_position_readers VALUES (?, ?)",
-        (
-            (str(src), str(path))
-            for path, contents in found
-            for src in contents.position_readers
-        ),
+        ((row, file.path) for file in rows for row in file.readers),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             (
-                str(path),
-                str(row.owner),
+                file.path,
+                row.owner,
                 row.target,
-                row.anchor.value,
-                _stored_users(row.users),
+                row.anchor,
+                row.users,
                 row.deferred,
                 row.member,
             )
-            for path, contents in found
-            for row in contents.imports
+            for file in rows
+            for row in file.imports
         ),
     )
     _ = db.executemany(
         "INSERT OR REPLACE INTO graph_fixtures VALUES (?, ?, ?)",
-        (
-            (str(fixture.id), fixture.name, str(path))
-            for path, contents in found
-            for fixture in contents.fixtures
-        ),
+        ((*row, file.path) for file in rows for row in file.fixtures),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_requests VALUES (?, ?, ?, ?)",
         (
-            (
-                str(request.requester),
-                request.name,
-                str(path),
-                request.kind.value,
-            )
-            for path, contents in found
-            for request in contents.requests
+            (row.requester, row.name, file.path, row.kind)
+            for file in rows
+            for row in file.requests
         ),
     )
     _ = db.executemany(
-        "INSERT INTO graph_files VALUES (?, ?, ?, ?)",
+        "INSERT INTO graph_files VALUES (?, ?, ?, ?, ?)",
         (
-            (file.path, file.hash, file.stat.mtime_ns, file.stat.size)
+            (
+                file.path,
+                file.hash,
+                file.stat.mtime_ns,
+                file.stat.size,
+                found.nodes.get(file.path),
+            )
             for file in files
         ),
     )
-    _mark_exact(
-        db,
-        symbols=symbol_hashes(
-            FrozenList(
-                symbol for _, contents in found for symbol in contents.symbols
-            )
-        ),
-    )
+    _mark_exact(db, paths=_paths(file.path for file in files))
 
 
 def _stored(db: Connection) -> OrderedMapping[str, StoredFile]:
@@ -1104,7 +1140,7 @@ def _resolve(db: Connection, *, packages: PackageGraph) -> None:
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_third_party VALUES (?, ?, ?, ?)",
         (
-            (path, party.ecosystem.value, party.name, _stored_users(users))
+            (path, party.ecosystem.value, party.name, stored_users(users))
             for path, parties in rows.third_party.items()
             for party, users in parties.items()
         ),
@@ -1207,6 +1243,9 @@ class _Resolution:
     digest: Digest
 
 
+PROJECTION_FILES: Final = TypeAdapter(
+    FrozenList[tuple[SyncedFilePath, Digest, Digest | None]]
+)
 type ResolutionRows = Listed[_Resolution]
 RESOLUTIONS: Final = TypeAdapter[ResolutionRows](ResolutionRows, config=DEFER)
 
@@ -1222,68 +1261,9 @@ def _resolutions(db: Connection) -> OrderedMapping[SyncedFilePath, Digest]:
     )
 
 
-@final
-@record
-class _IndexedFile:
-    symbols: FrozenOrderedSet[SymbolHashes]
-    edges: FrozenOrderedSet[Edge]
-
-    def definitions(self) -> Iterator[OrderedSequence[str]]:
-        return (
-            FrozenList[str]((str(item.id), item.signature, item.body))
-            for item in self.symbols
-        )
-
-    def references(self) -> Iterator[OrderedSequence[str]]:
-        return (
-            FrozenList[str]((
-                str(edge.src),
-                str(edge.dst),
-                edge.kind.value,
-                str(edge.path),
-                edge.site.value,
-            ))
-            for edge in self.edges
-        )
-
-    def digest(self) -> Digest:
-        return content_digest(
-            dumps((
-                FrozenList(self.definitions()),
-                FrozenList(self.references()),
-            )).encode()
-        )
-
-
-def _indexed_files(
-    loaded: IndexContents,
-) -> OrderedMapping[SyncedFilePath, _IndexedFile]:
-    symbols = group(
-        (item.id.path, item) for item in indexed_hashes(loaded.meta)
-    )
-    edges = group((edge.src.path, edge) for edge in loaded.edges)
-    paths = FrozenOrderedSet(
-        chain((item.path for item in loaded.meta.files), symbols, edges)
-    )
-    return FrozenOrderedDict(
-        (
-            SyncedFilePath(str(path)),
-            _IndexedFile(
-                symbols=symbols.get(path, FrozenOrderedSet()),
-                edges=edges.get(path, FrozenOrderedSet()),
-            ),
-        )
-        for path in paths
-    )
-
-
-def _replace_index(
-    db: Connection, *, files: OrderedMapping[SyncedFilePath, _IndexedFile]
-) -> None:
+def _replace_index(db: Connection, *, store: Store, resolved: Resolved) -> None:
     before = _resolutions(db)
-    after = FrozenOrderedDict(
-        (path, file.digest()) for path, file in files.items()
-    )
+    after = resolved.index.files
     changed = FrozenOrderedSet(
         path
         for path in chain(before, after)
@@ -1298,19 +1278,32 @@ def _replace_index(
     _ = db.executemany(
         "DELETE FROM graph_indexed WHERE id >= ? AND id < ?", bounds
     )
-    listed = (_paths(changed),)
+    paths = _paths(changed)
+    listed = (paths,)
     _ = db.execute(
         "DELETE FROM graph_versions WHERE path IN (SELECT value FROM json_each(?))",
         listed,
     )
-    fresh = FrozenList(file for path, file in files.items() if path in changed)
+    fresh = FrozenList(
+        resolved.file(store, path, digest=digest)
+        for path, digest in after.items()
+        if path in changed
+    )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?, ?)",
-        (row for file in fresh for row in file.references()),
+        (
+            (row.source, row.target, row.kind, row.path, row.site)
+            for file in fresh
+            for row in file.references
+        ),
     )
     _ = db.executemany(
         "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
-        (row for file in fresh for row in file.definitions()),
+        (
+            (row.symbol, row.signature, row.body)
+            for file in fresh
+            for row in file.definitions
+        ),
     )
     _ = db.executemany(
         "INSERT INTO graph_versions VALUES (?, ?)",
@@ -1318,28 +1311,20 @@ def _replace_index(
     )
     for statement in FORGET_RESOLVED:
         _ = db.execute(statement, listed)
-    _mark_exact(
-        db,
-        symbols=FrozenList(
-            _hashes(
-                db,
-                sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols WHERE path IN (SELECT value FROM json_each(?))",
-                parameters=listed,
-            )
-        ),
-    )
+    _mark_exact(db, paths=paths)
 
 
 @final
 @record
 class GraphStore:
     path: Path
+    nodes: Path
 
     @classmethod
     def open(cls, path: Path) -> GraphStore:
         database = path.with_stem(f"{path.stem}.graph-v{SCHEMA.version}")
         SCHEMA.ensure(database)
-        return cls(path=database)
+        return cls(path=database, nodes=path.with_stem(f"{path.stem}.nodes"))
 
     def load_index(
         self, stamp: str, *, contents: Callable[[], IndexContents]
@@ -1347,20 +1332,33 @@ class GraphStore:
         with connect(self.path) as db:
             if SCHEMA.get(db, key="stamp") == stamp:
                 return False
-        loaded = contents()
-        files = _indexed_files(loaded)
-        with transaction(self.path) as db:
-            _replace_index(db, files=files)
+        with transaction(self.path) as db, connect(self.nodes) as objects:
+            store = SQLiteHistory(db=objects)
+            resolved = index_for(store, stamp, contents=contents)
+            _replace_index(db, store=store, resolved=resolved)
             SCHEMA.set(db, key="stamp", value=stamp)
-            SCHEMA.set(
-                db,
-                key=GRAMMARS,
-                value=" ".join(indexed_grammars(loaded.meta)),
-            )
+            SCHEMA.set(db, key="index_root", value=resolved.id)
+            SCHEMA.set(db, key=GRAMMARS, value=resolved.index.grammars)
             _ = db.execute(
                 "DELETE FROM graph_meta WHERE key = ?", (FIXTURE_NAMES,)
             )
         return True
+
+    def _insert_files(
+        self,
+        db: Connection,
+        *,
+        files: OrderedSequence[ReadFile],
+        untracked: OrderedSet[str],
+    ) -> int:
+        if not files:
+            return 0
+        with connect(self.nodes) as objects:
+            found = files_for(
+                SQLiteHistory(db=objects), files, untracked=untracked
+            )
+        _insert(db, files=files, found=found)
+        return found.parsed
 
     def stale(
         self,
@@ -1377,6 +1375,7 @@ class GraphStore:
         *,
         read: Iterable[ReadFile],
         collection: PytestDiscovery = DEFAULT_DISCOVERY,
+        untracked: OrderedSet[str] = NO_UNTRACKED,
     ) -> SyncReport:
         with transaction(self.path) as db:
             stored = _stored(db)
@@ -1387,7 +1386,9 @@ class GraphStore:
             before = _fixture_rows(db, paths=paths)
             _forget(db, paths=paths)
             _update_stats(db, files=touched(stored, read=incoming))
-            _insert(db, files=fresh)
+            parsed_count = self._insert_files(
+                db, files=fresh, untracked=untracked
+            )
             reshaped = bool(gone) or any(
                 file.path not in stored for file in fresh
             )
@@ -1415,7 +1416,7 @@ class GraphStore:
                 _link_fixtures(db, collection=collection)
                 SCHEMA.set(db, key=FIXTURE_NAMES, value=names)
             return SyncReport(
-                files=len(present), parsed=len(fresh), removed=len(gone)
+                files=len(present), parsed=parsed_count, removed=len(gone)
             )
 
     def is_exact(self, symbol_id: SymbolId) -> bool:
@@ -1567,13 +1568,25 @@ class GraphStore:
 
     def synced(self) -> Synced:
         with connect(self.path) as db:
+            _ = db.execute("BEGIN")
+            files = PROJECTION_FILES.validate_python(
+                db.execute(
+                    "SELECT path, hash, node FROM graph_files ORDER BY path"
+                ).fetchall()
+            )
+            root = SCHEMA.get(db, key="index_root")
+            fixtures = SCHEMA.get(db, key=FIXTURE_NAMES)
             return Synced(
                 index=SCHEMA.get(db, key="stamp"),
                 resolutions=FrozenOrderedDict.of(_resolutions(db)),
                 files=FrozenOrderedDict(
-                    (SyncedFilePath(path), Digest(file.hash))
-                    for path, file in _stored(db).items()
+                    (path, digest) for path, digest, _ in files
                 ),
+                projection=content_digest(
+                    dumps((root, fixtures, files)).encode()
+                )
+                if root is not None and fixtures is not None
+                else None,
             )
 
     def changed_rows(

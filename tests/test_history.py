@@ -26,8 +26,8 @@ from librarian.shell.history_objects import (
     StaleRootError,
     Update,
 )
+from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.history_git import GitHistory
-from librarian.shell.infrastructure.history_sqlite import SQLiteHistory
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.interfaces.library import dependencies
 from librarian.shell.tracked_files import source_files

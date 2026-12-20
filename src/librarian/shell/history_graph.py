@@ -119,6 +119,7 @@ class _Configuration:
 class Analysis:
     source: Digest
     context: str
+    projection: Digest | None
     definitions: FrozenList[Digest]
     plan: IndexPlan | None
     paths: FrozenList[RepoPath]
@@ -187,7 +188,12 @@ class Projection:
 
 
 def project(
-    snapshot: Snapshot, *, source: Digest, context: str, plan: IndexPlan | None
+    snapshot: Snapshot,
+    *,
+    source: Digest,
+    context: str,
+    plan: IndexPlan | None,
+    projection: Digest | None,
 ) -> Projection:
     session = without_names(snapshot)
     graph = session.graph
@@ -198,6 +204,7 @@ def project(
     analysis = Analysis(
         source=source,
         context=context,
+        projection=projection,
         definitions=FrozenList(term.id for term in terms),
         plan=plan,
         paths=FrozenList(sorted(f.path for f in tree_files(session.tree))),

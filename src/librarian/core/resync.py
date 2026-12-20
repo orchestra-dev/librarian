@@ -30,6 +30,7 @@ class Synced:
     index: str | None
     files: FrozenOrderedDict[SyncedFilePath, Digest]
     resolutions: FrozenOrderedDict[SyncedFilePath, Digest] = FrozenOrderedDict()
+    projection: Digest | None = None
 
 
 @final
@@ -81,6 +82,8 @@ def resync_paths(
         if before.files.get(path) != digest
         or before.resolutions.get(path) != after.resolutions.get(path)
     )
+    if not changed and before.projection != after.projection:
+        return Rebuild()
     match parse_paths(changed):
         case InvalidPath():
             return Rebuild()

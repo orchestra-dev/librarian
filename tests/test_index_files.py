@@ -436,6 +436,32 @@ def test_reloading_leaves_an_older_readers_documents_intact(
         ).fetchall() == [(b"\x01", b"\x02")]
 
 
+def test_an_override_view_keeps_the_input_that_identifies_it(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "supplied.scip"
+    files = replace(_files(tmp_path), supplied=path)
+    log = CallLog()
+
+    def decode(raw: bytes) -> Decoded[Document]:
+        log.add("decode", raw)
+        return document(raw)
+
+    _ = path.write_bytes(ONE)
+    original = files.view(decode=decode)
+    _ = path.write_bytes(TWO)
+    changed = files.view(decode=decode)
+    assert original.stamp != changed.stamp
+    _ = original.contents()
+    _ = changed.contents()
+    assert log.calls == FrozenList((
+        call("decode", field_bytes(1, b"one.py")),
+        call("decode", field_bytes(1, b"two.py")),
+    ))
+    _ = path.write_bytes(ONE)
+    assert files.view().stamp == original.stamp
+
+
 def test_a_valid_scip_override_can_use_the_document_cache_filename(
     tmp_path: Path,
 ) -> None:
