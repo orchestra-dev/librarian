@@ -1,17 +1,21 @@
 from enum import StrEnum, auto
-from functools import partial
+from functools import cache, partial
 from itertools import accumulate, chain, repeat, takewhile
-from typing import Final, assert_never, final
+from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    grouped,
+)
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.declarations import Misdeclared, product_inputs
 from librarian.core.declared_reads import declared_data_paths
 from librarian.core.edges import Evidence, Site
-from librarian.core.grouping import group
 from librarian.core.holds import (
     Aspect,
     PositionFact,
@@ -86,6 +90,10 @@ class KeyInput:
     request: Read | Lookup
     digest: Key
 
+    @override
+    def __hash__(self) -> int:
+        return hash(self.digest)
+
 
 @final
 @record
@@ -116,6 +124,16 @@ class AspectLink:
 @record
 class LookupLink:
     presence: Presence
+
+
+@cache
+def _aspect(*, kind: DependencyKind, aspect: Aspect) -> AspectLink:
+    return AspectLink(kind=kind, aspect=aspect)
+
+
+@cache
+def _lookup(*, presence: Presence) -> LookupLink:
+    return LookupLink(presence=presence)
 
 
 type Relationship = DependencyKind | AspectLink | LookupLink
@@ -171,14 +189,14 @@ class DependencyGraph:
     edges: FrozenOrderedSet[Dependency]
     annotations: Annotations
     declaration_error: Misdeclared | None
-    by_consumer: FrozenOrderedDict[Node, FrozenOrderedSet[Dependency]]
-    by_input: FrozenOrderedDict[Node, FrozenOrderedSet[Dependency]]
+    by_consumer: FrozenOrderedDict[Node, FrozenList[Dependency]]
+    by_input: FrozenOrderedDict[Node, FrozenList[Dependency]]
 
     def inputs(self, node: Node) -> OrderedSet[Dependency]:
-        return self.by_consumer.get(node, FrozenOrderedSet())
+        return FrozenOrderedSet(self.by_consumer.get(node, ()))
 
     def consumers(self, node: Node) -> OrderedSet[Dependency]:
-        return self.by_input.get(node, FrozenOrderedSet())
+        return FrozenOrderedSet(self.by_input.get(node, ()))
 
     def walk(
         self, start: Node, *, direction: Direction
@@ -188,7 +206,7 @@ class DependencyGraph:
         )
         initial = _Walk(
             seen=FrozenOrderedSet((start,)),
-            edges=index.get(start, FrozenOrderedSet()),
+            edges=FrozenOrderedSet(index.get(start, ())),
         )
         steps = accumulate(
             repeat(index, len(index)),
@@ -213,7 +231,7 @@ def _has_edges(step: _Walk) -> bool:
 
 def _advance(
     step: _Walk,
-    index: OrderedMapping[Node, FrozenOrderedSet[Dependency]],
+    index: OrderedMapping[Node, FrozenList[Dependency]],
     *,
     direction: Direction,
 ) -> _Walk:
@@ -256,14 +274,14 @@ def _read_edge(
             return Dependency(
                 consumer=unit,
                 input=target,
-                relationship=AspectLink(kind=_read_kind(target), aspect=aspect),
+                relationship=_aspect(kind=_read_kind(target), aspect=aspect),
                 evidence=evidence,
             )
         case PositionFact(symbol=symbol):
             return Dependency(
                 consumer=unit,
                 input=symbol,
-                relationship=AspectLink(
+                relationship=_aspect(
                     kind=DependencyKind.POSITION, aspect=Aspect.BODY
                 ),
                 evidence=evidence,
@@ -290,7 +308,7 @@ def _key_inputs(
                 yield Dependency(
                     consumer=unit,
                     input=lookup.directory,
-                    relationship=AspectLink(
+                    relationship=_aspect(
                         kind=DependencyKind.LOOKUP_SCOPE, aspect=Aspect.PRESENCE
                     ),
                     evidence=Source.KEY_PLAN,
@@ -299,7 +317,7 @@ def _key_inputs(
                 Dependency(
                     consumer=unit,
                     input=path,
-                    relationship=LookupLink(presence=presence),
+                    relationship=_lookup(presence=presence),
                     evidence=evidence,
                 )
                 for path, presence in lookups.get(
@@ -334,7 +352,7 @@ def _unit_edges(keyed: Keyed, *, snapshot: Snapshot) -> Iterator[Dependency]:
         Dependency(
             consumer=unit,
             input=setting.target,
-            relationship=AspectLink(
+            relationship=_aspect(
                 kind=DependencyKind.ANALYZER_SETTING, aspect=Aspect.BODY
             ),
             evidence=Source.KEY_PLAN,
@@ -374,7 +392,7 @@ def _symbols(snapshot: Snapshot) -> Iterator[Dependency]:
         Dependency(
             consumer=edge.src,
             input=edge.dst,
-            relationship=AspectLink(
+            relationship=_aspect(
                 kind=DependencyKind.SYMBOL,
                 aspect=Aspect.SIGNATURE
                 if edge.site is Site.SIGNATURE
@@ -395,7 +413,7 @@ def _symbols(snapshot: Snapshot) -> Iterator[Dependency]:
         Dependency(
             consumer=owner,
             input=path,
-            relationship=AspectLink(
+            relationship=_aspect(
                 kind=DependencyKind.IMPORT, aspect=Aspect.PRESENCE
             ),
             evidence=Source.IMPORT_RESOLUTION,
@@ -433,7 +451,7 @@ def _declarations(snapshot: Snapshot) -> Iterator[Dependency]:
             Dependency(
                 consumer=owner,
                 input=target,
-                relationship=AspectLink(
+                relationship=_aspect(
                     kind=DependencyKind.DECLARED_READ, aspect=Aspect.BODY
                 ),
                 evidence=source,
@@ -455,7 +473,7 @@ def _product_edges(
     yield Dependency(
         consumer=artifact,
         input=product.producer,
-        relationship=AspectLink(
+        relationship=_aspect(
             kind=DependencyKind.PRODUCED_BY, aspect=Aspect.BODY
         ),
         evidence=Source.DECLARATION,
@@ -465,7 +483,7 @@ def _product_edges(
         Dependency(
             consumer=product.producer,
             input=path,
-            relationship=AspectLink(
+            relationship=_aspect(
                 kind=DependencyKind.BUILD_INPUT, aspect=Aspect.BODY
             ),
             evidence=Source.DECLARATION,
@@ -482,7 +500,7 @@ def _product_edges(
         Dependency(
             consumer=consumer,
             input=artifact,
-            relationship=AspectLink(kind=kind, aspect=Aspect.BODY),
+            relationship=_aspect(kind=kind, aspect=Aspect.BODY),
             evidence=Source.DECLARATION,
             resolution=Resolution.RESOLVED
             if available and _present(consumer, snapshot=snapshot)
@@ -534,7 +552,7 @@ def _held(holds: Iterable[Hold], *, snapshot: Snapshot) -> Iterator[Dependency]:
             Dependency(
                 consumer=hold.id,
                 input=fact.target,
-                relationship=AspectLink(
+                relationship=_aspect(
                     kind=DependencyKind.HOLD_READ, aspect=fact.aspect
                 ),
                 evidence=Source.ACTIVE_HOLD,
@@ -547,7 +565,7 @@ def _held(holds: Iterable[Hold], *, snapshot: Snapshot) -> Iterator[Dependency]:
             Dependency(
                 consumer=hold.id,
                 input=write.subject,
-                relationship=AspectLink(
+                relationship=_aspect(
                     kind=DependencyKind.HOLD_WRITE, aspect=write.aspect
                 ),
                 evidence=Source.ACTIVE_HOLD,
@@ -597,6 +615,14 @@ def _relationships(
     )
 
 
+def _consumer(edge: Dependency) -> Node:
+    return edge.consumer
+
+
+def _input(edge: Dependency) -> Node:
+    return edge.input
+
+
 def dependency_graph(
     units: Iterable[Unit],
     *,
@@ -613,7 +639,7 @@ def dependency_graph(
             (node for edge in edges for node in (edge.consumer, edge.input)),
         )
     )
-    relationships = edges | FrozenOrderedSet(located)
+    relationships = FrozenOrderedSet(chain(edges, located))
     products = static.declarations.products
     return DependencyGraph(
         context=static.pins,
@@ -624,10 +650,6 @@ def dependency_graph(
         declaration_error=products
         if isinstance(products, Misdeclared)
         else None,
-        by_consumer=FrozenOrderedDict.of(
-            group((edge.consumer, edge) for edge in relationships)
-        ),
-        by_input=FrozenOrderedDict.of(
-            group((edge.input, edge) for edge in relationships)
-        ),
+        by_consumer=grouped(relationships, by=_consumer),
+        by_input=grouped(relationships, by=_input),
     )

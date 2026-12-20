@@ -4,7 +4,7 @@ from functools import cache, partial
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, Protocol, assert_never, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -16,6 +16,7 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.closures import closure, closures, members, reachable
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
@@ -746,7 +747,12 @@ class _Position(StrEnum):
 
 
 def _own(
-    symbol: Symbol, *, aspect: Aspect, position: _Position, snapshot: ReadScope
+    symbol: Symbol,
+    *,
+    aspect: Aspect,
+    targets: OrderedSet[SymbolId],
+    position: _Position,
+    snapshot: ReadScope,
 ) -> str:
     graph = snapshot.graph
     locks = locked_settings(
@@ -759,6 +765,7 @@ def _own(
     return dumps(
         (
             _hashed(symbol, aspect=aspect, graph=graph),
+            sorted(map(str, targets)),
             FrozenList(
                 asdict(document)
                 for document in sorted(documents, key=_setting_order)
@@ -800,23 +807,7 @@ def _walked(
     )
 
 
-def _reached(
-    reached: OrderedMapping[SymbolId, FrozenOrderedSet[SymbolId]],
-    *,
-    frontier: OrderedSet[SymbolId],
-    links: Links,
-) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]]:
-    fresh = FrozenOrderedDict((node, links(node)) for node in frontier)
-    found = FrozenOrderedDict((*reached.items(), *fresh.items()))
-    new = FrozenOrderedSet(
-        target
-        for targets in fresh.values()
-        for target in targets
-        if target not in found
-    )
-    if not new:
-        return found
-    return _reached(found, frontier=new, links=links)
+type _Adjacency = FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]]
 
 
 def _reading_positions(
@@ -824,10 +815,10 @@ def _reading_positions(
     *,
     aspect: Aspect,
     readers: OrderedSet[SymbolId],
-) -> FrozenOrderedSet[SymbolId]:
+) -> Iterator[SymbolId]:
     reading = FrozenOrderedSet(reader for reader in readers if reader in edges)
     if aspect is not Aspect.BODY or not reading:
-        return FrozenOrderedSet()
+        return
     callers = group(
         FrozenList(
             (target, node)
@@ -835,11 +826,10 @@ def _reading_positions(
             for target in targets
         )
     )
-    return FrozenOrderedSet(
-        _reached(
-            FrozenOrderedDict(),
-            frontier=reading,
-            links=partial(_callers, callers=callers),
+    yield from (
+        node
+        for node, _ in reachable(
+            reading, links=partial(_callers, callers=callers)
         )
     )
 
@@ -854,33 +844,47 @@ def _callers(
     return callers.get(node, FrozenOrderedSet())
 
 
-def _merkle(
+@final
+@record
+class _Traversal:
+    starts: FrozenOrderedSet[SymbolId]
+    edges: _Adjacency
+    lined: FrozenOrderedSet[SymbolId]
+
+
+def _traverse(
     walks: OrderedSet[_Walked], *, over: _Over, snapshot: ReadScope
-) -> OrderedMapping[SymbolId, Key]:
+) -> _Traversal:
     starts = FrozenOrderedSet(start for each in walks for start in each.starts)
-    edges = _reached(
-        FrozenOrderedDict(), frontier=starts, links=next(iter(walks)).links
-    )
+    edges = FrozenOrderedDict(reachable(starts, links=next(iter(walks)).links))
     lined = _reading_positions(
         edges, aspect=over.aspect, readers=snapshot.position_readers
     )
+    return _Traversal(starts=starts, edges=edges, lined=FrozenOrderedSet(lined))
+
+
+def _merkle(
+    walks: OrderedSet[_Walked], *, over: _Over, snapshot: ReadScope
+) -> OrderedMapping[SymbolId, Key]:
+    found = _traverse(walks, over=over, snapshot=snapshot)
     by_id = snapshot.graph.by_id
     return merkle(
-        FrozenList(starts),
-        edges=edges,
+        FrozenList(found.starts),
+        edges=found.edges,
         owns=FrozenOrderedDict(
             (
                 node,
                 _own(
                     symbol,
                     aspect=over.aspect,
+                    targets=targets,
                     position=_Position.TRACKED
-                    if node in lined
+                    if node in found.lined
                     else _Position.IGNORED,
                     snapshot=snapshot,
                 ),
             )
-            for node in edges
+            for node, targets in found.edges.items()
             if (symbol := by_id.get(node)) is not None
         ),
     )
@@ -903,7 +907,7 @@ def _closure_digest(
 ) -> Key:
     digests = merkles.get(walked.over, FrozenOrderedDict[SymbolId, Key]())
     found = FrozenOrderedSet(
-        digest
+        (str(each), digest)
         for each in walked.starts
         if (digest := digests.get(each)) is not None
     )
@@ -949,59 +953,133 @@ def _flat_facts(read: Read, *, snapshot: Snapshot) -> ReadFacts:
     ))
 
 
-def _closure_facts(walked: _Walked, *, snapshot: Snapshot) -> ReadFacts:
+type _Fact = tuple[ReadFact | PositionFact, Key]
+
+
+def _symbol_facts(
+    symbol: Symbol,
+    *,
+    aspect: Aspect,
+    lined: OrderedSet[SymbolId],
+    snapshot: Snapshot,
+) -> Iterator[_Fact]:
     graph = snapshot.graph
-    aspect = walked.over.aspect
-    edges = _reached(
-        FrozenOrderedDict(), frontier=walked.starts, links=walked.links
-    )
-    symbols = FrozenOrderedSet(
-        symbol
-        for node in edges
-        if (symbol := graph.by_id.get(node)) is not None
+    yield (
+        ReadFact(target=symbol.id, aspect=aspect),
+        _sha(_hashed(symbol, aspect=aspect, graph=graph)),
     )
     settings = locked_settings(
-        FrozenOrderedSet[Node](symbols), tree=snapshot.tree, graph=graph
+        FrozenOrderedSet[Node]((symbol,)), tree=snapshot.tree, graph=graph
     )
-    lined = _reading_positions(
-        edges, aspect=aspect, readers=snapshot.position_readers
+    yield from (
+        (
+            ReadFact(target=setting, aspect=aspect),
+            _sha(_lock_document(setting, aspect=aspect, graph=graph).digest),
+        )
+        for setting in settings_of(settings)
     )
-    return FrozenOrderedDict((
-        *(
-            (
-                ReadFact(target=symbol.id, aspect=aspect),
-                _sha(_hashed(symbol, aspect=aspect, graph=graph)),
-            )
-            for symbol in symbols
-        ),
-        *(
-            (
-                ReadFact(target=setting, aspect=aspect),
-                _sha(
-                    _lock_document(setting, aspect=aspect, graph=graph).digest
+    if symbol.id in lined and (lines := _line_range(symbol)):
+        yield PositionFact(symbol=symbol.id), _sha(lines)
+
+
+@final
+@record
+class ReadTrace:
+    facts: ReadFacts
+    starts: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
+    links: FrozenList[tuple[SymbolId, FrozenOrderedSet[SymbolId]]] = (
+        FrozenList()
+    )
+
+    @property
+    def references(self) -> _Adjacency:
+        return FrozenOrderedDict(self.links)
+
+
+def _closure_facts(
+    walks: OrderedSet[_Walked], *, over: _Over, snapshot: Snapshot
+) -> Iterator[tuple[_Walked, ReadTrace]]:
+    found = _traverse(walks, over=over, snapshot=snapshot)
+    facts = FrozenOrderedDict(
+        (
+            node,
+            FrozenList(
+                _symbol_facts(
+                    symbol,
+                    aspect=over.aspect,
+                    lined=found.lined,
+                    snapshot=snapshot,
+                )
+            ),
+        )
+        for node in found.edges
+        if (symbol := snapshot.graph.by_id.get(node)) is not None
+    )
+    outgoing = FrozenOrderedDict(
+        (source, (source, targets))
+        for source, targets in sorted(found.edges.items())
+        if targets
+    )
+    if len(walks) == 1:
+        yield (
+            next(iter(walks)),
+            ReadTrace(
+                facts=FrozenOrderedDict(
+                    pair for rows in facts.values() for pair in rows
                 ),
-            )
-            for setting in settings_of(settings)
-        ),
-        *(
-            (PositionFact(symbol=symbol.id), _sha(lines))
-            for symbol in symbols
-            if symbol.id in lined and (lines := _line_range(symbol))
-        ),
-    ))
+                starts=found.starts,
+                links=FrozenList(outgoing.values()),
+            ),
+        )
+        return
+    reach = closures(
+        FrozenList(sorted(found.edges)), links=next(iter(walks)).links
+    )
+    for walk in walks:
+        nodes = members(closure(walk.starts, closures=reach), closures=reach)
+        yield (
+            walk,
+            ReadTrace(
+                facts=FrozenOrderedDict(
+                    pair for node in nodes for pair in facts.get(node, ())
+                ),
+                starts=FrozenOrderedSet(walk.starts),
+                links=FrozenList(
+                    link
+                    for node in nodes
+                    if (link := outgoing.get(node)) is not None
+                ),
+            ),
+        )
 
 
 def read_facts(
     reads: Iterable[Read], *, snapshot: Snapshot
 ) -> OrderedMapping[Read, ReadFacts]:
+    return FrozenOrderedDict(
+        (read, trace.facts)
+        for read, trace in read_traces(reads, snapshot=snapshot).items()
+    )
+
+
+def read_traces(
+    reads: Iterable[Read], *, snapshot: Snapshot
+) -> OrderedMapping[Read, ReadTrace]:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
+    by_over = group((each.over, each) for each in walked.values())
+    evidence = FrozenOrderedDict(
+        pair
+        for over, walks in by_over.items()
+        for pair in _closure_facts(walks, over=over, snapshot=snapshot)
+    )
     return FrozenOrderedDict(
         (
             read,
-            _closure_facts(found, snapshot=snapshot)
-            if (found := walked.get(read)) is not None
-            else _flat_facts(read, snapshot=snapshot),
+            found
+            if (walk := walked.get(read)) is not None
+            and (found := evidence.get(walk)) is not None
+            else ReadTrace(facts=_flat_facts(read, snapshot=snapshot)),
         )
         for read in unique
     )

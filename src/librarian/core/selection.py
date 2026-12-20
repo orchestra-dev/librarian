@@ -17,6 +17,7 @@ from std.record import record, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core import settings
+from librarian.core.closures import Neighbors, reachable
 from librarian.core.edges import ALL_SITES
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group, regrouped
@@ -565,8 +566,7 @@ def _reexports(imports: Iterable[FileImport], *, tree: FileTree) -> _Reexports:
 
     def followed(row: FileImport) -> Iterator[tuple[SymbolId, RepoPath]]:
         accesses = _closure(
-            FrozenOrderedSet[FileImport](),
-            frontier=(row,),
+            FrozenOrderedSet(reads(row)),
             links=reads,
             allowed=bool,
         )
@@ -715,20 +715,17 @@ def _step[K](
 
 
 def _closure[K](
-    seen: OrderedSet[K],
+    starts: OrderedSet[K],
     *,
-    frontier: Iterable[K],
     allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
-) -> FrozenOrderedSet[K]:
-    new = FrozenOrderedSet(
-        linked
-        for linked in _linked(frontier, links=links)
-        if linked not in seen and allowed(linked)
+) -> OrderedSet[K]:
+    def following(node: K) -> FrozenOrderedSet[K]:
+        return FrozenOrderedSet(filter(allowed, links(node)))
+
+    return FrozenOrderedSet(
+        node for node, _ in reachable(starts, links=following)
     )
-    if not new:
-        return FrozenOrderedSet(seen)
-    return _closure(seen | new, frontier=new, allowed=allowed, links=links)
 
 
 def _walk[K](
@@ -737,12 +734,11 @@ def _walk[K](
     frontier: Iterable[K],
     allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
-) -> FrozenOrderedSet[K]:
+) -> OrderedSet[K]:
     match walk:
         case Closure():
             return _closure(
-                FrozenOrderedSet[K](),
-                frontier=frontier,
+                _step(frontier, allowed=allowed, links=links),
                 allowed=allowed,
                 links=links,
             )
@@ -1250,7 +1246,6 @@ def _reached_from(
 
     reached = _closure(
         ids,
-        frontier=ids,
         allowed=allowed,
         links=following,
     )
@@ -1295,7 +1290,7 @@ def rooted(selection: Selection) -> Rooted | None:
             return None
 
 
-type Links = Callable[[SymbolId], FrozenOrderedSet[SymbolId]]
+type Links = Neighbors[SymbolId]
 
 
 def relation_links(

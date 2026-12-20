@@ -15,6 +15,7 @@ from librarian.core.dependency_graph import (
     Direction,
     Execution,
     KeyInput,
+    LookupLink,
     Resolution,
     Unresolved,
     dependency_graph,
@@ -36,11 +37,12 @@ from librarian.core.indexers import detected, indexer_pins
 from librarian.core.keys import Indexed, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Observed, Passed
+from librarian.core.probes import Beside, Listing, Probe
 from librarian.core.recordings import CaseRecording, ModuleRecording, Recording
 from librarian.core.selection import Exactly, Graph, Settings
 from librarian.core.settings import KeyPath, Setting, config_settings, key_path
 from librarian.core.symbols import TOPLEVEL, SymbolId, extract
-from librarian.core.tree import File, file_tree
+from librarian.core.tree import File, Segment, file_tree
 from librarian.core.units import (
     Check,
     Recorded,
@@ -50,8 +52,11 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
+from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_declarations
+from tests.fakes import FakeApplication
 from tests.support import PINS, entry, repo_path, symbol, written
+lazy from librarian.core.explanations import ReferenceChanges
 
 PROJECT: Final = "pyproject.toml"
 LOCK: Final = "uv.lock"
@@ -182,6 +187,30 @@ def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() ->
         if edge.relationship
         == AspectLink(kind=DependencyKind.ANALYZER_SETTING, aspect=Aspect.BODY)
     ) == FrozenOrderedSet(("pyproject.toml::project.name",))
+
+
+def test_discovery_paths_keep_both_reasons_for_the_same_lookup() -> None:
+    snapshot = _snapshot(TEST_SOURCES)
+    case = _case(snapshot)
+    listing = Listing(directory=TEST.path.parent)
+    beside = Beside(name=Segment("test_billing.py"))
+    tool = replace(case.check.tool, scans=FrozenList((listing, beside)))
+    unit = replace(case, check=replace(case.check, tool=tool))
+    graph = dependency_graph((unit,), snapshot=snapshot)
+    links = graph.inputs(unit) & graph.consumers(TEST.path)
+    evidence = FrozenOrderedSet(
+        edge.evidence
+        for edge in links
+        if isinstance(edge.relationship, LookupLink)
+        and isinstance(edge.evidence, KeyInput)
+    )
+    assert FrozenOrderedSet(
+        found.request for found in evidence
+    ) == FrozenOrderedSet((
+        listing,
+        Probe(paths=FrozenOrderedSet((TEST.path,))),
+    ))
+    assert len(FrozenOrderedSet(found.digest for found in evidence)) == 1
 
 
 def test_a_check_can_read_the_source_position_of_its_test() -> None:
@@ -429,3 +458,65 @@ def test_a_missing_verification_setting_keeps_its_declared_relationship() -> (
     ) == FrozenOrderedSet((
         ("checks.toml::check[map-viewer].command", Resolution.UNRESOLVED),
     ))
+
+
+def _recursive_call(target: SymbolId) -> Snapshot:
+    return _snapshot(
+        TEST_SOURCES,
+        edges=FrozenList(
+            Edge(src=owner, dst=callee, path=owner.path, kind=EdgeKind.CALL)
+            for owner, callee in (
+                (TEST, target),
+                (FIXTURE, GUESSED),
+                (GUESSED, FIXTURE),
+            )
+        ),
+    )
+
+
+def _redirect(
+    unit: Unit, *, before: Snapshot, after: Snapshot
+) -> ReferenceChanges:
+    old = Keys.opened(FakeApplication(snapshot=before))
+    new = Keys.opened(FakeApplication(snapshot=after))
+    assert isinstance(old, Keys)
+    assert isinstance(new, Keys)
+    (comparison,) = old.analysis.compare(new, units=(unit,))
+    assert comparison.changes is not None
+    assert not comparison.changes.reads
+    (redirect,) = comparison.changes.references.values()
+    return redirect
+
+
+def test_redirecting_a_call_inside_one_recursive_group_rekeys_the_caller() -> (
+    None
+):
+    before = _recursive_call(FIXTURE)
+    after = _recursive_call(GUESSED)
+    unit = _case(before)
+    first = dependency_graph((unit,), snapshot=before)
+    last = dependency_graph((unit,), snapshot=after)
+    assert entry(first.keys, unit) != entry(last.keys, unit)
+    assert first.consumers(FIXTURE) != last.consumers(FIXTURE)
+    redirect = _redirect(unit, before=before, after=after)
+    assert redirect.starts.before == redirect.starts.after
+    calls = entry(redirect.targets, TEST)
+    assert calls.before is not None
+    assert calls.after is not None
+    assert calls.before - calls.after == FrozenOrderedSet((FIXTURE,))
+    assert calls.after - calls.before == FrozenOrderedSet((GUESSED,))
+
+
+def test_a_rule_reports_a_new_entry_to_the_same_recursive_group() -> None:
+    before = _recursive_call(FIXTURE)
+    after = _recursive_call(GUESSED)
+    check = replace(
+        _case(before).check,
+        rule=units.RuleCode(symbol=entry(before.graph.by_id, TEST)),
+        reach=units.Local(),
+    )
+    unit = Unit(check=check, subject=units.Whole())
+    redirect = _redirect(unit, before=before, after=after)
+    assert not redirect.targets
+    assert redirect.starts.before == FrozenOrderedSet((FIXTURE,))
+    assert redirect.starts.after == FrozenOrderedSet((GUESSED,))

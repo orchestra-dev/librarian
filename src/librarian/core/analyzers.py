@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.closures import reachable
 from librarian.core.declarations import Misdeclared, product_inputs
 from librarian.core.declared_reads import closed, closure_paths
 from librarian.core.grouping import group
@@ -250,21 +251,6 @@ type SelectAnalyzers = Callable[
 ]
 
 
-def _transitive_inputs(
-    paths: OrderedSet[RepoPath],
-    *,
-    upstream: OrderedMapping[RepoPath, FrozenOrderedSet[RepoPath]],
-) -> OrderedSet[RepoPath]:
-    expanded = FrozenOrderedSet(paths) | FrozenOrderedSet(
-        source for path in paths for source in upstream.get(path, ())
-    )
-    return (
-        _transitive_inputs(expanded, upstream=upstream)
-        if expanded != paths
-        else paths
-    )
-
-
 def _product_consumers(product: Product) -> Iterator[RepoPath]:
     yield product.artifact
     yield from (
@@ -406,10 +392,15 @@ def analyzer_scope(reach: Reach) -> ScopeAnalyzers:
     )
     unindexed = AnalyzerInputs(index=pins.index, indexers=pins.indexers)
 
+    def sources(path: RepoPath) -> FrozenOrderedSet[RepoPath]:
+        return products.get(path, FrozenOrderedSet())
+
     @cache
     def product_support(path: RepoPath) -> OrderedSet[RepoPath]:
         seeds = FrozenOrderedSet((path,))
-        return _transitive_inputs(seeds, upstream=products) - seeds
+        return FrozenOrderedSet(
+            node for node, _ in reachable(seeds, links=sources) if node != path
+        )
 
     def scope(unit: Unit, reads: OrderedSequence[Read]) -> AnalyzerSelection:
         graph = _graph_paths(unit, reads=reads, paths=paths)

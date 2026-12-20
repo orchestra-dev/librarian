@@ -635,6 +635,63 @@ def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
     return next(found, None)
 
 
+def _missing_input(
+    target: RepoPath | SymbolId, *, snapshot: Snapshot
+) -> Untracked | Unparsed | AlwaysRuns | None:
+    path = target.path if isinstance(target, SymbolId) else target
+    if path not in snapshot.files or not isinstance(
+        snapshot.tree.file(path), File
+    ):
+        return Untracked(path=path)
+    if isinstance(target, SymbolId) and target not in snapshot.graph.by_id:
+        if path in snapshot.syntax_errors:
+            return Unparsed(path=path)
+        return AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
+    return None
+
+
+def _required(unit: Unit) -> Iterator[RepoPath | SymbolId]:
+    match unit.subject:
+        case TestCase(test=symbol) | Mutant(symbol=symbol):
+            yield symbol.id
+        case InFile(file=file) | NamedTest(file=file):
+            yield file.path
+        case Whole() | InPart():
+            pass
+        case _:
+            assert_never(unit.subject)
+    yield from _rule_inputs(unit.check.rule)
+
+
+def _rule_inputs(rule: Rule) -> Iterator[RepoPath | SymbolId]:
+    match rule:
+        case RuleFile(file=file):
+            yield file.path
+        case RuleCode(symbol=symbol):
+            yield symbol.id
+        case RuleGroup(rules=rules):
+            yield from (
+                target for item in rules for target in _rule_inputs(item)
+            )
+        case RuleTool():
+            return
+        case _:
+            assert_never(rule)
+
+
+def _unavailable(
+    unit: Unit, *, snapshot: Snapshot
+) -> Untracked | Unparsed | AlwaysRuns | None:
+    return next(
+        (
+            reason
+            for target in _required(unit)
+            if (reason := _missing_input(target, snapshot=snapshot)) is not None
+        ),
+        None,
+    )
+
+
 def checked_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
@@ -651,7 +708,8 @@ def checked_reads(
         case found:
             reads = FrozenList(each for each in found if isinstance(each, Read))
             missing = (
-                _unknown(reads, graph=snapshot.graph)
+                _unavailable(unit, snapshot=snapshot)
+                or _unknown(reads, graph=snapshot.graph)
                 or _unparsed(reads, reach=reach)
                 or _unindexed(reads, reach=reach)
             )

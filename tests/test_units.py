@@ -7,7 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import units
-from librarian.core.declarations import AlwaysRuns
+from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.explanations import ChangedKey, UnchangedKey
@@ -856,3 +856,81 @@ def test_an_interface_unit_without_a_file_comes_back_unsupported() -> None:
     assert keys.analysis.static_unit_keys((unit,)) == FrozenOrderedDict((
         (unit, Unsupported(reach=Interface(), subject=subject)),
     ))
+
+
+def test_a_removed_file_cannot_receive_a_new_local_check_key() -> None:
+    keys = _profile_keys()
+    unit = next(iter(_units(keys)))
+    profile = _runner_profile()
+    check = replace(unit.check, execution=profile)
+    subject = replace(unit, check=check)
+    assert isinstance(subject.subject, InFile)
+    absent = subject.subject.file.path
+    remaining = FrozenOrderedDict(
+        (path, digest)
+        for path, digest in keys.session.files.items()
+        if path != absent
+    )
+    snapshot = replace(
+        keys.session, files=remaining, tree=file_tree(FrozenList(remaining))
+    )
+    after = replace(keys, session=snapshot)
+    assert isinstance(
+        entry(keys.unit_keys((subject,), enforced=(profile,)), subject), str
+    )
+    assert entry(
+        after.unit_keys((subject,), enforced=(profile,)), subject
+    ) == Untracked(path=absent)
+
+
+def test_a_removed_definition_in_an_indexed_file_cannot_be_reused() -> None:
+    before = _profile_keys()
+    profile = _runner_profile()
+    test = entry(
+        before.session.graph.by_id, symbol(f"{TEST_HELPER}::test_plain")
+    )
+    unit = Unit(
+        check=replace(_pytest(before), execution=profile),
+        subject=units.TestCase(test=test, case=None),
+    )
+    after = _profile_keys((
+        TEST_HELPER,
+        HELPER_TESTS.replace("test_plain", "former"),
+    ))
+    assert isinstance(
+        entry(before.unit_keys((unit,), enforced=(profile,)), unit), str
+    )
+    (comparison,) = before.analysis.compare(
+        after, units=(unit,), enforced=(profile,)
+    )
+    assert comparison.after is not None
+    assert isinstance(comparison.after.key, AlwaysRuns)
+    assert comparison.after.support is None
+    assert (
+        entry(after.unit_keys((unit,), enforced=(profile,)), unit)
+        == comparison.after.key
+    )
+
+
+def test_a_removed_rule_or_mutation_target_cannot_be_keyed() -> None:
+    before = _profile_keys()
+    helper = entry(before.session.graph.by_id, symbol("checks.py::helper"))
+    rule = RuleGroup(
+        rules=FrozenList((_file_rule(before, LONG), RuleCode(symbol=helper)))
+    )
+    local = Unit(check=_check(before, rule), subject=_in(before, "a.py"))
+    mutant = _mutant(before)
+    after = _profile_keys((CODE, RULE.decode().replace("helper", "moved")))
+    cases = FrozenList((local, mutant))
+    assert all(
+        isinstance(key, str)
+        for key in before.analysis.static_unit_keys(cases).values()
+    )
+    blocked = AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
+    assert after.analysis.static_unit_keys(cases) == FrozenOrderedDict(
+        (unit, blocked) for unit in cases
+    )
+    assert (
+        Limit.MISSING_DEFINITION
+        in after.analysis.language_capability(local).limits
+    )

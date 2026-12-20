@@ -485,7 +485,9 @@ def language_capability(
         discovery=snapshot.collection
         if discovery is not None and discovery.tool.name == "pytest"
         else NoTestDiscovery(),
-        limits=limits,
+        limits=limits | reads.limits
+        if isinstance(reads, AlwaysRuns)
+        else limits,
         reuse=_scope(unit.subject)
         if isinstance(reads, FrozenList) and not limits
         else ReuseScope.RUN,

@@ -1,3 +1,5 @@
+from functools import reduce
+from itertools import accumulate, repeat
 from typing import assert_never, final
 lazy from collections.abc import Iterable
 
@@ -7,12 +9,14 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
+from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.closures import (
     by_path,
     closure,
     closures,
+    fixed_point,
     members,
     own,
 )
@@ -142,20 +146,24 @@ def closed(seeds: Selection, *, reach: Reach) -> int:
     return closure(found, closures=reach.forward)
 
 
-def _reached(
-    seeds: OrderedSet[Selection], *, reach: Reach
-) -> tuple[FrozenOrderedSet[Selection], int]:
-    snapshot = reach.snapshot
-    mask = closed(Union(parts=FrozenList(seeds)), reach=reach)
-    declaring = members(mask & reach.declaring, closures=reach.forward)
-    grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
-        seed
-        for target in _declared_targets(declaring, snapshot=snapshot)
-        for seed in _seeds(target, snapshot=snapshot)
-    )
-    if len(grown) == len(seeds):
-        return grown, mask
-    return _reached(grown, reach=reach)
+@final
+@record
+class _Link:
+    trigger: int
+    includes: int
+
+
+def _expanded(mask: int, *, links: OrderedSequence[_Link]) -> int:
+    if not links:
+        return mask
+
+    def follow(found: int, link: _Link) -> int:
+        return found | link.includes if found & link.trigger else found
+
+    def extend(found: int, rules: OrderedSequence[_Link]) -> int:
+        return reduce(follow, rules, found)
+
+    return fixed_point(accumulate(repeat(links), extend, initial=mask))
 
 
 def _under(path: RepoPath, *, roots: OrderedSet[RepoPath]) -> bool:
@@ -229,10 +237,25 @@ class Reach:
             (path, config_probe(path.parent, names=LOCK_NAMES))
             for path in graph.configs.imports
         )
-        self.covering = FrozenOrderedDict(
-            (target, _covered(target, closures=forward))
-            for targets in declared.values()
+        pairs = FrozenList(
+            (reader, target)
+            for reader, targets in declared.items()
             for target in targets
+        )
+        self.to_targets = FrozenList(
+            _Link(
+                trigger=own(FrozenList((reader,)), closures=forward),
+                includes=closed(seed, reach=self),
+            )
+            for reader, target in pairs
+            for seed in _seeds(target, snapshot=snapshot)
+        )
+        self.to_readers = FrozenList(
+            _Link(
+                trigger=_covered(target, closures=forward),
+                includes=closure(FrozenList((reader,)), closures=self.backward),
+            )
+            for reader, target in pairs
         )
         self.modules = own(
             FrozenList(each for each in order if each.qualname == TOPLEVEL),
@@ -274,12 +297,15 @@ def test_reads(
     seeds: OrderedSequence[Selection], *, reach: Reach
 ) -> FrozenList[Read | ImportProbes | Probe]:
     snapshot = reach.snapshot
-    grown, mask = _reached(FrozenOrderedSet(seeds), reach=reach)
+    initial = closed(Union(parts=FrozenList(seeds)), reach=reach)
+    mask = _expanded(initial, links=reach.to_targets)
     declaring = members(mask & reach.declaring, closures=reach.forward)
+    targets = _declared_targets(declaring, snapshot=snapshot)
+    grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
+        seed for target in targets for seed in _seeds(target, snapshot=snapshot)
+    )
     declared = (
-        path
-        for target in _declared_targets(declaring, snapshot=snapshot)
-        for path in _paths(target, snapshot=snapshot)
+        path for target in targets for path in _paths(target, snapshot=snapshot)
     )
     named = FrozenOrderedSet(
         path
@@ -321,22 +347,5 @@ def test_reads(
 
 
 def declared_reaching(symbol: SymbolId, *, reach: Reach) -> int:
-    return _reaching(
-        closure(FrozenList((symbol,)), closures=reach.backward), reach=reach
-    )
-
-
-def _reaching(found: int, *, reach: Reach) -> int:
-    backward, covering = reach.backward, reach.covering
-    more = closure(
-        FrozenList(
-            by
-            for by, targets in reach.snapshot.declarations.reads.items()
-            if not own(FrozenList((by,)), closures=backward) & found
-            and any(covering.get(target, 0) & found for target in targets)
-        ),
-        closures=backward,
-    )
-    if not more & ~found:
-        return found
-    return _reaching(found | more, reach=reach)
+    initial = closure(FrozenList((symbol,)), closures=reach.backward)
+    return _expanded(initial, links=reach.to_readers)

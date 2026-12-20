@@ -6,14 +6,14 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
-from librarian.core.holds import Read, read_facts
+from librarian.core.holds import Read, ReadFact, read_traces
 from librarian.core.mutants import MutantKeys, kept, keyed_mutants
 from librarian.core.probes import lookup_presences
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Composed, Mutant, Unit
 lazy from librarian.core.declarations import AlwaysRuns
 lazy from librarian.core.digests import Digest
-lazy from librarian.core.holds import PositionFact, ReadFact, ReadFacts
+lazy from librarian.core.holds import PositionFact, ReadFacts, ReadTrace
 lazy from librarian.core.keys import (
     AnalyzerInputs,
     AnalyzerSetting,
@@ -26,6 +26,7 @@ lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.probes import Lookup, Presence
 lazy from librarian.core.reaches import Keyed, UnitKey
 lazy from librarian.core.settings import Setting
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
 
 
@@ -33,7 +34,11 @@ lazy from librarian.core.tree import RepoPath
 @record
 class ReadEvidence:
     digest: Key
-    facts: ReadFacts
+    trace: ReadTrace
+
+    @property
+    def facts(self) -> ReadFacts:
+        return self.trace.facts
 
 
 @final
@@ -147,7 +152,7 @@ class Explaining:
 def _support(
     keyed: Keyed, *, snapshot: Snapshot
 ) -> Iterator[tuple[Unit, Support]]:
-    facts = read_facts(
+    traces = read_traces(
         (read for read in keyed.digests if isinstance(read, Read)),
         snapshot=snapshot,
     )
@@ -156,8 +161,8 @@ def _support(
         snapshot=snapshot,
     )
     reads = FrozenOrderedDict(
-        (read, ReadEvidence(digest=digest, facts=selected))
-        for read, selected in facts.items()
+        (read, ReadEvidence(digest=digest, trace=trace))
+        for read, trace in traces.items()
         if (digest := keyed.digests.get(read)) is not None
     )
     lookups = FrozenOrderedDict(
@@ -330,8 +335,18 @@ class InputChange[V]:
 
 @final
 @record
+class ReferenceChanges:
+    starts: InputChange[FrozenOrderedSet[SymbolId]]
+    targets: FrozenOrderedDict[
+        SymbolId, InputChange[FrozenOrderedSet[SymbolId]]
+    ]
+
+
+@final
+@record
 class SupportChanges:
     reads: FrozenOrderedDict[ReadFact | PositionFact, InputChange[Key]]
+    references: FrozenOrderedDict[Read, ReferenceChanges]
     lookups: FrozenOrderedDict[RepoPath, InputChange[Presence]]
     analyzer_settings: FrozenOrderedDict[
         RepoPath | Setting, InputChange[Digest]
@@ -356,6 +371,58 @@ def _facts(
         (fact, value)
         for evidence in reads
         for fact, value in evidence.facts.items()
+    )
+
+
+def _walks(supports: Iterable[Support]) -> OrderedMapping[Read, ReadEvidence]:
+    return FrozenOrderedDict(
+        (read, evidence)
+        for support in supports
+        for read, evidence in support.reads.items()
+        if evidence.trace.starts
+    )
+
+
+def _reference_changes(
+    before: ReadEvidence | None, after: ReadEvidence | None
+) -> ReferenceChanges | None:
+    starts = InputChange(
+        before=before.trace.starts if before is not None else None,
+        after=after.trace.starts if after is not None else None,
+    )
+    targets = FrozenOrderedDict(
+        _changes(
+            before.trace.references
+            if before is not None
+            else FrozenOrderedDict(),
+            after.trace.references
+            if after is not None
+            else FrozenOrderedDict(),
+        )
+    )
+    if starts.before == starts.after and not targets:
+        return None
+    return ReferenceChanges(starts=starts, targets=targets)
+
+
+def _references(
+    before: Iterable[Support], after: Iterable[Support]
+) -> Iterator[tuple[Read, ReferenceChanges]]:
+    left, right = _walks(before), _walks(after)
+    same = FrozenOrderedSet(
+        each.digest for each in left.values()
+    ) & FrozenOrderedSet(each.digest for each in right.values())
+    changed = FrozenOrderedSet(
+        read
+        for side in (left, right)
+        for read, evidence in side.items()
+        if evidence.digest not in same
+    )
+    yield from (
+        (read, changes)
+        for read in changed
+        if (changes := _reference_changes(left.get(read), right.get(read)))
+        is not None
     )
 
 
@@ -421,6 +488,7 @@ def support_changes(
         case FrozenList() as left, FrozenList() as right:
             return SupportChanges(
                 reads=FrozenOrderedDict(_changes(_facts(left), _facts(right))),
+                references=FrozenOrderedDict(_references(left, right)),
                 analyzer_settings=FrozenOrderedDict(
                     _changes(_settings(left), _settings(right))
                 ),

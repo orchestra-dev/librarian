@@ -478,6 +478,44 @@ def test_a_python_check_includes_the_analyzer_behind_transitive_build_products()
     assert entry(before, isolated) == entry(after, isolated)
 
 
+def test_a_long_product_chain_with_a_cycle_keeps_its_source_analyzer() -> None:
+    original = without_names(_snapshot())
+    depth = 1103
+    artifacts = FrozenOrderedDict(
+        (repo_path(f"step-{step}.py"), written("VALUE = 1\n"))
+        for step in range(depth)
+    )
+    last = _product(
+        f"step-{depth - 1}.py", source=RUST, consumer=f"step-{depth - 2}.py"
+    )
+    products = FrozenList((
+        *(
+            _product(
+                f"step-{step}.py",
+                source=f"step-{step + 1}.py",
+                consumer=APP if step == 0 else f"step-{step - 1}.py",
+            )
+            for step in range(depth - 1)
+        ),
+        replace(
+            last, inputs=FrozenList((*last.inputs, repo_path("step-0.py")))
+        ),
+    ))
+    declarations = replace(NO_DECLARATIONS, products=products)
+    files = original.files | artifacts
+    snapshot = replace(
+        original,
+        files=files,
+        tree=file_tree(FrozenList(files)),
+        declarations=declarations,
+    )
+    mixed, isolated = _interface(snapshot, APP), _interface(snapshot, ISOLATED)
+    before = unit_keys((mixed, isolated), snapshot=snapshot)
+    after = unit_keys((mixed, isolated), snapshot=_rust_repinned(snapshot))
+    assert entry(before, mixed) != entry(after, mixed)
+    assert entry(before, isolated) == entry(after, isolated)
+
+
 def test_the_key_inputs_use_the_effective_pins_and_resolution_context() -> None:
     snapshot = _rust_repinned(without_names(_snapshot(rust_edge=Evidence.SCIP)))
     unit = _interface(snapshot, APP)

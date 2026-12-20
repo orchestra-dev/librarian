@@ -46,6 +46,7 @@ def product_inputs(
 
 
 class Limit(StrEnum):
+    MISSING_DEFINITION = auto()
     SOURCE_COVERAGE = auto()
     ANALYZER_COMMAND = auto()
     TEST_DISCOVERY = auto()
