@@ -31,7 +31,17 @@ INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
 
 def _records(arguments: OrderedSequence[object]) -> bool:
     match arguments:
-        case (_, [support.PYTHON, "-m", "pytest", "-p", support.RECORDER], *_):
+        case (
+            _,
+            [
+                support.PYTHON,
+                "-m",
+                "pytest",
+                "-p",
+                support.RECORDER | support.PYTEST_READS,
+            ],
+            *_,
+        ):
             return True
         case _:
             return False

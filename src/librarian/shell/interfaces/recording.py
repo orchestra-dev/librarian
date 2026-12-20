@@ -63,7 +63,7 @@ def _free_tool() -> int:
     raise NoFreeToolError
 
 
-def _qualname(item: pytest.Function) -> str:
+def qualname(item: pytest.Function) -> str:
     owners = (
         node.name for node in item.listchain() if isinstance(node, pytest.Class)
     )
@@ -197,7 +197,7 @@ class Recorder:
         if isinstance(item, pytest.Function):
             run = CaseRun(
                 path=item.path,
-                test=_qualname(item),
+                test=qualname(item),
                 case=_case(item),
                 codes=FrozenList((*window.codes, *self._fixture_codes(item))),
                 opened=window.opened,

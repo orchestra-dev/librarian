@@ -37,6 +37,7 @@ lazy from librarian.core.tree import FileTree
 
 UNRECORDED_BODY: Final = Digest("")
 RECORDER: Final = "librarian.shell.interfaces.recorder"
+PYTEST_READS: Final = "librarian.shell.interfaces.pytest_reads"
 PYTHON: Final = executable
 PINS: Final = Pins(
     key_format=KEY_FORMAT,

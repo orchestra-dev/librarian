@@ -33,6 +33,7 @@ class Usage(StrEnum):
 def usage(ref: str) -> Usage:
     if ref in {
         "refs/notes/librarian-runs",
+        "refs/notes/librarian-read-rejections",
         "refs/notes/librarian-outcomes",
         "refs/notes/librarian-outcomes-main",
         "refs/notes/librarian-outcomes-main-pending",

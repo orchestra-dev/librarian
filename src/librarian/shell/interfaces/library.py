@@ -17,9 +17,11 @@ from librarian.core import keys, mutants, selection, symbols
 from librarian.core.capabilities import language_capability
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, mutant_keys, noting
+from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.reaches import unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
+from librarian.shell import pytest_audit
 from librarian.shell.application import Librarian
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
@@ -27,7 +29,7 @@ lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
-lazy from librarian.core.outcomes import Noted, Observed
+lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
@@ -167,6 +169,40 @@ class Keys:
 
     def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
         self.application.outcomes.put(observed)
+
+    def audited_outcomes(
+        self, wanted: Iterable[keys.Key]
+    ) -> OrderedMapping[keys.Key, Observed | None]:
+        return FrozenOrderedDict(
+            (
+                key,
+                note
+                if (
+                    isinstance(note, Observed)
+                    and isinstance(note.outcome, Passed)
+                    and note.evidence is Evidence.PYTEST_READS
+                )
+                else None,
+            )
+            for key, note in self.outcomes(wanted).items()
+        )
+
+    def audit_pytest(
+        self,
+        units: Iterable[Unit],
+        *,
+        execution: pytest_audit.PytestRun,
+        commit: Commit,
+    ) -> pytest_audit.AuditResult:
+        result = pytest_audit.assess(
+            units,
+            snapshot=self.session,
+            execution=execution,
+        )
+        pytest_audit.publish(
+            result, store=self.application.outcomes, commit=commit
+        )
+        return result
 
     def unit_keys(
         self, units: Iterable[Unit]

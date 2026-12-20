@@ -1,5 +1,6 @@
 from dataclasses import replace
 from os import environ
+from secrets import token_hex
 from shutil import copytree, rmtree
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterator
@@ -9,12 +10,15 @@ import pytest
 from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.command import executed
 from std.record import record
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core import units
+from librarian.core import holds, units
 from librarian.core.keys import Version
 from librarian.core.observations import Synced
+from librarian.core.outcomes import Observed, Passed
 from librarian.core.recordings import file_cases
 from librarian.core.tree import File, Role
 from librarian.core.units import (
@@ -42,9 +46,12 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.pytest_audit import AuditStatus, PytestRun
+from librarian.shell.pytest_audit_trail import SESSION, TRAIL, AuditGap
+from librarian.shell.runtime import run
 from tests.examples import shop_files
 from tests.fakes import RecordedIndex
-from tests.support import PYTHON, RECORDER
+from tests.support import PYTEST_READS, PYTHON, RECORDER
 from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
@@ -194,6 +201,290 @@ def _record(
             output=output,
         )
     )
+
+
+def _audit_shop(
+    root: Path,
+    *,
+    trail: Path,
+    environment: OrderedMapping[str, str],
+    expected: int = 0,
+) -> PytestRun:
+    session = token_hex(16)
+    found = raised(
+        run(
+            executed(
+                (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
+                cwd=root,
+                env=FrozenOrderedDict.of(environ)
+                | FrozenOrderedDict((
+                    ("PYTEST_ADDOPTS", "-q"),
+                    ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
+                    ("PYTEST_XDIST_WORKER", ""),
+                    (TRAIL, str(trail)),
+                    (SESSION, session),
+                    ("SHOP_MODE", "standard"),
+                ))
+                | FrozenOrderedDict.of(environment),
+            )
+        )
+    )
+    assert found.status == expected
+    assert (b"3 failed, 2 passed" if expected else b"5 passed") in found.stdout
+    return PytestRun(
+        root=root, trail=trail, status=found.status, session=session
+    )
+
+
+def _function_units(keys: Keys) -> OrderedSequence[Unit]:
+    return FrozenList(
+        unit
+        for unit in _units(keys)
+        if isinstance(unit.subject, units.TestCase)
+    )
+
+
+def _matching_functions(keys: Keys) -> OrderedSet[str]:
+    keyed = keys.unit_keys(_function_units(keys))
+    noted = keys.audited_outcomes(
+        key for key in keyed.values() if isinstance(key, str)
+    )
+    return FrozenOrderedSet(
+        f"pytest:{_where(unit.subject)}"
+        for unit, key in keyed.items()
+        if isinstance(key, str) and noted.get(key) is not None
+    )
+
+
+@final
+@record
+class _AuditShops:
+    baseline: Path
+    reader: Path
+    environment: FrozenOrderedDict[str, str]
+    declared: str
+    revision: holds.Commit
+
+
+def _audit_shops(tmp_path: Path) -> _AuditShops:
+    origin = _origin(tmp_path)
+    baseline = _cloned(origin, tmp_path / "baseline")
+    reader = _cloned(origin, tmp_path / "reader")
+    environment = _environment(tmp_path, "audit")
+    config = "pyproject.toml"
+    declared = (baseline / config).read_text()
+    without_data, _, _ = declared.partition("[tool.librarian]")
+    for checkout in (baseline, reader):
+        _ = (checkout / config).write_text(without_data)
+    return _AuditShops(
+        baseline=baseline,
+        reader=reader,
+        environment=environment,
+        declared=declared,
+        revision=holds.Commit(str(Repository(baseline).head.target)),
+    )
+
+
+def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
+    wanted = _function_units(keys)
+    static = keys.unit_keys(wanted)
+    keys.observe_all(
+        FrozenOrderedDict(
+            (key, Observed(outcome=Passed(), commit=shops.revision))
+            for key in static.values()
+            if isinstance(key, str)
+        )
+    )
+    _sync(shops.baseline, shops.environment)
+    _sync(shops.reader, shops.environment)
+    _ = (shops.reader / RATES).write_text('{"vat": 1.50}\n')
+    elsewhere = _keys(shops.reader, shops.environment)
+    assert elsewhere.unit_keys(_function_units(elsewhere)) == static
+    assert not _matching_functions(elsewhere)
+    assert all(
+        isinstance(key, str) and elsewhere.outcome(key) is not None
+        for key in static.values()
+    )
+    return elsewhere
+
+
+def test_a_pytest_read_prevents_reusing_a_stale_shop_pass(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    keys = _keys(shops.baseline, shops.environment)
+    wanted = _function_units(keys)
+    static = keys.unit_keys(wanted)
+    execution = _audit_shop(
+        shops.baseline,
+        trail=tmp_path / "shop-reads.json",
+        environment=shops.environment,
+    )
+    elsewhere = _before_audit(shops, keys)
+    result = keys.audit_pytest(
+        wanted, execution=execution, commit=shops.revision
+    )
+    assert FrozenOrderedSet(
+        (f"pytest:{_where(unit.subject)}", str(path))
+        for unit, finding in result.units.items()
+        for path in finding.undeclared
+    ) == FrozenOrderedSet((unit, RATES) for unit in REACHING_RATES)
+    assert _keys(shops.baseline, shops.environment).unit_keys(wanted) == static
+    _sync(shops.baseline, shops.environment)
+    _sync(shops.reader, shops.environment)
+    assert _matching_functions(elsewhere) == REACHING_SCALE
+    for unit, key in static.items():
+        if f"pytest:{_where(unit.subject)}" not in REACHING_RATES:
+            continue
+        assert isinstance(key, str)
+        assert elsewhere.outcome(key) is None
+    fast = shops.environment | FrozenOrderedDict((("SHOP_MODE", "fast"),))
+    rerun = _audit_shop(
+        shops.baseline, trail=tmp_path / "fast-reads.json", environment=fast
+    )
+    _ = keys.audit_pytest(wanted, execution=rerun, commit=shops.revision)
+    assert _matching_functions(keys) == REACHING_SCALE
+
+
+def test_declaring_the_shop_read_restores_selective_reuse(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    fixed = _keys(root, shops.environment)
+    execution = _audit_shop(
+        root, trail=tmp_path / "fixed-reads.json", environment=shops.environment
+    )
+    result = fixed.audit_pytest(
+        _function_units(fixed), execution=execution, commit=shops.revision
+    )
+    assert not result.gaps
+    assert _matching_functions(fixed) == REACHING_RATES | REACHING_SCALE
+    _ = (root / RATES).write_text('{"vat": 1.50}\n')
+    changed = _keys(root, shops.environment)
+    assert _matching_functions(changed) == REACHING_SCALE
+    failure = _audit_shop(
+        root,
+        trail=tmp_path / "changed-reads.json",
+        environment=shops.environment,
+        expected=1,
+    )
+    _ = changed.audit_pytest(
+        _function_units(changed), execution=failure, commit=shops.revision
+    )
+    assert _matching_functions(changed) == REACHING_SCALE
+
+
+def test_shared_pytest_setup_reads_protect_every_shop_function(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "module-input.txt").write_text("module")
+    _ = (root / "fixture-input.txt").write_text("fixture")
+    _ = (root / "conftest.py").write_text(
+        """from pathlib import Path
+import pytest
+
+MODULE = Path("module-input.txt").read_text()
+
+@pytest.fixture(scope="session", autouse=True)
+def shared():
+    return Path("fixture-input.txt").read_text()
+"""
+    )
+    keys = _keys(root, shops.environment)
+    execution = _audit_shop(
+        root, trail=tmp_path / "setup-reads.json", environment=shops.environment
+    )
+    result = keys.audit_pytest(
+        _function_units(keys), execution=execution, commit=shops.revision
+    )
+    assert not result.gaps
+    assert FrozenOrderedSet(
+        entry.status for entry in result.units.values()
+    ) == FrozenOrderedSet((AuditStatus.UNDECLARED_READS,))
+    setup = FrozenOrderedSet(("module-input.txt", "fixture-input.txt"))
+    assert all(
+        not (setup - FrozenOrderedSet(map(str, entry.undeclared)))
+        for entry in result.units.values()
+    )
+    assert not _matching_functions(keys)
+
+
+def test_an_unavailable_pytest_trail_publishes_no_outcome(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    keys = _keys(shops.baseline, shops.environment)
+    trail = tmp_path / "absent.json"
+    execution = PytestRun(
+        root=shops.baseline, trail=trail, session="expected", status=0
+    )
+    for _ in range(2):
+        result = keys.audit_pytest(
+            _function_units(keys), execution=execution, commit=shops.revision
+        )
+        assert result.gaps == (AuditGap.TRAIL_UNAVAILABLE,)
+        assert FrozenOrderedSet(
+            entry.status for entry in result.units.values()
+        ) == FrozenOrderedSet((AuditStatus.INCOMPLETE,))
+        assert not _matching_functions(keys)
+        _ = trail.write_text("{")
+
+
+def test_unobserved_file_access_rejects_reuse_across_the_pytest_run(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "conftest.py").write_text(
+        """import sqlite3
+import subprocess
+import sys
+import pytest
+
+@pytest.fixture(scope="session", autouse=True)
+def shared():
+    sqlite3.connect("native.sqlite").close()
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+"""
+    )
+    keys = _keys(root, shops.environment)
+    execution = _audit_shop(
+        root, trail=tmp_path / "gaps.json", environment=shops.environment
+    )
+    result = keys.audit_pytest(
+        _function_units(keys), execution=execution, commit=shops.revision
+    )
+    assert FrozenOrderedSet(result.gaps) == FrozenOrderedSet((
+        AuditGap.NATIVE_IO,
+        AuditGap.SUBPROCESS,
+    ))
+    assert not _matching_functions(keys)
+
+
+def test_a_symlinked_shop_input_blocks_audited_reuse(tmp_path: Path) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    rates = root / RATES
+    actual = rates.with_name("actual.json")
+    _ = actual.write_bytes(rates.read_bytes())
+    rates.unlink()
+    rates.symlink_to(actual.name)
+    keys = _keys(root, shops.environment)
+    execution = _audit_shop(
+        root,
+        trail=tmp_path / "symlink-reads.json",
+        environment=shops.environment,
+    )
+    result = keys.audit_pytest(
+        _function_units(keys), execution=execution, commit=shops.revision
+    )
+    assert result.gaps == (AuditGap.UNRESOLVED_PATH,)
+    assert not _matching_functions(keys)
 
 
 def _sync(clone: Path, environment: OrderedMapping[str, str]) -> None:

@@ -1,3 +1,4 @@
+from enum import StrEnum, auto
 from typing import final
 lazy from collections.abc import Iterable
 
@@ -38,11 +39,17 @@ class Failed:
 type Outcome = Passed | Failed
 
 
+class Evidence(StrEnum):
+    UNAUDITED = auto()
+    PYTEST_READS = auto()
+
+
 @final
 @record
 class Observed:
     outcome: Outcome
     commit: Commit
+    evidence: Evidence = Evidence.UNAUDITED
 
 
 @final
@@ -61,6 +68,13 @@ def agreed(observed: Iterable[Observed]) -> Noted | None:
         case []:
             return None
         case [first, *_] if len(outcomes) == 1:
-            return first
+            return next(
+                (
+                    each
+                    for each in listed
+                    if each.evidence is Evidence.PYTEST_READS
+                ),
+                first,
+            )
         case _:
             return NonDeterministic(observed=listed)
