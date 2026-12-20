@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import Final, final, override
 
 from pydantic import TypeAdapter
-from std.codec import json
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited, executed
 from std.effect import effect
@@ -66,9 +66,9 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
+from librarian.shell.file_reads import glob_paths
 from librarian.shell.infrastructure.index import unwrapped
 from librarian.shell.runtime import run
-from tools._files import glob_paths
 
 FIXTURE: Final = Path("tests/data/cargo-reuse")
 SCRATCH: Final = Path(".librarian/scratch")
@@ -389,7 +389,7 @@ async def _index(
             )),
         })
     })
-    encoded = json.encode(config)
+    encoded = Json.render(config)
     if isinstance(encoded, Err):
         raise SystemExit(encoded.error.message)
     _ = (fixture.root / "analysis.json").write_text(encoded.value)

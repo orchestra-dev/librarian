@@ -1,26 +1,41 @@
-from functools import partial
+from asyncio import to_thread
 from pathlib import Path
+from typing import Final
 lazy from collections.abc import Callable, Iterable
 lazy from os import stat_result
 
-from std.collections import FrozenOrderedDict
-from std.effect import threaded
+from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import effect
 from std.result import Err, Ok, Result, catching, value
 lazy from std.collections import OrderedMapping
 
 from librarian.shell.runtime import run
 
+FILE_BYTES: Final = catching(OSError)(Path.read_bytes)
 
-def _observed[T](
+
+@effect
+async def glob_paths(path: Path, pattern: str) -> Ok[FrozenList[Path]]:
+    def listing(glob: Callable[[str], Iterable[Path]]) -> FrozenList[Path]:
+        return FrozenList(glob(pattern))
+
+    return Ok(await to_thread(listing, path.glob))
+
+
+@effect
+async def _observed[T](
     paths: OrderedMapping[str, Path],
     *,
     read: Callable[[Path], Result[T, OSError]],
-) -> OrderedMapping[str, T]:
-    return FrozenOrderedDict(
-        (name, found.value)
-        for name, path in paths.items()
-        if isinstance(found := read(path), Ok)
-    )
+) -> Ok[OrderedMapping[str, T]]:
+    def batch() -> OrderedMapping[str, T]:
+        return FrozenOrderedDict(
+            (name, found.value)
+            for name, path in paths.items()
+            if isinstance(found := read(path), Ok)
+        )
+
+    return Ok(await to_thread(batch))
 
 
 def _paths(root: Path, paths: Iterable[str]) -> OrderedMapping[str, Path]:
@@ -33,8 +48,7 @@ def read_values[T](
     *,
     reader: Callable[[Path], Result[T, OSError]],
 ) -> OrderedMapping[str, T]:
-    read = partial(_observed, _paths(root, paths), read=reader)
-    return value(run(threaded(read)))
+    return value(run(_observed(_paths(root, paths), read=reader)))
 
 
 def read_all(root: Path, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
@@ -44,15 +58,13 @@ def read_all(root: Path, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
 def read_paths(paths: OrderedMapping[str, Path]) -> OrderedMapping[str, bytes]:
     if not paths:
         return FrozenOrderedDict()
-    read = partial(_observed, paths, read=catching(OSError)(Path.read_bytes))
-    return value(run(threaded(read)))
+    return value(run(_observed(paths, read=FILE_BYTES)))
 
 
 def stat_paths(
     paths: OrderedMapping[str, Path],
 ) -> OrderedMapping[str, stat_result]:
-    read = partial(_observed, paths, read=catching(OSError)(Path.stat))
-    return value(run(threaded(read)))
+    return value(run(_observed(paths, read=catching(OSError)(Path.stat))))
 
 
 def stat_all(
@@ -72,10 +84,10 @@ def _missing(path: Path) -> bool:
     return isinstance(found, Err) and isinstance(found.error, FileNotFoundError)
 
 
-def _absent(paths: Iterable[Path]) -> bool:
-    return all(map(_missing, paths))
+@effect
+async def _absent(paths: Iterable[Path]) -> Ok[bool]:
+    return Ok(await to_thread(all, map(_missing, paths)))
 
 
 def paths_absent(root: Path, paths: Iterable[str]) -> bool:
-    checked = partial(_absent, _paths(root, paths).values())
-    return value(run(threaded(checked)))
+    return value(run(_absent(_paths(root, paths).values())))

@@ -1,15 +1,14 @@
 from asyncio import TaskGroup, create_subprocess_exec, to_thread, wait
 from asyncio.subprocess import STDOUT
 from collections.abc import Iterable, Iterator
+from contextlib import AbstractContextManager
 from dataclasses import replace
-from functools import partial
 from itertools import islice
 from os import environ, killpg
 from pathlib import Path
 from shutil import which
 from signal import SIGKILL
 from sys import stdout
-from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Final, assert_never, final
 
@@ -24,8 +23,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import effect, threaded
-from std.files import read_bytes
+from std.effect import effect
+from std.files import read
 from std.result import Ok, catching, value
 
 from librarian.core.holds import Commit
@@ -45,6 +44,10 @@ from librarian.core.units import (
 )
 from librarian.shell import pytest_audit
 from librarian.shell.application import DB_ENV, Librarian
+from librarian.shell.infrastructure.shared.files import (
+    ensure_parents,
+    scratch_directory,
+)
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.runtime import run
 from tools.measure_verification.keying import MeasuredApplication
@@ -413,8 +416,10 @@ def _pytest(
         case OutOfTime():
             return result
         case Finished():
-            match run(read_bytes(target)) >> catching(ValidationError)(
-                RESULTS.validate_json
+            match run(
+                target
+                >> read(bytes)
+                >> catching(ValidationError)(RESULTS.validate_json)
             ):
                 case Ok(suite):
                     return PytestRun(process=result, suite=suite)
@@ -745,14 +750,10 @@ async def scratch_at(root: Path) -> Ok[Scratch]:
     return Ok(scratch)
 
 
-def temporary_replay(project: Path) -> TemporaryDirectory[str]:
+def temporary_replay(project: Path) -> AbstractContextManager[Path]:
     scratch = project / ".librarian" / "scratch"
-    value(run(threaded(partial(scratch.mkdir, parents=True, exist_ok=True))))
-    return value(
-        run(
-            threaded(partial(TemporaryDirectory, prefix="replay-", dir=scratch))
-        )
-    )
+    ensure_parents(scratch)
+    return scratch_directory(prefix="replay-", inside=scratch)
 
 
 def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
@@ -854,7 +855,7 @@ def _measure(context: Context, *, chosen: Options) -> int:
 def _experiment(project: Path, *, chosen: Options) -> int:
     started = monotonic()
     with temporary_replay(project) as directory:
-        scratch = value(run(scratch_at(Path(directory))))
+        scratch = value(run(scratch_at(directory)))
         project_repository = Repository(project)
         repository = _clone(
             project_repository,

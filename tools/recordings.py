@@ -6,17 +6,17 @@ lazy from collections.abc import Callable
 from pydantic import TypeAdapter, ValidationError
 from pygit2 import Repository, discover_repository
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
-from std.effect import threaded
+from std.files import resolved_path
 from std.record import record
-from std.result import Err, catching, value
+from std.result import Err, catching, raised, value
 
 from librarian.core.indexers import IndexPlan, detected
 from librarian.core.scip import IndexerPin
+from librarian.shell.file_reads import glob_paths
 from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
-from tools._files import glob_paths
 
-ROOT: Final = value(run(threaded(Path(__file__).resolve))).parent.parent
+ROOT: Final = raised(run(Path(__file__) >> resolved_path)).parent.parent
 RERECORD: Final = "uv run python -m tools.record_indexes"
 
 

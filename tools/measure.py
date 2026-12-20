@@ -8,7 +8,6 @@ from os import getpid, sep
 from pathlib import Path
 from shlex import quote, split
 from sys import argv, monitoring, stdout
-from tempfile import TemporaryDirectory
 from time import monotonic
 from types import CodeType, FrameType
 from typing import Final, final
@@ -25,7 +24,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
-from std.effect import effect, threaded
+from std.effect import effect
 from std.record import record
 from std.result import Ok, value
 
@@ -44,9 +43,10 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
 from librarian.shell.application import DB_ENV, Librarian
+from librarian.shell.file_reads import glob_paths
+from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
-from tools._files import glob_paths
 
 OPTION: Final = "--measure-into"
 PLUGIN: Final = "tools.measure"
@@ -604,10 +604,7 @@ def _snapshot(librarian: Librarian) -> Snapshot:
 def measure(root: Path) -> Report:
     scratch_root = root / DEFAULT_REPORT.parent
     scratch_root.mkdir(exist_ok=True)
-    with value(
-        run(threaded(partial(TemporaryDirectory, dir=scratch_root)))
-    ) as scratch:
-        into = Path(scratch)
+    with scratch_directory(inside=scratch_root) as into:
         with ThreadPoolExecutor() as pool:
             indexed = pool.submit(_index, root, into=into)
             status = _pytest(into)

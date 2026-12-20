@@ -1,5 +1,4 @@
 from argparse import ArgumentParser
-from functools import partial
 from gzip import compress, decompress
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -8,9 +7,8 @@ from typing import Final, final
 
 from std.collections import FrozenList
 from std.command import executed
-from std.effect import threaded
-from std.files import read_bytes, write_bytes
-from std.result import raised, value
+from std.files import read, write
+from std.result import raised
 
 from librarian.shell.runtime import run
 
@@ -32,7 +30,7 @@ def bundle() -> bytes:
         )
     )
     if compiled.stderr:
-        _ = value(run(threaded(partial(stderr.buffer.write, compiled.stderr))))
+        _ = stderr.buffer.write(compiled.stderr)
     if compiled.status:
         raise CalledProcessError(
             compiled.status,
@@ -50,10 +48,16 @@ def main() -> int:
     _ = parser.parse_args(namespace=options)
     compiled = bundle()
     if options.check:
-        if decompress(raised(run(read_bytes(ASSET)))) != compiled:
+        if decompress(raised(run(ASSET >> read(bytes)))) != compiled:
             parser.error(
                 "stale map viewer. Run uv run --frozen python -m tools.build_viewer"
             )
     else:
-        _ = raised(run(write_bytes(ASSET, compress(compiled, mtime=0))))
+        raised(
+            run(
+                compress(compiled, mtime=0)
+                >> write(bytes, mode="replace")
+                >> ASSET
+            )
+        )
     return 0

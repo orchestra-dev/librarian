@@ -180,35 +180,31 @@ class Keys:
 
     @classmethod
     def opened(cls, application: Application) -> Keys | KeyingRefused:
+        return cls._prepared(application, previous=None)
+
+    def refreshed(self) -> Keys | KeyingRefused:
+        return self._prepared(self.application, previous=self)
+
+    @classmethod
+    def _prepared(
+        cls, application: Application, *, previous: Keys | None
+    ) -> Keys | KeyingRefused:
         plan = application.build_index()
         _ = application.refresh()
         synced = application.graph.synced()
-        match application.keys():
+        if previous is not None and isinstance(
+            changed := resync_paths(previous.synced, after=synced),
+            FrozenOrderedSet,
+        ):
+            since = Since(session=previous.session, changed=changed)
+        else:
+            since = None
+        match application.keys(since=since):
             case Snapshot() as snapshot:
                 return cls(
                     session=keys.without_names(snapshot),
                     synced=synced,
                     application=application,
-                    index_plan=plan,
-                )
-            case failed:
-                return failed
-
-    def refreshed(self) -> Keys | KeyingRefused:
-        plan = self.application.build_index()
-        _ = self.application.refresh()
-        synced = self.application.graph.synced()
-        match resync_paths(self.synced, after=synced):
-            case FrozenOrderedSet() as changed:
-                since = Since(session=self.session, changed=changed)
-            case _:
-                since = None
-        match self.application.keys(since=since):
-            case Snapshot() as snapshot:
-                return Keys(
-                    session=keys.without_names(snapshot),
-                    synced=synced,
-                    application=self.application,
                     index_plan=plan,
                 )
             case failed:

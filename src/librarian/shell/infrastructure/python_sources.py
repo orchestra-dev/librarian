@@ -11,8 +11,8 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.effect import Effect, effect, settled, threaded
-from std.files import read_bytes
+from std.effect import Effect, effect, settled
+from std.files import FileKind, file_kind, read
 from std.record import record, stateful
 from std.result import Err, Ok, catching, value
 from typeshed_client import (
@@ -121,7 +121,7 @@ async def _package(folder: Path, *, stubs: Path) -> _Package | Path | None:
             return _Package(paths=FrozenList((candidate,)))
     if any(file.is_file() for file in _files(folder)):
         return _Package(paths=FrozenList())
-    return folder if value(await threaded(folder.is_dir)) else None
+    return folder if await file_kind(folder) == Ok(FileKind.DIRECTORY) else None
 
 
 def _nested(
@@ -154,10 +154,7 @@ async def _location(name: str, *, paths: Iterable[Path]) -> Ok[Path | None]:
 
 
 def _parse(file: Path) -> Module | None:
-    data = run(read_bytes(file))
-    if isinstance(data, Err):
-        return None
-    parsed = _parse_source(data.value, file=file)
+    parsed = run(file >> read(bytes) >> partial(_parse_source, file=file))
     return parsed.value if isinstance(parsed, Ok) else None
 
 

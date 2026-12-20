@@ -1,15 +1,23 @@
+from asyncio import to_thread
 from contextlib import contextmanager
+from enum import Enum, auto
 from fcntl import LOCK_EX, flock
-from functools import partial
 from pathlib import Path
-from typing import Final
+from shutil import rmtree
+from typing import Final, final
 lazy from collections.abc import Generator
 lazy from os import stat_result
 lazy from typing import BinaryIO
 
-from std.effect import effect, threaded
-from std.files import read_bytes
-from std.result import Ok, value
+from std.effect import effect
+from std.files import (
+    allocate_directory,
+    ensured_directory,
+    file_stat,
+    read,
+    resolved_path,
+)
+from std.result import Ok, raised, value
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -20,12 +28,12 @@ STATE_DIR: Final = "librarian"
 
 
 def read_optional(path: Path) -> bytes | None:
-    found = run(read_bytes(path))
+    found = run(path >> read(bytes))
     return found.value if isinstance(found, Ok) else None
 
 
 def resolved(path: Path) -> Path:
-    return value(run(threaded(path.resolve)))
+    return raised(run(path >> resolved_path))
 
 
 def common_git_dir(git_dir: Path) -> Path:
@@ -34,7 +42,7 @@ def common_git_dir(git_dir: Path) -> Path:
 
 
 def stat_optional(path: Path) -> stat_result | None:
-    found = run(threaded(path.stat, catching=(OSError,)))
+    found = run(file_stat(path, follow_symlinks=True))
     return found.value if isinstance(found, Ok) else None
 
 
@@ -43,28 +51,69 @@ def cache_home(environment: EnvironmentVariables) -> Path:
 
 
 def ensure_directory(path: Path) -> None:
-    value(run(threaded(partial(path.mkdir, exist_ok=True))))
+    value(run(directories_below(path.parent, path)))
 
 
 def ensure_parents(path: Path) -> None:
-    value(run(threaded(partial(path.mkdir, parents=True, exist_ok=True))))
+    raised(run(path >> ensured_directory))
 
 
 @effect
 async def directories_below(root: Path, target: Path) -> Ok[None]:
     relative = target.relative_to(root)
     for parent in reversed(relative.parents[:-1]):
-        _ = await threaded(partial((root / parent).mkdir, exist_ok=True))
-    _ = await threaded(partial(target.mkdir, exist_ok=True))
+        await to_thread((root / parent).mkdir, exist_ok=True)
+    await to_thread(target.mkdir, exist_ok=True)
+    return Ok(None)
+
+
+@effect
+async def _worktree_state(
+    workdir: Path, *, git_dir: Path, path: Path
+) -> Ok[None]:
+    _ = raised(await file_stat(workdir, follow_symlinks=True))
+    value(await directories_below(git_dir, path))
     return Ok(None)
 
 
 def worktree_state(workdir: Path, *, git_dir: Path, path: Path) -> None:
-    value(run(threaded(workdir.stat) >> directories_below(git_dir, path)))
+    value(run(_worktree_state(workdir, git_dir=git_dir, path=path)))
+
+
+@final
+class Removal(Enum):
+    REQUIRED = auto()
+    BEST_EFFORT = auto()
+
+
+@effect
+async def _removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
+    await to_thread(rmtree, path, ignore_errors=mode is Removal.BEST_EFFORT)
+    return Ok(None)
+
+
+def remove_tree(path: Path, *, mode: Removal) -> None:
+    value(run(_removed_tree(path, mode=mode)))
+
+
+@contextmanager
+def scratch_directory(
+    *, prefix: str = "librarian-", inside: Path | None = None
+) -> Generator[Path]:
+    folder = raised(run(allocate_directory(prefix=prefix, inside=inside)))
+    try:
+        yield folder
+    finally:
+        remove_tree(folder, mode=Removal.BEST_EFFORT)
+
+
+@effect
+async def _opened_lock(lock: Path) -> Ok[BinaryIO]:
+    return Ok(await to_thread(lock.open, "ab"))
 
 
 def open_lock(lock: Path) -> BinaryIO:
-    return value(run(threaded(partial(lock.open, "ab"))))
+    return value(run(_opened_lock(lock)))
 
 
 @contextmanager

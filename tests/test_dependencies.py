@@ -18,6 +18,7 @@ from std.record import stateful
 from librarian.core import agents, units
 from librarian.core.dependencies import (
     Dependency,
+    DependencyBehind,
     DependencyUnindexed,
     Git,
     Installed,
@@ -69,7 +70,7 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys
-from librarian.shell.manifests import read_config, read_lock, read_lock_graph
+from librarian.shell.manifests import read_lock
 from tests.fakes import TREE_ROOT, CallLog, FakeTree, call
 from tests.program import InProcessLaunch, claim
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
@@ -377,8 +378,8 @@ def _changed_std(root: Path) -> None:
 
 
 def test_a_lock_keeps_each_version_and_source() -> None:
-    value = read_config(repo_path("uv.lock"), text=_lock(COMMIT))
-    assert read_lock(value) == FrozenList((
+    lock = read_lock(_lock(COMMIT).encode())
+    assert lock.sources == FrozenList((
         Locked(name=PackageName("app"), version="0.1.0", source=Local()),
         Locked(
             name=PackageName("pydantic"), version="0.1.0", source=Registry()
@@ -408,9 +409,9 @@ dev = [{ name = "pytest" }]
 
 
 def test_a_lock_graph_keeps_the_edges_whose_markers_apply() -> None:
-    value = read_config(repo_path("uv.lock"), text=GRAPHED_LOCK)
+    lock = read_lock(GRAPHED_LOCK.encode())
     app = PackageName("app")
-    assert applying(read_lock_graph(value)) == LockGraph(
+    assert applying(lock.graph) == LockGraph(
         roots=FrozenOrderedSet((app,)),
         requires=FrozenList((
             Requires(
@@ -804,6 +805,22 @@ def test_refreshing_an_unchanged_repository_indexes_it_once(
     assert _closure(MAKE, snapshot=again.session) == first
 
 
+def test_index_freshness_is_independent_of_the_working_graph(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    found = _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    empty = found.graph.synced()
+    _ = found.build_index()
+    assert found.graph.synced() == empty
+    assert (indexer.index_runs(), indexer.dependency_runs()) == (1, 1)
+
+    refreshed = found.refresh()
+    assert refreshed.reindexed
+    assert refreshed.files.parsed > 0
+
+
 def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     tmp_path: Path,
 ) -> None:
@@ -927,11 +944,18 @@ def test_a_mounted_edit_can_change_a_key_without_a_stat_change(
     indexer = DependencyIndexer()
     found = _opened(root, cache=tmp_path / "cache", indexer=indexer)
     before = _checked(OTHER, snapshot=_snapshot(found))
+    original = found.graph.synced()
     installed = root / SITE / "std/collections.py"
     stat = installed.stat()
     _edited(root, old="len(items)", new="sum(items)")
     utime(installed, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert _checked(OTHER, snapshot=_snapshot(found)) != before
+    _ = found.build_index()
+    assert found.graph.synced() == original
+    assert isinstance(found.keys(), DependencyBehind)
+    _ = found.refresh()
+    after = found.keys()
+    assert isinstance(after, Snapshot)
+    assert _checked(OTHER, snapshot=after) != before
     assert indexer.dependency_runs() == TWO
 
 

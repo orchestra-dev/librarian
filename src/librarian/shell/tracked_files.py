@@ -1,4 +1,5 @@
-from functools import lru_cache, partial
+from asyncio import to_thread
+from functools import lru_cache
 from os import fsencode, readlink
 from pathlib import Path
 from stat import S_ISLNK, S_ISREG, S_IXUSR
@@ -8,12 +9,12 @@ lazy from os import stat_result
 
 from pygit2 import GitError, hashfile
 from std.collections import FrozenOrderedDict
-from std.effect import threaded
-from std.result import Ok, Result, catching, value
+from std.effect import effect
+from std.result import Ok, Steps, catching, do, value
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
-from librarian.shell.file_reads import lstat_all, read_values
+from librarian.shell.file_reads import FILE_BYTES, lstat_all, read_values
 from librarian.shell.runtime import run
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.tree import RepoPath
@@ -57,12 +58,23 @@ def _matches(path: Path, found: stat_result, *, expected: Digest) -> bool:
     )
 
 
+@effect
+async def _verified_files(
+    root: Path,
+    *,
+    indexed: OrderedMapping[str, Digest],
+    stats: OrderedMapping[str, stat_result],
+) -> Ok[OrderedMapping[str, Digest]]:
+    return Ok(await to_thread(_matching, root, indexed=indexed, stats=stats))
+
+
 def unchanged(
     root: Path, indexed: OrderedMapping[str, Digest]
 ) -> FrozenOrderedDict[str, Digest]:
     stats = lstat_all(root, indexed)
-    match_files = partial(_matching, root, indexed=indexed, stats=stats)
-    return FrozenOrderedDict.of(value(run(threaded(match_files))))
+    return FrozenOrderedDict.of(
+        value(run(_verified_files(root, indexed=indexed, stats=stats)))
+    )
 
 
 def _mode(mode: int) -> Mode | None:
@@ -73,12 +85,10 @@ def _mode(mode: int) -> Mode | None:
     return None
 
 
-def _link(path: Path) -> Result[Digest, OSError]:
-    return catching(OSError)(readlink)(path) >> fsencode >> blob_id
-
-
-def _file(path: Path) -> Result[Digest, OSError]:
-    return catching(OSError)(Path.read_bytes)(path) >> blob_id
+@do
+def _file(path: Path) -> Steps[Digest, OSError]:
+    data = yield from FILE_BYTES(path)
+    return blob_id(data)
 
 
 def mounted_digests(
@@ -100,8 +110,9 @@ def _unindexed(
 ) -> OrderedMapping[str, Digest]:
     links = (name for name, mode in modes.items() if mode is Mode.SYMLINK)
     files = (name for name, mode in modes.items() if mode is not Mode.SYMLINK)
-    return FrozenOrderedDict.of(
-        read_values(root, links, reader=_link)
+    targets = read_values(root, links, reader=catching(OSError)(readlink))
+    return FrozenOrderedDict(
+        (name, blob_id(fsencode(target))) for name, target in targets.items()
     ) | FrozenOrderedDict.of(read_values(root, files, reader=_file))
 
 

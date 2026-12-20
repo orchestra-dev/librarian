@@ -2,20 +2,18 @@ from argparse import ArgumentParser
 from asyncio import create_subprocess_exec, to_thread
 from asyncio.subprocess import PIPE, STDOUT
 from dataclasses import replace
-from functools import partial
 from importlib import metadata
 from os import environ
 from pathlib import Path
 from shlex import join
 from sys import executable, stdout, version
-from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Final, final
 lazy from collections.abc import Iterator
 
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import effect, threaded
+from std.effect import effect
 from std.record import record
 from std.result import Ok, value
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -35,6 +33,7 @@ from librarian.core.units import (
 )
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.notes import OUTCOME_SCOPE
+from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.runtime import run
 from tools.measure import node_symbol
@@ -102,7 +101,7 @@ CACHE_STATE: Final = (
     "page cache are warm or inherited. Fixture copying, Git edits and validation "
     "are outside incremental wall time. Pytest runs in fresh processes with "
     "plugin autoload, bytecode writes and pytest's cache disabled. Index includes "
-    "Librarian's internal freshness checks and any refresh during build_index. "
+    "freshness checks for source and installed dependencies. Refresh updates the graph. "
     "Phases are serial. Publication writes only local Git outcome notes. "
     "Full wall time runs the same checkout's complete pytest inventory. It starts "
     "after the incremental run, so OS cache effects can favour it."
@@ -460,12 +459,10 @@ def _measured(
     number: int,
     sources: OrderedMapping[str, bytes],
 ) -> OrderedSequence[Sample]:
-    with value(
-        run(threaded(partial(TemporaryDirectory, dir=scratch)))
-    ) as temporary:
+    with scratch_directory(inside=scratch) as temporary:
         return FrozenList(
             _sequence(
-                project, scratch=Path(temporary), sources=sources, number=number
+                project, scratch=temporary, sources=sources, number=number
             )
         )
 

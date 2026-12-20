@@ -1,18 +1,18 @@
-from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import Final, TypedDict
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Iterable
 
-from std.codec import as_type
-from std.codec.json import Value, decode
+from std.codec import Json, JsonValue
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
-from std.effect import effect, threaded
-from std.result import Ok, value
+from std.effect import effect
+from std.files import resolved_path
+from std.result import Ok, raised, value
 
 from librarian.core.dependencies import Git, Installed, Local, Registry, Source
 from librarian.core.indexers import UV_ENVIRONMENT
 from librarian.core.lockfiles import DistributionFile, distribution_name
+from librarian.shell.file_reads import glob_paths
 from librarian.shell.runtime import run
 
 DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
@@ -20,11 +20,11 @@ DIRECT_URL: Final = "direct_url.json"
 FILE_URL: Final = "file:"
 
 
-class VcsInfo(TypedDict, total=False, extra_items=Value):
+class VcsInfo(TypedDict, total=False, extra_items=JsonValue):
     commit_id: str
 
 
-class DirectUrl(TypedDict, total=False, extra_items=Value):
+class DirectUrl(TypedDict, total=False, extra_items=JsonValue):
     url: str
     vcs_info: VcsInfo
 
@@ -37,15 +37,8 @@ def uv_environment(venv: Path) -> FrozenOrderedDict[str, str]:
 
 
 def venv_listing(venv: Path) -> FrozenList[str]:
-    return value(run(threaded(partial(_venv_listing, venv, glob=venv.glob))))
-
-
-def _venv_listing(
-    venv: Path, *, glob: Callable[[str], Iterator[Path]]
-) -> FrozenList[str]:
-    return FrozenList(
-        sorted(str(found.relative_to(venv)) for found in glob(DIST_INFO))
-    )
+    paths = value(run(glob_paths(venv, DIST_INFO)))
+    return FrozenList(sorted(str(path.relative_to(venv)) for path in paths))
 
 
 def _source(found: metadata.PathDistribution) -> Source:
@@ -53,7 +46,7 @@ def _source(found: metadata.PathDistribution) -> Source:
         case None:
             return Registry()
         case text:
-            match decode(text) >> as_type[DirectUrl]:
+            match Json(DirectUrl).parse(text):
                 case Ok({"vcs_info": {"commit_id": commit}}):
                     return Git(commit=commit)
                 case Ok({"url": url}) if url.startswith(FILE_URL):
@@ -95,4 +88,4 @@ async def _installations(
 
 async def _location(found: metadata.PathDistribution) -> Path:
     path = Path(str(found.locate_file("")))
-    return value(await threaded(path.resolve))
+    return raised(await (path >> resolved_path))

@@ -1,3 +1,4 @@
+from asyncio import to_thread
 from contextlib import contextmanager
 from dataclasses import field, replace
 from fcntl import LOCK_EX, LOCK_NB, flock
@@ -19,7 +20,6 @@ from os import (
 )
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
-from shutil import rmtree
 from sqlite3 import DatabaseError
 from stat import S_ISREG
 from subprocess import SubprocessError
@@ -47,8 +47,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import Effect, effect, threaded
-from std.files import allocate_directory, renamed, write_bytes
+from std.effect import effect
+from std.files import FileKind, ensured_directory, file_kind, renamed, write
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 
@@ -124,12 +124,15 @@ from librarian.core.symbols import Span
 from librarian.shell.file_reads import read_all
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
+    Removal,
     cache_home,
     ensure_directory,
     ensure_parents,
     open_lock,
     read_optional,
+    remove_tree,
     resolved,
+    scratch_directory,
     stat_optional,
     waiting,
 )
@@ -571,7 +574,12 @@ type Launch = Callable[[Detached], None]
 
 
 def launch_detached(detached: Detached) -> None:
-    spawn = partial(
+    value(run(_launch(detached)))
+
+
+@effect
+async def _launch(detached: Detached) -> Ok[None]:
+    launcher = await to_thread(
         posix_spawn,
         executable,
         (executable, "-I", "-S", "-c", LAUNCH, *detached.arguments),
@@ -583,11 +591,8 @@ def launch_detached(detached: Detached) -> None:
         ),
         setpgroup=0,
     )
-    _ = value(run(threaded(spawn) >> _wait_for_launcher))
-
-
-def _wait_for_launcher(launcher: int) -> Effect[tuple[int, int]]:
-    return threaded(partial(waitpid, launcher, 0))
+    _ = await to_thread(waitpid, launcher, 0)
+    return Ok(None)
 
 
 def _decoded(data: bytes | None) -> IndexMeta | None:
@@ -692,7 +697,7 @@ def npm_install(spec: IndexerPin, into: Path) -> None:
         cwd=into,
         downloads=downloads,
     )
-    _clean_tree(downloads)
+    remove_tree(downloads, mode=Removal.BEST_EFFORT)
 
 
 @final
@@ -755,8 +760,8 @@ def build_scip_python(_spec: IndexerPin, into: Path) -> None:
         _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
     _npm(split(WEBPACK), cwd=source / SCIP_PYTHON_BUILT, downloads=downloads)
     _bundled(source / SCIP_PYTHON_BUILT, into=into)
-    value(run(threaded(partial(rmtree, source))))
-    _clean_tree(downloads)
+    remove_tree(source, mode=Removal.REQUIRED)
+    remove_tree(downloads, mode=Removal.BEST_EFFORT)
 
 
 BUILDS: Final = FrozenOrderedDict[IndexerPin, Install]((
@@ -768,24 +773,19 @@ def pinned_install(spec: IndexerPin, into: Path) -> None:
     BUILDS.get(spec, npm_install)(spec, into)
 
 
-def _clean_tree(path: Path) -> None:
-    value(run(threaded(partial(rmtree, path, ignore_errors=True))))
-
-
 @contextmanager
 def _staging(target: Path) -> Generator[Path]:
-    staging = raised(
-        run(allocate_directory(prefix=f".{target.name}-", inside=target.parent))
-    )
-    try:
+    with scratch_directory(
+        prefix=f".{target.name}-", inside=target.parent
+    ) as staging:
         yield staging
-    finally:
-        _clean_tree(staging)
 
 
 def _published(staging: Path, target: Path) -> None:
     done = run(renamed(staging, to=target))
-    if isinstance(done, Err) and not value(run(threaded(target.is_dir))):
+    if isinstance(done, Err) and run(file_kind(target)) != Ok(
+        FileKind.DIRECTORY
+    ):
         raise done.error
 
 
@@ -810,7 +810,7 @@ class SharedInstalls:
     def tool(self, spec: IndexerPin) -> Path:
         name = PurePosixPath(spec.name).name
         target = self.path / name / spec.version
-        if not value(run(threaded(target.is_dir))):
+        if run(file_kind(target)) != Ok(FileKind.DIRECTORY):
             ensure_parents(target.parent)
             with _staging(target) as staging:
                 self.install(spec, staging)
@@ -1005,13 +1005,8 @@ class ProcessIndexer:
             )
             for number, command in enumerate(plan.commands)
         )
-        raised(
-            run(
-                write_bytes(
-                    output, b"".join(part.read_bytes() for part in parts)
-                )
-            )
-        )
+        data = b"".join(part.read_bytes() for part in parts)
+        raised(run(data >> write(bytes) >> output))
         for part in parts:
             part.unlink()
 
@@ -1209,9 +1204,8 @@ class DependencyIndexes:
                 data=data,
             )
             written = work / META_FILE
-            raised(
-                run(write_bytes(written, META.dump_json(wire_index_meta(meta))))
-            )
+            payload = META.dump_json(wire_index_meta(meta))
+            raised(run(payload >> write(bytes) >> written))
             raised(run(renamed(staging, to=entry / INDEX)))
             raised(run(renamed(written, to=entry / META_FILE)))
         return True
@@ -1270,13 +1264,11 @@ class DependencyIndexes:
 async def _stage_sources(
     root: Path, *, sources: OrderedMapping[str, bytes]
 ) -> Ok[None]:
-    _ = await threaded(root.mkdir)
+    await to_thread(root.mkdir)
     for path, data in sources.items():
         staged = root / path
-        _ = await threaded(
-            partial(staged.parent.mkdir, parents=True, exist_ok=True)
-        )
-        raised(await write_bytes(staged, data))
+        raised(await (staged.parent >> ensured_directory))
+        raised(await (data >> write(bytes) >> staged))
     return Ok(None)
 
 
@@ -1322,7 +1314,7 @@ class _Job:
                 self.root, plan=plan, output=staging
             )
             if plan.commands
-            else run(write_bytes(staging, b""))
+            else run(b"" >> write(bytes) >> staging)
         )
         return read_optional(staging) if isinstance(attempted, Ok) else None
 
@@ -1352,7 +1344,9 @@ class _Job:
         if patch is None:
             return None
         data = refreshed_index(previous, output=patch, files=plan.python_files)
-        if data is None or isinstance(run(write_bytes(staging, data)), Err):
+        if data is None or isinstance(
+            run(data >> write(bytes) >> staging), Err
+        ):
             return None
         return updated_meta(
             recorded, taken=self.taken, data=data, files=plan.python_files
@@ -1450,16 +1444,8 @@ class IndexFiles:
             )
         )
 
-    def mounts(self) -> FrozenOrderedDict[str, str]:
-        return FrozenOrderedDict(self._mounts())
-
-    def _mounts(self) -> Iterator[tuple[str, str]]:
-        dependencies = (indexed.dependency for indexed in self._dependencies())
-        return (
-            (str(path), str(PurePosixPath(dependency.location, file)))
-            for dependency in dependencies
-            for path, file in dependency.mounts().items()
-        )
+    def mounted_dependencies(self) -> Iterator[Dependency]:
+        return (each.dependency for each in self._dependencies())
 
     def stamp(self) -> str:
         stamp = _index_stamp(self.path, self.paths.meta_path)
@@ -1585,8 +1571,9 @@ class IndexFiles:
         return unwrapped(decode_index(self.path.read_bytes()))
 
     def write_meta(self, meta: IndexMeta) -> IndexMeta:
-        _ = self.paths.meta_path.write_bytes(
-            META.dump_json(wire_index_meta(meta))
+        data = META.dump_json(wire_index_meta(meta))
+        raised(
+            run(data >> write(bytes, mode="replace") >> self.paths.meta_path)
         )
         return meta
 
@@ -1606,10 +1593,11 @@ class IndexFiles:
             )
 
     def _failure(self, failed: FailedBuild) -> FailedBuild:
-        _ = self.paths.failed_path.write_bytes(
-            FAILED.dump_json(
-                WireFailedBuild(commit=failed.commit, commands=failed.commands)
-            )
+        data = FAILED.dump_json(
+            WireFailedBuild(commit=failed.commit, commands=failed.commands)
+        )
+        raised(
+            run(data >> write(bytes, mode="replace") >> self.paths.failed_path)
         )
         return failed
 
@@ -1645,14 +1633,15 @@ class IndexFiles:
         *,
         job: _Job,
     ) -> IndexMeta:
-        self.paths.failed_path.unlink(missing_ok=True)
         if (
             recorded.commit == job.taken.commit
             and read_optional(self.paths.dependencies_path) == job.mounted
         ):
+            self.paths.failed_path.unlink(missing_ok=True)
             return recorded
-        _ = self.paths.dependencies_path.write_bytes(job.mounted)
-        return self.write_meta(replace(recorded, commit=job.taken.commit))
+        return self._publish(
+            replace(recorded, commit=job.taken.commit), mounted=job.mounted
+        )
 
     def _built(
         self,
@@ -1711,9 +1700,19 @@ class IndexFiles:
                         commit=job.taken.commit, commands=job.plan.commands
                     )
                 )
-        _ = self.paths.dependencies_path.write_bytes(job.mounted)
+        return self._publish(meta, mounted=job.mounted)
+
+    def _publish(self, meta: IndexMeta, *, mounted: bytes) -> IndexMeta:
+        raised(
+            run(
+                mounted
+                >> write(bytes, mode="replace")
+                >> self.paths.dependencies_path
+            )
+        )
+        written = self.write_meta(meta)
         self.paths.failed_path.unlink(missing_ok=True)
-        return self.write_meta(meta)
+        return written
 
 
 @catching(ValidationError)

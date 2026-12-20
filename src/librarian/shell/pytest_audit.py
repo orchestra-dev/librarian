@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 from pydantic import ValidationError
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import read_bytes, write_bytes
+from std.files import read, write
 from std.record import record
 from std.result import Ok, catching, raised
 lazy from std.collections import OrderedSet
@@ -124,7 +124,7 @@ def prepare(
         files=FrozenList(snapshot.project_files.items()),
         absent=FrozenList(_absent(keyed, snapshot=snapshot)),
     )
-    raised(run(write_bytes(trail, AUDIT_INPUTS.dump_json(inputs))))
+    raised(run(AUDIT_INPUTS.dump_json(inputs) >> write(bytes) >> trail))
     return PytestAudit(
         snapshot=snapshot,
         keyed=keyed,
@@ -143,8 +143,10 @@ class PytestRun:
 
 def _load(execution: PytestRun) -> ReadTrail:
     request = execution.request
-    parsed = run(read_bytes(request.trail)) >> catching(ValidationError)(
-        READ_TRAIL.validate_json
+    parsed = run(
+        request.trail
+        >> read(bytes)
+        >> catching(ValidationError)(READ_TRAIL.validate_json)
     )
     if (
         isinstance(parsed, Ok)

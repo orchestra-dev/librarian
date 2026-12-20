@@ -1,15 +1,13 @@
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Annotated, Final, Literal, final
 
 from pydantic import StringConstraints, TypeAdapter, ValidationError
 from pygit2 import Commit, Repository
 from std.collections import FrozenList, duplicates
-from std.effect import effect
-from std.files import read_bytes, renamed, write_bytes
+from std.files import read, write
 from std.record import record
-from std.result import Err, Ok, catching, raised, value
+from std.result import Err, catching, raised, value
 
 from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
 from librarian.shell.infrastructure.shared.files import (
@@ -52,7 +50,7 @@ def plan_json(plan: OutcomePlan) -> str:
 
 
 def read_plan(path: Path) -> OutcomePlan:
-    contents = raised(run(read_bytes(path)))
+    contents = raised(run(path >> read(bytes)))
     plan = catching(ValidationError)(PLAN.validate_json)(contents)
     if isinstance(plan, Err):
         raise InvalidPlanError(
@@ -81,25 +79,8 @@ def attest_plan(repository: Repository, plan: OutcomePlan) -> None:
         )
     git_dir = common_git_dir(Path(repository.path))
     path = _receipt(git_dir, _validate_keys(plan))
-    value(
-        run(
-            _write_receipt(
-                path, git_dir=git_dir, fingerprint=_fingerprint(plan)
-            )
-        )
-    )
-
-
-@effect
-async def _write_receipt(
-    path: Path, *, git_dir: Path, fingerprint: bytes
-) -> Ok[None]:
-    _ = await directories_below(git_dir, path.parent)
-    with TemporaryDirectory(dir=path.parent) as folder:
-        written = Path(folder) / "plan"
-        raised(await write_bytes(written, fingerprint))
-        raised(await renamed(written, to=path))
-    return Ok(None)
+    value(run(directories_below(git_dir, path.parent)))
+    raised(run(_fingerprint(plan) >> write(bytes, mode="replace") >> path))
 
 
 def plan_is_attested(repository: Repository, plan: OutcomePlan) -> bool:

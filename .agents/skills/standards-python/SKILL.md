@@ -235,7 +235,7 @@ description: The standards' rules for Python code. Use whenever you write or edi
 
 These rules apply only to core modules. A core module imports only core modules, the pure standard library modules and what its part's `[tool.standards] pure` lists. The project's settings say which modules are core:
 
-- In `.`, the layer contracts in `pyproject.toml` make `librarian.core` core, and `[tool.standards] pure` lists `packaging.specifiers`, `packaging.version`, `std.codec.json` and `std.codec.toml`.
+- In `.`, the layer contracts in `pyproject.toml` make `librarian.core` core, and `[tool.standards] pure` lists `packaging.specifiers`, `packaging.version` and `std.codec`.
 
 ### Functions
 

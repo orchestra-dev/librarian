@@ -190,13 +190,16 @@ from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.installations import installed
 from librarian.shell.manifests import (
     LOCKFILE,
+    Lockfile,
     collection_settings,
     config_value,
     discovery,
     read_declarations,
     read_lock,
     read_manifest,
+    read_project_name,
 )
+from librarian.shell.tracked_files import mounted_digests
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
@@ -211,7 +214,7 @@ lazy from librarian.core.claims import (
     UnknownSymbol,
 )
 lazy from librarian.core.declared_reads import misdeclared
-lazy from librarian.core.dependencies import Dependency, Installed, Locked
+lazy from librarian.core.dependencies import Dependency, Installed
 lazy from librarian.core.dependency_graph import dependency_graph
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -497,7 +500,7 @@ class SymbolGraph(Protocol):
 class Index(Protocol):
     def stamp(self) -> str: ...
 
-    def mounts(self) -> FrozenOrderedDict[str, str]: ...
+    def mounted_dependencies(self) -> Iterator[Dependency]: ...
 
     def dependency_indexes(
         self, dependencies: Iterable[Dependency], /
@@ -738,9 +741,6 @@ class Librarian:
     def relative(self, path: PurePath) -> str:
         return self.checkout.relative(path) or str(path)
 
-    def _rebuild(self) -> bool:
-        return self.index.rebuild(self.checkout.root)
-
     def refresh(self) -> Refresh:
         return self._refreshed(self.checkout.status())
 
@@ -769,7 +769,7 @@ class Librarian:
         stamp = self.index.stamp()
         reindexed = self.graph.load_index(stamp, contents=self.index.contents)
         checkout = self.checkout
-        mounted = InstalledFiles(files=self.index.mounts())
+        mounted = InstalledFiles(self.index.mounted_dependencies())
         paths = checkout.tracked_files(status=status)
         tracked = checkout.stats(graphed(paths))
         present = FrozenOrderedDict(
@@ -825,24 +825,26 @@ class Librarian:
         return WorktreeRoot(str(self.checkout.root))
 
     def _mounted(self) -> Iterator[RepoPath]:
-        for text in self.index.mounts():
-            if isinstance(path := parse_path(text), RepoPath):
-                yield path
+        for dependency in self.index.mounted_dependencies():
+            yield from dependency.mounts()
 
     def _tree(self) -> FileTree | InvalidPath:
-        return self.checkout.tree(mounted=FrozenList(self._mounted()))
+        return self.checkout.tree(mounted=self._mounted())
 
     def _digests(
         self, tree: FileTree, *, status: WorktreeStatus
     ) -> OrderedMapping[RepoPath, FileDigest]:
+        tracked = self.checkout.digests(tree, status=status)
+        paths = FrozenList(self._mounted())
+        if not paths:
+            return tracked
         stored = self.graph.synced().files
         mounted = FrozenOrderedDict(
             (path, FileDigest(content=found, mode=Mode.REGULAR))
-            for path in self._mounted()
+            for path in paths
             if (found := stored.get(SyncedFilePath(str(path)))) is not None
         )
-        digests = self.checkout.digests(tree, status=status)
-        return FrozenOrderedDict(chain(digests.items(), mounted.items()))
+        return FrozenOrderedDict.of(tracked) | mounted
 
     def _holding(self) -> Opened | InvalidPath:
         status = self.checkout.status()
@@ -1070,7 +1072,7 @@ class Librarian:
             ),
             files=FrozenOrderedDict.of(digests),
             pins=self._pins(digests, built=built, interpreter=interpreter),
-            lock=lock_of(self._locked()),
+            lock=lock_of(self._lockfile().sources),
             manifests=configs.manifests,
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
@@ -1103,42 +1105,46 @@ class Librarian:
             index=_indexed(built),
         )
 
-    def _lockfile(self) -> ConfigValue | None:
-        return _tracked_config(self.checkout, path=LOCKFILE)
-
-    def _locked(self) -> FrozenList[Locked]:
-        return read_lock(self._lockfile())
+    def _lockfile(self) -> Lockfile:
+        return read_lock(_tracked_data(self.checkout, path=LOCKFILE))
 
     def _installed(self) -> FrozenList[Installed]:
         root = self.checkout.root
         return installed(root, listing=dist_infos(root))
 
-    def _index_behind(
-        self, files: OrderedMapping[RepoPath, FileDigest]
-    ) -> IndexBehind | None:
-        built = self.index.built()
-        return index_behind(built, files=files) if built is not None else None
-
-    def _behind(self) -> bool:
-        match self._tree():
+    def _behind(self, built: IndexMeta | None) -> bool:
+        checkout = self.checkout
+        match checkout.tree(mounted=()):
             case InvalidPath():
                 return False
             case tree:
-                status = self.checkout.status()
-                _ = self._refreshed(status)
-                files = self._digests(tree, status=status)
-                wanted = self._dependencies()
-                return (
-                    self._index_behind(files)
-                    or dependency_refused(
-                        wanted,
-                        indexes=self.index.dependency_indexes(wanted),
-                        files=files,
-                    )
-                ) is not None
+                tracked = checkout.digests(tree, status=checkout.status())
+        return (
+            built is not None and index_behind(built, files=tracked) is not None
+        ) or self._dependencies_behind(tracked)
+
+    def _dependencies_behind(
+        self, tracked: OrderedMapping[RepoPath, FileDigest]
+    ) -> bool:
+        wanted = self._dependencies()
+        mounted = FrozenOrderedDict(
+            (path, FileDigest(content=digest, mode=Mode.REGULAR))
+            for dependency in self.index.mounted_dependencies()
+            for path, digest in mounted_digests(dependency)
+        )
+        return (
+            dependency_refused(
+                wanted,
+                indexes=self.index.dependency_indexes(wanted),
+                files=FrozenOrderedDict.of(tracked) | mounted,
+            )
+            is not None
+        )
 
     def _pyproject(self) -> ConfigValue | None:
-        return _tracked_config(self.checkout, path=PYPROJECT)
+        return config_value(
+            PYPROJECT, data=_tracked_data(self.checkout, path=PYPROJECT)
+        )
 
     def _declared(
         self, snapshot: Snapshot
@@ -1177,13 +1183,9 @@ class Librarian:
         if problem := self._unindexed(snapshot, plan=_index_plan(self)):
             return problem
         lock = ProjectLock.of(self._lockfile(), versions=snapshot.lock)
-        wanted = self._dependencies()
+        local = self._installed()
+        wanted = dependencies(lock.sources, installed=local)
         tested = self.tree.installed() if LOCKFILE in snapshot.files else ()
-        unpinned = (
-            found
-            for each in (self._installed(), *((tested,) if tested else ()))
-            if (found := lock.refused(each)) is not None
-        )
         return (
             interpreter_lags(snapshot.pins)
             or dependency_refused(
@@ -1191,7 +1193,8 @@ class Librarian:
                 indexes=self.index.dependency_indexes(wanted),
                 files=snapshot.files,
             )
-            or next(unpinned, None)
+            or lock.refused(local)
+            or (lock.refused(tested) if tested else None)
             or self._declared(snapshot)
         )
 
@@ -1241,7 +1244,7 @@ class Librarian:
                     current=Current(
                         files=FrozenOrderedDict.of(digests),
                         pins=self._pins(digests, built=built),
-                        lock=lock_of(self._locked()),
+                        lock=lock_of(self._lockfile().sources),
                         indexed_sources=_indexed_sources(built),
                     ),
                     configs=configs,
@@ -1251,7 +1254,7 @@ class Librarian:
     def _same_files(self, tree: FileTree) -> bool:
         tracked = FrozenOrderedSet((
             *self.checkout.tracked_files(),
-            *self.index.mounts(),
+            *map(str, self._mounted()),
         ))
         return tracked == FrozenOrderedSet(
             str(file.path) for file in tree_files(tree)
@@ -1305,7 +1308,7 @@ class Librarian:
     ) -> ConfigFiles:
         contents = self._contents(
             FrozenList(str(path) for path in paths),
-            mounted=InstalledFiles(files=self.index.mounts()),
+            mounted=InstalledFiles(self.index.mounted_dependencies()),
         )
         values = FrozenOrderedDict(
             (path, config_value(path, data=contents.get(str(path))))
@@ -1374,7 +1377,7 @@ class Librarian:
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
-        mounted = InstalledFiles(files=self.index.mounts())
+        mounted = InstalledFiles(self.index.mounted_dependencies())
         target = request.target
         match mounted.mounted(target), self.checkout.relative(target):
             case str() as path, _:
@@ -1434,10 +1437,14 @@ class Librarian:
                 )
 
     def _reindex(self, staged: Iterable[str]) -> bool:
-        return index_stale(self, staged=staged) and self._rebuild()
+        return _index_stale(
+            self, plan=_index_plan(self), staged=staged
+        ) and self.index.rebuild(self.checkout.root)
 
     def _dependencies(self) -> OrderedSequence[Dependency]:
-        return dependencies(self._locked(), installed=self._installed())
+        return dependencies(
+            self._lockfile().sources, installed=self._installed()
+        )
 
     def _build_sources(self) -> BuildSources:
         checkout = self.checkout
@@ -1555,7 +1562,11 @@ class Librarian:
         chosen = _index_plan(self)
         built = self.index.built()
         empty = not chosen.commands and (built is None or bool(built.commands))
-        if not (empty or index_stale(self, staged=()) or self._behind()):
+        if not (
+            empty
+            or _index_stale(self, plan=chosen, staged=())
+            or self._behind(built)
+        ):
             return chosen
         with self.tree.indexing() as synced:
             if isinstance(synced, EnvironmentFailed):
@@ -1755,23 +1766,16 @@ _NOTHING: Final = ClaimResult(
 )
 
 
-def _tracked_config(
-    checkout: Worktree, *, path: RepoPath
-) -> ConfigValue | None:
+def _tracked_data(checkout: Worktree, *, path: RepoPath) -> bytes | None:
     name = str(path)
-    return (
-        config_value(path, data=checkout.read(name))
-        if name in checkout.tracked_files()
-        else None
-    )
+    return checkout.read(name) if name in checkout.tracked_files() else None
 
 
 def _index_plan(librarian: Librarian) -> IndexPlan:
     checkout = librarian.checkout
-    manifest = read_manifest(
-        PYPROJECT, value=_tracked_config(checkout, path=PYPROJECT)
+    project = project_name(
+        read_project_name(_tracked_data(checkout, path=PYPROJECT))
     )
-    project = project_name(manifest.name if manifest is not None else None)
     match librarian.indexers:
         case Disabled():
             return given((), project=project)
@@ -1793,24 +1797,20 @@ def _index_plan(librarian: Librarian) -> IndexPlan:
             )
 
 
-def _index_source(
-    librarian: Librarian, *, built: Build | None, staged: Iterable[str]
-) -> IndexSource:
-    commands = _index_plan(librarian).commands
+def _index_stale(
+    librarian: Librarian, *, plan: IndexPlan, staged: Iterable[str]
+) -> bool:
+    built = librarian.index.last_build()
     changed = librarian.checkout.changed_since(
         built.commit if built is not None else None
     )
-    return IndexSource(
-        commands=commands,
-        changed=FrozenList(changed) if changed is not None else None,
-        staged=FrozenList(staged),
-    )
-
-
-def index_stale(librarian: Librarian, *, staged: Iterable[str]) -> bool:
-    built = librarian.index.last_build()
     return stale(
-        built, source=_index_source(librarian, built=built, staged=staged)
+        built,
+        source=IndexSource(
+            commands=plan.commands,
+            changed=FrozenList(changed) if changed is not None else None,
+            staged=FrozenList(staged),
+        ),
     )
 
 

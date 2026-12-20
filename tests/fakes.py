@@ -4,7 +4,7 @@ from enum import Enum
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import Final, final, override
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
 from std.collections import (
@@ -990,16 +990,14 @@ class FakeIndex:
     stamped: str = INDEX_STAMP
     failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
-    mounted: FrozenOrderedDict[str, str] = field(
-        default_factory=FrozenOrderedDict
-    )
+    mounted: FrozenList[Dependency] = field(default_factory=FrozenList)
     indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
 
     def stamp(self) -> str:
         return self.stamped
 
-    def mounts(self) -> FrozenOrderedDict[str, str]:
-        return self.mounted
+    def mounted_dependencies(self) -> Iterator[Dependency]:
+        return iter(self.mounted)
 
     def dependency_indexes(
         self, dependencies: Iterable[Dependency], /
