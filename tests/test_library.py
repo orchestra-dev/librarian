@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols
+from librarian.core.dependency_graph import DependencyKind
 from librarian.core.digests import Digest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.explanations import UnchangedKey
@@ -78,7 +79,7 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-from librarian.shell.interfaces.library import Keys, mutations
+from librarian.shell.interfaces.library import Keys, dependencies, mutations
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
@@ -128,6 +129,21 @@ def _opened(application: FakeApplication) -> Keys:
     found = Keys.at(ROOT, open_application=FakeOpener(application=application))
     assert isinstance(found, Keys)
     return found
+
+
+def test_the_library_projects_the_session_without_running_a_check() -> None:
+    application = FakeApplication(snapshot=_snapshot())
+    keys = _opened(application)
+    calls = application.log.calls
+    graph = dependencies(keys, ())
+    assert application.log.calls == calls
+    assert graph.context == keys.session.pins
+    assert FrozenOrderedSet(
+        (edge.consumer, edge.kind)
+        for edge in graph.consumers(repo_path("b.py"))
+    ) == FrozenOrderedSet((
+        (symbol("a.py::<toplevel>"), DependencyKind.IMPORT),
+    ))
 
 
 def _keys() -> Keys:

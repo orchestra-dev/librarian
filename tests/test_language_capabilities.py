@@ -6,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import Limit, ReuseScope, language_capability
+from librarian.core.dependency_graph import dependency_graph
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.holds import Aspect, Read
 from librarian.core.imports import imported_paths, resolved
@@ -168,7 +169,7 @@ def _interface(snapshot: Snapshot, path: str) -> Unit:
 def test_python_interface_reports_the_analyzer_for_its_resolved_support() -> (
     None
 ):
-    snapshot = _snapshot()
+    snapshot = without_names(_snapshot())
     keys = Keys.at(
         Path("/example"),
         open_application=FakeOpener(
@@ -187,6 +188,24 @@ def test_python_interface_reports_the_analyzer_for_its_resolved_support() -> (
     assert FrozenOrderedSet(
         edge.evidence for edge in _source(report, APP).navigation
     ) == FrozenOrderedSet((Evidence.NAME,))
+
+
+def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() -> (
+    None
+):
+    raw = _snapshot()
+    unit = _interface(raw, APP)
+    checks = (unit,)
+    opened = Keys.opened(FakeApplication(snapshot=raw, plan=PLAN))
+    assert isinstance(opened, Keys)
+    refreshed = opened.refreshed()
+    assert isinstance(refreshed, Keys)
+    graph = dependency_graph(checks, snapshot=raw)
+    assert graph.keys == unit_keys(checks, snapshot=without_names(raw))
+    for session in (opened, refreshed):
+        assert session.unit_keys(checks) == graph.keys
+        (detail,) = session.explain(checks).values()
+        assert detail.key == graph.keys.get(unit)
 
 
 def test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution() -> (

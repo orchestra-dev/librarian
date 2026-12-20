@@ -60,6 +60,7 @@ class ChangedRows:
     mentions: Mentions
     touching: FrozenList[Edge]
     fixtures: FrozenList[Edge]
+    guesses: FrozenOrderedSet[Edge] = FrozenOrderedSet()
 
 
 def resync_paths(
@@ -224,6 +225,7 @@ def resynced(
         manifests=configs.manifests,
         syntax_errors=snapshot.syntax_errors,
         indexed_sources=current.indexed_sources,
+        name_edges=rows.guesses,
         literals=FrozenOrderedDict((
             *(
                 (src, found)

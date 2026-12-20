@@ -15,6 +15,12 @@ from std.record import record, stateful
 
 from librarian.core import keys, mutants, selection, symbols
 from librarian.core.capabilities import language_capability
+from librarian.core.dependency_graph import (
+    NO_ANNOTATIONS,
+    Annotations,
+    DependencyGraph,
+    dependency_graph,
+)
 from librarian.core.explanations import (
     UnitPair,
     explained,
@@ -133,7 +139,7 @@ class Keys:
         match application.keys():
             case Snapshot() as snapshot:
                 return cls(
-                    session=snapshot,
+                    session=keys.without_names(snapshot),
                     synced=synced,
                     application=application,
                     index_plan=plan,
@@ -153,7 +159,7 @@ class Keys:
         match self.application.keys(since=since):
             case Snapshot() as snapshot:
                 return Keys(
-                    session=snapshot,
+                    session=keys.without_names(snapshot),
                     synced=synced,
                     application=self.application,
                     index_plan=plan,
@@ -267,3 +273,14 @@ class Keys:
         self, fates: OrderedMapping[MutantKeys, Fate], *, commit: Commit
     ) -> None:
         self.observe_all(noting(fates, commit=commit))
+
+
+def dependencies(
+    session: Keys,
+    units: Iterable[Unit],
+    *,
+    annotations: Annotations = NO_ANNOTATIONS,
+) -> DependencyGraph:
+    return dependency_graph(
+        units, snapshot=session.session, annotations=annotations
+    )

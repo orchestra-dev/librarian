@@ -9,7 +9,7 @@ lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declared_reads import Reach
-from librarian.core.edges import Evidence
+from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.imports import search_roots
 from librarian.core.indexers import (
@@ -208,7 +208,11 @@ def _read_paths(read: Read, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
 
 
 def _source(
-    file: File, *, snapshot: Snapshot, analysis: Analysis
+    file: File,
+    *,
+    snapshot: Snapshot,
+    analysis: Analysis,
+    guesses: OrderedSet[Edge],
 ) -> SourceEvidence:
     definitions = snapshot.graph.defines.get(file.path, FrozenOrderedSet())
     edges = FrozenOrderedSet(
@@ -229,30 +233,31 @@ def _source(
     return SourceEvidence(
         file=file,
         definitions=definitions,
-        resolved=FrozenOrderedSet(
-            edge for edge in edges if edge.evidence is not Evidence.NAME
-        )
-        if covered
-        else None,
+        resolved=edges if covered else None,
         imports=snapshot.graph.files.imported(file.path) if covered else None,
         search_roots=FrozenOrderedSet(
             search_roots(str(file.path), layout=snapshot.graph.files.modules)
         )
         if covered and file.language is Language.PYTHON
         else None,
-        navigation=FrozenOrderedSet(
-            edge for edge in edges if edge.evidence is Evidence.NAME
-        )
-        if covered
-        else edges,
+        navigation=FrozenOrderedSet(guesses) if covered else edges | guesses,
     )
 
 
 def _sources(
     paths: OrderedSet[RepoPath], *, snapshot: Snapshot, analysis: Analysis
 ) -> Iterator[tuple[RepoPath, SourceEvidence]]:
+    guesses = group((edge.src.path, edge) for edge in snapshot.name_edges)
     yield from (
-        (path, _source(file, snapshot=snapshot, analysis=analysis))
+        (
+            path,
+            _source(
+                file,
+                snapshot=snapshot,
+                analysis=analysis,
+                guesses=guesses.get(path, FrozenOrderedSet()),
+            ),
+        )
         for path in paths
         if isinstance(file := snapshot.tree.file(path), File)
         and file.language in CODE
@@ -426,7 +431,7 @@ def language_capability(
         ),
     ))
     sources = FrozenOrderedDict(
-        _sources(paths, snapshot=snapshot, analysis=analysis)
+        _sources(paths, snapshot=verified, analysis=analysis)
     )
     graph_paths = _graph_paths(unit, reads=selections, snapshot=verified)
     languages = FrozenOrderedSet(map(language_of, graph_paths))
