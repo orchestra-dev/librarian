@@ -14,16 +14,6 @@ from librarian.shell.runtime import run
 
 
 def embedded(data: MapData) -> str:
-    symbols = FrozenList(
-        FrozenOrderedDict((
-            ("id", symbol.id),
-            ("name", symbol.name),
-            ("file", symbol.file),
-            ("kind", symbol.kind),
-            ("test", symbol.test),
-        ))
-        for symbol in data.symbols
-    )
     edges = FrozenList(
         FrozenOrderedDict((
             ("src", edge.src),
@@ -34,7 +24,6 @@ def embedded(data: MapData) -> str:
         for edge in data.edges
     )
     document = FrozenOrderedDict.of(asdict(data)) | FrozenOrderedDict((
-        ("symbols", symbols),
         ("edges", edges),
     ))
     return dumps(document, separators=(",", ":"), default=dict).replace(

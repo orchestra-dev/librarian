@@ -44,6 +44,7 @@ from librarian.core.diff import change_line
 from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
 from librarian.core.holds import Aspect, Stated
+from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.symbols import (
     ID_SEPARATOR,
     InvalidSymbolId,
@@ -67,6 +68,8 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.holds import AgentName
+lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.inventory import InventoryReport
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.shell.application import Notification
@@ -92,7 +95,7 @@ DEPENDENTS: Final = "List direct users of a symbol and the kind of each referenc
 DEPENDENCIES: Final = (
     "List the symbols this symbol uses directly and the kind of each reference."
 )
-IMPACT: Final = "Follow symbol references back to dependents and tests, with distance in hops. Use this to explore a change. Check keys also account for inputs outside this graph, such as data and configuration."
+IMPACT: Final = "Follow symbol references back to dependents, confirmed tests and test candidates. The collection report describes the saved pytest invocation. Check keys also account for inputs such as data and configuration."
 PREVIEW: Final = (
     "Symbol-level diff of a file against HEAD: what you would need to hold."
 )
@@ -152,9 +155,16 @@ class Hop(TypedDict, closed=True):
     hops: int
 
 
+class TestView(TypedDict, closed=True):
+    symbol: str
+    cases: Listed[str]
+
+
 class ImpactView(TypedDict, closed=True):
     affected: NotRequired[Listed[Hop]]
-    tests: Listed[str]
+    tests: Listed[TestView]
+    candidates: Listed[str]
+    collection: InventoryReport
 
 
 def _aspect_view(target: Target, *, aspect: Aspect) -> AspectView:
@@ -224,15 +234,23 @@ class ImpactDetail(Enum):
 
 
 def impact_view(impact: Impact, *, view: ImpactDetail) -> ImpactView:
-    tests = FrozenList(str(test) for test in impact.tests)
+    tests = FrozenList(
+        TestView(symbol=str(test), cases=cases)
+        for test, cases in impact.tests.items()
+    )
+    candidates = FrozenList(map(str, impact.candidates))
     if view is ImpactDetail.TESTS:
-        return ImpactView(tests=tests)
+        return ImpactView(
+            tests=tests, candidates=candidates, collection=impact.collection
+        )
     return ImpactView(
         affected=FrozenList(
             Hop(symbol=str(sid), hops=hops)
             for sid, hops in nearest_first(impact.reach)
         ),
         tests=tests,
+        candidates=candidates,
+        collection=impact.collection,
     )
 
 
@@ -241,6 +259,8 @@ class Callers(Protocol):
 
 
 class Application(Protocol):
+    def build_index(self) -> IndexPlan: ...
+
     def relative(self, path: PurePath) -> str: ...
 
     def resolve(
@@ -272,7 +292,7 @@ class Application(Protocol):
     ) -> FrozenList[Edge]: ...
 
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None
+        self, symbols: Iterable[SymbolId], *, depth: int | None, inventory: str
     ) -> Impact: ...
 
     def diff(self, path: str) -> FrozenList[Change]: ...
@@ -281,7 +301,9 @@ class Application(Protocol):
         self, committer: Identity, *, notify: Notification
     ) -> Decision: ...
 
-    def codemap(self, base: str | None) -> CodeMap | NoMergeBase: ...
+    def codemap(
+        self, base: str | None, *, inventory: str
+    ) -> CodeMap | NoMergeBase: ...
 
 
 @final
@@ -580,12 +602,15 @@ class Tools:
         *,
         depth: int | None = None,
         tests_only: TestsOnly = ImpactDetail.ALL,
+        inventory: str = DEFAULT_INVENTORY,
         context: Context | None = None,
     ) -> ImpactView | OutsideRepository:
         def impact_for(librarian: Application) -> ImpactView:
             return impact_view(
                 librarian.impact(
-                    FrozenList(map(read_symbol_id, symbols)), depth=depth
+                    FrozenList(map(read_symbol_id, symbols)),
+                    depth=depth,
+                    inventory=inventory,
                 ),
                 view=_detail(tests_only),
             )

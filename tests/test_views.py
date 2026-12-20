@@ -27,6 +27,7 @@ from librarian.core.holds import (
     Stated,
     WorktreeRoot,
 )
+from librarian.core.inventory import NO_COLLECTION
 from librarian.core.keys import Key
 from librarian.core.symbols import Function, Position, Span, SymbolId, TopLevel
 from librarian.shell.interfaces.mcp import (
@@ -48,7 +49,7 @@ REACH: Final = FrozenOrderedDict[SymbolId, int]((
     (symbol("a.py::e"), 2),
 ))
 TESTS: Final = symbols("tests/t.py::test_f")
-IMPACT: Final = Impact(reach=REACH, tests=TESTS)
+IMPACT: Final = Impact(reach=REACH, candidates=TESTS)
 CALL: Final = Edge(
     src=symbol("a.py::f"),
     dst=symbol("b.py::g"),
@@ -175,8 +176,12 @@ def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
                 Hop(symbol="b.py::g", hops=2),
             )),
         ),
-        ("tests", FrozenList(("tests/t.py::test_f",))),
+        ("tests", FrozenList()),
+        ("candidates", FrozenList(("tests/t.py::test_f",))),
+        ("collection", NO_COLLECTION),
     ))
     assert impact_view(IMPACT, view=ImpactDetail.TESTS) == FrozenOrderedDict((
-        ("tests", FrozenList(("tests/t.py::test_f",))),
+        ("tests", FrozenList()),
+        ("candidates", FrozenList(("tests/t.py::test_f",))),
+        ("collection", NO_COLLECTION),
     ))

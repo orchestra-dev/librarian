@@ -6,6 +6,7 @@ interface Identified {
   readonly id: () => string;
 }
 const single = 1;
+const noCases = 0;
 
 declare const cytoscape: typeof Cytoscape;
 
@@ -24,6 +25,9 @@ if (container && info && search && options && style) {
 
   const summary = overview(data);
   const symbols = cy.nodes(":childless");
+  const cases: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
+    data.symbols.map((symbol) => [symbol.id, symbol.cases]),
+  );
   const reset = (): void => {
     cy.elements().removeClass("faded focus dependent dependency tested lit");
     info.textContent = summary;
@@ -33,21 +37,27 @@ if (container && info && search && options && style) {
     const node = cy.$id(id);
     const dependencies = node.outgoers("node");
     const dependents = node.incomers("node");
-    const tests = node.predecessors("node.test");
+    const tests = node.predecessors("node.confirmed_test");
+    const candidates = node.predecessors("node.test_candidate");
     const highlight = (): void => {
       reset();
-      const near = node.union(dependencies).union(dependents).union(tests);
+      const near = node.union(dependencies).union(dependents).union(tests).union(candidates);
       symbols.difference(near).addClass("faded");
       cy.edges().difference(node.connectedEdges()).addClass("faded");
       node.connectedEdges().addClass("lit");
       dependencies.addClass("dependency");
       dependents.addClass("dependent");
       tests.addClass("tested");
+      candidates.addClass("tested");
       node.addClass("focus");
     };
     highlight();
+    const selected = cases.get(id);
     info.textContent = [
       id,
+      ...(selected !== undefined && selected.length > noCases
+        ? [section("Collected cases in this function unit", selected)]
+        : []),
       section(
         "Dependents",
         dependents.map((each: Identified) => each.id()),
@@ -57,8 +67,12 @@ if (container && info && search && options && style) {
         dependencies.map((each: Identified) => each.id()),
       ),
       section(
-        "Tests",
+        "Confirmed tests",
         tests.map((each: Identified) => each.id()),
+      ),
+      section(
+        "Test candidates",
+        candidates.map((each: Identified) => each.id()),
       ),
     ].join("\n\n");
   };

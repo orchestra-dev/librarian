@@ -25,8 +25,12 @@ node.toplevel {
   background-color: #c0c8d0;
 }
 
-node.test {
+node.confirmed_test {
   shape: diamond;
+}
+
+node.test_candidate {
+  shape: triangle;
 }
 
 node.impact {

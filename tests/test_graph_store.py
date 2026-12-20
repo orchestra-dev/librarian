@@ -13,7 +13,6 @@ from std.collections import (
 from librarian.core.claims import EditSources
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
-from librarian.core.graph import affected_tests
 from librarian.core.holds import Commit
 from librarian.core.lockfiles import Environment
 from librarian.core.packages import (
@@ -253,8 +252,6 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     assert FrozenOrderedSet(graph.impact((TOTAL,), depth=1)) == (
         FrozenOrderedSet((AMOUNT, REPORT))
     )
-    found = graph.symbols_by_id((TOTAL, *reach))
-    assert affected_tests(FrozenList(found.values())) == FrozenList((TEST,))
 
 
 def _body(graph: GraphStore, test: str) -> Digest:

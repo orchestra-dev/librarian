@@ -27,7 +27,7 @@ from tests.support import class_named, function_named, repo_path, symbol
 
 TOTAL: Final = function_named("a/b.py::total")
 MODULE: Final = symbol("a/b.py::")
-NO_IMPACT: Final = Impact(reach=FrozenOrderedDict(), tests=FrozenList())
+NO_IMPACT: Final = Impact(reach=FrozenOrderedDict())
 
 
 def _plain(base: str | None) -> CodeMap:
@@ -92,8 +92,9 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
         '{"base":"a \\u003c b","groups":[{"id":"a","name":"a","parent":null},'
         '{"id":"a/b.py","name":"b.py","parent":"a"}],"symbols":[{"id":'
         '"a/b.py::total","name":"total","file":"a/b.py","kind":"function",'
-        '"test":false}],"edges":[],"changes":[],"dependents":[],"tests":[],'
-        '"unmapped":[]}'
+        '"role":"code","cases":[]}],"edges":[],"changes":[],"dependents":[],"tests":[],'
+        '"unmapped":[],"candidates":[],"collection":{"status":"missing",'
+        '"invocation":{"directory":"","arguments":[],"targets":[],"version":""},"case_count":0,"function_count":0,"unmapped_count":0}}'
     )
 
 
@@ -157,10 +158,12 @@ def test_the_summary_names_each_kind_of_change() -> None:
         )
     ) == (
         "## Codebase map: changes since main\n\n1 symbols in 1 files, 0 edges.\n"
+        "\nPytest collection missing.\n"
         "\n### Changed symbols\n\n"
         "- `a/b.py::odd`: body changed\n"
         "- `a/b.py::new`: added\n"
         "- `a/b.py::old`: removed\n"
         "\n### Dependents\n\nNone.\n"
-        "\n### Tests linked to changed symbols\n\nNone.\n"
+        "\n### Confirmed tests linked to changed symbols\n\nNone.\n"
+        "\n### Test candidates linked to changed symbols\n\nNone.\n"
     )

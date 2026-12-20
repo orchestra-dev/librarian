@@ -47,8 +47,15 @@ from librarian.core.dependencies import (
     dependencies,
     dependency_refused,
 )
-from librarian.core.digests import Digest, FileDigest, Mode
-from librarian.core.graph import Impact, affected_tests
+from librarian.core.digests import (
+    Digest,
+    FileDigest,
+    Mode,
+    chunks_digest,
+    source_chunks,
+    tree_ids,
+)
+from librarian.core.graph import Impact, test_candidates
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import (
     AgentName,
@@ -71,6 +78,17 @@ from librarian.core.indexers import (
     indexed,
     project_name,
     stale,
+)
+from librarian.core.inventory import (
+    DEFAULT_INVENTORY,
+    NO_INVENTORY,
+    NO_INVOCATION,
+    STALE_SNAPSHOT,
+    InventoryReport,
+    InventoryStatus,
+    RunnerInventory,
+    TestInventory,
+    assess_inventory,
 )
 from librarian.core.keys import (
     KEY_FORMAT,
@@ -120,14 +138,17 @@ from librarian.core.symbols import (
 )
 from librarian.core.sync import IndexRefresh, Refresh, graphed, read_files
 from librarian.core.tree import (
+    ROOT,
     InvalidPath,
     Language,
     RepoPath,
     Segment,
     classify,
+    file_tree,
     is_bytecode,
     language_of,
     parse_path,
+    parse_paths,
 )
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.environment import (
@@ -147,6 +168,7 @@ from librarian.shell.infrastructure.index import (
     indexer_cache,
 )
 from librarian.shell.infrastructure.installed import InstalledFiles
+from librarian.shell.infrastructure.inventory import read_inventory
 from librarian.shell.infrastructure.notes import (
     KINDS,
     RecordingNotes,
@@ -230,6 +252,7 @@ lazy from librarian.shell.infrastructure.callers import (
     CallerStore,
     callers_path,
 )
+lazy from librarian.shell.infrastructure.inventory import save_inventory
 lazy from librarian.shell.infrastructure.notes import OutcomeValues
 lazy from librarian.shell.outcome_publication import (
     publish,
@@ -244,6 +267,7 @@ lazy from librarian.shell.process_environment import (
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 MODULE_CODE: Final = "<module>"
+PYTEST_CACHE: Final = Segment(".pytest_cache")
 PYPROJECT: Final = RepoPath(parts=FrozenList((Segment("pyproject.toml"),)))
 PYTHON_VERSION: Final = RepoPath(
     parts=FrozenList((Segment(".python-version"),))
@@ -604,6 +628,7 @@ class Librarian:
     tree: Tree
     indexers: Indexing = Detect()
     collection_error: Miscollected | None = None
+    inventory_path: Path | None = None
 
     @classmethod
     def at(
@@ -623,6 +648,7 @@ class Librarian:
         tree = TrackedTree.of(checkout.repository)
         return cls(
             checkout=checkout,
+            inventory_path=path.with_name(f"{path.name}.pytest-inventory"),
             collection_error=(
                 Miscollected(
                     reason="Unset PYTEST_ADDOPTS before computing test keys"
@@ -915,15 +941,90 @@ class Librarian:
     ) -> FrozenList[Edge]:
         return FrozenList(self._current().edges_from(symbol, kinds=kinds))
 
+    def _test_inventory(
+        self, symbols: OrderedSequence[Symbol], *, name: str
+    ) -> TestInventory:
+        if not name.isidentifier():
+            return TestInventory(
+                report=InventoryReport(
+                    status=InventoryStatus.UNREADABLE, invocation=NO_INVOCATION
+                )
+            )
+        if not (path := _inventory_file(self.inventory_path, name=name)):
+            return NO_INVENTORY
+        match read_inventory(path):
+            case InventoryStatus() as status:
+                return TestInventory(
+                    report=InventoryReport(
+                        status=status, invocation=NO_INVOCATION
+                    )
+                )
+            case inventory:
+                return assess_inventory(
+                    inventory,
+                    snapshot=collection_snapshot(self.checkout),
+                    symbols=symbols,
+                )
+
+    def _test_candidates(
+        self, symbols: OrderedSequence[Symbol], *, inventory: TestInventory
+    ) -> FrozenOrderedSet[SymbolId]:
+        checkout = self.checkout
+        files = (
+            classify(path)
+            for name in checkout.tracked_files(status=checkout.status())
+            if isinstance(path := parse_path(name), RepoPath)
+        )
+        settings = discovery(
+            files, read=checkout.read, project=self._pyproject()
+        )
+        by_id = FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
+        discovered = (
+            settings
+            if isinstance(settings, PytestDiscovery)
+            else DEFAULT_DISCOVERY
+        )
+        return FrozenOrderedSet(
+            test_candidates(by_id, discovery=discovered, inventory=inventory)
+        )
+
+    def _impact(
+        self,
+        symbols: Iterable[SymbolId],
+        *,
+        depth: int | None,
+        candidates: OrderedSet[SymbolId],
+        inventory: TestInventory,
+    ) -> Impact:
+        requested = FrozenList(symbols)
+        reach = self.graph.impact(requested, depth=depth)
+        found = FrozenOrderedSet(chain(requested, reach))
+        return Impact(
+            reach=reach,
+            tests=FrozenOrderedDict(
+                (test, cases)
+                for test, cases in inventory.units.items()
+                if test in found
+            ),
+            candidates=FrozenList(sorted(found & candidates)),
+            collection=inventory.report,
+        )
+
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None = None
+        self,
+        symbols: Iterable[SymbolId],
+        *,
+        depth: int | None = None,
+        inventory: str = DEFAULT_INVENTORY,
     ) -> Impact:
         graph = self._current()
-        requested = FrozenList(symbols)
-        reach = graph.impact(requested, depth=depth)
-        found = graph.symbols_by_id(chain(requested, reach))
-        return Impact(
-            reach=reach, tests=affected_tests(FrozenList(found.values()))
+        stored = graph.stored_symbols()
+        observed = self._test_inventory(stored, name=inventory)
+        return self._impact(
+            symbols,
+            depth=depth,
+            candidates=self._test_candidates(stored, inventory=observed),
+            inventory=observed,
         )
 
     def _keyed(
@@ -1337,16 +1438,24 @@ class Librarian:
                     FrozenList(path for path in paths if path not in mapped),
                 )
 
-    def codemap(self, base: str | None = None) -> CodeMap | NoMergeBase:
-        _ = self.build_index()
+    def codemap(
+        self, base: str | None = None, *, inventory: str = DEFAULT_INVENTORY
+    ) -> CodeMap | NoMergeBase:
         match self._changes_since(base):
             case NoMergeBase() as unrelated:
                 return unrelated
             case changes, unmapped:
-                impact = self.impact(
-                    FrozenList(change.symbol_id for change in changes)
+                _ = self.refresh()
+                stored = self.graph.stored_symbols()
+                symbols = code_symbols(stored)
+                observed = self._test_inventory(stored, name=inventory)
+                candidates = self._test_candidates(stored, inventory=observed)
+                impact = self._impact(
+                    (change.symbol_id for change in changes),
+                    depth=None,
+                    candidates=candidates,
+                    inventory=observed,
                 )
-                symbols = code_symbols(self.graph.stored_symbols())
                 return CodeMap(
                     base=base,
                     symbols=symbols,
@@ -1356,6 +1465,8 @@ class Librarian:
                     changes=changes,
                     impact=impact,
                     unmapped=unmapped,
+                    test_units=observed.units,
+                    candidates=candidates,
                 )
 
     def build_index(self) -> IndexPlan:
@@ -1374,6 +1485,55 @@ class Librarian:
                 snapshot=self._build_sources,
             )
         return chosen
+
+
+def collection_snapshot(checkout: Worktree) -> Digest | None:
+    status = checkout.status()
+    paths = parse_paths(checkout.tracked_files(status=status))
+    if isinstance(paths, InvalidPath):
+        return None
+    tree = file_tree(
+        FrozenList(
+            path
+            for path in paths
+            if str(path) not in status.untracked
+            or not (is_bytecode(path) or PYTEST_CACHE in path.parts)
+        )
+    )
+    noticed = replace(status, tracked=status.tracked | status.untracked)
+    digests = FrozenOrderedDict.of(checkout.digests(tree, status=noticed))
+    if not (tree_id := tree_ids(digests).get(ROOT)):
+        return None
+    head = checkout.head_commit()
+    return chunks_digest(
+        chain(
+            source_chunks("root", data=str(checkout.root).encode()),
+            source_chunks(
+                "head", data=head.encode() if head is not None else None
+            ),
+            source_chunks("tree", data=tree_id.encode()),
+        )
+    )
+
+
+def _inventory_file(path: Path | None, *, name: str) -> Path | None:
+    if path is None or not name.isidentifier():
+        return None
+    return path.with_name(f"{path.name}.{name}.json")
+
+
+def record_collection(
+    librarian: Librarian, inventory: RunnerInventory, *, name: str
+) -> None:
+    path = _inventory_file(librarian.inventory_path, name=name)
+    if path is None:
+        return
+    current = (
+        inventory
+        if inventory.snapshot == collection_snapshot(librarian.checkout)
+        else replace(inventory, snapshot=STALE_SNAPSHOT)
+    )
+    save_inventory(path, inventory=current)
 
 
 def publish_notes(

@@ -267,9 +267,7 @@ def test_edge_kinds_pass_to_the_graph(callers: CallerStore) -> None:
 def test_impact_honours_depth_and_lists_the_affected(
     callers: CallerStore,
 ) -> None:
-    reached = Impact(
-        reach=FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))), tests=FrozenList()
-    )
+    reached = Impact(reach=FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))))
     application = FakeApplication(reached=reached)
     impact = _answered(
         _tools(application, callers, fallback=NAMED_A).impact(
@@ -282,7 +280,7 @@ def test_impact_honours_depth_and_lists_the_affected(
         FrozenOrderedDict((("symbol", str(REPORT)), ("hops", 1))),
     ))
     assert application.log.calls == FrozenList((
-        call("impact", FrozenList((TOTAL,)), 1),
+        call("impact", FrozenList((TOTAL,)), 1, "default"),
     ))
 
 

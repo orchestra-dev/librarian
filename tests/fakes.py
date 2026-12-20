@@ -105,7 +105,7 @@ ALLOWED: Final = Decision(
     conflicts=FrozenList(),
     message="",
 )
-NO_IMPACT: Final = Impact(reach=FrozenOrderedDict(), tests=FrozenList())
+NO_IMPACT: Final = Impact(reach=FrozenOrderedDict())
 EMPTY_MAP: Final = CodeMap(
     base=None,
     symbols=FrozenList(),
@@ -337,8 +337,10 @@ class FakeApplication:
         self._called("gate", committer, notify)
         return self.decision
 
-    def codemap(self, base: str | None) -> CodeMap | NoMergeBase:
-        self._called("codemap", base)
+    def codemap(
+        self, base: str | None, *, inventory: str
+    ) -> CodeMap | NoMergeBase:
+        self._called("codemap", base, inventory)
         return self.codemapped
 
     def relative(self, path: PurePath) -> str:
@@ -392,9 +394,9 @@ class FakeApplication:
         return self.edges
 
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None
+        self, symbols: Iterable[SymbolId], *, depth: int | None, inventory: str
     ) -> Impact:
-        self._called("impact", FrozenList(symbols), depth)
+        self._called("impact", FrozenList(symbols), depth, inventory)
         return self.reached
 
     def diff(self, path: str) -> FrozenList[Change]:
