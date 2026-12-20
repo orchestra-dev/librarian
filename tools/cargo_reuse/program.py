@@ -26,12 +26,10 @@ from librarian.core.cargo import (
     TargetTriple,
 )
 from librarian.core.digests import (
-    Digest,
     FileDigest,
     Mode,
     TreeId,
     blob_id,
-    content_digest,
     tree_ids,
 )
 from librarian.core.keys import (
@@ -45,8 +43,6 @@ from librarian.core.keys import (
 )
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
-    IndexMeta,
-    IndexRevision,
     ScipPath,
     decode_index,
     index_meta,
@@ -403,9 +399,8 @@ def _navigation(
 ) -> FrozenList[str]:
     documents = unwrapped(decode_index(data))
     analyzer = FrozenList((join(build.analyzer.arguments),))
-    digest = content_digest(data)
-    indexed_build = replace(build, index_digest=digest)
-    meta = _index_meta(build, digest=digest, sources=sources, analyzer=analyzer)
+    meta = index_meta(None, commands=analyzer, sources=sources, data=data)
+    indexed_build = replace(build, index_digest=meta.data)
     prefixed = FrozenList(
         replace(
             document, relative_path=ScipPath(f"crate/{document.relative_path}")
@@ -464,24 +459,6 @@ def _navigation(
             for edge in source.navigation
             if str(edge.src).endswith("::total")
         )
-    )
-
-
-def _index_meta(
-    build: CargoBuild,
-    *,
-    digest: Digest,
-    sources: OrderedMapping[str, bytes],
-    analyzer: OrderedSequence[str],
-) -> IndexMeta:
-    return replace(
-        index_meta(None, commands=analyzer, sources=sources),
-        revision=IndexRevision(
-            context=content_digest(str(build.cfg).encode()),
-            interfaces=FrozenOrderedDict(),
-            settings=FrozenOrderedDict(),
-            data=digest,
-        ),
     )
 
 

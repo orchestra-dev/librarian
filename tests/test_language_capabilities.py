@@ -37,7 +37,7 @@ from librarian.core.keys import (
 )
 from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.reaches import unit_keys
-from librarian.core.scip import IndexRevision, index_meta
+from librarian.core.scip import index_meta
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract, signature_of
 from librarian.core.tree import ROOT, file_tree
@@ -76,7 +76,7 @@ RUST: Final = "src/lib.rs"
 CARGO_TEST: Final = Invocation(
     arguments=FrozenList(("cargo", "test", "--features", "discount"))
 )
-DISCOUNT_INDEX: Final = content_digest(b"discounted SCIP index")
+DISCOUNT_INDEX: Final = b"discounted SCIP index"
 VALUE: Final = "def value() -> int:\n    return 1\n"
 SOURCE: Final = FrozenOrderedDict((
     (APP, "from lib import value\ndef use() -> int:\n    return value()\n"),
@@ -399,21 +399,14 @@ def test_rust_scip_links_are_available_as_navigation_without_cargo_evidence() ->
 
 
 def _discount_index() -> IndexMeta:
-    return replace(
-        index_meta(
-            None,
-            commands=PLAN.commands,
-            sources=FrozenOrderedDict(
-                (path, source.encode()) for path, source in SOURCE.items()
-            ),
-            rust_source_version=rust_source_version(PLAN.commands),
+    return index_meta(
+        None,
+        commands=PLAN.commands,
+        sources=FrozenOrderedDict(
+            (path, source.encode()) for path, source in SOURCE.items()
         ),
-        revision=IndexRevision(
-            context=content_digest(b"discount"),
-            interfaces=FrozenOrderedDict(),
-            settings=FrozenOrderedDict(),
-            data=DISCOUNT_INDEX,
-        ),
+        rust_source_version=rust_source_version(PLAN.commands),
+        data=DISCOUNT_INDEX,
     )
 
 
@@ -447,7 +440,7 @@ def _discount_build(snapshot: Snapshot) -> CargoBuild:
         )),
         invocation=CARGO_TEST,
         analyzer=analyzer,
-        index_digest=DISCOUNT_INDEX,
+        index_digest=content_digest(DISCOUNT_INDEX),
         package_tree=entry(snapshot.trees, ROOT),
     )
 

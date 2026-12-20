@@ -29,7 +29,7 @@ from librarian.core.keys import (
     without_names,
 )
 from librarian.core.reaches import checked_reads, covering_units, keying
-from librarian.core.scip import IndexMeta, IndexRevision
+from librarian.core.scip import IndexMeta
 from librarian.core.selection import CONFTESTS, Closure, Reached, Uses, select
 from librarian.core.settings import Setting
 from librarian.core.tree import CODE, ROOT, File, Language, language_of
@@ -501,7 +501,7 @@ def _cargo_build(
         case (
             CargoBuild() as evidence,
             Indexed(commands=commands),
-            IndexMeta(revision=IndexRevision(data=digest)),
+            IndexMeta(data=str() as digest),
         ) if (
             unit.check.tool.name == "cargo"
             and evidence.invocation == unit.check.invocation
