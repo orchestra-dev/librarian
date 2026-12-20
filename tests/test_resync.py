@@ -310,3 +310,17 @@ def test_a_new_index_or_a_changed_file_set_rebuilds() -> None:
     )
     assert resync_paths(SYNCED, after=reindexed) == Rebuild()
     assert resync_paths(SYNCED, after=added) == Rebuild()
+
+
+def test_reindexed_snapshots_need_matching_resolution_coverage() -> None:
+    before = replace(SYNCED, resolutions=SYNCED.files)
+    unchanged = replace(before, index="new")
+    incomplete = replace(
+        unchanged,
+        resolutions=FrozenOrderedDict((
+            (SyncedFilePath("a.py"), Digest("1a")),
+        )),
+    )
+    assert resync_paths(before, after=unchanged) == FrozenOrderedSet()
+    assert resync_paths(before, after=incomplete) == Rebuild()
+    assert resync_paths(incomplete, after=before) == Rebuild()

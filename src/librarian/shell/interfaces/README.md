@@ -1,5 +1,5 @@
 # Decide whether to run a check
-Call [`Keys.at(path)`](library.py) in a trusted checkout. It can install dependencies and build an index. Keep the returned snapshot for comparison. After an edit, call `after = before.refreshed()`. Handle a refusal at either step before asking for keys.
+Call [`Keys.at(path)`](library.py) in a trusted checkout. It can install dependencies and build an index. Keep the snapshot and call `after = before.refreshed()` after an edit. Handle refusals at either step. A refresh checks resolved references and carries forward the last set of component hashes. When a definition or its dependencies change, the session recomputes hashes through callers, treating mutually recursive definitions as a group.
 ## Follow the evidence
 - A [unit](../../core/units.py) pairs a check with its subject. Build `graph = dependencies(keys, units)` with [the library](library.py). Use `graph.inputs(unit)` to find reads, `graph.consumers(path)` to find affected checks and `graph.walk(path, direction=Direction.CONSUMERS)` for longer paths. Use a [RepoPath](../../core/tree.py) and inspect each [edge's evidence and resolution](../../core/dependency_graph.py).
 - `keys.analysis.language_capability(unit)` reports resolution coverage, build settings and analyzer versions. An absent index leaves dependencies unknown. Name matches are useful for navigation only.

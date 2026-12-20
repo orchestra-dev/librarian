@@ -891,6 +891,13 @@ def test_a_changed_source_rebuilds_the_index(tmp_path: Path) -> None:
 
 PRICE: Final = "def price(x: int) -> int:\n    return x + 1\n"
 DISCOUNTED: Final = PRICE.replace("x + 1", "x - 1")
+ORDERED: Final = """def price(x: int) -> int:
+    if not x:
+        return 0
+    lines = range(x)
+    return sum(len(f"{line}") for line in sorted(lines))
+"""
+UNORDERED: Final = ORDERED.replace("sorted(lines)", "lines")
 SHOP: Final = detected(
     FrozenList(("item.py", "use.py", "ui.ts")), project="shop"
 )
@@ -1109,15 +1116,20 @@ def test_inferred_javascript_support_changes_the_analysis(
     assert indexer.log.calls == FrozenList((full, full))
 
 
+@pytest.mark.parametrize(
+    ("before", "edited"),
+    FrozenList(((PRICE, DISCOUNTED), (ORDERED, UNORDERED))),
+)
 def test_a_typed_return_edit_only_reindexes_its_python_document(
-    tmp_path: Path,
+    tmp_path: Path, before: str, edited: str
 ) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
     _shop(root)
+    _ = (root / "item.py").write_text(before)
     indexer = ShopIndex()
     first = _shop_build(root, files=files, indexer=indexer)
-    _ = (root / "item.py").write_text(DISCOUNTED)
+    _ = (root / "item.py").write_text(edited)
     second = _shop_build(root, files=_files(tmp_path), indexer=indexer)
     assert indexer.log.calls == FrozenList((
         call("index", SHOP.python_files, SHOP.commands),
@@ -1132,6 +1144,30 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
     assert _shop_build(root, files=fresh, indexer=ShopIndex()) == second
     assert _published(files).read_bytes() == _published(fresh).read_bytes()
     assert files.view().contents() == fresh.view().contents()
+
+
+@pytest.mark.parametrize(
+    "edited",
+    FrozenList((
+        UNORDERED.replace("range(x)", "range(x + 1)"),
+        UNORDERED.replace("sum(", "max("),
+        UNORDERED.replace("len(", "(size := len)("),
+        UNORDERED.replace("len(", "(lambda s: len(s))("),
+        UNORDERED.replace("return sum", "yield sum"),
+    )),
+)
+def test_a_changed_binding_or_return_contract_requires_a_full_index(
+    tmp_path: Path, edited: str
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    for source in (ORDERED, edited):
+        _ = (root / "item.py").write_text(source)
+        _ = _shop_build(root, files=files, indexer=indexer)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
 
 
 @pytest.mark.parametrize(

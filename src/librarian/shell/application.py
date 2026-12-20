@@ -1227,7 +1227,11 @@ class Librarian:
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
-            case packages if packages != snapshot.graph.packages:
+            case packages if (
+                packages != snapshot.graph.packages
+                or snapshot.syntax_errors
+                or (built is not None and built.syntax_errors)
+            ):
                 return without_names(
                     self._keyed(
                         tree,

@@ -50,7 +50,7 @@ from librarian.core.symbols import (
     TopLevel,
 )
 lazy from librarian.core import units
-lazy from librarian.core.components import merkle
+lazy from librarian.core.components import Versions, callers_of, versions
 lazy from librarian.core.hermetic import ExecutionProfile
 lazy from librarian.core.keys import Pins, Snapshot
 lazy from librarian.core.selection import (
@@ -819,13 +819,7 @@ def _reading_positions(
     reading = FrozenOrderedSet(reader for reader in readers if reader in edges)
     if aspect is not Aspect.BODY or not reading:
         return
-    callers = group(
-        FrozenList(
-            (target, node)
-            for node, targets in edges.items()
-            for target in targets
-        )
-    )
+    callers = callers_of(edges)
     yield from (
         node
         for node, _ in reachable(
@@ -863,14 +857,22 @@ def _traverse(
     return _Traversal(starts=starts, edges=edges, lined=FrozenOrderedSet(lined))
 
 
+type ReadVersions = FrozenOrderedDict[_Over, Versions[SymbolId]]
+NO_READ_VERSIONS: Final[ReadVersions] = FrozenOrderedDict()
+
+
 def _merkle(
-    walks: OrderedSet[_Walked], *, over: _Over, snapshot: ReadScope
-) -> OrderedMapping[SymbolId, Key]:
+    walks: OrderedSet[_Walked],
+    *,
+    over: _Over,
+    snapshot: ReadScope,
+    previous: Versions[SymbolId] | None,
+) -> Versions[SymbolId]:
     found = _traverse(walks, over=over, snapshot=snapshot)
     by_id = snapshot.graph.by_id
-    return merkle(
-        FrozenList(found.starts),
-        edges=found.edges,
+    return versions(
+        found.edges,
+        previous=previous,
         owns=FrozenOrderedDict(
             (
                 node,
@@ -891,11 +893,16 @@ def _merkle(
 
 
 def _merkles(
-    walked: Iterable[_Walked], *, snapshot: ReadScope
-) -> OrderedMapping[_Over, OrderedMapping[SymbolId, Key]]:
+    walked: Iterable[_Walked], *, snapshot: ReadScope, previous: ReadVersions
+) -> ReadVersions:
     by_over = group(FrozenList((each.over, each) for each in walked))
     return FrozenOrderedDict(
-        (over, _merkle(walks, over=over, snapshot=snapshot))
+        (
+            over,
+            _merkle(
+                walks, over=over, snapshot=snapshot, previous=previous.get(over)
+            ),
+        )
         for over, walks in by_over.items()
     )
 
@@ -903,13 +910,14 @@ def _merkles(
 def _closure_digest(
     walked: _Walked,
     *,
-    merkles: OrderedMapping[_Over, OrderedMapping[SymbolId, Key]],
+    merkles: ReadVersions,
 ) -> Key:
-    digests = merkles.get(walked.over, FrozenOrderedDict[SymbolId, Key]())
+    version = merkles.get(walked.over)
     found = FrozenOrderedSet(
         (str(each), digest)
         for each in walked.starts
-        if (digest := digests.get(each)) is not None
+        if version is not None
+        and (digest := version.digests.get(each)) is not None
     )
     return _sha(FrozenList(sorted(found)))
 
@@ -1133,13 +1141,20 @@ def unit_key(unit: Unit, *, reads: OrderedSequence[Key], pins: Pins) -> Key:
     )
 
 
-def read_digests(
-    reads: Iterable[Read], *, snapshot: ReadScope
-) -> OrderedMapping[Read, Key]:
+@final
+@record
+class VersionedReads:
+    digests: FrozenOrderedDict[Read, Key]
+    versions: ReadVersions
+
+
+def versioned_reads(
+    reads: Iterable[Read], *, snapshot: ReadScope, previous: ReadVersions
+) -> VersionedReads:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
-    merkles = _merkles(walked.values(), snapshot=snapshot)
-    return FrozenOrderedDict(
+    merkles = _merkles(walked.values(), snapshot=snapshot, previous=previous)
+    digests = FrozenOrderedDict(
         (
             read,
             _closure_digest(found, merkles=merkles)
@@ -1148,6 +1163,15 @@ def read_digests(
         )
         for read in unique
     )
+    return VersionedReads(digests=digests, versions=merkles)
+
+
+def read_digests(
+    reads: Iterable[Read], *, snapshot: ReadScope
+) -> OrderedMapping[Read, Key]:
+    return versioned_reads(
+        reads, snapshot=snapshot, previous=NO_READ_VERSIONS
+    ).digests
 
 
 def digested[R](

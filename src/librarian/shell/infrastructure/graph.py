@@ -18,7 +18,7 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, content_digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site, of_kinds
 from librarian.core.fixtures import (
     Fixture,
@@ -114,13 +114,14 @@ lazy from librarian.core.sync import (
 
 FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = Schema(
-    version="26",
+    version="27",
     read="SELECT value FROM graph_meta WHERE key = ?",
     write="INSERT OR REPLACE INTO graph_meta VALUES (?, ?)",
     reset="""
 DROP TABLE IF EXISTS graph_files;
 DROP TABLE IF EXISTS graph_meta;
 DROP TABLE IF EXISTS graph_indexed;
+DROP TABLE IF EXISTS graph_versions;
 DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
@@ -146,6 +147,10 @@ CREATE TABLE IF NOT EXISTS graph_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS graph_versions (
+    path TEXT PRIMARY KEY,
+    digest TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_indexed (
     id          TEXT PRIMARY KEY,
     header_hash TEXT NOT NULL,
@@ -1197,6 +1202,136 @@ def _recorded(db: Connection, *, row: RecordingRow) -> Recording:
 
 @final
 @record
+class _Resolution:
+    path: SyncedFilePath
+    digest: Digest
+
+
+type ResolutionRows = Listed[_Resolution]
+RESOLUTIONS: Final = TypeAdapter[ResolutionRows](ResolutionRows, config=DEFER)
+
+
+def _resolutions(db: Connection) -> OrderedMapping[SyncedFilePath, Digest]:
+    return FrozenOrderedDict(
+        (row.path, row.digest)
+        for row in fetch(
+            db,
+            adapter=RESOLUTIONS,
+            sql="SELECT path, digest FROM graph_versions ORDER BY path",
+        )
+    )
+
+
+@final
+@record
+class _IndexedFile:
+    symbols: FrozenOrderedSet[SymbolHashes]
+    edges: FrozenOrderedSet[Edge]
+
+    def definitions(self) -> Iterator[OrderedSequence[str]]:
+        return (
+            FrozenList[str]((str(item.id), item.signature, item.body))
+            for item in self.symbols
+        )
+
+    def references(self) -> Iterator[OrderedSequence[str]]:
+        return (
+            FrozenList[str]((
+                str(edge.src),
+                str(edge.dst),
+                edge.kind.value,
+                str(edge.path),
+                edge.site.value,
+            ))
+            for edge in self.edges
+        )
+
+    def digest(self) -> Digest:
+        return content_digest(
+            dumps((
+                FrozenList(self.definitions()),
+                FrozenList(self.references()),
+            )).encode()
+        )
+
+
+def _indexed_files(
+    loaded: IndexContents,
+) -> OrderedMapping[SyncedFilePath, _IndexedFile]:
+    symbols = group(
+        (item.id.path, item) for item in indexed_hashes(loaded.meta)
+    )
+    edges = group((edge.src.path, edge) for edge in loaded.edges)
+    paths = FrozenOrderedSet(
+        chain((item.path for item in loaded.meta.files), symbols, edges)
+    )
+    return FrozenOrderedDict(
+        (
+            SyncedFilePath(str(path)),
+            _IndexedFile(
+                symbols=symbols.get(path, FrozenOrderedSet()),
+                edges=edges.get(path, FrozenOrderedSet()),
+            ),
+        )
+        for path in paths
+    )
+
+
+def _replace_index(
+    db: Connection, *, files: OrderedMapping[SyncedFilePath, _IndexedFile]
+) -> None:
+    before = _resolutions(db)
+    after = FrozenOrderedDict(
+        (path, file.digest()) for path, file in files.items()
+    )
+    changed = FrozenOrderedSet(
+        path
+        for path in chain(before, after)
+        if before.get(path) != after.get(path)
+    )
+    bounds = FrozenList(
+        (path + ID_SEPARATOR, path + AFTER_SEPARATOR) for path in changed
+    )
+    _ = db.executemany(
+        "DELETE FROM graph_edges WHERE src >= ? AND src < ?", bounds
+    )
+    _ = db.executemany(
+        "DELETE FROM graph_indexed WHERE id >= ? AND id < ?", bounds
+    )
+    listed = (_paths(changed),)
+    _ = db.execute(
+        "DELETE FROM graph_versions WHERE path IN (SELECT value FROM json_each(?))",
+        listed,
+    )
+    fresh = FrozenList(file for path, file in files.items() if path in changed)
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?, ?)",
+        (row for file in fresh for row in file.references()),
+    )
+    _ = db.executemany(
+        "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
+        (row for file in fresh for row in file.definitions()),
+    )
+    _ = db.executemany(
+        "INSERT INTO graph_versions VALUES (?, ?)",
+        ((path, digest) for path, digest in after.items() if path in changed),
+    )
+    for statement in FORGET_RESOLVED:
+        _ = db.execute(statement, listed)
+    _mark_exact(
+        db,
+        symbols=FrozenList(
+            _hashes(
+                db,
+                sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols WHERE path IN (SELECT value FROM json_each(?))",
+                parameters=listed,
+            )
+        ),
+    )
+
+
+@final
+@record
 class GraphStore:
     path: Path
 
@@ -1213,47 +1348,17 @@ class GraphStore:
             if SCHEMA.get(db, key="stamp") == stamp:
                 return False
         loaded = contents()
+        files = _indexed_files(loaded)
         with transaction(self.path) as db:
-            _ = db.execute("DELETE FROM graph_edges")
-            _ = db.execute("DELETE FROM graph_indexed")
-            _ = db.executemany(
-                "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?, ?)",
-                (
-                    (
-                        str(edge.src),
-                        str(edge.dst),
-                        edge.kind.value,
-                        str(edge.path),
-                        edge.site.value,
-                    )
-                    for edge in loaded.edges
-                ),
-            )
-            _ = db.executemany(
-                "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
-                (
-                    (str(hashes.id), hashes.signature, hashes.body)
-                    for hashes in indexed_hashes(loaded.meta)
-                ),
-            )
+            _replace_index(db, files=files)
             SCHEMA.set(db, key="stamp", value=stamp)
             SCHEMA.set(
                 db,
                 key=GRAMMARS,
                 value=" ".join(indexed_grammars(loaded.meta)),
             )
-            _unresolve(db)
             _ = db.execute(
                 "DELETE FROM graph_meta WHERE key = ?", (FIXTURE_NAMES,)
-            )
-            _mark_exact(
-                db,
-                symbols=FrozenList(
-                    _hashes(
-                        db,
-                        sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
-                    )
-                ),
             )
         return True
 
@@ -1464,6 +1569,7 @@ class GraphStore:
         with connect(self.path) as db:
             return Synced(
                 index=SCHEMA.get(db, key="stamp"),
+                resolutions=FrozenOrderedDict.of(_resolutions(db)),
                 files=FrozenOrderedDict(
                     (SyncedFilePath(path), Digest(file.hash))
                     for path, file in _stored(db).items()

@@ -1,5 +1,6 @@
 import os
 from contextlib import AbstractContextManager
+from dataclasses import field
 from typing import Protocol, final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -45,11 +46,12 @@ from librarian.core.explanations import (
 )
 from librarian.core.graph import test_candidates
 from librarian.core.hermetic import TRACKED_PYTEST
+from librarian.core.holds import NO_READ_VERSIONS
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Evidence, Observed, Passed
-from librarian.core.reaches import keyed_units, unit_keys
+from librarian.core.reaches import keyed_units
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
@@ -71,7 +73,7 @@ lazy from librarian.core.hermetic import (
     TreeRun,
     Unrunnable,
 )
-lazy from librarian.core.holds import Commit
+lazy from librarian.core.holds import Commit, ReadVersions
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
@@ -156,12 +158,27 @@ def _compared(
 
 
 @final
+class _Keying:
+    def __init__(self, previous: ReadVersions = NO_READ_VERSIONS) -> None:
+        self._versions = previous
+
+    def fork(self) -> _Keying:
+        return _Keying(self._versions)
+
+    def key(self, units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
+        keyed = keyed_units(units, snapshot=snapshot, previous=self._versions)
+        self._versions = keyed.versions
+        return keyed
+
+
+@final
 @stateful
 class Keys:
     session: Snapshot
     synced: Synced
     application: Application
     index_plan: IndexPlan | None = None
+    keying: _Keying = field(default_factory=_Keying, repr=False)
 
     @classmethod
     def at(
@@ -206,6 +223,9 @@ class Keys:
                     synced=synced,
                     application=application,
                     index_plan=plan,
+                    keying=previous.keying.fork()
+                    if previous is not None
+                    else _Keying(),
                 )
             case failed:
                 return failed
@@ -252,7 +272,7 @@ class Keys:
     def unit_keys(
         self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, UnitKey]:
-        keyed = keyed_units(units, snapshot=self.session)
+        keyed = self.keying.key(units, snapshot=self.session)
         return _eligible(
             keyed.keys,
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -261,7 +281,7 @@ class Keys:
     def mutant_keys(
         self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-        keyed = keyed_units(units, snapshot=self.session)
+        keyed = self.keying.key(units, snapshot=self.session)
         return _eligible(
             keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -305,7 +325,7 @@ class CheckAnalysis:
     def static_unit_keys(
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[Unit, UnitKey]:
-        return unit_keys(FrozenList(units), snapshot=self.keys.session)
+        return self.keys.keying.key(units, snapshot=self.keys.session).keys
 
     def language_capability(
         self,

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from functools import partial
 from typing import Final
 lazy from collections.abc import Iterable
@@ -23,6 +24,7 @@ from librarian.core.packages import (
     PackageName,
 )
 from librarian.core.recordings import Recording
+from librarian.core.resync import resync_paths
 from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
@@ -221,6 +223,39 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(REPORT)
+
+
+def test_retargeting_an_unchanged_caller_replaces_both_directions(
+    tmp_path: Path,
+) -> None:
+    files = billing_files()
+    graph = _indexed(tmp_path, files)
+    before = graph.synced()
+    original = recorded_contents(files, repo_sources(files))
+    redirected = replace(CALLS, dst=AMOUNT)
+
+    def changed() -> IndexContents:
+        return replace(
+            original,
+            edges=FrozenList(
+                redirected if edge == CALLS else edge for edge in original.edges
+            ),
+        )
+
+    assert graph.load_index("redirected", contents=changed)
+    after = graph.synced()
+    assert after.files == before.files
+    assert resync_paths(before, after=after) == FrozenOrderedSet((REPORT.path,))
+    assert graph.edges_from(REPORT) == FrozenList((redirected,))
+    assert redirected in graph.edges_to(AMOUNT)
+    assert CALLS not in graph.edges_to(TOTAL)
+    assert graph.load_index(
+        RECORDED_STAMP,
+        contents=partial(recorded_contents, files, repo_sources(files)),
+    )
+    assert graph.synced() == before
+    assert graph.edges_from(REPORT) == FrozenList((CALLS,))
+    assert redirected not in graph.edges_to(AMOUNT)
 
 
 def test_a_refreshed_test_uses_the_fixture_its_parameter_names(

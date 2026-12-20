@@ -50,7 +50,7 @@ PYTHON_COMMANDS: Final = FrozenOrderedSet(
     )
     for lock in UvLockPresence
 )
-LOCAL_EXPRESSIONS: Final = FrozenOrderedSet((
+LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str]((
     "return_statement",
     "identifier",
     "attribute",
@@ -65,6 +65,19 @@ LOCAL_EXPRESSIONS: Final = FrozenOrderedSet((
     "false",
     "none",
 ))
+ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str]((
+    "argument_list",
+    "call",
+    "generator_expression",
+    "for_in_clause",
+    "if_clause",
+    "string",
+    "string_start",
+    "string_content",
+    "string_end",
+    "escape_sequence",
+    "interpolation",
+))
 
 
 def _ordinary_function(node: Node) -> bool:
@@ -78,17 +91,28 @@ def _ordinary_function(node: Node) -> bool:
     )
 
 
-def _single_return(node: Node) -> Node | None:
+def _local_expression(node: Node, *, allowed: OrderedSet[str]) -> bool:
+    return all(part.type in allowed for part in preorder(node) if part.is_named)
+
+
+def _return_edit(node: Node) -> Node | None:
     body = node.child_by_field_name(PYTHON.body_field)
-    if body is None or body.start_point.row != body.end_point.row:
+    if (
+        body is None
+        or not (last := next(reversed(body.named_children), None))
+        or last.type != "return_statement"
+        or last.start_point.row != last.end_point.row
+    ):
         return None
-    match body.named_children:
-        case [value] if value.type == "return_statement" and all(
-            part.type in LOCAL_EXPRESSIONS
-            for part in preorder(value)
-            if part.is_named
+    if _local_expression(last, allowed=LOCAL_EXPRESSIONS):
+        return last
+    match last.named_children:
+        case [call] if (
+            call.type == "call"
+            and (arguments := call.child_by_field_name("arguments"))
+            and _local_expression(arguments, allowed=ARGUMENT_EXPRESSIONS)
         ):
-            return value
+            return arguments
         case _:
             return None
 
@@ -98,8 +122,7 @@ def _surface(source: bytes) -> bytes:
     bodies = (
         (body.start_byte, body.end_byte)
         for node in root.named_children
-        if _ordinary_function(node)
-        and (body := _single_return(node)) is not None
+        if _ordinary_function(node) and (body := _return_edit(node)) is not None
     )
     boundaries = chain(((0, 0),), bodies, ((len(source), len(source)),))
     return b"".join(
@@ -143,7 +166,7 @@ def analysis_identity(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 1"),
+                ("format", b"librarian analysis 2"),
                 ("location", environment.location.encode()),
                 ("version", environment.version.encode()),
                 ("python", TYPED_PYTHON.encode()),

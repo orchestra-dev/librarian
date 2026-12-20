@@ -29,11 +29,12 @@ from librarian.core.hermetic import (
     uncontrolled,
 )
 from librarian.core.holds import (
+    NO_READ_VERSIONS,
     Aspect,
     Read,
     digested,
-    read_digests,
     unit_keyer,
+    versioned_reads,
 )
 from librarian.core.indexers import expected_index_input
 from librarian.core.probes import (
@@ -98,7 +99,7 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core.analyzers import AnalyzerSelection
-lazy from librarian.core.holds import UnitKeyer
+lazy from librarian.core.holds import ReadVersions, UnitKeyer
 lazy from librarian.core.keys import AnalyzerInputs, Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
@@ -773,6 +774,7 @@ class Keyed:
     digests: FrozenOrderedDict[Read | Lookup, Key]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
+    versions: ReadVersions = NO_READ_VERSIONS
 
 
 def _analyzer_scopes(
@@ -834,14 +836,21 @@ def read_plan(wanted: OrderedSet[Unit], *, snapshot: Snapshot) -> ReadPlan:
     )
 
 
-def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
+def keyed_units(
+    units: Iterable[Unit],
+    *,
+    snapshot: Snapshot,
+    previous: ReadVersions = NO_READ_VERSIONS,
+) -> Keyed:
     wanted = FrozenOrderedSet(units)
     plan = read_plan(wanted, snapshot=snapshot)
+    versioned = versioned_reads(
+        (read for read in plan.reads() if isinstance(read, Read)),
+        snapshot=snapshot,
+        previous=previous,
+    )
     digests = FrozenOrderedDict[Read | Lookup, Key]((
-        *read_digests(
-            (read for read in plan.reads() if isinstance(read, Read)),
-            snapshot=snapshot,
-        ).items(),
+        *versioned.digests.items(),
         *lookup_digests(
             (read for read in plan.reads() if not isinstance(read, Read)),
             snapshot=snapshot,
@@ -865,6 +874,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
         if test in tests
     )
     return Keyed(
+        versions=versioned.versions,
         plan=plan,
         digests=digests,
         tested=tested,
@@ -887,12 +897,6 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
             if unit in wanted
         ),
     )
-
-
-def unit_keys(
-    units: Iterable[Unit], *, snapshot: Snapshot
-) -> FrozenOrderedDict[Unit, UnitKey]:
-    return keyed_units(units, snapshot=snapshot).keys
 
 
 def execution_required(

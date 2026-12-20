@@ -52,7 +52,7 @@ from librarian.core.keys import (
     without_names,
 )
 from librarian.core.packages import NO_PACKAGES, PackageName
-from librarian.core.reaches import keyed_units, unit_keys
+from librarian.core.reaches import keyed_units
 from librarian.core.scip import index_meta
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract, signature_of
@@ -83,6 +83,7 @@ from tests.support import (
     source_of,
     symbol,
     tracked_file,
+    unit_keys,
     written,
 )
 lazy from librarian.core.capabilities import LanguageCapability, SourceEvidence
