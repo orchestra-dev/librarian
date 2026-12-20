@@ -1,3 +1,4 @@
+from dataclasses import replace
 from fcntl import LOCK_EX, flock
 from typing import Final
 lazy from collections.abc import Iterable
@@ -5,28 +6,71 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.incremental import (
+    AnalysisEnvironment,
+    analysis_identity,
+    covers_inputs,
+)
 from librarian.core.indexers import (
     RUST_SCIP,
     BuildSources,
     FailedBuild,
     IndexPlan,
     IndexSource,
+    detected,
+    given,
     indexer_pins,
     stale,
 )
 from librarian.core.scip import IndexMeta
-from librarian.shell.infrastructure.index import DependencyIndexes, IndexFiles
+from librarian.shell.infrastructure.index import (
+    AnalysisStore,
+    DependencyIndexes,
+    IndexFiles,
+)
 from tests.fakes import EMPTY_INDEX, CallLog, call
 
 BUILT: Final = IndexMeta(
     commit="abc", files=FrozenList(), commands=FrozenList(("index",))
 )
 FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
+ENVIRONMENT: Final = AnalysisEnvironment(
+    location="/repo", version="1", python=b"", mounted=b""
+)
+
+
+def test_a_missing_planned_source_does_not_match_an_empty_module() -> None:
+    plan = detected(FrozenList(("app.py",)), project="app")
+    missing = BuildSources(commit=None, sources=FrozenOrderedDict())
+    empty = replace(missing, sources=FrozenOrderedDict((("app.py", b""),)))
+    absent = analysis_identity(plan, taken=missing, environment=ENVIRONMENT)
+    present = analysis_identity(plan, taken=empty, environment=ENVIRONMENT)
+    assert absent is not None
+    assert present is not None
+    assert absent.context == present.context
+    assert absent.exact != present.exact
+    assert not covers_inputs(BUILT, plan=plan, taken=missing)
+
+
+def test_setup_and_index_commands_have_distinct_roles_in_the_identity() -> None:
+    taken = BuildSources(commit=None, sources=FrozenOrderedDict())
+    commands = given(("prepare", "index"), project="app")
+    setup = replace(
+        commands,
+        setup=FrozenList(("prepare",)),
+        commands=FrozenList(("index",)),
+    )
+    first = analysis_identity(commands, taken=taken, environment=ENVIRONMENT)
+    second = analysis_identity(setup, taken=taken, environment=ENVIRONMENT)
+    assert first is not None
+    assert second is not None
+    assert first.context != second.context
+    assert first.exact != second.exact
 
 
 def _files(tmp_path: Path) -> IndexFiles:
     return IndexFiles(
-        path=tmp_path / "index.scip",
+        store=AnalysisStore(path=tmp_path / "index.scip"),
         cache=DependencyIndexes(path=tmp_path / "deps"),
     )
 
@@ -105,7 +149,7 @@ def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
     def start_after_release() -> None:
         spawned.add("free")
 
-    with files.paths.lock_path.open("ab") as other:
+    with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
         assert not files.start(start_while_held)
     assert files.start(start_after_release)
@@ -127,7 +171,7 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     def snapshot() -> BuildSources:
         return BuildSources(commit="abc", sources=FrozenOrderedDict())
 
-    with files.paths.lock_path.open("ab") as other:
+    with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
         assert (
             files.build(

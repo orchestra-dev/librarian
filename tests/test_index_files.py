@@ -13,6 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
 
+from librarian.core.digests import content_digest
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
     PYTHON_ENVIRONMENT,
@@ -22,6 +23,7 @@ from librarian.core.indexers import (
     BuildSources,
     FailedBuild,
     IndexPlan,
+    InferredTsconfig,
     JavaScript,
     PythonSearchPath,
     PythonSourcePath,
@@ -41,13 +43,19 @@ from librarian.core.scip import (
     index_meta,
 )
 from librarian.shell import version
+from librarian.shell.index_wire import (
+    META,
+    wire_index_meta,
+)
 from librarian.shell.infrastructure.index import (
     CONFIG,
     ENVIRONMENT,
     NPM_BIN,
     PACKAGES,
     REBUILD,
+    RETAINED,
     TSCONFIG_FILE,
+    AnalysisStore,
     DependencyIndexes,
     Detached,
     IndexFiles,
@@ -160,7 +168,7 @@ def _files(tmp_path: Path) -> IndexFiles:
     output = tmp_path / "out"
     output.mkdir(exist_ok=True)
     return IndexFiles(
-        path=output / "index.scip",
+        store=AnalysisStore(path=output / "index.scip"),
         cache=DependencyIndexes(path=tmp_path / "deps"),
     )
 
@@ -246,7 +254,7 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     default = IndexFiles.beside(database, override=None, cache=cache)
     documents = database.with_suffix(".scip-documents.db")
     assert default == IndexFiles(
-        path=tmp_path / "db" / "index.scip",
+        store=AnalysisStore(path=tmp_path / "db" / "index.scip"),
         cache=shared,
         documents_db=documents,
     )
@@ -255,7 +263,10 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
         database, override=str(tmp_path / "x.scip"), cache=cache
     )
     assert chosen == IndexFiles(
-        path=tmp_path / "x.scip", cache=shared, documents_db=documents
+        store=AnalysisStore(path=tmp_path / "x.scip"),
+        supplied=tmp_path / "x.scip",
+        cache=shared,
+        documents_db=documents,
     )
     assert ProcessIndexer.beside(
         database, installs=cache, venv=Path(VENV)
@@ -270,109 +281,111 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
 def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
     out = tmp_path / "out"
-    assert files.paths.meta_path == out / "index.scip.json"
-    assert files.paths.lock_path == out / "index.scip.lock"
-    assert files.paths.log_path == out / "index.scip.log"
+    assert (
+        files.store.catalog_path == out / "index.scip.analyses" / "catalog.json"
+    )
+    assert files.store.lock_path == out / "index.scip.lock"
+    assert files.store.log_path == out / "index.scip.log"
+
+
+def _published(files: IndexFiles) -> Path:
+    analysis = files.store.current()
+    assert analysis is not None
+    return files.store.directory / f"{analysis.entry.generation}.scip"
+
+
+def _publish(files: IndexFiles, data: bytes) -> IndexMeta:
+    meta = index_meta(
+        "abc",
+        commands=FrozenList(),
+        sources=FrozenOrderedDict((
+            ("billing.py", BILLING.encode()),
+            ("caller.py", CALLER.encode()),
+        )),
+        data=data,
+    )
+    staging = files.store.path.with_suffix(".tmp")
+    _ = staging.write_bytes(data)
+    files.store.publish(
+        staging,
+        identity=content_digest(data),
+        meta=meta,
+        dependencies=FrozenList(),
+    )
+    return meta
 
 
 def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    assert (files.stamp(), files.built()) == (NO_INDEX, None)
-    assert files.meta() == NO_CONTENTS.meta
-    meta = files.write_meta(
-        index_meta(
-            "abc",
-            commands=FrozenList(),
-            sources=FrozenOrderedDict((("billing.py", b"x = 1\n"),)),
-            data=billing_index(),
-        )
-    )
-    assert meta.commit == "abc"
-    assert (files.stamp(), files.built()) == (NO_INDEX, None)
-    _ = files.path.write_bytes(billing_index())
-    assert files.stamp() != NO_INDEX
-    assert files.meta() == meta
+    assert (files.view().stamp, files.built()) == (NO_INDEX, None)
+    meta = _publish(files, billing_index())
+    assert files.view().stamp != NO_INDEX
     assert files.built() == meta
+    _published(files).unlink()
+    assert (files.view().stamp, files.built()) == (NO_INDEX, None)
 
 
 def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    _ = files.path.write_bytes(billing_index())
-    data = _stored_meta()
-    _ = files.paths.meta_path.write_bytes(data)
+    _ = _publish(files, billing_index())
     original = files.built()
     assert original is not None
-    assert files.meta() is original
-    assert _files(tmp_path).meta() is not original
-
-    before = files.stamp()
-    stamp = files.paths.meta_path.stat()
+    assert files.built() is original
+    assert _files(tmp_path).built() is not original
+    path = _published(files).with_suffix(".json")
+    stamp = path.stat()
     replacement = tmp_path / "new-meta"
-    _ = replacement.write_bytes(data.replace(b'"abc"', b'"xyz"', 1))
+    _ = replacement.write_bytes(
+        path.read_bytes().replace(b"billing", b"missing", 1)
+    )
     utime(replacement, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-    _ = replacement.replace(files.paths.meta_path)
-    changed = files.built()
-    assert changed is not None
-    assert changed.commit == "xyz"
-    assert files.stamp() != before
+    _ = replacement.replace(path)
+    assert files.built() is None
+    assert files.view().stamp == NO_INDEX
+    assert files.view().contents() == NO_CONTENTS
 
 
 def test_a_reader_recovers_after_metadata_damage_or_removal(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    _ = files.path.write_bytes(billing_index())
-    data = _stored_meta()
-    _ = files.paths.meta_path.write_bytes(data)
-    original = files.built()
-    assert original is not None
-    _ = files.paths.meta_path.write_bytes(b"broken")
+    original = _publish(files, billing_index())
+    path = _published(files).with_suffix(".json")
+    data = path.read_bytes()
+    _ = path.write_bytes(b"broken")
     assert files.built() is None
-    files.paths.meta_path.unlink()
+    path.unlink()
     assert files.built() is None
-    _ = files.paths.meta_path.write_bytes(data)
+    _ = path.write_bytes(data)
     assert files.built() == original
 
 
-def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
-    files = _files(tmp_path)
-    _ = files.path.write_bytes(billing_index())
-    meta = files.write_meta(
-        index_meta(
-            "abc",
-            commands=FrozenList(("index",)),
-            sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
-            data=billing_index(),
-        )
+def test_meta_is_written_in_its_stored_format() -> None:
+    meta = index_meta(
+        "abc",
+        commands=FrozenList(("index",)),
+        sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
+        data=billing_index(),
     )
-    assert files.paths.meta_path.read_bytes() == _stored_meta()
-    assert files.meta() == meta
+    assert META.dump_json(wire_index_meta(meta)) == _stored_meta()
+    assert META.validate_json(_stored_meta()).meta == meta
 
 
-def test_meta_that_does_not_decode_counts_as_no_index(tmp_path: Path) -> None:
+def test_a_broken_catalog_counts_as_no_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    _ = files.path.write_bytes(billing_index())
-    _ = files.paths.meta_path.write_bytes(b'{"commit": "abc", "files": []}')
+    _ = _publish(files, billing_index())
+    _ = files.store.catalog_path.write_bytes(
+        b'{"commit": "abc", "recent": [1]}'
+    )
     assert files.built() is None
-    assert files.meta() == NO_CONTENTS.meta
+    assert files.view().contents() == NO_CONTENTS
 
 
 def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    assert files.contents() == NO_CONTENTS
-    _ = files.path.write_bytes(billing_index())
-    meta = files.write_meta(
-        index_meta(
-            "abc",
-            commands=FrozenList(),
-            sources=FrozenOrderedDict((
-                ("billing.py", BILLING.encode()),
-                ("caller.py", CALLER.encode()),
-            )),
-            data=billing_index(),
-        )
-    )
-    contents = files.contents()
+    assert files.view().contents() == NO_CONTENTS
+    meta = _publish(files, billing_index())
+    contents = files.view().contents()
     assert contents.meta == meta
     assert contents.edges
 
@@ -380,23 +393,23 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
 def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     database = tmp_path / "documents.db"
     files = replace(_files(tmp_path), documents_db=database)
-    _ = files.path.write_bytes(ONE)
+    _ = _publish(files, ONE)
     log = CallLog()
 
     def decode(raw: bytes) -> Decoded[Document]:
         log.add("decode", raw)
         return document(raw)
 
-    _ = files.contents(decode=decode)
-    _ = files.path.write_bytes(ONE + TWO)
+    _ = files.view(decode=decode).contents()
+    _ = _publish(files, ONE + TWO)
     assert (
-        files.contents(decode=decode)
-        == replace(files, documents_db=None).contents()
+        files.view(decode=decode).contents()
+        == replace(files, documents_db=None).view().contents()
     )
-    _ = files.path.write_bytes(TWO)
-    _ = files.contents(decode=decode)
-    _ = files.path.write_bytes(ONE)
-    _ = files.contents(decode=decode)
+    _ = _publish(files, TWO)
+    _ = files.view(decode=decode).contents()
+    _ = _publish(files, ONE)
+    _ = files.view(decode=decode).contents()
     assert log.calls == FrozenList((
         call("decode", field_bytes(1, b"one.py")),
         call("decode", field_bytes(1, b"two.py")),
@@ -409,12 +422,15 @@ def test_reloading_leaves_an_older_readers_documents_intact(
 ) -> None:
     database = tmp_path / "documents.db"
     files = replace(_files(tmp_path), documents_db=database)
-    _ = files.path.write_bytes(ONE)
+    _ = _publish(files, ONE)
     with connect(database) as old:
         _ = old.executescript(
             "CREATE TABLE scip_documents_v1 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL); INSERT INTO scip_documents_v1 VALUES (X'01', X'02');"
         )
-        assert files.contents() == replace(files, documents_db=None).contents()
+        assert (
+            files.view().contents()
+            == replace(files, documents_db=None).view().contents()
+        )
         assert old.execute(
             "SELECT digest, payload FROM scip_documents_v1"
         ).fetchall() == [(b"\x01", b"\x02")]
@@ -427,7 +443,10 @@ def test_a_valid_scip_override_can_use_the_document_cache_filename(
     chosen = database.with_suffix(".scip-documents.db")
     _ = chosen.write_bytes(billing_index())
     files = IndexFiles.beside(database, override=str(chosen), cache=tmp_path)
-    assert files.contents() == replace(files, documents_db=None).contents()
+    assert (
+        files.view().contents()
+        == replace(files, documents_db=None).view().contents()
+    )
     assert chosen.read_bytes() == billing_index()
 
 
@@ -435,16 +454,19 @@ def test_an_unreadable_document_cache_still_loads_the_index(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    _ = files.path.write_bytes(billing_index())
+    _ = _publish(files, billing_index())
     database = tmp_path / "damaged.db"
     _ = database.write_bytes(b"invalid SQLite database")
-    assert replace(files, documents_db=database).contents() == files.contents()
+    assert (
+        replace(files, documents_db=database).view().contents()
+        == files.view().contents()
+    )
 
 
 def test_a_held_lock_is_busy(tmp_path: Path) -> None:
     files = _files(tmp_path)
     assert not files.busy()
-    with files.paths.lock_path.open("ab") as other:
+    with files.store.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
         assert files.busy()
     assert not files.busy()
@@ -479,12 +501,10 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     )
     assert meta is not None
     assert files.built() == meta
-    assert files.path.read_bytes() == ONE + TWO
+    assert _published(files).read_bytes() == ONE + TWO
     assert _all_started(starter)
-    assert sorted(path.name for path in files.path.parent.iterdir()) == [
-        "index.scip",
-        "index.scip.deps.json",
-        "index.scip.json",
+    assert sorted(path.name for path in files.store.path.parent.iterdir()) == [
+        "index.scip.analyses",
         "index.scip.lock",
     ]
     assert not files.busy()
@@ -554,6 +574,37 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     )
 
 
+def test_search_path_changes_rebuild_even_without_mounted_dependencies(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    chosen = replace(
+        _plan("index --output {output}"), environment="environment"
+    )
+    for directory, data in (("first", ONE), ("second", TWO)):
+        environment = PythonEnvironment(
+            paths=FrozenList((str(root / directory),)), packages=FrozenList()
+        )
+        starter = _starter(
+            tmp_path,
+            FrozenOrderedDict((
+                (
+                    _process(root, "environment", output=ProcessOutput.CAPTURE),
+                    Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
+                ),
+                (_process(root, "index", OUTPUT, _part(0)), Reply(output=data)),
+            )),
+        )
+        _ = files.build(
+            root,
+            plan=chosen,
+            indexer=_indexer(tmp_path, starter),
+            snapshot=_no_sources,
+        )
+        assert _published(files).read_bytes() == data
+
+
 def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
     tmp_path: Path,
 ) -> None:
@@ -568,7 +619,7 @@ def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
     assert built == files.built()
     assert built is not None
     assert not starter.journal.exists()
-    assert files.path.read_bytes() == b""
+    assert _published(files).read_bytes() == b""
 
 
 def _failing(process: Process) -> str:
@@ -598,14 +649,14 @@ def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
     )
     assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
     assert files.last_build() == failed
-    assert not files.path.exists()
+    assert files.built() is None
 
 
 def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    _ = files.path.write_bytes(ONE)
+    _ = _publish(files, ONE)
     failed = files.build(
         _project(tmp_path),
         plan=_plan("index --output {output}"),
@@ -613,11 +664,10 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
         snapshot=_no_sources,
     )
     assert isinstance(failed, FailedBuild)
-    assert files.path.read_bytes() == ONE
-    assert sorted(files.path.parent.iterdir()) == sorted((
-        files.path,
-        files.paths.failed_path,
-        files.paths.lock_path,
+    assert _published(files).read_bytes() == ONE
+    assert sorted(files.store.path.parent.iterdir()) == sorted((
+        files.store.directory,
+        files.store.lock_path,
     ))
 
 
@@ -646,13 +696,13 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
         snapshot=_no_sources,
     )
     assert files.last_build() == meta == files.built()
-    assert not files.paths.failed_path.exists()
+    assert files.store.catalog().failed is None
 
 
 @final
 @record
 class EditingIndex:
-    dependency_environment = staticmethod(fixture_environment)
+    prepare = staticmethod(fixture_environment)
 
     source: Path
 
@@ -712,7 +762,7 @@ def test_a_build_records_the_sources_taken_before_it_ran(
 
 @final
 class CountingIndex:
-    dependency_environment = staticmethod(fixture_environment)
+    prepare = staticmethod(fixture_environment)
 
     def __init__(self) -> None:
         self.log = CallLog()
@@ -736,7 +786,7 @@ class CountingIndex:
 @final
 @record
 class ReportingIndex:
-    dependency_environment = staticmethod(fixture_environment)
+    prepare = staticmethod(fixture_environment)
 
     reporting: str
     dependencies: bytes = b""
@@ -820,13 +870,13 @@ def test_a_build_with_no_indexed_source_changed_starts_no_indexer(
     root = _billing_project(tmp_path)
     indexer = CountingIndex()
     first = _rebuilt(files, root, indexer=indexer)
-    contents = files.contents()
+    contents = files.view().contents()
     repeated = FrozenList(
         _rebuilt(files, root, indexer=indexer) for _ in range(3)
     )
     assert indexer.starts() == 1
     assert repeated == FrozenList((first, first, first))
-    assert files.contents() == contents
+    assert files.view().contents() == contents
 
 
 def test_a_changed_source_rebuilds_the_index(tmp_path: Path) -> None:
@@ -850,13 +900,22 @@ UI: Final = doc("ui.ts")
 
 @final
 class ShopIndex:
-    dependency_environment = staticmethod(fixture_environment)
+    prepare = staticmethod(fixture_environment)
 
     def __init__(self, *, partial_output: bytes | None = None) -> None:
         self.log = CallLog()
         self.partial_output = partial_output
 
-    def index(self, root: Path, /, *, output: Path, plan: IndexPlan) -> None:
+    def index(
+        self,
+        root: Path,
+        /,
+        *,
+        output: Path,
+        plan: IndexPlan,
+        prepared: PythonEnvironment | None,
+    ) -> None:
+        _ = prepared
         self.log.add("index", plan.python_files, plan.commands)
         item = (
             doc("item.py", occ("local 0", Range(line=1, start=11, end=12)))
@@ -890,15 +949,164 @@ def _shop_build(
     files: IndexFiles,
     indexer: ShopIndex,
     chosen: IndexPlan = SHOP,
+    commit: str = "abc",
 ) -> IndexMeta:
     result = files.build(
         root,
         indexer=indexer,
         plan=chosen,
-        snapshot=partial(_taken, root, "item.py", "use.py", "ui.ts"),
+        snapshot=partial(
+            _at_commit, root, "item.py", "use.py", "ui.ts", commit=commit
+        ),
     )
     assert isinstance(result, IndexMeta)
     return result
+
+
+def test_a_revert_selects_the_retained_analysis_at_the_new_commit(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    original = _shop_build(root, files=files, indexer=indexer)
+    stamp = files.view().stamp
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    edited = _shop_build(root, files=files, indexer=indexer)
+    assert edited.data != original.data
+    assert files.view().stamp != stamp
+    _ = (root / "item.py").write_text(PRICE)
+    reopened = _files(tmp_path)
+    restored = _shop_build(root, files=reopened, indexer=indexer, commit="def")
+    assert len(indexer.log.calls) == REBUILT
+    assert restored == files.built() == replace(original, commit="def")
+    assert files.view().stamp == stamp
+    fresh = _files(root)
+    assert (
+        _shop_build(root, files=fresh, indexer=ShopIndex(), commit="def")
+        == restored
+    )
+    assert reopened.view().contents() == fresh.view().contents()
+
+
+def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    original = _shop_build(root, files=files, indexer=indexer)
+    view = files.view()
+    first = _published(files)
+    for number in range(RETAINED):
+        _ = _shop_build(
+            root,
+            files=files,
+            indexer=indexer,
+            chosen=replace(SHOP, project=f"shop-{number}"),
+        )
+    assert not first.exists()
+    assert not first.with_suffix(".json").exists()
+    assert len(files.store.catalog().recent) == RETAINED
+    assert view.contents().meta == original
+    assert view.stamp != files.view().stamp
+    assert _shop_build(root, files=files, indexer=indexer) == original
+    assert len(indexer.log.calls) == RETAINED + REBUILT
+
+
+@pytest.mark.parametrize("suffix", FrozenList((".scip", ".json")))
+def test_a_damaged_retained_analysis_cannot_replace_the_current_one(
+    tmp_path: Path, suffix: str
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    original = _shop_build(root, files=files, indexer=indexer)
+    path = _published(files).with_suffix(suffix)
+    other = replace(SHOP, project="other")
+    changed = _shop_build(root, files=files, indexer=indexer, chosen=other)
+    _ = path.write_bytes(b"damaged")
+    assert files.built() == changed
+    assert _shop_build(root, files=files, indexer=indexer) == original
+    assert files.built() == original
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full, full))
+
+
+def test_interrupted_publication_keeps_the_previous_selection(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    original = _shop_build(root, files=files, indexer=indexer)
+    other = replace(SHOP, project="other")
+    separate = _files(root)
+    _ = _shop_build(root, files=separate, indexer=indexer, chosen=other)
+    orphan = files.store.directory / _published(separate).name
+    blocked = orphan.with_suffix(".json")
+    blocked.mkdir()
+    failed = files.build(
+        root,
+        plan=other,
+        indexer=indexer,
+        snapshot=partial(_taken, root, "item.py", "use.py", "ui.ts"),
+    )
+    assert isinstance(failed, FailedBuild)
+    assert orphan.exists()
+    assert _files(tmp_path).built() == original
+    blocked.rmdir()
+    assert _shop_build(root, files=files, indexer=indexer) == original
+    assert not orphan.exists()
+    assert files.last_build() == original
+
+
+def test_an_unreported_python_source_prevents_an_exact_hit(
+    tmp_path: Path,
+) -> None:
+    root = _billing_project(tmp_path)
+    files = _files(tmp_path)
+    indexer = CountingIndex()
+    _ = (root / "other.py").write_text("import billing\n")
+    paths = FrozenList(("billing.py", "other.py"))
+    for _ in range(REBUILT):
+        _ = files.build(
+            root,
+            plan=detected(paths, project="billing"),
+            indexer=indexer,
+            snapshot=partial(_taken, root, *paths),
+        )
+    assert indexer.starts() == REBUILT
+
+
+def test_unpinned_commands_cannot_restore_an_older_analysis(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _billing_project(tmp_path)
+    indexer = CountingIndex()
+    commands = ("index", "index@2", "index")
+    for command in commands:
+        _ = _rebuilt(files, root, indexer=indexer, chosen=_plan(command))
+    assert indexer.starts() == len(commands)
+
+
+def test_inferred_javascript_support_changes_the_analysis(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    _shop(root)
+    files = _files(tmp_path)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    changed = replace(
+        SHOP, tsconfig=InferredTsconfig(allow_js=JavaScript.ALLOWED)
+    )
+    _ = _shop_build(root, files=files, indexer=indexer, chosen=changed)
+    full = call("index", SHOP.python_files, SHOP.commands)
+    assert indexer.log.calls == FrozenList((full, full))
 
 
 def test_a_typed_return_edit_only_reindexes_its_python_document(
@@ -922,8 +1130,8 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
     assert first.files != second.files
     fresh = _files(root)
     assert _shop_build(root, files=fresh, indexer=ShopIndex()) == second
-    assert files.path.read_bytes() == fresh.path.read_bytes()
-    assert files.contents() == fresh.contents()
+    assert _published(files).read_bytes() == _published(fresh).read_bytes()
+    assert files.view().contents() == fresh.view().contents()
 
 
 @pytest.mark.parametrize(
@@ -1047,7 +1255,7 @@ def test_an_unusable_partial_index_falls_back_to_a_full_build(
     ))
     fresh = _files(root)
     assert _shop_build(root, files=fresh, indexer=ShopIndex()) == updated
-    assert files.path.read_bytes() == fresh.path.read_bytes()
+    assert _published(files).read_bytes() == _published(fresh).read_bytes()
 
 
 def test_a_replaced_index_cannot_supply_documents_for_a_body_edit(
@@ -1058,12 +1266,12 @@ def test_a_replaced_index_cannot_supply_documents_for_a_body_edit(
     _shop(root)
     indexer = ShopIndex()
     _ = _shop_build(root, files=files, indexer=indexer)
-    _ = files.path.write_bytes(index(USE, doc("item.py")))
+    _ = _published(files).write_bytes(index(USE, doc("item.py")))
     _ = (root / "item.py").write_text(DISCOUNTED)
     _ = _shop_build(root, files=files, indexer=indexer)
     full = call("index", SHOP.python_files, SHOP.commands)
     assert indexer.log.calls == FrozenList((full, full))
-    assert files.path.read_bytes().endswith(index(UI))
+    assert _published(files).read_bytes().endswith(index(UI))
 
 
 def test_unedited_sources_cannot_keep_a_replaced_index(tmp_path: Path) -> None:
@@ -1071,18 +1279,19 @@ def test_unedited_sources_cannot_keep_a_replaced_index(tmp_path: Path) -> None:
     root = _billing_project(tmp_path)
     indexer = CountingIndex()
     original = _rebuilt(files, root, indexer=indexer)
-    stamp = files.stamp()
-    stat = files.path.stat()
+    stamp = files.view().stamp
+    path = _published(files)
+    stat = path.stat()
     replacement = tmp_path / "other-index"
     _ = replacement.write_bytes(billing_index().replace(b"caller", b"absent"))
     utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    _ = replacement.replace(files.path)
-    assert files.stamp() != stamp
+    _ = replacement.replace(path)
+    assert files.view().stamp != stamp
     assert files.built() is None
-    assert files.contents() == NO_CONTENTS
+    assert files.view().contents() == NO_CONTENTS
     assert _rebuilt(files, root, indexer=indexer) == original
     assert indexer.starts() == REBUILT
-    assert files.path.read_bytes() == billing_index()
+    assert _published(files).read_bytes() == billing_index()
 
 
 def test_touching_a_source_without_changing_it_keeps_the_index(
@@ -1111,7 +1320,7 @@ def test_a_missing_index_file_is_rebuilt(tmp_path: Path) -> None:
     root = _billing_project(tmp_path)
     indexer = CountingIndex()
     _ = _rebuilt(files, root, indexer=indexer)
-    files.path.unlink()
+    _published(files).unlink()
     _ = _rebuilt(files, root, indexer=indexer)
     assert indexer.starts() == REBUILT
 
@@ -1143,7 +1352,7 @@ def _built(
         snapshot=_no_sources,
     )
     assert _all_started(starter)
-    return files.path.read_bytes()
+    return _published(files).read_bytes()
 
 
 def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
@@ -1341,7 +1550,7 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
         ),
         FailedBuild,
     )
-    assert not files.path.exists()
+    assert files.built() is None
 
 
 def test_a_rebuild_launches_the_rebuild_module_with_its_log(
@@ -1353,7 +1562,7 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
     launcher = FakeLauncher(
         expected=Detached(
             arguments=FrozenList((executable, "-m", REBUILD, str(root))),
-            log=files.paths.log_path,
+            log=files.store.log_path,
         ),
         marker=marker,
     )

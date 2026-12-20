@@ -37,11 +37,11 @@ class MeasuredApplication:
 
     def build_index(self) -> IndexPlan:
         started = monotonic()
-        before = self.application.index.stamp()
+        before = self.application.index.view().stamp
         plan = self.application.build_index()
         self.index_refresh = (
             IndexRefresh.PERFORMED
-            if self.application.index.stamp() != before
+            if self.application.index.view().stamp != before
             else IndexRefresh.UNCHANGED
         )
         self.index_seconds = monotonic() - started

@@ -64,6 +64,7 @@ from librarian.core.tree import (
 from librarian.shell.application import Notification
 from librarian.shell.infrastructure.index import (
     NO_ENVIRONMENT,
+    IndexView,
     PythonEnvironment,
 )
 from librarian.shell.infrastructure.notes import OutcomeValues
@@ -953,7 +954,10 @@ class FakeGraph:
         return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
-def fixture_environment(_root: Path, /) -> PythonEnvironment:
+def fixture_environment(
+    _root: Path, /, *, plan: IndexPlan
+) -> PythonEnvironment:
+    _ = plan
     return NO_ENVIRONMENT
 
 
@@ -961,7 +965,7 @@ def fixture_environment(_root: Path, /) -> PythonEnvironment:
 @record
 class RecordedIndex:
     data: bytes
-    dependency_environment = staticmethod(fixture_environment)
+    prepare = staticmethod(fixture_environment)
 
     def index(
         self, _root: Path, /, *, output: Path, **_options: object
@@ -993,8 +997,12 @@ class FakeIndex:
     mounted: FrozenList[Dependency] = field(default_factory=FrozenList)
     indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
 
-    def stamp(self) -> str:
-        return self.stamped
+    def view(self) -> IndexView:
+        return IndexView(
+            stamp=self.stamped,
+            dependencies=self.mounted,
+            contents=self.contents,
+        )
 
     def mounted_dependencies(self) -> Iterator[Dependency]:
         return iter(self.mounted)

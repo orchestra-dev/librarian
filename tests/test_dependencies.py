@@ -34,9 +34,16 @@ from librarian.core.dependencies import (
 from librarian.core.edges import ALL_KINDS
 from librarian.core.hermetic import EnvironmentFailed, TreeRun
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
-from librarian.core.keys import NO_VERSIONS, Snapshot, Unlocked, Version
+from librarian.core.keys import (
+    NO_VERSIONS,
+    IndexBehind,
+    Snapshot,
+    Unlocked,
+    Version,
+)
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
+from librarian.core.probes import Probe, lookup_presences
 from librarian.core.python_bindings import ModuleName
 from librarian.core.scip import index_meta
 from librarian.core.selection import (
@@ -56,16 +63,15 @@ from librarian.core.symbols import QualName, parse_qualname
 from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
-from librarian.shell.application import Librarian
+from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.environment import LockMarkerError, applying
+from librarian.shell.index_wire import META, wire_index_meta
 from librarian.shell.infrastructure.index import (
     DEPENDENCY_CACHE,
-    META,
     META_FILE,
     NO_ENVIRONMENT,
     Package,
     PythonEnvironment,
-    wire_index_meta,
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
@@ -84,6 +90,7 @@ from tests.support import (
     tracked_file,
     write_file,
 )
+lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.shell.infrastructure.shared.processes import Process
@@ -219,7 +226,8 @@ class DependencyIndexer:
             1 for each in self.log.calls if each.method == "index_dependency"
         )
 
-    def dependency_environment(self, _root: Path, /) -> PythonEnvironment:
+    def prepare(self, _root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
+        _ = plan
         return self.environment
 
     def index_dependency(
@@ -747,10 +755,14 @@ def test_a_rebuilt_dependency_index_reloads_the_checkouts_graph(
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
     root = _repo(tmp_path / "a")
-    stamp = _opened(root, cache=cache, indexer=indexer).index.stamp()
-    assert _opened(root, cache=cache, indexer=indexer).index.stamp() == stamp
+    stamp = _opened(root, cache=cache, indexer=indexer).index.view().stamp
+    assert (
+        _opened(root, cache=cache, indexer=indexer).index.view().stamp == stamp
+    )
     _outdated(cache)
-    assert _opened(root, cache=cache, indexer=indexer).index.stamp() != stamp
+    assert (
+        _opened(root, cache=cache, indexer=indexer).index.view().stamp != stamp
+    )
 
 
 def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
@@ -760,13 +772,13 @@ def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
     cache = tmp_path / "cache"
     root = _repo(tmp_path / "a")
     found = _opened(root, cache=cache, indexer=indexer)
-    stamp = found.index.stamp()
+    stamp = found.index.view().stamp
     (meta,) = cache.rglob(META_FILE)
     data = meta.with_suffix("")
     stat = data.stat()
     _ = data.write_bytes(STD_INDEX.replace(b"base.py", b"lost.py"))
     utime(data, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert found.index.stamp() != stamp
+    assert found.index.view().stamp != stamp
     assert isinstance(found.keys(), DependencyUnindexed)
     assert MOUNTED_LIST in _uses(MAKE, snapshot=_snapshot(found))
     assert indexer.dependency_runs() == TWO
@@ -834,6 +846,82 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     assert indexer.dependency_runs() == TWO
     assert after_make != make
     assert after_other == other
+
+
+def _detected(
+    root: Path, *, state: Path, indexer: DependencyIndexer
+) -> Librarian:
+    found = Librarian.at(
+        root,
+        environment=FrozenOrderedDict[str, str]((
+            (CACHE_ENV, str(state / "cache")),
+            (DB_ENV, str(state / "graph.db")),
+        )),
+    )
+    assert found is not None
+    return replace(found, indexer=indexer)
+
+
+def test_restoring_dependency_bytes_recovers_the_clean_graph_and_keys(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    state = tmp_path / "state"
+    found = _detected(root, state=state, indexer=indexer)
+    before = _snapshot(found)
+    write_file(root, f"{SITE}/{BASE_FILE}", CHANGED_BASE)
+    assert _keys(_snapshot(found)) != _keys(before)
+    write_file(root, f"{SITE}/{BASE_FILE}", BASE_MODULE)
+    reopened = _detected(root, state=state, indexer=indexer)
+    restored = _snapshot(reopened)
+    assert (indexer.index_runs(), indexer.dependency_runs()) == (TWO, TWO)
+    fresh = _detected(
+        root, state=tmp_path / "fresh", indexer=DependencyIndexer()
+    )
+    clean = _snapshot(fresh)
+    assert restored.graph == clean.graph
+    assert (
+        reopened.index.view().contents().edges
+        == fresh.index.view().contents().edges
+    )
+    assert _keys(restored) == _keys(clean) == _keys(before)
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
+    refused = reopened.keys()
+    assert isinstance(refused, Reinstalled)
+    assert fresh.keys() == refused
+
+
+def test_a_new_shadow_module_prevents_restoration_until_it_is_removed(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    found = _detected(root, state=tmp_path / "state", indexer=indexer)
+    original = _snapshot(found)
+    write_file(root, "std.py", "value = 1\n")
+    stage(root)
+    commit(root, "shadow std")
+    _ = found.build_index()
+    assert indexer.index_runs() == TWO
+    assert found.keys() == IndexBehind(paths=FrozenList((repo_path("std.py"),)))
+    (root / "std.py").unlink()
+    stage(root)
+    commit(root, "remove shadow")
+    restored = _snapshot(found)
+    assert indexer.index_runs() == TWO
+    clean = _snapshot(
+        _detected(root, state=tmp_path / "fresh", indexer=DependencyIndexer())
+    )
+    probes = FrozenList((
+        Probe(
+            paths=FrozenOrderedSet((repo_path("app.py"), repo_path("std.py")))
+        ),
+    ))
+    assert lookup_presences(probes, snapshot=restored) == lookup_presences(
+        probes, snapshot=clean
+    )
+    assert _keys(restored) == _keys(clean) == _keys(original)
 
 
 def test_a_run_requires_the_dependency_files_used_to_key_it(

@@ -170,6 +170,7 @@ from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import (
     Indexer,
     IndexFiles,
+    IndexView,
     ProcessIndexer,
     dependency_cache,
     indexer_cache,
@@ -498,7 +499,7 @@ class SymbolGraph(Protocol):
 
 
 class Index(Protocol):
-    def stamp(self) -> str: ...
+    def view(self) -> IndexView: ...
 
     def mounted_dependencies(self) -> Iterator[Dependency]: ...
 
@@ -509,8 +510,6 @@ class Index(Protocol):
     def built(self) -> IndexMeta | None: ...
 
     def last_build(self) -> Build | None: ...
-
-    def contents(self) -> IndexContents: ...
 
     def rebuild(self, root: Path, /) -> bool: ...
 
@@ -766,10 +765,10 @@ class Librarian:
         )
 
     def _refreshed(self, status: WorktreeStatus) -> Refresh:
-        stamp = self.index.stamp()
-        reindexed = self.graph.load_index(stamp, contents=self.index.contents)
+        view = self.index.view()
+        reindexed = self.graph.load_index(view.stamp, contents=view.contents)
         checkout = self.checkout
-        mounted = InstalledFiles(self.index.mounted_dependencies())
+        mounted = InstalledFiles(view.dependencies)
         paths = checkout.tracked_files(status=status)
         tracked = checkout.stats(graphed(paths))
         present = FrozenOrderedDict(

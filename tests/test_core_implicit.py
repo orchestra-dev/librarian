@@ -52,7 +52,10 @@ from librarian.core.scip import (
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId
-from librarian.shell.infrastructure.index import WireDispatch, wire_dispatch
+from librarian.shell.index_wire import (
+    WireDispatch,
+    wire_dispatch,
+)
 from tests.support import class_named, function_named, repo_path, symbols
 
 
