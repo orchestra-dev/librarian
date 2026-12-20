@@ -96,7 +96,7 @@ def test_roles_mark_a_definition_apart_from_an_import() -> None:
     assert not found.is_import
 
 
-def test_a_legacy_packed_range_on_one_line() -> None:
+def test_a_packed_range_on_one_line() -> None:
     found = unwrapped(
         occurrence(field_bytes(1, varint(4) + varint(2) + varint(9)))
     )
@@ -106,7 +106,7 @@ def test_a_legacy_packed_range_on_one_line() -> None:
     )
 
 
-def test_a_legacy_packed_range_over_lines() -> None:
+def test_a_packed_range_over_lines() -> None:
     data = field_bytes(1, varint(4) + varint(2) + varint(6) + varint(1))
     found = unwrapped(occurrence(data))
     assert (found.start, found.end) == (
@@ -115,7 +115,7 @@ def test_a_legacy_packed_range_over_lines() -> None:
     )
 
 
-def test_a_legacy_range_of_loose_ints() -> None:
+def test_a_numeric_range_of_loose_ints() -> None:
     data = field_int(1, 4) + field_int(1, 2) + field_int(1, 9)
     found = unwrapped(occurrence(data))
     assert (found.start, found.end) == (
@@ -124,7 +124,7 @@ def test_a_legacy_range_of_loose_ints() -> None:
     )
 
 
-def test_a_legacy_range_joins_packed_then_loose_values() -> None:
+def test_a_numeric_range_joins_packed_then_loose_values() -> None:
     data = field_bytes(1, varint(4) + varint(2)) + field_int(1, 9)
     found = unwrapped(occurrence(data))
     assert (found.start, found.end) == (
@@ -133,7 +133,7 @@ def test_a_legacy_range_joins_packed_then_loose_values() -> None:
     )
 
 
-def test_a_legacy_range_reads_negative_int32() -> None:
+def test_a_numeric_range_reads_negative_int32() -> None:
     data = field_bytes(1, varint(4) + varint(2) + varint(-1))
     assert unwrapped(occurrence(data)).end == Position(line=5, column=-1)
 
@@ -202,7 +202,7 @@ def test_a_typed_multi_line_range() -> None:
     )
 
 
-def test_a_typed_multi_line_range_wins_over_single_and_legacy() -> None:
+def test_a_typed_multi_line_range_wins_over_single_and_numeric() -> None:
     data = (
         multi_line(4, 2, 6, 1)
         + single_line(10, 0, 3)
@@ -215,7 +215,7 @@ def test_a_typed_multi_line_range_wins_over_single_and_legacy() -> None:
     )
 
 
-def test_a_typed_single_line_range_wins_over_legacy() -> None:
+def test_a_typed_single_line_range_wins_over_numeric() -> None:
     data = single_line(4, 2, 9) + field_bytes(
         1, varint(20) + varint(0) + varint(1)
     )

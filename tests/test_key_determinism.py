@@ -50,7 +50,13 @@ from librarian.core.units import (
     Unit,
     Whole,
 )
-from librarian.shell.application import Librarian, sync_notes
+from librarian.shell.application import Librarian, publish_notes, sync_notes
+from librarian.shell.infrastructure.notes import OUTCOME_SCOPE
+from librarian.shell.infrastructure.outcome_notes.plans import (
+    OutcomePlan,
+    attest_plan,
+    plan_json,
+)
 from librarian.shell.infrastructure.shared.processes import (
     Inherit,
     Process,
@@ -59,6 +65,7 @@ from librarian.shell.infrastructure.shared.processes import (
 )
 from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys, MapRun, verification_map
+from librarian.shell.outcome_request import MainPublication
 from librarian.shell.pytest_audit import AuditStatus, PytestRun
 from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap
 from librarian.shell.runtime import run
@@ -308,20 +315,44 @@ class _AuditShops:
 def _audit_shops(tmp_path: Path) -> _AuditShops:
     origin = _origin(tmp_path)
     baseline = _cloned(origin, tmp_path / "baseline")
-    reader = _cloned(origin, tmp_path / "reader")
-    environment = _environment(tmp_path, "audit")
+    environment = _environment(
+        tmp_path, "audit", FrozenOrderedDict(((OUTCOME_SCOPE, BRANCH),))
+    )
     config = "pyproject.toml"
     declared = (baseline / config).read_text()
     without_data, _, _ = declared.partition("[tool.librarian]")
-    for checkout in (baseline, reader):
-        _ = (checkout / config).write_text(without_data)
+    _ = (baseline / config).write_text(without_data)
+    repository = Repository(baseline)
+    _committed(repository, "Omit the data declaration")
+    (origin_remote,) = repository.remotes
+    origin_remote.push([f"refs/heads/{BRANCH}"])
+    reader = _cloned(origin, tmp_path / "reader")
     return _AuditShops(
         baseline=baseline,
         reader=reader,
         environment=environment,
         declared=declared,
-        revision=holds.Commit(str(Repository(baseline).head.target)),
+        revision=holds.Commit(str(repository.head.target)),
     )
+
+
+def _share_checks(
+    shops: _AuditShops, static: OrderedMapping[Unit, UnitKey]
+) -> None:
+    plan = OutcomePlan(
+        commit=str(shops.revision),
+        keys=FrozenList(key for key in static.values() if isinstance(key, str)),
+    )
+    attest_plan(Repository(shops.baseline), plan)
+    manifest = shops.baseline.parent / "checks.json"
+    _ = manifest.write_text(plan_json(plan))
+    _sync(shops.baseline, shops.environment)
+    assert publish_notes(
+        shops.baseline,
+        operation=MainPublication(path=manifest),
+        environment=shops.environment,
+    )
+    _sync(shops.reader, shops.environment)
 
 
 def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
@@ -334,8 +365,7 @@ def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
             if isinstance(key, str)
         )
     )
-    _sync(shops.baseline, shops.environment)
-    _sync(shops.reader, shops.environment)
+    _share_checks(shops, static)
     _ = (shops.reader / RATES).write_text('{"vat": 1.50}\n')
     elsewhere = _keys(shops.reader, shops.environment)
     assert (
@@ -343,10 +373,11 @@ def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
         == static
     )
     assert not _matching_functions(elsewhere)
-    assert all(
-        isinstance(key, str) and elsewhere.outcome(key) is not None
-        for key in static.values()
+    noted = elsewhere.outcomes(
+        key for key in static.values() if isinstance(key, str)
     )
+    assert len(noted) == len(static)
+    assert all(outcome is not None for outcome in noted.values())
     return elsewhere
 
 
@@ -381,11 +412,14 @@ def _assert_audit_rejections(
     )
     assert "file audit rejected" in summary(report)
     assert not any(check.reason.startswith("Reuse") for check in report.checks)
-    for unit, key in static.items():
-        if f"pytest:{_where(unit.subject)}" not in REACHING_RATES:
-            continue
-        assert isinstance(key, str)
-        assert elsewhere.outcome(key) is None
+    billing = elsewhere.outcomes(
+        key
+        for unit, key in static.items()
+        if f"pytest:{_where(unit.subject)}" in REACHING_RATES
+        and isinstance(key, str)
+    )
+    assert len(billing) == len(REACHING_RATES)
+    assert all(outcome is None for outcome in billing.values())
 
 
 def test_a_pytest_read_prevents_reusing_a_stale_shop_pass(
@@ -416,8 +450,7 @@ def test_a_pytest_read_prevents_reusing_a_stale_shop_pass(
         )
         == static
     )
-    _sync(shops.baseline, shops.environment)
-    _sync(shops.reader, shops.environment)
+    _share_checks(shops, static)
     _assert_audit_rejections(elsewhere, static=static)
     fast = shops.environment | FrozenOrderedDict((("SHOP_MODE", "fast"),))
     rerun = _audit_shop(
@@ -1179,9 +1212,12 @@ def _passed(
     keys: Keys, *, tests: Iterable[Unit], commit: holds.Commit
 ) -> Observed:
     observed = Observed(outcome=Passed(), commit=commit)
-    for key in keys.analysis.static_unit_keys(tests).values():
-        assert isinstance(key, str)
-        keys.observe(key, observed=observed)
+    static = keys.analysis.static_unit_keys(tests)
+    passes = FrozenOrderedDict(
+        (key, observed) for key in static.values() if isinstance(key, str)
+    )
+    assert len(passes) == len(static)
+    keys.observe_all(passes)
     return observed
 
 

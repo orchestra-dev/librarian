@@ -310,22 +310,17 @@ def test_a_hold_reads_back_its_intent(store: HoldStore, intent: Intent) -> None:
     assert held.terms.intent == intent
 
 
-def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:
+def test_rebuilding_holds_leaves_unrelated_tables_alone(tmp_path: Path) -> None:
     path = tmp_path / "holds.db"
-    with connect(path) as old:
-        _ = old.executescript(
-            "CREATE TABLE leases (id INTEGER); CREATE TABLE notices (symbol_id TEXT);"
-        )
-    _ = HoldStore(path=path)
     with connect(path) as db:
-        tables = db.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('leases', 'holds', 'notices') ORDER BY name"
-        ).fetchall()
-        columns = db.execute(
-            "SELECT name FROM pragma_table_info('notices')"
-        ).fetchall()
-    assert tables == [("holds",), ("notices",)]
-    assert ("hold",) in columns
+        _ = db.executescript(
+            "CREATE TABLE callers (id INTEGER); INSERT INTO callers VALUES (7); CREATE TABLE notices (symbol_id TEXT);"
+        )
+    store = HoldStore(path=path)
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    assert not store.notices(A)
+    with connect(path) as db:
+        assert db.execute("SELECT id FROM callers").fetchall() == [(7,)]
 
 
 def test_a_hold_on_a_setting_reads_back_as_that_setting(

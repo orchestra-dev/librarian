@@ -1,28 +1,28 @@
 from hashlib import sha1
 from typing import Final, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 
 from pydantic import TypeAdapter, ValidationError
-from pygit2 import GitError, Object, Oid, Signature, Tree
+from pygit2 import GitError, Object, Oid, Repository, Signature, Tree
+from pygit2.enums import FileMode
 from std.collections import (
     FrozenList,
-    FrozenOrderedSet,
+    FrozenOrderedDict,
     OrderedCollection,
+    OrderedMapping,
     OrderedSequence,
 )
 from std.result import Err, Ok, catching
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
-from librarian.core.observations import Accumulate, Kind
 from librarian.shell.wire import WireObserved
 lazy from librarian.core.keys import Key
-lazy from librarian.core.outcomes import Observed
 
 RECORDER: Final = Signature("librarian", "librarian@localhost")
 ATTEMPTS: Final = 3
 FANOUT: Final = 2
-OUTCOME_KIND: Final = Kind(name="outcomes", merge=Accumulate())
+MAX_LEAVES: Final = 4096
 WIRE_OBSERVATION: Final = TypeAdapter(WireObserved)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 
@@ -46,27 +46,21 @@ def outcome_oid(revision: str) -> Oid:
 
 
 @catching(ValidationError)
-def _decode[T](wire: TypeAdapter[T], *, text: str) -> T:
-    return wire.validate_json(text)
+def _decode[T](wire: TypeAdapter[T], *, data: bytes) -> OrderedSequence[T]:
+    return FrozenList(wire.validate_json(line) for line in data.splitlines())
 
 
-def decoded[T](wire: TypeAdapter[T], *, text: str) -> T | None:
-    found = _decode(wire, text=text)
-    return found.value if isinstance(found, Ok) else None
+def lines[T](wire: TypeAdapter[T], *, data: bytes) -> OrderedSequence[T]:
+    found = _decode(wire, data=data)
+    return found.value if isinstance(found, Ok) else FrozenList()
 
 
-def lines[T](wire: TypeAdapter[T], *, text: str) -> OrderedSequence[T]:
-    values = (decoded(wire, text=line) for line in text.splitlines())
-    return FrozenList(each for each in values if each is not None)
+def encoded[T](wire: TypeAdapter[T], *, values: Iterable[T]) -> bytes:
+    return b"".join(wire.dump_json(value) + b"\n" for value in values)
 
 
 def about_key(key: Key) -> Digest:
     return Digest(sha1(key.encode(), usedforsecurity=False).hexdigest())
-
-
-def decode_observations(text: str) -> OrderedSequence[Observed]:
-    noted = lines(WIRE_OBSERVATION, text=text)
-    return FrozenList(each.observed for each in noted)
 
 
 def subtree(tree: Tree | None, *, head: str) -> Tree | None:
@@ -82,17 +76,70 @@ def found_notes(
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return
-    flat = FrozenOrderedSet(about for about in abouts if about in tree)
-    for about in flat:
-        yield about, tree / about
     heads = group(
-        FrozenList(
-            (about[:FANOUT], about[FANOUT:])
-            for about in abouts
-            if about not in flat
-        )
+        FrozenList((about[:FANOUT], about[FANOUT:]) for about in abouts)
     )
     for head, rests in heads.items():
-        below = found_notes(subtree(tree, head=head), abouts=rests)
-        for rest, entry in below:
-            yield f"{head}{rest}", entry
+        match subtree(tree, head=head):
+            case None:
+                pass
+            case child if _branched(child):
+                for rest, entry in found_notes(child, abouts=rests):
+                    yield f"{head}{rest}", entry
+            case child:
+                for rest in rests:
+                    if rest in child:
+                        yield f"{head}{rest}", child / rest
+
+
+def _branched(tree: Tree) -> bool:
+    return isinstance(next(iter(tree), None), Tree)
+
+
+def notes_tree(
+    repository: Repository,
+    *,
+    blobs: OrderedMapping[str, Oid],
+    previous: Tree | None = None,
+) -> Oid:
+    tree = (
+        repository.TreeBuilder(previous)
+        if previous is not None
+        else repository.TreeBuilder()
+    )
+    buckets = group(
+        FrozenList(
+            (about[:FANOUT], (about[FANOUT:], blob))
+            for about, blob in blobs.items()
+        )
+    )
+    for head, entries in buckets.items():
+        child = _bucket(
+            repository,
+            entries=entries,
+            previous=subtree(previous, head=head),
+        )
+        tree.insert(head, child, FileMode.TREE)
+    return tree.write()
+
+
+def _bucket(
+    repository: Repository,
+    *,
+    entries: OrderedCollection[tuple[str, Oid]],
+    previous: Tree | None,
+) -> Oid:
+    if (previous is None and len(entries) > MAX_LEAVES) or (
+        previous is not None and _branched(previous)
+    ):
+        return notes_tree(
+            repository, blobs=FrozenOrderedDict(entries), previous=previous
+        )
+    bucket = (
+        repository.TreeBuilder(previous)
+        if previous is not None
+        else repository.TreeBuilder()
+    )
+    for name, blob in entries:
+        bucket.insert(name, blob, FileMode.BLOB)
+    return bucket.write()

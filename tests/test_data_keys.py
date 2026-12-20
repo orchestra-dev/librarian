@@ -16,7 +16,7 @@ from librarian.core.declarations import (
     Declarations,
     Misdeclared,
 )
-from librarian.core.declared_reads import misdeclared
+from librarian.core.declared_reads import Reach, misdeclared
 from librarian.core.dependency_graph import (
     AspectLink,
     DependencyKind,
@@ -307,7 +307,7 @@ def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
     )
     assert rekeyed == ("test_listing", "test_plain")
     unit = _test(snapshot, "test_plain")
-    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert any(
         isinstance(read, Probe) and repo_path(added) in read.paths
@@ -320,7 +320,7 @@ def test_a_test_probes_an_unseen_name_from_a_parent_directory() -> None:
     quoting = (TESTS, TESTS_TEXT.replace("1 == 1", '"fixtures/unseen.csv"'))
     snapshot = _snapshot(quoting)
     unit = _test(snapshot, "test_plain")
-    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert repo_path(added) in FrozenOrderedSet(
         path for read in reads if isinstance(read, Probe) for path in read.paths
@@ -357,7 +357,7 @@ def test_a_declared_read_rekeys_the_tests_reaching_its_reader() -> None:
 def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
     snapshot = _snapshot()
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
-    found = candidates(work, keying=keying(snapshot))
+    found = candidates(work, keying=keying(Reach(snapshot)))
     assert found == (_test(snapshot, "test_spawn").subject,)
 
 

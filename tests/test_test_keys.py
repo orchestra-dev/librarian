@@ -8,6 +8,7 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
 from librarian.core.declarations import AlwaysRuns, Limit
+from librarian.core.declared_reads import Reach
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.explanations import ChangedKey, UnavailableKey, UnitPair
@@ -954,7 +955,7 @@ def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
             test=entry(snapshot.graph.by_id, symbol(LEDGER)), case=None
         ),
     )
-    reads = entry(keyed_units((unit,), snapshot=snapshot).found, unit)
+    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
     assert isinstance(reads, FrozenList)
     probed = FrozenOrderedSet(
         str(path)
@@ -1056,14 +1057,14 @@ def _mutant_key(*edits: tuple[str, str], occurrence: int = 0) -> UnitKey:
 def test_a_mutants_candidates_are_the_tests_whose_closure_reaches_it() -> None:
     snapshot = _snapshot()
     double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
-    found = candidates(double, keying=keying(snapshot))
+    found = candidates(double, keying=keying(Reach(snapshot)))
     assert found == (_test(snapshot, "test_double").subject,)
 
 
 def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
-    found = candidates(triple, keying=keying(snapshot))
+    found = candidates(triple, keying=keying(Reach(snapshot)))
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
@@ -1072,7 +1073,7 @@ def test_importers_are_candidates_for_a_function_that_initializes_a_constant() -
 ):
     snapshot = _snapshot()
     ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
-    found = candidates(ready, keying=keying(snapshot))
+    found = candidates(ready, keying=keying(Reach(snapshot)))
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 

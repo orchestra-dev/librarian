@@ -8,10 +8,10 @@ from librarian.core.tree import classify, file_tree
 from tests.support import repo_path, symbol
 from tools.replay_report import (
     Comparison,
-    Cost,
     Options,
     Replay,
     Replayed,
+    RunPair,
     Skipped,
     Stopped,
     Timings,
@@ -163,12 +163,16 @@ def _replayed(
 
 
 def test_options_read_each_flag_and_reject_the_rest() -> None:
-    assert options(()) == Options()
+    assert options(()) == Options(runs=0)
     assert options(("--budget", "2300", "--commits", "3")) == Options(
         commits=3, budget=2300.0
     )
     assert options(("--commit-limit", "60")) == Options(commit_limit=60.0)
-    assert options(("--runs", "0")) == Options(runs=0)
+    assert options(("--runs", "5")) == Options(commits=0, runs=5)
+    assert options(("--commits", "0")) is None
+    assert options(("--runs", "0")) is None
+    assert options(("--runs", "3", "--commits", "5")) is None
+    assert options(("--runs", "3", "--commit-limit", "4")) is None
     assert options(("--budget",)) is None
     assert options(("--budget", "soon")) is None
     assert options(("--other", "1")) is None
@@ -200,19 +204,19 @@ def test_a_node_id_names_a_test_function_as_pytest_does() -> None:
 
 
 def test_the_cost_is_the_median_of_each_side_over_whole_pairs() -> None:
-    cost = Cost(
-        plain=FrozenList((10.0, 9.0, 11.0, 30.0)),
-        recorded=FrozenList((10.5, 12.0, 10.8)),
-    )
-    assert cost_line(cost) == (
-        "suite wall, median of 3 alternating runs each:"
-        " 10.00s without the recorder, 10.80s with it (+8.0%, limit 10%)\n"
+    pairs = FrozenList((
+        RunPair(plain=10.0, recorded=10.5),
+        RunPair(plain=9.0, recorded=12.0),
+        RunPair(plain=11.0, recorded=10.8),
+    ))
+    assert cost_line(pairs) == (
+        "Median wall time over 3 pairs of suite runs"
+        " was 10.00s without the recorder and 10.80s with it (+8.0%, limit 10%).\n"
     )
 
 
 def test_the_cost_says_so_when_no_pair_finished() -> None:
-    cost = Cost(plain=FrozenList((10.0,)), recorded=FrozenList[float]())
-    assert cost_line(cost) == "suite wall: no pair of runs finished\n"
+    assert cost_line(FrozenList()) == "No pair of suite runs finished.\n"
 
 
 def test_a_finished_replay_requires_all_plans_to_match_fresh_runs() -> None:

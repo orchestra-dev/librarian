@@ -2,20 +2,19 @@ from asyncio import TaskGroup, create_subprocess_exec, to_thread, wait
 from asyncio.subprocess import STDOUT
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from enum import Enum
 from functools import partial
 from itertools import islice
 from os import environ, killpg
 from pathlib import Path
-from shutil import rmtree, which
+from shutil import which
 from signal import SIGKILL
 from sys import stdout
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Final, assert_never, final
 
 import std.record
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
 from std.collections import (
@@ -31,10 +30,9 @@ from std.result import Ok, catching, value
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Invocation, Key, Version
-from librarian.core.observations import Refused
 from librarian.core.outcomes import NonDeterministic, Noted, Observed, Passed
 from librarian.core.recordings import file_cases
-from librarian.core.tree import File, RepoPath, parse_path
+from librarian.core.tree import File
 from librarian.core.units import (
     Check,
     Recorded,
@@ -46,34 +44,16 @@ from librarian.core.units import (
     Unit,
 )
 from librarian.shell import pytest_audit
-from librarian.shell.application import (
-    DB_ENV,
-    CaseRun,
-    Librarian,
-    ModuleRun,
-    SessionRuns,
-    recorded,
-    sync_notes,
-)
+from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.runtime import run
-from librarian.shell.wire import Listed
-from tools._files import glob_paths
 from tools.measure_verification.keying import MeasuredApplication
-from tools.recording_cost import (
-    RECORDER_MODULE,
-    judged,
-    known,
-    noted_line,
-    recording_keys,
-)
-from tools.replay_recorder import DUMP_ENV
 from tools.replay_report import (
     HEADER,
-    Cost,
     Options,
     Replay,
     Replayed,
+    RunPair,
     Skipped,
     Step,
     Stopped,
@@ -101,7 +81,7 @@ USAGE: Final = (
     "usage: uv run python -m tools.replay [--correctness]\n"
     "   or: uv run python -m tools.replay"
     " [--commits N] [--budget SECONDS] [--commit-limit SECONDS]"
-    " [--runs N]\n"
+    "\n   or: uv run python -m tools.replay --runs N [--budget SECONDS]\n"
 )
 
 
@@ -109,25 +89,6 @@ SYNCED: Final[FrozenOrderedSet[int]] = FrozenOrderedSet((0,))
 
 
 NO_EXTRA: Final = FrozenOrderedDict[str, str]()
-
-
-PYTEST: Final = FrozenList((
-    "uv",
-    "run",
-    "--frozen",
-    "-q",
-    "pytest",
-    "-q",
-    "-rfE",
-    "-p",
-    "no:cacheprovider",
-    "--durations=0",
-    "--durations-min=0",
-))
-
-
-RECORDING: Final = FrozenList(("-p", "replay_recorder"))
-RESULT_PLUGIN: Final = ("-p", "replay_results", "-p", "xdist", "-n", "0")
 
 
 SUITE: Final = FrozenList((
@@ -142,16 +103,18 @@ SUITE: Final = FrozenList((
 ))
 
 
+PYTEST: Final = FrozenList((
+    *SUITE,
+    "-rfE",
+    "--durations=0",
+    "--durations-min=0",
+))
+
+
+RESULT_PLUGIN: Final = ("-p", "replay_results", "-p", "xdist", "-n", "0")
+
+
 RECORDER: Final = FrozenList(("-p", "librarian.shell.interfaces.recorder"))
-
-
-NOTES: Final = "refs/notes/librarian-"
-
-
-REMOTE: Final = "origin"
-
-
-UNKEYED: Final = "replay: the recording code could not be keyed"
 
 
 COMMONDIR: Final = "commondir"
@@ -188,42 +151,6 @@ class MissingToolError(RuntimeError):
 
 @final
 @std.record.record
-class RanCode:
-    co_filename: str
-    co_name: str
-    co_firstlineno: int
-
-
-@final
-@std.record.record
-class RanCase:
-    path: Path
-    test: str
-    case: str | None
-    codes: Listed[RanCode]
-    opened: Listed[str]
-
-
-@final
-@std.record.record
-class RanModule:
-    path: Path
-    codes: Listed[RanCode]
-    opened: Listed[str]
-
-
-@final
-@std.record.record
-class RanSession:
-    modules: Listed[RanModule]
-    cases: Listed[RanCase]
-
-
-DUMP: Final = TypeAdapter(RanSession)
-
-
-@final
-@std.record.record
 class Finished:
     status: int
     output: str
@@ -239,10 +166,8 @@ class OutOfTime:
 @final
 @std.record.record
 class Scratch:
-    root: Path
     tree: Path
     database: Path
-    dumps: Path
     logs: Path
 
 
@@ -451,39 +376,6 @@ def _keys(
     )
 
 
-@effect
-async def _ran(dumps: Path) -> Ok[SessionRuns]:
-    paths = value(await glob_paths(dumps, "*.json"))
-    found = FrozenList([
-        DUMP.validate_json(await to_thread(dump.read_bytes))
-        for dump in sorted(paths)
-    ])
-    return Ok(
-        SessionRuns(
-            modules=FrozenList(
-                ModuleRun(
-                    path=each.path,
-                    codes=FrozenList(each.codes),
-                    opened=FrozenOrderedSet(Path(path) for path in each.opened),
-                )
-                for session in found
-                for each in session.modules
-            ),
-            cases=FrozenList(
-                CaseRun(
-                    path=each.path,
-                    test=each.test,
-                    case=each.case,
-                    codes=FrozenList(each.codes),
-                    opened=FrozenOrderedSet(Path(path) for path in each.opened),
-                )
-                for session in found
-                for each in session.cases
-            ),
-        )
-    )
-
-
 def _without_report(result: Finished) -> Suite:
     return Suite(
         cases=FrozenList(),
@@ -504,14 +396,10 @@ def _pytest(
             suite=Suite(cases=FrozenList()),
         )
     target = context.scratch.logs / f"{label}.json"
-    recording = context.scratch.dumps / label
-    if nodes is not None:
-        value(run(threaded(partial(recording.mkdir, parents=True))))
     match result := _in_tree(
         (
             *command,
             *RESULT_PLUGIN,
-            *(RECORDING if nodes is not None else ()),
             *(nodes or ()),
         ),
         context=context,
@@ -519,7 +407,6 @@ def _pytest(
         extra=FrozenOrderedDict((
             ("PYTHONPATH", str(context.project / "tools")),
             (RESULT_ENV, str(target)),
-            (DUMP_ENV, str(recording)),
             ("PYTHONDONTWRITEBYTECODE", "1"),
         )),
     ):
@@ -654,11 +541,6 @@ def _picked(context: Context, *, check: Check) -> Picked:
     )
 
 
-def _record_run(librarian: Librarian, *, dumps: Path, label: str) -> None:
-    found = recorded(librarian, runs=value(run(_ran(dumps / label))))
-    librarian.graph.record(label, recordings=found.recordings)
-
-
 def _passes(
     picked: Picked, *, executed: Suite
 ) -> OrderedMapping[Key, FrozenList[CaseResult]]:
@@ -676,15 +558,11 @@ def _remember(
     picked: Picked,
     *,
     keyed: PytestRun,
-    label: str,
     commit: str,
 ) -> None:
     selected = picked.selection.selected
     if not selected or keyed.suite.problem:
         return
-    _record_run(
-        context.measured.application, dumps=context.scratch.dumps, label=label
-    )
     passed = _passes(picked, executed=keyed.suite)
     picked.keys.observe_all(
         FrozenOrderedDict(
@@ -800,12 +678,10 @@ def replay_revision(
     step = _replayed(picked, fresh=fresh, keyed=keyed, commit=commit)
     if not step.comparison.agrees:
         return step
-    recording = monotonic()
-    _remember(
-        context, picked, keyed=keyed, label=f"{label}-keyed", commit=commit
-    )
+    saving = monotonic()
+    _remember(context, picked, keyed=keyed, commit=commit)
     timings = replace(
-        picked.timings, keying=picked.timings.keying + monotonic() - recording
+        picked.timings, keying=picked.timings.keying + monotonic() - saving
     )
     return replace(step, timings=timings)
 
@@ -858,20 +734,25 @@ def _then(replay: Replay, *, step: Step) -> Replay:
 
 
 @effect
-async def _scratch(project: Path) -> Ok[Scratch]:
-    parent = project / ".claude"
-    await to_thread(parent.mkdir, exist_ok=True)
-    root = Path(await to_thread(mkdtemp, dir=parent))
+async def scratch_at(root: Path) -> Ok[Scratch]:
     scratch = Scratch(
-        root=root,
         tree=root / "tree",
         database=root / "state" / "graph.db",
-        dumps=root / "dumps",
         logs=root / "logs",
     )
-    for directory in (scratch.database.parent, scratch.dumps, scratch.logs):
+    for directory in (scratch.database.parent, scratch.logs):
         await to_thread(directory.mkdir, parents=True)
     return Ok(scratch)
+
+
+def temporary_replay(project: Path) -> TemporaryDirectory[str]:
+    scratch = project / ".librarian" / "scratch"
+    value(run(threaded(partial(scratch.mkdir, parents=True, exist_ok=True))))
+    return value(
+        run(
+            threaded(partial(TemporaryDirectory, prefix="replay-", dir=scratch))
+        )
+    )
 
 
 def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
@@ -925,134 +806,56 @@ def _commits(repository: Repository, *, count: int) -> Iterator[str]:
     return reversed(newest)
 
 
-class RunMode(Enum):
-    PLAIN = "plain"
-    RECORDED = "recorded"
-
-
-def _suite_run(
-    context: Context, *, run: int, mode: RunMode
-) -> Finished | OutOfTime:
-    name = mode.value
-    return _in_tree(
-        (*SUITE, *(RECORDER if mode is RunMode.RECORDED else ())),
-        context=context,
-        log=f"cost-{run}-{name}.log",
-        extra=NO_EXTRA,
-    )
-
-
-def _timed_run(cost: Cost, *, context: Context, run: int) -> Cost | None:
-    mode = RunMode.RECORDED if run % 2 else RunMode.PLAIN
-    match _suite_run(context, run=run, mode=mode):
-        case Finished(status=0, seconds=seconds) if mode is RunMode.RECORDED:
-            return replace(cost, recorded=FrozenList((*cost.recorded, seconds)))
-        case Finished(status=0, seconds=seconds):
-            return replace(cost, plain=FrozenList((*cost.plain, seconds)))
-        case _:
-            return None
-
-
-def _costs(cost: Cost, *, context: Context, runs: Iterable[int]) -> Cost:
-    match FrozenList(runs):
-        case [run, *rest]:
-            match _timed_run(cost, context=context, run=run):
-                case None:
-                    return cost
-                case found:
-                    return _costs(found, context=context, runs=rest)
-        case _:
-            return cost
-
-
-def _cost(context: Context, *, runs: int) -> Cost:
-    if not runs:
-        return Cost()
+def _pairs(context: Context, *, runs: int) -> Iterator[RunPair]:
     match _in_tree(SYNC, context=context, log="cost-sync.log", extra=NO_EXTRA):
         case Finished(status=0):
             pass
         case _:
-            return Cost()
-    cost = _costs(Cost(), context=context, runs=FrozenList(range(runs * 2)))
-    for name in FrozenList(context.repository.references):
-        if name.startswith(NOTES):
-            context.repository.references.delete(name)
-    return cost
-
-
-def _synced(project: Path) -> None:
-    match sync_notes(project, remote=REMOTE, environment=environ):
-        case None:
-            raise SystemExit(USAGE)
-        case Refused(kind=kind, reason=reason):
-            _ = stdout.write(f"{kind.name} notes did not sync: {reason}\n")
-        case _:
-            pass
-
-
-def _project_keys(project: Path) -> Keys:
-    match Keys.at(project):
-        case None:
-            raise SystemExit(USAGE)
-        case Keys() as keys:
-            return keys
-        case failed:
-            raise SystemExit(str(failed))
-
-
-def _observed(
-    keys: Keys, *, wanted: Iterable[Key], cost: Cost, at: str
-) -> None:
-    match parse_path(RECORDER_MODULE):
-        case RepoPath() as path:
-            outcome = judged(cost, path=path)
-        case failed:
-            raise SystemExit(str(failed))
-    match outcome:
-        case None:
             return
-        case _:
-            observed = Observed(outcome=outcome, commit=Commit(at))
-            for key in wanted:
-                keys.observe(key, observed=observed)
+    for index in range(runs):
+        match _in_tree(
+            SUITE,
+            context=context,
+            log=f"cost-{index}-plain.log",
+            extra=NO_EXTRA,
+        ):
+            case Finished(status=0, seconds=plain):
+                pass
+            case _:
+                return
+        match _in_tree(
+            (*SUITE, *RECORDER),
+            context=context,
+            log=f"cost-{index}-recorded.log",
+            extra=NO_EXTRA,
+        ):
+            case Finished(status=0, seconds=recorded):
+                yield RunPair(plain=plain, recorded=recorded)
+            case _:
+                return
 
 
-def _keyed_cost(context: Context, *, runs: int, at: str) -> Cost:
-    if not runs:
-        return Cost()
-    _synced(context.project)
-    keys = _project_keys(context.project)
-    match recording_keys(keys):
-        case None:
-            raise SystemExit(UNKEYED)
-        case wanted:
-            pass
-    match known(keys, wanted=wanted):
-        case None:
-            pass
-        case noted:
-            _ = stdout.write(noted_line(noted))
-            return Cost()
-    cost = _cost(context, runs=runs)
-    _ = stdout.write(cost_line(cost))
-    _observed(keys, wanted=wanted, cost=cost, at=at)
-    _synced(context.project)
-    return cost
+def _measure(context: Context, *, chosen: Options) -> int:
+    if chosen.runs:
+        pairs = FrozenList(_pairs(context, runs=chosen.runs))
+        _ = stdout.write(cost_line(pairs))
+        return int(len(pairs) != chosen.runs)
+    _ = stdout.write(
+        "Experimental reuse of static keys. Every plan is compared with fresh runs.\n"
+    )
+    _ = stdout.write(" | ".join(HEADER) + " | wall\n")
+    _ = stdout.flush()
+    commits = _commits(context.repository, count=chosen.commits)
+    replay = _replay(Replay(), context=context, commits=commits)
+    _ = stdout.write(summary(replay))
+    return int(not replay.verified)
 
 
-@final
-@std.record.record
-class Measured:
-    cost: Cost
-    replay: Replay
-
-
-def replay_history(project: Path, *, chosen_options: Options) -> Measured:
+def _experiment(project: Path, *, chosen: Options) -> int:
     started = monotonic()
-    scratch = value(run(_scratch(project)))
-    try:
+    with temporary_replay(project) as directory:
+        scratch = value(run(scratch_at(Path(directory))))
         project_repository = Repository(project)
-        commits = _commits(project_repository, count=chosen_options.commits)
         repository = _clone(
             project_repository,
             into=scratch.tree,
@@ -1067,26 +870,11 @@ def replay_history(project: Path, *, chosen_options: Options) -> Measured:
                 variables=FrozenOrderedDict.of(replay_environment()),
             ),
             limits=TimeLimits(
-                deadline=started + chosen_options.budget,
-                per_commit=chosen_options.commit_limit,
+                deadline=started + chosen.budget,
+                per_commit=chosen.commit_limit,
             ),
         )
-        cost = _keyed_cost(
-            context,
-            runs=chosen_options.runs,
-            at=str(project_repository.head.target),
-        )
-        _ = stdout.write(
-            "Experimental reuse of static keys. Every plan is compared with fresh runs.\n"
-        )
-        _ = stdout.write(" | ".join(HEADER) + " | wall\n")
-        _ = stdout.flush()
-        return Measured(
-            cost=cost,
-            replay=_replay(Replay(), context=context, commits=commits),
-        )
-    finally:
-        value(run(threaded(partial(rmtree, scratch.root))))
+        return _measure(context, chosen=chosen)
 
 
 def history_main(arguments: Iterable[str]) -> int:
@@ -1094,6 +882,4 @@ def history_main(arguments: Iterable[str]) -> int:
         case None:
             raise SystemExit(USAGE)
         case found:
-            measured = replay_history(Path.cwd(), chosen_options=found)
-            _ = stdout.write(summary(measured.replay))
-            return int(found.commits > 0 and not measured.replay.verified)
+            return _experiment(Path.cwd(), chosen=found)

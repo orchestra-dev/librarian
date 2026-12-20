@@ -25,7 +25,6 @@ from librarian.shell.infrastructure.outcome_notes.data import (
     TOKENS,
 )
 from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
-from librarian.shell.outcome_request import Migration
 from librarian.shell.runtime import run
 lazy from librarian.core.keys import Key
 lazy from librarian.shell.process_environment import ProcessEnvironment
@@ -33,8 +32,6 @@ lazy from librarian.shell.process_environment import ProcessEnvironment
 MAIN_REF: Final = "refs/notes/librarian-outcomes-main"
 MAIN_BACKUP: Final = "refs/notes/librarian-outcomes-main-pending"
 NO_PREVIOUS_MAIN: Final = "No previous main outcomes"
-LEGACY_REF: Final = "refs/notes/librarian-outcomes"
-LEGACY_LEASE: Final = "refs/librarian/legacy-outcomes-lease"
 LEASE_SLOTS: Final = 64
 
 
@@ -145,11 +142,11 @@ class SnapshotRemote:
 
     def refs(self, *refs: str) -> OrderedMapping[str, Oid]:
         listed = self._git("ls-remote", "--refs", "--", self.remote, *refs)
-        _require(listed, "read outcome refs")
+        _require(listed, "read note refs")
         advertised = _parsed_refs(listed.stdout.decode())
         if isinstance(advertised, Err):
             raise SnapshotTransportError(
-                action="parse advertised outcome refs"
+                action="parse advertised note refs"
             ) from advertised.error
         return advertised.value
 
@@ -177,7 +174,7 @@ class SnapshotRemote:
                 after = self.refs(*watched)
                 if any(after.get(ref) != at.get(ref) for ref in watched):
                     return _Fetch.REFS_MOVED
-                _require(fetched, "fetch outcome snapshots")
+                _require(fetched, "fetch notes")
         return present
 
     def sources(
@@ -195,11 +192,11 @@ class SnapshotRemote:
                 watching=watching,
             )
             if isinstance(sources, FrozenList):
-                if _without_baseline(self, main=main):
-                    raise SnapshotTransportError(
-                        action="read a main outcome snapshot before migration"
-                    )
-                return sources
+                return (
+                    FrozenList()
+                    if _without_baseline(self, main=main)
+                    else sources
+                )
         raise SnapshotTransportError(
             action="fetch while outcome refs keep changing"
         )
@@ -251,7 +248,7 @@ class SnapshotRemote:
         if not published and all(
             after.get(ref) == at.get(ref) for ref in updates
         ):
-            _require(pushed, "publish outcome snapshots")
+            _require(pushed, "publish notes")
         return published
 
 
@@ -284,24 +281,16 @@ def _snapshot(
     )
 
 
-def _empty_marker(remote: SnapshotRemote, *, description: str) -> Oid:
+def _marker(remote: SnapshotRemote, *, status: str) -> Oid:
     repository = remote.repository
     return repository.create_commit(
         None,
         RECORDER,
         RECORDER,
-        f"{description}\n\n{token_hex(16)}",
+        f"Pull request {status}\n\n{token_hex(16)}",
         repository.TreeBuilder().write(),
         [],
     )
-
-
-def _marker(remote: SnapshotRemote, *, status: str) -> Oid:
-    return _empty_marker(remote, description=f"Pull request {status}")
-
-
-def legacy_lease(remote: SnapshotRemote) -> Oid:
-    return _empty_marker(remote, description="Legacy outcomes lease")
 
 
 def _retirement_updates(
@@ -339,55 +328,6 @@ def _without_baseline(remote: SnapshotRemote, *, main: Oid | None) -> bool:
     return main is None or _snapshot_commit(
         remote.repository, main
     ).message.startswith(f"{NO_PREVIOUS_MAIN}\n")
-
-
-def _check_migrated(
-    remote: SnapshotRemote,
-    *,
-    at: OrderedMapping[str, Oid],
-    migration: Migration | None,
-) -> None:
-    if (
-        migration is None
-        and LEGACY_REF in at
-        and _without_baseline(remote, main=_main_baseline(at))
-    ):
-        raise SnapshotTransportError(
-            action="publish main outcomes before migrating the legacy ref"
-        )
-
-
-def _main_updates(
-    remote: SnapshotRemote,
-    *,
-    promotion: Promotion | None,
-    migration: Migration | None,
-    at: OrderedMapping[str, Oid],
-) -> FrozenOrderedDict[str, Oid | None]:
-    retired = (
-        _retirement_updates(
-            number=promotion.number,
-            marker=_marker(remote, status="closed"),
-            at=at,
-        )
-        if promotion is not None
-        else FrozenOrderedDict[str, Oid | None]()
-    )
-    legacy = (
-        ((LEGACY_REF, None),)
-        if migration is Migration.RETIRE_LEGACY and LEGACY_REF in at
-        else ()
-    )
-    lease = (
-        ((LEGACY_LEASE, legacy_lease(remote)),)
-        if migration is not None
-        or (
-            LEGACY_REF not in at
-            and _without_baseline(remote, main=_main_baseline(at))
-        )
-        else ()
-    )
-    return retired | FrozenOrderedDict((*legacy, *lease))
 
 
 def _fresh_copy(remote: SnapshotRemote, *, source: Oid | None) -> Oid:
@@ -522,7 +462,6 @@ def _publish_main_once(
     *,
     plan: SnapshotPlan,
     promotion: Promotion | None,
-    migration: Migration | None,
     accepted: Callable[[], bool],
 ) -> bool | None:
     scope = (
@@ -530,22 +469,20 @@ def _publish_main_once(
         if promotion is not None
         else ()
     )
-    watching = (MAIN_REF, MAIN_BACKUP, LEGACY_REF, LEGACY_LEASE, *scope)
+    watching = (MAIN_REF, MAIN_BACKUP, *scope)
     at = remote.refs(*watching)
     baseline = _main_baseline(at)
-    legacy = at.get(LEGACY_REF) if migration is not None else None
     pr = at.get(pr_ref(promotion.number)) if promotion is not None else None
     if (
-        remote.fetch_tips((baseline, legacy, pr), at=at, watching=watching)
+        remote.fetch_tips((baseline, pr), at=at, watching=watching)
         is _Fetch.REFS_MOVED
     ):
         return None
-    _check_migrated(remote, at=at, migration=migration)
     candidate = _candidate(
         remote,
         plan=plan,
         at=at,
-        sources=(tip for tip in (baseline, legacy) if tip is not None),
+        sources=(baseline,) if baseline is not None else (),
         promotion=promotion,
     )
     attempt = _MainAttempt(
@@ -553,8 +490,14 @@ def _publish_main_once(
         candidate=candidate,
         backup=_fresh_copy(remote, source=baseline),
     )
-    updates = _main_updates(
-        remote, promotion=promotion, migration=migration, at=at
+    updates = (
+        _retirement_updates(
+            number=promotion.number,
+            marker=_marker(remote, status="closed"),
+            at=at,
+        )
+        if promotion is not None
+        else FrozenOrderedDict[str, Oid | None]()
     )
     return accepted() and _finish_main(
         remote, attempt=attempt, accepted=accepted, updates=updates
@@ -567,12 +510,7 @@ def publish_main(
     plan: SnapshotPlan,
     current: Callable[[], Oid | None],
     promotion: Promotion | None = None,
-    migration: Migration | None = None,
 ) -> bool:
-    if migration is not None and promotion is not None:
-        raise SnapshotTransportError(
-            action="migrate outcomes and promote a pull request in one operation"
-        )
     stable_plan = _stable_plan(plan)
     accepted = partial(
         _still_current, stable_plan, current=current, promotion=promotion
@@ -582,7 +520,6 @@ def publish_main(
             remote,
             plan=stable_plan,
             promotion=promotion,
-            migration=migration,
             accepted=accepted,
         )
         if finished is not None:

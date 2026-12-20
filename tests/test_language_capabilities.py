@@ -40,7 +40,6 @@ from librarian.core.indexers import (
     SCIP_PYTHON,
     detected,
     indexer_pins,
-    rust_source_version,
 )
 from librarian.core.keys import (
     IndexBehind,
@@ -321,7 +320,6 @@ def test_a_stale_index_leaves_only_navigation() -> None:
             sources=FrozenOrderedDict(
                 (path, data.encode()) for path, data in SOURCE.items()
             ),
-            rust_source_version=rust_source_version(PLAN.commands),
         ),
         indexers=indexer_pins(PLAN.commands),
     )
@@ -521,7 +519,7 @@ def test_the_key_inputs_use_the_effective_pins_and_resolution_context() -> None:
     snapshot = _rust_repinned(without_names(_snapshot(rust_edge=Evidence.SCIP)))
     unit = _interface(snapshot, APP)
     before = keyed_units((unit,), snapshot=snapshot)
-    inputs = entry(before.scopes, unit).inputs
+    inputs = entry(before.plan.scopes, unit).inputs
     assert inputs.index == Indexed.by(PLAN.commands)
     assert FrozenOrderedSet(inputs.indexers) == FrozenOrderedSet((
         replace(RUST_ANALYZER, version="other"),
@@ -599,6 +597,10 @@ def test_mutation_explanations_include_build_analyzers_from_covering_tests() -> 
     assert explanation.mutation is not None
     (candidate,) = explanation.mutation.candidates.values()
     assert candidate.analyzers is not None
+    report = language_capability(mutant, snapshot=snapshot, plan=PLAN)
+    assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet(
+        candidate.analyzers.indexers
+    )
     assert FrozenOrderedSet(candidate.analyzers.indexers) == FrozenOrderedSet((
         RUST_ANALYZER,
         SCIP_PYTHON,
@@ -651,7 +653,7 @@ def test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads() -> None:
     )
     unit = _interface(snapshot, APP)
     keyed = keyed_units((unit,), snapshot=snapshot)
-    assert entry(keyed.scopes, unit).inputs.index == Indexed.by(commands)
+    assert entry(keyed.plan.scopes, unit).inputs.index == Indexed.by(commands)
     actual = entry(keyed.keys, unit)
     assert actual != entry(unit_keys((unit,), snapshot=original), unit)
     assert actual != entry(
@@ -835,7 +837,6 @@ def _discount_index() -> IndexMeta:
             sources=FrozenOrderedDict(
                 (path, source.encode()) for path, source in SOURCE.items()
             ),
-            rust_source_version=rust_source_version(PLAN.commands),
             data=DISCOUNT_INDEX,
         ),
         indexers=indexer_pins(PLAN.commands),

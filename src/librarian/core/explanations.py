@@ -10,7 +10,7 @@ from librarian.core.holds import Read, ReadFact, read_traces
 from librarian.core.keys import without_names
 from librarian.core.mutants import MutantKeys, kept, keyed_mutants
 from librarian.core.probes import lookup_presences
-from librarian.core.reaches import Keyed, keyed_units
+from librarian.core.reaches import Keyed, ReadPlan, keyed_units
 from librarian.core.units import Composed, Mutant, Unit
 lazy from librarian.core.declarations import AlwaysRuns
 lazy from librarian.core.digests import Digest
@@ -176,7 +176,7 @@ def _support(
             unit,
             Support(
                 analyzer_settings=scoped.settings
-                if (scoped := keyed.analyzers(unit)) is not None
+                if (scoped := keyed.plan.analyzers(unit)) is not None
                 else FrozenList(),
                 reads=FrozenOrderedDict(
                     (read, read_evidence)
@@ -192,16 +192,18 @@ def _support(
                 ),
             ),
         )
-        for unit, inputs in keyed.found.items()
+        for unit, inputs in keyed.plan.found.items()
         if isinstance(inputs, FrozenList)
     )
 
 
 NO_KEYS: Final = Keyed(
-    scopes=FrozenOrderedDict(),
-    found=FrozenOrderedDict(),
+    plan=ReadPlan(
+        scopes=FrozenOrderedDict(),
+        found=FrozenOrderedDict(),
+        covered=FrozenOrderedDict(),
+    ),
     digests=FrozenOrderedDict(),
-    covered=FrozenOrderedDict(),
     tested=FrozenOrderedDict(),
     keys=FrozenOrderedDict(),
 )
@@ -253,13 +255,13 @@ def _mutation(
                     key=key,
                     support=plan.support.get(test),
                     rejection=_rejection(key, rejected=rejected),
-                    analyzers=plan.keyed.analyzers(test),
+                    analyzers=plan.keyed.plan.analyzers(test),
                     kill=KillEvidence(key=kill, outcome=noted.get(kill))
                     if (kill := kills.get(test)) is not None
                     else None,
                 ),
             )
-            for test in plan.keyed.covered.get(unit, ())
+            for test in plan.keyed.plan.covered.get(unit, ())
             if (key := plan.keyed.tested.get(test)) is not None
         ),
         inputs=keys.inputs if keys is not None else None,
@@ -300,7 +302,7 @@ def _explanation(
     execution: AlwaysRuns | None,
 ) -> CheckExplanation:
     unit, key = request
-    inputs = plan.keyed.analyzers(unit)
+    inputs = plan.keyed.plan.analyzers(unit)
     return CheckExplanation(
         unit=unit,
         pins=inputs.pinned(plan.snapshot.pins)

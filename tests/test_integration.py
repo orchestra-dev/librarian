@@ -19,11 +19,7 @@ from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller
 from librarian.shell.application import Notification, callers_at, worktrees
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
-from librarian.shell.infrastructure.graph import (
-    SCHEMA_VERSION,
-    GraphStore,
-    schema_version,
-)
+from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.mcp import (
@@ -149,7 +145,7 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     _ = graph.refresh()
     assert TOTAL in graph.graph.symbols_by_id((TOTAL,))
     with connect(path) as db:
-        assert schema_version(db) == SCHEMA_VERSION
+        assert SCHEMA.get(db, key="schema") == SCHEMA.version
     (held,) = found.who_owns(TOTAL)
     assert held.agent == "a"
 

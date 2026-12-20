@@ -322,7 +322,7 @@ def _unit_edges(plan: Explaining) -> Iterator[Dependency]:
     yield from chain.from_iterable(
         _key_inputs(unit, request, support=support)
         for unit, support in plan.support.items()
-        if isinstance(found := keyed.found.get(unit), FrozenList)
+        if isinstance(found := keyed.plan.found.get(unit), FrozenList)
         for request in found
     )
     yield from (
@@ -344,7 +344,7 @@ def _unit_edges(plan: Explaining) -> Iterator[Dependency]:
             relationship=DependencyKind.COVERED_BY,
             evidence=Source.KEY_PLAN,
         )
-        for unit, tests in keyed.covered.items()
+        for unit, tests in keyed.plan.covered.items()
         for test in tests
     )
 

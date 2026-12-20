@@ -12,6 +12,8 @@ Run `uv run --frozen python -m tools.replay --correctness` at the repository roo
 
 ## Compare two commits
 
-Run `uv run --frozen python -m tools.replay --commits 2 --runs 0 --budget 4200 --commit-limit 2700` for the last two commits on the first-parent history. The limits are in seconds. `--runs 0` disables the separate recorder benchmark, which can sync Git notes. Check how many commits finished and whether the case comparisons agreed.
+Run `uv run --frozen python -m tools.replay --commits 2 --budget 4200 --commit-limit 2700` for the last two commits on the first-parent history. The limits are in seconds. Check how many commits finished and whether the case comparisons agreed.
+
+Use `uv run --frozen python -m tools.replay --runs 5` to measure recorder overhead on the current revision. This alternates five fresh runs of the suite with five runs under the recorder. The report compares medians over completed pairs. The command exits with a failure if any requested pair is missing. Both replay and measurement keep observations in a disposable local repository.
 
 For a breakdown of the total wall time, run the [measurement experiment](../measure_verification/README.md). Use `uv run --frozen python -m tools.cargo_reuse` to compare Rust build configurations with fresh offline Cargo runs.

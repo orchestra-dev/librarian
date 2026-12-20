@@ -436,18 +436,12 @@ type WireOutcome = Annotated[
 ]
 
 
-def _unaudited(evidence: Evidence) -> bool:
-    return evidence is Evidence.UNAUDITED
-
-
 @final
 @record
 class WireObserved:
     outcome: WireOutcome
     commit: Commit
-    evidence: Annotated[Evidence, Field(exclude_if=_unaudited)] = (
-        Evidence.UNAUDITED
-    )
+    evidence: Evidence
 
     @property
     def observed(self) -> Observed:

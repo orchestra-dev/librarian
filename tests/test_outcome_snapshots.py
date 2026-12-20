@@ -17,6 +17,7 @@ from librarian.core.outcomes import (
     Passed,
 )
 from librarian.shell.infrastructure.notes import (
+    LOCAL_OUTCOMES,
     OUTCOMES,
     READ_REJECTIONS,
     Outcomes,
@@ -34,7 +35,6 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
 from tests.support import repo_path
 
 FANOUT_PREFIX_LENGTH: Final = 2
-REF: Final = "refs/notes/librarian-outcomes"
 UNCHANGED: Final = Key("unchanged")
 EDITED: Final = Key("edited")
 REMOVED: Final = Key("removed")
@@ -56,7 +56,7 @@ FAILED: Final = Observed(
 )
 
 
-def test_snapshot_retains_applicable_legacy_observations(
+def test_snapshot_retains_applicable_observations(
     tmp_path: Path,
 ) -> None:
     repository = init_repository(tmp_path)
@@ -66,17 +66,17 @@ def test_snapshot_retains_applicable_legacy_observations(
             (key, PASSED) for key in (UNCHANGED, EDITED, REMOVED, CONFLICT)
         )
     )
-    legacy = repository.lookup_reference(REF).peel(Commit)
+    earlier = repository.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
     outcomes.put(FrozenOrderedDict(((NEW, PASSED), (CONFLICT, FAILED))))
-    observed = repository.lookup_reference(REF).peel(Commit)
+    observed = repository.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
     same_tree = (UNCHANGED, CONFLICT, UNPROVEN)
     before = outcomes.noted(same_tree)
 
     tip = materialize(
-        repository, keys=(*same_tree, NEW), sources=(legacy.id, observed.id)
+        repository, keys=(*same_tree, NEW), sources=(earlier.id, observed.id)
     )
     snapshot = repository.revparse_single(str(tip)).peel(Commit)
-    repository.lookup_reference(REF).set_target(tip)
+    repository.lookup_reference(LOCAL_OUTCOMES).set_target(tip)
 
     assert not snapshot.parents
     assert all(
@@ -123,7 +123,16 @@ def test_a_scope_cannot_stage_outcomes_before_the_first_commit(
     outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
 
     assert outcomes.noted((NEW,)).get(NEW) is None
-    assert REF not in repository.references
+    assert LOCAL_OUTCOMES not in repository.references
+
+
+def _published(remote: Repository, ref: str, *keys: Key) -> Oid:
+    Outcomes(repository=remote).put(
+        FrozenOrderedDict((key, PASSED) for key in keys)
+    )
+    tip = remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
+    _ = remote.references.create(ref, tip)
+    return tip
 
 
 def test_worktree_outcome_scope_tracks_remote_evidence(
@@ -133,13 +142,8 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
     repository = init_repository(tmp_path / "checkout")
     _ = _revision(repository, parents=FrozenList(()))
     _ = repository.remotes.create("origin", remote.path)
-    outcomes = Outcomes(repository=remote)
-    outcomes.put(FrozenOrderedDict(((UNCHANGED, PASSED),)))
-    base = remote.lookup_reference(REF).peel(Commit).id
-    _ = remote.references.create(MAIN_REF, base)
-    outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
-    legacy = remote.lookup_reference(REF).peel(Commit).id
-    _ = remote.references.create(pr_ref(12), legacy)
+    _ = _published(remote, MAIN_REF, UNCHANGED)
+    earlier = _published(remote, pr_ref(12), NEW)
     environment = FrozenOrderedDict[str, str]((
         ("LIBRARIAN_OUTCOME_SCOPE", "pr/12"),
     ))
@@ -189,19 +193,32 @@ def test_worktree_outcome_scope_tracks_remote_evidence(
         (UNCHANGED, PASSED),
         (NEW, None),
     ))
-    assert not repository.references.get(REF)
-    assert remote.lookup_reference(REF).target == legacy
+    assert not repository.references.get(LOCAL_OUTCOMES)
+    assert remote.lookup_reference(LOCAL_OUTCOMES).target == earlier
+    remote.references.delete(MAIN_REF)
+    assert isinstance(
+        fetched(
+            repository,
+            kinds=(OUTCOMES,),
+            remote="origin",
+            environment=environment,
+        ),
+        Refused,
+    )
+    assert (
+        outcomes_at(repository, environment=environment)
+        .noted((UNCHANGED,))
+        .get(UNCHANGED)
+        is None
+    )
 
 
 def test_a_read_rejection_hides_a_published_pass(tmp_path: Path) -> None:
     remote = init_repository(tmp_path / "remote", bare=True)
     repository = init_repository(tmp_path / "checkout")
     _ = repository.remotes.create("origin", remote.path)
-    outcomes = Outcomes(repository=remote)
-    outcomes.put(FrozenOrderedDict(((UNCHANGED, PASSED), (NEW, PASSED))))
-    base = remote.lookup_reference(REF).peel(Commit).id
-    _ = remote.references.create(MAIN_REF, base)
-    outcomes.reject_reads((UNCHANGED,))
+    _ = _published(remote, MAIN_REF, UNCHANGED, NEW)
+    Outcomes(repository=remote).reject_reads((UNCHANGED,))
     environment = FrozenOrderedDict[str, str]((
         ("LIBRARIAN_OUTCOME_SCOPE", "main"),
     ))
@@ -230,7 +247,7 @@ def test_staged_outcomes_stay_in_their_scope_and_revision(
     ))
     scoped = outcomes_at(repository, environment=environment)
     scoped.put(FrozenOrderedDict(((CONFLICT, FAILED),)))
-    assert not repository.references.get(REF)
+    assert not repository.references.get(LOCAL_OUTCOMES)
     assert (
         staged_tip(repository, revision=revision, environment=environment)
         is not None
@@ -318,14 +335,14 @@ def test_merge_scope_reads_only_included_remote_outcomes(
             (REMOVED, PASSED),
         ))
     )
-    legacy = remote.lookup_reference(REF).peel(Commit).id
+    earlier = remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
     environment = FrozenOrderedDict[str, str]((
         ("LIBRARIAN_OUTCOME_SCOPE", "merge/12,13"),
     ))
-    fetched_before_migration = fetched(
+    without_main = fetched(
         repository, kinds=(OUTCOMES,), remote="origin", environment=environment
     )
-    assert isinstance(fetched_before_migration, Refused)
+    assert isinstance(without_main, Refused)
     assert (
         outcomes_at(repository, environment=environment)
         .noted((UNCHANGED,))
@@ -339,7 +356,7 @@ def test_merge_scope_reads_only_included_remote_outcomes(
         (pr_ref(13), EDITED),
         (pr_ref(14), REMOVED),
     ):
-        tip = materialize(remote, keys=(key,), sources=(legacy,))
+        tip = materialize(remote, keys=(key,), sources=(earlier,))
         _ = remote.references.create(ref, tip)
     assert isinstance(
         fetched(
@@ -369,7 +386,7 @@ def test_merge_scope_reads_only_included_remote_outcomes(
         staged_tip(repository, revision=revision, environment=environment)
         is None
     )
-    assert not repository.references.get(REF)
+    assert not repository.references.get(LOCAL_OUTCOMES)
 
 
 def test_published_staging_keeps_unpublished_and_newer_observations(
@@ -416,7 +433,7 @@ def test_published_staging_keeps_unpublished_and_newer_observations(
     assert staged_tip(repository, revision=revision, environment=scope) is None
 
 
-def test_legacy_sync_does_not_recreate_a_retired_outcomes_ref(
+def test_sync_reads_main_and_never_publishes_unscoped_results(
     tmp_path: Path,
 ) -> None:
     remote = init_repository(tmp_path / "remote", bare=True)
@@ -424,16 +441,34 @@ def test_legacy_sync_does_not_recreate_a_retired_outcomes_ref(
     _ = repository.remotes.create("origin", remote.path)
     outcomes = Outcomes(repository=repository)
     outcomes.put(FrozenOrderedDict(((NEW, PASSED),)))
-    tip = materialize(remote, keys=(), sources=())
-    _ = remote.references.create(MAIN_REF, tip)
+    environment = FrozenOrderedDict[str, str]()
 
-    refused = sync(
-        repository,
-        kinds=(OUTCOMES,),
-        remote="origin",
-        environment=FrozenOrderedDict[str, str](),
-    )
+    def refresh() -> None:
+        assert isinstance(
+            sync(
+                repository,
+                kinds=(OUTCOMES,),
+                remote="origin",
+                environment=environment,
+            ),
+            Synced,
+        )
 
-    assert isinstance(refused, Refused)
-    assert "LIBRARIAN_OUTCOME_SCOPE" in refused.reason
-    assert not remote.references.get(REF)
+    refresh()
+    assert not FrozenList(remote.references)
+    assert outcomes.noted((NEW,)).get(NEW) == PASSED
+    published = _published(remote, MAIN_REF, UNCHANGED)
+    refresh()
+    assert remote.lookup_reference(MAIN_REF).target == published
+    assert outcomes.noted((NEW, UNCHANGED)) == FrozenOrderedDict((
+        (NEW, PASSED),
+        (UNCHANGED, PASSED),
+    ))
+
+    remote.references.delete(MAIN_REF)
+    refresh()
+    assert outcomes.noted((NEW, UNCHANGED)) == FrozenOrderedDict((
+        (NEW, PASSED),
+        (UNCHANGED, None),
+    ))
+    assert not remote.references.get(MAIN_REF)

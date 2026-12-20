@@ -32,7 +32,6 @@ lazy from librarian.shell.interfaces import hook, mcp
 lazy from librarian.shell.interfaces.map.render import page
 lazy from librarian.shell.outcome_request import (
     MainPublication,
-    Migration,
     PromotedPublication,
     Publication,
     PullPublication,
@@ -272,8 +271,6 @@ class Arguments:
     pr: int | None = None
     promote: int | None = None
     number: int = 0
-    migrate: bool = False
-    retire_legacy: bool = False
 
     def parsed(self) -> Command:
         match self.command:
@@ -320,14 +317,6 @@ class Arguments:
                 )
 
     def publication(self) -> OutcomeCommand | InvalidPublicationCommand:
-        if self.retire_legacy and not self.migrate:
-            return InvalidPublicationCommand(
-                reason="--retire-legacy requires --migrate"
-            )
-        if self.migrate and (self.promote is not None or self.pr is not None):
-            return InvalidPublicationCommand(
-                reason="migration requires the main scope"
-            )
         if (self.promote is None) != (self.merge_plan is None):
             return InvalidPublicationCommand(
                 reason="--promote requires the complete plan for the actual merge commit"
@@ -342,13 +331,6 @@ class Arguments:
         if self.promote is not None and self.merge_plan is not None:
             return PromotedPublication(
                 path=path, number=self.promote, merge_plan=Path(self.merge_plan)
-            )
-        if self.migrate:
-            return MainPublication(
-                path=path,
-                migration=Migration.RETIRE_LEGACY
-                if self.retire_legacy
-                else Migration.RETAIN_LEGACY,
             )
         return MainPublication(path=path)
 
@@ -403,7 +385,8 @@ def build_parser() -> ArgumentParser:
 def _notes_parser(notes: ArgumentParser) -> None:
     actions = notes.add_subparsers(dest="action", required=True)
     synced = actions.add_parser(
-        "sync", help="fetch, merge and push every kind of note"
+        "sync",
+        help="share runs and read rejections and fetch published outcomes",
     )
     _ = synced.add_argument(
         "remote", nargs="?", default="origin", help="default: origin"
@@ -422,8 +405,6 @@ def _notes_parser(notes: ArgumentParser) -> None:
     _ = scope.add_argument("--pr", type=int)
     _ = scope.add_argument("--promote", type=int)
     _ = publish.add_argument("--merge-plan")
-    _ = publish.add_argument("--migrate", action="store_true")
-    _ = publish.add_argument("--retire-legacy", action="store_true")
     retire = actions.add_parser(
         "retire", help="retire a closed unmerged PR's outcomes"
     )

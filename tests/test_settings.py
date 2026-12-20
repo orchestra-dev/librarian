@@ -8,6 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
 from librarian.core.collection import Miscollected
+from librarian.core.declared_reads import Reach
 from librarian.core.digests import Digest
 from librarian.core.holds import (
     Agent,
@@ -887,7 +888,7 @@ def _collected_names(*files: tuple[str, str]) -> Iterator[str]:
     snapshot = _keys(worktree).session
     return (
         str(name)
-        for found in keying(snapshot).tests
+        for found in keying(Reach(snapshot)).tests
         for name in found.cases or ()
     )
 

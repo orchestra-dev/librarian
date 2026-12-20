@@ -501,35 +501,16 @@ def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
     ) == FrozenOrderedSet(("settings", "by path"))
 
 
-def test_an_outcome_observed_through_keys_reads_back_by_its_key() -> None:
-    keys = _keys()
-    unit = Key("5e" * 32)
-    observed = Observed(outcome=Passed(), commit=Commit("c1"))
-    assert keys.outcome(unit) is None
-    keys.observe(unit, observed=observed)
-    assert keys.outcome(unit) == observed
-
-
-def test_outcomes_observed_together_read_back_by_their_keys() -> None:
+def test_outcomes_include_every_requested_key() -> None:
     keys = _keys()
     passed = Observed(outcome=Passed(), commit=Commit("c1"))
-    first, second = Key("5e" * 32), Key("6f" * 32)
+    first, second, missing = Key("5e" * 32), Key("6f" * 32), Key("ca" * 32)
     keys.observe_all(FrozenOrderedDict(((first, passed), (second, passed))))
-    assert keys.outcomes((first, second)) == FrozenOrderedDict((
-        (first, passed),
+    assert keys.outcomes((second, missing, first)) == FrozenOrderedDict((
         (second, passed),
+        (missing, None),
+        (first, passed),
     ))
-
-
-def test_outcomes_of_many_keys_match_each_key_read_alone() -> None:
-    keys = _keys()
-    seen, unseen = Key("5e" * 32), Key("6f" * 32)
-    keys.observe(seen, observed=Observed(outcome=Passed(), commit=Commit("c")))
-    found = keys.outcomes((seen, unseen))
-    assert found == FrozenOrderedDict(
-        (each, keys.outcome(each)) for each in (seen, unseen)
-    )
-    assert found.get(unseen) is None
 
 
 def _lint(keys: Keys) -> Unit:
@@ -560,7 +541,7 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
     key = entry(before.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     noted = Observed(outcome=Passed(), commit=Commit("original"))
-    before.observe(key, observed=noted)
+    before.observe_all(FrozenOrderedDict(((key, noted),)))
 
     (restored,) = after.analysis.compare(before, units=(unit,))
     assert restored.before is not None
@@ -583,11 +564,11 @@ def test_observations_are_independent_of_the_key_comparison() -> None:
         rest=FrozenList(),
     )
     original = Observed(outcome=failed, commit=Commit("failed"))
-    keys.observe(key, observed=original)
+    keys.observe_all(FrozenOrderedDict(((key, original),)))
     assert entry(keys.analysis.explain((unit,)), unit).outcome == original
 
     passed = Observed(outcome=Passed(), commit=Commit("passed"))
-    keys.observe(key, observed=passed)
+    keys.observe_all(FrozenOrderedDict(((key, passed),)))
     (same,) = keys.analysis.compare(keys, units=(unit,))
     assert same.key_change == UnchangedKey()
     assert same.after is not None
@@ -654,7 +635,7 @@ def test_map_keeps_a_matching_pass_ineligible_without_runner_confirmation() -> (
     key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
-    keys.observe(key, observed=recorded)
+    keys.observe_all(FrozenOrderedDict(((key, recorded),)))
 
     found = verification_map(
         keys,
@@ -683,7 +664,7 @@ def test_review_retains_the_result_and_inputs_of_a_removed_check() -> None:
     key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
-    keys.observe(key, observed=recorded)
+    keys.observe_all(FrozenOrderedDict(((key, recorded),)))
     run = MapRun(
         base="baseline",
         units=FrozenList((UnitPair(before=unit, after=None),)),

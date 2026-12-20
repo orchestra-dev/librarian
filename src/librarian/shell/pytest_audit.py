@@ -190,7 +190,7 @@ class _Evidence:
     def test(
         self, unit: Unit, *, identity: SymbolId, key: UnitKey
     ) -> AuditedUnit:
-        inputs = self.keyed.found.get(unit)
+        inputs = self.keyed.plan.found.get(unit)
         if not isinstance(key, str) or not isinstance(inputs, FrozenList):
             return AuditedUnit(key=key, status=AuditStatus.UNKEYABLE)
         if AuditGap.TRAIL_UNAVAILABLE in self.trail.gaps:

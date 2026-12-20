@@ -14,11 +14,10 @@ lazy from pygit2 import Repository
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import Outcomes
+from librarian.shell.infrastructure.notes import LOCAL_OUTCOMES, Outcomes
 from librarian.shell.infrastructure.outcome_notes.data import RECORDER
 from librarian.shell.infrastructure.outcome_notes.snapshots import noted
 from librarian.shell.infrastructure.outcome_notes.transport import (
-    LEGACY_REF,
     MAIN_BACKUP,
     MAIN_REF,
     Promotion,
@@ -35,7 +34,6 @@ from librarian.shell.infrastructure.shared.processes import (
     ProcessOutput,
     start_process,
 )
-from librarian.shell.outcome_request import Migration
 
 ONLY_PR: Final = Key("only in PR")
 DROPPED: Final = Key("dropped in merge")
@@ -126,7 +124,7 @@ def repos(tmp_path: Path) -> Repositories:
         pr_head=pr_head,
         updated_pr=updated_pr,
         merged=merged,
-        observations=local.lookup_reference(LEGACY_REF).peel(Commit).id,
+        observations=local.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id,
     )
 
 
@@ -399,71 +397,6 @@ def test_newer_main_publication_wins_against_stale_writer(
     assert not FrozenList(snapshot.tree)
 
 
-def test_migration_is_explicit_and_makes_legacy_evidence_available(
-    repos: Repositories,
-) -> None:
-    Outcomes(repository=repos.server).put(
-        FrozenOrderedDict(((OLD, OBSERVATION), (MERGED, OBSERVATION)))
-    )
-    legacy = repos.server.lookup_reference(LEGACY_REF).peel(Commit)
-    with pytest.raises(SnapshotTransportError, match="before migration"):
-        _ = repos.transport.sources()
-    plan = SnapshotPlan(revision=repos.main, keys=(MERGED,), observations=())
-    with pytest.raises(SnapshotTransportError, match="before migrating"):
-        _ = publish_main(repos.transport, current=repos.current_main, plan=plan)
-    assert publish_main(
-        repos.transport,
-        current=repos.current_main,
-        plan=plan,
-        migration=Migration.RETAIN_LEGACY,
-    )
-    evidence = noted(
-        repos.transport.repository,
-        keys=(OLD, MERGED),
-        sources=repos.transport.sources(),
-    )
-    assert evidence.get(OLD) is None
-    assert evidence.get(MERGED) == OBSERVATION
-    assert (
-        legacy.id == repos.server.lookup_reference(LEGACY_REF).peel(Commit).id
-    )
-
-
-def test_cutover_includes_late_legacy_evidence_and_retires_its_ref(
-    repos: Repositories,
-    tmp_path: Path,
-) -> None:
-    legacy = Outcomes(repository=repos.server)
-    legacy.put(FrozenOrderedDict(((MERGED, OBSERVATION),)))
-    plan = SnapshotPlan(
-        revision=repos.main, keys=(MERGED, OLD), observations=()
-    )
-    assert publish_main(
-        repos.transport,
-        current=repos.current_main,
-        plan=plan,
-        migration=Migration.RETAIN_LEGACY,
-    )
-    legacy.put(FrozenOrderedDict(((OLD, OBSERVATION),)))
-    latest = repos.server.lookup_reference(LEGACY_REF).peel(Commit).id
-    assert publish_main(
-        repos.transport,
-        current=repos.current_main,
-        plan=plan,
-        migration=Migration.RETIRE_LEGACY,
-    )
-    assert repos.server.references.get(LEGACY_REF) is None
-    clone = init_repository(tmp_path / "reader")
-    fresh = SnapshotRemote(
-        repository=clone,
-        remote=(tmp_path / "remote").as_uri(),
-        environment=FrozenOrderedDict[str, str](),
-    )
-    evidence = noted(clone, keys=(MERGED, OLD), sources=fresh.sources())
-    assert evidence.get(MERGED) == evidence.get(OLD) == OBSERVATION
-    assert clone.get(latest) is None
-
-
 def _initial_main(repos: Repositories) -> None:
     assert publish_main(
         repos.transport,
@@ -618,28 +551,18 @@ def test_pr_update_inside_push_window_restores_evidence(
     assert repos.server.lookup_reference(pr_ref(1)).peel(Commit).id == prior
 
 
-def test_protected_legacy_ref_leaves_prior_snapshot_intact(
+def test_protected_pr_ref_leaves_prior_main_snapshot_intact(
     repos: Repositories,
 ) -> None:
-    legacy = Outcomes(repository=repos.server)
-    legacy.put(FrozenOrderedDict(((OLD, OBSERVATION),)))
-    initial = SnapshotPlan(revision=repos.main, keys=(OLD,), observations=())
-    assert publish_main(
-        repos.transport,
-        plan=initial,
-        current=repos.current_main,
-        migration=Migration.RETAIN_LEGACY,
-    )
-    repos.server.config.set_multivar("receive.hideRefs", "^$", LEGACY_REF)
-    next_plan = SnapshotPlan(revision=repos.main, keys=(), observations=())
-    with pytest.raises(
-        SnapshotTransportError, match="publish outcome snapshots"
-    ):
+    _initial_main(repos)
+    previous = _initial_pr(repos)
+    repos.server.config.set_multivar("receive.hideRefs", "^$", pr_ref(1))
+    with pytest.raises(SnapshotTransportError, match="publish notes"):
         _ = publish_main(
             repos.transport,
-            plan=next_plan,
-            current=repos.current_main,
-            migration=Migration.RETIRE_LEGACY,
+            plan=SnapshotPlan(revision=repos.merged, keys=(), observations=()),
+            current=repos.current_merged,
+            promotion=Promotion(number=1, keys=(OLD,), merged=_closed),
         )
     evidence = noted(
         repos.transport.repository,
@@ -647,7 +570,7 @@ def test_protected_legacy_ref_leaves_prior_snapshot_intact(
         sources=repos.transport.sources(),
     )
     assert evidence.get(OLD) == OBSERVATION
-    assert repos.server.references.get(LEGACY_REF) is not None
+    assert repos.server.lookup_reference(pr_ref(1)).target == previous
     assert repos.server.references.get(MAIN_BACKUP) is None
 
 

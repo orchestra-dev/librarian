@@ -97,7 +97,6 @@ RUST_SCIP: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}"
 )
 RUST_ARGUMENTS: Final = FrozenList(split(RUST_SCIP))
-RUST_SOURCE_VERSION: Final = 1
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
@@ -478,20 +477,8 @@ def expected_index_input(path: str) -> bool:
     return any(indexer.starts_on(path) for indexer in INDEXERS)
 
 
-def rust_source_version(commands: Iterable[str]) -> int:
-    return (
-        RUST_SOURCE_VERSION
-        if any(
-            FrozenList(split(command)) == RUST_ARGUMENTS for command in commands
-        )
-        else 0
-    )
-
-
 def compatible_index(built: IndexMeta) -> bool:
-    return built.rust_source_version == rust_source_version(
-        built.commands
-    ) and built.indexers == indexer_pins(built.commands)
+    return built.indexers == indexer_pins(built.commands)
 
 
 @final

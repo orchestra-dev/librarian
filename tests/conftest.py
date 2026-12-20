@@ -96,7 +96,7 @@ def _allows_remote(current: str, words: OrderedSequence[str]) -> bool:
         or current.startswith((
             "tests/test_outcome_transport.py::",
             "tests/test_outcome_snapshots.py::",
-            "tests/test_outcome_publication.py::test_migration_includes_local_legacy",
+            "tests/test_outcome_publication.py::test_publication_keeps_only_staged_keys_in_the_attested_plan",
             PR_AUTHORIZATION,
         ))
     )

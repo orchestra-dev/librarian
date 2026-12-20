@@ -34,10 +34,8 @@ def usage(ref: str) -> Usage:
     if ref in {
         "refs/notes/librarian-runs",
         "refs/notes/librarian-read-rejections",
-        "refs/notes/librarian-outcomes",
         "refs/notes/librarian-outcomes-main",
         "refs/notes/librarian-outcomes-main-pending",
-        "refs/librarian/legacy-outcomes-lease",
     }:
         return Usage.LIVE
     parent, _, slot = ref.rpartition("/")

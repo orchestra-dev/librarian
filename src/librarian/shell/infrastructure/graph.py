@@ -1,22 +1,20 @@
 from itertools import chain
 from json import dumps
-from sqlite3 import Connection, OperationalError
+from sqlite3 import Connection
 from typing import (
     Annotated,
     Final,
     Literal,
     NewType,
-    Protocol,
     assert_never,
     final,
 )
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path
 
-from pydantic import ConfigDict, Field, Json, TypeAdapter, ValidateAs
+from pydantic import ConfigDict, Json, TypeAdapter, ValidateAs
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
@@ -65,23 +63,7 @@ from librarian.core.scip import (
     symbol_hashes,
 )
 from librarian.core.selection import Graph, ImportRows
-from librarian.core.symbols import (
-    ID_SEPARATOR,
-    Alias,
-    Class,
-    Constant,
-    Contract,
-    File,
-    Function,
-    Position,
-    Span,
-    SymbolId,
-    SymbolKind,
-    TopLevel,
-    body_of,
-    kind_of,
-    signature_of,
-)
+from librarian.core.symbols import ID_SEPARATOR, SymbolId, SymbolKind
 from librarian.core.sync import (
     StoredFile,
     SyncReport,
@@ -100,14 +82,19 @@ from librarian.core.tree import (
 )
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
+    Schema,
     connect,
-    execute_schema,
     fetch,
-    first,
     one,
     transaction,
 )
-from librarian.shell.wire import Listed, WireId, WirePath
+from librarian.shell.wire import (
+    Listed,
+    WireId,
+    WirePath,
+    WireSymbol,
+    wire_symbol,
+)
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import EditSources
 lazy from librarian.core.declarations import Literals
@@ -125,9 +112,30 @@ lazy from librarian.core.sync import (
     WorktreeStatus,
 )
 
-SCHEMA_VERSION: Final = "25"
 FIXTURE_NAMES: Final = "fixture_names"
-SCHEMA: Final = """
+SCHEMA: Final = Schema(
+    version="26",
+    read="SELECT value FROM graph_meta WHERE key = ?",
+    write="INSERT OR REPLACE INTO graph_meta VALUES (?, ?)",
+    reset="""
+DROP TABLE IF EXISTS graph_files;
+DROP TABLE IF EXISTS graph_meta;
+DROP TABLE IF EXISTS graph_indexed;
+DROP TABLE IF EXISTS graph_symbols;
+DROP TABLE IF EXISTS graph_edges;
+DROP TABLE IF EXISTS graph_names;
+DROP TABLE IF EXISTS graph_literals;
+DROP TABLE IF EXISTS graph_position_readers;
+DROP TABLE IF EXISTS graph_imports;
+DROP TABLE IF EXISTS graph_resolved;
+DROP TABLE IF EXISTS graph_file_imports;
+DROP TABLE IF EXISTS graph_third_party;
+DROP TABLE IF EXISTS graph_modules;
+DROP TABLE IF EXISTS graph_fixtures;
+DROP TABLE IF EXISTS graph_requests;
+DROP TABLE IF EXISTS graph_fixture_edges;
+DROP TABLE IF EXISTS graph_recordings;
+DROP TABLE IF EXISTS graph_cases;
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
     hash     TEXT NOT NULL,
@@ -147,17 +155,12 @@ CREATE TABLE IF NOT EXISTS graph_symbols (
     id          TEXT PRIMARY KEY,
     path        TEXT NOT NULL,
     name        TEXT NOT NULL,
-    kind        TEXT NOT NULL,
-    header_hash TEXT NOT NULL,
-    body_hash   TEXT NOT NULL,
-    parent      TEXT,
-    start_line  INTEGER,
-    start_column INTEGER,
-    end_line    INTEGER,
-    end_column  INTEGER,
-    name_line   INTEGER,
-    name_column INTEGER,
-    initializers TEXT,
+    payload     TEXT NOT NULL,
+    kind        TEXT AS (json_extract(payload, '$.kind')) STORED,
+    header_hash TEXT AS (coalesce(json_extract(payload, '$.signature'), '')),
+    body_hash   TEXT AS (coalesce(json_extract(payload, '$.body'), json_extract(payload, '$.content'), '')),
+    start_line  INTEGER AS (json_extract(payload, '$.span.start.line')),
+    start_column INTEGER AS (json_extract(payload, '$.span.start.column')),
     exact       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS graph_symbols_path ON graph_symbols(path);
@@ -266,7 +269,8 @@ CREATE TABLE IF NOT EXISTS graph_cases (
     opened TEXT NOT NULL,
     PRIMARY KEY (test, name)
 ) WITHOUT ROWID;
-"""
+""",
+)
 DECLARATIONS: Final = dumps((
     SymbolKind.FUNCTION.value,
     SymbolKind.CLASS.value,
@@ -282,34 +286,6 @@ FORGET_RESOLVED: Final = FrozenList((
     "DELETE FROM graph_file_imports WHERE path IN (SELECT value FROM json_each(?))",
     "DELETE FROM graph_third_party WHERE path IN (SELECT value FROM json_each(?))",
 ))
-DROP: Final = """
-DROP TABLE IF EXISTS graph_files;
-DROP TABLE IF EXISTS graph_meta;
-DROP TABLE IF EXISTS graph_indexed;
-DROP TABLE IF EXISTS graph_symbols;
-DROP TABLE IF EXISTS graph_edges;
-DROP TABLE IF EXISTS graph_names;
-DROP TABLE IF EXISTS graph_literals;
-DROP TABLE IF EXISTS graph_position_readers;
-DROP TABLE IF EXISTS graph_imports;
-DROP TABLE IF EXISTS graph_resolved;
-DROP TABLE IF EXISTS graph_file_imports;
-DROP TABLE IF EXISTS graph_third_party;
-DROP TABLE IF EXISTS graph_modules;
-DROP TABLE IF EXISTS graph_fixtures;
-DROP TABLE IF EXISTS graph_requests;
-DROP TABLE IF EXISTS graph_fixture_edges;
-DROP TABLE IF EXISTS graph_recordings;
-DROP TABLE IF EXISTS graph_cases;
-DROP TABLE IF EXISTS graph_ran;
-DROP TABLE IF EXISTS graph_opened;
-"""
-
-
-@final
-@record
-class MetaValue:
-    value: str
 
 
 type StoredIds = Annotated[
@@ -364,222 +340,6 @@ class CaseRow:
 @record
 class Exactness:
     exact: Literal[0, 1]
-
-
-class Spanned(Protocol):
-    @property
-    def start_line(self) -> int: ...
-
-    @property
-    def start_column(self) -> int: ...
-
-    @property
-    def end_line(self) -> int: ...
-
-    @property
-    def end_column(self) -> int: ...
-
-
-def _span(row: Spanned) -> Span:
-    return Span(
-        start=Position(line=row.start_line, column=row.start_column),
-        end=Position(line=row.end_line, column=row.end_column),
-    )
-
-
-@final
-@record
-class FileRow:
-    kind: Literal[SymbolKind.FILE]
-    id: WireId
-    parent: None
-    start_line: None
-    start_column: None
-    end_line: None
-    end_column: None
-    name_line: None
-    name_column: None
-    signature: Literal[""]
-    body: Digest
-    initializers: None
-
-    @property
-    def symbol(self) -> File:
-        return File(path=self.id.path, content=self.body)
-
-
-@final
-@record
-class TopLevelRow:
-    kind: Literal[SymbolKind.TOPLEVEL]
-    id: WireId
-    parent: None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
-    name_line: None
-    name_column: None
-    signature: Literal[""]
-    body: Digest
-    initializers: StoredIds
-
-    @property
-    def symbol(self) -> TopLevel:
-        return TopLevel(
-            path=self.id.path,
-            span=_span(self),
-            body=self.body,
-            initializers=self.initializers,
-        )
-
-
-@final
-@record
-class FunctionRow:
-    kind: Literal[SymbolKind.FUNCTION]
-    id: WireId
-    parent: WireId | None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
-    name_line: int
-    name_column: int
-    signature: Digest
-    body: Digest
-    initializers: None
-
-    @property
-    def symbol(self) -> Function:
-        return Function(
-            id=self.id,
-            parent=self.parent,
-            span=_span(self),
-            name_at=Position(line=self.name_line, column=self.name_column),
-            signature=self.signature,
-            body=self.body,
-        )
-
-
-@final
-@record
-class ClassRow:
-    kind: Literal[SymbolKind.CLASS]
-    id: WireId
-    parent: WireId | None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
-    name_line: int
-    name_column: int
-    signature: Digest
-    body: Digest
-    initializers: None
-
-    @property
-    def symbol(self) -> Class:
-        return Class(
-            id=self.id,
-            parent=self.parent,
-            span=_span(self),
-            name_at=Position(line=self.name_line, column=self.name_column),
-            signature=self.signature,
-            body=self.body,
-        )
-
-
-@final
-@record
-class ContractRow:
-    kind: Literal[SymbolKind.CONTRACT]
-    id: WireId
-    parent: WireId | None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
-    name_line: int
-    name_column: int
-    signature: Digest
-    body: Literal[""]
-    initializers: None
-
-    @property
-    def symbol(self) -> Contract:
-        return Contract(
-            id=self.id,
-            parent=self.parent,
-            span=_span(self),
-            name_at=Position(line=self.name_line, column=self.name_column),
-            signature=self.signature,
-        )
-
-
-@final
-@record
-class ConstantRow:
-    kind: Literal[SymbolKind.CONSTANT]
-    id: WireId
-    parent: None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
-    name_line: int
-    name_column: int
-    signature: Digest
-    body: Digest
-    initializers: None
-
-    @property
-    def symbol(self) -> Constant:
-        return Constant(
-            id=self.id,
-            span=_span(self),
-            name_at=Position(line=self.name_line, column=self.name_column),
-            signature=self.signature,
-            body=self.body,
-        )
-
-
-@final
-@record
-class AliasRow:
-    kind: Literal[SymbolKind.ALIAS]
-    id: WireId
-    parent: None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
-    name_line: int
-    name_column: int
-    signature: Digest
-    body: Literal[""]
-    initializers: None
-
-    @property
-    def symbol(self) -> Alias:
-        return Alias(
-            id=self.id,
-            span=_span(self),
-            name_at=Position(line=self.name_line, column=self.name_column),
-            signature=self.signature,
-        )
-
-
-type SymbolRow = Annotated[
-    FileRow
-    | TopLevelRow
-    | FunctionRow
-    | ClassRow
-    | ContractRow
-    | ConstantRow
-    | AliasRow,
-    Field(discriminator="kind"),
-]
 
 
 @final
@@ -779,64 +539,10 @@ class RecordedTestRow:
         )
 
 
-@final
-@record
-class Placement:
-    parent: SymbolId | None
-    span: Span | None
-    name_at: Position | None
-
-
-UNPLACED: Final = Placement(parent=None, span=None, name_at=None)
-
-
-def _placement(symbol: Symbol) -> Placement:
-    match symbol:
-        case (
-            Function(parent=parent, span=span, name_at=name_at)
-            | Class(parent=parent, span=span, name_at=name_at)
-            | Contract(parent=parent, span=span, name_at=name_at)
-        ):
-            return Placement(parent=parent, span=span, name_at=name_at)
-        case (
-            Constant(span=span, name_at=name_at)
-            | Alias(span=span, name_at=name_at)
-        ):
-            return Placement(parent=None, span=span, name_at=name_at)
-        case TopLevel(span=span):
-            return Placement(parent=None, span=span, name_at=None)
-        case File():
-            return UNPLACED
-        case _:
-            assert_never(symbol)
-
-
-def _row(symbol: Symbol, *, path: RepoPath) -> FrozenList[str | int | None]:
-    placement = _placement(symbol)
-    parent, span, name_at = placement.parent, placement.span, placement.name_at
-    return FrozenList((
-        str(symbol.id),
-        str(path),
-        symbol.id.name,
-        kind_of(symbol).value,
-        signature_of(symbol),
-        body_of(symbol),
-        str(parent) if parent is not None else None,
-        span.start.line if span is not None else None,
-        span.start.column if span is not None else None,
-        span.end.line if span is not None else None,
-        span.end.column if span is not None else None,
-        name_at.line if name_at is not None else None,
-        name_at.column if name_at is not None else None,
-        dumps(FrozenList(map(str, symbol.initializers)))
-        if isinstance(symbol, TopLevel)
-        else None,
-    ))
-
-
 DEFER: Final = ConfigDict(defer_build=True)
 
-type SymbolRows = Listed[SymbolRow]
+SYMBOL: Final = TypeAdapter[WireSymbol](WireSymbol, config=DEFER)
+type SymbolRows = Listed[tuple[Json[WireSymbol]]]
 SYMBOL_ROWS: Final = TypeAdapter[SymbolRows](SymbolRows, config=DEFER)
 type NamePairRows = Listed[NamePair]
 NAME_PAIRS: Final = TypeAdapter[NamePairRows](NamePairRows, config=DEFER)
@@ -877,8 +583,6 @@ type StoredFileRows = Listed[StoredFile]
 STORED: Final = TypeAdapter[StoredFileRows](StoredFileRows, config=DEFER)
 type SymbolHashesRows = Listed[SymbolHashesRow]
 HASHES: Final = TypeAdapter[SymbolHashesRows](SymbolHashesRows, config=DEFER)
-type MetaValueRows = Listed[MetaValue]
-META_VALUES: Final = TypeAdapter[MetaValueRows](MetaValueRows, config=DEFER)
 type RecordingRows = Listed[RecordingRow]
 RECORDINGS: Final = TypeAdapter[RecordingRows](RecordingRows, config=DEFER)
 type RecordedTestRows = Listed[RecordedTestRow]
@@ -920,11 +624,9 @@ def _hashes(
 def _symbols(
     db: Connection, *, sql: str, parameters: Parameters = ()
 ) -> Iterator[Symbol]:
+    rows = db.execute(sql, FrozenList(parameters))
     return (
-        row.symbol
-        for row in fetch(
-            db, adapter=SYMBOL_ROWS, sql=sql, parameters=parameters
-        )
+        wire.symbol for (wire,) in SYMBOL_ROWS.validate_python(rows.fetchall())
     )
 
 
@@ -933,41 +635,10 @@ def _by_id(
 ) -> OrderedMapping[SymbolId, Symbol]:
     found = _symbols(
         db,
-        sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
+        sql="SELECT s.payload FROM graph_symbols s WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
         parameters=(_ids(symbol_ids),),
     )
     return FrozenOrderedDict((symbol.id, symbol) for symbol in found)
-
-
-def _meta(db: Connection, *, key: str) -> str | None:
-    found = first(
-        db,
-        adapter=META_VALUES,
-        sql="SELECT value FROM graph_meta WHERE key = ?",
-        parameters=(key,),
-    )
-    return found.value if found else None
-
-
-@catching(OperationalError)
-def _schema_version(db: Connection) -> str | None:
-    return _meta(db, key="schema")
-
-
-def schema_version(db: Connection) -> str | None:
-    found = _schema_version(db)
-    return found.value if isinstance(found, Ok) else None
-
-
-def _migrate(path: Path) -> None:
-    with transaction(path) as db:
-        if schema_version(db) == SCHEMA_VERSION:
-            return
-        execute_schema(db, DROP + SCHEMA)
-        _ = db.execute(
-            "INSERT OR REPLACE INTO graph_meta VALUES ('schema', ?)",
-            (SCHEMA_VERSION,),
-        )
 
 
 def _forget(db: Connection, *, paths: Iterable[str]) -> None:
@@ -1045,9 +716,14 @@ def _insert(db: Connection, *, files: Iterable[ReadFile]) -> None:
         if isinstance(path := parse_path(file.path), RepoPath)
     )
     _ = db.executemany(
-        "INSERT OR REPLACE INTO graph_symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        "INSERT OR REPLACE INTO graph_symbols (id, path, name, payload, exact) VALUES (?, ?, ?, ?, 0)",
         (
-            _row(symbol, path=path)
+            (
+                str(symbol.id),
+                str(path),
+                symbol.id.name,
+                SYMBOL.dump_json(wire_symbol(symbol)).decode(),
+            )
             for path, contents in found
             for symbol in contents.symbols
         ),
@@ -1217,7 +893,7 @@ def _stored_symbols(
     return FrozenList(
         _symbols(
             db,
-            sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
+            sql="SELECT s.payload FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
             parameters=(within, within),
         )
     )
@@ -1246,7 +922,8 @@ def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
 
 
 def _grammars(db: Connection) -> OrderedSet[Grammar]:
-    found = _meta(db, key=GRAMMARS) or ""
+    if not (found := SCHEMA.get(db, key=GRAMMARS)):
+        return FrozenOrderedSet()
     return FrozenOrderedSet(Grammar(each) for each in found.split())
 
 
@@ -1387,17 +1064,11 @@ def _resolution_key(packages: PackageGraph) -> str:
     )
 
 
-def _set_meta(db: Connection, *, key: str, value: str) -> None:
-    _ = db.execute(
-        "INSERT OR REPLACE INTO graph_meta VALUES (?, ?)", (key, value)
-    )
-
-
 def _resolve(db: Connection, *, packages: PackageGraph) -> None:
     key = _resolution_key(packages)
-    if _meta(db, key="packages") != key:
+    if SCHEMA.get(db, key="packages") != key:
         _unresolve(db)
-        _set_meta(db, key="packages", value=key)
+        SCHEMA.set(db, key="packages", value=key)
     stale = FrozenList(
         file.path
         for file in fetch(
@@ -1468,8 +1139,8 @@ def _resolved_rows(db: Connection) -> ImportRows:
 def _environment(
     db: Connection, *, listing: OrderedSequence[str], digest: Digest
 ) -> Environment | None:
-    plugins = _meta(db, key="plugins")
-    if _meta(db, key="environment") != digest or plugins is None:
+    plugins = SCHEMA.get(db, key="plugins")
+    if SCHEMA.get(db, key="environment") != digest or plugins is None:
         return None
     modules = fetch(
         db,
@@ -1497,8 +1168,8 @@ def _keep_environment(
             for package in packages
         ),
     )
-    _set_meta(db, key="plugins", value=dumps(FrozenList(environment.plugins)))
-    _set_meta(db, key="environment", value=digest)
+    SCHEMA.set(db, key="plugins", value=dumps(FrozenList(environment.plugins)))
+    SCHEMA.set(db, key="environment", value=digest)
 
 
 def _case_name(case: CaseRecording) -> str:
@@ -1531,15 +1202,15 @@ class GraphStore:
 
     @classmethod
     def open(cls, path: Path) -> GraphStore:
-        database = path.with_stem(f"{path.stem}.graph-v{SCHEMA_VERSION}")
-        _migrate(database)
+        database = path.with_stem(f"{path.stem}.graph-v{SCHEMA.version}")
+        SCHEMA.ensure(database)
         return cls(path=database)
 
     def load_index(
         self, stamp: str, *, contents: Callable[[], IndexContents]
     ) -> bool:
         with connect(self.path) as db:
-            if _meta(db, key="stamp") == stamp:
+            if SCHEMA.get(db, key="stamp") == stamp:
                 return False
         loaded = contents()
         with transaction(self.path) as db:
@@ -1565,11 +1236,8 @@ class GraphStore:
                     for hashes in indexed_hashes(loaded.meta)
                 ),
             )
-            _ = db.execute(
-                "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)",
-                (stamp,),
-            )
-            _set_meta(
+            SCHEMA.set(db, key="stamp", value=stamp)
+            SCHEMA.set(
                 db,
                 key=GRAMMARS,
                 value=" ".join(indexed_grammars(loaded.meta)),
@@ -1636,11 +1304,11 @@ class GraphStore:
             )
             if (
                 reshaped
-                or _meta(db, key=FIXTURE_NAMES) != names
+                or SCHEMA.get(db, key=FIXTURE_NAMES) != names
                 or _fixture_rows(db, paths=paths) != before
             ):
                 _link_fixtures(db, collection=collection)
-                _set_meta(db, key=FIXTURE_NAMES, value=names)
+                SCHEMA.set(db, key=FIXTURE_NAMES, value=names)
             return SyncReport(
                 files=len(present), parsed=len(fresh), removed=len(gone)
             )
@@ -1723,7 +1391,7 @@ class GraphStore:
             return FrozenList(
                 _symbols(
                     db,
-                    sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.initializers, s.header_hash AS signature, s.body_hash AS body FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
+                    sql="SELECT s.payload FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
                     parameters=(str(symbol_id), DECLARATIONS),
                 )
             )
@@ -1795,7 +1463,7 @@ class GraphStore:
     def synced(self) -> Synced:
         with connect(self.path) as db:
             return Synced(
-                index=_meta(db, key="stamp"),
+                index=SCHEMA.get(db, key="stamp"),
                 files=FrozenOrderedDict(
                     (SyncedFilePath(path), Digest(file.hash))
                     for path, file in _stored(db).items()

@@ -150,7 +150,7 @@ def _mutant_keys(
 ) -> MutantKeys | Unkeyable:
     match found:
         case OrderedSequence() as reads:
-            analyzers = keyed.analyzers(unit)
+            analyzers = keyed.plan.analyzers(unit)
             if analyzers is None:
                 return AlwaysRuns(
                     limits=FrozenOrderedSet((Limit.SOURCE_COVERAGE,))
@@ -162,7 +162,7 @@ def _mutant_keys(
             )
             tests = FrozenOrderedDict(
                 (test, key)
-                for test in keyed.covered.get(unit, FrozenList[Unit]())
+                for test in keyed.plan.covered.get(unit, FrozenList[Unit]())
                 if isinstance(key := keyed.tested.get(test), str)
             )
             return MutantKeys(
@@ -198,5 +198,5 @@ def keyed_mutants(
         )
         for unit in units
         if (full := keyed.keys.get(unit)) is not None
-        if (found := keyed.found.get(unit)) is not None
+        if (found := keyed.plan.found.get(unit)) is not None
     )

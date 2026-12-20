@@ -250,12 +250,6 @@ class Keys:
     ) -> OrderedMapping[keys.Key, Noted | None]:
         return self.application.outcomes.noted(wanted)
 
-    def outcome(self, key: keys.Key) -> Noted | None:
-        return self.outcomes((key,)).get(key)
-
-    def observe(self, key: keys.Key, *, observed: Observed) -> None:
-        self.observe_all(FrozenOrderedDict(((key, observed),)))
-
     def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
         self.application.outcomes.put(observed)
 

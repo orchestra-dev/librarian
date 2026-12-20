@@ -11,7 +11,7 @@ lazy from std.collections import OrderedMapping
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import Outcomes
+from librarian.shell.infrastructure.notes import OUTCOME_SCOPE, outcomes_at
 from librarian.shell.infrastructure.outcome_notes.data import RECORDER
 from librarian.shell.infrastructure.outcome_notes.plans import (
     OutcomePlan,
@@ -20,7 +20,6 @@ from librarian.shell.infrastructure.outcome_notes.plans import (
 )
 from librarian.shell.infrastructure.outcome_notes.snapshots import noted
 from librarian.shell.infrastructure.outcome_notes.transport import (
-    LEGACY_REF,
     MAIN_REF,
 )
 from librarian.shell.interfaces import cli
@@ -82,7 +81,7 @@ def test_publication_refuses_an_edited_plan(
     assert "cannot repeat keys" in capsys.readouterr().err
 
 
-def test_migration_includes_local_legacy_without_publishing_it(
+def test_publication_keeps_only_staged_keys_in_the_attested_plan(
     checkout: Repository, tmp_path: Path
 ) -> None:
     server = init_repository(
@@ -95,12 +94,12 @@ def test_migration_includes_local_legacy_without_publishing_it(
     manifest = tmp_path / "plan.json"
     _ = manifest.write_text(plan_json(plan))
     observed = Observed(outcome=Passed(), commit=holds.Commit("observed"))
-    Outcomes(repository=checkout).put(
+    environment = FrozenOrderedDict[str, str](((OUTCOME_SCOPE, "main"),))
+    outcomes = outcomes_at(checkout, environment=environment)
+    outcomes.put(
         FrozenOrderedDict((Key(key), observed) for key in (LIVE, REMOVED))
     )
-    assert (
-        _publish(checkout, manifest, "--migrate", "--retire-legacy") == cli.OK
-    )
+    assert _publish(checkout, manifest) == cli.OK
     published = server.lookup_reference(MAIN_REF).peel(Commit)
     retained = noted(
         server, keys=(Key(LIVE), Key(REMOVED)), sources=(published.id,)
@@ -109,17 +108,13 @@ def test_migration_includes_local_legacy_without_publishing_it(
         (Key(LIVE), observed),
         (Key(REMOVED), None),
     ))
-    assert server.references.get(LEGACY_REF) is None
+    assert outcomes.noted((Key(REMOVED),)).get(Key(REMOVED)) == observed
 
 
 def test_lifecycle_flags_refuse_incompatible_requests(
     checkout: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
     plan = Path("unused.json")
-    assert _publish(checkout, plan, "--retire-legacy") == cli.REFUSED
-    assert "requires --migrate" in capsys.readouterr().err
-    assert _publish(checkout, plan, "--migrate", "--pr", "42") == cli.REFUSED
-    assert "requires the main scope" in capsys.readouterr().err
     assert _publish(checkout, plan, "--promote", "42") == cli.REFUSED
     assert "actual merge commit" in capsys.readouterr().err
 

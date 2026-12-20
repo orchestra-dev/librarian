@@ -7,13 +7,11 @@ from std.record import record
 lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.analyzers import (
-    analyzer_scope,
     named_analyzers,
     subject_path,
 )
 from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns, Limit
-from librarian.core.declared_reads import Reach
 from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.imports import search_roots
@@ -30,12 +28,7 @@ from librarian.core.keys import (
     unindexed,
     without_names,
 )
-from librarian.core.reaches import (
-    checked_reads,
-    covering_units,
-    execution_required,
-    keying,
-)
+from librarian.core.reaches import execution_required, read_plan
 from librarian.core.scip import IndexMeta
 from librarian.core.selection import CONFTESTS, node_path, select
 from librarian.core.tree import CODE, File, Language, language_of
@@ -64,7 +57,7 @@ lazy from librarian.core.keys import (
     Snapshot,
 )
 lazy from librarian.core.probes import Lookup
-lazy from librarian.core.reaches import Keyed, Unkeyable
+lazy from librarian.core.reaches import Keyed, ReadPlan, Unkeyable
 lazy from librarian.core.scip import IndexerPin
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
@@ -272,34 +265,16 @@ def _build_setting(path: RepoPath, *, paths: OrderedSet[RepoPath]) -> bool:
     )
 
 
-def _reads(
-    unit: Unit, *, reach: Reach
-) -> FrozenList[Read | Lookup] | Unkeyable:
-    found = checked_reads(unit, reach=reach)
-    if not isinstance(found, FrozenList) or not isinstance(
-        unit.check.reach, Composed
-    ):
-        return found
-    tests = FrozenList(
-        checked_reads(test, reach=reach)
-        for test in covering_units(unit, keying=keying(reach.snapshot))
-    )
+def _reads(plan: ReadPlan) -> FrozenList[Read | Lookup] | Unkeyable:
     refused = next(
-        (test for test in tests if not isinstance(test, FrozenList)), None
+        (
+            value
+            for value in plan.found.values()
+            if not isinstance(value, FrozenList)
+        ),
+        None,
     )
-    return (
-        refused
-        if refused is not None
-        else FrozenList((
-            *found,
-            *(
-                read
-                for test in tests
-                if isinstance(test, FrozenList)
-                for read in test
-            ),
-        ))
-    )
+    return refused if refused is not None else FrozenList(plan.reads())
 
 
 def _scope(subject: Subject) -> ReuseScope:
@@ -439,8 +414,8 @@ def language_capability(
         snapshot=snapshot,
     )
     verified = without_names(snapshot)
-    reach = Reach(verified)
-    reads = _reads(unit, reach=reach)
+    inputs = read_plan(FrozenOrderedSet((unit,)), snapshot=verified)
+    reads = _reads(inputs)
     subject = subject_path(unit.subject)
     selections = (
         FrozenList(read for read in reads if isinstance(read, Read))
@@ -456,9 +431,8 @@ def language_capability(
             for path in _read_paths(read, snapshot=verified)
         ),
     ))
-    scoped = analyzer_scope(reach)(unit, selections)
     coverage = _coverage(
-        scoped.graph_paths,
+        _support_paths(unit, plan=inputs),
         snapshot=verified,
         analysis=analysis,
     )
@@ -481,7 +455,11 @@ def language_capability(
         sources=sources,
         reads=reads,
         unresolved_sources=coverage.missing,
-        analyzers=FrozenOrderedDict(named_analyzers(scoped.inputs)),
+        analyzers=FrozenOrderedDict(
+            pair
+            for scope in inputs.scopes.values()
+            for pair in named_analyzers(scope.inputs)
+        ),
         discovery=snapshot.collection
         if discovery is not None and discovery.tool.name == "pytest"
         else NoTestDiscovery(),
@@ -540,7 +518,8 @@ def restrictions(
     candidates = (
         unit
         for unit in keyed.keys
-        if unit not in blocked and isinstance(keyed.found.get(unit), FrozenList)
+        if unit not in blocked
+        and isinstance(keyed.plan.found.get(unit), FrozenList)
     )
     return blocked | FrozenOrderedDict(
         (unit, AlwaysRuns(limits=limits))
@@ -552,7 +531,7 @@ def restrictions(
                 enforced=enforced,
                 cargo=None,
                 coverage=_coverage(
-                    _support_paths(unit, keyed=keyed),
+                    _support_paths(unit, plan=keyed.plan),
                     snapshot=snapshot,
                     analysis=analysis,
                 ),
@@ -561,11 +540,11 @@ def restrictions(
     )
 
 
-def _support_paths(unit: Unit, *, keyed: Keyed) -> OrderedSet[RepoPath]:
+def _support_paths(unit: Unit, *, plan: ReadPlan) -> OrderedSet[RepoPath]:
     return FrozenOrderedSet(
         path
-        for target in (unit, *keyed.covered.get(unit, ()))
-        if (scope := keyed.scopes.get(target)) is not None
+        for target in (unit, *plan.covered.get(unit, ()))
+        if (scope := plan.scopes.get(target)) is not None
         for path in scope.graph_paths
     )
 

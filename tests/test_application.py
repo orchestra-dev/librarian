@@ -24,7 +24,6 @@ from librarian.core.indexers import (
     BuildSources,
     Detect,
     FailedBuild,
-    rust_source_version,
 )
 from librarian.core.keys import IndexerMissing
 from librarian.core.recordings import UnknownModule, UnparsableTest
@@ -714,7 +713,6 @@ def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
         commit="0",
         files=FrozenList(),
         commands=commands,
-        rust_source_version=rust_source_version(commands),
         indexers=FrozenList((replace(RUST_ANALYZER, version="other"),)),
     )
     index = FakeIndex(

@@ -3,7 +3,6 @@ from functools import partial
 from pathlib import Path
 from shutil import copytree, ignore_patterns
 from sys import executable, stdout
-from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Final, final
 lazy from collections.abc import Iterator
@@ -33,6 +32,8 @@ from tools.replay.program import (
     replay_environment,
     replay_librarian,
     replay_revision,
+    scratch_at,
+    temporary_replay,
 )
 from tools.replay_report import Replayed, Stopped, findings, node_id
 from tools.replay_results import Outcome
@@ -308,15 +309,7 @@ def _restore(repository: Repository, baseline: Oid) -> None:
 
 @effect
 async def _fixture(project: Path, root: Path) -> Ok[Scratch]:
-    scratch = Scratch(
-        root=root,
-        tree=root / "tree",
-        database=root / "state" / "graph.db",
-        dumps=root / "dumps",
-        logs=root / "logs",
-    )
-    for folder in (scratch.database.parent, scratch.dumps, scratch.logs):
-        await to_thread(folder.mkdir, parents=True)
+    scratch = value(await scratch_at(root))
     _ = await to_thread(
         copytree,
         project / FIXTURE,
@@ -551,12 +544,7 @@ def _runner_expected(steps: OrderedMapping[str, Replayed]) -> bool:
 
 
 def main(project: Path) -> int:
-    scratch = project / ".librarian" / "scratch"
-    value(run(threaded(partial(scratch.mkdir, parents=True, exist_ok=True))))
-    temporary = partial(
-        TemporaryDirectory, prefix="replay-correctness-", dir=scratch
-    )
-    with value(run(threaded(temporary))) as directory:
+    with temporary_replay(project) as directory:
         root = Path(directory)
         _ = stdout.write(
             f"Fixture {FIXTURE} at working tree, Python {executable}\n"

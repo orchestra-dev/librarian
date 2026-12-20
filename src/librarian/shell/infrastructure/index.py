@@ -98,7 +98,6 @@ from librarian.core.indexers import (
     dependency_plan,
     indexer_pins,
     pyright_config,
-    rust_source_version,
     typescript_config,
 )
 from librarian.core.lockfiles import DistributionFile
@@ -414,8 +413,7 @@ class WireIndexMeta:
     syntax_errors: Listed[WirePath]
     revision: IndexRevision | None
     data: Digest | None
-    rust_source_version: int = 0
-    indexers: Listed[IndexerPin] = FrozenList()
+    indexers: Listed[IndexerPin]
 
     @property
     def meta(self) -> IndexMeta:
@@ -424,7 +422,6 @@ class WireIndexMeta:
             files=FrozenList(each.snapshot for each in self.files),
             commands=self.commands,
             syntax_errors=self.syntax_errors,
-            rust_source_version=self.rust_source_version,
             revision=self.revision,
             data=self.data,
             indexers=self.indexers,
@@ -439,7 +436,6 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
         syntax_errors=meta.syntax_errors,
         revision=meta.revision,
         data=meta.data,
-        rust_source_version=meta.rust_source_version,
         indexers=meta.indexers,
     )
 
@@ -1377,7 +1373,6 @@ class _Job:
                 if path in indexed or PurePosixPath(path).name == "Cargo.toml"
             ),
             data=data,
-            rust_source_version=rust_source_version(plan.commands),
         )
         return replace(
             meta,

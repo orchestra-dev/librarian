@@ -274,7 +274,6 @@ class IndexMeta:
     files: FrozenList[Snapshot]
     commands: FrozenList[str]
     syntax_errors: FrozenList[RepoPath] = FrozenList()
-    rust_source_version: int = 0
     revision: IndexRevision | None = None
     data: Digest | None = None
     indexers: FrozenList[IndexerPin] = FrozenList()
@@ -536,7 +535,7 @@ def _span(values: OrderedSequence[int]) -> Span:
             )
 
 
-def _legacy_range(found: OrderedSequence[Field]) -> Decoded[FrozenList[int]]:
+def _numeric_range(found: OrderedSequence[Field]) -> Decoded[FrozenList[int]]:
     def joined(packed: Iterable[Iterable[int]]) -> Decoded[FrozenList[int]]:
         return Ok(
             FrozenList(
@@ -625,7 +624,7 @@ def _occurrence(found: OrderedSequence[Field]) -> Decoded[Occurrence]:
         )
 
     return _then(
-        _typed_range(found) or _legacy_range(found),
+        _typed_range(found) or _numeric_range(found),
         step=with_range,
     )
 
@@ -825,7 +824,6 @@ def index_meta(
     *,
     commands: OrderedSequence[str],
     sources: OrderedMapping[str, bytes],
-    rust_source_version: int = 0,
     data: bytes | None = None,
 ) -> IndexMeta:
     return IndexMeta(
@@ -836,7 +834,6 @@ def index_meta(
             if isinstance(path := parse_path(text), RepoPath)
         ),
         commands=FrozenList(commands),
-        rust_source_version=rust_source_version,
         data=content_digest(data) if data is not None else None,
     )
 

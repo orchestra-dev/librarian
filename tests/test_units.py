@@ -337,15 +337,15 @@ def test_a_unit_gets_its_finding_back_until_its_subject_changes() -> None:
     keys = _keys(outcomes=outcomes)
     key = _one(keys)
     assert isinstance(key, str)
-    keys.observe(key, observed=_failed())
+    keys.observe_all(FrozenOrderedDict(((key, _failed()),)))
     unrelated = _keys(("c.py", "z = 4\n"), outcomes=outcomes)
     assert _one(unrelated) == key
-    assert unrelated.outcome(key) == _failed()
+    assert entry(unrelated.outcomes((key,)), key) == _failed()
     edited = _keys(("a.py", "x = 2\n"), outcomes=outcomes)
     rekeyed = _one(edited)
     assert isinstance(rekeyed, str)
     assert rekeyed != key
-    assert edited.outcome(rekeyed) is None
+    assert edited.outcomes((rekeyed,)) == FrozenOrderedDict(((rekeyed, None),))
 
 
 def test_units_of_one_rule_on_one_file_key_apart_from_the_others() -> None:
@@ -594,7 +594,7 @@ def test_a_static_key_without_a_profile_cannot_reuse_a_result() -> None:
     unit = next(iter(_units(keys)))
     static = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(static, str)
-    keys.observe(static, observed=_failed())
+    keys.observe_all(FrozenOrderedDict(((static, _failed()),)))
     assert entry(keys.unit_keys((unit,)), unit) == AlwaysRuns(
         execution=MissingProfile()
     )
@@ -622,7 +622,7 @@ def test_a_runner_reports_an_unavailable_profile_even_with_a_matching_result() -
     unit = replace(base, check=replace(base.check, execution=profile))
     key = entry(keys.unit_keys((unit,), enforced=(profile,)), unit)
     assert isinstance(key, str)
-    keys.observe(key, observed=_failed())
+    keys.observe_all(FrozenOrderedDict(((key, _failed()),)))
     blocked = AlwaysRuns(execution=ProfileUnavailable(recipe=profile.recipe))
     assert entry(keys.unit_keys((unit,)), unit) == blocked
     explained = entry(keys.analysis.explain((unit,)), unit)

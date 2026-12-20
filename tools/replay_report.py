@@ -70,7 +70,7 @@ class Options:
     commits: int = 50
     budget: float = 2300.0
     commit_limit: float = 120.0
-    runs: int = 5
+    runs: int = 0
 
 
 @final
@@ -296,21 +296,9 @@ class Stopped:
 
 @final
 @record
-class Cost:
-    plain: FrozenList[float] = field(default_factory=FrozenList[float])
-    recorded: FrozenList[float] = field(default_factory=FrozenList[float])
-
-
-@final
-@record
-class Overhead:
-    pairs: int
+class RunPair:
     plain: float
     recorded: float
-
-    @property
-    def percent(self) -> float:
-        return (self.recorded / self.plain - 1) * 100
 
 
 @final
@@ -334,7 +322,9 @@ class Replay:
 
 def _flag(pair: Iterable[str]) -> tuple[str, str] | None:
     match FrozenList(pair):
-        case [flag, value] if flag in FLAGS and value.isdigit():
+        case [flag, value] if (
+            flag in FLAGS and value.isdecimal() and int(value) > 0
+        ):
             return flag, value
         case _:
             return None
@@ -345,11 +335,15 @@ def options(arguments: Iterable[str]) -> Options | None:
         _flag(pair) for pair in batched(arguments, 2, strict=False)
     )
     given = FrozenOrderedDict(pair for pair in pairs if pair is not None)
-    if len(given) != len(pairs):
+    if len(given) != len(pairs) or (
+        RUNS in given and (COMMITS in given or COMMIT_LIMIT in given)
+    ):
         return None
     defaults = Options()
     return Options(
-        commits=int(given.get(COMMITS, defaults.commits)),
+        commits=0
+        if RUNS in given
+        else int(given.get(COMMITS, defaults.commits)),
         budget=float(given.get(BUDGET, defaults.budget)),
         commit_limit=float(given.get(COMMIT_LIMIT, defaults.commit_limit)),
         runs=int(given.get(RUNS, defaults.runs)),
@@ -388,28 +382,17 @@ def findings(comparison: Comparison) -> Iterator[str]:
             yield f"{label} [{', '.join(cases)}]"
 
 
-def overhead(cost: Cost) -> Overhead | None:
-    pairs = min(len(cost.plain), len(cost.recorded))
+def cost_line(pairs: OrderedSequence[RunPair]) -> str:
     if not pairs:
-        return None
-    return Overhead(
-        pairs=pairs,
-        plain=median(cost.plain[:pairs]),
-        recorded=median(cost.recorded[:pairs]),
+        return "No pair of suite runs finished.\n"
+    plain = median(pair.plain for pair in pairs)
+    recorded = median(pair.recorded for pair in pairs)
+    percent = (recorded / plain - 1) * 100
+    return (
+        f"Median wall time over {len(pairs)} pairs of suite runs"
+        f" was {plain:.2f}s without the recorder and {recorded:.2f}s with it"
+        f" ({percent:+.1f}%, limit {LIMIT:g}%).\n"
     )
-
-
-def cost_line(cost: Cost) -> str:
-    match overhead(cost):
-        case None:
-            return "suite wall: no pair of runs finished\n"
-        case found:
-            return (
-                f"suite wall, median of {found.pairs} alternating runs each:"
-                f" {found.plain:.2f}s without the recorder,"
-                f" {found.recorded:.2f}s with it"
-                f" ({found.percent:+.1f}%, limit {LIMIT:g}%)\n"
-            )
 
 
 def _duration(line: str) -> tuple[PurePosixPath, float] | None:

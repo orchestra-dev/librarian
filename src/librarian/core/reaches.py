@@ -1,4 +1,5 @@
 from enum import Enum, auto
+from itertools import chain
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
 
@@ -429,8 +430,8 @@ def _test_file(file: File, *, reach: Reach) -> _TestFile:
     )
 
 
-def keying(snapshot: Snapshot) -> Keying:
-    reach = Reach(snapshot)
+def keying(reach: Reach) -> Keying:
+    snapshot = reach.snapshot
     forward = reach.forward
     tests = FrozenList(
         _test_file(node, reach=reach)
@@ -504,19 +505,6 @@ def candidates(
             reach=reach,
         )
     )
-
-
-def covering_units(unit: Unit, *, keying: Keying) -> Iterator[Unit]:
-    match unit:
-        case Unit(
-            check=Check(reach=Composed(by=by)), subject=Mutant(symbol=symbol)
-        ):
-            yield from (
-                Unit(check=by, subject=each)
-                for each in candidates(symbol, keying=keying)
-            )
-        case _:
-            return
 
 
 @final
@@ -692,7 +680,7 @@ def _unavailable(
     )
 
 
-def checked_reads(
+def _checked_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
@@ -730,23 +718,13 @@ class _KeyInputs:
 def _keyed(
     unit: Unit,
     *,
-    found: Iterable[Read | Lookup] | Unkeyable,
-    covering: Iterable[UnitKey],
+    found: OrderedSequence[Read | Lookup] | Unkeyable,
+    covering: OrderedSequence[UnitKey],
     inputs: _KeyInputs,
     key_for: UnitKeyer,
 ) -> UnitKey:
     match found:
-        case (
-            Unsupported()
-            | Untracked()
-            | NotADirectory()
-            | UnknownName()
-            | Unparsed()
-            | Unindexed()
-            | AlwaysRuns() as failed
-        ):
-            return failed
-        case reads:
+        case OrderedSequence() as reads:
             blocked = next(
                 (each for each in covering if not isinstance(each, str)), None
             )
@@ -764,21 +742,37 @@ def _keyed(
                     *(each for each in covering if isinstance(each, str)),
                 )),
             )
+        case refused:
+            return refused
+
+
+@final
+@record
+class ReadPlan:
+    found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
+    covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
+    scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
+
+    def reads(self) -> Iterator[Read | Lookup]:
+        yield from (
+            read
+            for inputs in self.found.values()
+            if isinstance(inputs, FrozenList)
+            for read in inputs
+        )
+
+    def analyzers(self, unit: Unit) -> AnalyzerInputs | None:
+        scope = self.scopes.get(unit)
+        return scope.inputs if scope is not None else None
 
 
 @final
 @record
 class Keyed:
-    found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
+    plan: ReadPlan
     digests: FrozenOrderedDict[Read | Lookup, Key]
-    covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
-    scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
-
-    def analyzers(self, unit: Unit) -> AnalyzerInputs | None:
-        scope = self.scopes.get(unit)
-        return scope.inputs if scope is not None else None
 
 
 def _analyzer_scopes(
@@ -800,56 +794,79 @@ def _analyzer_scopes(
     )
 
 
-def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
-    wanted = FrozenOrderedSet(units)
-    keyed = keying(snapshot)
-    covered = FrozenOrderedDict(
-        (unit, FrozenList(covering_units(unit, keying=keyed)))
-        for unit in wanted
+def _covering(
+    wanted: OrderedSet[Unit], *, reach: Reach
+) -> Iterator[tuple[Unit, FrozenList[Unit]]]:
+    if not (
+        composed := FrozenList(
+            (unit, kind.by, subject.symbol)
+            for unit in wanted
+            if isinstance(kind := unit.check.reach, Composed)
+            if isinstance(subject := unit.subject, Mutant)
+        )
+    ):
+        return
+    tests = keying(reach)
+    yield from (
+        (
+            unit,
+            FrozenList(
+                Unit(check=by, subject=each)
+                for each in candidates(symbol, keying=tests)
+            ),
+        )
+        for unit, by, symbol in composed
     )
-    tests = FrozenOrderedSet(test for each in covered.values() for test in each)
+
+
+def read_plan(wanted: OrderedSet[Unit], *, snapshot: Snapshot) -> ReadPlan:
+    reach = Reach(snapshot)
+    covered = FrozenOrderedDict(_covering(wanted, reach=reach))
+    tests = chain.from_iterable(covered.values())
     found = FrozenOrderedDict(
-        (unit, checked_reads(unit, reach=keyed.reach))
+        (unit, _checked_reads(unit, reach=reach))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
-    reads = FrozenList(
-        read
-        for each in found.values()
-        if isinstance(each, FrozenList)
-        for read in each
+    return ReadPlan(
+        found=found,
+        covered=covered,
+        scopes=FrozenOrderedDict(_analyzer_scopes(found, reach=reach)),
     )
+
+
+def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
+    wanted = FrozenOrderedSet(units)
+    plan = read_plan(wanted, snapshot=snapshot)
     digests = FrozenOrderedDict[Read | Lookup, Key]((
         *read_digests(
-            FrozenList(read for read in reads if isinstance(read, Read)),
+            (read for read in plan.reads() if isinstance(read, Read)),
             snapshot=snapshot,
         ).items(),
         *lookup_digests(
-            FrozenList(read for read in reads if not isinstance(read, Read)),
+            (read for read in plan.reads() if not isinstance(read, Read)),
             snapshot=snapshot,
         ).items(),
     ))
     key_for = unit_keyer(snapshot.pins)
-    scopes = FrozenOrderedDict(_analyzer_scopes(found, reach=keyed.reach))
-    inputs = _KeyInputs(digests=digests, scopes=scopes)
+    inputs = _KeyInputs(digests=digests, scopes=plan.scopes)
+    tests = FrozenOrderedSet(chain.from_iterable(plan.covered.values()))
     tested = FrozenOrderedDict(
         (
             test,
             _keyed(
                 test,
                 found=reads,
-                covering=(),
+                covering=FrozenList(),
                 inputs=inputs,
                 key_for=key_for,
             ),
         )
-        for test, reads in found.items()
+        for test, reads in plan.found.items()
         if test in tests
     )
     return Keyed(
-        found=found,
-        scopes=scopes,
+        plan=plan,
         digests=digests,
-        covered=covered,
         tested=tested,
         keys=FrozenOrderedDict(
             (
@@ -859,14 +876,14 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
                     found=reads,
                     covering=FrozenList(
                         key
-                        for each in covered.get(unit, FrozenList())
+                        for each in plan.covered.get(unit, FrozenList())
                         if (key := tested.get(each)) is not None
                     ),
                     inputs=inputs,
                     key_for=key_for,
                 ),
             )
-            for unit, reads in found.items()
+            for unit, reads in plan.found.items()
             if unit in wanted
         ),
     )
