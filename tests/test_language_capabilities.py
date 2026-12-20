@@ -6,11 +6,21 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import Limit, ReuseScope, language_capability
+from librarian.core.cargo import (
+    CargoBuild,
+    CargoCrate,
+    CargoPackage,
+    CargoPackageId,
+    CargoTools,
+    TargetTriple,
+)
+from librarian.core.digests import content_digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.holds import Aspect, Read
 from librarian.core.imports import imported_paths, resolved
 from librarian.core.indexers import (
     RUST_ANALYZER,
+    RUST_SCIP,
     SCIP_PYTHON,
     detected,
     rust_source_version,
@@ -25,12 +35,12 @@ from librarian.core.keys import (
     Version,
     without_names,
 )
-from librarian.core.packages import NO_PACKAGES
+from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.reaches import unit_keys
-from librarian.core.scip import index_meta
+from librarian.core.scip import IndexRevision, index_meta
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract, signature_of
-from librarian.core.tree import file_tree
+from librarian.core.tree import ROOT, file_tree
 from librarian.core.units import (
     Check,
     InFile,
@@ -48,6 +58,7 @@ from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener
 from tests.support import (
     PINS,
+    entry,
     repo_path,
     source_of,
     symbol,
@@ -56,11 +67,16 @@ from tests.support import (
 )
 lazy from librarian.core.capabilities import LanguageCapability, SourceEvidence
 lazy from librarian.core.imports import FileImport
+lazy from librarian.core.scip import IndexMeta
 
 APP: Final = "app.py"
 LIB: Final = "lib.py"
 TEST: Final = "tests/test_lib.py"
 RUST: Final = "src/lib.rs"
+CARGO_TEST: Final = Invocation(
+    arguments=FrozenList(("cargo", "test", "--features", "discount"))
+)
+DISCOUNT_INDEX: Final = content_digest(b"discounted SCIP index")
 VALUE: Final = "def value() -> int:\n    return 1\n"
 SOURCE: Final = FrozenOrderedDict((
     (APP, "from lib import value\ndef use() -> int:\n    return value()\n"),
@@ -334,3 +350,168 @@ def test_import_redirection_changes_the_key_with_identical_local_signature() -> 
     assert unit_keys((unit,), snapshot=before).get(unit) != unit_keys(
         (unit,), snapshot=after
     ).get(unit)
+
+
+def _cargo(snapshot: Snapshot) -> Unit:
+    unit = _interface(snapshot, RUST)
+    return replace(
+        unit,
+        check=replace(
+            unit.check,
+            tool=replace(unit.check.tool, name=ToolName("cargo")),
+            invocation=CARGO_TEST,
+            reach=Local(),
+        ),
+    )
+
+
+def test_a_cargo_check_cannot_reuse_local_source_inputs_alone() -> None:
+    snapshot = _snapshot()
+    report = language_capability(_cargo(snapshot), snapshot=snapshot, plan=PLAN)
+    assert report.reuse is ReuseScope.RUN
+    assert Limit.CARGO_CONFIGURATION in report.limits
+    assert Limit.RUST_TOOLCHAIN_VERSION in report.limits
+
+
+def test_rust_scip_links_are_available_as_navigation_without_cargo_evidence() -> (
+    None
+):
+    snapshot = _snapshot(rust_edge=Evidence.SCIP)
+    rust = symbol("src/lib.rs::add")
+    edge = Edge(
+        src=rust,
+        dst=symbol("lib.py::value"),
+        kind=EdgeKind.CALL,
+        path=rust.path,
+    )
+    graph = replace(
+        snapshot.graph,
+        uses=FrozenOrderedDict(((rust, FrozenOrderedSet((edge,))),)),
+    )
+    report = language_capability(
+        _interface(snapshot, RUST),
+        snapshot=replace(snapshot, graph=graph),
+        plan=PLAN,
+    )
+    source = _source(report, RUST)
+    assert source.navigation == FrozenOrderedSet((edge,))
+    assert source.resolved is None
+
+
+def _discount_index() -> IndexMeta:
+    return replace(
+        index_meta(
+            None,
+            commands=PLAN.commands,
+            sources=FrozenOrderedDict(
+                (path, source.encode()) for path, source in SOURCE.items()
+            ),
+            rust_source_version=rust_source_version(PLAN.commands),
+        ),
+        revision=IndexRevision(
+            context=content_digest(b"discount"),
+            interfaces=FrozenOrderedDict(),
+            settings=FrozenOrderedDict(),
+            data=DISCOUNT_INDEX,
+        ),
+    )
+
+
+def _discount_build(snapshot: Snapshot) -> CargoBuild:
+    (analyzer,) = Indexed.by((RUST_SCIP,)).commands
+    return CargoBuild(
+        crate=CargoCrate(
+            id=CargoPackageId("example@0.1.0"),
+            name=PackageName("example"),
+            version=Version("0.1.0"),
+            manifest=repo_path("Cargo.toml"),
+            root=repo_path(RUST),
+            target_name="example",
+            target_kind="lib",
+        ),
+        target=TargetTriple("x86_64-unknown-linux-gnu"),
+        cfg=FrozenOrderedSet(('feature="discount"', "test")),
+        tools=CargoTools(
+            cargo="cargo 1.100.0",
+            rustc="rustc 1.100.0",
+            analyzer="rust-analyzer 1.100.0",
+        ),
+        resolution=FrozenOrderedDict((
+            (
+                CargoPackageId("example@0.1.0"),
+                CargoPackage(
+                    features=FrozenOrderedSet(("default", "discount")),
+                    dependencies=FrozenOrderedSet(),
+                ),
+            ),
+        )),
+        invocation=CARGO_TEST,
+        analyzer=analyzer,
+        index_digest=DISCOUNT_INDEX,
+        package_tree=entry(snapshot.trees, ROOT),
+    )
+
+
+def test_matching_cargo_build_evidence_keeps_build_inputs_unbounded() -> None:
+    snapshot = _snapshot()
+    unit = _cargo(snapshot)
+    built = _discount_index()
+    cargo = _discount_build(snapshot)
+    report = language_capability(
+        unit, snapshot=snapshot, plan=PLAN, built=built, cargo=cargo
+    )
+    assert report.build.cargo == cargo
+    assert report.reuse is ReuseScope.RUN
+    assert report.limits == FrozenOrderedSet((Limit.CARGO_BUILD_INPUTS,))
+
+
+def test_cargo_build_evidence_is_specific_to_the_check_and_graph() -> None:
+    snapshot = _snapshot()
+    unit = _cargo(snapshot)
+    built = _discount_index()
+    cargo = _discount_build(snapshot)
+    default = replace(
+        unit,
+        check=replace(
+            unit.check,
+            invocation=Invocation(
+                arguments=FrozenList(("cargo", "test", "--no-default-features"))
+            ),
+        ),
+    )
+    wrong_invocation = language_capability(
+        default, snapshot=snapshot, plan=PLAN, built=built, cargo=cargo
+    )
+    assert wrong_invocation.build.cargo is None
+    assert Limit.CARGO_CONFIGURATION in wrong_invocation.limits
+
+    edited = replace(
+        snapshot,
+        files=snapshot.files
+        | FrozenOrderedDict(((repo_path("src/macro-data.txt"), written("2")),)),
+    )
+    stale = language_capability(
+        unit, snapshot=edited, plan=PLAN, built=built, cargo=cargo
+    )
+    assert stale.build.cargo is None
+    assert Limit.CARGO_CONFIGURATION in stale.limits
+
+    alternate = replace(
+        cargo, analyzer=Invocation(arguments=FrozenList(("other-indexer",)))
+    )
+    wrong_analyzer = language_capability(
+        unit, snapshot=snapshot, plan=PLAN, built=built, cargo=alternate
+    )
+    assert wrong_analyzer.build.cargo is None
+    assert Limit.RUST_TOOLCHAIN_VERSION in wrong_analyzer.limits
+
+    changed_index = language_capability(
+        unit,
+        snapshot=snapshot,
+        plan=PLAN,
+        built=built,
+        cargo=replace(
+            cargo, index_digest=content_digest(b"SCIP index without discount")
+        ),
+    )
+    assert changed_index.build.cargo is None

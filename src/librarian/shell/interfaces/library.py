@@ -29,6 +29,7 @@ from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
 lazy from librarian.core.capabilities import LanguageCapability
+lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.explanations import (
     CheckExplanation,
     KeyChange,
@@ -36,7 +37,7 @@ lazy from librarian.core.explanations import (
 )
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
 lazy from librarian.core.holds import Commit
-lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted, Observed
@@ -205,9 +206,19 @@ class Keys:
     ) -> FrozenOrderedDict[Unit, UnitKey]:
         return unit_keys(FrozenList(units), snapshot=self.session)
 
-    def language_capability(self, unit: Unit) -> LanguageCapability:
+    def language_capability(
+        self,
+        unit: Unit,
+        *,
+        cargo: CargoBuild | None = None,
+        built: Build | None = None,
+    ) -> LanguageCapability:
         return language_capability(
-            unit, snapshot=self.session, plan=self.index_plan
+            unit,
+            snapshot=self.session,
+            plan=self.index_plan,
+            built=built,
+            cargo=cargo,
         )
 
     def explain(
