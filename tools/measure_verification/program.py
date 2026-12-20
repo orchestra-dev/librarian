@@ -20,9 +20,8 @@ from std.record import record
 from std.result import Ok, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
-from librarian.core.grouping import group
 from librarian.core.indexers import SCIP_PYTHON
-from librarian.core.keys import KEY_FORMAT, Invocation, Version
+from librarian.core.keys import KEY_FORMAT, Invocation, Key, Version
 from librarian.core.outcomes import Failed, Finding, Observed, Passed
 from librarian.core.units import (
     Check,
@@ -40,23 +39,18 @@ from librarian.shell.interfaces.library import Keys
 from librarian.shell.runtime import run
 from tools.measure import node_symbol
 from tools.measure_verification.keying import MeasuredApplication
-from tools.measure_verification.pytest_run import OPTIONS, RESULT_OPTION
 from tools.measure_verification.report import (
     REPORT,
     Report,
     Sample,
     Timings,
     UnitRun,
-    Unkeyable,
     table,
 )
 from tools.measure_verification.results import (
-    EMPTY_SUITE,
-    SUITE,
-    CaseOutcome,
     Decision,
-    Suite,
-    compare,
+    KeyedUnit,
+    Unkeyable,
     plan,
 )
 from tools.measure_verification.scenarios import (
@@ -67,16 +61,33 @@ from tools.measure_verification.scenarios import (
     prepare,
 )
 from tools.recordings import recording_repos, repo_digest, sources_of
+from tools.replay_report import compare, passed_cases
+from tools.replay_results import (
+    RESULT_ENV,
+    RESULTS,
+    CaseResult,
+    Outcome,
+    Suite,
+    grouped_cases,
+)
+lazy from librarian.core import outcomes
 lazy from librarian.core.holds import Commit
-lazy from librarian.core.keys import Key
-lazy from librarian.core.outcomes import Outcome
-lazy from librarian.core.tree import RepoPath
 
 MODULE: Final = "tools.measure_verification"
 FIXTURE: Final = "shop"
 PYTEST: Final = "pytest"
 PYTEST_VERSION: Final = metadata.version(PYTEST)
 COLLECT: Final = FrozenList(("--collect-only",))
+OPTIONS: Final = FrozenList((
+    "-q",
+    "-c",
+    "pyproject.toml",
+    "-p",
+    "no:cacheprovider",
+    "-p",
+    "tools.replay_results",
+))
+EMPTY_SUITE: Final = Suite(cases=FrozenList())
 CHECK: Final = Check(
     tool=Tool(name=ToolName(PYTEST), version=Version(PYTEST_VERSION)),
     rule=RuleTool(id=RuleId(PYTEST)),
@@ -144,18 +155,16 @@ class Runner:
     async def run_suite(
         self, destination: Path, *, arguments: OrderedSequence[str]
     ) -> Ok[Suite]:
+        await to_thread(destination.unlink, missing_ok=True)
         process = await create_subprocess_exec(
             executable,
             "-m",
             PYTEST,
             *OPTIONS,
-            "-p",
-            f"{MODULE}.pytest_run",
-            RESULT_OPTION,
-            str(destination),
             *arguments,
             cwd=self.root,
-            env=self.environment,
+            env=self.environment
+            | FrozenOrderedDict(((RESULT_ENV, str(destination)),)),
             stdout=PIPE,
             stderr=STDOUT,
         )
@@ -167,7 +176,9 @@ class Runner:
                 _ = await process.wait()
         if process.returncode not in {0, 1, 5}:
             raise SuiteError(process.returncode, root=self.root, output=output)
-        return Ok(SUITE.validate_json(await to_thread(destination.read_bytes)))
+        return Ok(
+            RESULTS.validate_json(await to_thread(destination.read_bytes))
+        )
 
 
 def _unit(keys: Keys, *, node: str) -> Unit | None:
@@ -183,33 +194,20 @@ def _unit(keys: Keys, *, node: str) -> Unit | None:
     )
 
 
-@final
-@record
-class KeyedUnit:
-    node: str
-    cases: FrozenList[str]
-    key: Key | Unkeyable
-    path: RepoPath | None
-
-
-def _function_node(case: str) -> str:
-    function, _, _ = case.partition("[")
-    return function
-
-
-def _keyed(
-    keys: Keys, inventory: OrderedSequence[str]
-) -> OrderedSequence[KeyedUnit]:
-    cases = group((_function_node(node), node) for node in inventory)
+def _keyed(keys: Keys, inventory: Suite) -> OrderedSequence[KeyedUnit]:
     units = FrozenList(
-        (node, collected, _unit(keys, node=node))
-        for node, collected in cases.items()
+        (
+            node,
+            FrozenList(case.node for case in collected),
+            _unit(keys, node=node),
+        )
+        for node, collected in grouped_cases(inventory.cases)
     )
     found = keys.unit_keys(unit for _, _, unit in units if unit is not None)
     return FrozenList(
         KeyedUnit(
             node=node,
-            cases=FrozenList(collected),
+            cases=collected,
             key=key
             if isinstance(
                 key := found.get(unit) if unit is not None else None, str
@@ -224,30 +222,37 @@ def _keyed(
 
 
 def _planned(
-    keys: Keys, *, keyed: OrderedSequence[KeyedUnit]
+    keys: Keys,
+    *,
+    keyed: OrderedSequence[KeyedUnit],
+    previous: OrderedMapping[Key, FrozenList[CaseResult]],
 ) -> OrderedMapping[str, Decision]:
-    unit_keys = FrozenOrderedDict(
-        (unit.node, unit.key if isinstance(unit.key, str) else None)
-        for unit in keyed
+    noted = keys.outcomes(
+        unit.key for unit in keyed if isinstance(unit.key, str)
     )
-    noted = keys.outcomes(key for key in unit_keys.values() if key is not None)
-    return plan(unit_keys, noted=noted)
+    return plan(keyed, noted=noted, previous=previous)
 
 
-def _outcome(unit: KeyedUnit, *, selected: Suite) -> Outcome | None:
+def _outcome(
+    unit: KeyedUnit,
+    *,
+    selected: Suite,
+    passed: OrderedMapping[str, FrozenList[CaseResult]],
+) -> outcomes.Outcome | None:
     if unit.path is None:
         return None
     results = selected.by_node
     if failures := FrozenList(
         Finding(path=unit.path, span=None, rule=PYTEST, message=node)
         for node in unit.cases
-        if results.get(node) is CaseOutcome.FAILED
+        if results.get(node) in {Outcome.FAILED, Outcome.ERROR}
     ):
         first, *rest = failures
         return Failed(first=first, rest=FrozenList(rest))
     return (
         Passed()
-        if all(results.get(node) is CaseOutcome.PASSED for node in unit.cases)
+        if (cases := passed.get(unit.node))
+        and FrozenList(case.node for case in cases) == unit.cases
         else None
     )
 
@@ -258,14 +263,24 @@ def _publish(
     keyed: OrderedSequence[KeyedUnit],
     selected: Suite,
     commit: Commit,
-) -> None:
+) -> OrderedMapping[Key, FrozenList[CaseResult]]:
+    passed = passed_cases(selected)
     observed = FrozenOrderedDict(
         (unit.key, Observed(outcome=outcome, commit=commit))
         for unit in keyed
         if isinstance(unit.key, str)
-        and (outcome := _outcome(unit, selected=selected)) is not None
+        and (outcome := _outcome(unit, selected=selected, passed=passed))
+        is not None
     )
     keys.observe_all(observed)
+    published = (
+        (unit.key, unit.node)
+        for unit in keyed
+        if isinstance(unit.key, str) and unit.key in observed
+    )
+    return FrozenOrderedDict(
+        (key, group) for key, name in published if (group := passed.get(name))
+    )
 
 
 @final
@@ -276,58 +291,7 @@ class Verification:
     units: FrozenList[UnitRun]
     timings: Timings
 
-
-def _verified(
-    keys: Keys,
-    *,
-    runner: Runner,
-    result: Path,
-    timings: Timings,
-    commit: Commit,
-) -> Verification:
-    collecting = monotonic()
-    inventory = value(run(runner.run_suite(result, arguments=COLLECT)))
-    collected = monotonic()
-    keyed = _keyed(keys, inventory.inventory)
-    computed = monotonic()
-    decisions = _planned(keys, keyed=keyed)
-    planned = monotonic()
-    units = FrozenList(
-        UnitRun(
-            unit=unit.node,
-            key=unit.key,
-            cases=unit.cases,
-            decision=decisions.get(unit.node, Decision.UNKEYABLE),
-        )
-        for unit in keyed
-    )
-    selection = FrozenList(
-        case
-        for unit in units
-        if unit.decision is not Decision.REUSED
-        for case in unit.cases
-    )
-    executing = monotonic()
-    suite = (
-        value(run(runner.run_suite(result, arguments=selection)))
-        if selection
-        else EMPTY_SUITE
-    )
-    executed = monotonic()
-    _publish(keys, keyed=keyed, selected=suite, commit=commit)
-    return Verification(
-        inventory=inventory,
-        selected=suite,
-        units=units,
-        timings=replace(
-            timings,
-            inventory=collected - collecting,
-            keying=computed - collected,
-            retrieval=planned - computed,
-            execution=executed - executing,
-            publication=monotonic() - executed,
-        ),
-    )
+    reused: FrozenList[CaseResult]
 
 
 def _refresh(
@@ -351,6 +315,7 @@ class Sequence:
         self.scratch = scratch
         self.keys: Keys | None = None
         self.measured: MeasuredApplication | None = None
+        self.passes = FrozenOrderedDict[Key, FrozenList[CaseResult]]()
 
     def _open(self) -> MeasuredApplication:
         match Librarian.at(
@@ -362,6 +327,67 @@ class Sequence:
             case _:
                 raise FileNotFoundError(self.runner.root)
 
+    def _verified(
+        self,
+        keys: Keys,
+        *,
+        result: Path,
+        timings: Timings,
+        commit: Commit,
+    ) -> Verification:
+        collecting = monotonic()
+        inventory = value(run(self.runner.run_suite(result, arguments=COLLECT)))
+        collected = monotonic()
+        keyed = _keyed(keys, inventory)
+        computed = monotonic()
+        decisions = _planned(keys, keyed=keyed, previous=self.passes)
+        planned = monotonic()
+        units = FrozenList(
+            UnitRun(
+                unit=unit.node,
+                key=unit.key,
+                cases=unit.cases,
+                decision=decisions.get(unit.node, Decision.UNKEYABLE),
+            )
+            for unit in keyed
+        )
+        selection = FrozenList(
+            case
+            for unit in units
+            if unit.decision is not Decision.REUSED
+            for case in unit.cases
+        )
+        executing = monotonic()
+        suite = (
+            value(run(self.runner.run_suite(result, arguments=selection)))
+            if selection
+            else EMPTY_SUITE
+        )
+        executed = monotonic()
+        reused = FrozenList(
+            case
+            for unit in units
+            if unit.decision is Decision.REUSED and isinstance(unit.key, str)
+            for case in self.passes.get(unit.key, FrozenList())
+        )
+        self.passes |= _publish(
+            keys, keyed=keyed, selected=suite, commit=commit
+        )
+        return Verification(
+            reused=reused,
+            inventory=inventory,
+            selected=suite,
+            units=units,
+            timings=replace(
+                timings,
+                inventory=collected - collecting,
+                keying=computed - collected,
+                retrieval=planned - computed,
+                execution=executed - executing,
+                publication=monotonic() - executed,
+            ),
+        )
+
     def sample(
         self, scenario: Scenario, *, number: int, commit: Commit
     ) -> Sample:
@@ -372,9 +398,8 @@ class Sequence:
         self.keys = found
         self.measured = application
         result = self.scratch / "pytest.json"
-        verified = _verified(
+        verified = self._verified(
             found,
-            runner=self.runner,
             result=result,
             commit=commit,
             timings=Timings(
@@ -400,15 +425,10 @@ class Sequence:
             selected=verified.selected,
             fresh=fresh,
             comparison=compare(
-                verified.inventory.inventory,
-                selected=verified.selected,
-                fresh=fresh,
-                reused=FrozenList(
-                    case
-                    for unit in verified.units
-                    if unit.decision is Decision.REUSED
-                    for case in unit.cases
-                ),
+                fresh,
+                inventory=verified.inventory,
+                ran=verified.selected,
+                reused=verified.reused,
             ),
         )
 
@@ -484,7 +504,7 @@ def _report(project: Path, *, arguments: Arguments) -> Report:
             for number in range(1, arguments.samples + 1)
             for sample in _measured(
                 project,
-                scratch=arguments.output.parent,
+                scratch=arguments.output.parent.absolute(),
                 number=number,
                 sources=sources,
             )
@@ -515,6 +535,4 @@ def main() -> int:
     report = _report(Path.cwd(), arguments=arguments)
     _ = arguments.output.write_bytes(REPORT.dump_json(report, indent=2) + b"\n")
     _ = stdout.write(f"{table(report)}\n\nRaw samples in {arguments.output}\n")
-    return int(
-        any(not sample.comparison.comparable for sample in report.samples)
-    )
+    return int(any(not sample.comparison.agrees for sample in report.samples))

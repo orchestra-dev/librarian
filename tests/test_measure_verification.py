@@ -18,29 +18,39 @@ from tools.measure_verification.report import (
     summarize,
 )
 from tools.measure_verification.results import (
-    CaseOutcome,
-    CaseResult,
-    Comparison,
     Decision,
-    Suite,
-    compare,
+    KeyedUnit,
+    Unkeyable,
     plan,
 )
 from tools.measure_verification.scenarios import Scenario
+from tools.replay_report import Comparison, compare
+from tools.replay_results import CaseResult, Outcome, Suite, grouped_cases
 
 BILLING: Final = "tests/test_shop.py::test_billing"
 BILLING_CASE: Final = f"{BILLING}[vat]"
 SCALE: Final = "tests/test_shop.py::test_scale"
+CUSTOM: Final = "tests/test_other.py::test_unkeyable"
 PASS: Final = Observed(outcome=Passed(), commit=Commit("before"))
 
 
+def _unit(name: str, *, key: Key | Unkeyable, case: str) -> KeyedUnit:
+    return KeyedUnit(node=name, key=key, cases=FrozenList((case,)), path=None)
+
+
 def test_only_a_matching_pass_can_skip_a_keyed_test_function() -> None:
-    units = FrozenOrderedDict[str, Key | None]((
-        (BILLING, Key("billing-vat")),
-        (SCALE, Key("scale")),
-        ("tests/test_other.py::test_unkeyable", None),
+    units = FrozenList((
+        _unit(BILLING, key=Key("billing-vat"), case=BILLING_CASE),
+        _unit(SCALE, key=Key("scale"), case=SCALE),
+        _unit(CUSTOM, key=Unkeyable(reason="unknown"), case=CUSTOM),
     ))
-    decisions = plan(units, noted=FrozenOrderedDict(((Key("scale"), PASS),)))
+    decisions = plan(
+        units,
+        noted=FrozenOrderedDict(((Key("scale"), PASS),)),
+        previous=FrozenOrderedDict((
+            (Key("scale"), FrozenList((_scale(Outcome.PASSED),))),
+        )),
+    )
     assert FrozenList(decisions.values()) == FrozenList((
         Decision.EXECUTED,
         Decision.REUSED,
@@ -48,40 +58,117 @@ def test_only_a_matching_pass_can_skip_a_keyed_test_function() -> None:
     ))
 
 
-def _suite(*outcomes: CaseResult) -> Suite:
-    return Suite(
-        inventory=FrozenList(case.node for case in outcomes),
-        outcomes=FrozenList(outcomes),
+def test_a_function_pass_only_covers_its_recorded_cases() -> None:
+    key = Key("billing-vat")
+    prior = _billing(Outcome.PASSED)
+    added = f"{BILLING}[new]"
+    unit = _unit(BILLING, key=key, case=BILLING_CASE)
+    for inventory in (
+        FrozenList((BILLING_CASE, added)),
+        FrozenList((added,)),
+        FrozenList((BILLING_CASE, BILLING_CASE)),
+    ):
+        decisions = plan(
+            FrozenList((replace(unit, cases=inventory),)),
+            noted=FrozenOrderedDict(((key, PASS),)),
+            previous=FrozenOrderedDict(((key, FrozenList((prior,))),)),
+        )
+        assert decisions.get(BILLING) is Decision.INVENTORY_CHANGED
+    unknown = plan(
+        FrozenList((unit,)),
+        noted=FrozenOrderedDict(((key, PASS),)),
+        previous=FrozenOrderedDict(),
     )
+    assert unknown.get(BILLING) is Decision.INVENTORY_CHANGED
+
+
+def _suite(*cases: CaseResult) -> Suite:
+    return Suite(cases=FrozenList(cases))
+
+
+def _billing(outcome: Outcome | None) -> CaseResult:
+    return CaseResult(
+        node=BILLING_CASE,
+        function=BILLING,
+        reports=FrozenList((outcome,) if outcome else ()),
+    )
+
+
+def _scale(outcome: Outcome | None) -> CaseResult:
+    return CaseResult(
+        node=SCALE,
+        function=SCALE,
+        reports=FrozenList((outcome,) if outcome else ()),
+    )
+
+
+def test_a_missing_inventory_entry_invalidates_even_matching_runs() -> None:
+    fresh = _suite(_billing(Outcome.PASSED), _scale(Outcome.PASSED))
+    observed = compare(
+        fresh,
+        inventory=_suite(_scale(None)),
+        ran=fresh,
+        reused=FrozenList(),
+    )
+    assert observed.incomparable == (BILLING_CASE,)
+    assert not observed.agrees
 
 
 def test_a_reused_parameter_failure_invalidates_savings_during_a_selected_failure() -> (
     None
 ):
-    failed_billing = CaseResult(node=BILLING_CASE, outcome=CaseOutcome.FAILED)
-    failed_scale = CaseResult(node=SCALE, outcome=CaseOutcome.FAILED)
+    failed_scale = _scale(Outcome.FAILED)
     comparison = compare(
-        FrozenList((BILLING_CASE, SCALE)),
-        reused=FrozenList((BILLING_CASE,)),
-        selected=_suite(failed_scale),
-        fresh=_suite(failed_billing, failed_scale),
+        _suite(_billing(Outcome.FAILED), failed_scale),
+        inventory=_suite(_billing(None), _scale(None)),
+        reused=FrozenList((_billing(Outcome.PASSED),)),
+        ran=_suite(failed_scale),
     )
-    assert comparison == Comparison(stale_passes=FrozenList((BILLING_CASE,)))
-    assert not comparison.comparable
+    assert comparison == Comparison(stale=FrozenList((BILLING_CASE,)))
+    assert not comparison.agrees
 
 
 def test_a_missing_case_and_an_outcome_disagreement_invalidate_savings() -> (
     None
 ):
     comparison = compare(
-        FrozenList((BILLING_CASE, SCALE)),
+        _suite(_scale(Outcome.PASSED)),
+        inventory=_suite(_billing(None), _scale(None)),
         reused=FrozenList(),
-        selected=_suite(CaseResult(node=SCALE, outcome=CaseOutcome.FAILED)),
-        fresh=_suite(CaseResult(node=SCALE, outcome=CaseOutcome.PASSED)),
+        ran=_suite(_scale(Outcome.FAILED)),
     )
     assert comparison == Comparison(
-        inventory_changed=FrozenList((BILLING_CASE,)),
-        outcomes_differ=FrozenList((SCALE,)),
+        incomparable=FrozenList((BILLING_CASE,)),
+        changed=FrozenList((SCALE,)),
+    )
+
+
+def test_the_measurement_rejects_duplicate_ids_and_unreported_results() -> None:
+    scale = _scale(Outcome.PASSED)
+    fresh = _suite(scale)
+    duplicated = compare(
+        fresh, inventory=_suite(scale, scale), reused=FrozenList(), ran=fresh
+    )
+    assert not duplicated.agrees
+    incomplete = compare(
+        fresh,
+        inventory=_suite(_scale(None)),
+        reused=FrozenList(),
+        ran=_suite(_scale(None)),
+    )
+    assert incomplete.incomparable == (SCALE,)
+    assert not incomplete.agrees
+
+
+def test_the_runner_supplies_the_function_name_even_when_a_path_has_brackets() -> (
+    None
+):
+    function = "tests/[shop]/test_pay.py::TestMoney::test_total"
+    case = CaseResult(
+        node=f"{function}[items::0]", function=function, reports=FrozenList()
+    )
+    assert FrozenList(grouped_cases(FrozenList((case,)))) == (
+        (function, (case,)),
     )
 
 
@@ -126,7 +213,7 @@ def test_higher_reuse_can_take_longer() -> None:
 def test_one_stale_pass_invalidates_the_timing_saving_for_the_scenario() -> (
     None
 ):
-    fresh = _suite(CaseResult(node=BILLING_CASE, outcome=CaseOutcome.FAILED))
+    fresh = _suite(_billing(Outcome.FAILED))
     sample = Sample(
         round=1,
         scenario=Scenario.DEPENDENCY_EDIT,
@@ -144,7 +231,7 @@ def test_one_stale_pass_invalidates_the_timing_saving_for_the_scenario() -> (
         )),
         selected=_suite(),
         fresh=fresh,
-        comparison=Comparison(stale_passes=FrozenList((BILLING_CASE,))),
+        comparison=Comparison(stale=FrozenList((BILLING_CASE,))),
     )
     consistent = replace(sample, round=2, comparison=Comparison())
     summary = summarize(FrozenList((sample, consistent)))

@@ -11,20 +11,16 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.sync import IndexRefresh
 from librarian.shell.wire import Listed
-from tools.measure_verification.results import Decision
+from tools.measure_verification.results import Decision, Unkeyable
 from tools.measure_verification.scenarios import Scenario
+from tools.replay_report import findings
 lazy from librarian.core.keys import Key
-lazy from tools.measure_verification.results import Comparison, Suite
 lazy from tools.measure_verification.scenarios import DataDeclaration
+lazy from tools.replay_report import Comparison
+lazy from tools.replay_results import Suite
 
 TAIL_SAMPLES: Final = 20
 P95: Final = 0.95
-
-
-@final
-@record
-class Unkeyable:
-    reason: str
 
 
 @final
@@ -155,7 +151,7 @@ def summarize(samples: OrderedSequence[Sample]) -> Summary:
     )
     unkeyable = sum(unit.decision is Decision.UNKEYABLE for unit in units)
     reused = sum(unit.decision is Decision.REUSED for unit in units)
-    invalid = sum(not sample.comparison.comparable for sample in samples)
+    invalid = sum(not sample.comparison.agrees for sample in samples)
     return Summary(
         incremental=distribution(
             FrozenList(sample.incremental.wall for sample in samples)
@@ -169,9 +165,7 @@ def summarize(samples: OrderedSequence[Sample]) -> Summary:
         executed=executed,
         unkeyable=unkeyable,
         invalid=invalid,
-        stale_passes=sum(
-            len(sample.comparison.stale_passes) for sample in samples
-        ),
+        stale_passes=sum(len(sample.comparison.stale) for sample in samples),
         paired_saving=None
         if invalid
         else median(
@@ -241,16 +235,13 @@ def _phases(scenario: Scenario, samples: OrderedSequence[Sample]) -> str:
 def _findings(sample: Sample) -> Iterator[str]:
     comparison = sample.comparison
     label = f"{sample.scenario} round {sample.round}"
-    for kind, cases in (
-        ("stale passes", comparison.stale_passes),
-        ("inventory changed", comparison.inventory_changed),
-        ("outcomes differ", comparison.outcomes_differ),
-    ):
-        if cases:
-            yield f"{label} {kind}: {', '.join(cases)}"
+    for finding in findings(comparison):
+        yield f"{label} {finding}"
     for unit in sample.units:
         if isinstance(unit.key, Unkeyable):
             yield f"{label} ran unkeyable {unit.unit}: {unit.key.reason}"
+        elif unit.decision is Decision.INVENTORY_CHANGED:
+            yield f"{label} ran {unit.unit} because the recorded cases did not match"
 
 
 def _slower_than_full(row: Summary) -> bool:
