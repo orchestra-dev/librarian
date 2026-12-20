@@ -532,6 +532,35 @@ def test_declaring_the_shop_read_restores_selective_reuse(
     assert _matching_functions(changed) == REACHING_SCALE
 
 
+def test_removing_a_declaration_and_its_file_keeps_the_previous_checks_reachable(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    manifest = root / "pyproject.toml"
+    undeclared = manifest.read_text()
+    _ = manifest.write_text(shops.declared)
+    before = _keys(root, shops.environment)
+    _ = manifest.write_text(undeclared)
+    (root / RATES).unlink()
+    after = _keys(root, shops.environment)
+    run = MapRun(base="declared", units=FrozenList(_function_units(before)))
+    view = map_data(verification_map(before, after, run=run))
+    assert RATES in view.changed_files
+    names = FrozenOrderedDict(
+        (str(check.id), check.name) for check in view.checks
+    )
+    assert FrozenOrderedSet(
+        (entry(names, edge.consumer), edge.kind)
+        for edge in view.relationships
+        if edge.input == RATES and edge.consumer in names
+    ) == FrozenOrderedSet(
+        (f"pytest · {test}", kind)
+        for test in SAMPLE
+        for kind in ("previous_lookup", "previous_read")
+    )
+
+
 def test_an_audit_can_only_publish_for_the_snapshot_it_checked(
     tmp_path: Path,
 ) -> None:

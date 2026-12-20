@@ -317,7 +317,7 @@ def _key_inputs(
             )
 
 
-def _unit_edges(plan: Explaining) -> Iterator[Dependency]:
+def check_edges(plan: Explaining) -> Iterator[Dependency]:
     keyed = plan.keyed
     yield from chain.from_iterable(
         _key_inputs(unit, request, support=support)
@@ -347,6 +347,8 @@ def _unit_edges(plan: Explaining) -> Iterator[Dependency]:
         for unit, tests in keyed.plan.covered.items()
         for test in tests
     )
+
+    yield from _blocked(keyed.tested | keyed.keys)
 
 
 def _blocked(keys: OrderedMapping[Unit, UnitKey]) -> Iterator[Dependency]:
@@ -553,7 +555,7 @@ def _held(holds: Iterable[Hold], *, snapshot: Snapshot) -> Iterator[Dependency]:
         )
 
 
-def _located(nodes: Iterable[Node]) -> Iterator[Dependency]:
+def locations(nodes: Iterable[Node]) -> Iterator[Dependency]:
     yield from (
         Dependency(
             consumer=node,
@@ -570,7 +572,6 @@ def _relationships(
     plan: Explaining, *, annotations: Annotations
 ) -> FrozenOrderedSet[Dependency]:
     snapshot = plan.snapshot
-    keyed = plan.keyed
     products = snapshot.declarations.products
     build = () if isinstance(products, Misdeclared) else products
     observed = (
@@ -583,8 +584,7 @@ def _relationships(
     )
     return FrozenOrderedSet(
         chain(
-            _unit_edges(plan),
-            _blocked(keyed.tested | keyed.keys),
+            check_edges(plan),
             _symbols(snapshot),
             _declarations(snapshot),
             produced,
@@ -621,7 +621,7 @@ def planned_graph(
     static = plan.snapshot
     keyed = plan.keyed
     edges = _relationships(plan, annotations=annotations)
-    located = _located(
+    located = locations(
         chain(
             static.graph.by_id,
             (node for edge in edges for node in (edge.consumer, edge.input)),

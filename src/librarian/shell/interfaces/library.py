@@ -25,8 +25,8 @@ from librarian.core.codemap import (
     MapFile,
     code_symbols,
     map_check,
-    relationships,
     removed_check,
+    review_relationships,
 )
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
@@ -533,8 +533,8 @@ def verification_map(
         for comparison in comparisons
         if comparison.after is not None
     )
-    removed = FrozenOrderedDict(
-        (each.before.unit, removed_check(each.before))
+    removed = FrozenList(
+        removed_check(each.before)
         for each in comparisons
         if each.before is not None and each.after is None
     )
@@ -578,22 +578,25 @@ def verification_map(
             if error is not None
         ),
         unmapped=FrozenList(path for path in paths if path not in mapped),
-        relationships=FrozenList((
-            *relationships(graph),
-            *(
-                relationships(
-                    planned_graph(compared.before),
-                    removed=FrozenOrderedSet(removed),
-                )
-                if removed
-                else ()
-            ),
-        )),
+        relationships=FrozenList(
+            review_relationships(
+                graph,
+                before=compared.before,
+                paired=FrozenOrderedDict(
+                    (
+                        each.before.unit,
+                        each.after.unit if each.after is not None else None,
+                    )
+                    for each in comparisons
+                    if each.before is not None
+                ),
+            )
+        ),
         changed_files=FrozenList(map(MapFile, paths)),
         verification=FrozenList()
         if checked
         else FrozenList(("The runner supplied no current checks.",)),
-        checks=FrozenList((*checked, *removed.values())),
+        checks=FrozenList((*checked, *removed)),
         files=FrozenList(current.files),
         packages=current.graph.packages,
     )

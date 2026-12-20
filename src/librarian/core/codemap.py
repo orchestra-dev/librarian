@@ -1,3 +1,4 @@
+from dataclasses import replace
 from enum import StrEnum, auto
 from functools import cache
 from hashlib import sha256
@@ -17,7 +18,13 @@ lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core import outcomes
 from librarian.core.declarations import BuildAction
-from librarian.core.dependency_graph import Execution, KeyInput, LookupLink
+from librarian.core.dependency_graph import (
+    Execution,
+    KeyInput,
+    LookupLink,
+    check_edges,
+    locations,
+)
 from librarian.core.diff import BodyChanged, SignatureChanged, change_label
 from librarian.core.edges import Edge
 from librarian.core.explanations import (
@@ -53,7 +60,11 @@ lazy from librarian.core.dependency_graph import (
     Node,
 )
 lazy from librarian.core.diff import Change
-lazy from librarian.core.explanations import CheckExplanation, SupportChanges
+lazy from librarian.core.explanations import (
+    CheckExplanation,
+    Explaining,
+    SupportChanges,
+)
 lazy from librarian.core.mutants import Kept
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.scip import IndexerPin
@@ -408,41 +419,62 @@ def _evidence(edge: Dependency) -> str:
             return source.value
 
 
-NO_REMOVED_CHECKS: Final[FrozenOrderedSet[Unit]] = FrozenOrderedSet()
-
-
-def relationships(
-    graph: DependencyGraph, *, removed: OrderedSet[Unit] = NO_REMOVED_CHECKS
+def _project(
+    edges: Iterable[Dependency], *, checks: OrderedMapping[Unit, MapCheckId]
 ) -> Iterator[MapRelationship]:
     @cache
     def label(node: Node) -> str:
         match node:
             case Unit() as unit:
-                if unit not in (removed or graph.keyed.keys):
-                    return _check_name(unit)
-                return _previous_id(unit) if removed else _unit_id(unit)
+                return checks.get(unit) or _check_name(unit)
             case BuildAction(name=name):
                 return f"Build {name}"
             case _:
                 return str(node)
 
-    edges = (
-        graph.edges
-        if not removed
-        else chain.from_iterable(graph.inputs(unit) for unit in removed)
-    )
     yield from (
         MapRelationship(
             consumer=label(edge.consumer),
             input=label(edge.input),
-            kind=edge.kind.value
-            if not removed
-            else f"previous_{edge.kind.value}",
+            kind=edge.kind.value,
             aspect=edge.aspect.value if edge.aspect is not None else "",
             evidence=_evidence(edge),
             resolution=edge.resolution.value,
         )
         for edge in edges
+    )
+
+
+def relationships(graph: DependencyGraph) -> Iterator[MapRelationship]:
+    checks = FrozenOrderedDict(
+        (unit, _unit_id(unit)) for unit in graph.keyed.keys
+    )
+    yield from _project(graph.edges, checks=checks)
+
+
+def review_relationships(
+    graph: DependencyGraph,
+    *,
+    before: Explaining,
+    paired: OrderedMapping[Unit, Unit | None],
+) -> Iterator[MapRelationship]:
+    current = FrozenList(relationships(graph))
+    yield from current
+    if not paired:
+        return
+    checks = FrozenOrderedDict(
+        (unit, _unit_id(after) if after is not None else _previous_id(unit))
+        for unit, after in paired.items()
+    )
+    present = FrozenOrderedSet(
+        (edge.consumer, edge.input, edge.kind, edge.aspect) for edge in current
+    )
+    earlier = FrozenOrderedSet(check_edges(before))
+    edges = chain(earlier, locations(edge.input for edge in earlier))
+    yield from (
+        replace(edge, kind=f"previous_{edge.kind}")
+        for edge in _project(edges, checks=checks)
+        if (edge.consumer, edge.input, edge.kind, edge.aspect) not in present
     )
 
 

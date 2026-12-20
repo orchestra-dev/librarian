@@ -686,6 +686,25 @@ def test_review_retains_the_result_and_inputs_of_a_removed_check() -> None:
     assert found.verification == ("The runner supplied no current checks.",)
 
 
+def test_review_connects_a_lost_input_to_the_paired_check() -> None:
+    keys = _keys()
+    before = _lint(keys)
+    after = replace(
+        before, subject=InFile(file=tracked_file(keys.tree, "b.py"))
+    )
+    run = MapRun(
+        base="original",
+        units=FrozenList((UnitPair(before=before, after=after),)),
+    )
+    found = verification_map(keys, keys, run=run)
+    (check,) = found.checks
+    assert FrozenOrderedSet(
+        (edge.input, edge.kind)
+        for edge in found.relationships
+        if edge.consumer == check.id
+    ) == FrozenOrderedSet((("b.py", "read"), ("a.py", "previous_read")))
+
+
 def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
     keys = _keys()
     unit = _lint(keys)
@@ -702,6 +721,9 @@ def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
     (check,) = found.checks
     assert check.key != check.previous_key
     assert check.changed_inputs == ("Check tool ruff@1 → ruff@2",)
+    assert not any(
+        edge.kind.startswith("previous_") for edge in found.relationships
+    )
     assert not found.changed_files
     assert "Check tool ruff@1 → ruff@2" in summary(found)
 
