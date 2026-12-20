@@ -15,6 +15,7 @@ from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import holds, units
+from librarian.core.codemap import map_data, summary
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.explanations import ChangedKey, UnchangedKey
 from librarian.core.hermetic import (
@@ -57,7 +58,7 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.infrastructure.trees import TrackedTree
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import Keys, MapRun, verification_map
 from librarian.shell.pytest_audit import AuditStatus, PytestRun
 from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap
 from librarian.shell.runtime import run
@@ -365,6 +366,21 @@ def _assert_audit_rejections(
         == REACHING_RATES
     )
     assert all(detail.execution is None for detail in evidence.values())
+    report = verification_map(
+        elsewhere,
+        elsewhere,
+        run=MapRun(
+            base="other checkout",
+            units=FrozenList(static),
+            enforced=FrozenList(ENFORCED),
+        ),
+    )
+    assert (
+        sum("file audit rejected" in check.reason for check in report.checks)
+        == 2
+    )
+    assert "file audit rejected" in summary(report)
+    assert not any(check.reason.startswith("Reuse") for check in report.checks)
     for unit, key in static.items():
         if f"pytest:{_where(unit.subject)}" not in REACHING_RATES:
             continue
@@ -411,15 +427,12 @@ def test_a_pytest_read_prevents_reusing_a_stale_shop_pass(
     assert _matching_functions(keys) == REACHING_SCALE
 
 
-def test_declaring_the_shop_read_restores_selective_reuse(
-    tmp_path: Path,
-) -> None:
-    shops = _audit_shops(tmp_path)
+def _audited_shop(shops: _AuditShops, *, directory: Path) -> Keys:
     root = shops.baseline
     _ = (root / "pyproject.toml").write_text(shops.declared)
     fixed = _keys(root, shops.environment)
     execution = _audit_shop(
-        fixed, root, directory=tmp_path, environment=shops.environment
+        fixed, root, directory=directory, environment=shops.environment
     )
     blocked = fixed.pytest.audit(execution, commit=shops.revision)
     assert blocked.units
@@ -434,9 +447,47 @@ def test_declaring_the_shop_read_restores_selective_reuse(
     )
     assert not result.gaps
     assert _matching_functions(fixed) == REACHING_RATES | REACHING_SCALE
+    return fixed
+
+
+def test_declaring_the_shop_read_restores_selective_reuse(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    fixed = _audited_shop(shops, directory=tmp_path)
+    functions = _function_units(fixed)
+    approved = fixed.pytest.audited_outcomes(
+        key
+        for key in fixed.unit_keys(functions, enforced=ENFORCED).values()
+        if isinstance(key, str)
+    )
+    run = MapRun(
+        base=str(shops.revision),
+        units=FrozenList(functions),
+        reusable=FrozenOrderedDict.of(approved),
+        enforced=FrozenList(ENFORCED),
+    )
     _ = (root / RATES).write_text('{"vat": 1.50}\n')
     changed = _keys(root, shops.environment)
     assert _matching_functions(changed) == REACHING_SCALE
+    report = verification_map(fixed, changed, run=run)
+    assert sum(check.reason.startswith("Reuse") for check in report.checks) == 2
+    assert (
+        sum(
+            RATES in " ".join(check.changed_inputs or ())
+            for check in report.checks
+        )
+        == 2
+    )
+    assert map_data(report).checks == report.checks
+    assert summary(report).count("Reuse recorded pass") == 2
+    assert not any(
+        check.reason.startswith("Reuse")
+        for check in verification_map(
+            fixed, changed, run=replace(run, enforced=FrozenList())
+        ).checks
+    )
     failure = _audit_shop(
         changed,
         root,

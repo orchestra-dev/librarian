@@ -18,6 +18,7 @@ from librarian.core.cargo import (
     CargoTools,
     TargetTriple,
 )
+from librarian.core.codemap import summary
 from librarian.core.declarations import (
     NO_DECLARATIONS,
     ActionName,
@@ -74,7 +75,7 @@ from librarian.core.units import (
     Unit,
     Unstated,
 )
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import Keys, MapRun, verification_map
 from tests.fakes import FakeApplication, FakeOpener
 from tests.support import (
     PINS,
@@ -577,18 +578,22 @@ def test_explanations_show_the_pins_used_for_each_check() -> None:
     ))
 
 
-def test_mutation_explanations_include_build_analyzers_from_covering_tests() -> (
-    None
-):
-    snapshot = _with_cargo_read(without_names(_snapshot()))
+def _covered_mutant(snapshot: Snapshot) -> Unit:
     test = _test_unit(snapshot)
-    mutant = Unit(
+    return Unit(
         check=replace(test.check, reach=Composed(by=test.check)),
         subject=Mutant(
             symbol=entry(snapshot.graph.by_id, symbol(f"{LIB}::value")),
             mutation=EveryMutation(),
         ),
     )
+
+
+def test_mutation_explanations_include_build_analyzers_from_covering_tests() -> (
+    None
+):
+    snapshot = _with_cargo_read(without_names(_snapshot()))
+    mutant = _covered_mutant(snapshot)
     explanation = entry(_opened(snapshot).analysis.explain((mutant,)), mutant)
     assert explanation.pins.indexers == (SCIP_PYTHON,)
     assert explanation.mutation is not None
@@ -598,6 +603,41 @@ def test_mutation_explanations_include_build_analyzers_from_covering_tests() -> 
         RUST_ANALYZER,
         SCIP_PYTHON,
     ))
+
+
+def test_review_reports_a_changed_pin_used_only_by_a_mutation_candidate() -> (
+    None
+):
+    snapshot = _with_cargo_read(without_names(_snapshot()))
+    mutant = _covered_mutant(snapshot)
+    report = verification_map(
+        _opened(snapshot),
+        _opened(_rust_repinned(snapshot)),
+        run=MapRun(base="original", units=FrozenList((mutant,))),
+    )
+    (check,) = report.checks
+    assert check.key != check.previous_key
+    assert check.changed_inputs == (
+        f"Analyzer {RUST_ANALYZER} → rust-analyzer@other",
+    )
+
+
+def test_review_names_a_changed_analyzer_only_for_units_that_use_it() -> None:
+    snapshot = without_names(_snapshot(rust_edge=Evidence.SCIP))
+    mixed = _interface(snapshot, APP)
+    isolated = _interface(snapshot, ISOLATED)
+    report = verification_map(
+        _opened(snapshot),
+        _opened(_rust_repinned(snapshot)),
+        run=MapRun(base="original", units=FrozenList((mixed, isolated))),
+    )
+    affected, unrelated = report.checks
+    assert affected.key != affected.previous_key
+    change = f"Analyzer {RUST_ANALYZER} → rust-analyzer@other"
+    assert affected.changed_inputs == (change,)
+    assert change in summary(report)
+    assert unrelated.key == unrelated.previous_key
+    assert unrelated.changed_inputs == ()
 
 
 def test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads() -> None:

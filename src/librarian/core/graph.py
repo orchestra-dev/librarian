@@ -2,7 +2,7 @@ import re
 from itertools import chain
 from operator import attrgetter
 from typing import Final, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -155,14 +155,11 @@ def start_walk(seeds: OrderedSequence[SymbolId], *, depth: int | None) -> Walk:
 def step(
     walk: Walk,
     *,
-    uses: OrderedMapping[SymbolId, FrozenList[Edge]],
+    uses: Iterable[Edge],
     depth: int | None,
 ) -> Walk:
     new = FrozenOrderedSet(
-        edge.src
-        for sid in walk.frontier
-        for edge in uses.get(sid, ())
-        if edge.src not in walk.seen
+        edge.src for edge in uses if edge.src not in walk.seen
     )
     distance = walk.distance + 1
     expand = depth is None or distance < depth

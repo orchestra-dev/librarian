@@ -7,10 +7,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols
+from librarian.core.codemap import summary
 from librarian.core.dependency_graph import DependencyKind
 from librarian.core.digests import Digest
 from librarian.core.edges import ALL_KINDS
-from librarian.core.explanations import UnchangedKey
+from librarian.core.explanations import UnchangedKey, UnitPair
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -79,7 +80,13 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-from librarian.shell.interfaces.library import Keys, dependencies, mutations
+from librarian.shell.interfaces.library import (
+    Keys,
+    MapRun,
+    dependencies,
+    mutations,
+    verification_map,
+)
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
@@ -637,3 +644,94 @@ def test_a_repeated_change_is_named_by_its_occurrence() -> None:
         Mutation(change=DOUBLED, occurrence=0),
         Mutation(change=DOUBLED, occurrence=1),
     )
+
+
+def test_map_keeps_a_matching_pass_ineligible_without_runner_confirmation() -> (
+    None
+):
+    keys = _keys()
+    unit = _lint(keys)
+    key = entry(keys.analysis.static_unit_keys((unit,)), unit)
+    assert isinstance(key, str)
+    recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
+    keys.observe(key, observed=recorded)
+
+    found = verification_map(
+        keys,
+        keys,
+        run=MapRun(
+            base="baseline",
+            units=FrozenList((unit,)),
+            reusable=FrozenOrderedDict(((key, recorded),)),
+        ),
+    )
+
+    (check,) = found.checks
+    assert check.reason == "Run check · the check has no execution profile"
+    assert check.origin == "baseline"
+    assert check.previous_result == "Previous pass recorded at baseline"
+    assert check.key == check.previous_key == key
+    report = summary(found)
+    assert check.previous_result in report
+    assert check.reason in report
+    assert key[:12] in report
+
+
+def test_review_retains_the_result_and_inputs_of_a_removed_check() -> None:
+    keys = _keys()
+    unit = _lint(keys)
+    key = entry(keys.analysis.static_unit_keys((unit,)), unit)
+    assert isinstance(key, str)
+    recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
+    keys.observe(key, observed=recorded)
+    run = MapRun(
+        base="baseline",
+        units=FrozenList((UnitPair(before=unit, after=None),)),
+        reusable=FrozenOrderedDict(((key, recorded),)),
+    )
+    found = verification_map(keys, keys, run=run)
+    (check,) = found.checks
+    assert check.reason.startswith("Check removed")
+    assert check.previous_result == "Previous pass recorded at baseline"
+    assert check.previous_key == key
+    assert not check.key
+    assert not check.origin
+    assert any(
+        edge.input == "a.py"
+        and edge.consumer == check.id
+        and edge.kind == "previous_read"
+        for edge in found.relationships
+    )
+    assert found.verification == ("The runner supplied no current checks.",)
+
+
+def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
+    keys = _keys()
+    unit = _lint(keys)
+    changed = replace(unit.check.tool, version=Version("2"))
+    after = replace(unit, check=replace(unit.check, tool=changed))
+    found = verification_map(
+        keys,
+        keys,
+        run=MapRun(
+            base="original",
+            units=FrozenList((UnitPair(before=unit, after=after),)),
+        ),
+    )
+    (check,) = found.checks
+    assert check.key != check.previous_key
+    assert check.changed_inputs == ("Check tool ruff@1 → ruff@2",)
+    assert not found.changed_files
+    assert "Check tool ruff@1 → ruff@2" in summary(found)
+
+
+def test_review_reports_a_missing_index_even_without_a_runner_profile() -> None:
+    keys = _keys()
+    found = verification_map(
+        keys,
+        keys,
+        run=MapRun(base="original", units=FrozenList((_lint(keys),))),
+    )
+    missing = "no index is built for this checkout"
+    assert any(missing in reason for reason in found.limitations)
+    assert missing in summary(found)

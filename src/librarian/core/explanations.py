@@ -1,5 +1,5 @@
 from itertools import chain
-from typing import final
+from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -7,9 +7,10 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.holds import Read, ReadFact, read_traces
+from librarian.core.keys import without_names
 from librarian.core.mutants import MutantKeys, kept, keyed_mutants
 from librarian.core.probes import lookup_presences
-from librarian.core.reaches import keyed_units
+from librarian.core.reaches import Keyed, keyed_units
 from librarian.core.units import Composed, Mutant, Unit
 lazy from librarian.core.declarations import AlwaysRuns
 lazy from librarian.core.digests import Digest
@@ -24,7 +25,7 @@ lazy from librarian.core.keys import (
 lazy from librarian.core.mutants import Kept
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.probes import Lookup, Presence
-lazy from librarian.core.reaches import Keyed, UnitKey
+lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.settings import Setting
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
@@ -125,7 +126,7 @@ class CheckExplanation:
 @record
 class Explaining:
     keyed: Keyed
-    pins: Pins
+    snapshot: Snapshot
     support: FrozenOrderedDict[Unit, Support]
     mutants: FrozenOrderedDict[Unit, MutantKeys]
 
@@ -196,8 +197,20 @@ def _support(
     )
 
 
+NO_KEYS: Final = Keyed(
+    scopes=FrozenOrderedDict(),
+    found=FrozenOrderedDict(),
+    digests=FrozenOrderedDict(),
+    covered=FrozenOrderedDict(),
+    tested=FrozenOrderedDict(),
+    keys=FrozenOrderedDict(),
+)
+
+
 def explaining(units: Iterable[Unit], *, snapshot: Snapshot) -> Explaining:
-    keyed = keyed_units(units, snapshot=snapshot)
+    static = without_names(snapshot)
+    wanted = FrozenList(units)
+    keyed = keyed_units(wanted, snapshot=static) if wanted else NO_KEYS
     composed = (
         unit
         for unit in keyed.keys
@@ -207,8 +220,10 @@ def explaining(units: Iterable[Unit], *, snapshot: Snapshot) -> Explaining:
     mutants = keyed_mutants(keyed, units=composed, pins=snapshot.pins)
     return Explaining(
         keyed=keyed,
-        pins=snapshot.pins,
-        support=FrozenOrderedDict(_support(keyed, snapshot=snapshot)),
+        snapshot=static,
+        support=FrozenOrderedDict(_support(keyed, snapshot=static))
+        if wanted
+        else FrozenOrderedDict(),
         mutants=FrozenOrderedDict(
             (unit, keys)
             for unit, keys in mutants.items()
@@ -288,7 +303,9 @@ def _explanation(
     inputs = plan.keyed.analyzers(unit)
     return CheckExplanation(
         unit=unit,
-        pins=inputs.pinned(plan.pins) if inputs is not None else plan.pins,
+        pins=inputs.pinned(plan.snapshot.pins)
+        if inputs is not None
+        else plan.snapshot.pins,
         key=key,
         support=plan.support.get(unit),
         outcome=noted.get(key) if isinstance(key, str) else None,

@@ -3,7 +3,7 @@ from dataclasses import replace
 from enum import Enum
 from functools import cache, partial
 from hashlib import sha256
-from itertools import chain
+from itertools import accumulate, chain, repeat
 from pathlib import Path, PurePath
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -34,6 +34,13 @@ from librarian.core.claims import (
     resolve,
     touching,
 )
+from librarian.core.codemap import (
+    CodeMap,
+    MapFile,
+    NoMergeBase,
+    code_symbols,
+    relationships,
+)
 from librarian.core.collection import (
     DEFAULT_DISCOVERY,
     PYTEST_CONFIGS,
@@ -55,7 +62,7 @@ from librarian.core.digests import (
     source_chunks,
     tree_ids,
 )
-from librarian.core.graph import Impact, test_candidates
+from librarian.core.graph import Impact, Walk, start_walk, step, test_candidates
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import (
     AgentName,
@@ -203,14 +210,9 @@ lazy from librarian.core.claims import (
     Target,
     UnknownSymbol,
 )
-lazy from librarian.core.codemap import (
-    CodeMap,
-    NoMergeBase,
-    code_edges,
-    code_symbols,
-)
 lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
+lazy from librarian.core.dependency_graph import dependency_graph
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import (
@@ -481,10 +483,6 @@ class SymbolGraph(Protocol):
         self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
     ) -> OrderedSequence[Edge]: ...
 
-    def impact(
-        self, symbol_ids: Iterable[SymbolId], *, depth: int | None = None
-    ) -> FrozenOrderedDict[SymbolId, int]: ...
-
     def record(
         self, run: str, /, *, recordings: Iterable[Recording]
     ) -> None: ...
@@ -623,9 +621,55 @@ def _starts(
     )
 
 
+NO_CANDIDATES: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()
+
+
+def affected(
+    symbols: Iterable[SymbolId],
+    *,
+    users: Callable[[SymbolId], Iterable[Edge]],
+    depth: int | None = None,
+    inventory: TestInventory = NO_INVENTORY,
+    candidates: OrderedSet[SymbolId] = NO_CANDIDATES,
+) -> Impact:
+    def advance(walk: Walk, _: None) -> Walk:
+        return step(
+            walk,
+            uses=chain.from_iterable(map(users, walk.frontier)),
+            depth=depth,
+        )
+
+    initial = start_walk(FrozenList(symbols), depth=depth)
+    walks = accumulate(repeat(None), advance, initial=initial)
+    result = next(walk for walk in walks if not walk.frontier)
+    return Impact(
+        reach=result.reached,
+        tests=FrozenOrderedDict(
+            (test, cases)
+            for test, cases in inventory.units.items()
+            if test in result.seen
+        ),
+        candidates=FrozenList(sorted(result.seen & candidates)),
+        collection=inventory.report,
+    )
+
+
 class Notification(Enum):
     SEND = "send"
     SKIP = "skip"
+
+
+@final
+@record
+class MapChanges:
+    changes: FrozenList[Change] = FrozenList()
+    unmapped: FrozenList[str] = FrozenList()
+    paths: FrozenList[MapFile] = FrozenList()
+
+
+class InterpreterEvidence(Enum):
+    PROBE = 1
+    OMIT = 2
 
 
 class Discovery(Enum):
@@ -959,31 +1003,6 @@ class Librarian:
     ) -> FrozenList[Edge]:
         return FrozenList(self._current().edges_from(symbol, kinds=kinds))
 
-    def _test_inventory(
-        self, symbols: OrderedSequence[Symbol], *, name: str
-    ) -> TestInventory:
-        if not name.isidentifier():
-            return TestInventory(
-                report=InventoryReport(
-                    status=InventoryStatus.UNREADABLE, invocation=NO_INVOCATION
-                )
-            )
-        if not (path := _inventory_file(self.inventory_path, name=name)):
-            return NO_INVENTORY
-        match read_inventory(path):
-            case InventoryStatus() as status:
-                return TestInventory(
-                    report=InventoryReport(
-                        status=status, invocation=NO_INVOCATION
-                    )
-                )
-            case inventory:
-                return assess_inventory(
-                    inventory,
-                    snapshot=collection_snapshot(self.checkout),
-                    symbols=symbols,
-                )
-
     def _test_candidates(
         self, symbols: OrderedSequence[Symbol], *, inventory: TestInventory
     ) -> FrozenOrderedSet[SymbolId]:
@@ -1006,28 +1025,6 @@ class Librarian:
             test_candidates(by_id, discovery=discovered, inventory=inventory)
         )
 
-    def _impact(
-        self,
-        symbols: Iterable[SymbolId],
-        *,
-        depth: int | None,
-        candidates: OrderedSet[SymbolId],
-        inventory: TestInventory,
-    ) -> Impact:
-        requested = FrozenList(symbols)
-        reach = self.graph.impact(requested, depth=depth)
-        found = FrozenOrderedSet(chain(requested, reach))
-        return Impact(
-            reach=reach,
-            tests=FrozenOrderedDict(
-                (test, cases)
-                for test, cases in inventory.units.items()
-                if test in found
-            ),
-            candidates=FrozenList(sorted(found & candidates)),
-            collection=inventory.report,
-        )
-
     def impact(
         self,
         symbols: Iterable[SymbolId],
@@ -1037,9 +1034,10 @@ class Librarian:
     ) -> Impact:
         graph = self._current()
         stored = graph.stored_symbols()
-        observed = self._test_inventory(stored, name=inventory)
-        return self._impact(
+        observed = saved_inventory(self, stored, name=inventory)
+        return affected(
             symbols,
+            users=graph.edges_to,
             depth=depth,
             candidates=self._test_candidates(stored, inventory=observed),
             inventory=observed,
@@ -1052,7 +1050,7 @@ class Librarian:
         packages: PackageGraph,
         digests: OrderedMapping[RepoPath, FileDigest],
         configs: ConfigFiles,
-        environment: Environment,
+        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
     ) -> Snapshot:
         rows = self.graph.file_imports(packages)
         built = self.index.built()
@@ -1067,11 +1065,11 @@ class Librarian:
                 configs=Configs.of(
                     configs.settings,
                     imports=third_party_paths(rows.third_party),
-                    environment=environment,
+                    environment=self._environment(),
                 ),
             ),
             files=FrozenOrderedDict.of(digests),
-            pins=self._pins(digests, built=built),
+            pins=self._pins(digests, built=built, interpreter=interpreter),
             lock=lock_of(self._locked()),
             manifests=configs.manifests,
             syntax_errors=FrozenOrderedSet(
@@ -1087,6 +1085,7 @@ class Librarian:
         digests: OrderedMapping[RepoPath, FileDigest],
         *,
         built: IndexMeta | None,
+        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
     ) -> Pins:
         version = (
             self.checkout.read(str(PYTHON_VERSION))
@@ -1098,7 +1097,7 @@ class Librarian:
             librarian=VERSION,
             python=python_pin(version),
             interpreter=self.tree.interpreter()
-            if LOCKFILE in digests
+            if LOCKFILE in digests and interpreter is InterpreterEvidence.PROBE
             else None,
             indexers=built.indexers if built is not None else FrozenList(),
             index=_indexed(built),
@@ -1222,7 +1221,6 @@ class Librarian:
         digests = self._digests(tree, status=checkout.status())
         stale = stale_configs(snapshot, digests=digests)
         configs = carried(snapshot, fresh=self._decoded(stale, digests=digests))
-        environment = self._environment()
         built = self.index.built()
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
@@ -1234,7 +1232,6 @@ class Librarian:
                         packages=packages,
                         digests=digests,
                         configs=configs,
-                        environment=environment,
                     )
                 )
             case packages:
@@ -1248,7 +1245,7 @@ class Librarian:
                         indexed_sources=_indexed_sources(built),
                     ),
                     configs=configs,
-                    environment=environment,
+                    environment=self._environment(),
                 )
 
     def _same_files(self, tree: FileTree) -> bool:
@@ -1260,7 +1257,13 @@ class Librarian:
             str(file.path) for file in tree_files(tree)
         )
 
-    def _linked(self, tree: FileTree, *, status: WorktreeStatus) -> Opened:
+    def _linked(
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
+        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
+    ) -> Opened:
         digests = self._digests(tree, status=status)
         configs = self._decoded(config_paths(tree), digests=digests)
         match package_graph(configs.manifests.values(), tree=tree):
@@ -1274,17 +1277,21 @@ class Librarian:
                 packages=packages,
                 digests=digests,
                 configs=configs,
-                environment=self._environment(),
+                interpreter=interpreter,
             ),
             unlinked=unlinked,
         )
 
-    def _opened(self) -> Snapshot | InvalidPath | DuplicatePackage:
+    def _opened(
+        self, *, interpreter: InterpreterEvidence = InterpreterEvidence.PROBE
+    ) -> Snapshot | InvalidPath | DuplicatePackage:
         match self._tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                match self._linked(tree, status=self.checkout.status()):
+                match self._linked(
+                    tree, status=self.checkout.status(), interpreter=interpreter
+                ):
                     case Opened(unlinked=DuplicatePackage() as duplicate):
                         return duplicate
                     case opened:
@@ -1457,20 +1464,62 @@ class Librarian:
                 new=checkout.read_revision(path),
             )
 
-    def _changes_since(
-        self, base: str | None
-    ) -> tuple[FrozenList[Change], FrozenList[str]] | NoMergeBase:
+    def _map_relationships(self, codemap: CodeMap) -> CodeMap:
+        match self._opened(interpreter=InterpreterEvidence.OMIT):
+            case Snapshot() as opened:
+                pass
+            case failure:
+                return replace(codemap, limitations=FrozenList((str(failure),)))
+        problem = self._unindexed(opened, plan=_index_plan(self))
+        match read_declarations(self._pyproject()):
+            case Misdeclared() as invalid:
+                snapshot, declared = opened, invalid
+            case declarations:
+                snapshot = replace(opened, declarations=declarations)
+                declared = misdeclared(snapshot)
+        graph = dependency_graph((), snapshot=snapshot)
+        limitations = FrozenList((
+            *(
+                (
+                    f"{problem}. Use librarian map --build-index in a trusted checkout to refresh compiler evidence.",
+                )
+                if problem is not None
+                else ()
+            ),
+            *(
+                str(issue)
+                for issue in (declared, graph.declaration_error)
+                if issue is not None
+            ),
+        ))
+        return replace(
+            codemap,
+            relationships=FrozenList(relationships(graph)),
+            limitations=limitations,
+            files=FrozenList(opened.files),
+            packages=opened.graph.packages,
+        )
+
+    def _changes_since(self, base: str | None) -> MapChanges | NoMergeBase:
         if base is None:
-            return FrozenList(), FrozenList()
+            return MapChanges()
         match self.checkout.merge_base(base):
             case NoMergeBase() as unrelated:
                 return unrelated
             case shared:
-                paths = self.checkout.changed_paths(shared)
-                mapped = FrozenOrderedSet(graphed(paths))
-                return (
-                    FrozenList(self._committed_changes(shared, paths=mapped)),
-                    FrozenList(path for path in paths if path not in mapped),
+                paths = FrozenList(self.checkout.changed_paths(shared))
+                changes = FrozenList(
+                    self._committed_changes(shared, paths=graphed(paths))
+                )
+                mapped = FrozenOrderedSet(
+                    str(change.symbol_id.path) for change in changes
+                )
+                return MapChanges(
+                    changes=changes,
+                    unmapped=FrozenList(
+                        path for path in paths if path not in mapped
+                    ),
+                    paths=FrozenList(map(MapFile, paths)),
                 )
 
     def codemap(
@@ -1479,30 +1528,28 @@ class Librarian:
         match self._changes_since(base):
             case NoMergeBase() as unrelated:
                 return unrelated
-            case changes, unmapped:
+            case compared:
                 _ = self.refresh()
                 stored = self.graph.stored_symbols()
-                symbols = code_symbols(stored)
-                observed = self._test_inventory(stored, name=inventory)
+                observed = saved_inventory(self, stored, name=inventory)
                 candidates = self._test_candidates(stored, inventory=observed)
-                impact = self._impact(
-                    (change.symbol_id for change in changes),
-                    depth=None,
+                impact = affected(
+                    (change.symbol_id for change in compared.changes),
+                    users=self.graph.edges_to,
                     candidates=candidates,
                     inventory=observed,
                 )
-                return CodeMap(
+                codemap = CodeMap(
                     base=base,
-                    symbols=symbols,
-                    edges=FrozenList(
-                        code_edges(symbols, edges=self.graph.symbol_edges())
-                    ),
-                    changes=changes,
+                    symbols=code_symbols(stored),
+                    changes=compared.changes,
                     impact=impact,
-                    unmapped=unmapped,
+                    unmapped=compared.unmapped,
                     test_units=observed.units,
                     candidates=candidates,
+                    changed_files=compared.paths,
                 )
+                return self._map_relationships(codemap)
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
@@ -1522,7 +1569,9 @@ class Librarian:
         return chosen
 
 
-def collection_snapshot(checkout: Worktree) -> Digest | None:
+def collection_snapshot(
+    checkout: Worktree, *, expected: Snapshot | None = None
+) -> Digest | None:
     status = checkout.status()
     paths = parse_paths(checkout.tracked_files(status=status))
     if isinstance(paths, InvalidPath):
@@ -1537,7 +1586,9 @@ def collection_snapshot(checkout: Worktree) -> Digest | None:
     )
     noticed = replace(status, tracked=status.tracked | status.untracked)
     digests = FrozenOrderedDict.of(checkout.digests(tree, status=noticed))
-    if not (tree_id := tree_ids(digests).get(ROOT)):
+    if (expected is not None and digests != expected.project_files) or not (
+        tree_id := tree_ids(digests).get(ROOT)
+    ):
         return None
     head = checkout.head_commit()
     return chunks_digest(
@@ -1555,6 +1606,36 @@ def _inventory_file(path: Path | None, *, name: str) -> Path | None:
     if path is None or not name.isidentifier():
         return None
     return path.with_name(f"{path.name}.{name}.json")
+
+
+def saved_inventory(
+    librarian: Librarian,
+    symbols: OrderedSequence[Symbol],
+    *,
+    name: str,
+    expected: Snapshot | None = None,
+) -> TestInventory:
+    if not name.isidentifier():
+        return TestInventory(
+            report=InventoryReport(
+                status=InventoryStatus.UNREADABLE, invocation=NO_INVOCATION
+            )
+        )
+    if not (path := _inventory_file(librarian.inventory_path, name=name)):
+        return NO_INVENTORY
+    match read_inventory(path):
+        case InventoryStatus() as status:
+            return TestInventory(
+                report=InventoryReport(status=status, invocation=NO_INVOCATION)
+            )
+        case inventory:
+            return assess_inventory(
+                inventory,
+                snapshot=collection_snapshot(
+                    librarian.checkout, expected=expected
+                ),
+                symbols=symbols,
+            )
 
 
 def record_collection(

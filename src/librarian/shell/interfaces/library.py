@@ -16,15 +16,26 @@ from std.record import record, stateful
 from librarian.core import keys, mutants, selection, symbols
 from librarian.core.capabilities import (
     BuildEvidence,
+    index_evidence,
     language_capability,
     restrictions,
+)
+from librarian.core.codemap import (
+    CodeMap,
+    MapFile,
+    code_symbols,
+    map_check,
+    relationships,
+    removed_check,
 )
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
     DependencyGraph,
     dependency_graph,
+    planned_graph,
 )
+from librarian.core.diff import diff_symbols
 from librarian.core.explanations import (
     UnitPair,
     explained,
@@ -32,7 +43,9 @@ from librarian.core.explanations import (
     key_change,
     support_changes,
 )
+from librarian.core.graph import test_candidates
 from librarian.core.hermetic import TRACKED_PYTEST
+from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Evidence, Observed, Passed
@@ -40,12 +53,14 @@ from librarian.core.reaches import keyed_units, unit_keys
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
-from librarian.shell.application import Librarian
+from librarian.shell.application import Librarian, affected, saved_inventory
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
+lazy from librarian.core.edges import Edge
 lazy from librarian.core.explanations import (
     CheckExplanation,
+    Explaining,
     KeyChange,
     SupportChanges,
 )
@@ -63,6 +78,7 @@ lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
@@ -118,6 +134,14 @@ class UnitComparison:
     after: CheckExplanation | None
     key_change: KeyChange
     changes: SupportChanges | None
+
+
+@final
+@record
+class _Comparison:
+    before: Explaining
+    after: Explaining
+    units: FrozenList[UnitComparison]
 
 
 def _compared(
@@ -312,23 +336,10 @@ class CheckAnalysis:
     def explain(
         self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, CheckExplanation]:
-        requested = FrozenList(units)
-        if not requested:
-            return FrozenOrderedDict()
-        plan = explaining(requested, snapshot=self.keys.session)
-        wanted = FrozenOrderedSet(plan.observation_keys())
-        noted = (
-            self.keys.outcomes(wanted)
-            if wanted
-            else FrozenOrderedDict[keys.Key, Noted | None]()
-        )
-        return explained(
-            plan,
-            noted=noted,
-            rejected=self.keys.application.outcomes.rejected_reads(
-                plan.test_keys()
-            ),
-            blocked=self.restrictions(plan.keyed, enforced=enforced),
+        return _results(
+            self.keys,
+            explaining(units, snapshot=self.keys.session),
+            enforced=enforced,
         )
 
     def compare(
@@ -338,32 +349,64 @@ class CheckAnalysis:
         units: Iterable[Unit | UnitPair],
         enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedSequence[UnitComparison]:
-        pairs = FrozenList(
-            unit
-            if isinstance(unit, UnitPair)
-            else UnitPair(before=unit, after=unit)
-            for unit in units
+        return _comparison(
+            self.keys, after, units=units, enforced=enforced
+        ).units
+
+
+def _results(
+    session: Keys, plan: Explaining, *, enforced: Iterable[RunnerProfile]
+) -> OrderedMapping[Unit, CheckExplanation]:
+    if not plan.keyed.keys:
+        return FrozenOrderedDict()
+    wanted = FrozenOrderedSet(plan.observation_keys())
+    noted = (
+        session.outcomes(wanted)
+        if wanted
+        else FrozenOrderedDict[keys.Key, Noted | None]()
+    )
+    return explained(
+        plan,
+        noted=noted,
+        rejected=session.application.outcomes.rejected_reads(plan.test_keys()),
+        blocked=session.analysis.restrictions(plan.keyed, enforced=enforced),
+    )
+
+
+def _comparison(
+    before: Keys,
+    after: Keys,
+    *,
+    units: Iterable[Unit | UnitPair],
+    enforced: Iterable[RunnerProfile],
+) -> _Comparison:
+    pairs = FrozenList(
+        unit
+        if isinstance(unit, UnitPair)
+        else UnitPair(before=unit, after=unit)
+        for unit in units
+    )
+    available = FrozenOrderedSet(enforced)
+    left = explaining(
+        (pair.before for pair in pairs if pair.before is not None),
+        snapshot=before.session,
+    )
+    right = explaining(
+        (pair.after for pair in pairs if pair.after is not None),
+        snapshot=after.session,
+    )
+    before_explained = _results(before, left, enforced=available)
+    after_explained = _results(after, right, enforced=available)
+    comparisons = FrozenList(
+        _compared(
+            before_explained.get(pair.before)
+            if pair.before is not None
+            else None,
+            after_explained.get(pair.after) if pair.after is not None else None,
         )
-        available = FrozenOrderedSet(enforced)
-        before_explained = self.explain(
-            (pair.before for pair in pairs if pair.before is not None),
-            enforced=available,
-        )
-        after_explained = after.analysis.explain(
-            (pair.after for pair in pairs if pair.after is not None),
-            enforced=available,
-        )
-        return FrozenList(
-            _compared(
-                before_explained.get(pair.before)
-                if pair.before is not None
-                else None,
-                after_explained.get(pair.after)
-                if pair.after is not None
-                else None,
-            )
-            for pair in pairs
-        )
+        for pair in pairs
+    )
+    return _Comparison(before=left, after=right, units=comparisons)
 
 
 @final
@@ -432,4 +475,131 @@ def dependencies(
 ) -> DependencyGraph:
     return dependency_graph(
         units, snapshot=session.session, annotations=annotations
+    )
+
+
+@final
+@record
+class MapRun:
+    base: str
+    units: FrozenList[Unit | UnitPair]
+    reusable: FrozenOrderedDict[keys.Key, Observed | None] = FrozenOrderedDict()
+    enforced: FrozenList[RunnerProfile] = FrozenList()
+    inventory: str = DEFAULT_INVENTORY
+    mutations: FrozenOrderedDict[Unit, Kept | None] = FrozenOrderedDict()
+
+    def approved(self, explanation: CheckExplanation) -> Observed | Kept | None:
+        if explanation.mutation is not None:
+            return self.mutations.get(explanation.unit)
+        return (
+            self.reusable.get(explanation.key)
+            if isinstance(explanation.key, str)
+            else None
+        )
+
+
+def _index_limit(session: Keys) -> str | None:
+    match index_evidence(session.session, plan=session.index_plan, built=None):
+        case keys.Indexed():
+            return None
+        case keys.IndexerMissing():
+            return "The available index uses a different analyzer invocation."
+        case missing:
+            return str(missing)
+
+
+def verification_map(
+    before: Keys,
+    after: Keys,
+    *,
+    run: MapRun,
+) -> CodeMap:
+    compared = _comparison(
+        before, after, units=run.units, enforced=run.enforced
+    )
+    comparisons = compared.units
+    previous = before.session
+    current = after.session
+    changes = diff_symbols(previous.graph.by_id, new=current.graph.by_id)
+    paths = FrozenList(
+        str(path)
+        for path in sorted(
+            previous.files.keys() | current.files.keys(), key=str
+        )
+        if previous.files.get(path) != current.files.get(path)
+    )
+    mapped = FrozenOrderedSet(str(change.symbol_id.path) for change in changes)
+    checked = FrozenList(
+        map_check(
+            comparison.after,
+            reusable=run.approved(comparison.after),
+            previous=comparison.before,
+            changes=comparison.changes,
+        )
+        for comparison in comparisons
+        if comparison.after is not None
+    )
+    removed = FrozenOrderedDict(
+        (each.before.unit, removed_check(each.before))
+        for each in comparisons
+        if each.before is not None and each.after is None
+    )
+    graph = planned_graph(compared.after)
+    inventory = (
+        saved_inventory(
+            after.application,
+            FrozenList(current.graph.symbols),
+            name=run.inventory,
+            expected=current,
+        )
+        if isinstance(after.application, Librarian)
+        else NO_INVENTORY
+    )
+    candidates = FrozenOrderedSet(
+        test_candidates(
+            current.graph.by_id,
+            discovery=current.collection,
+            inventory=inventory,
+        )
+    )
+
+    def users(symbol: SymbolId) -> Iterable[Edge]:
+        return current.graph.users.get(symbol, ())
+
+    return CodeMap(
+        base=run.base,
+        symbols=code_symbols(current.graph.symbols),
+        changes=changes,
+        impact=affected(
+            (change.symbol_id for change in changes),
+            users=users,
+            inventory=inventory,
+            candidates=candidates,
+        ),
+        candidates=candidates,
+        test_units=inventory.units,
+        limitations=FrozenList(
+            str(error)
+            for error in (_index_limit(after), graph.declaration_error)
+            if error is not None
+        ),
+        unmapped=FrozenList(path for path in paths if path not in mapped),
+        relationships=FrozenList((
+            *relationships(graph),
+            *(
+                relationships(
+                    planned_graph(compared.before),
+                    removed=FrozenOrderedSet(removed),
+                )
+                if removed
+                else ()
+            ),
+        )),
+        changed_files=FrozenList(map(MapFile, paths)),
+        verification=FrozenList()
+        if checked
+        else FrozenList(("The runner supplied no current checks.",)),
+        checks=FrozenList((*checked, *removed.values())),
+        files=FrozenList(current.files),
+        packages=current.graph.packages,
     )

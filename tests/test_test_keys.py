@@ -66,7 +66,7 @@ from librarian.core.units import (
     Unit,
     Unsupported,
 )
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import Keys, MapRun, verification_map
 from librarian.shell.manifests import read_config
 from tests.fakes import FakeApplication
 from tests.support import (
@@ -1459,3 +1459,46 @@ def _named(*edits: tuple[str, str]) -> UnitKey:
 def test_a_named_test_file_keys_by_what_its_definitions_reach() -> None:
     assert _named(_calc('return "base"', 'return "root"')) != _named()
     assert _named(("other.py", "def unrelated():\n    return 1\n")) == _named()
+
+
+def test_map_names_the_killing_test_and_keeps_execution_limits() -> None:
+    snapshot = _snapshot()
+    before = _opened(snapshot)
+    unit = _triple_unit(snapshot)
+    mutant = _tripled(snapshot)
+    before.observe_fates(
+        FrozenOrderedDict(((mutant, _killed(snapshot)),)), commit=Commit("kill")
+    )
+    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    run = MapRun(base="before", units=FrozenList((unit,)))
+    (found,) = verification_map(before, after, run=run).checks
+    assert found.reason.startswith("Run check")
+    assert "execution profile" in found.reason
+    assert "test_double" in found.reason
+    assert found.origin == "kill"
+    assert "test_double" in found.previous_result
+    _ = _reject_test(after, "test_double")
+    (rejected,) = verification_map(before, after, run=run).checks
+    assert not rejected.origin
+    assert "rejected" in rejected.reason
+
+
+def test_map_distinguishes_a_surviving_mutation_from_a_new_candidate_set() -> (
+    None
+):
+    snapshot = _snapshot()
+    before = _opened(snapshot)
+    unit = _triple_unit(snapshot)
+    before.observe_fates(
+        FrozenOrderedDict(((_tripled(snapshot), SURVIVED),)),
+        commit=Commit("survived"),
+    )
+    run = MapRun(base="before", units=FrozenList((unit,)))
+    (same,) = verification_map(before, before, run=run).checks
+    assert "survived" in same.reason
+    assert same.origin == "survived"
+    after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
+    (changed,) = verification_map(before, after, run=run).checks
+    assert "survived" in changed.previous_result
+    assert "survived" not in changed.reason
+    assert not changed.origin

@@ -1,4 +1,4 @@
-from itertools import accumulate, chain, repeat
+from itertools import chain
 from json import dumps
 from sqlite3 import Connection, OperationalError
 from typing import (
@@ -32,13 +32,10 @@ from librarian.core.graph import (
     NameLink,
     NameUse,
     SymbolImport,
-    Walk,
     edges_from_names,
     edges_to,
     import_rows,
     name_edges,
-    start_walk,
-    step,
 )
 from librarian.core.grouping import group
 from librarian.core.holds import Commit
@@ -1881,29 +1878,3 @@ class GraphStore:
                 parameters=(_ids(symbol_ids),),
             )
         return FrozenList(row.recorded for row in found)
-
-    def impact(
-        self,
-        symbol_ids: Iterable[SymbolId],
-        *,
-        depth: int | None = None,
-        kinds: Iterable[EdgeKind] | None = None,
-    ) -> FrozenOrderedDict[SymbolId, int]:
-        selected_kinds = FrozenList(kinds) if kinds is not None else None
-
-        def advance(walk: Walk, _: None) -> Walk:
-            return step(
-                walk,
-                uses=FrozenOrderedDict(
-                    (sid, self.edges_to(sid, kinds=selected_kinds))
-                    for sid in walk.frontier
-                ),
-                depth=depth,
-            )
-
-        walks = accumulate(
-            repeat(None),
-            advance,
-            initial=start_walk(FrozenList(symbol_ids), depth=depth),
-        )
-        return next(walk for walk in walks if not walk.frontier).reached

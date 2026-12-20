@@ -31,7 +31,7 @@ from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.fixtures import fixture_edges
-from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
+from librarian.core.graph import Impact, import_rows
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
 from librarian.core.indexers import Commands, Disabled, IndexPlan
@@ -114,7 +114,6 @@ NO_IMPACT: Final = Impact(reach=FrozenOrderedDict())
 EMPTY_MAP: Final = CodeMap(
     base=None,
     symbols=FrozenList(),
-    edges=FrozenList(),
     changes=FrozenList(),
     impact=NO_IMPACT,
 )
@@ -932,21 +931,6 @@ class FakeGraph:
             if edge.src == symbol_id
             and (allowed is None or edge.kind in allowed)
         )
-
-    def _walked(self, walk: Walk, depth: int | None) -> Walk:
-        if not walk.frontier:
-            return walk
-        reached = FrozenOrderedDict(
-            (each, FrozenList(self.edges_to(each))) for each in walk.frontier
-        )
-        return self._walked(step(walk, uses=reached, depth=depth), depth)
-
-    def impact(
-        self, symbol_ids: Iterable[SymbolId], *, depth: int | None = None
-    ) -> FrozenOrderedDict[SymbolId, int]:
-        return self._walked(
-            start_walk(FrozenList(symbol_ids), depth=depth), depth
-        ).reached
 
     def record(self, _run: str, /, *, recordings: Iterable[Recording]) -> None:
         self._recordings = FrozenOrderedDict((

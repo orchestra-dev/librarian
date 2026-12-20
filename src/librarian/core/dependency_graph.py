@@ -16,6 +16,7 @@ lazy from std.collections import OrderedMapping, OrderedSet
 from librarian.core.declarations import Misdeclared, product_inputs
 from librarian.core.declared_reads import declared_data_paths
 from librarian.core.edges import Evidence, Site
+from librarian.core.explanations import explaining
 from librarian.core.holds import (
     Aspect,
     PositionFact,
@@ -24,20 +25,19 @@ from librarian.core.holds import (
     read_facts,
     written,
 )
-from librarian.core.keys import without_names
-from librarian.core.probes import Listing, Presence, lookup_presences
-from librarian.core.reaches import Keyed, keyed_units
+from librarian.core.probes import Listing, Presence
 from librarian.core.recordings import CaseRecording
 from librarian.core.settings import LOCKFILES, Setting
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import Directory, RepoPath
 lazy from librarian.core.declarations import BuildAction, Product, Target
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.holds import Commit, Hold, HoldId, ReadFacts
+lazy from librarian.core.explanations import Explaining, Support
+lazy from librarian.core.holds import Commit, Hold, HoldId
 lazy from librarian.core.keys import Key, Pins, Snapshot
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.probes import Lookup
-lazy from librarian.core.reaches import UnitKey, Unkeyable
+lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.units import Unit
 
@@ -250,16 +250,6 @@ def _advance(
     )
 
 
-NO_KEYS: Final = Keyed(
-    scopes=FrozenOrderedDict(),
-    found=FrozenOrderedDict(),
-    digests=FrozenOrderedDict(),
-    covered=FrozenOrderedDict(),
-    tested=FrozenOrderedDict(),
-    keys=FrozenOrderedDict(),
-)
-
-
 def _read_kind(target: RepoPath | SymbolId | Setting) -> DependencyKind:
     if isinstance(target, Setting) and target.file.path.name in LOCKFILES:
         return DependencyKind.LOCK
@@ -291,19 +281,22 @@ def _read_edge(
 
 
 def _key_inputs(
-    unit: Unit,
-    *,
-    evidence: KeyInput,
-    reads: OrderedMapping[Read, ReadFacts],
-    lookups: OrderedMapping[Lookup, FrozenOrderedDict[RepoPath, Presence]],
+    unit: Unit, request: Read | Lookup, *, support: Support
 ) -> Iterator[Dependency]:
-    match evidence.request:
+    match request:
         case Read() as read:
-            yield from (
-                _read_edge(unit, fact, evidence=evidence)
-                for fact in reads.get(read, FrozenOrderedDict())
-            )
+            if trace := support.reads.get(read):
+                evidence = KeyInput(request=read, digest=trace.digest)
+                yield from (
+                    _read_edge(unit, fact, evidence=evidence)
+                    for fact in trace.facts
+                )
         case lookup:
+            match support.lookups.get(lookup):
+                case None:
+                    return
+                case presence:
+                    pass
             if isinstance(lookup, Listing):
                 yield Dependency(
                     consumer=unit,
@@ -317,37 +310,21 @@ def _key_inputs(
                 Dependency(
                     consumer=unit,
                     input=path,
-                    relationship=_lookup(presence=presence),
-                    evidence=evidence,
+                    relationship=_lookup(presence=state),
+                    evidence=KeyInput(request=lookup, digest=presence.digest),
                 )
-                for path, presence in lookups.get(
-                    lookup, FrozenOrderedDict()
-                ).items()
+                for path, state in presence.paths.items()
             )
 
 
-def _unit_edges(keyed: Keyed, *, snapshot: Snapshot) -> Iterator[Dependency]:
-    reads = read_facts(
-        (read for read in keyed.digests if isinstance(read, Read)),
-        snapshot=snapshot,
+def _unit_edges(plan: Explaining) -> Iterator[Dependency]:
+    keyed = plan.keyed
+    yield from chain.from_iterable(
+        _key_inputs(unit, request, support=support)
+        for unit, support in plan.support.items()
+        if isinstance(found := keyed.found.get(unit), FrozenList)
+        for request in found
     )
-    lookups = lookup_presences(
-        (lookup for lookup in keyed.digests if not isinstance(lookup, Read)),
-        snapshot=snapshot,
-    )
-    for unit, found in keyed.found.items():
-        if not isinstance(found, FrozenList):
-            continue
-        yield from chain.from_iterable(
-            _key_inputs(
-                unit,
-                evidence=KeyInput(request=request, digest=digest),
-                reads=reads,
-                lookups=lookups,
-            )
-            for request in found
-            if (digest := keyed.digests.get(request)) is not None
-        )
     yield from (
         Dependency(
             consumer=unit,
@@ -357,8 +334,8 @@ def _unit_edges(keyed: Keyed, *, snapshot: Snapshot) -> Iterator[Dependency]:
             ),
             evidence=Source.KEY_PLAN,
         )
-        for unit, scope in keyed.scopes.items()
-        for setting in scope.inputs.settings
+        for unit, support in plan.support.items()
+        for setting in support.analyzer_settings
     )
     yield from (
         Dependency(
@@ -590,8 +567,10 @@ def _located(nodes: Iterable[Node]) -> Iterator[Dependency]:
 
 
 def _relationships(
-    keyed: Keyed, *, snapshot: Snapshot, annotations: Annotations
+    plan: Explaining, *, annotations: Annotations
 ) -> FrozenOrderedSet[Dependency]:
+    snapshot = plan.snapshot
+    keyed = plan.keyed
     products = snapshot.declarations.products
     build = () if isinstance(products, Misdeclared) else products
     observed = (
@@ -604,13 +583,15 @@ def _relationships(
     )
     return FrozenOrderedSet(
         chain(
-            _unit_edges(keyed, snapshot=snapshot),
+            _unit_edges(plan),
             _blocked(keyed.tested | keyed.keys),
             _symbols(snapshot),
             _declarations(snapshot),
             produced,
             observed,
-            _held(annotations.holds, snapshot=snapshot),
+            _held(annotations.holds, snapshot=snapshot)
+            if annotations.holds
+            else (),
         )
     )
 
@@ -629,10 +610,17 @@ def dependency_graph(
     snapshot: Snapshot,
     annotations: Annotations = NO_ANNOTATIONS,
 ) -> DependencyGraph:
-    static = without_names(snapshot)
-    wanted = FrozenList(units)
-    keyed = keyed_units(wanted, snapshot=static) if wanted else NO_KEYS
-    edges = _relationships(keyed, snapshot=static, annotations=annotations)
+    return planned_graph(
+        explaining(units, snapshot=snapshot), annotations=annotations
+    )
+
+
+def planned_graph(
+    plan: Explaining, *, annotations: Annotations = NO_ANNOTATIONS
+) -> DependencyGraph:
+    static = plan.snapshot
+    keyed = plan.keyed
+    edges = _relationships(plan, annotations=annotations)
     located = _located(
         chain(
             static.graph.by_id,

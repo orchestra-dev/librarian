@@ -134,7 +134,7 @@ class NoTestDiscovery:
 type Discovery = PytestDiscovery | NoTestDiscovery
 
 
-def _analysis(
+def index_evidence(
     snapshot: Snapshot, *, plan: IndexPlan | None, built: Build | None
 ) -> Analysis:
     commands = plan.commands if plan is not None else None
@@ -430,7 +430,7 @@ def language_capability(
     evidence: BuildEvidence = NO_EVIDENCE,
     enforced: Iterable[RunnerProfile] = (),
 ) -> LanguageCapability:
-    analysis = _analysis(snapshot, plan=plan, built=evidence.index)
+    analysis = index_evidence(snapshot, plan=plan, built=evidence.index)
     cargo_build = _cargo_build(
         unit,
         cargo=evidence.cargo,
@@ -535,7 +535,7 @@ def restrictions(
     )
     if len(blocked) == len(keyed.keys):
         return blocked
-    analysis = _analysis(snapshot, plan=plan, built=None)
+    analysis = index_evidence(snapshot, plan=plan, built=None)
     commands = _commands(snapshot.pins, plan=plan)
     candidates = (
         unit

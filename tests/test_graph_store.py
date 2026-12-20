@@ -27,7 +27,7 @@ from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.tree import FileTree, file_tree
-from librarian.shell.application import share
+from librarian.shell.application import affected, share
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
@@ -149,7 +149,11 @@ def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
 
 def test_an_impact_of_depth_zero_reaches_nothing(tmp_path: Path) -> None:
     assert (
-        _indexed(tmp_path, billing_files()).impact((TOTAL,), depth=0)
+        affected(
+            (TOTAL,),
+            users=_indexed(tmp_path, billing_files()).edges_to,
+            depth=0,
+        ).reach
         == FrozenOrderedDict()
     )
 
@@ -245,13 +249,13 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
 
 def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     graph = _indexed(tmp_path, billing_files())
-    reach = graph.impact((TOTAL,))
+    reach = affected((TOTAL,), users=graph.edges_to).reach
     assert entry(reach, AMOUNT) == 1
     assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
     assert entry(reach, TEST) == TWO_HOPS
-    assert FrozenOrderedSet(graph.impact((TOTAL,), depth=1)) == (
-        FrozenOrderedSet((AMOUNT, REPORT))
-    )
+    assert FrozenOrderedSet(
+        affected((TOTAL,), users=graph.edges_to, depth=1).reach
+    ) == (FrozenOrderedSet((AMOUNT, REPORT)))
 
 
 def _body(graph: GraphStore, test: str) -> Digest:

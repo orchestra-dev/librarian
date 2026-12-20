@@ -40,7 +40,6 @@ BLOCKED: Final = Decision(
 CHANGED_MAP: Final = CodeMap(
     base="HEAD",
     symbols=EMPTY_MAP.symbols,
-    edges=EMPTY_MAP.edges,
     changes=EMPTY_MAP.changes,
     impact=EMPTY_MAP.impact,
 )
