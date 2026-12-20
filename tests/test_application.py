@@ -19,10 +19,14 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import (
+    RUST_ANALYZER,
+    RUST_SCIP,
     BuildSources,
     Detect,
     FailedBuild,
+    rust_source_version,
 )
+from librarian.core.keys import IndexerMissing
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -702,6 +706,23 @@ def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
     worktree.write(P, b"RATE = 2\n")
     _ = _librarian(worktree, index, INDEX).build_index()
     assert FrozenList(call.method for call in index.log.calls) == ("build",)
+
+
+def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
+    commands = FrozenList((RUST_SCIP,))
+    built = IndexMeta(
+        commit="0",
+        files=FrozenList(),
+        commands=commands,
+        rust_source_version=rust_source_version(commands),
+        indexers=FrozenList((replace(RUST_ANALYZER, version="other"),)),
+    )
+    index = FakeIndex(
+        stored=replace(NO_CONTENTS, meta=built),
+        failed=FailedBuild(commit="0", commands=commands),
+    )
+    found = _librarian(FakeWorktree(ROOT, FrozenOrderedDict()), index, commands)
+    assert found.keys() == IndexerMissing(commands=commands)
 
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:

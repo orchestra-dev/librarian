@@ -16,10 +16,10 @@ from std.record import record
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
-from librarian.core.indexers import IndexerPin
 from librarian.core.keys import KEY_FORMAT, NoIndex, Pins, Version
 from librarian.core.languages import parser_for
 from librarian.core.recordings import CaseRecording, ModuleRecording
+from librarian.core.scip import IndexerPin
 from librarian.core.symbols import (
     Class,
     Function,

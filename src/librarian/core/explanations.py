@@ -12,7 +12,13 @@ from librarian.core.probes import lookup_presences
 from librarian.core.reaches import keyed_units
 from librarian.core.units import Composed, Mutant, Unit
 lazy from librarian.core.holds import PositionFact, ReadFact, ReadFacts
-lazy from librarian.core.keys import Key, Pins, Snapshot
+lazy from librarian.core.keys import (
+    AnalyzerInputs,
+    AnalyzerSetting,
+    Key,
+    Pins,
+    Snapshot,
+)
 lazy from librarian.core.mutants import Kept
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.probes import Lookup, Presence
@@ -54,6 +60,7 @@ class CandidateEvidence:
     key: UnitKey
     support: Support | None
     kill: KillEvidence | None
+    analyzers: AnalyzerInputs | None
 
 
 @final
@@ -73,6 +80,7 @@ class CheckExplanation:
     support: Support | None
     outcome: Noted | None
     mutation: MutationEvidence | None
+    analyzer_settings: FrozenList[AnalyzerSetting]
 
 
 @final
@@ -175,6 +183,7 @@ def _mutation(
                 CandidateEvidence(
                     key=key,
                     support=plan.support.get(test),
+                    analyzers=plan.keyed.analyzers.get(test),
                     kill=KillEvidence(key=kill, outcome=noted.get(kill))
                     if (kill := kills.get(test)) is not None
                     else None,
@@ -194,16 +203,30 @@ def explained(
     return FrozenOrderedDict(
         (
             unit,
-            CheckExplanation(
-                unit=unit,
-                pins=plan.pins,
-                key=key,
-                support=plan.support.get(unit),
-                outcome=noted.get(key) if isinstance(key, str) else None,
-                mutation=_mutation(plan, unit=unit, noted=noted),
-            ),
+            _explanation(plan, unit=unit, key=key, noted=noted),
         )
         for unit, key in plan.keyed.keys.items()
+    )
+
+
+def _explanation(
+    plan: Explaining,
+    *,
+    unit: Unit,
+    key: UnitKey,
+    noted: OrderedMapping[Key, Noted | None],
+) -> CheckExplanation:
+    inputs = plan.keyed.analyzers.get(unit)
+    return CheckExplanation(
+        unit=unit,
+        pins=inputs.pinned(plan.pins) if inputs is not None else plan.pins,
+        key=key,
+        support=plan.support.get(unit),
+        outcome=noted.get(key) if isinstance(key, str) else None,
+        mutation=_mutation(plan, unit=unit, noted=noted),
+        analyzer_settings=inputs.settings
+        if inputs is not None
+        else FrozenList(),
     )
 
 
@@ -247,6 +270,7 @@ class InputChange[V]:
 class SupportChanges:
     reads: FrozenOrderedDict[ReadFact | PositionFact, InputChange[Key]]
     lookups: FrozenOrderedDict[RepoPath, InputChange[Presence]]
+    analyzer_settings: InputChange[FrozenList[AnalyzerSetting]] | None
 
 
 def _changes[K, V](
@@ -325,6 +349,15 @@ def support_changes(
                 lookups=FrozenOrderedDict(
                     _changes(_paths(left), _paths(right))
                 ),
+                analyzer_settings=_analyzer_settings_change(before, after),
             )
         case _:
             return None
+
+
+def _analyzer_settings_change(
+    before: CheckExplanation | None, after: CheckExplanation | None
+) -> InputChange[FrozenList[AnalyzerSetting]] | None:
+    left = before.analyzer_settings if before is not None else None
+    right = after.analyzer_settings if after is not None else None
+    return InputChange(before=left, after=right) if left != right else None

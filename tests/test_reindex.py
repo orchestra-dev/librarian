@@ -11,6 +11,7 @@ from librarian.core.indexers import (
     FailedBuild,
     IndexPlan,
     IndexSource,
+    indexer_pins,
     rust_source_version,
     stale,
 )
@@ -77,6 +78,7 @@ def test_rust_index_metadata_from_before_source_coverage_is_stale() -> None:
         files=FrozenList(),
         commands=commands,
         rust_source_version=rust_source_version(commands),
+        indexers=indexer_pins(commands),
     )
     source = _source(commands=commands)
     assert stale(old, source=source)

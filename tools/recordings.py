@@ -10,7 +10,8 @@ from std.effect import threaded
 from std.record import record
 from std.result import Err, catching, value
 
-from librarian.core.indexers import IndexerPin, IndexPlan, detected
+from librarian.core.indexers import IndexPlan, detected
+from librarian.core.scip import IndexerPin
 from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
 from tools._files import glob_paths

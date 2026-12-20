@@ -11,8 +11,8 @@ from std.collections import FrozenList, OrderedMapping
 from std.effect import effect, threaded
 from std.result import Ok, value
 
-from librarian.core.indexers import IndexerPin, detected
-from librarian.core.scip import fields
+from librarian.core.indexers import detected
+from librarian.core.scip import IndexerPin, fields
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     indexer_cache,

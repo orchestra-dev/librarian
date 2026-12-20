@@ -6,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.analyzers import analyzer_scope, subject_path
 from librarian.core.closures import members, own
 from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns
@@ -88,7 +89,7 @@ from librarian.core.units import (
     Whole,
 )
 lazy from librarian.core.holds import UnitKeyer
-lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.keys import AnalyzerInputs, Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol
@@ -615,12 +616,19 @@ def checked_reads(
             return missing if missing is not None else found
 
 
+@final
+@record
+class _KeyInputs:
+    digests: FrozenOrderedDict[Read | Lookup, Key]
+    analyzers: FrozenOrderedDict[Unit, AnalyzerInputs]
+
+
 def _keyed(
     unit: Unit,
     *,
     found: Iterable[Read | Lookup] | Unkeyable,
     covering: Iterable[UnitKey],
-    digests: OrderedMapping[Read | Lookup, Key],
+    inputs: _KeyInputs,
     key_for: UnitKeyer,
 ) -> UnitKey:
     match found:
@@ -635,6 +643,8 @@ def _keyed(
         ):
             return failed
         case reads:
+            if not (analyzers := inputs.analyzers.get(unit)):
+                return Unindexed(path=subject_path(unit.subject))
             blocked = next(
                 (each for each in covering if not isinstance(each, str)), None
             )
@@ -642,8 +652,9 @@ def _keyed(
                 return blocked
             return key_for(
                 unit,
+                analyzers=analyzers,
                 reads=FrozenList((
-                    *digested(reads, digests=digests),
+                    *digested(reads, digests=inputs.digests),
                     *(each for each in covering if isinstance(each, str)),
                 )),
             )
@@ -657,6 +668,26 @@ class Keyed:
     covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
     tested: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
+    analyzers: FrozenOrderedDict[Unit, AnalyzerInputs]
+
+
+def _analyzer_inputs(
+    found: OrderedMapping[Unit, FrozenList[Read | Lookup] | Unkeyable],
+    *,
+    reach: Reach,
+) -> Iterator[tuple[Unit, AnalyzerInputs]]:
+    scope = analyzer_scope(reach)
+    yield from (
+        (
+            unit,
+            scope(
+                unit,
+                FrozenList(read for read in reads if isinstance(read, Read)),
+            ).inputs,
+        )
+        for unit, reads in found.items()
+        if isinstance(reads, FrozenList)
+    )
 
 
 def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
@@ -688,6 +719,8 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
         ).items(),
     ))
     key_for = unit_keyer(snapshot.pins)
+    analyzers = FrozenOrderedDict(_analyzer_inputs(found, reach=keyed.reach))
+    inputs = _KeyInputs(digests=digests, analyzers=analyzers)
     tested = FrozenOrderedDict(
         (
             test,
@@ -695,7 +728,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
                 test,
                 found=reads,
                 covering=(),
-                digests=digests,
+                inputs=inputs,
                 key_for=key_for,
             ),
         )
@@ -704,6 +737,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
     )
     return Keyed(
         found=found,
+        analyzers=analyzers,
         digests=digests,
         covered=covered,
         tested=tested,
@@ -718,7 +752,7 @@ def keyed_units(units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
                         for each in covered.get(unit, FrozenList())
                         if (key := tested.get(each)) is not None
                     ),
-                    digests=digests,
+                    inputs=inputs,
                     key_for=key_for,
                 ),
             )

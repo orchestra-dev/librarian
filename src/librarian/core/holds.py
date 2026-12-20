@@ -19,7 +19,7 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
-from librarian.core.keys import NO_READERS, Invocation, Key
+from librarian.core.keys import NO_READERS, AnalyzerInputs, Invocation, Key
 from librarian.core.selection import (
     Exactly,
     One,
@@ -598,10 +598,6 @@ def _digest(document: _ReadDocument | _Document) -> Key:
     return _sha(asdict(document))
 
 
-def _pins_digest(pins: Pins) -> Key:
-    return _sha(asdict(pins))
-
-
 @final
 @record
 class _FlatRead:
@@ -976,22 +972,39 @@ def read_facts(
 
 
 class UnitKeyer(Protocol):
-    def __call__(self, unit: Unit, *, reads: OrderedSequence[Key]) -> Key: ...
+    def __call__(
+        self,
+        unit: Unit,
+        *,
+        reads: OrderedSequence[Key],
+        analyzers: AnalyzerInputs,
+    ) -> Key: ...
 
 
 def unit_keyer(pins: Pins) -> UnitKeyer:
-    pinned = _json(_pins_digest(pins))
+    @cache
+    def analyzer_document(analyzers: AnalyzerInputs) -> str:
+        scoped = analyzers.pinned(pins)
+        return _json(
+            _sha((
+                asdict(scoped),
+                FrozenList(asdict(setting) for setting in analyzers.settings),
+            ))
+        )
 
     @cache
     def check_document(check: Check) -> str:
         return _json(asdict(_unit_check(check)))
 
-    def key(unit: Unit, *, reads: OrderedSequence[Key]) -> Key:
+    def key(
+        unit: Unit, *, reads: OrderedSequence[Key], analyzers: AnalyzerInputs
+    ) -> Key:
         subject = _json(_unit_subject(unit.subject))
         digests = _json(sorted(FrozenOrderedSet(reads)))
+        inputs = analyzer_document(analyzers)
         document = (
             f'{{"check":{check_document(unit.check)},"subject":{subject},'
-            f'"reads":{digests},"pins":{pinned}}}'
+            f'"reads":{digests},"pins":{inputs}}}'
         )
         return Key(sha256(document.encode()).hexdigest())
 
@@ -999,7 +1012,11 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
 
 
 def unit_key(unit: Unit, *, reads: OrderedSequence[Key], pins: Pins) -> Key:
-    return unit_keyer(pins)(unit, reads=reads)
+    return unit_keyer(pins)(
+        unit,
+        reads=reads,
+        analyzers=AnalyzerInputs(index=pins.index, indexers=pins.indexers),
+    )
 
 
 def read_digests(

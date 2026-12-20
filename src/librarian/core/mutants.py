@@ -5,9 +5,10 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
 
+from librarian.core.analyzers import subject_path
 from librarian.core.holds import digested, unit_keyer
 from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
-from librarian.core.reaches import keyed_units
+from librarian.core.reaches import Unindexed, keyed_units
 from librarian.core.units import Mutation
 lazy from librarian.core.holds import Commit, Read, UnitKeyer
 lazy from librarian.core.keys import Key, Pins, Snapshot
@@ -134,14 +135,24 @@ def _mutant_keys(
 ) -> MutantKeys | Unkeyable:
     match found:
         case OrderedSequence() as reads:
-            inputs = key_for(unit, reads=digested(reads, digests=keyed.digests))
+            if not (analyzers := keyed.analyzers.get(unit)):
+                return Unindexed(path=subject_path(unit.subject))
+            inputs = key_for(
+                unit,
+                reads=digested(reads, digests=keyed.digests),
+                analyzers=analyzers,
+            )
             return MutantKeys(
                 full=full,
                 inputs=inputs,
                 kills=FrozenOrderedDict(
                     (
                         test,
-                        key_for(unit, reads=FrozenList((inputs, key))),
+                        key_for(
+                            unit,
+                            reads=FrozenList((inputs, key)),
+                            analyzers=analyzers,
+                        ),
                     )
                     for test in keyed.covered.get(unit, FrozenList[Unit]())
                     if isinstance(key := keyed.tested.get(test), str)

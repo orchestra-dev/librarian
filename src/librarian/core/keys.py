@@ -44,9 +44,9 @@ lazy from librarian.core.dependencies import (
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.hermetic import EnvironmentFailed
-lazy from librarian.core.indexers import Build, IndexerPin
+lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import DuplicatePackage, Manifest
-lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.scip import IndexerPin, IndexMeta
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree, InvalidPath
@@ -56,7 +56,7 @@ Key = NewType("Key", str)
 
 type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
 
-KEY_FORMAT: Final = "6"
+KEY_FORMAT: Final = "7"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_READERS: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()
@@ -127,6 +127,25 @@ class Pins:
     interpreter: Interpreter | None
     indexers: FrozenList[IndexerPin]
     index: Indexed | NoIndex
+
+
+@final
+@record
+class AnalyzerSetting:
+    path: RepoPath
+    section: str
+    digest: Digest
+
+
+@final
+@record
+class AnalyzerInputs:
+    index: Indexed | NoIndex
+    indexers: FrozenList[IndexerPin]
+    settings: FrozenList[AnalyzerSetting] = FrozenList()
+
+    def pinned(self, pins: Pins) -> Pins:
+        return replace(pins, index=self.index, indexers=self.indexers)
 
 
 @final
