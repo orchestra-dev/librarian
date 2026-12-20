@@ -1,8 +1,9 @@
+import { collectionSummary, connections, readMap, route } from "./graph.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { elements, overview, readMap, section } from "./graph.ts";
 
 const model = readMap(`{
   "base": "main",
+  "packages": [], "checks": [], "changed_files": [], "limitations": [], "relationships": [], "verification": [],
   "candidates": ["c"],
   "collection": {
     "status": "complete",
@@ -30,62 +31,55 @@ const model = readMap(`{
   "unmapped": []
 }`);
 
-describe(elements, () => {
-  it("groups symbols by file and marks changed symbols, impacted tests and edge evidence", () => {
+describe(route, () => {
+  it("finds the shortest declared path from a build input to a consumer", () => {
     expect.assertions(1);
-    expect(elements(model)).toStrictEqual([
-      { data: { id: "pkg", label: "pkg" } },
-      { data: { id: "pkg/a.py", label: "a.py", parent: "pkg" } },
-      { classes: "class body", data: { id: "a", label: "changed", parent: "pkg/a.py" } },
-      {
-        classes: "function confirmed_test impact hit",
-        data: { id: "b", label: "test_a", parent: "t.py" },
-      },
-      {
-        classes: "function test_candidate hit",
-        data: { id: "c", label: "test_b", parent: "t.py" },
-      },
-      { classes: "exact", data: { id: "e0", kind: "call", source: "b", target: "a" } },
-      { classes: "named", data: { id: "e1", kind: "ref", source: "a", target: "b" } },
-    ]);
+    const edge = { aspect: "body", evidence: "declaration", resolution: "resolved" };
+    const relationships = [
+      { ...edge, consumer: "build", input: "source", kind: "build_input" },
+      { ...edge, consumer: "asset", input: "build", kind: "produced_by" },
+      { ...edge, consumer: "reader", input: "asset", kind: "consumes" },
+    ];
+    expect(
+      route("source", (id) => id === "reader", connections(relationships, "input")),
+    ).toStrictEqual(relationships);
+  });
+
+  it("keeps the shortest path through cycles and reports a missing route", () => {
+    expect.assertions(3);
+    const edge = { aspect: "body", evidence: "declaration", kind: "read", resolution: "resolved" };
+    const direct = { ...edge, consumer: "reader", input: "source" };
+    const outgoing = connections(
+      [
+        { ...edge, consumer: "other", input: "source" },
+        { ...edge, consumer: "source", input: "other" },
+        { ...edge, consumer: "reader", input: "other" },
+        direct,
+      ],
+      "input",
+    );
+    expect(route("source", (id) => id === "reader", outgoing)).toStrictEqual([direct]);
+    expect(route("source", (id) => id === "missing", outgoing)).toStrictEqual([]);
+    expect(route("source", (id) => id === "source", outgoing)).toStrictEqual([]);
   });
 });
 
-describe(overview, () => {
-  it("lists changes by kind with the dependents and linked tests", () => {
+describe(collectionSummary, () => {
+  it("reports the pytest selection and collected counts", () => {
     expect.assertions(1);
-    expect(overview(model)).toBe(
-      'Changed symbols since main:\nbody      a\n\nDependents:\nb\n\nConfirmed tests linked to changed symbols:\nb\n\nTest candidates linked to changed symbols:\nc\n\nPytest collection complete. Cases 2 · Function units 1 · Unmapped 0.\nSelection from /worktree (pytest 9.2) · "--collect-only"',
+    expect(collectionSummary(model.collection)).toBe(
+      'Pytest collection complete. Cases 2 · Function units 1 · Unmapped 0.\nSelection from /worktree (pytest 9.2) · "--collect-only"',
     );
   });
 
-  it("shows data changes even when no symbol changed", () => {
+  it("reports absence separately from a completed collection", () => {
     expect.assertions(1);
-    const data = readMap(
-      '{"base":"main","candidates":[],"collection":{"status":"missing","invocation":{"arguments":[],"directory":"","targets":[],"version":""},"case_count":0,"function_count":0,"unmapped_count":0},"groups":[],"symbols":[],"edges":[],"changes":[],"dependents":[],"tests":[],"unmapped":["rates.json"]}',
-    );
-    expect(overview(data)).toBe(
-      "Changed symbols since main:\nnone\n\nDependents:\nnone\n\nConfirmed tests linked to changed symbols:\nnone\n\nTest candidates linked to changed symbols:\nnone\n\nPytest collection missing.\n\nChanged files outside the symbol graph:\nrates.json\n\nThese files can change check keys even when no symbol changes.",
-    );
-  });
-
-  it("counts symbols and edges without a base", () => {
-    expect.assertions(1);
-    const plain = readMap(
-      '{"base":null,"candidates":[],"collection":{"status":"missing","invocation":{"arguments":[],"directory":"","targets":[],"version":""},"case_count":0,"function_count":0,"unmapped_count":0},"groups":[],"symbols":[],"edges":[],"changes":[],"dependents":[],"tests":[],"unmapped":[]}',
-    );
-    expect(overview(plain)).toBe("0 symbols, 0 edges.\n\nPytest collection missing.");
-  });
-});
-
-describe(section, () => {
-  it("sorts the focused symbol's neighbours by name", () => {
-    expect.assertions(1);
-    expect(section("Dependents", ["z", "a"])).toBe("Dependents (2):\na\nz");
-  });
-
-  it("labels an empty list", () => {
-    expect.assertions(1);
-    expect(section("Tests", [])).toBe("Tests (0):\nnone");
+    expect(
+      collectionSummary({
+        ...model.collection,
+        invocation: { arguments: [], directory: "", targets: [], version: "" },
+        status: "missing",
+      }),
+    ).toBe("Pytest collection missing.");
   });
 });

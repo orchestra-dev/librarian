@@ -9,7 +9,6 @@ import {
   Struct as struct,
   String as text,
 } from "effect/Schema";
-import type Cytoscape from "cytoscape";
 
 const group = struct({ id: text, name: text, parent: nullable(text) });
 const textItems = items(text);
@@ -36,51 +35,91 @@ const symbolSchema = struct({
   name: text,
   role: roleSchema,
 });
+const relationship = struct({
+  aspect: text,
+  consumer: text,
+  evidence: text,
+  input: text,
+  kind: text,
+  resolution: text,
+});
+const check = struct({
+  changed_inputs: nullable(textItems),
+  id: text,
+  key: text,
+  name: text,
+  origin: text,
+  previous_key: text,
+  previous_result: text,
+  reason: text,
+});
 const graph = struct({
   base: nullable(text),
   candidates: textItems,
+  changed_files: textItems,
   changes: items(struct({ kind: text, symbol: text })),
+  checks: items(check),
   collection,
   dependents: items(struct({ hops: count, symbol: text })),
   edges: items(struct({ dst: text, exact: flag, kind: text, src: text })),
   groups: items(group),
+  limitations: textItems,
+  packages: items(struct({ name: text, root: text })),
+  relationships: items(relationship),
   symbols: items(symbolSchema),
   tests: textItems,
   unmapped: textItems,
+  verification: textItems,
 });
 
 type Graph = typeof graph.Type;
 const readMap = decodeUnknownSync(fromJsonString(graph));
 
-const elements = (data: Graph): ReadonlyArray<Cytoscape.ElementDefinition> => {
-  const changed = new Map(data.changes.map(({ symbol, kind }) => [symbol, kind]));
-  const reached = new Set(data.dependents.map(({ symbol }) => symbol));
-  const hit = new Set([...data.tests, ...data.candidates]);
-  return [
-    ...data.groups.map(({ id, name, parent }) => ({
-      data: parent === null ? { id, label: name } : { id, label: name, parent },
-    })),
-    ...data.symbols.map(({ id, name, file, kind, role }) => ({
-      classes: [
-        kind,
-        role === "code" ? "" : role,
-        changed.get(id) ?? "",
-        reached.has(id) ? "impact" : "",
-        hit.has(id) ? "hit" : "",
-      ]
-        .filter((mark) => mark !== "")
-        .join(" "),
-      data: { id, label: name, parent: file },
-    })),
-    ...data.edges.map(({ src, dst, kind, exact }, index) => ({
-      classes: exact ? "exact" : "named",
-      data: { id: `e${index}`, kind, source: src, target: dst },
-    })),
-  ];
+type Relationship = typeof relationship.Type;
+type Direction = "input" | "consumer";
+
+type Neighbors = (id: string) => Graph["relationships"];
+type Destination = (id: string) => boolean;
+
+interface Path {
+  readonly id: string;
+  readonly last?: { readonly edge: Relationship; readonly from: Path };
+}
+
+const connections = (edges: Graph["relationships"], endpoint: Direction): Neighbors => {
+  const grouped = Map.groupBy(edges, (edge) => edge[endpoint]);
+  return (id) => grouped.get(id) ?? [];
 };
 
-const labelWidth = 9;
-const lines = (entries: ReadonlyArray<string>): string => entries.join("\n") || "none";
+const retrace = (path: Path): Graph["relationships"] => {
+  const steps = Array.of<Relationship>();
+  for (let { last } = path; last !== undefined; { last } = last.from) {
+    steps.push(last.edge);
+  }
+  return steps.toReversed();
+};
+
+const route = (
+  start: string,
+  destination: Destination,
+  outgoing: Neighbors,
+): Graph["relationships"] => {
+  const visited = new Set([start]);
+  const queue = Array.of<Path>({ id: start });
+  for (const current of queue) {
+    if (destination(current.id)) {
+      return retrace(current);
+    }
+    for (const edge of outgoing(current.id)) {
+      if (!visited.has(edge.consumer)) {
+        visited.add(edge.consumer);
+        queue.push({ id: edge.consumer, last: { edge, from: current } });
+      }
+    }
+  }
+  return [];
+};
+
 const collectionSummary = ({
   status,
   invocation,
@@ -100,21 +139,5 @@ Selection from ${invocation.directory} (pytest ${invocation.version}) · ${invoc
   return `Pytest collection ${status}.${counts}${selection}`;
 };
 
-const overview = (data: Graph): string => {
-  const collected = collectionSummary(data.collection);
-  if (data.base === null) {
-    return `${data.symbols.length} symbols, ${data.edges.length} edges.\n\n${collected}`;
-  }
-  const changes = data.changes.map(({ symbol, kind }) => `${kind.padEnd(labelWidth)} ${symbol}`);
-  const dependents = data.dependents.map(({ symbol }) => symbol);
-  const files = data.unmapped.join("\n");
-  const outside =
-    files === ""
-      ? ""
-      : `\n\nChanged files outside the symbol graph:\n${files}\n\nThese files can change check keys even when no symbol changes.`;
-  return `Changed symbols since ${data.base}:\n${lines(changes)}\n\nDependents:\n${lines(dependents)}\n\nConfirmed tests linked to changed symbols:\n${lines(data.tests)}\n\nTest candidates linked to changed symbols:\n${lines(data.candidates)}\n\n${collected}${outside}`;
-};
-const section = (heading: string, ids: ReadonlyArray<string>): string =>
-  `${heading} (${ids.length}):\n${lines(ids.toSorted())}`;
-
-export { elements, overview, readMap, section };
+export { collectionSummary, connections, readMap, route };
+export type { Graph, Relationship };

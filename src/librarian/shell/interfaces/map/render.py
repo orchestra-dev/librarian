@@ -40,7 +40,6 @@ def page(codemap: CodeMap) -> str:
     return Template(_asset("page.html").decode()).substitute(
         title=escape(title(codemap.base)),
         style=_asset("page.css").decode(),
-        graph=_asset("graph.css").decode(),
         data=embedded(map_data(codemap)),
         viewer=decompress(_asset("viewer.js.gz")).decode(),
     )

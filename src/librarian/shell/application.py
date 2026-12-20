@@ -34,6 +34,14 @@ from librarian.core.claims import (
     resolve,
     touching,
 )
+from librarian.core.codemap import (
+    CodeMap,
+    MapFile,
+    NoMergeBase,
+    code_edges,
+    code_symbols,
+    relationships,
+)
 from librarian.core.collection import (
     DEFAULT_DISCOVERY,
     PYTEST_CONFIGS,
@@ -203,14 +211,9 @@ lazy from librarian.core.claims import (
     Target,
     UnknownSymbol,
 )
-lazy from librarian.core.codemap import (
-    CodeMap,
-    NoMergeBase,
-    code_edges,
-    code_symbols,
-)
 lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed, Locked
+lazy from librarian.core.dependency_graph import dependency_graph
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import TreeRun, Unrunnable
@@ -608,6 +611,19 @@ def _starts(
 class Notification(Enum):
     SEND = "send"
     SKIP = "skip"
+
+
+@final
+@record
+class MapChanges:
+    changes: FrozenList[Change] = FrozenList()
+    unmapped: FrozenList[str] = FrozenList()
+    paths: FrozenList[MapFile] = FrozenList()
+
+
+class InterpreterEvidence(Enum):
+    PROBE = 1
+    OMIT = 2
 
 
 class Discovery(Enum):
@@ -1034,7 +1050,7 @@ class Librarian:
         packages: PackageGraph,
         digests: OrderedMapping[RepoPath, FileDigest],
         configs: ConfigFiles,
-        environment: Environment,
+        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
     ) -> Snapshot:
         rows = self.graph.file_imports(packages)
         built = self.index.built()
@@ -1049,11 +1065,11 @@ class Librarian:
                 configs=Configs.of(
                     configs.settings,
                     imports=third_party_paths(rows.third_party),
-                    environment=environment,
+                    environment=self._environment(),
                 ),
             ),
             files=FrozenOrderedDict.of(digests),
-            pins=self._pins(digests),
+            pins=self._pins(digests, interpreter=interpreter),
             lock=lock_of(self._locked()),
             manifests=configs.manifests,
             syntax_errors=FrozenOrderedSet(
@@ -1064,7 +1080,12 @@ class Librarian:
             position_readers=mentions.position_readers,
         )
 
-    def _pins(self, digests: OrderedMapping[RepoPath, FileDigest]) -> Pins:
+    def _pins(
+        self,
+        digests: OrderedMapping[RepoPath, FileDigest],
+        *,
+        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
+    ) -> Pins:
         version = (
             self.checkout.read(str(PYTHON_VERSION))
             if PYTHON_VERSION in digests
@@ -1075,7 +1096,7 @@ class Librarian:
             librarian=VERSION,
             python=python_pin(version),
             interpreter=self.tree.interpreter()
-            if LOCKFILE in digests
+            if LOCKFILE in digests and interpreter is InterpreterEvidence.PROBE
             else None,
             indexers=INDEXER_PINS,
             index=_indexed(self.index.built()),
@@ -1188,7 +1209,6 @@ class Librarian:
         digests = self._digests(tree, status=checkout.status())
         stale = stale_configs(snapshot, digests=digests)
         configs = carried(snapshot, fresh=self._decoded(stale, digests=digests))
-        environment = self._environment()
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
@@ -1199,7 +1219,6 @@ class Librarian:
                         packages=packages,
                         digests=digests,
                         configs=configs,
-                        environment=environment,
                     )
                 )
             case packages:
@@ -1213,7 +1232,7 @@ class Librarian:
                         indexed_sources=_indexed_sources(self.index.built()),
                     ),
                     configs=configs,
-                    environment=environment,
+                    environment=self._environment(),
                 )
 
     def _same_files(self, tree: FileTree) -> bool:
@@ -1225,7 +1244,13 @@ class Librarian:
             str(file.path) for file in tree_files(tree)
         )
 
-    def _linked(self, tree: FileTree, *, status: WorktreeStatus) -> Opened:
+    def _linked(
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
+        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
+    ) -> Opened:
         digests = self._digests(tree, status=status)
         configs = self._decoded(config_paths(tree), digests=digests)
         match package_graph(configs.manifests.values(), tree=tree):
@@ -1239,17 +1264,21 @@ class Librarian:
                 packages=packages,
                 digests=digests,
                 configs=configs,
-                environment=self._environment(),
+                interpreter=interpreter,
             ),
             unlinked=unlinked,
         )
 
-    def _opened(self) -> Snapshot | InvalidPath | DuplicatePackage:
+    def _opened(
+        self, *, interpreter: InterpreterEvidence = InterpreterEvidence.PROBE
+    ) -> Snapshot | InvalidPath | DuplicatePackage:
         match self._tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                match self._linked(tree, status=self.checkout.status()):
+                match self._linked(
+                    tree, status=self.checkout.status(), interpreter=interpreter
+                ):
                     case Opened(unlinked=DuplicatePackage() as duplicate):
                         return duplicate
                     case opened:
@@ -1422,20 +1451,62 @@ class Librarian:
                 new=checkout.read_revision(path),
             )
 
-    def _changes_since(
-        self, base: str | None
-    ) -> tuple[FrozenList[Change], FrozenList[str]] | NoMergeBase:
+    def _map_relationships(self, codemap: CodeMap) -> CodeMap:
+        match self._opened(interpreter=InterpreterEvidence.OMIT):
+            case Snapshot() as opened:
+                pass
+            case failure:
+                return replace(codemap, limitations=FrozenList((str(failure),)))
+        problem = self._unindexed(opened, plan=_index_plan(self))
+        match read_declarations(self._pyproject()):
+            case Misdeclared() as invalid:
+                snapshot, declared = opened, invalid
+            case declarations:
+                snapshot = replace(opened, declarations=declarations)
+                declared = misdeclared(snapshot)
+        graph = dependency_graph((), snapshot=snapshot)
+        limitations = FrozenList((
+            *(
+                (
+                    f"{problem}. Use librarian map --build-index in a trusted checkout to refresh compiler evidence.",
+                )
+                if problem is not None
+                else ()
+            ),
+            *(
+                str(issue)
+                for issue in (declared, graph.declaration_error)
+                if issue is not None
+            ),
+        ))
+        return replace(
+            codemap,
+            relationships=FrozenList(relationships(graph)),
+            limitations=limitations,
+            files=FrozenList(opened.files),
+            packages=opened.graph.packages,
+        )
+
+    def _changes_since(self, base: str | None) -> MapChanges | NoMergeBase:
         if base is None:
-            return FrozenList(), FrozenList()
+            return MapChanges()
         match self.checkout.merge_base(base):
             case NoMergeBase() as unrelated:
                 return unrelated
             case shared:
-                paths = self.checkout.changed_paths(shared)
-                mapped = FrozenOrderedSet(graphed(paths))
-                return (
-                    FrozenList(self._committed_changes(shared, paths=mapped)),
-                    FrozenList(path for path in paths if path not in mapped),
+                paths = FrozenList(self.checkout.changed_paths(shared))
+                changes = FrozenList(
+                    self._committed_changes(shared, paths=graphed(paths))
+                )
+                mapped = FrozenOrderedSet(
+                    str(change.symbol_id.path) for change in changes
+                )
+                return MapChanges(
+                    changes=changes,
+                    unmapped=FrozenList(
+                        path for path in paths if path not in mapped
+                    ),
+                    paths=FrozenList(map(MapFile, paths)),
                 )
 
     def codemap(
@@ -1444,30 +1515,32 @@ class Librarian:
         match self._changes_since(base):
             case NoMergeBase() as unrelated:
                 return unrelated
-            case changes, unmapped:
+            case compared:
                 _ = self.refresh()
                 stored = self.graph.stored_symbols()
                 symbols = code_symbols(stored)
                 observed = self._test_inventory(stored, name=inventory)
                 candidates = self._test_candidates(stored, inventory=observed)
                 impact = self._impact(
-                    (change.symbol_id for change in changes),
+                    (change.symbol_id for change in compared.changes),
                     depth=None,
                     candidates=candidates,
                     inventory=observed,
                 )
-                return CodeMap(
+                codemap = CodeMap(
                     base=base,
                     symbols=symbols,
                     edges=FrozenList(
                         code_edges(symbols, edges=self.graph.symbol_edges())
                     ),
-                    changes=changes,
+                    changes=compared.changes,
                     impact=impact,
-                    unmapped=unmapped,
+                    unmapped=compared.unmapped,
                     test_units=observed.units,
                     candidates=candidates,
+                    changed_files=compared.paths,
                 )
+                return self._map_relationships(codemap)
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)

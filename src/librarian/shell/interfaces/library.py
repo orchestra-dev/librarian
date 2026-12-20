@@ -15,12 +15,21 @@ from std.record import record, stateful
 
 from librarian.core import keys, mutants, selection, symbols
 from librarian.core.capabilities import language_capability
+from librarian.core.codemap import (
+    CodeMap,
+    MapFile,
+    code_edges,
+    code_symbols,
+    map_check,
+    relationships,
+)
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
     DependencyGraph,
     dependency_graph,
 )
+from librarian.core.diff import diff_symbols
 from librarian.core.explanations import (
     UnitPair,
     explained,
@@ -28,6 +37,7 @@ from librarian.core.explanations import (
     key_change,
     support_changes,
 )
+from librarian.core.graph import Impact
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, mutant_keys, noting
 from librarian.core.reaches import unit_keys
@@ -283,4 +293,75 @@ def dependencies(
 ) -> DependencyGraph:
     return dependency_graph(
         units, snapshot=session.session, annotations=annotations
+    )
+
+
+@final
+@record
+class MapRun:
+    base: str
+    units: FrozenList[Unit | UnitPair]
+    reusable: FrozenOrderedDict[keys.Key, Observed]
+
+
+def verification_map(
+    before: Keys,
+    after: Keys,
+    *,
+    run: MapRun,
+) -> CodeMap:
+    comparisons = before.compare(after, units=run.units)
+    previous = before.session
+    current = after.session
+    changes = diff_symbols(previous.graph.by_id, new=current.graph.by_id)
+    paths = FrozenList(
+        str(path)
+        for path in sorted(
+            previous.files.keys() | current.files.keys(), key=str
+        )
+        if previous.files.get(path) != current.files.get(path)
+    )
+    mapped = FrozenOrderedSet(str(change.symbol_id.path) for change in changes)
+    checked = FrozenList(
+        map_check(
+            explanation,
+            reusable=run.reusable.get(explanation.key)
+            if isinstance(explanation.key, str)
+            and current.pins.interpreter is not None
+            else None,
+            previous=comparison.before,
+            changes=comparison.changes,
+        )
+        for comparison in comparisons
+        if (explanation := comparison.after) is not None
+    )
+    graph = dependencies(
+        after,
+        (each.after.unit for each in comparisons if each.after is not None),
+    )
+    symbols_in_map = code_symbols(current.graph.symbols)
+    return CodeMap(
+        base=run.base,
+        symbols=symbols_in_map,
+        edges=FrozenList(
+            code_edges(
+                symbols_in_map,
+                edges=(
+                    edge
+                    for edges in current.graph.uses.values()
+                    for edge in edges
+                ),
+            )
+        ),
+        changes=changes,
+        impact=Impact(reach=FrozenOrderedDict()),
+        unmapped=FrozenList(path for path in paths if path not in mapped),
+        relationships=FrozenList(relationships(graph)),
+        changed_files=FrozenList(map(MapFile, paths)),
+        verification=FrozenList()
+        if checked
+        else FrozenList(("The runner supplied no current checks.",)),
+        checks=checked,
+        files=FrozenList(current.files),
+        packages=current.graph.packages,
     )

@@ -9,6 +9,8 @@ from std.collections import (
 )
 
 from librarian.core.codemap import (
+    COLLECT_AGAIN,
+    RUNNER_UNAVAILABLE,
     CodeMap,
     MapData,
     MapFile,
@@ -50,7 +52,7 @@ def _changed(*changes: Change) -> CodeMap:
     )
 
 
-def test_the_page_lays_out_the_title_controls_legend_and_data() -> None:
+def test_the_page_lays_out_the_title_navigation_and_data() -> None:
     codemap = _plain("v1 <rc> & $title")
     rendered = page(codemap)
     assert (
@@ -64,19 +66,8 @@ def test_the_page_lays_out_the_title_controls_legend_and_data() -> None:
             "graph",
             "info",
             "search",
-            "symbols",
+            "back",
             "map-data",
-            "graph-style",
-        )
-    )
-    assert all(
-        label in rendered
-        for label in (
-            "signature changed",
-            "body changed",
-            "added",
-            "dependent",
-            "test linked to a changed symbol",
         )
     )
 
@@ -94,7 +85,9 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
         '"a/b.py::total","name":"total","file":"a/b.py","kind":"function",'
         '"role":"code","cases":[]}],"edges":[],"changes":[],"dependents":[],"tests":[],'
         '"unmapped":[],"candidates":[],"collection":{"status":"missing",'
-        '"invocation":{"directory":"","arguments":[],"targets":[],"version":""},"case_count":0,"function_count":0,"unmapped_count":0}}'
+        '"invocation":{"directory":"","arguments":[],"targets":[],"version":""},"case_count":0,"function_count":0,"unmapped_count":0},'
+        '"relationships":[],"limitations":[],"changed_files":[],'
+        f'"verification":["{RUNNER_UNAVAILABLE}"],"checks":[],"packages":[]}}'
     )
 
 
@@ -159,6 +152,8 @@ def test_the_summary_names_each_kind_of_change() -> None:
     ) == (
         "## Codebase map: changes since main\n\n1 symbols in 1 files, 0 edges.\n"
         "\nPytest collection missing.\n"
+        f"\n{COLLECT_AGAIN}\n"
+        f"\n{RUNNER_UNAVAILABLE}\n"
         "\n### Changed symbols\n\n"
         "- `a/b.py::odd`: body changed\n"
         "- `a/b.py::new`: added\n"
@@ -167,3 +162,9 @@ def test_the_summary_names_each_kind_of_change() -> None:
         "\n### Confirmed tests linked to changed symbols\n\nNone.\n"
         "\n### Test candidates linked to changed symbols\n\nNone.\n"
     )
+
+
+def test_artifact_works_offline_and_explains_missing_runner_evidence() -> None:
+    rendered = page(_plain(None))
+    assert "<script src=" not in rendered
+    assert "Runner evidence unavailable" in summary(_plain(None))

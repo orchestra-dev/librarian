@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols
+from librarian.core.codemap import summary
 from librarian.core.dependency_graph import DependencyKind
 from librarian.core.digests import Digest
 from librarian.core.edges import ALL_KINDS
@@ -79,7 +80,13 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-from librarian.shell.interfaces.library import Keys, dependencies, mutations
+from librarian.shell.interfaces.library import (
+    Keys,
+    MapRun,
+    dependencies,
+    mutations,
+    verification_map,
+)
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
@@ -636,3 +643,37 @@ def test_a_repeated_change_is_named_by_its_occurrence() -> None:
         Mutation(change=DOUBLED, occurrence=0),
         Mutation(change=DOUBLED, occurrence=1),
     )
+
+
+def test_map_keeps_a_matching_pass_ineligible_without_runner_confirmation() -> (
+    None
+):
+    keys = _keys()
+    unit = _lint(keys)
+    key = entry(keys.unit_keys((unit,)), unit)
+    assert isinstance(key, str)
+    recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
+    keys.observe(key, observed=recorded)
+
+    found = verification_map(
+        keys,
+        keys,
+        run=MapRun(
+            base="baseline",
+            units=FrozenList((unit,)),
+            reusable=FrozenOrderedDict(),
+        ),
+    )
+
+    (check,) = found.checks
+    assert (
+        check.reason
+        == "Run check · the runner has not confirmed reuse of this pass"
+    )
+    assert check.origin == "baseline"
+    assert check.previous_result == "Previous pass recorded at baseline"
+    assert check.key == check.previous_key == key
+    report = summary(found)
+    assert check.previous_result in report
+    assert check.reason in report
+    assert key[:12] in report

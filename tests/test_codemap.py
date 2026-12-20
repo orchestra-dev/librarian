@@ -5,6 +5,8 @@ from pydantic import JsonValue, TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.codemap import (
+    COLLECT_AGAIN,
+    RUNNER_UNAVAILABLE,
     CodeMap,
     MapChange,
     MapData,
@@ -27,7 +29,7 @@ from librarian.core.codemap import (
 from librarian.core.diff import SignatureChanged
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
-from librarian.shell.interfaces.map.render import embedded, page
+from librarian.shell.interfaces.map.render import embedded
 from tests.support import function_named, repo_path, sample, symbol
 
 JSON: Final = TypeAdapter(JsonValue)
@@ -179,19 +181,12 @@ def test_embedded_data_cannot_close_its_script() -> None:
     ))
 
 
-def test_the_page_pins_the_renderer_and_embeds_the_map() -> None:
-    html = page(CHANGED)
-    assert (
-        "sha384-kp3V5E6ICGTVK17un/PMnK9szzrW0dQW+dEyUb3B7dKhimb1EVzqm1wZ/Ulo7BJf"
-        in html,
-        embedded(map_data(CHANGED)) in html,
-    ) == (True, True)
-
-
 def test_the_summary_lists_changes_dependents_and_tests() -> None:
     assert summary(CHANGED) == (
         "## Codebase map: changes since main\n\n2 symbols in 2 files, 2 edges.\n"
         "\nPytest collection missing.\n"
+        f"\n{COLLECT_AGAIN}\n"
+        f"\n{RUNNER_UNAVAILABLE}\n"
         "\n### Changed symbols\n\n- `a/b.py::total`: signature changed\n"
         "\n### Dependents\n\n- `tests/t.py::test_total` at distance 1\n"
         "\n### Confirmed tests linked to changed symbols\n\nNone.\n"
@@ -214,4 +209,6 @@ def test_changes_outside_the_graph_reach_the_viewer_and_summary() -> None:
 def test_without_a_base_the_summary_counts_and_reports_collection() -> None:
     assert summary(PLAIN) == (
         "## Codebase map\n\n1 symbols in 1 files, 0 edges.\n\nPytest collection missing.\n"
+        f"\n{COLLECT_AGAIN}\n"
+        f"\n{RUNNER_UNAVAILABLE}\n"
     )
