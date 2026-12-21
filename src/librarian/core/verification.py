@@ -199,27 +199,22 @@ class Plan:
             if (key := item.key) is not None
         )
 
+    def audited_keys(self) -> Iterator[Key]:
+        if self.refusals:
+            return
+        yield from (
+            item.key
+            for work in self.checks.values()
+            for item in work
+            if item.key is not None and isinstance(item.unit.subject, TestCase)
+        )
+
     def expected(self) -> Iterator[str]:
         if self.refusals:
             return
         yield from (
             stamp
             for name, work in self.checks.items()
-            if (stamp := _execution(self.part, name=name, work=work))
-            is not None
-        )
-
-    def completed(self, passed: OrderedSet[tuple[str, str]]) -> Iterator[str]:
-        if self.refusals:
-            return
-        yield from (
-            stamp
-            for name, work in self.checks.items()
-            if all(
-                (name, item.scope) in passed
-                for item in work
-                if item.required is not None
-            )
             if (stamp := _execution(self.part, name=name, work=work))
             is not None
         )
@@ -485,6 +480,13 @@ def _decide(
             return Decision(item=item, result=Unproven(), evidence=found)
         case _:
             assert_never(purpose)
+
+
+def confirmed(
+    item: Planned, *, noted: OrderedMapping[Key, Noted | None]
+) -> bool:
+    decision = _decide(item, purpose=Verify(), noted=noted, stamp=None)
+    return isinstance(decision.result, Passed)
 
 
 def decisions(

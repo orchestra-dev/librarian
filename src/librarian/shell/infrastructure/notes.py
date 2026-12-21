@@ -279,6 +279,18 @@ class Outcomes:
     local: str | None = LOCAL_OUTCOMES
     sources: OrderedSequence[str] = MAIN_SCOPE.source_refs()
 
+    rejection_ref: str = _ref(READ_REJECTIONS)
+
+    @classmethod
+    def private(cls, repository: Repository, *, name: str) -> Outcomes:
+        base = f"{WORKTREE_OUTCOMES}/private/{name}"
+        return cls(
+            repository=repository,
+            local=f"{base}/outcomes",
+            sources=FrozenList(),
+            rejection_ref=f"{base}/read-rejections",
+        )
+
     def put(self, observed: OutcomeValues) -> None:
         if self.local is None:
             return
@@ -298,7 +310,7 @@ class Outcomes:
     def reject_reads(self, keys: Iterable[Key]) -> None:
         rejected = Log(
             repository=self.repository,
-            ref=_ref(READ_REJECTIONS),
+            ref=self.rejection_ref,
             wire=READ_REJECTION,
         )
         rejected.add(
@@ -308,7 +320,7 @@ class Outcomes:
         )
 
     def _rejections(self) -> Tree | None:
-        tip = _tip(self.repository, ref=_ref(READ_REJECTIONS))
+        tip = _tip(self.repository, ref=self.rejection_ref)
         return _noted_tree(self.repository, tip=tip)
 
     def rejected_reads(self, keys: Iterable[Key]) -> OrderedSet[Key]:
