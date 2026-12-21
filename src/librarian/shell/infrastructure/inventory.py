@@ -1,12 +1,10 @@
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Final, Literal, final
 
-from pydantic import TypeAdapter, ValidationError
-from std.effect import effect
-from std.files import read_bytes, renamed, write_bytes
+from std.codec import Json
+from std.files import read, write
 from std.record import record
-from std.result import Err, Ok, catching, raised, value
+from std.result import Err, raised
 
 from librarian.core.inventory import InventoryStatus, RunnerInventory
 from librarian.shell.runtime import run
@@ -19,34 +17,20 @@ class InventoryDocument:
     inventory: RunnerInventory
 
 
-DOCUMENT: Final = TypeAdapter(InventoryDocument)
+DOCUMENT: Final = Json(InventoryDocument, preserve_type=False)
 
 
 def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:
-    contents = run(read_bytes(path))
-    if isinstance(contents, Err):
+    found = run(path >> read(DOCUMENT))
+    if isinstance(found, Err):
         return (
             InventoryStatus.MISSING
-            if isinstance(contents.error, FileNotFoundError)
+            if isinstance(found.error, FileNotFoundError)
             else InventoryStatus.UNREADABLE
         )
-    found = catching(ValidationError)(DOCUMENT.validate_json)(contents.value)
-    return (
-        found.value.inventory
-        if isinstance(found, Ok)
-        else InventoryStatus.UNREADABLE
-    )
-
-
-@effect
-async def _save(path: Path, *, data: bytes) -> Ok[None]:
-    with TemporaryDirectory(dir=path.parent) as folder:
-        written = Path(folder) / path.name
-        raised(await write_bytes(written, data))
-        raised(await renamed(written, to=path))
-    return Ok(None)
+    return found.value.inventory
 
 
 def save_inventory(path: Path, *, inventory: RunnerInventory) -> None:
-    data = DOCUMENT.dump_json(InventoryDocument(version=2, inventory=inventory))
-    value(run(_save(path, data=data)))
+    document = InventoryDocument(version=2, inventory=inventory)
+    raised(run(document >> write(DOCUMENT, mode="replace") >> path))

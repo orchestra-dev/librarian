@@ -71,6 +71,17 @@ def blob_id(data: bytes) -> Digest:
     return Digest(sha1(header + data, usedforsecurity=False).hexdigest())
 
 
+@final
+@record
+class SourceFile:
+    path: RepoPath
+    mode: Mode
+    data: bytes
+
+    def digest(self) -> FileDigest:
+        return FileDigest(mode=self.mode, content=blob_id(self.data))
+
+
 TREE_MODE: Final = "40000"
 
 

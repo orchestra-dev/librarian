@@ -7,7 +7,6 @@ from librarian.core import units
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.keys import Snapshot, Version
 from librarian.core.names import position_readers
-from librarian.core.reaches import unit_keys
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -20,7 +19,15 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
-from tests.support import PINS, entry, repo_path, source_of, symbol, written
+from tests.support import (
+    PINS,
+    entry,
+    repo_path,
+    source_of,
+    symbol,
+    unit_keys,
+    written,
+)
 lazy from librarian.core.reaches import UnitKey
 
 WHERE: Final = "pkg/where.py"

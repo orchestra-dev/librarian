@@ -173,3 +173,14 @@ def reachable[K](
         for layer in takewhile(_more, layers)
         for pair in layer.outgoing.items()
     )
+
+
+def connected[K](
+    starts: OrderedSet[K], *, edges: OrderedMapping[K, FrozenOrderedSet[K]]
+) -> OrderedSet[K]:
+    def following(node: K) -> FrozenOrderedSet[K]:
+        return edges.get(node, FrozenOrderedSet[K]())
+
+    return FrozenOrderedSet(
+        node for node, _ in reachable(starts, links=following)
+    )

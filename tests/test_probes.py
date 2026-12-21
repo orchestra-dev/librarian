@@ -21,7 +21,6 @@ from librarian.core.holds import Aspect, Read, read_digests
 from librarian.core.imports import FileImport
 from librarian.core.keys import Snapshot, Version
 from librarian.core.probes import NO_NAMES, NO_SCANS, Beside, Listing
-from librarian.core.reaches import unit_keys
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -48,6 +47,7 @@ from tests.support import (
     symbol,
     tracked_directory,
     tracked_file,
+    unit_keys,
 )
 lazy from librarian.core.probes import Scan
 lazy from librarian.core.reaches import UnitKey

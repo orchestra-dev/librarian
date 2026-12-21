@@ -17,7 +17,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import read_bytes, renamed, temp_directory, write_bytes
+from std.files import read, write
 from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
@@ -124,8 +124,10 @@ def _path(target: str, *, root: Path) -> RepoPath | None:
 
 
 def _inputs(trail: Path, *, session: str) -> AuditInputs | None:
-    parsed = run(read_bytes(trail)) >> catching(ValidationError)(
-        AUDIT_INPUTS.validate_json
+    parsed = run(
+        trail
+        >> read(bytes)
+        >> catching(ValidationError)(AUDIT_INPUTS.validate_json)
     )
     return (
         parsed.value
@@ -300,10 +302,13 @@ async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
         if any(opened != opened.resolve() for opened in paths)
         else trail
     )
-    directory = raised(await temp_directory(inside=path.parent))
-    pending = directory / "reads.json"
-    raised(await write_bytes(pending, READ_TRAIL.dump_json(complete)))
-    raised(await renamed(pending, to=path))
+    raised(
+        await (
+            READ_TRAIL.dump_json(complete)
+            >> write(bytes, mode="replace")
+            >> path
+        )
+    )
     return Ok(None)
 
 

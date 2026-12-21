@@ -2,13 +2,12 @@ import sys
 from asyncio import to_thread
 from os import environ
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
 from pygit2 import Signature, init_repository
 from std.collections import FrozenList, OrderedMapping
-from std.effect import effect, threaded
+from std.effect import effect
 from std.result import Ok, value
 
 from librarian.core.indexers import detected
@@ -18,6 +17,7 @@ from librarian.shell.infrastructure.index import (
     indexer_cache,
     unwrapped,
 )
+from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.runtime import run
 from tools.recordings import (
     RECORDING,
@@ -127,6 +127,6 @@ def main(names: Iterable[str] | None = None) -> int:
         )
     )
     for repo in repos:
-        with value(run(threaded(TemporaryDirectory))) as scratch:
-            _record(repo, scratch=Path(scratch))
+        with scratch_directory() as scratch:
+            _record(repo, scratch=scratch)
     return 0

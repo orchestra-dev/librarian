@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core.keys import Snapshot, Version, without_names
-from librarian.core.reaches import Unindexed, unit_keys
+from librarian.core.reaches import Unindexed
 from librarian.core.tree import File, RepoPath, Role, file_tree, parse_path
 from librarian.core.units import (
     Check,
@@ -35,7 +35,7 @@ from tests.recorded import (
     repo_sources,
     stored,
 )
-from tests.support import PINS, repo_path, written
+from tests.support import PINS, repo_path, unit_keys, written
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.units import Reach
 

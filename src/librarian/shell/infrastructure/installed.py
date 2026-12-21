@@ -3,18 +3,21 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import PurePath
 
-from std.collections import FrozenOrderedDict, OrderedMapping
+from std.collections import FrozenOrderedDict
 
 from librarian.core.sync import FileStat
 from librarian.shell.file_reads import read_paths, stat_paths
 from librarian.shell.infrastructure.shared.files import resolved
+lazy from librarian.core.dependencies import Dependency
 
 
 @final
 class InstalledFiles:
-    def __init__(self, *, files: OrderedMapping[str, str]) -> None:
+    def __init__(self, dependencies: Iterable[Dependency]) -> None:
         self.files: Final = FrozenOrderedDict(
-            (path, Path(installed)) for path, installed in files.items()
+            (str(path), Path(dependency.location, file))
+            for dependency in dependencies
+            for path, file in dependency.mounts().items()
         )
 
     def stats(self) -> FrozenOrderedDict[str, FileStat]:

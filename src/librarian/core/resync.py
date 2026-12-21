@@ -29,6 +29,8 @@ SyncedFilePath = NewType("SyncedFilePath", str)
 class Synced:
     index: str | None
     files: FrozenOrderedDict[SyncedFilePath, Digest]
+    resolutions: FrozenOrderedDict[SyncedFilePath, Digest] = FrozenOrderedDict()
+    projection: Digest | None = None
 
 
 @final
@@ -66,13 +68,22 @@ class ChangedRows:
 def resync_paths(
     before: Synced, *, after: Synced
 ) -> FrozenOrderedSet[RepoPath] | Rebuild:
-    if before.index != after.index or before.files.keys() != after.files.keys():
+    if before.files.keys() != after.files.keys():
+        return Rebuild()
+    if before.index != after.index and (
+        not before.resolutions
+        or before.resolutions.keys() != after.resolutions.keys()
+        or not after.resolutions.keys() <= after.files.keys()
+    ):
         return Rebuild()
     changed = FrozenList(
         path
         for path, digest in after.files.items()
         if before.files.get(path) != digest
+        or before.resolutions.get(path) != after.resolutions.get(path)
     )
+    if not changed and before.projection != after.projection:
+        return Rebuild()
     match parse_paths(changed):
         case InvalidPath():
             return Rebuild()

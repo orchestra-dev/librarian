@@ -18,6 +18,7 @@ lazy from mcp_types import CallToolResult, RequestParamsMeta
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.keys import KEY_FORMAT, NoIndex, Pins, Version
 from librarian.core.languages import parser_for
+from librarian.core.reaches import keyed_units
 from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.scip import IndexerPin
 from librarian.core.symbols import (
@@ -32,8 +33,11 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import Directory, File, RepoPath, parse_path
 from librarian.shell.manifests import read_config, read_manifest
+lazy from librarian.core.keys import Snapshot
 lazy from librarian.core.packages import Manifest
+lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.tree import FileTree
+lazy from librarian.core.units import Unit
 
 UNRECORDED_BODY: Final = Digest("")
 RECORDER: Final = "librarian.shell.interfaces.recorder"
@@ -69,6 +73,12 @@ class Invoice:
     def vat(self):
         return self.amount() * RATE
 '''
+
+
+def unit_keys(
+    units: Iterable[Unit], *, snapshot: Snapshot
+) -> FrozenOrderedDict[Unit, UnitKey]:
+    return keyed_units(units, snapshot=snapshot).keys
 
 
 def sample(path: str) -> str:

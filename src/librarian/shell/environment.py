@@ -36,10 +36,9 @@ from librarian.core.lockfiles import (
 )
 from librarian.shell.file_reads import read_all
 from librarian.shell.installations import venv_listing
-from librarian.shell.manifests import read_lock, read_lock_graph
 lazy from librarian.core.dependencies import Installed, Locked, Reinstalled
 lazy from librarian.core.keys import Lock, Unlocked
-lazy from librarian.core.settings import ConfigValue
+lazy from librarian.shell.manifests import Lockfile
 
 VENV: Final = ".venv"
 DISTRIBUTION_METADATA: Final = FrozenList((
@@ -144,11 +143,11 @@ class ProjectLock:
     graph: LockGraph
 
     @classmethod
-    def of(cls, config: ConfigValue | None, *, versions: Lock) -> ProjectLock:
+    def of(cls, config: Lockfile, *, versions: Lock) -> ProjectLock:
         return cls(
             versions=versions,
-            sources=read_lock(config),
-            graph=applying(read_lock_graph(config)),
+            sources=config.sources,
+            graph=applying(config.graph),
         )
 
     def refused(

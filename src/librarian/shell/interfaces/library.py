@@ -1,5 +1,6 @@
 import os
 from contextlib import AbstractContextManager
+from dataclasses import field
 from typing import Protocol, final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -45,11 +46,12 @@ from librarian.core.explanations import (
 )
 from librarian.core.graph import test_candidates
 from librarian.core.hermetic import TRACKED_PYTEST
+from librarian.core.holds import NO_READ_VERSIONS
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Evidence, Observed, Passed
-from librarian.core.reaches import keyed_units, unit_keys
+from librarian.core.reaches import keyed_units
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
@@ -57,6 +59,7 @@ from librarian.shell.application import Librarian, affected, saved_inventory
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.explanations import (
     CheckExplanation,
@@ -71,7 +74,7 @@ lazy from librarian.core.hermetic import (
     TreeRun,
     Unrunnable,
 )
-lazy from librarian.core.holds import Commit
+lazy from librarian.core.holds import Commit, ReadVersions
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
@@ -83,7 +86,15 @@ lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
 lazy from librarian.shell.application import OutcomeStore, Tree
+lazy from librarian.shell.history import (
+    Advance,
+    HistoricalView,
+    History,
+    Observation,
+    RevisionInfo,
+)
 lazy from librarian.shell.process_environment import EnvironmentVariables
+lazy from librarian.shell.tracked_files import source_files
 
 
 def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
@@ -156,12 +167,27 @@ def _compared(
 
 
 @final
+class _Keying:
+    def __init__(self, previous: ReadVersions = NO_READ_VERSIONS) -> None:
+        self._versions = previous
+
+    def fork(self) -> _Keying:
+        return _Keying(self._versions)
+
+    def key(self, units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
+        keyed = keyed_units(units, snapshot=snapshot, previous=self._versions)
+        self._versions = keyed.versions
+        return keyed
+
+
+@final
 @stateful
 class Keys:
     session: Snapshot
     synced: Synced
     application: Application
     index_plan: IndexPlan | None = None
+    keying: _Keying = field(default_factory=_Keying, repr=False)
 
     @classmethod
     def at(
@@ -170,49 +196,85 @@ class Keys:
         *,
         environment: EnvironmentVariables | None = None,
         open_application: Opener = Librarian.at,
+        view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused | None:
         supplied = environment if environment is not None else os.environ
         match open_application(repo, environment=supplied):
             case None:
                 return None
             case application:
-                return cls.opened(application)
+                return cls.opened(application, view=view)
 
     @classmethod
-    def opened(cls, application: Application) -> Keys | KeyingRefused:
+    def opened(
+        cls, application: Application, *, view: HistoricalView | None = None
+    ) -> Keys | KeyingRefused:
+        return cls._prepared(application, previous=None, view=view)
+
+    def refreshed(
+        self, *, view: HistoricalView | None = None
+    ) -> Keys | KeyingRefused:
+        return self._prepared(self.application, previous=self, view=view)
+
+    @classmethod
+    def _prepared(
+        cls,
+        application: Application,
+        *,
+        previous: Keys | None,
+        view: HistoricalView | None,
+    ) -> Keys | KeyingRefused:
         plan = application.build_index()
         _ = application.refresh()
         synced = application.graph.synced()
-        match application.keys():
+        if (
+            view is not None
+            and view.projection is not None
+            and view.projection == synced.projection
+            and view.plan == plan
+        ):
+            since = Since(session=view.session, changed=FrozenOrderedSet())
+        elif previous is not None and isinstance(
+            changed := resync_paths(previous.synced, after=synced),
+            FrozenOrderedSet,
+        ):
+            since = Since(session=previous.session, changed=changed)
+        else:
+            since = None
+        match application.keys(since=since):
             case Snapshot() as snapshot:
                 return cls(
                     session=keys.without_names(snapshot),
                     synced=synced,
                     application=application,
                     index_plan=plan,
+                    keying=previous.keying.fork()
+                    if previous is not None
+                    else _Keying(),
                 )
             case failed:
                 return failed
 
-    def refreshed(self) -> Keys | KeyingRefused:
-        plan = self.application.build_index()
-        _ = self.application.refresh()
-        synced = self.application.graph.synced()
-        match resync_paths(self.synced, after=synced):
-            case FrozenOrderedSet() as changed:
-                since = Since(session=self.session, changed=changed)
-            case _:
-                since = None
-        match self.application.keys(since=since):
-            case Snapshot() as snapshot:
-                return Keys(
-                    session=keys.without_names(snapshot),
-                    synced=synced,
-                    application=self.application,
-                    index_plan=plan,
-                )
-            case failed:
-                return failed
+    def record_revision(
+        self,
+        history: History,
+        *,
+        root: Path,
+        advance: Advance,
+        info: RevisionInfo,
+        context: str,
+    ) -> Digest:
+        return history.record(
+            advance,
+            info=info,
+            files=source_files(root, self.session.project_files),
+            observation=Observation(
+                context=context,
+                snapshot=self.session,
+                plan=self.index_plan,
+                projection=self.synced.projection,
+            ),
+        )
 
     def tree_run(
         self, *, profile: PytestProfile = TRACKED_PYTEST
@@ -256,7 +318,7 @@ class Keys:
     def unit_keys(
         self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, UnitKey]:
-        keyed = keyed_units(units, snapshot=self.session)
+        keyed = self.keying.key(units, snapshot=self.session)
         return _eligible(
             keyed.keys,
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -265,7 +327,7 @@ class Keys:
     def mutant_keys(
         self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-        keyed = keyed_units(units, snapshot=self.session)
+        keyed = self.keying.key(units, snapshot=self.session)
         return _eligible(
             keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -309,7 +371,7 @@ class CheckAnalysis:
     def static_unit_keys(
         self, units: Iterable[Unit]
     ) -> FrozenOrderedDict[Unit, UnitKey]:
-        return unit_keys(FrozenList(units), snapshot=self.keys.session)
+        return self.keys.keying.key(units, snapshot=self.keys.session).keys
 
     def language_capability(
         self,
@@ -462,7 +524,7 @@ class PytestRunner:
 
 
 def dependencies(
-    session: Keys,
+    session: Keys | HistoricalView,
     units: Iterable[Unit],
     *,
     annotations: Annotations = NO_ANNOTATIONS,

@@ -8,7 +8,7 @@ from std.collections import (
     OrderedSequence,
 )
 
-from librarian.core.components import merkle
+from librarian.core.components import merkle, versions
 from librarian.core.keys import Key
 
 LINKS: Final = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
@@ -83,3 +83,44 @@ def test_a_chain_deeper_than_the_stack_digests_every_symbol() -> None:
         owns=FrozenOrderedDict((name, name) for name in chain),
     )
     assert len(FrozenOrderedSet(found.values())) == DEEP
+
+
+def test_a_body_edit_reuses_the_untouched_branch_of_a_cycle() -> None:
+    before = versions(LINKS, owns=BODIES)
+    edited = BODIES | FrozenOrderedDict[str, str]((("edited", "edited:2"),))
+    after = versions(LINKS, owns=edited, previous=before)
+    assert after.digests == _digested(edited)
+    assert before.digests == _digested(BODIES)
+    assert after.callers is before.callers
+    assert after.digests.get("leaf") is before.digests.get("leaf")
+    assert after.digests.get("other") is before.digests.get("other")
+    assert versions(LINKS, owns=edited, previous=after) is after
+
+
+def test_splitting_and_rejoining_a_cycle_matches_fresh_components() -> None:
+    before = versions(LINKS, owns=BODIES)
+    broken = LINKS | FrozenOrderedDict[str, FrozenOrderedSet[str]]((
+        ("cycle", FrozenOrderedSet(("leaf",))),
+    ))
+    split = versions(broken, owns=BODIES, previous=before)
+    assert split.digests == merkle(EVERY, edges=broken, owns=BODIES)
+    assert split.digests.get("edited") != split.digests.get("cycle")
+    assert versions(LINKS, owns=BODIES, previous=split) == before
+
+
+def test_a_redirect_replaces_the_old_closure_and_tracks_implicit_leaves() -> (
+    None
+):
+    before = versions(LINKS, owns=BODIES)
+    moved = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
+        ("test", FrozenOrderedSet(("new",))),
+    ))
+    after = versions(moved, owns=BODIES, previous=before)
+    updated = BODIES | FrozenOrderedDict[str, str]((("new", "new:1"),))
+    changed = versions(moved, owns=updated, previous=after)
+    assert after.digests == merkle(FrozenList(moved), edges=moved, owns=BODIES)
+    assert changed.digests == merkle(
+        FrozenList(moved), edges=moved, owns=updated
+    )
+    assert changed.digests.get("test") != after.digests.get("test")
+    assert versions(LINKS, owns=BODIES, previous=changed) == before

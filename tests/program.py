@@ -14,11 +14,12 @@ from std.record import stateful
 
 from librarian.core.agents import Named
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
+from librarian.core.digests import content_digest
 from librarian.core.holds import AgentName, Aspect, Stated
-from librarian.core.scip import index_meta, indexable
+from librarian.core.scip import decode_index, index_meta, indexable
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
-from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.index import IndexFiles, unwrapped
 from librarian.shell.interfaces.rebuild.command import main
 from tests.fakes import EMPTY_INDEX, CallLog, configured
 from tests.scip_fixtures import CALLER, billing_index
@@ -103,14 +104,20 @@ def write_index(repo: Path, data: bytes) -> None:
     found = librarian_at(repo)
     index = found.index
     assert isinstance(index, IndexFiles)
-    _ = index.path.write_bytes(data)
-    _ = index.write_meta(
-        index_meta(
+    staging = index.store.path.with_suffix(".tmp")
+    _ = staging.write_bytes(data)
+    index.store.publish(
+        staging,
+        identity=content_digest(data),
+        dependencies=FrozenList(),
+        meta=index_meta(
             None,
             commands=FrozenList(),
-            sources=found.checkout.contents(indexable(index.documents())),
+            sources=found.checkout.contents(
+                indexable(unwrapped(decode_index(data)))
+            ),
             data=data,
-        )
+        ),
     )
 
 

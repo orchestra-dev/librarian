@@ -3,6 +3,7 @@ from itertools import chain, pairwise
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterator
 
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Err, Ok, catching
@@ -11,6 +12,8 @@ lazy from tree_sitter import Node
 
 from librarian.core.digests import (
     Digest,
+    FileDigest,
+    Mode,
     blob_id,
     chunks_digest,
     content_digest,
@@ -24,7 +27,9 @@ from librarian.core.indexers import (
     TsconfigPresence,
     UvLockPresence,
     command_for,
+    indexer_pins,
 )
+from librarian.core.keys import index_behind
 from librarian.core.languages import PYTHON, parse, preorder
 from librarian.core.scip import (
     EncodedDocument,
@@ -34,16 +39,18 @@ from librarian.core.scip import (
     index_fields,
     snapshot,
 )
+from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.indexers import BuildSources
 lazy from librarian.core.scip import IndexField, Snapshot
 
+PLAN: Final = Json(IndexPlan, preserve_type=False)
 PYTHON_COMMANDS: Final = FrozenOrderedSet(
     command_for(
         PYTHON_INDEXER, has_tsconfig=TsconfigPresence.PRESENT, has_uv_lock=lock
     )
     for lock in UvLockPresence
 )
-LOCAL_EXPRESSIONS: Final = FrozenOrderedSet((
+LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str]((
     "return_statement",
     "identifier",
     "attribute",
@@ -58,6 +65,19 @@ LOCAL_EXPRESSIONS: Final = FrozenOrderedSet((
     "false",
     "none",
 ))
+ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str]((
+    "argument_list",
+    "call",
+    "generator_expression",
+    "for_in_clause",
+    "if_clause",
+    "string",
+    "string_start",
+    "string_content",
+    "string_end",
+    "escape_sequence",
+    "interpolation",
+))
 
 
 def _ordinary_function(node: Node) -> bool:
@@ -71,17 +91,28 @@ def _ordinary_function(node: Node) -> bool:
     )
 
 
-def _single_return(node: Node) -> Node | None:
+def _local_expression(node: Node, *, allowed: OrderedSet[str]) -> bool:
+    return all(part.type in allowed for part in preorder(node) if part.is_named)
+
+
+def _return_edit(node: Node) -> Node | None:
     body = node.child_by_field_name(PYTHON.body_field)
-    if body is None or body.start_point.row != body.end_point.row:
+    if (
+        body is None
+        or not (last := next(reversed(body.named_children), None))
+        or last.type != "return_statement"
+        or last.start_point.row != last.end_point.row
+    ):
         return None
-    match body.named_children:
-        case [value] if value.type == "return_statement" and all(
-            part.type in LOCAL_EXPRESSIONS
-            for part in preorder(value)
-            if part.is_named
+    if _local_expression(last, allowed=LOCAL_EXPRESSIONS):
+        return last
+    match last.named_children:
+        case [call] if (
+            call.type == "call"
+            and (arguments := call.child_by_field_name("arguments"))
+            and _local_expression(arguments, allowed=ARGUMENT_EXPRESSIONS)
         ):
-            return value
+            return arguments
         case _:
             return None
 
@@ -91,8 +122,7 @@ def _surface(source: bytes) -> bytes:
     bodies = (
         (body.start_byte, body.end_byte)
         for node in root.named_children
-        if _ordinary_function(node)
-        and (body := _single_return(node)) is not None
+        if _ordinary_function(node) and (body := _return_edit(node)) is not None
     )
     boundaries = chain(((0, 0),), bodies, ((len(source), len(source)),))
     return b"".join(
@@ -106,46 +136,84 @@ def _interface(name: str, *, source: bytes) -> Digest:
     return content_digest(_surface(source) if name.endswith(".py") else source)
 
 
-def index_context(
+@final
+@record
+class AnalysisIdentity:
+    context: Digest
+    exact: Digest
+
+
+@final
+@record
+class AnalysisEnvironment:
+    location: str
+    version: str
+    python: bytes
+    mounted: bytes
+
+
+def analysis_identity(
     plan: IndexPlan,
     *,
     taken: BuildSources,
-    location: str,
-    version: str,
-    mounted: bytes,
-) -> Digest:
-    identity = FrozenList((
-        location,
-        version,
-        TYPED_PYTHON,
-        plan.project,
-        plan.environment or "",
-        *plan.setup,
-        *plan.commands,
-        *plan.python_files,
-    ))
+    environment: AnalysisEnvironment,
+) -> AnalysisIdentity | None:
+    encoded = PLAN.render(plan)
+    if isinstance(encoded, Err):
+        return None
     included = FrozenOrderedSet[str](plan.python_files)
-    return chunks_digest(
-        chain(
-            source_chunks("dependencies", data=mounted),
+    context = chunks_digest(
+        part
+        for name, data in chain(
             (
-                part
-                for name in identity
-                for part in source_chunks(name, data=None)
+                ("format", b"librarian analysis 2"),
+                ("location", environment.location.encode()),
+                ("version", environment.version.encode()),
+                ("python", TYPED_PYTHON.encode()),
+                ("plan", encoded.value.encode()),
+                ("environment", environment.python),
+                ("dependencies", environment.mounted),
             ),
             (
-                part
-                for name, data in chain(
-                    taken.settings.items(),
-                    (
-                        (key, value)
-                        for key, value in taken.sources.items()
-                        if key not in included
-                    ),
-                )
-                for part in source_chunks(name, data=data)
+                ("indexer", str(pin).encode())
+                for pin in indexer_pins(plan.commands)
+            ),
+            (
+                (f"setting/{path}", data)
+                for path, data in sorted(taken.settings.items())
+            ),
+            (
+                (f"source/{path}", data)
+                for path, data in sorted(taken.sources.items())
+                if path not in included
             ),
         )
+        for part in source_chunks(name, data=data)
+    )
+    exact = chunks_digest(
+        chain(
+            source_chunks("context", data=context.encode()),
+            (
+                part
+                for path in plan.python_files
+                for part in source_chunks(path, data=taken.sources.get(path))
+            ),
+        )
+    )
+    return AnalysisIdentity(context=context, exact=exact)
+
+
+def covers_inputs(
+    recorded: IndexMeta, *, plan: IndexPlan, taken: BuildSources
+) -> bool:
+    files = FrozenOrderedDict(
+        (path, FileDigest(content=blob_id(data), mode=Mode.REGULAR))
+        for name, data in (taken.sources | taken.settings).items()
+        if isinstance(path := parse_path(name), RepoPath)
+    )
+    return (
+        all(path in taken.sources for path in plan.python_files)
+        and index_behind(recorded, files=files) is None
     )
 
 

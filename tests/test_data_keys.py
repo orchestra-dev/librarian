@@ -28,7 +28,7 @@ from librarian.core.holds import Aspect
 from librarian.core.keys import Snapshot, Version
 from librarian.core.names import literals
 from librarian.core.probes import Presence, Probe
-from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
+from librarian.core.reaches import candidates, keyed_units, keying
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -51,6 +51,7 @@ from tests.support import (
     repo_path,
     source_of,
     symbol,
+    unit_keys,
     written,
 )
 lazy from librarian.core.reaches import UnitKey

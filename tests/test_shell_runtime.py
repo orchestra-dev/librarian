@@ -2,8 +2,9 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from std.effect import Effect, effect, settled, threaded
-from std.result import Err, Ok, Result, value
+from std.effect import Effect, effect, settled
+from std.files import write
+from std.result import Err, Ok, Result, raised, value
 from std.runtime import NestedRunError
 
 from librarian.shell.runtime import run
@@ -23,32 +24,29 @@ def test_sync_entry_point_inside_running_event_loop_runs_effect_once(
     path = tmp_path / "calls"
     _ = path.write_bytes(b"")
 
-    def counted() -> Err[str]:
-        with path.open("ab") as calls:
-            _ = calls.write(b"1")
+    @effect
+    async def counted() -> Err[str]:
+        raised(await (b"1" >> write(bytes, mode="append") >> path))
         return Err("failed")
 
-    assert asyncio.run(_on_loop(threaded(counted))) == Err("failed")
+    assert asyncio.run(_on_loop(counted())) == Err("failed")
     assert path.read_bytes() == b"1"
 
 
 def test_sync_entry_point_propagates_exception_from_worker() -> None:
     failure = NestedRunError()
 
-    def crashed() -> Ok[int]:
+    def crashed(_: None) -> Ok[int]:
         raise failure
 
     with pytest.raises(NestedRunError) as caught:
-        _ = asyncio.run(_on_loop(threaded(crashed)))
+        _ = asyncio.run(_on_loop(settled(Ok(None)) >> crashed))
     assert caught.value is failure
 
 
 def test_sync_entry_point_can_be_called_from_an_effect_on_worker() -> None:
-    def answer() -> int:
-        return 42
-
     @effect
     async def nested() -> Ok[int]:
-        return Ok(value(await _on_loop(threaded(answer))))
+        return Ok(value(await _on_loop(settled(Ok(42)))))
 
     assert asyncio.run(_on_loop(nested())) == Ok(42)

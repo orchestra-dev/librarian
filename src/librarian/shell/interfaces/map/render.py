@@ -1,12 +1,12 @@
 from dataclasses import asdict
 from gzip import decompress
 from html import escape
-from importlib.resources import files
+from importlib.resources import as_file, files
 from json import dumps
 from string import Template
 
-from std.effect import threaded
-from std.result import value
+from std.files import read
+from std.result import raised
 
 from librarian.core.codemap import CodeMap, MapData, map_data, title
 from librarian.shell.runtime import run
@@ -19,8 +19,8 @@ def embedded(data: MapData) -> str:
 
 
 def _asset(name: str) -> bytes:
-    resource = files().joinpath(name)
-    return value(run(threaded(resource.read_bytes)))
+    with as_file(files().joinpath(name)) as path:
+        return raised(run(path >> read(bytes)))
 
 
 def page(codemap: CodeMap) -> str:

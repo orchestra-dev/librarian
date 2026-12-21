@@ -7,7 +7,7 @@ from shlex import split
 from typing import Final, Never, TypedDict, assert_never, final
 
 from iniconfig import IniConfig, ParseError
-from std.codec import as_type, json, toml
+from std.codec import Json, JsonValue, Toml, TomlValue, decode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -79,6 +79,7 @@ from librarian.core.tree import (
     normalized,
     parse_path,
 )
+from librarian.shell.runtime import run
 
 LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
@@ -91,10 +92,6 @@ PRODUCTS_SECTION: Final = "tool.librarian-products"
 DEDICATED_INI: Final = FrozenOrderedSet(("pytest.ini", ".pytest.ini"))
 IGNORE: Final = "--ignore"
 IGNORE_GLOB: Final = "--ignore-glob"
-
-
-type JsonValue = json.Value
-type TomlValue = toml.Value
 
 
 class Source(TypedDict, total=False, extra_items=TomlValue):
@@ -329,6 +326,16 @@ def _uv_tool(tools: PythonTools) -> UvTool:
     return tools.get("uv", UvTool())
 
 
+def read_project_name(data: bytes | None) -> PackageName | None:
+    if data is None:
+        return None
+    match Toml(Pyproject).parse(data.decode(errors="replace")):
+        case Ok({"project": {"name": name}}):
+            return _distribution(name)
+        case _:
+            return None
+
+
 def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
     project = toml.get("project", Named())
     tool = _uv_tool(toml.get("tool", PythonTools()))
@@ -501,20 +508,17 @@ def _lock_graph(lock: UvLock) -> LockGraph:
     )
 
 
-def read_lock_graph(value: ConfigValue | None) -> LockGraph:
-    match as_type[UvLock](value):
-        case Ok(lock):
-            return _lock_graph(lock)
-        case _:
-            return LockGraph(roots=FrozenOrderedSet(), requires=FrozenList())
+@final
+@record
+class Lockfile:
+    sources: FrozenList[Locked]
+    graph: LockGraph
 
 
-def read_lock(value: ConfigValue | None) -> FrozenList[Locked]:
-    match as_type[UvLock](value):
-        case Ok(lock):
-            return FrozenList(_locked(lock))
-        case _:
-            return FrozenList()
+def read_lock(data: bytes | None) -> Lockfile:
+    parsed = Toml(UvLock).parse(data.decode(errors="replace")) if data else None
+    lock = parsed.value if isinstance(parsed, Ok) else UvLock()
+    return Lockfile(sources=FrozenList(_locked(lock)), graph=_lock_graph(lock))
 
 
 def _npm_members(json: PackageJson) -> Members | None:
@@ -598,13 +602,13 @@ def read_manifest(
 ) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
-            decoded = as_type[CargoToml](value)
+            decoded = run(Ok(value) >> decode(CargoToml))
             return _converted(decoded, convert=partial(_cargo, path=path))
         case "pyproject.toml":
-            decoded = as_type[Pyproject](value)
+            decoded = run(Ok(value) >> decode(Pyproject))
             return _converted(decoded, convert=partial(_uv, path=path))
         case "package.json":
-            decoded = as_type[PackageJson](value)
+            decoded = run(Ok(value) >> decode(PackageJson))
             return _converted(decoded, convert=partial(_npm, path=path))
         case _:
             return None
@@ -621,9 +625,9 @@ def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
 def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
     match config_format(path):
         case ConfigFormat.TOML:
-            return _value(toml.decode(text))
+            return _value(Toml.parse(text))
         case ConfigFormat.JSON:
-            match _value(json.decode(text)):
+            match _value(Json.parse(text)):
                 case dict() as config:
                     return config
                 case _:
@@ -743,7 +747,9 @@ def _product(name: str, entry: ProductTable) -> Product | Misdeclared:
 
 
 def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
-    match decoded := as_type[FrozenOrderedDict[str, ProductTable]](value):
+    match decoded := run(
+        Ok(value) >> decode(FrozenOrderedDict[str, ProductTable])
+    ):
         case Ok(products):
             found = _valid(starmap(_product, products.items()))
             return (
@@ -762,7 +768,7 @@ def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
 
 
 def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
-    match checked := as_type[Declaring](value or EMPTY):
+    match checked := run(Ok(value or EMPTY) >> decode(Declaring)):
         case Ok(declaring):
             return _declarations(declaring.get("tool", DeclaringTools()))
         case Err(malformed):
@@ -850,7 +856,7 @@ def _settings(tool: PytestOptions) -> CollectionSettings | Miscollected:
 def read_collection(
     value: ConfigValue | None,
 ) -> CollectionSettings | Miscollected | None:
-    match checked := as_type[Collecting](value or EMPTY):
+    match checked := run(Ok(value or EMPTY) >> decode(Collecting)):
         case Ok(collecting):
             tools = collecting.get("tool", CollectingTools())
             if not (section := tools.get("pytest")):
@@ -894,7 +900,7 @@ def _ini_collection(
 
 
 def _table(value: ConfigValue) -> CollectionSettings | Miscollected:
-    result = as_type[PytestOptions](value)
+    result = run(Ok(value) >> decode(PytestOptions))
     if isinstance(result, Err):
         return Miscollected(reason=result.error.message)
     return _settings(result.value)
@@ -928,7 +934,7 @@ def _toml_collection(
         return Miscollected(reason=f"Invalid TOML in {path}")
     if path.name == "pyproject.toml":
         return read_collection(value)
-    result = as_type[CollectingTools](value)
+    result = run(Ok(value) >> decode(CollectingTools))
     if isinstance(result, Err):
         return Miscollected(reason=result.error.message)
     tables = result.value

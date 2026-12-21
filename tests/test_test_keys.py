@@ -37,7 +37,7 @@ from librarian.core.mutants import (
 from librarian.core.outcomes import Finding, NonDeterministic, Observed, Passed
 from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.probes import ImportProbes, Presence, Probe
-from librarian.core.reaches import candidates, keyed_units, keying, unit_keys
+from librarian.core.reaches import candidates, keyed_units, keying
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -77,6 +77,7 @@ from tests.support import (
     source_of,
     symbol,
     tracked_file,
+    unit_keys,
     written,
 )
 lazy from librarian.core.mutants import Fate, Kept
@@ -543,6 +544,23 @@ def _opened(snapshot: Snapshot) -> Keys:
     opened = Keys.opened(FakeApplication(snapshot=snapshot))
     assert isinstance(opened, Keys)
     return opened
+
+
+def test_refreshed_keys_recheck_absent_imports_with_reused_definitions() -> (
+    None
+):
+    original = _snapshot()
+    keys = _opened(original)
+    tests = FrozenList(_test(original, name) for name in TESTED)
+    before = keys.analysis.static_unit_keys(tests)
+    shadowed = _snapshot(("pkg/calc/__init__.py", ""))
+    branched = replace(keys, application=FakeApplication(snapshot=shadowed))
+    refreshed = branched.refreshed()
+    assert isinstance(refreshed, Keys)
+    after = refreshed.analysis.static_unit_keys(tests)
+    assert after == _opened(shadowed).analysis.static_unit_keys(tests)
+    assert all(entry(after, test) != key for test, key in before.items())
+    assert keys.analysis.static_unit_keys(tests) == before
 
 
 def test_a_shadowing_file_was_an_absent_import_probe() -> None:

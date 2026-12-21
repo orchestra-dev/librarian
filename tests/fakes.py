@@ -4,7 +4,7 @@ from enum import Enum
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from typing import Final, final, override
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
 from std.collections import (
@@ -40,6 +40,7 @@ from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
 from librarian.core.outcomes import agreed
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
+from librarian.core.scip import resolved_contents
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
@@ -64,6 +65,7 @@ from librarian.core.tree import (
 from librarian.shell.application import Notification
 from librarian.shell.infrastructure.index import (
     NO_ENVIRONMENT,
+    IndexView,
     PythonEnvironment,
 )
 from librarian.shell.infrastructure.notes import OutcomeValues
@@ -91,7 +93,7 @@ lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Since
-lazy from librarian.core.scip import IndexContents, IndexMeta
+lazy from librarian.core.scip import IndexContents, IndexInput, IndexMeta
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
@@ -726,12 +728,12 @@ class FakeGraph:
         )
 
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexContents]
+        self, stamp: str, *, contents: Callable[[], IndexInput]
     ) -> bool:
         if self._stamp == stamp:
             return False
         self._stamp = stamp
-        self._edges = contents().edges
+        self._edges = resolved_contents(contents()).edges
         return True
 
     def stale(
@@ -745,7 +747,9 @@ class FakeGraph:
         *,
         read: Iterable[ReadFile],
         collection: PytestDiscovery,
+        untracked: OrderedSet[str],
     ) -> SyncReport:
+        _ = untracked
         self._collection = collection
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(
@@ -953,7 +957,10 @@ class FakeGraph:
         return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
-def fixture_environment(_root: Path, /) -> PythonEnvironment:
+def fixture_environment(
+    _root: Path, /, *, plan: IndexPlan
+) -> PythonEnvironment:
+    _ = plan
     return NO_ENVIRONMENT
 
 
@@ -961,7 +968,7 @@ def fixture_environment(_root: Path, /) -> PythonEnvironment:
 @record
 class RecordedIndex:
     data: bytes
-    dependency_environment = staticmethod(fixture_environment)
+    prepare = staticmethod(fixture_environment)
 
     def index(
         self, _root: Path, /, *, output: Path, **_options: object
@@ -990,16 +997,18 @@ class FakeIndex:
     stamped: str = INDEX_STAMP
     failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
-    mounted: FrozenOrderedDict[str, str] = field(
-        default_factory=FrozenOrderedDict
-    )
+    mounted: FrozenList[Dependency] = field(default_factory=FrozenList)
     indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
 
-    def stamp(self) -> str:
-        return self.stamped
+    def view(self) -> IndexView:
+        return IndexView(
+            stamp=self.stamped,
+            dependencies=self.mounted,
+            load=self.contents,
+        )
 
-    def mounts(self) -> FrozenOrderedDict[str, str]:
-        return self.mounted
+    def mounted_dependencies(self) -> Iterator[Dependency]:
+        return iter(self.mounted)
 
     def dependency_indexes(
         self, dependencies: Iterable[Dependency], /

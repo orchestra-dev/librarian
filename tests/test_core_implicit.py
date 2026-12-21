@@ -39,6 +39,7 @@ from librarian.core.scip import (
     Names,
     Occurrence,
     Ownership,
+    Receivers,
     Resolved,
     ScipPath,
     Target,
@@ -46,13 +47,17 @@ from librarian.core.scip import (
     declared_types,
     dispatched,
     implemented,
+    implicit_query,
     module_name,
     names_of,
     of_refs,
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId
-from librarian.shell.infrastructure.index import WireDispatch, wire_dispatch
+from librarian.shell.index_wire import (
+    WireDispatch,
+    wire_dispatch,
+)
 from tests.support import class_named, function_named, repo_path, symbols
 
 
@@ -169,11 +174,11 @@ LOCAL: Final = span(9, 12, 15)
 
 
 def target(name: str) -> Target:
-    return Target(symbol=function_named(f"a.py::{name}"), owner=Ownership.EXACT)
+    return Target.of(function_named(f"a.py::{name}"), owner=Ownership.EXACT)
 
 
 def class_target(name: str) -> Target:
-    return Target(symbol=class_named(f"a.py::{name}"), owner=Ownership.EXACT)
+    return Target.of(class_named(f"a.py::{name}"), owner=Ownership.EXACT)
 
 
 CLASSES: Final = Classes(
@@ -218,9 +223,12 @@ def ids(
         defined=FrozenOrderedDict(),
         referenced=FrozenOrderedDict(((CALLEE, callee), (LOCAL, "local 0"))),
     )
+    query = implicit_query(call, names=names)
+    if query is None:
+        return FrozenList()
     return FrozenList(
         each.id
-        for each in implemented(call, names=names, types=types, classes=CLASSES)
+        for each in implemented(query, types=types, classes=CLASSES).targets
     )
 
 
@@ -575,8 +583,12 @@ def dispatched_ids(
     return FrozenList(
         found.id
         for found in dispatched(
-            member, receivers=FrozenOrderedSet(receivers), classes=UNION_CLASSES
-        )
+            member,
+            receivers=Receivers(
+                names=FrozenOrderedSet(receivers), reads=FrozenOrderedSet()
+            ),
+            classes=UNION_CLASSES,
+        ).targets
     )
 
 
@@ -609,7 +621,7 @@ def test_an_alias_expands_to_the_classes_it_names() -> None:
     assert types.classes(
         of_refs(HOOK, "src.pkg.Site", FUNCTION, "src.pkg.Other"),
         classes=UNION_CLASSES,
-    ) == FrozenOrderedSet((HOOK, GATE, QUIET))
+    ).names == FrozenOrderedSet((HOOK, GATE, QUIET))
 
 
 @pytest.mark.parametrize(
@@ -631,9 +643,9 @@ def test_a_receiver_takes_the_classes_its_declared_type_names(
         aliases=FrozenOrderedDict((("src.pkg.Site", resolved(GATE, QUIET)),)),
         returns=FrozenOrderedDict(),
     )
-    assert types.classes_of(symbol, classes=UNION_CLASSES) == FrozenOrderedSet(
-        classes
-    )
+    assert types.classes_of(
+        symbol, classes=UNION_CLASSES
+    ).names == FrozenOrderedSet(classes)
 
 
 def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
@@ -682,9 +694,9 @@ def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
         declared_at(PARAMETER, TypeRef(name=ANNOTATION, text="Base"))
     )
     return FrozenList(
-        types_of(found, FrozenList(occurrences), CLASSES).classes_of(
-            "build().(a)", classes=CLASSES
-        )
+        types_of(found, FrozenList(occurrences), CLASSES)
+        .classes_of("build().(a)", classes=CLASSES)
+        .names
     )
 
 
@@ -787,7 +799,7 @@ def iterated(declared: DeclaredType, form: str) -> OrderedSet[str]:
         occurrence_at(ITERABLE, "f().(items)", 0),
     )
     types = types_of(found, FrozenList(occurrences), UNION_CLASSES)
-    return types.classes_of("local 0 a.py", classes=UNION_CLASSES)
+    return types.classes_of("local 0 a.py", classes=UNION_CLASSES).names
 
 
 def test_a_local_name_takes_the_type_declared_in_its_own_file() -> None:
@@ -809,7 +821,7 @@ def test_a_local_name_takes_the_type_declared_in_its_own_file() -> None:
         FrozenList((found, names) for names in files), classes=UNION_CLASSES
     )
     assert FrozenList(
-        types.classes_of(names.symbol_at(ITERABLE), classes=UNION_CLASSES)
+        types.classes_of(names.symbol_at(ITERABLE), classes=UNION_CLASSES).names
         for names in files
     ) == FrozenList((FrozenOrderedSet((HOOK,)), FrozenOrderedSet((GATE,))))
 
@@ -853,7 +865,7 @@ def test_a_variable_over_a_call_takes_the_element_type_it_returns() -> None:
         occurrence_at(ITERABLE, FUNCTION, 0),
     )
     types = types_of(found, FrozenList(occurrences), UNION_CLASSES)
-    assert types.classes_of("local 0 a.py", classes=UNION_CLASSES) == (
+    assert types.classes_of("local 0 a.py", classes=UNION_CLASSES).names == (
         FrozenOrderedSet((HOOK,))
     )
 
@@ -913,7 +925,7 @@ def assigned(callee: str, returned: str) -> OrderedSet[str]:
         occurrence_at(RETURN, returned, 0),
     )
     types = types_of(found, FrozenList(occurrences), UNION_CLASSES)
-    return types.classes_of("local 0 a.py", classes=UNION_CLASSES)
+    return types.classes_of("local 0 a.py", classes=UNION_CLASSES).names
 
 
 @pytest.mark.parametrize(
@@ -964,7 +976,7 @@ def generic_iteration(variable: Span) -> OrderedSet[str]:
     )
     return types.classes_of(
         names.defined.get(variable, ""), classes=UNION_CLASSES
-    )
+    ).names
 
 
 def test_a_variable_over_a_generic_alias_takes_the_element_it_holds() -> None:
@@ -1103,9 +1115,9 @@ def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
     types = types_of(
         dispatch_of(CONTAINERS), container_occurrences(), UNION_CLASSES
     )
-    assert types.classes_of(f"f().({variable})", classes=UNION_CLASSES) == (
-        FrozenOrderedSet(classes)
-    )
+    assert types.classes_of(
+        f"f().({variable})", classes=UNION_CLASSES
+    ).names == (FrozenOrderedSet(classes))
 
 
 def test_a_dispatch_reads_back_as_it_was_written() -> None:

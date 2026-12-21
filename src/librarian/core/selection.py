@@ -592,8 +592,17 @@ def import_graph(
     imports: OrderedSequence[FileImport], *, tree: FileTree
 ) -> ImportGraph:
     edges = FrozenList(import_edges(imports, tree=tree, files=tree_files(tree)))
+    return resolved_imports(edges, bindings=imports, tree=tree)
+
+
+def resolved_imports(
+    edges: OrderedSequence[tuple[SymbolId, RepoPath]],
+    *,
+    bindings: Iterable[FileImport],
+    tree: FileTree,
+) -> ImportGraph:
     return ImportGraph(
-        reexports=_reexports(imports, tree=tree),
+        reexports=_reexports(bindings, tree=tree),
         imports=FrozenOrderedDict(imports_by_path(edges)),
         importers=FrozenOrderedDict.of(
             group((target, owner) for owner, target in edges)

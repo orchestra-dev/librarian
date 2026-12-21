@@ -9,9 +9,9 @@ lazy from collections.abc import Iterator
 import pytest
 from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
-from std.files import write_bytes
+from std.files import write
 from std.record import record
-from std.result import Err
+from std.result import raised
 lazy from std.collections import OrderedMapping
 
 from librarian.shell.runtime import run
@@ -149,11 +149,7 @@ class Results:
             if exitstatus in FINISHED
             else f"pytest exited {exitstatus}",
         )
-        if isinstance(
-            written := run(write_bytes(self.target, RESULTS.dump_json(suite))),
-            Err,
-        ):
-            raise written.error
+        raised(run(RESULTS.dump_json(suite) >> write(bytes) >> self.target))
 
 
 def pytest_configure(config: pytest.Config) -> None:

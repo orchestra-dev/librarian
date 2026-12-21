@@ -16,7 +16,7 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.lockfiles import DistributionFile, distribution_name
 from librarian.core.packages import PackageName
-from librarian.core.scip import Document, IndexMeta, ScipPath
+from librarian.core.scip import DocumentVersion, IndexMeta, ScipPath
 from librarian.core.tree import (
     DEPENDENCIES,
     SEPARATOR,
@@ -183,13 +183,19 @@ def dependencies(
 
 
 def mounted(
-    documents: OrderedSequence[Document], *, dependency: Dependency
-) -> OrderedSequence[Document]:
+    versions: OrderedSequence[DocumentVersion], *, dependency: Dependency
+) -> OrderedSequence[DocumentVersion]:
     return FrozenList(
         replace(
-            doc, relative_path=ScipPath(dependency.mounted(doc.relative_path))
+            version,
+            document=replace(
+                version.document,
+                relative_path=ScipPath(
+                    dependency.mounted(version.document.relative_path)
+                ),
+            ),
         )
-        for doc in documents
+        for version in versions
     )
 
 

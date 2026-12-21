@@ -8,7 +8,6 @@ from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
 lazy from re import Match
 
-from std.codec import json, toml
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -16,6 +15,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+lazy from std.codec import JsonValue, TomlValue
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
@@ -53,7 +53,7 @@ LOCKFILES: Final = FrozenOrderedDict[str, Ecosystem]((
     ("package-lock.json", Ecosystem.NPM),
 ))
 
-type ConfigValue = toml.Value | json.Value
+type ConfigValue = TomlValue | JsonValue
 
 
 @final

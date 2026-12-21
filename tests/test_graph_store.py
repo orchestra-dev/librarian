@@ -1,8 +1,10 @@
+from dataclasses import replace
 from functools import partial
 from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
+import pytest
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -23,11 +25,15 @@ from librarian.core.packages import (
     PackageName,
 )
 from librarian.core.recordings import Recording
+from librarian.core.resync import SyncedFilePath, resync_paths
 from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
+from librarian.core.sync import read_files
 from librarian.core.tree import FileTree, file_tree
 from librarian.shell.application import affected, share
+from librarian.shell.history_objects import HistoryError
+from librarian.shell.infrastructure.shared.database import connect
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
@@ -208,9 +214,82 @@ def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
         graph, FrozenOrderedDict((*sources.items(), ("caller.py", edited)))
     )
     assert not graph.is_exact(REPORT)
-    _ = stored(graph, sources)
+    assert stored(graph, sources).parsed == 0
     assert graph.is_exact(REPORT)
     assert REPORT in FrozenList(edge.src for edge in graph.edges_to(TOTAL))
+
+
+def test_rebuilding_the_working_database_projects_existing_nodes(
+    tmp_path: Path,
+) -> None:
+    files = fixtures_files()
+    before = _indexed(tmp_path, files)
+    expected = before.synced()
+    edges = before.symbol_edges()
+    imports = before.file_imports(NO_PACKAGES)
+    symbols_before = before.stored_symbols()
+    mentions = before.mentions()
+    before.path.unlink()
+    restored = GraphStore.open(tmp_path / "graph.db")
+    assert restored.load_index(RECORDED_STAMP, contents=_no_contents)
+    assert stored(restored, repo_sources(files)).parsed == 0
+    assert restored.synced() == expected
+    assert restored.symbol_edges() == edges
+    assert restored.file_imports(NO_PACKAGES) == imports
+    assert restored.stored_symbols() == symbols_before
+    assert restored.mentions() == mentions
+
+
+def test_a_move_rebinds_symbols_and_a_return_reuses_the_old_path(
+    tmp_path: Path,
+) -> None:
+    source = b'def f(): return "example.json"\n'
+    first = FrozenOrderedDict[str, bytes]((("old.py", source),))
+    graph = _store(tmp_path / "graph.db", first)
+    moved = FrozenOrderedDict[str, bytes]((("new.py", source),))
+    assert stored(graph, moved).parsed == 1
+    assert symbol("new.py::f") in graph.mentions().literals
+    assert symbol("old.py::f") not in graph.mentions().literals
+    assert stored(graph, first).parsed == 0
+    assert symbol("old.py::f") in graph.mentions().literals
+    assert symbol("new.py::f") not in graph.mentions().literals
+
+
+def test_untracked_parses_stay_in_the_working_database(tmp_path: Path) -> None:
+    sources = FrozenOrderedDict[str, bytes]((("a.py", b"def f(): return 1\n"),))
+    graph = GraphStore.open(tmp_path / "graph.db")
+    current = present(sources)
+    _ = graph.store(
+        current,
+        read=read_files(current, contents=sources),
+        untracked=FrozenOrderedSet(sources),
+    )
+    name = symbol("a.py::f")
+    assert name in graph.symbols_by_id((name,))
+    graph.path.unlink()
+    reopened = GraphStore.open(tmp_path / "graph.db")
+    assert stored(reopened, sources).parsed == 1
+
+
+def test_a_damaged_node_cannot_replace_the_current_edges(
+    tmp_path: Path,
+) -> None:
+    graph = _indexed(tmp_path, billing_files())
+    original = graph.synced()
+    assert graph.load_index("empty", contents=_no_contents)
+    with connect(graph.nodes) as db:
+        _ = db.execute(
+            "UPDATE history_objects SET data = ? WHERE id = ?",
+            (
+                b"damaged",
+                entry(original.resolutions, SyncedFilePath("caller.py")),
+            ),
+        )
+    with pytest.raises(HistoryError, match="Damaged"):
+        _ = graph.load_index(RECORDED_STAMP, contents=_no_contents)
+    assert graph.synced().index == "empty"
+    assert CALLS not in graph.edges_from(REPORT)
+    assert CALLS not in graph.edges_to(TOTAL)
 
 
 def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
@@ -221,6 +300,39 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(REPORT)
+
+
+def test_retargeting_an_unchanged_caller_replaces_both_directions(
+    tmp_path: Path,
+) -> None:
+    files = billing_files()
+    graph = _indexed(tmp_path, files)
+    before = graph.synced()
+    original = recorded_contents(files, repo_sources(files))
+    redirected = replace(CALLS, dst=AMOUNT)
+
+    def changed() -> IndexContents:
+        return replace(
+            original,
+            edges=FrozenList(
+                redirected if edge == CALLS else edge for edge in original.edges
+            ),
+        )
+
+    assert graph.load_index("redirected", contents=changed)
+    assert stored(graph, repo_sources(files)).parsed == 0
+    after = graph.synced()
+    assert after.files == before.files
+    assert after.projection != before.projection
+    assert resync_paths(before, after=after) == FrozenOrderedSet((REPORT.path,))
+    assert graph.edges_from(REPORT) == FrozenList((redirected,))
+    assert redirected in graph.edges_to(AMOUNT)
+    assert CALLS not in graph.edges_to(TOTAL)
+    assert graph.load_index(RECORDED_STAMP, contents=_no_contents)
+    assert stored(graph, repo_sources(files)).parsed == 0
+    assert graph.synced() == before
+    assert graph.edges_from(REPORT) == FrozenList((CALLS,))
+    assert redirected not in graph.edges_to(AMOUNT)
 
 
 def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
@@ -507,6 +619,6 @@ def test_a_plugin_registration_relinks_hooks_and_fixtures_on_refresh(
     assert FrozenOrderedSet(
         edge.src for edge in graph.edges_to(fixture)
     ) == FrozenOrderedSet((symbol("test_x.py::test_a"),))
-    _ = stored(graph, sources)
+    assert stored(graph, sources).parsed == 0
     assert not graph.edges_to(hook)
     assert not graph.edges_to(fixture)

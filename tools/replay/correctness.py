@@ -1,5 +1,4 @@
 from asyncio import to_thread
-from functools import partial
 from pathlib import Path
 from shutil import copytree, ignore_patterns
 from sys import executable, stdout
@@ -16,9 +15,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import effect, threaded
+from std.effect import effect
+from std.files import ensured_directory, read, unlinked, write
 from std.record import record
-from std.result import Ok, value
+from std.result import Ok, raised, value
 
 from librarian.core.holds import Commit
 from librarian.core.units import TestCase
@@ -135,16 +135,14 @@ async def _edit(tree: Path, edit: Edit) -> None:
     target = tree / edit.path
     match edit.text:
         case None:
-            await to_thread(target.unlink)
+            raised(await (target >> unlinked))
         case text:
-            await to_thread(target.parent.mkdir, parents=True, exist_ok=True)
-            _ = await to_thread(target.write_text, text, encoding="utf-8")
+            raised(await (target.parent >> ensured_directory))
+            raised(await (text >> write(str) >> target))
 
 
 def _read(tree: Path, relative: Path) -> str:
-    return value(
-        run(threaded(partial((tree / relative).read_text, encoding="utf-8")))
-    )
+    return raised(run((tree / relative) >> read(str)))
 
 
 def _revisions(
@@ -544,8 +542,7 @@ def _runner_expected(steps: OrderedMapping[str, Replayed]) -> bool:
 
 
 def main(project: Path) -> int:
-    with temporary_replay(project) as directory:
-        root = Path(directory)
+    with temporary_replay(project) as root:
         _ = stdout.write(
             f"Fixture {FIXTURE} at working tree, Python {executable}\n"
         )

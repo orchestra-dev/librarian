@@ -31,7 +31,6 @@ from librarian.core.implicit import (
     Conversion,
     DeclaredType,
     Dispatch,
-    Dunder,
     Element,
     Elements,
     ImplicitCall,
@@ -48,11 +47,11 @@ from librarian.core.implicit import (
 from librarian.core.languages import Grammar, spec_for
 from librarian.core.symbols import (
     Alias,
-    Class,
     Declaration,
     Position,
     Span,
     SymbolId,
+    SymbolKind,
     TopLevel,
     body_of,
     body_spans,
@@ -60,6 +59,7 @@ from librarian.core.symbols import (
     extract,
     import_lines,
     innermost,
+    kind_of,
     signature_of,
 )
 from librarian.core.tree import RepoPath, parse_path
@@ -298,24 +298,23 @@ class Ownership(Enum):
 @final
 @record
 class Target:
-    symbol: Declaration | TopLevel
+    id: SymbolId
+    kind: EdgeKind
     owner: Ownership
+    category: SymbolKind
+
+    @classmethod
+    def of(cls, symbol: Declaration | TopLevel, *, owner: Ownership) -> Target:
+        return cls(
+            id=symbol.id,
+            kind=kind_for_target(symbol),
+            owner=owner,
+            category=kind_of(symbol),
+        )
 
     @property
-    def own(self) -> bool:
-        return self.owner is Ownership.EXACT
-
-    @property
-    def id(self) -> SymbolId:
-        return self.symbol.id
-
-    @property
-    def is_class(self) -> bool:
-        match self.symbol:
-            case Class():
-                return True
-            case _:
-                return False
+    def reference(self) -> EdgeKind:
+        return self.kind if self.owner is Ownership.EXACT else EdgeKind.MEMBER
 
 
 @final
@@ -892,24 +891,10 @@ def exact_symbols(
     return FrozenList(symbol.id for symbol in symbols if symbol in known)
 
 
-def _containers(
-    documents: OrderedSequence[Document],
-    *,
-    snapshots: OrderedMapping[str, Snapshot],
-) -> OrderedMapping[str, Container]:
-    return FrozenOrderedDict(
-        (doc.relative_path, container)
-        for doc in documents
-        if (snap := _indexed(doc.relative_path, snapshots=snapshots))
-        is not None
-        and (container := _container(snap)) is not None
-    )
-
-
-def _indexed(
-    path: str, *, snapshots: OrderedMapping[str, Snapshot]
-) -> Snapshot | None:
-    return snapshots.get(path) if spec_for(path) is not None else None
+def container_for(snapshot: Snapshot | None) -> Container | None:
+    if snapshot is None or spec_for(str(snapshot.path)) is None:
+        return None
+    return _container(snapshot)
 
 
 def _blocks(
@@ -957,14 +942,14 @@ def _toplevel(symbols: OrderedSequence[Symbol]) -> TopLevel | None:
 
 def _definition_target(container: Container, *, found: Occurrence) -> Target:
     if found.start == found.end:
-        return Target(symbol=container.toplevel, owner=Ownership.EXACT)
+        return Target.of(container.toplevel, owner=Ownership.EXACT)
     named = container.named.get(found.start)
     if named is not None:
-        return Target(symbol=named, owner=Ownership.EXACT)
+        return Target.of(named, owner=Ownership.EXACT)
     owner = innermost(
         container.declarations_at(found.start), position=found.start
     )
-    return Target(symbol=owner or container.toplevel, owner=Ownership.ENCLOSING)
+    return Target.of(owner or container.toplevel, owner=Ownership.ENCLOSING)
 
 
 def _is_named_definition(found: Occurrence) -> bool:
@@ -986,72 +971,75 @@ def _alias_at(container: Container, *, found: Occurrence) -> Alias | None:
             return None
 
 
-def _aliases(
-    documents: OrderedSequence[Document],
-    *,
-    containers: OrderedMapping[str, Container],
-) -> OrderedMapping[tuple[str, str], Target]:
-    return FrozenOrderedDict(
-        (
-            (found.symbol, alias.id.name),
-            Target(symbol=alias, owner=Ownership.EXACT),
-        )
-        for doc in documents
-        if (container := containers.get(doc.relative_path)) is not None
-        for found in doc.occurrences
-        if (alias := _alias_at(container, found=found)) is not None
+@final
+@record
+class ModuleAlias:
+    symbol: str
+    target: Target
+
+
+@final
+@record
+class Bindings:
+    defined: FrozenOrderedDict[str, Target] = FrozenOrderedDict()
+    aliases: FrozenList[ModuleAlias] = FrozenList()
+    implementations: FrozenList[Implementation] = FrozenList()
+
+    def structural(
+        self, shared: OrderedSet[str]
+    ) -> Iterator[tuple[str, Target]]:
+        for key, target in self.defined.items():
+            if (
+                key in shared
+                or target.category is SymbolKind.CLASS
+                or METHOD.search(key)
+                or RUST_TRAIT_IMPL.search(key)
+            ):
+                yield key, target
+
+
+def bindings(doc: Document, *, container: Container | None) -> Bindings:
+    return Bindings(
+        defined=FrozenOrderedDict(
+            (found.symbol, _definition_target(container, found=found))
+            for found in doc.occurrences
+            if container is not None and _is_named_definition(found)
+        ),
+        aliases=FrozenList(
+            ModuleAlias(
+                symbol=found.symbol,
+                target=Target.of(alias, owner=Ownership.EXACT),
+            )
+            for found in doc.occurrences
+            if container is not None
+            and (alias := _alias_at(container, found=found)) is not None
+        ),
+        implementations=doc.implementations,
     )
 
 
-def _defined(
-    documents: OrderedSequence[Document],
-    *,
-    containers: OrderedMapping[str, Container],
-) -> OrderedMapping[str, Target]:
-    return FrozenOrderedDict(
-        (found.symbol, _definition_target(container, found=found))
-        for doc in documents
-        if (container := containers.get(doc.relative_path)) is not None
-        for found in doc.occurrences
-        if _is_named_definition(found)
-    )
-
-
-def _declared_implementations(
-    documents: OrderedSequence[Document],
-    *,
-    defined: OrderedMapping[str, Target],
-) -> OrderedSequence[tuple[Target, Target]]:
-    return FrozenList(
-        (implementer, implemented)
-        for doc in documents
-        for pair in doc.implementations
-        if (implementer := defined.get(pair.implementer)) is not None
-        and (implemented := defined.get(pair.implemented)) is not None
-    )
-
-
-def _rust_implementations(
-    defined: OrderedMapping[str, Target],
-) -> OrderedSequence[tuple[Target, Target]]:
+def rust_implementations(
+    symbols: OrderedSequence[str],
+) -> Iterator[Implementation]:
     methods = group(
         FrozenList(
             (match.groups(), symbol)
-            for symbol in defined
+            for symbol in symbols
             if (match := METHOD.search(symbol)) is not None
         )
     )
-    return FrozenList(
-        (implementer, implemented)
-        for symbol, implementer in defined.items()
+    return (
+        Implementation(implementer=symbol, implemented=target)
+        for symbol in symbols
         if (match := RUST_TRAIT_IMPL.search(symbol)) is not None
         for target in methods.get(match.groups(), ())
-        if (implemented := defined.get(target)) is not None
     )
 
 
 def _implementation_edges(
-    pairs: OrderedSequence[tuple[Target, Target]],
+    pairs: Iterable[Implementation],
+    *,
+    defined: OrderedMapping[str, Target],
 ) -> OrderedSequence[Edge]:
     return FrozenList(
         Edge(
@@ -1060,37 +1048,71 @@ def _implementation_edges(
             kind=EdgeKind.IMPLEMENTS,
             path=implementer.id.path,
         )
-        for implementer, implemented in pairs
+        for pair in pairs
+        if (implementer := defined.get(pair.implementer)) is not None
+        and (implemented := defined.get(pair.implemented)) is not None
     )
 
 
-def _reference_kind(target: Target) -> EdgeKind:
-    if not target.own:
-        return EdgeKind.MEMBER
-    return kind_for_target(target.symbol)
+@final
+@record
+class Reference:
+    symbol: str
+    alias: str | None
 
 
 @final
 @record
 class Referable:
-    defined: FrozenOrderedDict[str, Target]
+    classes: Classes
     aliases: FrozenOrderedDict[tuple[str, str], Target]
+    implementations: FrozenList[Edge]
 
-    def target(
-        self, found: Occurrence, *, names: OrderedMapping[Span, str]
-    ) -> Target | None:
-        if not found.names_module:
-            return self.defined.get(found.symbol)
-        match names.get(Span(start=found.start, end=found.end)):
-            case None:
-                return None
-            case name:
-                return self.aliases.get((found.symbol, name))
+    @classmethod
+    def of(cls, documents: OrderedSequence[Bindings]) -> Referable:
+        defined = FrozenOrderedDict(
+            pair for doc in documents for pair in doc.defined.items()
+        )
+        relationships = FrozenList(
+            pair for doc in documents for pair in doc.implementations
+        )
+        return cls(
+            classes=Classes(
+                defined=defined,
+                bases=FrozenOrderedDict.of(
+                    group(
+                        (pair.implementer, pair.implemented)
+                        for pair in relationships
+                    )
+                ),
+            ),
+            aliases=FrozenOrderedDict(
+                ((alias.symbol, alias.target.id.name), alias.target)
+                for doc in documents
+                for alias in doc.aliases
+            ),
+            implementations=FrozenList(
+                _implementation_edges(
+                    chain(
+                        relationships, rust_implementations(FrozenList(defined))
+                    ),
+                    defined=defined,
+                )
+            ),
+        )
+
+    def target(self, ref: Reference) -> Target | None:
+        if ref.alias is not None:
+            return self.aliases.get((ref.symbol, ref.alias))
+        return self.classes.defined.get(ref.symbol)
 
 
 def _is_reference(found: Occurrence, *, imports: OrderedSet[int]) -> bool:
     return not (
-        found.is_definition or found.is_import or found.start.line in imports
+        found.is_definition
+        or found.is_import
+        or found.start.line in imports
+        or (found.symbol.startswith(LOCAL) and not found.names_module)
     )
 
 
@@ -1105,39 +1127,21 @@ def _references(
     )
 
 
-def _reference_edges(
-    documents: OrderedSequence[Document],
-    *,
-    containers: OrderedMapping[str, Container],
-    referable: Referable,
-) -> FrozenList[Edge]:
-    return FrozenList(
-        chain.from_iterable(
-            _document_reference_edges(
-                doc, container=container, referable=referable
-            )
-            for doc in documents
-            if (container := containers.get(doc.relative_path)) is not None
-        )
-    )
-
-
-def _document_reference_edges(
-    doc: Document, *, container: Container, referable: Referable
-) -> OrderedSequence[Edge]:
+def _direct(doc: Document, *, container: Container) -> Iterator[Use]:
     names = _spelled(container.snapshot)
-    return FrozenList(
-        Edge(
-            src=owner,
-            dst=target.id,
-            kind=_reference_kind(target),
-            path=container.path,
-            site=container.site(found.start),
+    for found in _references(doc, container=container):
+        alias = (
+            names.get(Span(start=found.start, end=found.end))
+            if found.names_module
+            else None
         )
-        for found in _references(doc, container=container)
-        if (target := referable.target(found, names=names)) is not None
-        for owner in container.owners(found.start)
-    )
+        if found.names_module and alias is None:
+            continue
+        yield _use(
+            container,
+            at=found.start,
+            query=Reference(symbol=found.symbol, alias=alias),
+        )
 
 
 def _spelled(snap: Snapshot) -> OrderedMapping[Span, str]:
@@ -1208,58 +1212,39 @@ class Classes:
             FrozenOrderedSet[str](),
         )
 
-    def member(self, cls: str, *, descriptor: str) -> Target | None:
-        return next(
+    def member(self, cls: str, *, descriptors: OrderedSequence[str]) -> Search:
+        lineage = self.lineage(cls)
+        keys = FrozenList(
+            f"{ancestor}{descriptor}"
+            for descriptor in descriptors
+            for ancestor in lineage
+        )
+        target = next(
             (
-                target
-                for ancestor in self.lineage(cls)
-                if (target := self.defined.get(f"{ancestor}{descriptor}"))
-                is not None
+                found
+                for key in keys
+                if (found := self.defined.get(key)) is not None
             ),
             None,
         )
+        return Search(
+            reads=FrozenOrderedSet(chain(lineage, keys)),
+            targets=FrozenList((target,) if target is not None else ()),
+        )
 
-    def implementation(self, cls: str, *, dunder: Dunder) -> Target | None:
-        return self.member(cls, descriptor=dunder.descriptor)
-
-    def rendering(self, cls: str, *, rendering: Rendering) -> Target | None:
-        return next(
-            (
-                target
-                for dunder in rendering.lookup
-                if (target := self.implementation(cls, dunder=dunder))
-                is not None
-            ),
-            None,
+    def names(self) -> Iterator[str]:
+        return (
+            key for key in self.defined if self.constructed(key) is not None
         )
 
     def constructed(self, symbol: str) -> str | None:
         target = self.defined.get(symbol)
-        if target is None or not target.is_class:
+        if target is None or target.category is not SymbolKind.CLASS:
             return None
         return symbol
 
 
-def _classes(
-    documents: OrderedSequence[Document],
-    *,
-    defined: OrderedMapping[str, Target],
-) -> Classes:
-    return Classes(
-        defined=FrozenOrderedDict.of(defined),
-        bases=FrozenOrderedDict.of(
-            group(
-                FrozenList(
-                    (pair.implementer, pair.implemented)
-                    for doc in documents
-                    for pair in doc.implementations
-                )
-            )
-        ),
-    )
-
-
-def _scoped(found: Occurrence, *, path: str) -> str:
+def scoped(found: Occurrence, *, path: str) -> str:
     if found.symbol.startswith(LOCAL):
         return f"{found.symbol} {path}"
     return found.symbol
@@ -1274,7 +1259,7 @@ def _spans(doc: Document, *, role: OccurrenceRole) -> OrderedMapping[Span, str]:
     return FrozenOrderedDict(
         (
             Span(start=found.start, end=found.end),
-            _scoped(found, path=doc.relative_path),
+            scoped(found, path=doc.relative_path),
         )
         for found in doc.occurrences
         if found.is_definition == (role is OccurrenceRole.DEFINITION)
@@ -1408,6 +1393,17 @@ def _reach(start: Resolved, *, types: Types, seen: OrderedSet[Ref]) -> Walk:
     )
 
 
+def _origin(ref: Ref) -> str:
+    return ref if isinstance(ref, str) else _origin(ref.of)
+
+
+@final
+@record
+class Receivers:
+    names: FrozenOrderedSet[str]
+    reads: FrozenOrderedSet[str]
+
+
 @final
 @record
 class Types:
@@ -1418,32 +1414,41 @@ class Types:
     def standing_for(self, key: str) -> Resolved:
         return self.aliases.get(key, self.returns.get(key, UNDECLARED))
 
-    def classes(self, start: Resolved, *, classes: Classes) -> OrderedSet[str]:
-        return FrozenOrderedSet(
-            cls
-            for each in _reach(start, types=self, seen=FrozenOrderedSet()).order
-            for member in each.members
-            if isinstance(member, str)
-            and (cls := classes.constructed(member)) is not None
+    def classes(self, start: Resolved, *, classes: Classes) -> Receivers:
+        walk = _reach(start, types=self, seen=FrozenOrderedSet())
+        return Receivers(
+            names=FrozenOrderedSet(
+                cls
+                for each in walk.order
+                for member in each.members
+                if isinstance(member, str)
+                and (cls := classes.constructed(member)) is not None
+            ),
+            reads=FrozenOrderedSet(map(_origin, walk.seen)),
         )
 
-    def classes_of(self, symbol: str, *, classes: Classes) -> OrderedSet[str]:
+    def classes_of(self, symbol: str, *, classes: Classes) -> Receivers:
         return self.classes(
             of_refs(Of(part=Part.DECLARED, of=symbol)), classes=classes
         )
 
 
-def type_key(ref: TypeRef, *, names: Names, classes: Classes) -> str | None:
+def type_key(
+    ref: TypeRef, *, names: Names, classes: OrderedSet[str]
+) -> str | None:
     symbol = names.named(ref.name)
-    cls = classes.constructed(symbol)
-    if cls is not None:
-        return cls
+    if symbol in classes:
+        return symbol
+    return module_member(symbol, ref=ref)
+
+
+def module_member(symbol: str, *, ref: TypeRef) -> str | None:
     module = module_name(symbol)
     return f"{module}.{ref.text}" if module is not None else None
 
 
 def _type_keys(
-    types: OrderedSequence[TypeRef], *, names: Names, classes: Classes
+    types: OrderedSequence[TypeRef], *, names: Names, classes: OrderedSet[str]
 ) -> OrderedSequence[str]:
     return FrozenList(
         key
@@ -1474,7 +1479,9 @@ def _holds_its_parameter(alias: TypeAlias, *, names: Names) -> bool:
 
 
 def holders(
-    dispatches: OrderedSequence[tuple[Dispatch, Names]], *, classes: Classes
+    dispatches: OrderedSequence[tuple[Dispatch, Names]],
+    *,
+    classes: OrderedSet[str],
 ) -> OrderedSet[str]:
     return FrozenOrderedSet(
         key
@@ -1509,7 +1516,7 @@ def typed_ref(typed: Typed, *, names: Names) -> Ref | None:
 @record
 class Resolver:
     names: Names
-    classes: Classes
+    classes: FrozenOrderedSet[str]
     holding: FrozenOrderedSet[str]
 
     def _holds(self, elements: Elements) -> bool:
@@ -1562,181 +1569,281 @@ class Resolver:
         )
 
 
+@final
+@record
+class Declarations:
+    declared: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+    iterated: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+    aliases: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+    returns: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+
+
+def declarations_of(each: Dispatch, *, resolver: Resolver) -> Declarations:
+    names = resolver.names
+    return Declarations(
+        declared=FrozenOrderedDict(
+            (symbol, resolver.resolved(declared.declared))
+            for declared in each.declared
+            if (symbol := names.defined.get(declared.name)) is not None
+        ),
+        iterated=FrozenOrderedDict(
+            (variable, of_refs(ref))
+            for iteration in each.iterations
+            if (variable := names.defined.get(iteration.variable)) is not None
+            and (ref := typed_ref(iteration.element, names=names)) is not None
+        ),
+        aliases=FrozenOrderedDict(
+            (key, resolver.resolved(alias.aliased))
+            for alias in each.aliases
+            if not alias.parameters
+            and (
+                key := type_key(
+                    alias.alias, names=names, classes=resolver.classes
+                )
+            )
+            is not None
+        ),
+        returns=FrozenOrderedDict(
+            (symbol, resolver.resolved(returned.declared))
+            for returned in each.returns
+            if (symbol := names.defined.get(returned.name)) is not None
+        ),
+    )
+
+
+def combined_types(documents: OrderedSequence[Declarations]) -> Types:
+    return Types(
+        declared=FrozenOrderedDict(
+            chain(
+                (pair for each in documents for pair in each.declared.items()),
+                (pair for each in documents for pair in each.iterated.items()),
+            )
+        ),
+        aliases=FrozenOrderedDict(
+            pair for each in documents for pair in each.aliases.items()
+        ),
+        returns=FrozenOrderedDict(
+            pair for each in documents for pair in each.returns.items()
+        ),
+    )
+
+
 def declared_types(
     dispatches: OrderedSequence[tuple[Dispatch, Names]], *, classes: Classes
 ) -> Types:
-    holding = FrozenOrderedSet(holders(dispatches, classes=classes))
-    resolvers = FrozenList(
-        (
-            each,
-            Resolver(names=names, classes=classes, holding=holding),
-        )
-        for each, names in dispatches
-    )
-    declared: Iterator[tuple[str, Resolved]] = (
-        (symbol, resolver.resolved(declared.declared))
-        for each, resolver in resolvers
-        for declared in each.declared
-        if (symbol := resolver.names.defined.get(declared.name)) is not None
-    )
-    iterated: Iterator[tuple[str, Resolved]] = (
-        (variable, of_refs(ref))
-        for each, resolver in resolvers
-        for iteration in each.iterations
-        if (variable := resolver.names.defined.get(iteration.variable))
-        is not None
-        and (ref := typed_ref(iteration.element, names=resolver.names))
-        is not None
-    )
-    aliases: Iterator[tuple[str, Resolved]] = (
-        (key, resolver.resolved(alias.aliased))
-        for each, resolver in resolvers
-        for alias in each.aliases
-        if not alias.parameters
-        and (
-            key := type_key(alias.alias, names=resolver.names, classes=classes)
-        )
-        is not None
-    )
-    returns: Iterator[tuple[str, Resolved]] = (
-        (symbol, resolver.resolved(returned.declared))
-        for each, resolver in resolvers
-        for returned in each.returns
-        if (symbol := resolver.names.defined.get(returned.name)) is not None
-    )
-    return Types(
-        declared=FrozenOrderedDict(chain(declared, iterated)),
-        aliases=FrozenOrderedDict(aliases),
-        returns=FrozenOrderedDict(returns),
-    )
-
-
-def _constructed(
-    found: Construction, *, names: Names, classes: Classes
-) -> FrozenOrderedSet[str]:
-    cls = classes.constructed(names.symbol_at(found.callee))
-    return FrozenOrderedSet((cls,) if cls is not None else ())
-
-
-def _receiver_classes(
-    receiver: Typed, *, names: Names, types: Types, classes: Classes
-) -> OrderedSet[str]:
-    ref = typed_ref(receiver, names=names)
-    if ref is None:
-        return FrozenOrderedSet()
-    return types.classes(of_refs(ref), classes=classes)
-
-
-def implemented(
-    call: ImplicitCall, *, names: Names, types: Types, classes: Classes
-) -> OrderedSequence[Target]:
-    match call:
-        case Construction():
-            return FrozenList(
-                target
-                for cls in _constructed(call, names=names, classes=classes)
-                for dunder in CONSTRUCTION_DUNDERS
-                if (target := classes.implementation(cls, dunder=dunder))
-                is not None
+    names_of_classes = FrozenOrderedSet(classes.names())
+    holding = FrozenOrderedSet(holders(dispatches, classes=names_of_classes))
+    return combined_types(
+        FrozenList(
+            declarations_of(
+                each,
+                resolver=Resolver(
+                    names=names, classes=names_of_classes, holding=holding
+                ),
             )
-        case Conversion():
-            return FrozenList(
-                target
-                for cls in _receiver_classes(
-                    call.receiver, names=names, types=types, classes=classes
-                )
-                if (target := classes.rendering(cls, rendering=call.rendering))
-                is not None
+            for each, names in dispatches
+        )
+    )
+
+
+@final
+@record
+class Construct:
+    callee: str
+
+
+@final
+@record
+class Render:
+    receiver: Ref
+    rendering: Rendering
+
+
+@final
+@record
+class Attribute:
+    member: str
+    receiver: str
+
+
+type Query = Reference | Construct | Render | Attribute
+
+
+@final
+@record
+class Use:
+    owners: FrozenList[SymbolId]
+    site: Site
+    query: Query
+
+    def edges(self, targets: OrderedSequence[Target]) -> Iterator[Edge]:
+        return (
+            Edge(
+                src=owner,
+                dst=target.id,
+                kind=target.reference
+                if isinstance(self.query, Reference)
+                else target.kind,
+                path=owner.path,
+                site=self.site,
+            )
+            for target in targets
+            for owner in self.owners
+        )
+
+
+def _use(container: Container, *, at: Position, query: Query) -> Use:
+    return Use(
+        owners=FrozenList(container.owners(at)),
+        site=container.site(at),
+        query=query,
+    )
+
+
+def implicit_query(
+    call: ImplicitCall, *, names: Names
+) -> Construct | Render | None:
+    match call:
+        case Construction(callee=callee):
+            return Construct(callee=names.symbol_at(callee))
+        case Conversion(receiver=receiver, rendering=rendering):
+            ref = typed_ref(receiver, names=names)
+            return (
+                Render(receiver=ref, rendering=rendering)
+                if ref is not None
+                else None
             )
         case _:
             assert_never(call)
 
 
+def _typed(container: Container, *, names: Names) -> Iterator[Use]:
+    for call in container.snapshot.implicit:
+        if query := implicit_query(call, names=names):
+            yield _use(container, at=call.at, query=query)
+    for access in container.snapshot.dispatch.accesses:
+        yield _use(
+            container,
+            at=access.member.start,
+            query=Attribute(
+                member=names.symbol_at(access.member),
+                receiver=names.symbol_at(access.receiver),
+            ),
+        )
+
+
+@final
+@record
+class Search:
+    reads: FrozenOrderedSet[str]
+    targets: FrozenList[Target]
+
+    @classmethod
+    def combined(
+        cls, reads: OrderedSet[str], *, searches: Iterable[Search]
+    ) -> Search:
+        found = FrozenList(searches)
+        return cls(
+            reads=FrozenOrderedSet(
+                chain(reads, (key for search in found for key in search.reads))
+            ),
+            targets=FrozenList(
+                target for search in found for target in search.targets
+            ),
+        )
+
+
+def implemented(
+    query: Construct | Render, *, types: Types, classes: Classes
+) -> Search:
+    match query:
+        case Construct(callee=callee):
+            cls = classes.constructed(callee)
+            return Search.combined(
+                FrozenOrderedSet((callee,)),
+                searches=(
+                    classes.member(
+                        cls, descriptors=FrozenList((dunder.descriptor,))
+                    )
+                    for dunder in CONSTRUCTION_DUNDERS
+                    if cls is not None
+                ),
+            )
+        case Render(receiver=receiver, rendering=rendering):
+            receivers = types.classes(of_refs(receiver), classes=classes)
+            descriptors = FrozenList(
+                dunder.descriptor for dunder in rendering.lookup
+            )
+            return Search.combined(
+                receivers.reads,
+                searches=(
+                    classes.member(name, descriptors=descriptors)
+                    for name in receivers.names
+                ),
+            )
+        case _:
+            assert_never(query)
+
+
 def dispatched(
-    member: str, *, receivers: OrderedSet[str], classes: Classes
-) -> OrderedSequence[Target]:
+    member: str, *, receivers: Receivers, classes: Classes
+) -> Search:
     owner, _, descriptor = member.rpartition(CLASS_SUFFIX)
     if not owner or not descriptor:
-        return FrozenList()
-    return FrozenList(
-        target
-        for cls in receivers
-        if (target := _accessed(cls, descriptor=descriptor, classes=classes))
-        is not None
-    )
-
-
-def _accessed(cls: str, *, descriptor: str, classes: Classes) -> Target | None:
+        return Search(reads=FrozenOrderedSet(), targets=FrozenList())
     name = descriptor.removesuffix(METHOD_SUFFIX).removesuffix(FIELD_SUFFIX)
-    spellings = (descriptor, f"{name}{FIELD_SUFFIX}", f"{name}{METHOD_SUFFIX}")
-    return next(
-        (
-            target
-            for spelling in spellings
-            if (target := classes.member(cls, descriptor=spelling)) is not None
+    spellings = FrozenList((
+        descriptor,
+        f"{name}{FIELD_SUFFIX}",
+        f"{name}{METHOD_SUFFIX}",
+    ))
+    return Search.combined(
+        receivers.reads,
+        searches=(
+            classes.member(cls, descriptors=spellings)
+            for cls in receivers.names
         ),
-        None,
     )
 
 
-def _typed_edges(
-    documents: OrderedSequence[Document],
-    *,
-    containers: OrderedMapping[str, Container],
-    classes: Classes,
-) -> FrozenList[Edge]:
-    found = FrozenList(
-        (container, names_of(doc))
-        for doc in documents
-        if (container := containers.get(doc.relative_path)) is not None
-    )
-    types = declared_types(
-        FrozenList(
-            (container.snapshot.dispatch, names) for container, names in found
-        ),
-        classes=classes,
-    )
-    return FrozenList(
-        chain.from_iterable(
-            _document_typed_edges(
-                container, names=names, types=types, classes=classes
-            )
-            for container, names in found
-        )
-    )
+@final
+@record
+class Scope:
+    symbols: Referable
+    types: Types
+
+    def lookup(self, query: Query) -> Search:
+        classes = self.symbols.classes
+        match query:
+            case Reference():
+                target = self.symbols.target(query)
+                return Search(
+                    reads=FrozenOrderedSet((query.symbol,)),
+                    targets=FrozenList((target,) if target is not None else ()),
+                )
+            case Construct() | Render():
+                return implemented(query, types=self.types, classes=classes)
+            case Attribute(member=member, receiver=receiver):
+                return dispatched(
+                    member,
+                    receivers=self.types.classes_of(receiver, classes=classes),
+                    classes=classes,
+                )
+            case _:
+                assert_never(query)
 
 
-def _document_typed_edges(
-    container: Container, *, names: Names, types: Types, classes: Classes
-) -> OrderedSequence[Edge]:
-    implicit = (
-        (call.at, target)
-        for call in container.snapshot.implicit
-        for target in implemented(
-            call, names=names, types=types, classes=classes
-        )
-    )
-    accesses = (
-        (access.member.start, target)
-        for access in container.snapshot.dispatch.accesses
-        for target in dispatched(
-            names.symbol_at(access.member),
-            receivers=types.classes_of(
-                names.symbol_at(access.receiver), classes=classes
-            ),
-            classes=classes,
-        )
-    )
-    return FrozenList(
-        Edge(
-            src=owner,
-            dst=target.id,
-            kind=kind_for_target(target.symbol),
-            path=container.path,
-            site=container.site(at),
-        )
-        for at, target in chain(implicit, accesses)
-        for owner in container.owners(at)
+@final
+@record
+class Queries:
+    direct: FrozenList[Use]
+    typed: FrozenList[Use]
+
+
+def queries(doc: Document, *, container: Container, names: Names) -> Queries:
+    return Queries(
+        direct=FrozenList(_direct(doc, container=container)),
+        typed=FrozenList(_typed(container, names=names)),
     )
 
 
@@ -1744,9 +1851,9 @@ def _kept(edge: Edge) -> bool:
     return edge.src != edge.dst and not edge.src.encloses(edge.dst)
 
 
-def _signature_first(edges: Iterable[Edge]) -> OrderedSequence[Edge]:
-    found = FrozenOrderedSet(edges)
-    return FrozenList(
+def resolved_edges(edges: Iterable[Edge]) -> Iterator[Edge]:
+    found = FrozenOrderedSet(edge for edge in edges if _kept(edge))
+    return (
         edge
         for edge in found
         if edge.site is Site.SIGNATURE
@@ -1767,24 +1874,91 @@ NO_CONTENTS: Final = IndexContents(
 )
 
 
+@final
+@record
+class DocumentVersion:
+    document: Document
+    digest: Digest
+
+
+@final
+@record
+class IndexDocuments:
+    versions: FrozenList[DocumentVersion]
+    meta: IndexMeta
+
+    @property
+    def documents(self) -> OrderedSequence[Document]:
+        return FrozenList(version.document for version in self.versions)
+
+    def contents(self) -> IndexContents:
+        return IndexContents(
+            edges=scip_edges(self.documents, meta=self.meta), meta=self.meta
+        )
+
+
+type IndexInput = IndexDocuments | IndexContents
+
+
+def resolved_contents(source: IndexInput) -> IndexContents:
+    return source.contents() if isinstance(source, IndexDocuments) else source
+
+
+@final
+@record
+class _DocumentUses:
+    dispatch: Dispatch
+    names: Names
+    queries: Queries
+
+
+def _uses(doc: Document, *, container: Container) -> _DocumentUses:
+    names = names_of(doc)
+    return _DocumentUses(
+        dispatch=container.snapshot.dispatch,
+        names=names,
+        queries=queries(doc, container=container, names=names),
+    )
+
+
 def scip_edges(
     documents: OrderedSequence[Document], *, meta: IndexMeta
 ) -> FrozenList[Edge]:
-    containers = _containers(documents, snapshots=meta.snapshots())
-    defined = _defined(documents, containers=containers)
-    classes = _classes(documents, defined=defined)
-    referable = Referable(
-        defined=FrozenOrderedDict.of(defined),
-        aliases=FrozenOrderedDict.of(
-            _aliases(documents, containers=containers)
+    snapshots = meta.snapshots()
+    inputs = FrozenList(
+        (doc, container_for(snapshots.get(doc.relative_path)))
+        for doc in documents
+    )
+    symbols = Referable.of(
+        FrozenList(
+            bindings(doc, container=container) for doc, container in inputs
+        )
+    )
+    found = FrozenList(
+        _uses(doc, container=container)
+        for doc, container in inputs
+        if container is not None
+    )
+    scope = Scope(
+        symbols=symbols,
+        types=declared_types(
+            FrozenList((each.dispatch, each.names) for each in found),
+            classes=symbols.classes,
         ),
     )
-    edges = chain(
-        _implementation_edges(
-            _declared_implementations(documents, defined=defined)
-        ),
-        _implementation_edges(_rust_implementations(defined)),
-        _reference_edges(documents, containers=containers, referable=referable),
-        _typed_edges(documents, containers=containers, classes=classes),
+    uses = chain(
+        (use for each in found for use in each.queries.direct),
+        (use for each in found for use in each.queries.typed),
     )
-    return FrozenList(_signature_first(edge for edge in edges if _kept(edge)))
+    return FrozenList(
+        resolved_edges(
+            chain(
+                symbols.implementations,
+                (
+                    edge
+                    for use in uses
+                    for edge in use.edges(scope.lookup(use.query).targets)
+                ),
+            )
+        )
+    )

@@ -1,0 +1,245 @@
+from itertools import chain
+from operator import attrgetter
+from typing import Final, final
+
+from std.codec import Json
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
+from std.result import raised
+lazy from std.collections import OrderedSequence
+
+from librarian.core.collection import PytestDiscovery
+from librarian.core.declarations import Declarations
+from librarian.core.definition_versions import (
+    Definition,
+    definitions,
+    ordered_edges,
+)
+from librarian.core.digests import Digest
+from librarian.core.keys import Snapshot, without_names
+from librarian.core.lockfiles import Configs
+from librarian.core.packages import DuplicatePackage, package_graph
+from librarian.core.selection import Graph, resolved_imports, tree_files
+from librarian.core.tree import file_tree
+from librarian.shell.history_objects import HistoryError, Object
+lazy from librarian.core.collection import CollectionGlob, CollectionSettings
+lazy from librarian.core.declarations import Misdeclared, Product, Target
+lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.edges import Edge
+lazy from librarian.core.imports import FileImport, ImportUsers, ThirdParty
+lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.keys import Lock, Pins
+lazy from librarian.core.lockfiles import Environment
+lazy from librarian.core.packages import Manifest
+lazy from librarian.core.settings import KeyPath
+lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.tree import RepoPath
+
+
+@final
+@record
+class _Rules:
+    data: FrozenOrderedSet[RepoPath]
+    reads: FrozenList[tuple[SymbolId, FrozenOrderedSet[Target]]]
+    always: FrozenOrderedSet[SymbolId]
+    products: FrozenList[Product] | Misdeclared
+    settings: FrozenList[tuple[RepoPath, CollectionSettings]]
+    ignored: FrozenOrderedSet[RepoPath]
+    ignored_globs: FrozenList[CollectionGlob]
+
+    @classmethod
+    def capture(cls, snapshot: Snapshot) -> _Rules:
+        declared = snapshot.declarations
+        collection = snapshot.collection
+        return cls(
+            data=declared.data,
+            reads=FrozenList(sorted(declared.reads.items())),
+            always=declared.always,
+            products=declared.products,
+            settings=FrozenList(sorted(collection.settings.items())),
+            ignored=collection.ignored,
+            ignored_globs=collection.ignored_globs,
+        )
+
+    def declarations(self) -> Declarations:
+        return Declarations(
+            data=self.data,
+            reads=FrozenOrderedDict(self.reads),
+            always=self.always,
+            products=self.products,
+        )
+
+    def discovery(self) -> PytestDiscovery:
+        return PytestDiscovery(
+            settings=FrozenOrderedDict(self.settings),
+            ignored=self.ignored,
+            ignored_globs=self.ignored_globs,
+        )
+
+
+@final
+@record
+class _Configuration:
+    settings: FrozenList[tuple[RepoPath, FrozenList[tuple[KeyPath, Digest]]]]
+    imports: FrozenList[
+        tuple[RepoPath, FrozenList[tuple[ThirdParty, ImportUsers]]]
+    ]
+    environment: Environment
+
+    @classmethod
+    def capture(cls, configs: Configs) -> _Configuration:
+        return cls(
+            settings=FrozenList(
+                (path, FrozenList(entries.items()))
+                for path, entries in sorted(configs.settings.items())
+            ),
+            imports=FrozenList(
+                (path, FrozenList(entries.items()))
+                for path, entries in sorted(configs.imports.items())
+            ),
+            environment=configs.environment,
+        )
+
+    def restore(self) -> Configs:
+        return Configs.of(
+            FrozenOrderedDict(
+                (path, FrozenOrderedDict(entries))
+                for path, entries in self.settings
+            ),
+            imports=FrozenOrderedDict(
+                (path, FrozenOrderedDict(entries))
+                for path, entries in self.imports
+            ),
+            environment=self.environment,
+        )
+
+
+@final
+@record
+class Analysis:
+    source: Digest
+    context: str
+    projection: Digest | None
+    definitions: FrozenList[Digest]
+    plan: IndexPlan | None
+    paths: FrozenList[RepoPath]
+    files: FrozenList[tuple[RepoPath, FileDigest]]
+    pins: Pins
+    lock: Lock
+    manifests: FrozenList[Manifest]
+    syntax_errors: FrozenOrderedSet[RepoPath]
+    indexed_sources: FrozenOrderedSet[RepoPath]
+    literals: FrozenList[tuple[SymbolId, FrozenOrderedSet[str]]]
+    position_readers: FrozenOrderedSet[SymbolId]
+    rules: _Rules
+    configs: _Configuration
+    imports: FrozenList[tuple[SymbolId, RepoPath]]
+    reexports: FrozenOrderedSet[FileImport]
+    guesses: FrozenList[Edge]
+    unbound: FrozenList[Edge]
+
+    def restore(self, items: OrderedSequence[Definition]) -> Snapshot:
+        tree = file_tree(self.paths)
+        packages = package_graph(self.manifests, tree=tree)
+        if isinstance(packages, DuplicatePackage):
+            raise HistoryError(reason=str(packages))
+        graph = Graph.of(
+            resolved_imports(self.imports, bindings=self.reexports, tree=tree),
+            symbols=FrozenList(
+                chain.from_iterable(term.declarations for term in items)
+            ),
+            edges=FrozenList(
+                chain(
+                    self.unbound,
+                    chain.from_iterable(term.references for term in items),
+                )
+            ),
+            packages=packages,
+            configs=self.configs.restore(),
+        )
+        return Snapshot(
+            tree=tree,
+            files=FrozenOrderedDict(self.files),
+            pins=self.pins,
+            graph=graph,
+            lock=self.lock,
+            manifests=FrozenOrderedDict(
+                (manifest.path, manifest) for manifest in self.manifests
+            ),
+            syntax_errors=self.syntax_errors,
+            indexed_sources=self.indexed_sources,
+            literals=FrozenOrderedDict(self.literals),
+            position_readers=self.position_readers,
+            declarations=self.rules.declarations(),
+            collection=self.rules.discovery(),
+            name_edges=FrozenOrderedSet(self.guesses),
+        )
+
+
+ANALYSIS: Final = Json(Analysis)
+DEFINITION: Final = Json(Definition)
+
+
+@final
+@record
+class Projection:
+    analysis: Object
+    terms: FrozenList[Object]
+
+
+def project(
+    snapshot: Snapshot,
+    *,
+    source: Digest,
+    context: str,
+    plan: IndexPlan | None,
+    projection: Digest | None,
+) -> Projection:
+    session = without_names(snapshot)
+    graph = session.graph
+    terms = FrozenList(
+        Object.of(raised(DEFINITION.render(term)).encode())
+        for term in definitions(graph)
+    )
+    analysis = Analysis(
+        source=source,
+        context=context,
+        projection=projection,
+        definitions=FrozenList(term.id for term in terms),
+        plan=plan,
+        paths=FrozenList(sorted(f.path for f in tree_files(session.tree))),
+        files=FrozenList(sorted(session.files.items())),
+        pins=session.pins,
+        lock=session.lock,
+        manifests=FrozenList(m for _, m in sorted(session.manifests.items())),
+        syntax_errors=FrozenOrderedSet(sorted(session.syntax_errors)),
+        indexed_sources=FrozenOrderedSet(sorted(session.indexed_sources)),
+        literals=FrozenList(sorted(session.literals.items())),
+        position_readers=FrozenOrderedSet(sorted(session.position_readers)),
+        rules=_Rules.capture(session),
+        configs=_Configuration.capture(graph.configs),
+        imports=FrozenList(
+            sorted(
+                (owner, path)
+                for path, owners in graph.files.importers.items()
+                for owner in owners
+            )
+        ),
+        reexports=FrozenOrderedSet(
+            sorted(
+                graph.files.reexports.bindings,
+                key=attrgetter("owner", "target", "deferred", "member"),
+            )
+        ),
+        guesses=ordered_edges(session.name_edges),
+        unbound=ordered_edges(
+            edge
+            for name, edges in graph.uses.items()
+            if name not in graph.by_id
+            for edge in edges
+        ),
+    )
+    return Projection(
+        analysis=Object.of(raised(ANALYSIS.render(analysis)).encode()),
+        terms=terms,
+    )

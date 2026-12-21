@@ -1,15 +1,15 @@
+from asyncio import to_thread
 from contextlib import contextmanager
 from dataclasses import replace
-from functools import partial
 from importlib.resources import as_file, files
 from os import fspath
 from pathlib import Path, PurePosixPath
 from shlex import split
-from shutil import copyfile, rmtree
+from shutil import copyfile
 from stat import S_ISLNK, S_ISREG, S_IXUSR
 from subprocess import CalledProcessError, SubprocessError
 from typing import Final, assert_never, final
-lazy from collections.abc import Callable, Generator, Iterable, Iterator
+lazy from collections.abc import Generator, Iterable, Iterator
 lazy from os import stat_result
 
 from pydantic import TypeAdapter, ValidationError
@@ -22,8 +22,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
-from std.effect import Effect, collected, threaded
-from std.files import allocate_directory, write_bytes
+from std.effect import collected
+from std.files import unlinked, write
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
@@ -52,13 +52,16 @@ from librarian.core.indexers import (
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.core.tree import DEPENDENCIES, InvalidPath, parse_paths
 from librarian.shell.environment import ProjectLock
-from librarian.shell.file_reads import lstat_all
+from librarian.shell.file_reads import glob_paths, lstat_all
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
+    Removal,
     directories_below,
     ensure_directory,
     read_optional,
+    remove_tree,
     resolved,
+    scratch_directory,
     waiting,
     worktree_state,
 )
@@ -74,7 +77,7 @@ from librarian.shell.installations import (
     uv_environment,
     venv_listing,
 )
-from librarian.shell.manifests import LOCKFILE, config_value
+from librarian.shell.manifests import LOCKFILE, read_lock
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import (
     file_stamp,
@@ -158,46 +161,49 @@ def _tracked(repository: Repository) -> OrderedSet[str]:
 
 @effect.catching(FileNotFoundError)
 async def _written(source: Path, *, staging: Path, found: stat_result) -> None:
-    _ = value(
-        await threaded(
-            partial(copyfile, source, staging, follow_symlinks=False)
-        )
-    )
+    _ = await to_thread(copyfile, source, staging, follow_symlinks=False)
     if S_ISLNK(found.st_mode):
         return
     mode = EXECUTABLE if found.st_mode & S_IXUSR else REGULAR
-    value(await threaded(partial(staging.chmod, mode)))
+    await to_thread(staging.chmod, mode)
+
+
+@effect.effect
+async def _discard(path: Path) -> Ok[None]:
+    result = await (path >> unlinked)
+    if isinstance(result, Err) and not isinstance(
+        result.error, FileNotFoundError
+    ):
+        raise result.error
+    return Ok(None)
 
 
 @effect.effect
 async def _placed(
     source: Path, *, target: Path, staging: Path, found: stat_result
 ) -> Ok[Path | None]:
-    value(await threaded(partial(staging.unlink, missing_ok=True)))
+    value(await _discard(staging))
     written = await _written(source, staging=staging, found=found)
     if isinstance(written, Err):
-        value(await threaded(partial(target.unlink, missing_ok=True)))
+        value(await _discard(target))
         return Ok(None)
     value(await directories_below(staging.parent, target.parent))
-    return Ok(value(await threaded(partial(staging.replace, target))))
+    return Ok(await to_thread(staging.replace, target))
 
 
-def _empty(folder: Path) -> Effect[None, OSError]:
-    return threaded(folder.rmdir, catching=OSError)
+@effect.catching(OSError)
+async def _empty(folder: Path) -> None:
+    await to_thread(folder.rmdir)
 
 
 @effect.effect
 async def _removed(root: Path, *, paths: Iterable[str]) -> Ok[None]:
     for path in paths:
-        value(await threaded(partial((root / path).unlink, missing_ok=True)))
+        value(await _discard(root / path))
         for parent in PurePosixPath(path).parents[:-1]:
             if isinstance(await _empty(root / parent), Err):
                 break
     return Ok(None)
-
-
-def _has_hypothesis(glob: Callable[[str], Iterator[Path]]) -> bool:
-    return any(glob(HYPOTHESIS))
 
 
 def _scratch(folder: Path) -> Scratch:
@@ -208,21 +214,22 @@ def _scratch(folder: Path) -> Scratch:
     return scratch
 
 
-def _clean(folder: Path) -> None:
-    value(run(threaded(partial(rmtree, folder, ignore_errors=True))))
-
-
-def _projected(root: Path) -> OrderedSequence[str]:
+@effect.effect
+async def _projected(root: Path) -> Ok[OrderedSequence[str]]:
     walk = root.walk
-    return FrozenList(
-        (folder / name).relative_to(root).as_posix()
-        for folder, _, names in walk()
-        for name in names
-    )
+
+    def listing() -> OrderedSequence[str]:
+        return FrozenList(
+            (folder / name).relative_to(root).as_posix()
+            for folder, _, names in walk()
+            for name in names
+        )
+
+    return Ok(await to_thread(listing))
 
 
 def _matches(root: Path, *, snapshot: Snapshot) -> bool:
-    listed = value(run(threaded(partial(_projected, root))))
+    listed = value(run(_projected(root)))
     paths = parse_paths(listed)
     if isinstance(paths, InvalidPath):
         return False
@@ -233,11 +240,14 @@ def _matches(root: Path, *, snapshot: Snapshot) -> bool:
     )
 
 
+@effect.catching(OSError)
+async def _link(python: Path) -> Path:
+    return await to_thread(python.readlink)
+
+
 def _python_homes(python: Path) -> Iterator[str]:
     yield str(resolved(python).parent.parent)
-    if isinstance(
-        linked := run(threaded(python.readlink, catching=OSError)), Ok
-    ):
+    if isinstance(linked := run(_link(python)), Ok):
         yield str((python.parent / linked.value).parent.parent)
 
 
@@ -386,16 +396,13 @@ class TrackedTree:
         )
 
     def _recorded(self, placed: OrderedMapping[str, str]) -> None:
-        staging = self.path / "tree.json.tmp"
-        _ = staging.write_bytes(
-            MANIFEST.dump_json(
-                FrozenList(
-                    Placed(path=PurePosixPath(path), stamp=stamp)
-                    for path, stamp in placed.items()
-                )
+        data = MANIFEST.dump_json(
+            FrozenList(
+                Placed(path=PurePosixPath(path), stamp=stamp)
+                for path, stamp in placed.items()
             )
         )
-        _ = staging.replace(self._manifest)
+        raised(run(data >> write(bytes, mode="replace") >> self._manifest))
 
     def _current(self) -> OrderedMapping[str, stat_result]:
         workdir = Path(self.repository.workdir)
@@ -427,7 +434,7 @@ class TrackedTree:
         self, snapshot: Snapshot | None, *, known: OrderedMapping[str, str]
     ) -> TreeSync | EnvironmentFailed:
         if not known:
-            _clean(self.root)
+            remove_tree(self.root, mode=Removal.BEST_EFFORT)
         ensure_directory(self.root)
         current = self._current()
         gone = FrozenList(path for path in known if path not in current)
@@ -487,7 +494,7 @@ class TrackedTree:
             inputs is None or read_optional(marker) == inputs
         ):
             return None
-        value(run(threaded(partial(marker.unlink, missing_ok=True))))
+        value(run(_discard(marker)))
         if snapshot is not None and not _matches(self.root, snapshot=snapshot):
             return EnvironmentFailed(
                 command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
@@ -506,7 +513,7 @@ class TrackedTree:
         if snapshot is not None:
             return self._validated(snapshot)
         if inputs is not None:
-            _ = raised(run(write_bytes(marker, inputs)))
+            raised(run(inputs >> write(bytes, mode="replace") >> marker))
         return None
 
     def _validated(self, snapshot: Snapshot) -> EnvironmentFailed | None:
@@ -530,7 +537,7 @@ class TrackedTree:
         return None
 
     def _dependencies_match(self, snapshot: Snapshot) -> bool:
-        config = config_value(LOCKFILE, data=read_optional(self.root / UV_LOCK))
+        config = read_lock(read_optional(self.root / UV_LOCK))
         lock = ProjectLock.of(config, versions=snapshot.lock)
         packages = self.installed()
         if lock.refused(packages) is not None:
@@ -553,13 +560,8 @@ class TrackedTree:
     @contextmanager
     def _private(self) -> Generator[TrackedTree]:
         self._ensure_state()
-        folder = raised(
-            run(allocate_directory(prefix="run-", inside=self.path))
-        )
-        try:
+        with scratch_directory(prefix="run-", inside=self.path) as folder:
             yield replace(self, path=folder)
-        finally:
-            _clean(folder)
 
     @contextmanager
     def run(
@@ -588,7 +590,7 @@ class TrackedTree:
             scratch=scratch,
             profile=profile,
             plugins=PurePosixPath(plugins)
-            if value(run(threaded(partial(_has_hypothesis, venv.glob))))
+            if value(run(glob_paths(venv, HYPOTHESIS)))
             else None,
         )
         return _sandbox(found, scratch=scratch, start=self.start)

@@ -1,0 +1,399 @@
+from itertools import chain
+from typing import Final, final
+lazy from collections.abc import Iterator
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+
+from librarian.core.edges import Edge
+from librarian.core.grouping import group
+from librarian.core.implicit import NO_DISPATCH
+from librarian.core.scip import (
+    Bindings,
+    Container,
+    Declarations,
+    Document,
+    Names,
+    Queries,
+    Query,
+    Referable,
+    Resolver,
+    Scope,
+    Snapshot,
+    Target,
+    bindings,
+    combined_types,
+    container_for,
+    declarations_of,
+    holders,
+    names_of,
+    queries,
+)
+from librarian.core.symbols import SymbolId, SymbolKind
+lazy from librarian.core.implicit import Dispatch
+lazy from librarian.core.scip import Classes, Use
+
+
+@final
+@record
+class Facts:
+    symbols: Bindings
+    holding: FrozenOrderedSet[str]
+    types: Declarations
+
+    def provides(self) -> Iterator[str]:
+        return chain(
+            self.symbols.defined,
+            (alias.symbol for alias in self.symbols.aliases),
+            (pair.implementer for pair in self.symbols.implementations),
+            self.types.declared,
+            self.types.iterated,
+            self.types.aliases,
+            self.types.returns,
+        )
+
+    def compatible(self, other: Facts, *, shared: OrderedSet[str]) -> bool:
+        return (
+            self.holding == other.holding
+            and self.symbols.implementations == other.symbols.implementations
+            and FrozenList(self.symbols.structural(shared))
+            == FrozenList(other.symbols.structural(shared))
+        )
+
+    def changes(self, other: Facts) -> Iterator[str]:
+        yield from _changed(self.symbols.defined, other.symbols.defined)
+        if self.symbols.aliases != other.symbols.aliases:
+            yield from (
+                item.symbol
+                for item in self.symbols.aliases + other.symbols.aliases
+            )
+        yield from _changed(self.types.declared, other.types.declared)
+        yield from _changed(self.types.iterated, other.types.iterated)
+        yield from _changed(self.types.returns, other.types.returns)
+        yield from _changed(self.types.aliases, other.types.aliases)
+
+
+EMPTY: Final = Facts(
+    symbols=Bindings(), holding=FrozenOrderedSet(), types=Declarations()
+)
+
+
+@final
+@record
+class Source:
+    doc: Document | None
+    snapshot: Snapshot | None
+
+    def bindings(self) -> Bindings:
+        if self.doc is None:
+            return Bindings()
+        return bindings(self.doc, container=container_for(self.snapshot))
+
+    def indexed(self) -> tuple[Document, Container] | None:
+        if self.doc is None:
+            return None
+        container = container_for(self.snapshot)
+        return (self.doc, container) if container is not None else None
+
+    def dispatch(self) -> tuple[Dispatch, Names]:
+        if found := self.indexed():
+            doc, container = found
+            return container.snapshot.dispatch, names_of(doc)
+        return NO_DISPATCH, Names(
+            defined=FrozenOrderedDict(), referenced=FrozenOrderedDict()
+        )
+
+    def queries(self) -> Queries:
+        if found := self.indexed():
+            doc, container = found
+            return queries(doc, container=container, names=names_of(doc))
+        return Queries(direct=FrozenList(), typed=FrozenList())
+
+
+def _changed[K, V](
+    before: OrderedMapping[K, V], after: OrderedMapping[K, V]
+) -> Iterator[K]:
+    return (
+        key
+        for key in before.keys() | after.keys()
+        if before.get(key) != after.get(key)
+    )
+
+
+def _bases(classes: Classes) -> OrderedMapping[str, FrozenList[str]]:
+    return FrozenOrderedDict(
+        (name, FrozenList(bases)) for name, bases in classes.bases.items()
+    )
+
+
+def _changes(before: Scope, after: Scope) -> FrozenOrderedSet[str]:
+    left, right = before.symbols, after.symbols
+    return FrozenOrderedSet(
+        chain(
+            _changed(left.classes.defined, right.classes.defined),
+            (module for module, _ in _changed(left.aliases, right.aliases)),
+            _changed(_bases(left.classes), _bases(right.classes)),
+            _changed(before.types.declared, after.types.declared),
+            _changed(before.types.returns, after.types.returns),
+            _changed(before.types.aliases, after.types.aliases),
+        )
+    )
+
+
+def _relations(
+    edges: OrderedSequence[Edge],
+) -> OrderedMapping[str, FrozenList[Edge]]:
+    grouped = group((str(edge.src.path), edge) for edge in edges)
+    return FrozenOrderedDict(
+        (path, FrozenList(found)) for path, found in grouped.items()
+    )
+
+
+def _holding(
+    source: Source, *, classes: OrderedSet[str]
+) -> FrozenOrderedSet[str]:
+    if source.snapshot is None or not source.snapshot.dispatch.aliases:
+        return FrozenOrderedSet()
+    return FrozenOrderedSet(
+        holders(FrozenList((source.dispatch(),)), classes=classes)
+    )
+
+
+def _shared(symbols: OrderedMapping[str, Bindings]) -> Iterator[str]:
+    for document in symbols.values():
+        for pair in document.implementations:
+            yield pair.implementer
+            yield pair.implemented
+        yield from (
+            key
+            for key, target in document.defined.items()
+            if target.category is SymbolKind.CLASS
+        )
+
+
+@final
+@record
+class Context:
+    classes: FrozenOrderedSet[str]
+    other_shared: FrozenOrderedSet[str]
+    holding: FrozenOrderedSet[str]
+    implementations: FrozenList[Edge]
+
+    def facts(
+        self, source: Source, *, symbols: Bindings, holding: OrderedSet[str]
+    ) -> Facts:
+        dispatch, names = source.dispatch()
+        return Facts(
+            symbols=symbols,
+            holding=FrozenOrderedSet(holding),
+            types=declarations_of(
+                dispatch,
+                resolver=Resolver(
+                    names=names, classes=self.classes, holding=self.holding
+                ),
+            ),
+        )
+
+
+def scope_for(facts: OrderedMapping[str, Facts]) -> Scope:
+    return Scope(
+        symbols=Referable.of(
+            FrozenList(fact.symbols for fact in facts.values())
+        ),
+        types=combined_types(FrozenList(fact.types for fact in facts.values())),
+    )
+
+
+def _supplied(
+    documents: OrderedMapping[str, Source],
+    *,
+    cached: OrderedMapping[str, Facts],
+    symbols: OrderedMapping[str, Bindings],
+    context: Context,
+    local: OrderedMapping[str, FrozenOrderedSet[str]],
+) -> Iterator[tuple[str, Facts]]:
+    return (
+        (
+            path,
+            cached.get(path)
+            or context.facts(source, symbols=found, holding=held),
+        )
+        for path, source in documents.items()
+        if (found := symbols.get(path)) is not None
+        and (held := local.get(path)) is not None
+    )
+
+
+@final
+@record
+class Resolution:
+    facts: FrozenOrderedDict[str, Facts]
+    context: Context
+    scope: Scope
+    changed: FrozenOrderedSet[str]
+    relations: FrozenOrderedSet[str]
+
+    @classmethod
+    def local(
+        cls,
+        documents: OrderedMapping[str, Source],
+        *,
+        previous: OrderedMapping[str, Facts],
+        context: Context,
+    ) -> Resolution | None:
+        facts = FrozenOrderedDict(
+            (
+                path,
+                context.facts(
+                    source,
+                    symbols=source.bindings(),
+                    holding=_holding(source, classes=context.classes),
+                ),
+            )
+            for path, source in documents.items()
+        )
+        pairs = FrozenList(
+            (previous.get(path, EMPTY), facts.get(path, EMPTY))
+            for path in previous.keys() | facts.keys()
+        )
+        shared = context.classes | context.other_shared
+        if not all(
+            before.compatible(after, shared=shared) for before, after in pairs
+        ):
+            return None
+        return cls(
+            facts=facts,
+            context=context,
+            scope=scope_for(facts),
+            changed=FrozenOrderedSet(
+                key for before, after in pairs for key in before.changes(after)
+            ),
+            relations=FrozenOrderedSet(),
+        )
+
+    @classmethod
+    def of(
+        cls,
+        documents: OrderedMapping[str, Source],
+        *,
+        previous: OrderedMapping[str, Facts],
+        edited: OrderedSet[str],
+    ) -> Resolution:
+        cached = FrozenOrderedDict(
+            (path, facts)
+            for path, facts in previous.items()
+            if path not in edited and path in documents
+        )
+        symbols = FrozenOrderedDict(
+            (
+                path,
+                known.symbols
+                if (known := cached.get(path)) is not None
+                else source.bindings(),
+            )
+            for path, source in documents.items()
+        )
+        current = Referable.of(FrozenList(symbols.values()))
+        prior = scope_for(previous)
+        classes = FrozenOrderedSet(current.classes.names())
+        same_classes = classes == FrozenOrderedSet(
+            prior.symbols.classes.names()
+        )
+        held = FrozenOrderedDict(
+            (
+                path,
+                known.holding
+                if same_classes and (known := cached.get(path)) is not None
+                else _holding(source, classes=classes),
+            )
+            for path, source in documents.items()
+        )
+        context = Context(
+            classes=classes,
+            other_shared=FrozenOrderedSet(_shared(symbols)) - classes,
+            holding=FrozenOrderedSet(chain.from_iterable(held.values())),
+            implementations=current.implementations,
+        )
+        reusable = same_classes and context.holding == FrozenOrderedSet(
+            key for fact in previous.values() for key in fact.holding
+        )
+        facts = FrozenOrderedDict(
+            _supplied(
+                documents,
+                cached=cached if reusable else FrozenOrderedDict(),
+                symbols=symbols,
+                context=context,
+                local=held,
+            )
+        )
+        scope = Scope(
+            symbols=current,
+            types=combined_types(
+                FrozenList(fact.types for fact in facts.values())
+            ),
+        )
+        return cls(
+            facts=facts,
+            context=context,
+            scope=scope,
+            changed=_changes(prior, scope) if previous else FrozenOrderedSet(),
+            relations=FrozenOrderedSet(
+                _changed(
+                    _relations(prior.symbols.implementations),
+                    _relations(current.implementations),
+                )
+            ),
+        )
+
+
+type Owners = FrozenList[SymbolId]
+
+
+@final
+@record
+class Answers:
+    reads: FrozenOrderedSet[str]
+    rows: FrozenList[tuple[Query, FrozenList[Target]]]
+
+    @classmethod
+    def of(cls, keys: OrderedSet[Query], *, scope: Scope) -> Answers:
+        found = FrozenOrderedDict((key, scope.lookup(key)) for key in keys)
+        return cls(
+            reads=FrozenOrderedSet(
+                key for search in found.values() for key in search.reads
+            ),
+            rows=FrozenList(
+                (key, search.targets) for key, search in found.items()
+            ),
+        )
+
+    def reusable(
+        self, keys: OrderedSet[Query], *, changed: OrderedSet[str]
+    ) -> bool:
+        return self.reads.isdisjoint(changed) and keys == FrozenOrderedSet(
+            key for key, _ in self.rows
+        )
+
+
+def questions(
+    uses: OrderedSequence[Use],
+) -> OrderedMapping[Owners, FrozenOrderedSet[Query]]:
+    return group((use.owners, use.query) for use in uses)
+
+
+def answered(
+    uses: OrderedSequence[Use], *, answers: OrderedMapping[Owners, Answers]
+) -> Iterator[Edge]:
+    targets = FrozenOrderedDict(
+        ((owners, key), values)
+        for owners, found in answers.items()
+        for key, values in found.rows
+    )
+    return (
+        edge
+        for use in uses
+        for edge in use.edges(
+            targets.get((use.owners, use.query), FrozenList())
+        )
+    )

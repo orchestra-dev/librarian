@@ -15,6 +15,8 @@ from std.collections import (
 )
 from std.record import record
 
+from librarian.core.closures import connected
+from librarian.core.grouping import group
 from librarian.core.keys import Key
 
 NO_SUCCESSORS: Final = FrozenList[int]()
@@ -204,11 +206,12 @@ def _step(state: _State, _: int, *, graph: _Graph) -> _State:
             return _started(state, graph=graph)
 
 
-def merkle[K](
+def _merkle[K](
     starts: OrderedSequence[K],
     *,
     edges: OrderedMapping[K, FrozenOrderedSet[K]],
     owns: OrderedMapping[K, str],
+    boundary: OrderedMapping[K, Key],
 ) -> OrderedMapping[K, Key]:
     nodes = FrozenOrderedSet((
         *starts,
@@ -234,8 +237,8 @@ def merkle[K](
         ),
         owns=FrozenOrderedDict(
             (at, own)
-            for node, own in owns.items()
-            if (at := ids.get(node)) is not None
+            for node, at in ids.items()
+            if (own := owns.get(node)) is not None
         ),
     )
     steps = (
@@ -250,11 +253,105 @@ def merkle[K](
             frames=None,
             stack=FrozenList(),
             opened=FrozenOrderedDict(),
-            closed=FrozenOrderedDict(),
+            closed=_put(
+                FrozenOrderedDict[int, FrozenOrderedDict[int, Key]](),
+                (
+                    (at, digest)
+                    for node, at in ids.items()
+                    if (digest := boundary.get(node)) is not None
+                ),
+            ),
         ),
     )
     return FrozenOrderedDict(
         (node, digest)
         for node, at in ids.items()
         if (digest := _get(state.closed, at)) is not None
+    )
+
+
+def merkle[K](
+    starts: OrderedSequence[K],
+    *,
+    edges: OrderedMapping[K, FrozenOrderedSet[K]],
+    owns: OrderedMapping[K, str],
+) -> OrderedMapping[K, Key]:
+    return _merkle(
+        starts, edges=edges, owns=owns, boundary=FrozenOrderedDict[K, Key]()
+    )
+
+
+@final
+@record
+class Versions[K]:
+    edges: FrozenOrderedDict[K, FrozenOrderedSet[K]]
+    callers: FrozenOrderedDict[K, FrozenOrderedSet[K]]
+    owns: FrozenOrderedDict[K, str]
+    digests: FrozenOrderedDict[K, Key]
+
+
+def callers_of[K](
+    edges: OrderedMapping[K, FrozenOrderedSet[K]],
+) -> FrozenOrderedDict[K, FrozenOrderedSet[K]]:
+    return FrozenOrderedDict.of(
+        group(
+            (target, node)
+            for node, targets in edges.items()
+            for target in targets
+        )
+    )
+
+
+def versions[K](
+    links: OrderedMapping[K, FrozenOrderedSet[K]],
+    *,
+    owns: OrderedMapping[K, str],
+    previous: Versions[K] | None = None,
+) -> Versions[K]:
+    leaves = FrozenOrderedDict(
+        (target, FrozenOrderedSet[K]())
+        for targets in links.values()
+        for target in targets
+        if target not in links
+    )
+    edges = FrozenOrderedDict.of(links) | leaves
+    if previous is None:
+        return Versions(
+            edges=edges,
+            callers=callers_of(edges),
+            owns=FrozenOrderedDict.of(owns),
+            digests=FrozenOrderedDict.of(
+                merkle(FrozenList(edges), edges=edges, owns=owns)
+            ),
+        )
+    changed = FrozenOrderedSet(
+        node
+        for node, targets in edges.items()
+        if previous.edges.get(node) != targets
+        or previous.owns.get(node) != owns.get(node)
+    )
+    if not changed and len(edges) == len(previous.edges):
+        return previous
+    callers = previous.callers if previous.edges == edges else callers_of(edges)
+    affected = connected(changed, edges=callers)
+    kept = FrozenOrderedDict(
+        (node, digest)
+        for node, digest in previous.digests.items()
+        if node in edges and node not in affected
+    )
+    fresh = _merkle(
+        FrozenList(affected),
+        edges=FrozenOrderedDict(
+            (node, targets)
+            for node in affected
+            if (targets := edges.get(node)) is not None
+        ),
+        owns=owns,
+        boundary=kept,
+    )
+    return Versions(
+        edges=edges,
+        callers=callers,
+        owns=FrozenOrderedDict.of(owns),
+        digests=kept | FrozenOrderedDict.of(fresh),
     )
