@@ -39,7 +39,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "cc8ddf2f96550242b9737ed5592ff766aecbeea7" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "986988da20b71b86807566ffb67526987c6d43b3" }
 
 [tool.importlinter]
 root_package = "librarian"

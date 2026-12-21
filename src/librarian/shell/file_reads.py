@@ -13,6 +13,7 @@ from librarian.shell.runtime import run
 
 FILE_BYTES: Final = catching(OSError)(Path.read_bytes)
 FILE_LSTAT: Final = catching(OSError)(Path.lstat)
+FILE_STAT: Final = catching(OSError)(Path.stat)
 
 
 @effect
@@ -65,7 +66,7 @@ def read_paths(paths: OrderedMapping[str, Path]) -> OrderedMapping[str, bytes]:
 def stat_paths(
     paths: OrderedMapping[str, Path],
 ) -> OrderedMapping[str, stat_result]:
-    return value(run(_observed(paths, read=catching(OSError)(Path.stat))))
+    return value(run(_observed(paths, read=FILE_STAT)))
 
 
 def stat_all(
