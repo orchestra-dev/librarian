@@ -25,8 +25,9 @@ from librarian.core.indexers import (
     Detect,
     FailedBuild,
 )
-from librarian.core.keys import IndexerMissing
+from librarian.core.keys import GraphChanged, IndexerMissing, Snapshot
 from librarian.core.recordings import UnknownModule, UnparsableTest
+from librarian.core.resync import Since, resync_paths
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -47,7 +48,9 @@ from librarian.shell.application import (
     SessionRuns,
     recorded,
 )
+from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import unwrapped
+from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.mcp import claim_view
 from tests.fakes import (
     EMPTY_INDEX,
@@ -261,6 +264,58 @@ def _staged(worktree: FakeWorktree, data: bytes) -> None:
 
 def _conflicts(result: ClaimResult) -> FrozenList[str]:
     return claim_view(result).get("conflicts", FrozenList())
+
+
+def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
+    tmp_path: Path,
+) -> None:
+    _, application = _billing()
+    original = replace(
+        application, graph=GraphStore.open(tmp_path / "graph.db")
+    )
+    before = Keys.opened(original)
+    assert isinstance(before, Keys)
+    contents = _billing_contents()
+    redirected = replace(
+        contents,
+        edges=FrozenList(
+            replace(edge, dst=AMOUNT)
+            if edge.src == REPORT and edge.dst == TOTAL
+            else edge
+            for edge in contents.edges
+        ),
+    )
+    edited = replace(
+        original, index=FakeIndex(stored=redirected, stamped="edited")
+    )
+    with edited.verification() as current:
+        changed = resync_paths(before.synced, after=current.synced)
+        assert changed == FrozenOrderedSet((REPORT.path,))
+        assert isinstance(changed, FrozenOrderedSet)
+        _ = original.refresh()
+        assert original.graph.synced() == before.synced
+        full = current.snapshot(None)
+        incremental = current.snapshot(
+            Since(session=before.session, changed=changed)
+        )
+    assert isinstance(full, Snapshot)
+    assert full == incremental
+    assert full.graph.uses.get(REPORT) != before.session.graph.uses.get(REPORT)
+    assert original.keys() == before.session
+    assert edited.keys() == GraphChanged()
+
+
+def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
+    tmp_path: Path,
+) -> None:
+    worktree, application = _billing()
+    found = replace(application, graph=GraphStore.open(tmp_path / "graph.db"))
+    with found.verification() as current:
+        _staged(worktree, BODY_EDIT)
+        assert current.snapshot(None) == GraphChanged()
+    refreshed = Keys.opened(found)
+    assert isinstance(refreshed, Keys)
+    assert refreshed.synced == found.graph.synced()
 
 
 def test_free_symbol_is_auto_claimed() -> None:

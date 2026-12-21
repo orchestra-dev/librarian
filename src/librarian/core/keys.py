@@ -150,6 +150,14 @@ class AnalyzerInputs:
 
 @final
 @record
+class GraphChanged:
+    @override
+    def __str__(self) -> str:
+        return "The graph changed while opening verification keys. Refresh and retry."
+
+
+@final
+@record
 class IndexBehind:
     paths: FrozenList[RepoPath]
 
@@ -531,6 +539,7 @@ type KeyingRefused = (
     | NoIndex
     | IndexerMissing
     | IndexBehind
+    | GraphChanged
     | InterpreterLags
     | DependencyRefused
     | Unlocked

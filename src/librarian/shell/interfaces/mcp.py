@@ -258,10 +258,15 @@ class Callers(Protocol):
     def caller(self, tool_use: ToolUseId) -> Caller | None: ...
 
 
+class Paths(Protocol):
+    def relative(self, path: PurePath) -> str | None: ...
+
+
 class Application(Protocol):
     def build_index(self) -> IndexPlan: ...
 
-    def relative(self, path: PurePath) -> str: ...
+    @property
+    def checkout(self) -> Paths: ...
 
     def resolve(
         self, symbols: Iterable[SymbolId]
@@ -374,7 +379,8 @@ def _outside(folder: Path) -> OutsideRepository:
 
 
 def _path(librarian: Application, *, path: str) -> str:
-    return librarian.relative(PurePath(path))
+    requested = PurePath(path)
+    return librarian.checkout.relative(requested) or str(requested)
 
 
 _BOOLEAN: Final = TypeAdapter(bool)

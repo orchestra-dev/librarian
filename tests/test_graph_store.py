@@ -455,6 +455,35 @@ def _fresh_imports(
     return _store(tmp_path / "fresh.db", sources).file_imports(packages)
 
 
+def test_an_open_graph_keeps_its_rows_when_another_writer_moves_the_root(
+    tmp_path: Path,
+) -> None:
+    files = billing_files()
+    graph = _indexed(tmp_path, files)
+    reference = recorded_repo(files, tmp_path / "reference.db").graph
+    paths = FrozenOrderedSet((REPORT.path, TOTAL.path))
+    with graph.pinned() as pinned:
+        assert pinned.root == reference.synced()
+        assert graph.load_index("empty", contents=_no_contents)
+        edited = FrozenOrderedDict[str, bytes]((
+            ("caller.py", b'import os\nNEW = "changed.json"\n'),
+        ))
+        _ = stored(graph, edited)
+        current = graph.file_imports(NO_PACKAGES)
+        assert pinned.root != graph.synced()
+        assert pinned.stored_symbols() == reference.stored_symbols()
+        assert pinned.mentions() == reference.mentions()
+        assert pinned.symbol_edges() == reference.symbol_edges()
+        assert pinned.file_imports(NO_PACKAGES) == reference.file_imports(
+            NO_PACKAGES
+        )
+        assert pinned.changed_rows(
+            paths, packages=NO_PACKAGES
+        ) == reference.changed_rows(paths, packages=NO_PACKAGES)
+    assert graph.file_imports(NO_PACKAGES) == current
+    assert current != reference.file_imports(NO_PACKAGES)
+
+
 def test_import_rows_after_an_edit_match_a_fresh_build(tmp_path: Path) -> None:
     sources = repo_sources(imports_py_files())
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)

@@ -1,15 +1,14 @@
+from contextlib import contextmanager
 from time import monotonic
 from typing import final
+lazy from collections.abc import Generator
 
 from librarian.core.sync import IndexRefresh
 lazy from librarian.core.indexers import IndexPlan
-lazy from librarian.core.keys import KeyingRefused, Snapshot
-lazy from librarian.core.resync import Since
-lazy from librarian.core.sync import Refresh
 lazy from librarian.shell.application import (
+    KeyView,
     Librarian,
     OutcomeStore,
-    SymbolGraph,
     Tree,
 )
 
@@ -22,10 +21,6 @@ class MeasuredApplication:
         self.refresh_seconds = 0.0
         self.snapshot_seconds = 0.0
         self.index_refresh = IndexRefresh.UNCHANGED
-
-    @property
-    def graph(self) -> SymbolGraph:
-        return self.application.graph
 
     @property
     def outcomes(self) -> OutcomeStore:
@@ -47,14 +42,11 @@ class MeasuredApplication:
         self.index_seconds = monotonic() - started
         return plan
 
-    def refresh(self) -> Refresh:
+    @contextmanager
+    def verification(self) -> Generator[KeyView]:
         started = monotonic()
-        found = self.application.refresh()
-        self.refresh_seconds = monotonic() - started
-        return found
-
-    def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
-        started = monotonic()
-        found = self.application.keys(since=since)
-        self.snapshot_seconds = monotonic() - started
-        return found
+        with self.application.verification() as current:
+            opened = monotonic()
+            self.refresh_seconds = opened - started
+            yield current
+        self.snapshot_seconds = monotonic() - opened
