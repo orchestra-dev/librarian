@@ -898,7 +898,7 @@ def indexed_hashes(meta: IndexMeta) -> OrderedSequence[SymbolHashes]:
     )
 
 
-def indexed_grammars(meta: IndexMeta) -> OrderedSet[Grammar]:
+def indexed_grammars(meta: IndexInfo) -> OrderedSet[Grammar]:
     return FrozenOrderedSet(
         spec.grammar
         for snap in meta.files
@@ -1901,48 +1901,6 @@ NO_CONTENTS: Final = IndexContents(
     edges=FrozenList(),
     meta=IndexMeta(commit=None, files=FrozenList(), commands=FrozenList()),
 )
-
-
-@final
-@record
-class DocumentVersion:
-    document: Document
-    digest: Digest
-
-
-@final
-@record
-class SnapshotVersion:
-    snapshot: Snapshot
-    digest: Digest
-
-
-@final
-@record
-class IndexDocuments:
-    versions: FrozenList[DocumentVersion]
-    meta: IndexMeta
-    snapshots: FrozenOrderedDict[str, SnapshotVersion]
-
-    def covers(self, snap: Snapshot) -> bool:
-        version = self.snapshots.get(str(snap.path))
-        return version is not None and version.snapshot is snap
-
-    @property
-    def documents(self) -> OrderedSequence[Document]:
-        return FrozenList(version.document for version in self.versions)
-
-    def contents(self) -> IndexContents:
-        return IndexContents(
-            edges=scip_edges(self.documents, meta=self.meta), meta=self.meta
-        )
-
-
-type IndexInput = IndexDocuments | IndexContents
-
-
-def resolved_contents(source: IndexInput) -> IndexContents:
-    return source.contents() if isinstance(source, IndexDocuments) else source
 
 
 @final

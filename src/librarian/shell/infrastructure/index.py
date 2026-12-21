@@ -61,7 +61,7 @@ from std.files import (
 from std.record import record, stateful
 from std.result import Err, Ok, Result, catching, raised, value
 
-from librarian.core.dependencies import Dependency, merged, mounted
+from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
     Digest,
     chunks_digest,
@@ -105,21 +105,18 @@ from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
-    DocumentVersion,
     IndexContents,
-    IndexDocuments,
     IndexerPin,
     IndexFile,
-    IndexInput,
     IndexManifest,
     IndexMeta,
     IndexUpdate,
+    Snapshot,
     decode_index,
     document,
     document_blobs,
     index_meta,
     indexable,
-    resolved_contents,
     syntax_errors,
     unchanged,
 )
@@ -130,9 +127,17 @@ from librarian.shell.file_reads import (
     read_all,
     read_values,
 )
-from librarian.shell.history_objects import Object
+from librarian.shell.history_objects import HistoryError, Object
+from librarian.shell.index_inputs import (
+    DocumentBlob,
+    Documents,
+    IndexDocuments,
+    IndexInput,
+    resolved_contents,
+)
 from librarian.shell.index_wire import (
     ANALYSIS,
+    SNAPSHOT,
     DependencyIndex,
     EncodedMeta,
     StoredMeta,
@@ -177,7 +182,6 @@ lazy from librarian.core.indexers import (
 lazy from librarian.core.keys import Version
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
-type VersionReader = Callable[[bytes], Iterator[DocumentVersion]]
 
 DOCUMENT: Final = TypeAdapter(Document)
 PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
@@ -212,7 +216,6 @@ def _validated_document(db: Connection, *, digest: bytes) -> Document | None:
 def _read_document(
     data: bytes, *, db: Connection, decode: DocumentReader, digest: bytes
 ) -> Decoded[Document]:
-    _ = db.execute("INSERT OR IGNORE INTO used VALUES (?)", (digest,))
     if cached := _cached_document(db, digest=digest):
         return Ok(cached)
     found = decode(data)
@@ -375,22 +378,111 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
             assert_never(decoded)
 
 
-def document_versions(
-    data: bytes,
-    *,
-    decode: DocumentReader = document,
-    db: Connection | None = None,
-) -> Iterator[DocumentVersion]:
-    for blob in unwrapped(document_blobs(data)):
-        digest = content_digest(blob)
-        decoded = (
-            _read_document(
-                blob, db=db, decode=decode, digest=bytes.fromhex(digest)
-            )
-            if db is not None
-            else decode(blob)
+@final
+@record
+class IndexPart:
+    data: bytes
+    stored: StoredMeta
+    prefix: str = ""
+
+    def versions(self) -> Iterator[DocumentBlob]:
+        return (
+            DocumentBlob(node=Object.of(blob), prefix=self.prefix)
+            for blob in unwrapped(document_blobs(self.data))
         )
-        yield DocumentVersion(document=unwrapped(decoded), digest=digest)
+
+
+@final
+@stateful
+class _IndexReader:
+    database: Path | None
+    decode: DocumentReader
+    retained: FrozenOrderedSet[Digest]
+    snapshots: FrozenOrderedDict[Digest, Object]
+
+    def snapshot(self, digest: Digest) -> Snapshot:
+        match self.snapshots.get(digest):
+            case None:
+                raise HistoryError(reason=f"Missing parsed snapshot {digest}")
+            case node:
+                return SNAPSHOT.validate_json(node.data).snapshot
+
+    def read(self, nodes: OrderedSequence[Object]) -> Documents:
+        if self.database is not None:
+            loaded = self._cached(nodes, database=self.database)
+            if isinstance(loaded, Ok):
+                return loaded.value
+            getLogger(__name__).warning(
+                "Unable to use SCIP document cache %s: %s",
+                self.database,
+                loaded.error,
+            )
+        return FrozenOrderedDict(
+            (node.id, unwrapped(self.decode(node.data))) for node in nodes
+        )
+
+    @catching(DatabaseError)
+    def _cached(
+        self, nodes: OrderedSequence[Object], *, database: Path
+    ) -> Documents:
+        with transaction(database) as db:
+            _ = db.execute(TABLE)
+            _ = db.execute(
+                "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
+            )
+            _ = db.executemany(
+                "INSERT INTO used VALUES (?)",
+                ((bytes.fromhex(key),) for key in self.retained),
+            )
+            _ = db.execute(
+                "DELETE FROM scip_documents_v2 WHERE digest NOT IN (SELECT digest FROM used)"
+            )
+            return FrozenOrderedDict(
+                (
+                    node.id,
+                    unwrapped(
+                        _read_document(
+                            node.data,
+                            db=db,
+                            decode=self.decode,
+                            digest=bytes.fromhex(node.id),
+                        )
+                    ),
+                )
+                for node in nodes
+            )
+
+
+NO_MOUNTS: Final = FrozenList[IndexPart]()
+
+
+def index_documents(
+    local: IndexPart,
+    *,
+    mounted: OrderedSequence[IndexPart] = NO_MOUNTS,
+    database: Path | None = None,
+    decode: DocumentReader = document,
+) -> IndexDocuments:
+    parts = (local, *mounted)
+    versions = FrozenList(
+        version for part in parts for version in part.versions()
+    )
+    reader = _IndexReader(
+        database=database,
+        decode=decode,
+        retained=FrozenOrderedSet(version.node.id for version in versions),
+        snapshots=FrozenOrderedDict(
+            (node.id, node) for part in parts for node in part.stored.snapshots
+        ),
+    )
+    return IndexDocuments(
+        versions=versions,
+        meta=local.stored.meta.with_files(
+            FrozenList(ref for part in parts for ref in part.stored.meta.files)
+        ),
+        snapshot=reader.snapshot,
+        read=reader.read,
+    )
 
 
 @contextmanager
@@ -1153,21 +1245,16 @@ class DependencyIndexes:
         )
         return f"{indexed.digest}:{stamp}"
 
-    def mounted(
-        self,
-        indexed: DependencyIndex,
-        *,
-        read: VersionReader,
-    ) -> IndexDocuments | None:
+    def mounted(self, indexed: DependencyIndex) -> IndexPart | None:
         entry = self._entry(indexed)
         match self._current(indexed), read_optional(entry / INDEX):
             case StoredMeta() as stored, bytes() as data if (
                 content_digest(data) == stored.meta.data
             ):
-                return stored.documents(
-                    mounted(
-                        FrozenList(read(data)), dependency=indexed.dependency
-                    )
+                return IndexPart(
+                    stored=stored,
+                    data=data,
+                    prefix=indexed.dependency.mounted(""),
                 )
             case _:
                 return None
@@ -1478,9 +1565,7 @@ class IndexFiles:
             dependencies=FrozenList(
                 each.dependency for each in found.dependencies
             ),
-            load=partial(
-                self._read_index, found.data, analysis=found, decode=decode
-            ),
+            load=partial(self._read_index, found, decode=decode),
         )
 
     def built(self) -> IndexManifest | None:
@@ -1521,87 +1606,30 @@ class IndexFiles:
     ) -> IndexInput:
         if data is None:
             return NO_CONTENTS
-        return self._read_index(data, analysis=None, decode=decode)
+        return index_documents(
+            IndexPart(
+                data=data,
+                stored=StoredMeta(
+                    meta=NO_CONTENTS.meta.with_files(FrozenList()),
+                    snapshots=FrozenList(),
+                ),
+            ),
+            database=self.documents_db,
+            decode=decode,
+        )
 
     def _read_index(
-        self, data: bytes, *, analysis: Analysis | None, decode: DocumentReader
+        self, analysis: Analysis, *, decode: DocumentReader
     ) -> IndexDocuments:
-        if self.documents_db is not None:
-            loaded = self._load_cached_documents(
-                data,
-                database=self.documents_db,
-                analysis=analysis,
-                decode=decode,
-            )
-            if isinstance(loaded, Ok):
-                return loaded.value
-            getLogger(__name__).warning(
-                "Unable to use SCIP document cache %s: %s",
-                self.documents_db,
-                loaded.error,
-            )
-        return self._load_documents(
-            data,
-            analysis=analysis,
-            read=partial(document_versions, decode=decode),
-        )
-
-    @catching(DatabaseError)
-    def _load_cached_documents(
-        self,
-        data: bytes,
-        *,
-        database: Path,
-        analysis: Analysis | None,
-        decode: DocumentReader,
-    ) -> IndexDocuments:
-        with transaction(database) as db:
-            _ = db.execute(TABLE)
-            _ = db.execute(
-                "CREATE TEMP TABLE used (digest BLOB PRIMARY KEY) WITHOUT ROWID"
-            )
-            loaded = self._load_documents(
-                data,
-                analysis=analysis,
-                read=partial(document_versions, db=db, decode=decode),
-            )
-            _ = db.execute(
-                "DELETE FROM scip_documents_v2 WHERE digest NOT IN (SELECT digest FROM used)"
-            )
-            return loaded
-
-    def _load_documents(
-        self, data: bytes, *, analysis: Analysis | None, read: VersionReader
-    ) -> IndexDocuments:
-        versions = FrozenList(read(data))
-        if analysis is None:
-            return IndexDocuments(
-                versions=versions,
-                meta=NO_CONTENTS.meta,
-                snapshots=FrozenOrderedDict(),
-            )
-        local = analysis.stored.documents(versions)
-        found = FrozenList(
-            each
-            for indexed in analysis.dependencies
-            if (each := self.cache.mounted(indexed, read=read)) is not None
-        )
-        if not found:
-            return local
-        return IndexDocuments(
-            versions=FrozenList((
-                *local.versions,
-                *(version for each in found for version in each.versions),
-            )),
-            meta=merged(
-                local.meta, mounted=FrozenList(each.meta for each in found)
+        return index_documents(
+            IndexPart(data=analysis.data, stored=analysis.stored),
+            mounted=FrozenList(
+                part
+                for indexed in analysis.dependencies
+                if (part := self.cache.mounted(indexed)) is not None
             ),
-            snapshots=FrozenOrderedDict(
-                chain(
-                    local.snapshots.items(),
-                    (pair for each in found for pair in each.snapshots.items()),
-                )
-            ),
+            database=self.documents_db,
+            decode=decode,
         )
 
     def build(

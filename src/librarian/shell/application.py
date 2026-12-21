@@ -248,7 +248,7 @@ lazy from librarian.core.recordings import (
     started,
 )
 lazy from librarian.core.resync import ChangedRows
-lazy from librarian.core.scip import IndexInfo, IndexInput
+lazy from librarian.core.scip import IndexInfo
 lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import ConfigValue, SettingDigests
 lazy from librarian.core.sync import (
@@ -259,6 +259,7 @@ lazy from librarian.core.sync import (
 )
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.units import UnknownTest
+lazy from librarian.shell.index_inputs import IndexInput
 lazy from librarian.shell.infrastructure.callers import (
     CallerStore,
     callers_path,

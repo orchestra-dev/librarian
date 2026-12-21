@@ -483,6 +483,38 @@ def test_a_graph_reload_decodes_only_new_documents(tmp_path: Path) -> None:
     ))
 
 
+def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "documents.db"
+    files = replace(_files(tmp_path), documents_db=database)
+    graph = GraphStore.open(tmp_path / "graph.db")
+    _ = _publish(files, ONE + TWO)
+    first = files.view()
+    assert graph.load_index(first.stamp, contents=first.load)
+    skipped = field_bytes(1, b"two.py")
+    with connect(database) as cache:
+        _ = cache.execute(
+            "UPDATE scip_documents_v2 SET payload = ? WHERE digest = ?",
+            (b"damaged", bytes.fromhex(content_digest(skipped))),
+        )
+    log = CallLog()
+
+    def decode(raw: bytes) -> Decoded[Document]:
+        log.add("decode", raw)
+        return document(raw)
+
+    _ = _publish(files, ONE + TWO + doc("added.py"))
+    edited = files.view(decode=decode)
+    assert graph.load_index(edited.stamp, contents=edited.load)
+    added = call("decode", field_bytes(1, b"added.py"))
+    assert log.calls == FrozenList((added,))
+    assert (
+        edited.contents() == replace(files, documents_db=None).view().contents()
+    )
+    assert log.calls == FrozenList((added, call("decode", skipped)))
+
+
 def test_reloading_leaves_an_older_readers_documents_intact(
     tmp_path: Path,
 ) -> None:

@@ -52,7 +52,6 @@ from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.scip import (
-    IndexInput,
     SymbolHashes,
     exact_symbols,
     links_by_name,
@@ -110,6 +109,7 @@ lazy from librarian.core.sync import (
 )
 lazy from librarian.shell.graph_nodes import Files, Resolved
 lazy from librarian.shell.history_objects import Store, Update
+lazy from librarian.shell.index_inputs import IndexInput
 
 REFERENCES: Final = TypeAdapter(FrozenList[tuple[str, Digest]])
 TARGET: Final = TypeAdapter(tuple[Digest] | None)

@@ -1,4 +1,3 @@
-from dataclasses import replace
 from hashlib import sha256
 from json import dumps
 from pathlib import PurePosixPath
@@ -16,7 +15,6 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.lockfiles import DistributionFile, distribution_name
 from librarian.core.packages import PackageName
-from librarian.core.scip import DocumentVersion, IndexMeta, ScipPath
 from librarian.core.tree import (
     DEPENDENCIES,
     SEPARATOR,
@@ -183,23 +181,6 @@ def dependencies(
     )
 
 
-def mounted(
-    versions: OrderedSequence[DocumentVersion], *, dependency: Dependency
-) -> OrderedSequence[DocumentVersion]:
-    return FrozenList(
-        replace(
-            version,
-            document=replace(
-                version.document,
-                relative_path=ScipPath(
-                    dependency.mounted(version.document.relative_path)
-                ),
-            ),
-        )
-        for version in versions
-    )
-
-
 def _from(source: Source) -> str:
     match source:
         case Git(commit=commit):
@@ -322,16 +303,4 @@ def dependency_refused(
             for package, paths in behind.items()
         ),
         None,
-    )
-
-
-def merged(
-    meta: IndexMeta, *, mounted: OrderedSequence[IndexMeta]
-) -> IndexMeta:
-    return replace(
-        meta,
-        files=FrozenList((
-            *meta.files,
-            *(snap for each in mounted for snap in each.files),
-        )),
     )
