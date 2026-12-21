@@ -709,7 +709,7 @@ def test_an_index_build_rebuilds_an_index_behind_an_uncommitted_edit() -> None:
 
 def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
     commands = FrozenList((RUST_SCIP,))
-    built = IndexMeta(
+    built: IndexMeta = IndexMeta(
         commit="0",
         files=FrozenList(),
         commands=commands,
@@ -724,7 +724,7 @@ def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
 
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
-    built = IndexMeta(
+    built: IndexMeta = IndexMeta(
         commit=None, files=FrozenList(), commands=FrozenList(("other",))
     )
     index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=built))

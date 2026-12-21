@@ -38,16 +38,19 @@ from librarian.core.scip import (
     Decoded,
     Document,
     IndexerPin,
+    IndexInfo,
+    IndexManifest,
     IndexMeta,
     document,
     index_meta,
 )
 from librarian.shell import version
 from librarian.shell.index_wire import (
-    META,
+    EncodedMeta,
     decoded_meta,
-    wire_index_meta,
+    dependency_bytes,
 )
+from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import (
     CONFIG,
     ENVIRONMENT,
@@ -55,6 +58,7 @@ from librarian.shell.infrastructure.index import (
     PACKAGES,
     REBUILD,
     RETAINED,
+    SNAPSHOTS,
     TSCONFIG_FILE,
     AnalysisStore,
     DependencyIndexes,
@@ -295,7 +299,7 @@ def _published(files: IndexFiles) -> Path:
     return files.store.directory / f"{analysis.entry.generation}.scip"
 
 
-def _publish(files: IndexFiles, data: bytes) -> IndexMeta:
+def _publish(files: IndexFiles, data: bytes) -> IndexManifest:
     meta = index_meta(
         "abc",
         commands=FrozenList(),
@@ -307,13 +311,12 @@ def _publish(files: IndexFiles, data: bytes) -> IndexMeta:
     )
     staging = files.store.path.with_suffix(".tmp")
     _ = staging.write_bytes(data)
-    files.store.publish(
+    return files.store.publish(
         staging,
         identity=content_digest(data),
         meta=meta,
         dependencies=FrozenList(),
     )
-    return meta
 
 
 def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
@@ -324,6 +327,54 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert files.built() == meta
     _published(files).unlink()
     assert (files.view().stamp, files.built()) == (NO_INDEX, None)
+
+
+def test_reopening_keeps_only_snapshot_references_until_resolution(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    published = _publish(files, billing_index())
+    graph = GraphStore.open(tmp_path / "graph.db")
+    first = files.view()
+    assert graph.load_index(first.stamp, contents=first.load)
+    reopened = _files(tmp_path)
+    view = reopened.view()
+    assert reopened.built() == reopened.last_build() == published
+    assert view.stamp == first.stamp
+    assert not graph.load_index(view.stamp, contents=view.load)
+    assert FrozenList(str(ref.path) for ref in published.files) == (
+        "billing.py",
+        "caller.py",
+    )
+    for ref in published.files:
+        node = files.store.directory / SNAPSHOTS / ref.digest
+        assert content_digest(node.read_bytes()) == ref.digest
+    assert view.contents() == first.contents()
+
+
+def test_a_damaged_snapshot_invalidates_new_reads_and_can_be_repaired(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    manifest = _publish(files, billing_index())
+    view = files.view()
+    first, second = manifest.files
+    directory = files.store.directory / SNAPSHOTS
+    path = directory / first.digest
+    data = path.read_bytes()
+    stamp = path.stat()
+    _ = path.write_bytes(data.replace(b"billing", b"missing"))
+    utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert files.built() is None
+    assert files.view().stamp == NO_INDEX
+    assert view.contents().edges
+    _ = path.write_bytes((directory / second.digest).read_bytes())
+    assert _files(tmp_path).last_build() is None
+    path.unlink()
+    assert _files(tmp_path).view().contents() == NO_CONTENTS
+    assert _publish(files, billing_index()) == manifest
+    assert path.read_bytes() == data
+    assert files.view().contents() == view.contents()
 
 
 def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
@@ -368,8 +419,14 @@ def test_meta_is_written_in_its_stored_format() -> None:
         sources=FrozenOrderedDict((("billing.py", META_SOURCE),)),
         data=billing_index(),
     )
-    assert META.dump_json(wire_index_meta(meta)) == _stored_meta()
-    assert META.validate_json(_stored_meta()).stored().meta == meta
+    encoded = EncodedMeta.of(meta)
+    assert dependency_bytes(encoded.manifest) == _stored_meta()
+    assert decoded_meta(_stored_meta()) == encoded.manifest
+    (node,) = encoded.additions
+    assert (
+        node.data
+        == (Path(__file__).parent / "data/index-snapshot.json").read_bytes()
+    )
 
 
 def test_a_dependency_cannot_reuse_a_fingerprint_for_a_different_snapshot() -> (
@@ -395,7 +452,7 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     assert files.view().contents() == NO_CONTENTS
     meta = _publish(files, billing_index())
     contents = files.view().contents()
-    assert contents.meta == meta
+    assert EncodedMeta.of(contents.meta).manifest == meta
     assert contents.edges
 
 
@@ -783,7 +840,7 @@ def test_a_build_records_the_sources_taken_before_it_ran(
         ),
     )
     assert isinstance(meta, IndexMeta)
-    assert replace(meta, revision=None) == index_meta(
+    expected = index_meta(
         "abc",
         commands=FrozenList(("index",)),
         data=billing_index(),
@@ -792,6 +849,7 @@ def test_a_build_records_the_sources_taken_before_it_ran(
             ("Cargo.toml", b"[workspace]"),
         )),
     )
+    assert replace(meta, revision=None) == EncodedMeta.of(expected).manifest
     assert meta == files.built()
 
 
@@ -992,7 +1050,7 @@ def _shop_build(
     indexer: ShopIndex,
     chosen: IndexPlan = SHOP,
     commit: str = "abc",
-) -> IndexMeta:
+) -> IndexInfo:
     result = files.build(
         root,
         indexer=indexer,
@@ -1050,7 +1108,7 @@ def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
     assert not first.exists()
     assert not first.with_suffix(".json").exists()
     assert len(files.store.catalog().recent) == RETAINED
-    assert view.contents().meta == original
+    assert EncodedMeta.of(view.contents().meta).manifest == original
     assert view.stamp != files.view().stamp
     assert _shop_build(root, files=files, indexer=indexer) == original
     assert len(indexer.log.calls) == RETAINED + REBUILT
@@ -1155,8 +1213,7 @@ def _fingerprints(files: IndexFiles) -> OrderedMapping[str, str]:
     analysis = files.store.current()
     assert analysis is not None
     return FrozenOrderedDict(
-        (path, version.digest)
-        for path, version in analysis.stored.snapshots.items()
+        (str(ref.path), ref.digest) for ref in analysis.stored.meta.files
     )
 
 
@@ -1169,9 +1226,15 @@ def test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build(
     indexer = ShopIndex()
     _ = _shop_build(root, files=files, indexer=indexer)
     before = _fingerprints(files)
+    snapshots = files.store.directory / SNAPSHOTS
+    prior = FrozenOrderedDict(
+        (path, path.stat().st_ino) for path in snapshots.iterdir()
+    )
     _ = (root / "item.py").write_text(DISCOUNTED)
     _ = _shop_build(root, files=_files(tmp_path), indexer=indexer)
     after = _fingerprints(_files(tmp_path))
+    assert len(FrozenList(snapshots.iterdir())) == len(prior) + 1
+    assert all(path.stat().st_ino == inode for path, inode in prior.items())
     assert FrozenList(
         path for path, key in after.items() if key != before.get(path)
     ) == ("item.py",)

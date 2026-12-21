@@ -30,7 +30,7 @@ from librarian.shell.infrastructure.index import (
 )
 from tests.fakes import EMPTY_INDEX, CallLog, call
 
-BUILT: Final = IndexMeta(
+BUILT: Final[IndexMeta] = IndexMeta(
     commit="abc", files=FrozenList(), commands=FrozenList(("index",))
 )
 FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
@@ -115,8 +115,10 @@ def test_index_built_by_other_indexers_is_stale() -> None:
 
 def test_rust_index_requires_its_analyzer_pin() -> None:
     commands = FrozenList((RUST_SCIP,))
-    unpinned = IndexMeta(commit="abc", files=FrozenList(), commands=commands)
-    current = IndexMeta(
+    unpinned: IndexMeta = IndexMeta(
+        commit="abc", files=FrozenList(), commands=commands
+    )
+    current: IndexMeta = IndexMeta(
         commit="abc",
         files=FrozenList(),
         commands=commands,

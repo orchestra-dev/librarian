@@ -41,7 +41,13 @@ from librarian.core.scip import (
 )
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.indexers import BuildSources
-lazy from librarian.core.scip import IndexField, Snapshot
+lazy from librarian.core.scip import (
+    IndexField,
+    IndexFile,
+    IndexInfo,
+    IndexManifest,
+    SnapshotRef,
+)
 
 PLAN: Final = Json(IndexPlan, preserve_type=False)
 PYTHON_COMMANDS: Final = FrozenOrderedSet(
@@ -204,7 +210,7 @@ def analysis_identity(
 
 
 def covers_inputs(
-    recorded: IndexMeta, *, plan: IndexPlan, taken: BuildSources
+    recorded: IndexInfo, *, plan: IndexPlan, taken: BuildSources
 ) -> bool:
     files = FrozenOrderedDict(
         (path, FileDigest(content=blob_id(data), mode=Mode.REGULAR))
@@ -243,7 +249,7 @@ def revision(
 
 
 def _changed(
-    path: str, *, taken: BuildSources, known: OrderedMapping[str, Snapshot]
+    path: str, *, taken: BuildSources, known: OrderedMapping[str, SnapshotRef]
 ) -> bool:
     before = known.get(path)
     source = taken.sources.get(path)
@@ -255,7 +261,7 @@ def _changed(
 
 
 def narrowed(
-    plan: IndexPlan, *, taken: BuildSources, recorded: IndexMeta
+    plan: IndexPlan, *, taken: BuildSources, recorded: IndexManifest
 ) -> IndexPlan | None:
     basis = recorded.revision
     if (
@@ -352,21 +358,22 @@ def refreshed_index(
 
 
 def updated_meta(
-    recorded: IndexMeta,
+    recorded: IndexManifest,
     *,
     taken: BuildSources,
     data: bytes,
     files: OrderedSequence[PythonSourcePath],
-) -> IndexMeta:
+) -> IndexMeta[IndexFile]:
     changed = FrozenOrderedDict(_sources(files, taken=taken))
     return replace(
-        recorded,
-        commit=taken.commit,
-        files=FrozenList(
-            snapshot(each.path, source=source)
-            if (source := changed.get(str(each.path))) is not None
-            else each
-            for each in recorded.files
+        recorded.with_files(
+            FrozenList(
+                snapshot(each.path, source=source)
+                if (source := changed.get(str(each.path))) is not None
+                else each
+                for each in recorded.files
+            )
         ),
+        commit=taken.commit,
         data=content_digest(data),
     )

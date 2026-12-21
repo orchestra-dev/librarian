@@ -29,7 +29,7 @@ from librarian.core.keys import (
     without_names,
 )
 from librarian.core.reaches import execution_required, read_plan
-from librarian.core.scip import IndexMeta
+from librarian.core.scip import IndexInfo, IndexMeta
 from librarian.core.selection import CONFTESTS, node_path, select
 from librarian.core.tree import CODE, File, Language, language_of
 from librarian.core.units import (
@@ -148,7 +148,7 @@ def index_evidence(
 
 
 def _built_index_problem(
-    built: IndexMeta, *, snapshot: Snapshot
+    built: IndexInfo, *, snapshot: Snapshot
 ) -> IndexerMissing | IndexBehind | None:
     if (
         Indexed.by(built.commands) != snapshot.pins.index

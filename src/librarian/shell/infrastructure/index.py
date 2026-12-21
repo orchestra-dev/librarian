@@ -109,8 +109,11 @@ from librarian.core.scip import (
     IndexContents,
     IndexDocuments,
     IndexerPin,
+    IndexFile,
     IndexInput,
+    IndexManifest,
     IndexMeta,
+    IndexUpdate,
     decode_index,
     document,
     document_blobs,
@@ -120,16 +123,23 @@ from librarian.core.scip import (
     syntax_errors,
     unchanged,
 )
-from librarian.shell.file_reads import glob_paths, read_all
+from librarian.shell.file_reads import (
+    FILE_BYTES,
+    FILE_LSTAT,
+    glob_paths,
+    read_all,
+    read_values,
+)
+from librarian.shell.history_objects import Object
 from librarian.shell.index_wire import (
     ANALYSIS,
-    META,
     DependencyIndex,
+    EncodedMeta,
     StoredMeta,
     analysis_bytes,
     decoded_meta,
+    dependency_bytes,
     dependency_manifest,
-    wire_index_meta,
 )
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
@@ -805,13 +815,13 @@ def _digest(path: Path, _stamp: str) -> Digest | None:
     return content_digest(data) if data is not None else None
 
 
-def _matches(path: Path, *, meta: IndexMeta) -> bool:
+def _matches(path: Path, *, digest: Digest | None) -> bool:
     found = stat_optional(path)
     return (
-        meta.data is not None
+        digest is not None
         and found is not None
         and S_ISREG(found.st_mode)
-        and _digest(path, file_stamp(found)) == meta.data
+        and _digest(path, file_stamp(found)) == digest
     )
 
 
@@ -840,6 +850,68 @@ class Catalog:
 RETAINED: Final = 4
 CATALOG: Final = Json(Catalog, preserve_type=False)
 GENERATION: Final = r"[a-f0-9]{64}"
+SNAPSHOTS: Final = "snapshots"
+
+
+@final
+class InvalidAnalysisError(OSError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"Missing or invalid index data: {path}")
+
+
+@lru_cache(maxsize=1024)
+def _snapshot_data(path: Path, _stamp: str) -> Object:
+    node = Object.of(raised(FILE_BYTES(path)))
+    if node.id != path.name:
+        raise InvalidAnalysisError(path)
+    return node
+
+
+@catching(OSError)
+def _snapshot_file(path: Path) -> Object:
+    found = raised(FILE_LSTAT(path))
+    if not S_ISREG(found.st_mode):
+        raise InvalidAnalysisError(path)
+    return _snapshot_data(path, file_stamp(found))
+
+
+def _stored(directory: Path, meta: IndexManifest) -> StoredMeta | None:
+    keys = FrozenOrderedSet(ref.digest for ref in meta.files)
+    if not all(fullmatch(GENERATION, key) for key in keys):
+        return None
+    found = read_values(directory / SNAPSHOTS, keys, reader=_snapshot_file)
+    snapshots = FrozenList(
+        node
+        for ref in meta.files
+        if (node := found.get(ref.digest)) is not None
+    )
+    return (
+        StoredMeta(meta=meta, snapshots=snapshots)
+        if len(snapshots) == len(meta.files)
+        else None
+    )
+
+
+def _publish_snapshots(directory: Path, meta: IndexUpdate) -> IndexManifest:
+    encoded = EncodedMeta.of(meta)
+    root = directory / SNAPSHOTS
+    if encoded.additions:
+        ensure_directory(root)
+    for item in encoded.additions:
+        path = root / item.id
+        if read_optional(path) != item.data:
+            raised(run(item.data >> write(bytes, mode="replace") >> path))
+    if _stored(directory, encoded.manifest) is None:
+        raise InvalidAnalysisError(root)
+    return encoded.manifest
+
+
+@final
+@record
+class _Selected:
+    data: bytes
+    meta: IndexManifest
+    dependencies: FrozenList[DependencyIndex]
 
 
 @final
@@ -861,7 +933,7 @@ class _AnalysisRead:
 
 
 @catching(ValidationError)
-def _analysis(request: _AnalysisRead) -> Analysis | None:
+def _analysis(request: _AnalysisRead) -> _Selected | None:
     path = request.path
     entry = request.entry
     payload = read_optional(path)
@@ -873,27 +945,20 @@ def _analysis(request: _AnalysisRead) -> Analysis | None:
     data = read_optional(path.with_suffix(".scip"))
     if data is None or content_digest(data) != wire.meta.data:
         return None
-    return Analysis(
-        entry=entry,
+    return _Selected(
         data=data,
-        stored=replace(wire.meta, commit=request.commit).stored(),
+        meta=replace(wire.meta, commit=request.commit),
         dependencies=FrozenList(each.indexed for each in wire.dependencies),
     )
 
 
 type Reader = Callable[
-    [_AnalysisRead], Result[Analysis | None, ValidationError]
+    [_AnalysisRead], Result[_Selected | None, ValidationError]
 ]
 
 
 def _reader() -> Reader:
     return lru_cache(maxsize=1)(_analysis)
-
-
-@final
-class InvalidAnalysisError(OSError):
-    def __init__(self, staging: Path) -> None:
-        super().__init__(f"SCIP output changed before publication: {staging}")
 
 
 @final
@@ -956,25 +1021,35 @@ class AnalysisStore:
         request = _AnalysisRead(
             path=path, entry=entry, commit=commit, stamp=stamp
         )
-        found = self._read(request)
-        return found.value if isinstance(found, Ok) else None
+        match self._read(request):
+            case Ok(_Selected() as selected) if stored := _stored(
+                self.directory, selected.meta
+            ):
+                return Analysis(
+                    entry=entry,
+                    data=selected.data,
+                    stored=stored,
+                    dependencies=selected.dependencies,
+                )
+            case _:
+                return None
 
     def publish(
         self,
         staging: Path,
         *,
         identity: Digest,
-        meta: IndexMeta,
+        meta: IndexUpdate,
         dependencies: OrderedSequence[DependencyIndex],
-        previous: StoredMeta | None = None,
-    ) -> None:
-        if not _matches(staging, meta=meta):
+    ) -> IndexManifest:
+        if not _matches(staging, digest=meta.data):
             raise InvalidAnalysisError(staging)
+        ensure_directory(self.directory)
+        manifest = _publish_snapshots(self.directory, meta)
         payload = analysis_bytes(
-            identity, meta=meta, dependencies=dependencies, previous=previous
+            identity, meta=manifest, dependencies=dependencies
         )
         entry = Reference(identity=identity, generation=content_digest(payload))
-        ensure_directory(self.directory)
         target = self.directory / entry.generation
         raised(run(renamed(staging, to=target.with_suffix(".scip"))))
         raised(
@@ -985,6 +1060,7 @@ class AnalysisStore:
             )
         )
         self.select(entry, commit=meta.commit)
+        return manifest
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
         catalog = self.catalog()
@@ -1050,18 +1126,18 @@ class DependencyIndexes:
 
     def _current(self, indexed: DependencyIndex) -> StoredMeta | None:
         entry = self._entry(indexed)
-        stored = decoded_meta(read_optional(entry / META_FILE))
+        meta = decoded_meta(read_optional(entry / META_FILE))
         return (
-            stored
-            if stored is not None
-            and stored.meta.commands == dependency_identity(indexed.dependency)
-            and _matches(entry / INDEX, meta=stored.meta)
+            _stored(entry, meta)
+            if meta is not None
+            and meta.commands == dependency_identity(indexed.dependency)
+            and _matches(entry / INDEX, digest=meta.data)
             else None
         )
 
     def indexed(
         self, dependencies: Iterable[DependencyIndex]
-    ) -> OrderedMapping[PackageName, IndexMeta]:
+    ) -> OrderedMapping[PackageName, IndexManifest]:
         return FrozenOrderedDict(
             (indexed.dependency.name, stored.meta)
             for indexed in dependencies
@@ -1070,7 +1146,11 @@ class DependencyIndexes:
 
     def stamp(self, indexed: DependencyIndex) -> str:
         entry = self._entry(indexed)
-        stamp = _index_stamp(entry / INDEX, entry / META_FILE)
+        stamp = (
+            _index_stamp(entry / INDEX, entry / META_FILE)
+            if self._current(indexed) is not None
+            else NO_INDEX
+        )
         return f"{indexed.digest}:{stamp}"
 
     def mounted(
@@ -1084,15 +1164,10 @@ class DependencyIndexes:
             case StoredMeta() as stored, bytes() as data if (
                 content_digest(data) == stored.meta.data
             ):
-                return IndexDocuments(
-                    versions=FrozenList(
-                        mounted(
-                            FrozenList(read(data)),
-                            dependency=indexed.dependency,
-                        )
-                    ),
-                    meta=stored.meta,
-                    snapshots=stored.snapshots,
+                return stored.documents(
+                    mounted(
+                        FrozenList(read(data)), dependency=indexed.dependency
+                    )
                 )
             case _:
                 return None
@@ -1131,7 +1206,7 @@ class DependencyIndexes:
                 data=data,
             )
             written = work / META_FILE
-            payload = META.dump_json(wire_index_meta(meta))
+            payload = dependency_bytes(_publish_snapshots(entry, meta))
             raised(run(payload >> write(bytes) >> written))
             raised(run(renamed(staging, to=entry / INDEX)))
             raised(run(renamed(written, to=entry / META_FILE)))
@@ -1255,7 +1330,7 @@ class _Job:
 
     def incremental(
         self, analysis: Analysis, *, staging: Path
-    ) -> IndexMeta | None:
+    ) -> IndexMeta[IndexFile] | None:
         if not self.compatible(analysis):
             return None
         recorded = analysis.stored.meta
@@ -1366,7 +1441,7 @@ class IndexFiles:
 
     def dependency_indexes(
         self, dependencies: Iterable[Dependency]
-    ) -> FrozenOrderedDict[PackageName, IndexMeta]:
+    ) -> FrozenOrderedDict[PackageName, IndexManifest]:
         wanted = FrozenOrderedSet(map(_ordered_files, dependencies))
         return FrozenOrderedDict.of(
             self.cache.indexed(
@@ -1408,7 +1483,7 @@ class IndexFiles:
             ),
         )
 
-    def built(self) -> IndexMeta | None:
+    def built(self) -> IndexManifest | None:
         found = self.store.current()
         return found.stored.meta if found is not None else None
 
@@ -1498,28 +1573,32 @@ class IndexFiles:
     def _load_documents(
         self, data: bytes, *, analysis: Analysis | None, read: VersionReader
     ) -> IndexDocuments:
-        meta = (
-            analysis.stored.meta if analysis is not None else NO_CONTENTS.meta
-        )
+        versions = FrozenList(read(data))
+        if analysis is None:
+            return IndexDocuments(
+                versions=versions,
+                meta=NO_CONTENTS.meta,
+                snapshots=FrozenOrderedDict(),
+            )
+        local = analysis.stored.documents(versions)
         found = FrozenList(
             each
-            for indexed in (
-                analysis.dependencies if analysis is not None else ()
-            )
+            for indexed in analysis.dependencies
             if (each := self.cache.mounted(indexed, read=read)) is not None
         )
-        versions = FrozenList((
-            *read(data),
-            *(version for each in found for version in each.versions),
-        ))
+        if not found:
+            return local
         return IndexDocuments(
-            versions=versions,
-            meta=merged(meta, mounted=FrozenList(each.meta for each in found)),
+            versions=FrozenList((
+                *local.versions,
+                *(version for each in found for version in each.versions),
+            )),
+            meta=merged(
+                local.meta, mounted=FrozenList(each.meta for each in found)
+            ),
             snapshots=FrozenOrderedDict(
                 chain(
-                    analysis.stored.snapshots.items()
-                    if analysis is not None
-                    else (),
+                    local.snapshots.items(),
                     (pair for each in found for pair in each.snapshots.items()),
                 )
             ),
@@ -1632,7 +1711,7 @@ class IndexFiles:
             return retained.stored.meta
         return self._indexed(job) or self.store.failure(failed)
 
-    def _indexed(self, job: _Job) -> IndexMeta | None:
+    def _indexed(self, job: _Job) -> IndexManifest | None:
         with _staging(self.store.path) as work:
             staging = work / STAGING
             previous = self.store.current()
@@ -1649,6 +1728,5 @@ class IndexFiles:
                 identity=job.identity.exact,
                 meta=meta,
                 dependencies=job.mounted,
-                previous=previous.stored if previous is not None else None,
             )
-            return meta if isinstance(published, Ok) else None
+            return published.value if isinstance(published, Ok) else None

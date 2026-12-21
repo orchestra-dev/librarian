@@ -106,7 +106,7 @@ def write_index(repo: Path, data: bytes) -> None:
     assert isinstance(index, IndexFiles)
     staging = index.store.path.with_suffix(".tmp")
     _ = staging.write_bytes(data)
-    index.store.publish(
+    _ = index.store.publish(
         staging,
         identity=content_digest(data),
         dependencies=FrozenList(),

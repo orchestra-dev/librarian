@@ -1,14 +1,14 @@
 from dataclasses import replace
 from typing import Final, final
 
-from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
+from pydantic import TypeAdapter, ValidationError
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 from std.result import Ok, catching
 lazy from std.collections import OrderedSequence
 
 from librarian.core.dependencies import Dependency
-from librarian.core.digests import Digest, content_digest
+from librarian.core.digests import Digest
 from librarian.core.implicit import (
     Access,
     Declared,
@@ -24,13 +24,16 @@ from librarian.core.implicit import (
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
-    IndexerPin,
-    IndexMeta,
-    IndexRevision,
+    DocumentVersion,
+    IndexDocuments,
+    IndexManifest,
+    IndexUpdate,
     Snapshot,
+    SnapshotRef,
     SnapshotVersion,
 )
 from librarian.core.symbols import Span
+from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
 
 
@@ -235,92 +238,65 @@ def _wire_dependency(indexed: DependencyIndex) -> WireDependencyIndex:
     )
 
 
+SNAPSHOT: Final = TypeAdapter(WireSnapshot)
+META: Final = TypeAdapter(IndexManifest)
+ENVELOPE: Final = TypeAdapter(Object)
+
+
+@final
+@record
+class EncodedMeta:
+    manifest: IndexManifest
+    additions: FrozenList[Object]
+
+    @classmethod
+    def of(cls, meta: IndexUpdate) -> EncodedMeta:
+        encoded = FrozenList(
+            _encoded(item) if isinstance(item, Snapshot) else (item, None)
+            for item in meta.files
+        )
+        return cls(
+            manifest=meta.with_files(FrozenList(ref for ref, _ in encoded)),
+            additions=FrozenList(
+                node for _, node in encoded if node is not None
+            ),
+        )
+
+
+def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
+    node = Object.of(SNAPSHOT.dump_json(_wire_snapshot(snapshot)))
+    return SnapshotRef(
+        path=snapshot.path, hash=snapshot.hash, digest=node.id
+    ), node
+
+
 @final
 @record
 class StoredMeta:
-    meta: IndexMeta
-    snapshots: FrozenOrderedDict[str, SnapshotVersion]
+    meta: IndexManifest
+    snapshots: FrozenList[Object]
 
-
-@final
-@record
-class _WireVersion:
-    value: WireSnapshot
-    digest: Digest
-
-    @classmethod
-    def of(
-        cls, snapshot: Snapshot, *, previous: StoredMeta | None
-    ) -> _WireVersion:
-        wire = _wire_snapshot(snapshot)
-        prior = (
-            previous.snapshots.get(str(snapshot.path))
-            if previous is not None
-            else None
+    def documents(
+        self, versions: OrderedSequence[DocumentVersion]
+    ) -> IndexDocuments:
+        loaded = FrozenList(
+            SnapshotVersion(
+                snapshot=SNAPSHOT.validate_json(node.data).snapshot,
+                digest=node.id,
+            )
+            for node in self.snapshots
         )
-        digest = (
-            prior.digest
-            if prior is not None and prior.snapshot is snapshot
-            else _fingerprint(wire)
-        )
-        return cls(value=wire, digest=digest)
-
-
-def _fingerprint(snapshot: WireSnapshot) -> Digest:
-    return content_digest(SNAPSHOT.dump_json(snapshot))
-
-
-@final
-@with_config(ConfigDict(defer_build=True))
-@record
-class WireIndexMeta:
-    commit: str | None
-    files: Listed[_WireVersion]
-    commands: Listed[str]
-    syntax_errors: Listed[WirePath]
-    revision: IndexRevision | None
-    data: Digest | None
-    indexers: Listed[IndexerPin]
-
-    def stored(self) -> StoredMeta:
-        versions = FrozenList(
-            SnapshotVersion(snapshot=item.value.snapshot, digest=item.digest)
-            for item in self.files
-        )
-        return StoredMeta(
-            meta=IndexMeta(
-                commit=self.commit,
-                files=FrozenList(version.snapshot for version in versions),
-                commands=self.commands,
-                syntax_errors=self.syntax_errors,
-                revision=self.revision,
-                data=self.data,
-                indexers=self.indexers,
+        return IndexDocuments(
+            versions=FrozenList(versions),
+            meta=self.meta.with_files(
+                FrozenList(version.snapshot for version in loaded)
             ),
             snapshots=FrozenOrderedDict(
-                (str(version.snapshot.path), version) for version in versions
+                (str(version.snapshot.path), version) for version in loaded
             ),
         )
 
 
-def wire_index_meta(
-    meta: IndexMeta, *, previous: StoredMeta | None = None
-) -> WireIndexMeta:
-    return WireIndexMeta(
-        commit=meta.commit,
-        files=FrozenList(
-            _WireVersion.of(snap, previous=previous) for snap in meta.files
-        ),
-        commands=meta.commands,
-        syntax_errors=meta.syntax_errors,
-        revision=meta.revision,
-        data=meta.data,
-        indexers=meta.indexers,
-    )
-
-
-SNAPSHOT: Final = TypeAdapter(WireSnapshot)
-META: Final = TypeAdapter(WireIndexMeta)
 type WireDependencies = Listed[WireDependencyIndex]
 DEPENDENCIES: Final = TypeAdapter[WireDependencies](WireDependencies)
 
@@ -329,26 +305,27 @@ def dependency_manifest(mounted: OrderedSequence[DependencyIndex]) -> bytes:
     return DEPENDENCIES.dump_json(FrozenList(map(_wire_dependency, mounted)))
 
 
-def decoded_meta(data: bytes | None) -> StoredMeta | None:
+def dependency_bytes(meta: IndexManifest) -> bytes:
+    return ENVELOPE.dump_json(Object.of(META.dump_json(meta)))
+
+
+def decoded_meta(data: bytes | None) -> IndexManifest | None:
     if data is None:
         return None
     decoded = _validate_meta(data)
     return decoded.value if isinstance(decoded, Ok) else None
 
 
-@catching(ValidationError)
-def _validate_meta(data: bytes) -> StoredMeta | None:
-    wire = META.validate_json(data)
-    if any(item.digest != _fingerprint(item.value) for item in wire.files):
-        return None
-    return wire.stored()
+@catching(ValidationError, HistoryError)
+def _validate_meta(data: bytes) -> IndexManifest:
+    return META.validate_json(ENVELOPE.validate_json(data).checked())
 
 
 @final
 @record
 class WireAnalysis:
     identity: Digest
-    meta: WireIndexMeta
+    meta: IndexManifest
     dependencies: WireDependencies
 
 
@@ -358,14 +335,13 @@ ANALYSIS: Final = TypeAdapter(WireAnalysis)
 def analysis_bytes(
     identity: Digest,
     *,
-    meta: IndexMeta,
+    meta: IndexManifest,
     dependencies: OrderedSequence[DependencyIndex],
-    previous: StoredMeta | None,
 ) -> bytes:
     return ANALYSIS.dump_json(
         WireAnalysis(
             identity=identity,
-            meta=wire_index_meta(replace(meta, commit=None), previous=previous),
+            meta=replace(meta, commit=None),
             dependencies=FrozenList(map(_wire_dependency, dependencies)),
         )
     )
