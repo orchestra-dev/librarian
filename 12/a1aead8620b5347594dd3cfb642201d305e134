@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"viewer/src/graph.ts","span":{"start":{"line":63,"column":0},"end":{"line":63,"column":0}},"rule":"unicorn(explicit-length-check)","message":"Use `.length > 0` when checking length is not zero."}]},"commit":"31dd5c0fe5d8c924557dd9d47cdc1bfc79543505"}

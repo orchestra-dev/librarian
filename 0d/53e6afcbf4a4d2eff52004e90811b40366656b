@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/python_sources.py","span":{"start":{"line":115,"column":0},"end":{"line":115,"column":0}},"rule":"direct-io","message":"`pathlib.Path.is_dir` does I/O outside an async body; fix: move the call into an async `@effect` function"}]},"commit":"b2b40a8291e5d70484fb17755f366fb25793576f"}

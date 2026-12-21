@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"viewer/src/main.ts","span":{"start":{"line":76,"column":0},"end":{"line":76,"column":0}},"rule":"readonly-types","message":"a mutable array or collection type lets any holder change the value; fix: use `readonly T[]`, `ReadonlyArray`, `ReadonlyMap` or `ReadonlySet`"}]},"commit":"75751ad4b7fccea4a98687a7b4d9aecd3fda802b"}

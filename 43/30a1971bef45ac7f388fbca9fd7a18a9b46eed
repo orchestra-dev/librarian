@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/reaches.py","span":{"start":{"line":902,"column":0},"end":{"line":902,"column":0}},"rule":"unused","message":"unused function 'unit_keys' (60% confidence). Used only by tests. Fix: connect it to the production code that needs it or remove it and its tests."}]},"commit":"0f48de762a5ff7cfc637e1ea08949ccf581adc02"}

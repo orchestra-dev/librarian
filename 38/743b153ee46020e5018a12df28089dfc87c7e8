@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/trees.py","span":{"start":{"line":106,"column":0},"end":{"line":106,"column":0}},"rule":"named-functions","message":"This lambda defines an anonymous function.; fix: pass an existing named callable or define a function with `def`"}]},"commit":"e64267410846baa929e532c0bb52f8acd7a55c45"}

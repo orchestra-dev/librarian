@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/manifests.py","span":{"start":{"line":587,"column":0},"end":{"line":587,"column":0}},"rule":"FURB140","message":"Use `itertools.starmap` instead of the generator"}]},"commit":"1ee72dc1309bbe4197d9264a728e417deecd5c22"}

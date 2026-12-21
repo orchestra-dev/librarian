@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"viewer/src/main.ts","span":null,"rule":"oxfmt","message":"not formatted as oxfmt formats it; fix: run oxfmt on it"}]},"commit":"a6c4f20efa079b475a5fdf8e369e77c748a0ea7d"}

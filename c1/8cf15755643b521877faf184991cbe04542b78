@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"exceptions.toml","span":null,"rule":"unused","message":"exceptions.toml (src/librarian/shell/**/*.py): unused name `ImpactView.affected` matches no finding; fix: remove it from `names`"}]},"commit":"9f07462ed42b6c3134a6cebe4fe342e770088d93"}

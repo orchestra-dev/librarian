@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/scip.py","span":{"start":{"line":1115,"column":0},"end":{"line":1115,"column":0}},"rule":"STR002:_direct","message":"`_direct` has cognitive complexity 11, above 10; flatten it"}]},"commit":"d4740127de3877827bb269382dc7aaf94ad62a69"}

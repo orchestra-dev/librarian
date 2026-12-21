@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/infrastructure/index.py","span":{"start":{"line":1270,"column":0},"end":{"line":1270,"column":0}},"rule":"IMM007","message":"raw element access; fix: use a named field, mapping lookup, iteration, or unpacking"}]},"commit":"60f393dac2115a4d9e012d585851ae15d227ed3a"}

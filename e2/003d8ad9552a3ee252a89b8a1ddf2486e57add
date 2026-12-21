@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/edges.py","span":{"start":{"line":76,"column":0},"end":{"line":76,"column":0}},"rule":"named-functions","message":"This lambda defines an anonymous function.; fix: pass an existing named callable or define a function with `def`"}]},"commit":"4330d69b120d78e63a4286227b6c74f11feb0d2f"}

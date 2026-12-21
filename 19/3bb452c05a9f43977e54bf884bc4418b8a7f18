@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tools/recordings.py","span":{"start":{"line":116,"column":0},"end":{"line":116,"column":0}},"rule":"named-functions","message":"This lambda defines an anonymous function.; fix: pass an existing named callable or define a function with `def`"}]},"commit":"65f74ab9acff4f4e9dba9ec29578e3bb5ebbe9c6"}

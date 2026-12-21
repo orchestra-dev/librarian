@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tests/test_unindexed_keys.py","span":{"start":{"line":164,"column":0},"end":{"line":164,"column":0}},"rule":"IMM007","message":"raw element access; fix: use a named field, mapping lookup, iteration, or unpacking"}]},"commit":"e0a896c0a376a316a981f7ef0a40fccbe09cacb3"}

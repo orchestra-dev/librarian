@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tests/test_shared_recordings.py","span":{"start":{"line":31,"column":0},"end":{"line":31,"column":0}},"rule":"reportPrivateLocalImportUsage","message":"\"billing_index\" is not exported from module \"tests.program\"\n  Import from \"tests.scip_fixtures\" instead"}]},"commit":"9fc65d5a4bcf02c0a137108fa8cb062fbef03509"}

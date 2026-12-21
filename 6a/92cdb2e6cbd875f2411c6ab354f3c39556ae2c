@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/interfaces/recorder.py","span":null,"rule":"recording-cost","message":"12.39s → 14.88s, +20.0% over 10 runs each; limit 10%"}]},"commit":"96bcc228f5280cccf95239db75d56eb194434d61"}

@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/probes.py","span":{"start":{"line":187,"column":0},"end":{"line":187,"column":0}},"rule":"RET505","message":"Unnecessary `elif` after `return` statement"}]},"commit":"1ee72dc1309bbe4197d9264a728e417deecd5c22"}

@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tools/replay_report.py","span":{"start":{"line":2,"column":0},"end":{"line":2,"column":0}},"rule":"PYI025","message":"Use `from collections.abc import Set as AbstractSet` to avoid confusion with the `set` builtin"}]},"commit":"c7b7015d6c679fe0758f38870b42f80df9479d37"}

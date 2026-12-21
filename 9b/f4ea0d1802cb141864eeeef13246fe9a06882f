@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/tracked_files.py","span":{"start":{"line":90,"column":0},"end":{"line":90,"column":0}},"rule":"direct-io","message":"`pathlib.Path.read_bytes` does I/O outside an async body; fix: use `std.files.read_bytes` or move the call into an async `@effect` function"}]},"commit":"4a8d9d514d049104ae597ef213aa36579a234fe7"}

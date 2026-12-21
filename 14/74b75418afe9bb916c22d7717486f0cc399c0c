@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":".agents/skills/standards-python/SKILL.md","span":null,"rule":"skills","message":"differs from what `checks skills` writes; fix: run `checks skills`"}]},"commit":"45237a350d0389b7bb3913663ad6003d4c73e7af"}

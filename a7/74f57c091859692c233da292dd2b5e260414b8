@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/manifests.py","span":{"start":{"line":833,"column":0},"end":{"line":833,"column":0}},"rule":"STR002:_local_settings","message":"`_local_settings` has cognitive complexity 15, above 10; flatten it"}]},"commit":"ea2b4ea94339d9f5fe044199f3e9a4eca6d25741"}

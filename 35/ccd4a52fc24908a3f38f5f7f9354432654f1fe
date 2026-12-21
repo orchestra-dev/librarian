@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/pytest_audit.py","span":{"start":{"line":125,"column":0},"end":{"line":125,"column":0}},"rule":"IMM007","message":"raw element access; fix: use a named field, mapping lookup, iteration, or unpacking"}]},"commit":"17dda8137bd8c701bbe287f74123121f8aecb0bf"}

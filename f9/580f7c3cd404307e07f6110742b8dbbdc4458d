@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/installations.py","span":{"start":{"line":48,"column":0},"end":{"line":48,"column":0}},"rule":"direct-io","message":"`pathlib.Path.glob` does I/O outside an async body; fix: move the call into an async `@effect` function"}]},"commit":"4a8d9d514d049104ae597ef213aa36579a234fe7"}

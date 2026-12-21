@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"PRINCIPLES.md","span":null,"rule":"markdown","message":"has 31 lines, over its budget of 30; fix: put behaviour in tests, names or types, and research in a research issue"}]},"commit":"7d2644fa12326f78fc00f4b31ae7a1bee590c7e3"}

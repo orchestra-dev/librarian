@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"tools/replay_results.py","span":{"start":{"line":53,"column":0},"end":{"line":53,"column":0}},"rule":"record-format","message":"[record-format] untyped decoder; fix: supply a schema that declares the payload and its field types"}]},"commit":"75751ad4b7fccea4a98687a7b4d9aecd3fda802b"}

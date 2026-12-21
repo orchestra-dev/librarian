@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/shell/index_wire.py","span":{"start":{"line":285,"column":0},"end":{"line":285,"column":0}},"rule":"IMM007","message":"raw element access; fix: use a named field, mapping lookup, iteration, or unpacking"}]},"commit":"1527d0839d971045f82f3775db8303cc9c12aba5"}

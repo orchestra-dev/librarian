@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/columns.py","span":{"start":{"line":19,"column":0},"end":{"line":19,"column":0}},"rule":"unused","message":"unused variable 'UTF16' (60% confidence)"}]},"commit":"6b3d0f55d8bb58204152cd4c830f316fa8be5c8b"}

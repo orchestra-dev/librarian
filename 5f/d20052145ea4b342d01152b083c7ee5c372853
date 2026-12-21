@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"exceptions.toml","span":null,"rule":"unused","message":"exceptions.toml (src/librarian/shell/**/*.py): unused name `Renewed.renewed` matches no finding; fix: remove it from `names`"}]},"commit":"d4740127de3877827bb269382dc7aaf94ad62a69"}

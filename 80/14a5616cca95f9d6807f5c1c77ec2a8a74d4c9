@@ -1,0 +1,1 @@
+{"outcome":{"kind":"failed","findings":[{"path":"src/librarian/core/python_bindings.py","span":{"start":{"line":80,"column":0},"end":{"line":80,"column":0}},"rule":"unused","message":"unused variable 'end_column' (60% confidence)"}]},"commit":"3afdec7283d3ade05830b4011714dcdca45b8c33"}
