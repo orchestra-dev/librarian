@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from itertools import chain
 from json import dumps
 from sqlite3 import Connection
@@ -5,10 +6,11 @@ from typing import (
     Annotated,
     Final,
     Literal,
+    NamedTuple,
     NewType,
     final,
 )
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
 
 from pydantic import ConfigDict, Json, TypeAdapter, ValidateAs
@@ -1105,12 +1107,8 @@ def _resolution_key(packages: PackageGraph) -> str:
     )
 
 
-def _resolve(db: Connection, *, packages: PackageGraph) -> None:
-    key = _resolution_key(packages)
-    if SCHEMA.get(db, key="packages") != key:
-        _unresolve(db)
-        SCHEMA.set(db, key="packages", value=key)
-    stale = FrozenList(
+def _unresolved(db: Connection) -> OrderedSequence[str]:
+    return FrozenList(
         file.path
         for file in fetch(
             db,
@@ -1118,11 +1116,17 @@ def _resolve(db: Connection, *, packages: PackageGraph) -> None:
             sql="SELECT path, hash, mtime_ns, size FROM graph_files WHERE path NOT IN (SELECT path FROM graph_resolved)",
         )
     )
-    if not stale:
-        return
-    rows = _file_imports(db, within=_paths(stale), packages=packages)
+
+
+def _cache_imports(
+    db: Connection, *, key: str, stale: OrderedSequence[str], rows: ImportRows
+) -> None:
+    if SCHEMA.get(db, key="packages") != key:
+        _unresolve(db)
+        SCHEMA.set(db, key="packages", value=key)
     _ = db.executemany(
-        "INSERT INTO graph_resolved VALUES (?)", ((path,) for path in stale)
+        "INSERT OR IGNORE INTO graph_resolved VALUES (?)",
+        ((path,) for path in stale),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_file_imports VALUES (?, ?, ?, ?, ?)",
@@ -1173,6 +1177,35 @@ def _resolved_rows(db: Connection) -> ImportRows:
             for path, found in group(
                 FrozenList(row.party for row in parties)
             ).items()
+        ),
+    )
+
+
+class _ImportOrder(NamedTuple):
+    path: ImportFilePath
+    owner: str
+    target: str
+    deferred: str
+    member: str
+
+
+def _import_order(row: FileImport) -> _ImportOrder:
+    return _ImportOrder(
+        path=ImportFilePath(str(row.owner.path)),
+        owner=str(row.owner),
+        target=row.target,
+        deferred=row.deferred,
+        member=row.member,
+    )
+
+
+def _combined_imports(cached: ImportRows, *, fresh: ImportRows) -> ImportRows:
+    return ImportRows(
+        files=FrozenList(
+            sorted(chain(cached.files, fresh.files), key=_import_order)
+        ),
+        third_party=FrozenOrderedDict(
+            sorted((cached.third_party | fresh.third_party).items())
         ),
     )
 
@@ -1312,6 +1345,80 @@ def _replace_index(db: Connection, *, store: Store, resolved: Resolved) -> None:
     for statement in FORGET_RESOLVED:
         _ = db.execute(statement, listed)
     _mark_exact(db, paths=paths)
+
+
+def _synced(db: Connection) -> Synced:
+    files = PROJECTION_FILES.validate_python(
+        db.execute(
+            "SELECT path, hash, node FROM graph_files ORDER BY path"
+        ).fetchall()
+    )
+    root = SCHEMA.get(db, key="index_root")
+    fixtures = SCHEMA.get(db, key=FIXTURE_NAMES)
+    return Synced(
+        index=SCHEMA.get(db, key="stamp"),
+        resolutions=FrozenOrderedDict.of(_resolutions(db)),
+        files=FrozenOrderedDict((path, digest) for path, digest, _ in files),
+        projection=content_digest(dumps((root, fixtures, files)).encode())
+        if root is not None and fixtures is not None
+        else None,
+    )
+
+
+@final
+@stateful
+class PinnedGraph:
+    db: Connection
+    path: Path
+    root: Synced
+
+    def stored_symbols(self) -> FrozenList[Symbol]:
+        return _stored_symbols(self.db, within=None)
+
+    def mentions(self) -> Mentions:
+        return _mentions(self.db, within=None)
+
+    def symbol_edges(self) -> FrozenList[Edge]:
+        db = self.db
+        return FrozenList(
+            chain(_touching(db, within=None), _named(db), _fixture_uses(db))
+        )
+
+    def file_imports(self, packages: PackageGraph) -> ImportRows:
+        key = _resolution_key(packages)
+        compatible = SCHEMA.get(self.db, key="packages") == key
+        stale = (
+            _unresolved(self.db)
+            if compatible
+            else FrozenList[str](self.root.files)
+        )
+        cached = (
+            _resolved_rows(self.db)
+            if compatible
+            else ImportRows(files=FrozenList(), third_party=FrozenOrderedDict())
+        )
+        if not stale:
+            return cached
+        fresh = _file_imports(self.db, within=_paths(stale), packages=packages)
+        with transaction(self.path) as writer:
+            if _synced(writer) == self.root:
+                _cache_imports(writer, key=key, stale=stale, rows=fresh)
+        return _combined_imports(cached, fresh=fresh)
+
+    def changed_rows(
+        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+    ) -> ChangedRows:
+        within = _paths(str(path) for path in paths)
+        db = self.db
+        return ChangedRows(
+            paths=FrozenOrderedSet(paths),
+            imports=_file_imports(db, within=within, packages=packages),
+            symbols=_stored_symbols(db, within=within),
+            mentions=_mentions(db, within=within),
+            touching=_touching(db, within=within),
+            fixtures=_fixture_uses(db),
+            guesses=FrozenOrderedSet(_named(db)),
+        )
 
 
 @final
@@ -1540,10 +1647,8 @@ class GraphStore:
             return _mentions(db, within=None)
 
     def symbol_edges(self) -> FrozenList[Edge]:
-        with connect(self.path) as db:
-            return FrozenList(
-                chain(_touching(db, within=None), _named(db), _fixture_uses(db))
-            )
+        with self.pinned() as graph:
+            return graph.symbol_edges()
 
     def direct_uses(self, sources: EditSources) -> Graph:
         with connect(self.path) as db, db:
@@ -1551,9 +1656,8 @@ class GraphStore:
             return _direct_uses(db, sources=sources)
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:
-        with transaction(self.path) as db:
-            _resolve(db, packages=packages)
-            return _resolved_rows(db)
+        with self.pinned() as graph:
+            return graph.file_imports(packages)
 
     def environment(
         self,
@@ -1571,43 +1675,21 @@ class GraphStore:
                 case kept:
                     return kept
 
-    def synced(self) -> Synced:
+    @contextmanager
+    def pinned(self) -> Generator[PinnedGraph]:
         with connect(self.path) as db:
             _ = db.execute("BEGIN")
-            files = PROJECTION_FILES.validate_python(
-                db.execute(
-                    "SELECT path, hash, node FROM graph_files ORDER BY path"
-                ).fetchall()
-            )
-            root = SCHEMA.get(db, key="index_root")
-            fixtures = SCHEMA.get(db, key=FIXTURE_NAMES)
-            return Synced(
-                index=SCHEMA.get(db, key="stamp"),
-                resolutions=FrozenOrderedDict.of(_resolutions(db)),
-                files=FrozenOrderedDict(
-                    (path, digest) for path, digest, _ in files
-                ),
-                projection=content_digest(
-                    dumps((root, fixtures, files)).encode()
-                )
-                if root is not None and fixtures is not None
-                else None,
-            )
+            yield PinnedGraph(db=db, path=self.path, root=_synced(db))
+
+    def synced(self) -> Synced:
+        with self.pinned() as graph:
+            return graph.root
 
     def changed_rows(
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
     ) -> ChangedRows:
-        within = _paths(str(path) for path in paths)
-        with connect(self.path) as db:
-            return ChangedRows(
-                paths=FrozenOrderedSet(paths),
-                imports=_file_imports(db, within=within, packages=packages),
-                symbols=_stored_symbols(db, within=within),
-                mentions=_mentions(db, within=within),
-                touching=_touching(db, within=within),
-                fixtures=_fixture_uses(db),
-                guesses=FrozenOrderedSet(_named(db)),
-            )
+        with self.pinned() as graph:
+            return graph.changed_rows(paths, packages=packages)
 
     def record(self, run: str, *, recordings: Iterable[Recording]) -> None:
         entries = FrozenList(recordings)

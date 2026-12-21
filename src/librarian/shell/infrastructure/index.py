@@ -61,7 +61,7 @@ from std.files import (
 from std.record import record, stateful
 from std.result import Err, Ok, Result, catching, raised, value
 
-from librarian.core.dependencies import Dependency
+from librarian.core.dependencies import Dependency, IndexedDependencies
 from librarian.core.digests import (
     Digest,
     chunks_digest,
@@ -180,6 +180,8 @@ lazy from librarian.core.indexers import (
     InferredTsconfig,
 )
 lazy from librarian.core.keys import Version
+lazy from librarian.core.scip import IndexInfo
+lazy from librarian.core.tree import RepoPath
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
@@ -1090,16 +1092,16 @@ class AnalysisStore:
         )
 
     def current(self) -> Analysis | None:
-        return self._selected(self.catalog())
+        return self.selected(self.catalog())
 
     def last_build(self) -> Build | None:
         catalog = self.catalog()
         if catalog.failed is not None:
             return catalog.failed
-        found = self._selected(catalog)
+        found = self.selected(catalog)
         return found.stored.meta if found is not None else None
 
-    def _selected(self, catalog: Catalog) -> Analysis | None:
+    def selected(self, catalog: Catalog) -> Analysis | None:
         selected = next(iter(catalog.recent), None)
         return self.open(selected, commit=catalog.commit) if selected else None
 
@@ -1201,6 +1203,43 @@ def _mounted_sources(
     )
 
 
+@lru_cache(maxsize=1)
+def _dependency_data(
+    selected: OrderedMapping[Path, str],
+) -> OrderedMapping[Path, Object]:
+    return FrozenOrderedDict(
+        (entry, Object.of(data))
+        for entry, stamp in selected.items()
+        if stamp != NO_INDEX
+        and (data := read_optional(entry / INDEX)) is not None
+    )
+
+
+def _dependency_part(
+    entry: Path, *, dependency: Dependency, node: Object | None
+) -> IndexPart | None:
+    if node is None:
+        return None
+    if (
+        (meta := decoded_meta(read_optional(entry / META_FILE)))
+        and meta.data == node.id
+        and meta.commands == dependency_identity(dependency)
+        and (stored := _stored(entry, meta))
+    ):
+        return IndexPart(
+            stored=stored, data=node.data, prefix=dependency.mounted("")
+        )
+    return None
+
+
+@final
+@record
+class _Mount:
+    dependency: Dependency
+    stamp: str
+    part: IndexPart | None
+
+
 @final
 @record
 class DependencyIndexes:
@@ -1216,48 +1255,27 @@ class DependencyIndexes:
             / indexed.digest
         )
 
-    def _current(self, indexed: DependencyIndex) -> StoredMeta | None:
-        entry = self._entry(indexed)
-        meta = decoded_meta(read_optional(entry / META_FILE))
-        return (
-            _stored(entry, meta)
-            if meta is not None
-            and meta.commands == dependency_identity(indexed.dependency)
-            and _matches(entry / INDEX, digest=meta.data)
-            else None
+    def mounts(
+        self, dependencies: OrderedSequence[DependencyIndex]
+    ) -> Iterator[_Mount]:
+        entries = FrozenOrderedDict(
+            (self._entry(indexed), indexed) for indexed in dependencies
         )
-
-    def indexed(
-        self, dependencies: Iterable[DependencyIndex]
-    ) -> OrderedMapping[PackageName, IndexManifest]:
-        return FrozenOrderedDict(
-            (indexed.dependency.name, stored.meta)
-            for indexed in dependencies
-            if (stored := self._current(indexed)) is not None
+        selected = FrozenOrderedDict(
+            (entry, _index_stamp(entry / INDEX, entry / META_FILE))
+            for entry in entries
         )
-
-    def stamp(self, indexed: DependencyIndex) -> str:
-        entry = self._entry(indexed)
-        stamp = (
-            _index_stamp(entry / INDEX, entry / META_FILE)
-            if self._current(indexed) is not None
-            else NO_INDEX
-        )
-        return f"{indexed.digest}:{stamp}"
-
-    def mounted(self, indexed: DependencyIndex) -> IndexPart | None:
-        entry = self._entry(indexed)
-        match self._current(indexed), read_optional(entry / INDEX):
-            case StoredMeta() as stored, bytes() as data if (
-                content_digest(data) == stored.meta.data
-            ):
-                return IndexPart(
-                    stored=stored,
-                    data=data,
-                    prefix=indexed.dependency.mounted(""),
-                )
-            case _:
-                return None
+        data = _dependency_data(selected)
+        for entry, indexed in entries.items():
+            stamp = selected.get(entry, NO_INDEX)
+            part = _dependency_part(
+                entry, dependency=indexed.dependency, node=data.get(entry)
+            )
+            yield _Mount(
+                dependency=indexed.dependency,
+                stamp=f"{indexed.digest}:{stamp if part is not None else NO_INDEX}",
+                part=part,
+            )
 
     def _built(
         self,
@@ -1343,10 +1361,11 @@ class DependencyIndexes:
     def _fresh(
         self, indexed: DependencyIndex, *, sources: OrderedMapping[str, bytes]
     ) -> bool:
-        stored = self._current(indexed)
-        return stored is not None and unchanged(
-            stored.meta,
-            commands=stored.meta.commands,
+        (mounted,) = self.mounts(FrozenList((indexed,)))
+        part = mounted.part
+        return part is not None and unchanged(
+            part.stored.meta,
+            commands=part.stored.meta.commands,
             sources=_mounted_sources(indexed.dependency, sources=sources),
         )
 
@@ -1470,6 +1489,24 @@ class IndexView:
     stamp: str
     dependencies: FrozenList[Dependency]
     load: Callable[[], IndexInput]
+    built: IndexInfo | None
+    last: Build | None
+    indexed: IndexedDependencies = FrozenOrderedDict()
+
+    def mounted(self) -> Iterator[RepoPath]:
+        for dependency in self.dependencies:
+            yield from dependency.mounts()
+
+    def dependency_indexes(
+        self, wanted: Iterable[Dependency]
+    ) -> OrderedMapping[PackageName, IndexManifest]:
+        selected = FrozenOrderedSet(map(_ordered_files, wanted))
+        return FrozenOrderedDict(
+            (each.name, meta)
+            for each in self.dependencies
+            if each in selected
+            and (meta := self.indexed.get(each.name)) is not None
+        )
 
     def contents(self) -> IndexContents:
         return resolved_contents(self.load())
@@ -1522,27 +1559,14 @@ class IndexFiles:
             else documents,
         )
 
-    def _dependencies(self) -> OrderedSequence[DependencyIndex]:
-        found = self.store.current()
-        return found.dependencies if found is not None else FrozenList()
-
-    def dependency_indexes(
-        self, dependencies: Iterable[Dependency]
-    ) -> FrozenOrderedDict[PackageName, IndexManifest]:
-        wanted = FrozenOrderedSet(map(_ordered_files, dependencies))
-        return FrozenOrderedDict.of(
-            self.cache.indexed(
-                indexed
-                for indexed in self._dependencies()
-                if indexed.dependency in wanted
-            )
-        )
-
     def mounted_dependencies(self) -> Iterator[Dependency]:
-        return (each.dependency for each in self._dependencies())
+        found = self.store.current()
+        if found is not None:
+            yield from (each.dependency for each in found.dependencies)
 
     def view(self, *, decode: DocumentReader = document) -> IndexView:
-        found = self.store.current()
+        catalog = self.store.catalog()
+        found = self.store.selected(catalog)
         if found is None:
             data = (
                 read_optional(self.supplied)
@@ -1556,16 +1580,24 @@ class IndexFiles:
                 else NO_INDEX,
                 dependencies=FrozenList(),
                 load=partial(self._supplied, data, decode=decode),
+                built=None,
+                last=catalog.failed,
             )
+        mounts = FrozenList(self.cache.mounts(found.dependencies))
         return IndexView(
             stamp=STAMP_SEPARATOR.join((
                 found.entry.generation,
-                *map(self.cache.stamp, found.dependencies),
+                *(mount.stamp for mount in mounts),
             )),
-            dependencies=FrozenList(
-                each.dependency for each in found.dependencies
+            dependencies=FrozenList(mount.dependency for mount in mounts),
+            load=partial(self._read_index, found, mounts=mounts, decode=decode),
+            built=found.stored.meta,
+            last=catalog.failed or found.stored.meta,
+            indexed=FrozenOrderedDict(
+                (mount.dependency.name, mount.part.stored.meta)
+                for mount in mounts
+                if mount.part is not None
             ),
-            load=partial(self._read_index, found, decode=decode),
         )
 
     def built(self) -> IndexManifest | None:
@@ -1619,14 +1651,16 @@ class IndexFiles:
         )
 
     def _read_index(
-        self, analysis: Analysis, *, decode: DocumentReader
+        self,
+        analysis: Analysis,
+        *,
+        mounts: OrderedSequence[_Mount],
+        decode: DocumentReader,
     ) -> IndexDocuments:
         return index_documents(
             IndexPart(data=analysis.data, stored=analysis.stored),
             mounted=FrozenList(
-                part
-                for indexed in analysis.dependencies
-                if (part := self.cache.mounted(indexed)) is not None
+                mount.part for mount in mounts if mount.part is not None
             ),
             database=self.documents_db,
             decode=decode,

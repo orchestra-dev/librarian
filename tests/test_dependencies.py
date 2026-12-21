@@ -767,6 +767,25 @@ def test_a_rebuilt_dependency_index_reloads_the_checkouts_graph(
     )
 
 
+def test_a_key_view_keeps_the_dependency_analysis_it_opened(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "cache"
+    found = _opened(
+        _repo(tmp_path / "a"), cache=cache, indexer=DependencyIndexer()
+    )
+    selected = found.index.view()
+    expected = found.index.view().contents()
+    with found.verification() as view:
+        (meta,) = cache.rglob(META_FILE)
+        meta.with_suffix("").unlink()
+        snapshot = view.snapshot(None)
+    assert selected.contents() == expected
+    assert isinstance(snapshot, Snapshot)
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=snapshot)
+    assert isinstance(found.keys(), DependencyUnindexed)
+
+
 def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
     tmp_path: Path,
 ) -> None:

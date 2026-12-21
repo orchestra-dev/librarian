@@ -82,10 +82,9 @@ lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.symbols import SymbolId
-lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
-lazy from librarian.shell.application import OutcomeStore, Tree
+lazy from librarian.shell.application import KeyView, OutcomeStore, Tree
 lazy from librarian.shell.history import (
     Advance,
     HistoricalView,
@@ -109,24 +108,13 @@ def _eligible[V](
     )
 
 
-class SyncedGraph(Protocol):
-    def synced(self) -> Synced: ...
-
-
 class Application(Protocol):
-    @property
-    def graph(self) -> SyncedGraph: ...
-
     @property
     def outcomes(self) -> OutcomeStore: ...
 
-    def refresh(self) -> Refresh: ...
-
     def build_index(self) -> IndexPlan: ...
 
-    def keys(
-        self, *, since: Since | None = None
-    ) -> Snapshot | KeyingRefused: ...
+    def verification(self) -> AbstractContextManager[KeyView]: ...
 
     @property
     def tree(self) -> Tree: ...
@@ -180,6 +168,27 @@ class _Keying:
         return keyed
 
 
+def _since(
+    synced: Synced,
+    *,
+    previous: Keys | None,
+    view: HistoricalView | None,
+    plan: IndexPlan,
+) -> Since | None:
+    if (
+        view is not None
+        and view.projection is not None
+        and view.projection == synced.projection
+        and view.plan == plan
+    ):
+        return Since(session=view.session, changed=FrozenOrderedSet())
+    if previous is not None and isinstance(
+        changed := resync_paths(previous.synced, after=synced), FrozenOrderedSet
+    ):
+        return Since(session=previous.session, changed=changed)
+    return None
+
+
 @final
 @stateful
 class Keys:
@@ -225,23 +234,11 @@ class Keys:
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
         plan = application.build_index()
-        _ = application.refresh()
-        synced = application.graph.synced()
-        if (
-            view is not None
-            and view.projection is not None
-            and view.projection == synced.projection
-            and view.plan == plan
-        ):
-            since = Since(session=view.session, changed=FrozenOrderedSet())
-        elif previous is not None and isinstance(
-            changed := resync_paths(previous.synced, after=synced),
-            FrozenOrderedSet,
-        ):
-            since = Since(session=previous.session, changed=changed)
-        else:
-            since = None
-        match application.keys(since=since):
+        with application.verification() as current:
+            synced = current.synced
+            since = _since(synced, previous=previous, view=view, plan=plan)
+            result = current.snapshot(since)
+        match result:
             case Snapshot() as snapshot:
                 return cls(
                     session=keys.without_names(snapshot),

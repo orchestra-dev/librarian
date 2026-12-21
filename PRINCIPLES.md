@@ -12,7 +12,7 @@ The working index projects the current files and their resolved references into 
 
 ## When a result still counts
 
-A unit is one check on one subject. Its **support** includes every fact that can affect the result, even the absence of a file that would redirect an import. A pass can count on another branch or after a revert when the runner controls those inputs, the key matches and the observations agree.
+Each verification session pins one graph root and its index metadata. A SQLite snapshot lets readers finish while another process publishes a new root. The checks share the resulting immutable graph after the reader closes. A unit is one check on one subject. Its **support** includes every fact that can affect the result, even the absence of a file that would redirect an import. A pass can count on another branch or after a revert when the runner controls those inputs, the key matches and the observations agree.
 
 In the [shop example](tests/data/repos/shop), changing VAT changes the keys for `test_total` and `test_quote`. The two scaling tests keep their keys, even though one shares a file with the billing tests. Remove the [data declaration](tests/data/repos/shop/pyproject.toml) before both runs and all four keys stay the same while three cases fail.
 

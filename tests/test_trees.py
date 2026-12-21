@@ -18,8 +18,10 @@ from librarian.core.hermetic import (
     TreeRun,
     tree_run,
 )
+from librarian.core.indexers import Disabled
 from librarian.core.keys import (
     INTERPRETER_PROBE,
+    GraphChanged,
     Snapshot,
     Unlocked,
     interpreter_of,
@@ -237,6 +239,18 @@ def _keyed(
     )
     assert isinstance(found, Keys)
     return found
+
+
+def test_keying_refuses_a_file_deleted_after_the_graph_was_pinned(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path)
+    app = replace(librarian_at(root), tree=_tree(root), indexers=Disabled())
+    _ = app.build_index()
+    with app.verification() as view:
+        (root / "pkg/b.py").unlink()
+        assert view.snapshot(None) == GraphChanged()
+    assert isinstance(Keys.opened(app), Keys)
 
 
 def test_a_run_refuses_a_different_tree_than_the_snapshot_it_was_keyed_on(

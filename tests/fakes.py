@@ -44,8 +44,6 @@ from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import (
     FileStat,
-    IndexRefresh,
-    Refresh,
     SyncReport,
     WorktreeStatus,
     parsed,
@@ -61,7 +59,7 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
-from librarian.shell.application import Notification
+from librarian.shell.application import KeyView, Notification
 from librarian.shell.index_inputs import resolved_contents
 from librarian.shell.infrastructure.index import (
     NO_ENVIRONMENT,
@@ -129,9 +127,6 @@ NO_PLAN: Final = IndexPlan(
     commands=FrozenList(),
     environment=None,
     tsconfig=None,
-)
-REFRESHED: Final = Refresh(
-    files=SyncReport(files=0, parsed=0, removed=0), index=IndexRefresh.UNCHANGED
 )
 NOTHING_SYNCED: Final = Synced(index=None, files=FrozenOrderedDict())
 HEAD: Final = "HEAD"
@@ -314,6 +309,16 @@ class FakeTree:
 
 @final
 @stateful
+class FakePaths:
+    log: CallLog
+
+    def relative(self, path: PurePath) -> str:
+        self.log.add("relative", path)
+        return path.name
+
+
+@final
+@stateful
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
@@ -349,11 +354,13 @@ class FakeApplication:
             log=self.log, found=self.recordings, stored=self.stored
         )
 
-    def refresh(self) -> Refresh:
+    def verification(self) -> AbstractContextManager[KeyView]:
         self._called("refresh")
-        return REFRESHED
+        return nullcontext(
+            KeyView(synced=self.graph.synced(), snapshot=self._keys)
+        )
 
-    def keys(self, *, since: Since | None = None) -> Snapshot | InvalidPath:
+    def _keys(self, since: Since | None) -> Snapshot | InvalidPath:
         self._called("keys", since)
         return self.snapshot
 
@@ -375,9 +382,9 @@ class FakeApplication:
         self._called("codemap", base, inventory)
         return self.codemapped
 
-    def relative(self, path: PurePath) -> str:
-        self._called("relative", path)
-        return path.name
+    @property
+    def checkout(self) -> FakePaths:
+        return FakePaths(log=self.log)
 
     def resolve(
         self, symbols: Iterable[SymbolId]
@@ -863,9 +870,17 @@ class FakeGraph:
                 self._environment = (digest, scanned)
                 return scanned
 
+    def pinned(self) -> AbstractContextManager[FakeGraph]:
+        return nullcontext(self)
+
+    @property
+    def root(self) -> Synced:
+        return self.synced()
+
     def synced(self) -> Synced:
         return Synced(
             index=self._stamp,
+            projection=Digest(self._stamp) if self._stamp is not None else None,
             files=FrozenOrderedDict(
                 (SyncedFilePath(path), Digest(file.hash))
                 for path, file in self._files.items()
@@ -943,9 +958,6 @@ class FakeGraph:
             *((each.test, each) for each in recordings),
         ))
 
-    def recording(self, test: RepoPath) -> Recording | None:
-        return self._recordings.get(test)
-
     def shared_of(self, run: str | RepoPath, /) -> FrozenList[Recording]:
         if isinstance(run, RepoPath):
             found = self._recordings.get(run)
@@ -1006,19 +1018,13 @@ class FakeIndex:
             stamp=self.stamped,
             dependencies=self.mounted,
             load=self.contents,
+            built=self.built(),
+            last=self.last_build(),
+            indexed=self.indexed,
         )
 
     def mounted_dependencies(self) -> Iterator[Dependency]:
         return iter(self.mounted)
-
-    def dependency_indexes(
-        self, dependencies: Iterable[Dependency], /
-    ) -> IndexedDependencies:
-        return FrozenOrderedDict(
-            (each.name, meta)
-            for each in dependencies
-            if (meta := self.indexed.get(each.name)) is not None
-        )
 
     def built(self) -> IndexMeta | None:
         return (
