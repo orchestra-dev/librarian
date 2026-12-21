@@ -123,6 +123,7 @@ from librarian.core.resync import (
     Since,
     SyncedFilePath,
     carried,
+    config_digests,
     resynced,
     stale_configs,
 )
@@ -131,7 +132,6 @@ from librarian.core.settings import (
     NO_KEYS,
     ConfigFiles,
     config_format,
-    config_paths,
     config_settings,
 )
 from librarian.core.symbols import (
@@ -154,6 +154,7 @@ from librarian.core.tree import (
     file_tree,
     is_bytecode,
     language_of,
+    mounted_tree,
     parse_path,
     parse_paths,
 )
@@ -688,6 +689,11 @@ class InterpreterEvidence(Enum):
     OMIT = 2
 
 
+class IndexPolicy(Enum):
+    EXISTING = "existing"
+    BUILD_IF_NEEDED = "build_if_needed"
+
+
 class Discovery(Enum):
     ENCLOSING = "enclosing"
     ROOT = "root"
@@ -726,13 +732,13 @@ class _Verification:
     plan: IndexPlan
     collection: PytestDiscovery | Miscollected
 
-    @property
-    def fixtures(self) -> PytestDiscovery:
-        return (
-            self.collection
-            if isinstance(self.collection, PytestDiscovery)
-            else DEFAULT_DISCOVERY
-        )
+
+def _fixtures(collection: PytestDiscovery | Miscollected) -> PytestDiscovery:
+    return (
+        collection
+        if isinstance(collection, PytestDiscovery)
+        else DEFAULT_DISCOVERY
+    )
 
 
 def _discovered(
@@ -763,11 +769,7 @@ class _Sources:
     interpreter: InterpreterEvidence = InterpreterEvidence.PROBE
 
     def tree(self) -> FileTree | InvalidPath:
-        match parse_paths(self.reads.tracked):
-            case InvalidPath() as invalid:
-                return invalid
-            case paths:
-                return file_tree(FrozenList((*paths, *self.index.mounted())))
+        return mounted_tree(self.reads.tracked, mounted=self.index.mounted())
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -880,6 +882,11 @@ class Librarian:
             tree=tree,
         )
 
+    def _config_reads(self) -> ConfigReads:
+        return ConfigReads(
+            self.checkout.contents, tracked=self.checkout.tracked_files()
+        )
+
     def refresh(self) -> Refresh:
         return self._refreshed(self.checkout.status(), view=self.index.view())
 
@@ -905,15 +912,15 @@ class Librarian:
         selected = (
             collection
             if collection is not None
-            else _collection(ConfigReads(checkout.read, tracked=status.tracked))
+            else _collection(
+                ConfigReads(checkout.contents, tracked=status.tracked)
+            )
         )
         return Refresh(
             files=self.graph.store(
                 present,
                 read=read,
-                collection=selected
-                if isinstance(selected, PytestDiscovery)
-                else DEFAULT_DISCOVERY,
+                collection=_fixtures(selected),
                 untracked=status.untracked,
             ),
             index=IndexRefresh.PERFORMED
@@ -976,7 +983,7 @@ class Librarian:
 
     def _holding(self, view: IndexView) -> Opened | InvalidPath:
         status = self.checkout.status()
-        reads = ConfigReads(self.checkout.read, tracked=status.tracked)
+        reads = ConfigReads(self.checkout.contents, tracked=status.tracked)
         _ = self._refreshed(status, view=view, collection=_collection(reads))
         with self._sources(view, reads=reads) as sources:
             match sources.tree():
@@ -1026,9 +1033,7 @@ class Librarian:
         if not writes:
             return result
         recorded = self.graph.recorded_tests(writes)
-        reads = ConfigReads(
-            self.checkout.read, tracked=self.checkout.tracked_files()
-        )
+        reads = self._config_reads()
         match _discovered(snapshot, collection=_collection(reads), reads=reads):
             case Snapshot() as collected:
                 tested = collected
@@ -1147,7 +1152,7 @@ class Librarian:
             for name in checkout.tracked_files(status=checkout.status())
             if isinstance(path := parse_path(name), RepoPath)
         )
-        reads = ConfigReads(checkout.read, tracked=checkout.tracked_files())
+        reads = self._config_reads()
         available = FrozenList(files)
         settings = discovery(available, reads=reads)
         by_id = FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
@@ -1299,27 +1304,27 @@ class Librarian:
             )
             or lock.refused(local)
             or (lock.refused(tested) if tested else None)
-            or sources.changed(snapshot, collection=prepared.fixtures)
+            or sources.changed(
+                snapshot, collection=_fixtures(prepared.collection)
+            )
         )
 
     @contextmanager
     def verification(
         self,
         *,
-        build: bool = False,
+        policy: IndexPolicy = IndexPolicy.EXISTING,
         indexing: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> Generator[KeyView]:
-        reads = ConfigReads(
-            self.checkout.read, tracked=self.checkout.tracked_files()
-        )
-        with indexing() if build else nullcontext():
+        with indexing():
+            reads = self._config_reads()
             plan = _index_plan(self.indexers, reads=reads)
-            if build:
+            if policy is IndexPolicy.BUILD_IF_NEEDED:
                 self._build_index(plan, reads=reads)
         prepared = _Verification(plan=plan, collection=_collection(reads))
         view = self.index.view()
         _ = self._refreshed(
-            self.checkout.status(), view=view, collection=prepared.fixtures
+            self.checkout.status(), view=view, collection=prepared.collection
         )
         with self._sources(view, reads=reads) as sources:
             yield KeyView(
@@ -1333,9 +1338,7 @@ class Librarian:
             )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
-        reads = ConfigReads(
-            self.checkout.read, tracked=self.checkout.tracked_files()
-        )
+        reads = self._config_reads()
         prepared = _Verification(
             plan=_index_plan(self.indexers, reads=reads),
             collection=_collection(reads),
@@ -1424,11 +1427,12 @@ class Librarian:
             and self._matches(snapshot, sources=sources)
         ):
             return snapshot
-        stale = stale_configs(snapshot, digests=digests)
+        inputs = config_digests(digests)
+        stale = stale_configs(snapshot, configs=inputs)
         configs = carried(
             snapshot,
-            fresh=self._decoded(stale, digests=digests, sources=sources),
-            digests=digests,
+            fresh=self._decoded(stale, sources=sources),
+            paths=inputs.keys(),
         )
         if not sources.reads.matches(digests):
             return GraphChanged()
@@ -1484,9 +1488,7 @@ class Librarian:
         status: WorktreeStatus,
     ) -> Opened:
         digests = sources.digests(tree, status=status)
-        configs = self._decoded(
-            config_paths(tree), digests=digests, sources=sources
-        )
+        configs = self._decoded(config_digests(digests), sources=sources)
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 packages, unlinked = NO_PACKAGES, duplicate
@@ -1520,18 +1522,13 @@ class Librarian:
 
     def _decoded(
         self,
-        paths: OrderedSequence[RepoPath],
-        *,
         digests: OrderedMapping[RepoPath, FileDigest],
+        *,
         sources: _Sources,
     ) -> ConfigFiles:
         reads = sources.reads
         reads.load(
-            (
-                path
-                for path in paths
-                if path in digests or str(path) in reads.tracked
-            ),
+            digests,
             contents=partial(
                 self._contents,
                 mounted=InstalledFiles(sources.index.dependencies),
@@ -1543,14 +1540,12 @@ class Librarian:
                     path,
                     config_settings(reads.value(path), content=digest.content),
                 )
-                for path in paths
-                if (digest := digests.get(path)) is not None
+                for path, digest in digests.items()
             ),
             manifests=FrozenOrderedDict(
                 (path, manifest)
-                for path in paths
-                if path in digests
-                and (manifest := reads.manifest(path)) is not None
+                for path in digests
+                if (manifest := reads.manifest(path)) is not None
             ),
         )
 
@@ -1664,9 +1659,7 @@ class Librarian:
                 )
 
     def _reindex(self, staged: Iterable[str]) -> bool:
-        reads = ConfigReads(
-            self.checkout.read, tracked=self.checkout.tracked_files()
-        )
+        reads = self._config_reads()
         return _index_stale(
             self.checkout,
             built=self.index.last_build(),
@@ -1687,7 +1680,7 @@ class Librarian:
             for name in filter(index_setting, reads.tracked)
             if isinstance(path := parse_path(name), RepoPath)
         )
-        reads.load(settings, contents=checkout.contents)
+        reads.load(settings)
         return BuildSources(
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(
@@ -1714,9 +1707,7 @@ class Librarian:
 
     def _map_relationships(self, codemap: CodeMap) -> CodeMap:
         view = self.index.view()
-        reads = ConfigReads(
-            self.checkout.read, tracked=self.checkout.tracked_files()
-        )
+        reads = self._config_reads()
         plan = _index_plan(self.indexers, reads=reads)
         with self._sources(
             view, reads=reads, interpreter=InterpreterEvidence.OMIT
@@ -1809,9 +1800,7 @@ class Librarian:
                 return self._map_relationships(codemap)
 
     def build_index(self) -> IndexPlan:
-        reads = ConfigReads(
-            self.checkout.read, tracked=self.checkout.tracked_files()
-        )
+        reads = self._config_reads()
         chosen = _index_plan(self.indexers, reads=reads)
         self._build_index(chosen, reads=reads)
         return chosen

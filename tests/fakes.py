@@ -60,10 +60,10 @@ from librarian.core.tree import (
     InvalidSegment,
     RepoPath,
     file_tree,
+    mounted_tree,
     parse_path,
-    parse_paths,
 )
-from librarian.shell.application import KeyView, Notification
+from librarian.shell.application import IndexPolicy, KeyView, Notification
 from librarian.shell.index_inputs import resolved_contents
 from librarian.shell.infrastructure.index import (
     NO_ENVIRONMENT,
@@ -359,9 +359,13 @@ class FakeApplication:
         )
 
     def verification(
-        self, *, build: bool = False
+        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
     ) -> AbstractContextManager[KeyView]:
-        plan = self.build_index() if build else self.plan
+        plan = (
+            self.build_index()
+            if policy is IndexPolicy.BUILD_IF_NEEDED
+            else self.plan
+        )
         self._called("refresh")
         return nullcontext(
             KeyView(synced=self.graph.synced(), plan=plan, snapshot=self._keys)
@@ -593,11 +597,7 @@ class FakeWorktree:
     def tree(
         self, *, mounted: Iterable[RepoPath] = ()
     ) -> FileTree | InvalidPath:
-        match parse_paths(FrozenList(self._staged)):
-            case InvalidPath() as invalid:
-                return invalid
-            case paths:
-                return file_tree(FrozenList((*paths, *mounted)))
+        return mounted_tree(self._staged, mounted=mounted)
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus

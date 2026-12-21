@@ -768,12 +768,18 @@ def test_a_symlinked_shop_input_blocks_audited_reuse(tmp_path: Path) -> None:
     shops = _audit_shops(tmp_path)
     root = shops.baseline
     _ = (root / "pyproject.toml").write_text(shops.declared)
+    before = _keys(root, shops.environment)
+    assert repo_path(RATES) in before.session.graph.configs.settings
     rates = root / RATES
     actual = rates.with_name("actual.json")
     _ = actual.write_bytes(rates.read_bytes())
     rates.unlink()
     rates.symlink_to(actual.name)
     keys = _keys(root, shops.environment)
+    refreshed = before.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert repo_path(RATES) not in keys.session.graph.configs.settings
+    assert refreshed.session == keys.session
     execution = _audit_shop(
         keys,
         root,

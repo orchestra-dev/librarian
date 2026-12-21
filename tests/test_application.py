@@ -30,7 +30,6 @@ from librarian.core.indexers import (
     FailedBuild,
 )
 from librarian.core.keys import GraphChanged, IndexerMissing, Snapshot
-from librarian.core.reaches import keyed_units
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.resync import Since, resync_paths
 from librarian.core.scip import (
@@ -82,6 +81,7 @@ from tests.support import (
     repo_path,
     symbol,
     symbols,
+    unit_keys,
     write_file,
 )
 from tests.test_data_keys import PYTEST
@@ -354,7 +354,7 @@ def test_verification_keeps_the_declared_reuse_of_the_digested_project(
         ),
     )
     assert isinstance(
-        keyed_units((unit,), snapshot=snapshot).keys[unit], AlwaysRuns
+        entry(unit_keys((unit,), snapshot=snapshot), unit), AlwaysRuns
     ) == (before == MANDATORY)
     held = replace(baseline, session=snapshot)
     assert held.analysis.explain((unit,)) == baseline.analysis.explain((unit,))

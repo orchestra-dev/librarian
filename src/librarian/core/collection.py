@@ -115,6 +115,7 @@ def fixture_config(collection: PytestDiscovery) -> Digest:
         (
             str(root),
             local.functions,
+            local.classes,
             local.files,
             local.paths,
             local.skipped,

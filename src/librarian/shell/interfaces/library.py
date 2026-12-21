@@ -55,7 +55,12 @@ from librarian.core.reaches import keyed_units
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
-from librarian.shell.application import Librarian, affected, saved_inventory
+from librarian.shell.application import (
+    IndexPolicy,
+    Librarian,
+    affected,
+    saved_inventory,
+)
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
@@ -113,7 +118,7 @@ class Application(Protocol):
     def outcomes(self) -> OutcomeStore: ...
 
     def verification(
-        self, *, build: bool = False
+        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
     ) -> AbstractContextManager[KeyView]: ...
 
     @property
@@ -233,7 +238,9 @@ class Keys:
         previous: Keys | None,
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
-        with application.verification(build=True) as current:
+        with application.verification(
+            policy=IndexPolicy.BUILD_IF_NEEDED
+        ) as current:
             synced = current.synced
             since = _since(
                 synced, previous=previous, view=view, plan=current.plan

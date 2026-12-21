@@ -4,6 +4,7 @@ from typing import final
 lazy from collections.abc import Generator
 
 from librarian.core.sync import IndexRefresh
+from librarian.shell.application import IndexPolicy
 lazy from librarian.shell.application import (
     KeyView,
     Librarian,
@@ -30,11 +31,13 @@ class MeasuredApplication:
         return self.application.tree
 
     @contextmanager
-    def verification(self, *, build: bool = False) -> Generator[KeyView]:
+    def verification(
+        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
+    ) -> Generator[KeyView]:
         started = monotonic()
         self.index_seconds = 0.0
         with self.application.verification(
-            build=build, indexing=self._indexing
+            policy=policy, indexing=self._indexing
         ) as current:
             opened = monotonic()
             self.refresh_seconds = opened - started - self.index_seconds

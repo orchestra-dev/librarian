@@ -902,14 +902,15 @@ def _table(value: ConfigValue) -> CollectionSettings | Miscollected:
     return _settings(result.value)
 
 
-type SourceReader = Callable[[str], bytes | None]
 type SourceBatch = Callable[[OrderedSequence[str]], OrderedMapping[str, bytes]]
 
 
 @final
 class ConfigReads:
-    def __init__(self, read: SourceReader, *, tracked: Iterable[str]) -> None:
-        self._read = read
+    def __init__(
+        self, contents: SourceBatch, *, tracked: Iterable[str]
+    ) -> None:
+        self._contents = contents
         self.tracked: Final = FrozenOrderedSet(tracked)
         self._bytes = FrozenOrderedDict[RepoPath, bytes | None]()
         self._value = cache(config_value)
@@ -917,19 +918,22 @@ class ConfigReads:
 
     def data(self, path: RepoPath) -> bytes | None:
         if path not in self._bytes:
-            name = str(path)
-            data = self._read(name) if name in self.tracked else None
-            self._bytes |= FrozenOrderedDict(((path, data),))
-        return self._bytes[path]
+            self.load((path,))
+        return self._bytes.get(path)
 
-    def load(self, paths: Iterable[RepoPath], *, contents: SourceBatch) -> None:
-        if not (
-            missing := FrozenList(
-                path for path in paths if path not in self._bytes
-            )
-        ):
+    def load(
+        self, paths: Iterable[RepoPath], *, contents: SourceBatch | None = None
+    ) -> None:
+        missing = FrozenList(
+            path
+            for path in paths
+            if path not in self._bytes
+            and (contents is not None or str(path) in self.tracked)
+        )
+        if not missing:
             return
-        found = contents(FrozenList(map(str, missing)))
+        read = contents or self._contents
+        found = read(FrozenList(map(str, missing)))
         self._bytes |= FrozenOrderedDict(
             (path, found.get(str(path))) for path in missing
         )
@@ -1054,6 +1058,7 @@ def discovery(
         for file in files
         if file.role not in UNCOLLECTED and file.path.name in PYTEST_CONFIGS
     )
+    reads.load(paths)
     return _collection_settings(paths, reads=reads)
 
 
@@ -1063,11 +1068,12 @@ def collection_ignores(
     files: Iterable[File],
     reads: ConfigReads,
 ) -> PytestDiscovery:
-    conftests = (
+    conftests = FrozenList(
         file.path
         for file in files
         if file.path.name in CONFTESTS and file.role not in UNCOLLECTED
     )
+    reads.load(conftests)
     ignores = FrozenList(
         collect_ignore(source, directory=path.parent)
         for path in conftests
