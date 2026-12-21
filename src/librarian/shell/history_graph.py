@@ -26,7 +26,12 @@ lazy from librarian.core.collection import CollectionGlob, CollectionSettings
 lazy from librarian.core.declarations import Misdeclared, Product, Target
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.imports import FileImport, ImportUsers, ThirdParty
+lazy from librarian.core.imports import (
+    FileImport,
+    ImportUsers,
+    ThirdParty,
+    UncertainImport,
+)
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.keys import Lock, Pins
 lazy from librarian.core.lockfiles import Environment
@@ -135,12 +140,18 @@ class Analysis:
     configs: _Configuration
     imports: FrozenList[tuple[SymbolId, RepoPath]]
     reexports: FrozenOrderedSet[FileImport]
+    uncertain_imports: FrozenList[
+        tuple[SymbolId, FrozenOrderedSet[UncertainImport]]
+    ]
     guesses: FrozenList[Edge]
     unbound: FrozenList[Edge]
 
     def restore(self, items: OrderedSequence[Definition]) -> Snapshot:
         tree = file_tree(self.paths)
-        packages = package_graph(self.manifests, tree=tree)
+        collection = self.rules.discovery()
+        packages = package_graph(
+            self.manifests, tree=tree, python_roots=collection.python_roots
+        )
         if isinstance(packages, DuplicatePackage):
             raise HistoryError(reason=str(packages))
         graph = Graph.of(
@@ -171,7 +182,8 @@ class Analysis:
             literals=FrozenOrderedDict(self.literals),
             position_readers=self.position_readers,
             declarations=self.rules.declarations(),
-            collection=self.rules.discovery(),
+            collection=collection,
+            uncertain_imports=FrozenOrderedDict(self.uncertain_imports),
             name_edges=FrozenOrderedSet(self.guesses),
         )
 
@@ -225,6 +237,7 @@ def project(
                 for owner in owners
             )
         ),
+        uncertain_imports=FrozenList(sorted(session.uncertain_imports.items())),
         reexports=FrozenOrderedSet(
             sorted(
                 graph.files.reexports.bindings,

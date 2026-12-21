@@ -55,7 +55,12 @@ from librarian.core.reaches import keyed_units
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
-from librarian.shell.application import Librarian, affected, saved_inventory
+from librarian.shell.application import (
+    IndexPolicy,
+    Librarian,
+    affected,
+    saved_inventory,
+)
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
@@ -112,9 +117,9 @@ class Application(Protocol):
     @property
     def outcomes(self) -> OutcomeStore: ...
 
-    def build_index(self) -> IndexPlan: ...
-
-    def verification(self) -> AbstractContextManager[KeyView]: ...
+    def verification(
+        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
+    ) -> AbstractContextManager[KeyView]: ...
 
     @property
     def tree(self) -> Tree: ...
@@ -233,10 +238,13 @@ class Keys:
         previous: Keys | None,
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
-        plan = application.build_index()
-        with application.verification() as current:
+        with application.verification(
+            policy=IndexPolicy.BUILD_IF_NEEDED
+        ) as current:
             synced = current.synced
-            since = _since(synced, previous=previous, view=view, plan=plan)
+            since = _since(
+                synced, previous=previous, view=view, plan=current.plan
+            )
             result = current.snapshot(since)
         match result:
             case Snapshot() as snapshot:
@@ -244,7 +252,7 @@ class Keys:
                     session=keys.without_names(snapshot),
                     synced=synced,
                     application=application,
-                    index_plan=plan,
+                    index_plan=current.plan,
                     keying=previous.keying.fork()
                     if previous is not None
                     else _Keying(),

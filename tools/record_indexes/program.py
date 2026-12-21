@@ -6,12 +6,12 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
 from pygit2 import Signature, init_repository
+from std.codec.protobuf import fields
 from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
 from std.result import Ok, value
 
-from librarian.core.indexers import detected
-from librarian.core.scip import IndexerPin, fields
+from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     indexer_cache,
@@ -23,6 +23,7 @@ from tools.recordings import (
     RECORDING,
     Recording,
     recording_files,
+    recording_plan,
     recording_repos,
     repo_digest,
     sources_of,
@@ -42,11 +43,11 @@ class IncompleteRecordingError(RuntimeError):
         )
 
 
-def _texts(data: bytes, *numbers: int) -> Iterator[bytes]:
+def _texts(data: bytes, number: int) -> Iterator[bytes]:
     return (
-        field.value
+        data[field.payload : field.end]
         for field in unwrapped(fields(data))
-        if field.number in numbers and isinstance(field.value, bytes)
+        if field.number == number and field.wire == LENGTH_DELIMITED
     )
 
 
@@ -89,10 +90,10 @@ def _record(repo: Path, *, scratch: Path) -> None:
     sources = sources_of(repo)
     value(run(_copy(root, sources)))
     _committed(root)
-    chosen = detected(FrozenList(sources), project=repo.name)
+    chosen = recording_plan(sources, project=repo.name)
     output = scratch / "index.scip"
     ProcessIndexer.beside(
-        root / ".git" / "librarian" / "graph.db",
+        scratch / "graph.db",
         installs=indexer_cache(environ),
         venv=scratch / "venv",
     ).index(root, plan=chosen, output=output)

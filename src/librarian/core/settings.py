@@ -23,7 +23,6 @@ from librarian.core.imports import Ecosystem
 from librarian.core.symbols import ID_SEPARATOR
 from librarian.core.tree import File, RepoPath
 lazy from librarian.core.packages import Manifest
-lazy from librarian.core.tree import FileTree
 
 ConfigKey = NewType("ConfigKey", str)
 
@@ -175,14 +174,6 @@ def config_format(path: RepoPath) -> ConfigFormat | None:
             return None
         case suffix:
             return FORMATS.get(suffix)
-
-
-def config_paths(tree: FileTree) -> OrderedSequence[RepoPath]:
-    return FrozenList(
-        node.path
-        for node in tree.nodes.values()
-        if isinstance(node, File) and config_format(node.path) is not None
-    )
 
 
 def _isoformat(value: date | time) -> str:

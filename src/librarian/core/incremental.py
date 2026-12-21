@@ -6,10 +6,11 @@ lazy from collections.abc import Iterator
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-from std.result import Err, Ok, catching
+from std.result import Err, Ok
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from tree_sitter import Node
 
+from librarian.core.columns import PositionEncoding, columns
 from librarian.core.digests import (
     Digest,
     FileDigest,
@@ -42,6 +43,7 @@ from librarian.core.scip import (
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.indexers import BuildSources
 lazy from librarian.core.scip import (
+    Document,
     IndexField,
     IndexFile,
     IndexInfo,
@@ -172,7 +174,7 @@ def analysis_identity(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 2"),
+                ("format", b"librarian analysis 4"),
                 ("location", environment.location.encode()),
                 ("version", environment.version.encode()),
                 ("python", TYPED_PYTHON.encode()),
@@ -207,6 +209,26 @@ def analysis_identity(
         )
     )
     return AnalysisIdentity(context=context, exact=exact)
+
+
+def known_columns(
+    documents: OrderedSequence[Document],
+    *,
+    meta: IndexMeta,
+    prefix: str = "",
+) -> bool:
+    snapshots = meta.snapshots()
+    python = any(command in PYTHON_COMMANDS for command in meta.commands)
+    return all(
+        doc.valid_positions(snap.columns)
+        and (
+            not snap.columns
+            or doc.encoding is not PositionEncoding.UNSPECIFIED
+            or (python and PYTHON_INDEXER.matches(doc.relative_path))
+        )
+        for doc in documents
+        if (snap := snapshots.get(prefix + doc.relative_path)) is not None
+    )
 
 
 def covers_inputs(
@@ -296,7 +318,7 @@ def narrowed(
 @record
 class _Parts:
     fields: FrozenList[IndexField]
-    documents: FrozenOrderedDict[bytes, EncodedDocument]
+    documents: FrozenOrderedDict[str, EncodedDocument]
 
 
 def _parts(data: bytes) -> _Parts | None:
@@ -307,7 +329,9 @@ def _parts(data: bytes) -> _Parts | None:
             documents = FrozenList(
                 item for item in fields if isinstance(item, EncodedDocument)
             )
-            named = FrozenOrderedDict((item.path, item) for item in documents)
+            named = FrozenOrderedDict[str, EncodedDocument](
+                (item.path, item) for item in documents
+            )
             if len(named) != len(documents):
                 return None
             return _Parts(fields=fields, documents=named)
@@ -315,34 +339,38 @@ def _parts(data: bytes) -> _Parts | None:
             assert_never(found)
 
 
-@catching(UnicodeDecodeError)
-def _valid(item: EncodedDocument) -> bool:
+def _valid(item: EncodedDocument, *, source: bytes) -> bool:
     found = document(item.payload)
     return (
         isinstance(found, Ok)
-        and found.value.relative_path.encode() == item.path
+        and found.value.relative_path == item.path
         and not found.value.reports_error
+        and found.value.valid_positions(columns(source))
     )
 
 
 def _matches(
-    partial: _Parts, *, original: _Parts, changed: OrderedSet[bytes]
+    partial: _Parts, *, original: _Parts, changed: OrderedMapping[str, bytes]
 ) -> bool:
     return all(
         path in partial.documents and path in original.documents
         for path in changed
     ) and all(
-        _valid(item) == Ok(True)
-        if path in changed
+        _valid(item, source=source)
+        if (source := changed.get(path)) is not None
         else original.documents.get(path) == item
         for path, item in partial.documents.items()
     )
 
 
 def refreshed_index(
-    data: bytes, *, output: bytes, files: OrderedSequence[PythonSourcePath]
+    data: bytes,
+    *,
+    output: bytes,
+    files: OrderedSequence[PythonSourcePath],
+    taken: BuildSources,
 ) -> bytes | None:
-    changed = FrozenOrderedSet(path.encode() for path in files)
+    changed = FrozenOrderedDict(_sources(files, taken=taken))
     match _parts(data), _parts(output):
         case _Parts() as original, _Parts() as update if _matches(
             update, original=original, changed=changed

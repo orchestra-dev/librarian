@@ -1,5 +1,6 @@
 from fnmatch import fnmatchcase
 from itertools import accumulate, islice
+from json import dumps
 from typing import Final, NewType, final, override
 
 from std.collections import (
@@ -10,6 +11,7 @@ from std.collections import (
 )
 from std.record import record
 
+from librarian.core.digests import Digest, content_digest
 from librarian.core.tree import ROOT, SEPARATOR, File, RepoPath, Role, Segment
 
 CollectionGlob = NewType("CollectionGlob", str)
@@ -39,6 +41,7 @@ class CollectionSettings:
     ignored: FrozenOrderedSet[RepoPath]
     ignored_globs: FrozenList[CollectionGlob]
     root: RepoPath = ROOT
+    pythonpath: FrozenList[RepoPath] = FrozenList()
 
 
 DEFAULT_COLLECTION: Final = CollectionSettings(
@@ -86,6 +89,16 @@ class PytestDiscovery:
     def at_root(cls, settings: CollectionSettings) -> PytestDiscovery:
         return cls(settings=FrozenOrderedDict(((ROOT, settings),)))
 
+    @property
+    def python_roots(self) -> FrozenList[RepoPath]:
+        return FrozenList(
+            FrozenOrderedSet(
+                root
+                for _, settings in sorted(self.settings.items())
+                for root in settings.pythonpath
+            )
+        )
+
     def for_path(self, path: RepoPath) -> CollectionSettings:
         return next(
             (
@@ -106,6 +119,30 @@ class PytestDiscovery:
 
 
 DEFAULT_DISCOVERY: Final = PytestDiscovery.at_root(DEFAULT_COLLECTION)
+
+
+def fixture_config(collection: PytestDiscovery) -> Digest:
+    settings = FrozenList(
+        (
+            str(root),
+            local.functions,
+            local.classes,
+            local.files,
+            local.paths,
+            local.skipped,
+            FrozenList(map(str, local.ignored)),
+            local.ignored_globs,
+            FrozenList(map(str, local.pythonpath)),
+        )
+        for root, local in sorted(collection.settings.items())
+    )
+    return content_digest(
+        dumps((
+            settings,
+            FrozenList(map(str, collection.ignored)),
+            collection.ignored_globs,
+        )).encode()
+    )
 
 
 def _within(path: RepoPath) -> FrozenList[RepoPath]:

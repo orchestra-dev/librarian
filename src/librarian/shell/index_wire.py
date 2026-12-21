@@ -7,6 +7,7 @@ from std.record import record
 from std.result import Ok, catching
 lazy from std.collections import OrderedSequence
 
+from librarian.core.columns import Columns
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import Digest
 from librarian.core.implicit import (
@@ -161,6 +162,7 @@ class WireSnapshot:
     implicit: Listed[ImplicitCall]
     dispatch: WireDispatch
     bodies: Listed[Span]
+    columns: Columns | None
 
     @property
     def snapshot(self) -> Snapshot:
@@ -173,6 +175,7 @@ class WireSnapshot:
             implicit=self.implicit,
             dispatch=self.dispatch.dispatch,
             bodies=self.bodies,
+            columns=self.columns,
         )
 
 
@@ -186,6 +189,7 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
         implicit=snapshot.implicit,
         dispatch=wire_dispatch(snapshot.dispatch),
         bodies=snapshot.bodies,
+        columns=snapshot.columns,
     )
 
 

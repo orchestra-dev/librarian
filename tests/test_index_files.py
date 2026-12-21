@@ -90,7 +90,7 @@ from tests.scip_fixtures import (
     index,
     occ,
 )
-from tests.support import BILLING, entry, sample
+from tests.support import BILLING, entry, repo_path, sample
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
@@ -287,7 +287,8 @@ def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
     out = tmp_path / "out"
     assert (
-        files.store.catalog_path == out / "index.scip.analyses" / "catalog.json"
+        files.store.catalog_path
+        == out / "index.scip.analyses-v4" / "catalog.json"
     )
     assert files.store.lock_path == out / "index.scip.lock"
     assert files.store.log_path == out / "index.scip.log"
@@ -495,7 +496,7 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     skipped = field_bytes(1, b"two.py")
     with connect(database) as cache:
         _ = cache.execute(
-            "UPDATE scip_documents_v2 SET payload = ? WHERE digest = ?",
+            "UPDATE scip_documents_v4 SET payload = ? WHERE digest = ?",
             (b"damaged", bytes.fromhex(content_digest(skipped))),
         )
     log = CallLog()
@@ -628,7 +629,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     assert _published(files).read_bytes() == ONE + TWO
     assert _all_started(starter)
     assert sorted(path.name for path in files.store.path.parent.iterdir()) == [
-        "index.scip.analyses",
+        "index.scip.analyses-v4",
         "index.scip.lock",
     ]
     assert not files.busy()
@@ -664,6 +665,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         setup=FrozenList(),
         commands=FrozenList(("index {workdir} --output {output}",)),
         environment="environment",
+        python_roots=FrozenList((repo_path("custom"), repo_path("custom"))),
         python_files=FrozenList((
             PythonSourcePath("src/a.py"),
             PythonSourcePath(".github/tools/bootstrap.py"),
@@ -688,6 +690,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         )),
         exclude=FrozenList(("**/__pycache__", "**/node_modules")),
         extra_paths=FrozenList((
+            PythonSearchPath("checkout/custom"),
             PythonSearchPath("checkout"),
             PythonSearchPath("checkout/src"),
         )),

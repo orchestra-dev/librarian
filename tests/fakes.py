@@ -2,6 +2,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import field, replace
 from enum import Enum
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import Final, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -28,12 +29,17 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
+from librarian.core.collection import (
+    DEFAULT_DISCOVERY,
+    PytestDiscovery,
+    fixture_config,
+)
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
-from librarian.core.fixtures import fixture_edges
+from librarian.core.fixtures import fixture_edges, plugin_imports
 from librarian.core.graph import Impact, import_rows
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import HoldId
+from librarian.core.imports import Anchor
 from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
@@ -41,7 +47,7 @@ from librarian.core.notices import Notice
 from librarian.core.outcomes import agreed
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.selection import Graph, ImportRows
-from librarian.core.symbols import SymbolId, extract
+from librarian.core.symbols import SymbolId
 from librarian.core.sync import (
     FileStat,
     SyncReport,
@@ -56,10 +62,10 @@ from librarian.core.tree import (
     InvalidSegment,
     RepoPath,
     file_tree,
+    mounted_tree,
     parse_path,
-    parse_paths,
 )
-from librarian.shell.application import KeyView, Notification
+from librarian.shell.application import IndexPolicy, KeyView, Notification
 from librarian.shell.index_inputs import resolved_contents
 from librarian.shell.infrastructure.index import (
     NO_ENVIRONMENT,
@@ -84,6 +90,7 @@ lazy from librarian.core.hermetic import (
     Unrunnable,
 )
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
+lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.keys import Interpreter, Key, Snapshot
 lazy from librarian.core.notices import Drift
@@ -93,7 +100,7 @@ lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Since
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import ReadFile
+lazy from librarian.core.sync import ParsedFile, ReadFile
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import WriteRequest
 lazy from librarian.shell.index_inputs import IndexInput
@@ -354,10 +361,17 @@ class FakeApplication:
             log=self.log, found=self.recordings, stored=self.stored
         )
 
-    def verification(self) -> AbstractContextManager[KeyView]:
+    def verification(
+        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
+    ) -> AbstractContextManager[KeyView]:
+        plan = (
+            self.build_index()
+            if policy is IndexPolicy.BUILD_IF_NEEDED
+            else self.plan
+        )
         self._called("refresh")
         return nullcontext(
-            KeyView(synced=self.graph.synced(), snapshot=self._keys)
+            KeyView(synced=self.graph.synced(), plan=plan, snapshot=self._keys)
         )
 
     def _keys(self, since: Since | None) -> Snapshot | InvalidPath:
@@ -483,7 +497,14 @@ def _digest(data: bytes | None) -> Digest | None:
 
 @final
 class FakeWorktree:
-    __slots__ = ("_commits", "_files", "_staged", "read_paths", "root")
+    __slots__ = (
+        "_commits",
+        "_files",
+        "_staged",
+        "after_digests",
+        "read_paths",
+        "root",
+    )
 
     def __init__(self, root: Path, files: OrderedMapping[str, str]) -> None:
         self.root = root
@@ -494,9 +515,18 @@ class FakeWorktree:
         self._staged = encoded
         self._commits = FrozenList((encoded,))
         self.read_paths = FrozenList[str]()
+        self.after_digests: Callable[[], None] | None = None
 
-    def write(self, path: str, data: bytes) -> None:
-        self._files = FrozenOrderedDict((*self._files.items(), (path, data)))
+    def write(self, path: str, data: bytes | None) -> None:
+        self._files = (
+            FrozenOrderedDict((*self._files.items(), (path, data)))
+            if data is not None
+            else FrozenOrderedDict(
+                (name, kept)
+                for name, kept in self._files.items()
+                if name != path
+            )
+        )
 
     def stage(self) -> None:
         self._staged = self._files
@@ -516,6 +546,7 @@ class FakeWorktree:
         )
 
     def read(self, path: str) -> bytes | None:
+        self.read_paths = FrozenList((*self.read_paths, path))
         return self._files.get(path)
 
     def read_revision(self, path: str, *, revision: str = HEAD) -> bytes | None:
@@ -569,16 +600,12 @@ class FakeWorktree:
     def tree(
         self, *, mounted: Iterable[RepoPath] = ()
     ) -> FileTree | InvalidPath:
-        match parse_paths(FrozenList(self._staged)):
-            case InvalidPath() as invalid:
-                return invalid
-            case paths:
-                return file_tree(FrozenList((*paths, *mounted)))
+        return mounted_tree(self._staged, mounted=mounted)
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
     ) -> OrderedMapping[RepoPath, FileDigest]:
-        return FrozenOrderedDict(
+        found = FrozenOrderedDict(
             (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
             for node in tree.nodes.values()
             if isinstance(node, File)
@@ -593,6 +620,9 @@ class FakeWorktree:
             )
             is not None
         )
+        if changed := self.after_digests:
+            changed()
+        return found
 
     def digest(self, path: str) -> Digest | None:
         return _digest(self._files.get(path))
@@ -715,6 +745,120 @@ class FakeHolds:
 
 
 @final
+@record
+class _GraphRead:
+    root: Synced
+    files: FrozenOrderedDict[RepoPath, ParsedFile]
+    edges: FrozenList[Edge]
+    collection: PytestDiscovery
+
+    def stored_symbols(self) -> OrderedSequence[Symbol]:
+        return FrozenList(
+            symbol for file in self.files.values() for symbol in file.symbols
+        )
+
+    def _fixtures(self) -> FrozenList[Edge]:
+        sites = self.files.values()
+        return FrozenList(
+            fixture_edges(
+                FrozenList(req for site in sites for req in site.requests),
+                fixtures=FrozenList(
+                    each for site in sites for each in site.fixtures
+                ),
+                tree=file_tree(FrozenList(self.files)),
+                collection=self.collection,
+                inherited=self.edges,
+            )
+        )
+
+    def symbol_edges(self) -> FrozenList[Edge]:
+        return FrozenList((*self.edges, *self._fixtures()))
+
+    def mentions(self) -> Mentions:
+        return Mentions(
+            literals=FrozenOrderedDict(
+                found
+                for each in self.files.values()
+                for found in each.literals.items()
+            ),
+            position_readers=FrozenOrderedSet(
+                reader
+                for each in self.files.values()
+                for reader in each.position_readers
+            ),
+        )
+
+    def _imports(self) -> Iterator[ImportedPath]:
+        return chain.from_iterable(file.imports for file in self.files.values())
+
+    def source_imports(
+        self, targets: OrderedSet[str]
+    ) -> Iterator[ImportedPath]:
+        requests = chain.from_iterable(
+            file.requests for file in self.files.values()
+        )
+        return chain(
+            (
+                found
+                for found in self._imports()
+                if found.anchor is Anchor.SOURCES and found.target in targets
+            ),
+            plugin_imports(requests),
+        )
+
+    def file_imports(self, packages: PackageGraph) -> ImportRows:
+        return import_rows(
+            FrozenList(self._imports()),
+            names=FrozenList(),
+            files=FrozenList(map(str, self.files)),
+            packages=packages,
+        )
+
+    def changed_rows(
+        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+    ) -> ChangedRows:
+        named = FrozenOrderedSet(str(path) for path in paths)
+        rows = self.file_imports(packages)
+        mentions = self.mentions()
+        return ChangedRows(
+            paths=FrozenOrderedSet(paths),
+            imports=ImportRows(
+                files=FrozenList(
+                    each for each in rows.files if each.owner.path in paths
+                ),
+                third_party=FrozenOrderedDict(
+                    (path, parties)
+                    for path, parties in rows.third_party.items()
+                    if path in named
+                ),
+            ),
+            symbols=FrozenList(
+                symbol
+                for symbol in self.stored_symbols()
+                if symbol.id.path in paths
+            ),
+            mentions=Mentions(
+                literals=FrozenOrderedDict(
+                    (src, found)
+                    for src, found in mentions.literals.items()
+                    if src.path in paths
+                ),
+                position_readers=FrozenOrderedSet(
+                    reader
+                    for reader in mentions.position_readers
+                    if reader.path in paths
+                ),
+            ),
+            touching=FrozenList(
+                edge
+                for edge in self.edges
+                if edge.src.path in paths or edge.dst.path in paths
+            ),
+            fixtures=self._fixtures(),
+        )
+
+
+@final
 class FakeGraph:
     __slots__ = (
         "_collection",
@@ -767,13 +911,20 @@ class FakeGraph:
         )
         return SyncReport(files=len(present), parsed=len(fresh), removed=0)
 
-    def stored_symbols(self) -> OrderedSequence[Symbol]:
-        return FrozenList(
-            symbol
-            for file in self._files.values()
-            if isinstance(path := parse_path(file.path), RepoPath)
-            for symbol in extract(path, source=file.data).values()
+    def _reader(self) -> _GraphRead:
+        return _GraphRead(
+            root=self.synced(),
+            files=FrozenOrderedDict(
+                (path, parsed(path, data=file.data, parsers=parser_for))
+                for file in self._files.values()
+                if isinstance(path := parse_path(file.path), RepoPath)
+            ),
+            edges=self._edges,
+            collection=self._collection,
         )
+
+    def stored_symbols(self) -> OrderedSequence[Symbol]:
+        return self._reader().stored_symbols()
 
     def symbols_by_id(
         self, symbol_ids: Iterable[SymbolId]
@@ -785,72 +936,16 @@ class FakeGraph:
             if symbol.id in wanted
         )
 
-    def _fixtures(self) -> FrozenList[Edge]:
-        paths = FrozenList(
-            path
-            for name in self._files
-            if isinstance(path := parse_path(name), RepoPath)
-        )
-        sites = FrozenList(
-            parsed(path, data=file.data, parsers=parser_for)
-            for path in paths
-            if (file := self._files.get(str(path))) is not None
-        )
-        return FrozenList(
-            fixture_edges(
-                FrozenList(req for site in sites for req in site.requests),
-                fixtures=FrozenList(
-                    each for site in sites for each in site.fixtures
-                ),
-                tree=file_tree(paths),
-                collection=self._collection,
-                inherited=self._edges,
-            )
-        )
-
-    def symbol_edges(self) -> FrozenList[Edge]:
-        return FrozenList((*self._edges, *self._fixtures()))
-
     def direct_uses(self, sources: EditSources) -> Graph:
+        reader = self._reader()
         return Graph.of(
-            symbols=self.stored_symbols(),
+            symbols=reader.stored_symbols(),
             edges=FrozenList(
                 edge
-                for edge in self.symbol_edges()
+                for edge in reader.symbol_edges()
                 if edge.src in sources.symbols
                 or edge.src.path in sources.modules
             ),
-        )
-
-    def mentions(self) -> Mentions:
-        files = FrozenList(
-            parsed(path, data=file.data, parsers=parser_for)
-            for file in self._files.values()
-            if isinstance(path := parse_path(file.path), RepoPath)
-        )
-        return Mentions(
-            literals=FrozenOrderedDict(
-                found for each in files for found in each.literals.items()
-            ),
-            position_readers=FrozenOrderedSet(
-                reader for each in files for reader in each.position_readers
-            ),
-        )
-
-    def file_imports(self, packages: PackageGraph) -> ImportRows:
-        imported = FrozenList(
-            found
-            for file in self._files.values()
-            if isinstance(path := parse_path(file.path), RepoPath)
-            for found in parsed(
-                path, data=file.data, parsers=parser_for
-            ).imports
-        )
-        return import_rows(
-            imported,
-            names=FrozenList(),
-            files=FrozenList(file.path for file in self._files.values()),
-            packages=packages,
         )
 
     def environment(
@@ -870,64 +965,18 @@ class FakeGraph:
                 self._environment = (digest, scanned)
                 return scanned
 
-    def pinned(self) -> AbstractContextManager[FakeGraph]:
-        return nullcontext(self)
-
-    @property
-    def root(self) -> Synced:
-        return self.synced()
+    def pinned(self) -> AbstractContextManager[_GraphRead]:
+        return nullcontext(self._reader())
 
     def synced(self) -> Synced:
         return Synced(
             index=self._stamp,
             projection=Digest(self._stamp) if self._stamp is not None else None,
+            fixture_config=fixture_config(self._collection),
             files=FrozenOrderedDict(
                 (SyncedFilePath(path), Digest(file.hash))
                 for path, file in self._files.items()
             ),
-        )
-
-    def changed_rows(
-        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
-    ) -> ChangedRows:
-        named = FrozenOrderedSet(str(path) for path in paths)
-        rows = self.file_imports(packages)
-        mentions = self.mentions()
-        return ChangedRows(
-            paths=FrozenOrderedSet(paths),
-            imports=ImportRows(
-                files=FrozenList(
-                    each for each in rows.files if each.owner.path in paths
-                ),
-                third_party=FrozenOrderedDict(
-                    (path, parties)
-                    for path, parties in rows.third_party.items()
-                    if path in named
-                ),
-            ),
-            symbols=FrozenList(
-                symbol
-                for symbol in self.stored_symbols()
-                if symbol.id.path in paths
-            ),
-            mentions=Mentions(
-                literals=FrozenOrderedDict(
-                    (src, found)
-                    for src, found in mentions.literals.items()
-                    if src.path in paths
-                ),
-                position_readers=FrozenOrderedSet(
-                    reader
-                    for reader in mentions.position_readers
-                    if reader.path in paths
-                ),
-            ),
-            touching=FrozenList(
-                edge
-                for edge in self._edges
-                if edge.src.path in paths or edge.dst.path in paths
-            ),
-            fixtures=self._fixtures(),
         )
 
     def edges_to(

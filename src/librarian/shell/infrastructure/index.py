@@ -74,6 +74,7 @@ from librarian.core.incremental import (
     AnalysisIdentity,
     analysis_identity,
     covers_inputs,
+    known_columns,
     narrowed,
     refreshed_index,
     revision,
@@ -187,7 +188,7 @@ type DocumentReader = Callable[[bytes], Decoded[Document]]
 
 DOCUMENT: Final = TypeAdapter(Document)
 PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
-TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v2 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
+TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v4 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
 
 
 def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
@@ -205,7 +206,7 @@ def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
 def _validated_document(db: Connection, *, digest: bytes) -> Document | None:
     row = PAYLOAD.validate_python(
         db.execute(
-            "SELECT payload FROM scip_documents_v2 WHERE digest = ?",
+            "SELECT payload FROM scip_documents_v4 WHERE digest = ?",
             (digest,),
         ).fetchone()
     )
@@ -223,7 +224,7 @@ def _read_document(
     found = decode(data)
     if isinstance(found, Ok):
         _ = db.execute(
-            "INSERT OR REPLACE INTO scip_documents_v2 VALUES (?, ?)",
+            "INSERT OR REPLACE INTO scip_documents_v4 VALUES (?, ?)",
             (digest, DOCUMENT.dump_json(found.value)),
         )
     return found
@@ -375,7 +376,7 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
         case Ok(value):
             return value
         case Err(failure):
-            raise failure
+            raise ValueError(failure.message)
         case _:
             assert_never(decoded)
 
@@ -437,7 +438,7 @@ class _IndexReader:
                 ((bytes.fromhex(key),) for key in self.retained),
             )
             _ = db.execute(
-                "DELETE FROM scip_documents_v2 WHERE digest NOT IN (SELECT digest FROM used)"
+                "DELETE FROM scip_documents_v4 WHERE digest NOT IN (SELECT digest FROM used)"
             )
             return FrozenOrderedDict(
                 (
@@ -802,6 +803,7 @@ class ProcessIndexer:
         config = pyright_config(
             PurePosixPath(checkout),
             search_paths=environment.paths,
+            roots=plan.python_roots,
             files=plan.python_files,
         )
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
@@ -1063,7 +1065,7 @@ class AnalysisStore:
 
     @property
     def directory(self) -> Path:
-        return self.path.with_name(f"{self.path.name}.analyses")
+        return self.path.with_name(f"{self.path.name}.analyses-v4")
 
     @property
     def catalog_path(self) -> Path:
@@ -1302,7 +1304,7 @@ class DependencyIndexes:
                 output=staging,
             )
             data = None if isinstance(built, Err) else read_optional(staging)
-            if data is None or isinstance(decode_index(data), Err):
+            if data is None or isinstance(decoded := decode_index(data), Err):
                 return False
             meta = index_meta(
                 None,
@@ -1310,12 +1312,16 @@ class DependencyIndexes:
                 sources=_mounted_sources(dependency, sources=sources),
                 data=data,
             )
-            written = work / META_FILE
-            payload = dependency_bytes(_publish_snapshots(entry, meta))
-            raised(run(payload >> write(bytes) >> written))
-            raised(run(renamed(staging, to=entry / INDEX)))
-            raised(run(renamed(written, to=entry / META_FILE)))
-        return True
+            valid = known_columns(
+                decoded.value, meta=meta, prefix=dependency.mounted("")
+            )
+            if valid:
+                written = work / META_FILE
+                payload = dependency_bytes(_publish_snapshots(entry, meta))
+                raised(run(payload >> write(bytes) >> written))
+                raised(run(renamed(staging, to=entry / INDEX)))
+                raised(run(renamed(written, to=entry / META_FILE)))
+            return valid
 
     def build(
         self,
@@ -1447,7 +1453,10 @@ class _Job:
         if patch is None:
             return None
         data = refreshed_index(
-            analysis.data, output=patch, files=plan.python_files
+            analysis.data,
+            output=patch,
+            files=plan.python_files,
+            taken=self.taken,
         )
         if data is None or isinstance(
             run(data >> write(bytes) >> staging), Err
@@ -1473,6 +1482,8 @@ class _Job:
             ),
             data=data,
         )
+        if not known_columns(decoded.value, meta=meta):
+            return None
         return replace(
             meta,
             syntax_errors=FrozenList(syntax_errors(decoded.value)),

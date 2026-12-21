@@ -38,8 +38,7 @@ from librarian.core.tree import (
     FileTree,
     InvalidPath,
     RepoPath,
-    file_tree,
-    parse_paths,
+    mounted_tree,
 )
 from librarian.shell.file_reads import read_all, stat_all
 from librarian.shell.infrastructure.shared.files import (
@@ -241,11 +240,7 @@ class Checkout:
     def tree(
         self, *, mounted: Iterable[RepoPath] = ()
     ) -> FileTree | InvalidPath:
-        match parse_paths(self._indexed()):
-            case InvalidPath() as invalid:
-                return invalid
-            case paths:
-                return file_tree(FrozenList((*paths, *mounted)))
+        return mounted_tree(self._indexed(), mounted=mounted)
 
     def staged_paths(self) -> FrozenList[str]:
         index = self._index()

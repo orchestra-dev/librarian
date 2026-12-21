@@ -18,7 +18,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
+from librarian.core.collection import (
+    DEFAULT_DISCOVERY,
+    PytestDiscovery,
+    fixture_config,
+)
 from librarian.core.digests import Digest, content_digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site, of_kinds
 from librarian.core.fixtures import (
@@ -26,6 +30,7 @@ from librarian.core.fixtures import (
     FixtureRequest,
     RequestKind,
     fixture_edges,
+    plugin_imports,
 )
 from librarian.core.graph import (
     NameLink,
@@ -189,7 +194,7 @@ class SQLiteHistory:
 NO_UNTRACKED: Final = FrozenOrderedSet[str]()
 FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = Schema(
-    version="28",
+    version="30",
     read="SELECT value FROM graph_meta WHERE key = ?",
     write="INSERT OR REPLACE INTO graph_meta VALUES (?, ?)",
     reset="""
@@ -1099,12 +1104,13 @@ def _unresolve(db: Connection) -> None:
 
 
 def _resolution_key(packages: PackageGraph) -> str:
-    return dumps(
+    return dumps((
+        FrozenList(map(str, packages.python_roots)),
         FrozenList(
             (name, str(package.root.path), FrozenList(package.entries.items()))
             for name, package in packages.packages.items()
-        )
-    )
+        ),
+    ))
 
 
 def _unresolved(db: Connection) -> OrderedSequence[str]:
@@ -1359,6 +1365,7 @@ def _synced(db: Connection) -> Synced:
         index=SCHEMA.get(db, key="stamp"),
         resolutions=FrozenOrderedDict.of(_resolutions(db)),
         files=FrozenOrderedDict((path, digest) for path, digest, _ in files),
+        fixture_config=Digest(fixtures) if fixtures is not None else None,
         projection=content_digest(dumps((root, fixtures, files)).encode())
         if root is not None and fixtures is not None
         else None,
@@ -1382,6 +1389,26 @@ class PinnedGraph:
         db = self.db
         return FrozenList(
             chain(_touching(db, within=None), _named(db), _fixture_uses(db))
+        )
+
+    def source_imports(
+        self, targets: OrderedSet[str]
+    ) -> Iterable[ImportedPath]:
+        rows = fetch(
+            self.db,
+            adapter=IMPORTED_PATHS,
+            sql="SELECT owner, target, anchor, users, deferred, member FROM graph_imports WHERE anchor = ? AND target IN (SELECT value FROM json_each(?)) ORDER BY owner, target",
+            parameters=(Anchor.SOURCES.value, _paths(targets)),
+        )
+        plugins = fetch(
+            self.db,
+            adapter=FIXTURE_REQUESTS,
+            sql="SELECT requester, name, kind FROM graph_requests WHERE kind = ? ORDER BY requester, name",
+            parameters=(RequestKind.PLUGIN.value,),
+        )
+        return chain(
+            (row.imported for row in rows),
+            plugin_imports(plugin.request for plugin in plugins),
         )
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:
@@ -1431,7 +1458,9 @@ class GraphStore:
     def open(cls, path: Path) -> GraphStore:
         database = path.with_stem(f"{path.stem}.graph-v{SCHEMA.version}")
         SCHEMA.ensure(database)
-        return cls(path=database, nodes=path.with_stem(f"{path.stem}.nodes"))
+        return cls(
+            path=database, nodes=database.with_stem(f"{database.stem}.nodes")
+        )
 
     def load_index(
         self, stamp: str, *, contents: Callable[[], IndexInput]
@@ -1506,20 +1535,7 @@ class GraphStore:
             )
             if reshaped:
                 _unresolve(db)
-            names = dumps(
-                FrozenList(
-                    (
-                        str(root),
-                        settings.functions,
-                        settings.files,
-                        settings.paths,
-                        settings.skipped,
-                        FrozenList(map(str, settings.ignored)),
-                        settings.ignored_globs,
-                    )
-                    for root, settings in collection.settings.items()
-                )
-            )
+            names = fixture_config(collection)
             if (
                 reshaped
                 or SCHEMA.get(db, key=FIXTURE_NAMES) != names

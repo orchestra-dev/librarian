@@ -227,7 +227,7 @@ class Reach:
         self.backward = closures(order, links=preceding(graph))
         self.paths = by_path(forward)
         self.importers = own(
-            FrozenList(graph.files.owners()),
+            FrozenList((*graph.files.owners(), *snapshot.uncertain_imports)),
             closures=forward,
         )
         self.data = data

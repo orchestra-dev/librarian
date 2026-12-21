@@ -2,7 +2,7 @@ from dataclasses import replace
 from enum import StrEnum, auto
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
-from typing import Final, NewType, assert_never, final
+from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -21,6 +21,7 @@ from librarian.core.languages import (
     text,
 )
 from librarian.core.packages import Package, PackageGraph, PackageName
+from librarian.core.python_bindings import ModuleName
 from librarian.core.symbols import (
     TOPLEVEL,
     Class,
@@ -31,7 +32,14 @@ from librarian.core.symbols import (
     lazy_import,
     start_of,
 )
-from librarian.core.tree import DEPENDENCIES, Directory, normalized
+from librarian.core.tree import (
+    DEPENDENCIES,
+    ROOT,
+    Directory,
+    RepoPath,
+    normalized,
+)
+lazy from librarian.core.collection import PytestDiscovery
 lazy from librarian.core.symbols import Declaration, ParsedSource
 
 PYTHON_MODULE: Final = FrozenList(("{}.py", "{}/__init__.py"))
@@ -914,8 +922,81 @@ def module_layout(files: Iterable[str]) -> ModuleLayout:
     )
 
 
-def search_roots(path: str, *, layout: ModuleLayout) -> OrderedSet[str]:
+@final
+@record
+class UncertainImport:
+    module: ModuleName
+    roots: FrozenOrderedSet[RepoPath]
+
+    def resolved_by(self, paths: OrderedSequence[RepoPath]) -> bool:
+        return len(self.roots) == 1 and all(
+            root in paths for root in self.roots
+        )
+
+    @override
+    def __str__(self) -> str:
+        locations = ", ".join(str(root) or CURRENT for root in self.roots)
+        if len(self.roots) == 1:
+            return f"Python index resolves {self.module} through {locations} outside this test's pythonpath"
+        return f"Multiple pythonpath roots provide {self.module} in {locations}"
+
+
+type UncertainImports = FrozenOrderedDict[
+    SymbolId, FrozenOrderedSet[UncertainImport]
+]
+
+
+def _python_module_name(target: str) -> str:
+    stem, _, _ = target.rpartition(".")
+    return stem.removesuffix("/__init__")
+
+
+def uncertain_targets(
+    collection: PytestDiscovery, *, layout: ModuleLayout
+) -> Iterator[tuple[str, UncertainImport]]:
+    declared = collection.python_roots
+    roots = FrozenOrderedDict(
+        (str(root) or CURRENT, root) for root in (ROOT, *declared)
+    )
+    if len(roots) == 1:
+        return
+    providers = group(
+        (_python_module_name(target), root)
+        for target, directories in layout.found_under.items()
+        if target.endswith((".py", ".pyi"))
+        for directory in directories
+        if (root := roots.get(directory)) is not None
+    )
+    common = FrozenOrderedSet(
+        root
+        for root in declared
+        if ROOT in collection.settings
+        and all(
+            root in each.pythonpath for each in collection.settings.values()
+        )
+    ) | FrozenOrderedSet((ROOT,))
+    yield from (
+        (
+            form.format(name),
+            UncertainImport(
+                module=ModuleName(name.replace("/", ".")), roots=locations
+            ),
+        )
+        for name, locations in providers.items()
+        if len(locations) > 1 or not locations <= common
+        for form in PYTHON_MODULE
+    )
+
+
+def search_roots(
+    path: str,
+    *,
+    layout: ModuleLayout,
+    python_roots: OrderedSequence[RepoPath],
+) -> OrderedSet[str]:
+    declared = python_roots if path.endswith((".py", ".pyi")) else ()
     return FrozenOrderedSet((
+        *(str(root) or CURRENT for root in declared),
         *(
             str(parent)
             for parent in PurePosixPath(path).parents
@@ -933,7 +1014,12 @@ def _resolutions(
 ) -> OrderedSequence[tuple[ImportedPath, OrderedSequence[str]]]:
     layout = module_layout(files)
     roots = FrozenOrderedDict(
-        (path, search_roots(str(path), layout=layout))
+        (
+            path,
+            search_roots(
+                str(path), layout=layout, python_roots=packages.python_roots
+            ),
+        )
         for path in FrozenOrderedSet(found.owner.path for found in imports)
     )
     return FrozenList(
@@ -955,10 +1041,15 @@ def _package_root(package: Package) -> str:
     return str(package.root.path) or CURRENT
 
 
+def python_targets(module: str) -> OrderedSequence[str]:
+    return _modules(module.split("."), forms=PYTHON_MODULE)
+
+
 def module_files(
     module: str, *, layout: ModuleLayout, packages: PackageGraph
 ) -> OrderedSet[str]:
     roots = FrozenOrderedSet((
+        *(str(root) or CURRENT for root in packages.python_roots),
         CURRENT,
         *layout.sources,
         *(_package_root(each) for each in packages.packages.values()),

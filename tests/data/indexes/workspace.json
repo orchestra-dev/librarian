@@ -6,14 +6,15 @@
       "uv sync --frozen --all-packages --all-groups --quiet"
     ],
     "commands": [
-      "uv run --frozen --all-packages scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet --environment {workdir}/environment.json"
+      "uv run --frozen --all-packages scip-python@v0.6.8-eb81492990f8dd60132dbeecd974244dda300265be5073e7ae5f7d005c1dcadf index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet --environment {workdir}/environment.json"
     ],
     "environment": "uv run --frozen --all-packages python -I -c 'import json, sys, importlib.metadata as m; print(json.dumps({\"paths\": sys.path, \"packages\": [{\"name\": d.name, \"version\": d.version, \"files\": [str(f) for f in d.files or ()]} for d in m.distributions()]}))'",
     "tsconfig": null,
     "python_files": [
       "packages/alpha/src/alpha/__init__.py",
       "packages/beta/src/beta/__init__.py"
-    ]
+    ],
+    "python_roots": []
   },
   "indexers": [
     {

@@ -7,7 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.analyzers import analyzer_scope
+from librarian.core.analyzers import analyzer_scope, subject_path
 from librarian.core.closures import members, own
 from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns, Limit
@@ -39,6 +39,7 @@ from librarian.core.holds import (
 from librarian.core.indexers import expected_index_input
 from librarian.core.probes import (
     LOCK_NAMES,
+    ImportProbes,
     Probe,
     config_probe,
     lookup_digests,
@@ -100,6 +101,7 @@ from librarian.core.units import (
 )
 lazy from librarian.core.analyzers import AnalyzerSelection
 lazy from librarian.core.holds import ReadVersions, UnitKeyer
+lazy from librarian.core.imports import UncertainImport
 lazy from librarian.core.keys import AnalyzerInputs, Key, Snapshot
 lazy from librarian.core.probes import Lookup
 lazy from librarian.core.selection import Graph, Selection
@@ -518,7 +520,14 @@ class Unindexed:
         return f"no index resolves the symbols of {self.path}"
 
 
-type Unkeyable = Unreached | UnknownName | Unparsed | Unindexed | AlwaysRuns
+type Unkeyable = (
+    Unreached
+    | UnknownName
+    | Unparsed
+    | Unindexed
+    | AlwaysRuns
+    | UncertainImport
+)
 type UnitKey = Key | Unkeyable
 
 
@@ -681,6 +690,26 @@ def _unavailable(
     )
 
 
+def _uncertain(
+    unit: Unit, *, reads: Iterable[Read | Lookup], snapshot: Snapshot
+) -> UncertainImport | None:
+    if not snapshot.uncertain_imports:
+        return None
+    roots = snapshot.collection.for_path(subject_path(unit.subject)).pythonpath
+    importers = chain.from_iterable(
+        read.importers for read in reads if isinstance(read, ImportProbes)
+    )
+    return next(
+        (
+            conflict
+            for symbol in importers
+            for conflict in snapshot.uncertain_imports.get(symbol, ())
+            if not conflict.resolved_by(roots)
+        ),
+        None,
+    )
+
+
 def _checked_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
@@ -701,6 +730,7 @@ def _checked_reads(
                 or _unknown(reads, graph=snapshot.graph)
                 or _unparsed(reads, reach=reach)
                 or _unindexed(reads, reach=reach)
+                or _uncertain(unit, reads=found, snapshot=snapshot)
             )
             return (
                 missing

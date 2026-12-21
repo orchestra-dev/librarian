@@ -355,6 +355,16 @@ def _nodes(node: Directory | File) -> FrozenList[Directory | File]:
             return FrozenList((node,))
 
 
+def mounted_tree(
+    tracked: Iterable[str], *, mounted: Iterable[RepoPath]
+) -> FileTree | InvalidPath:
+    match parse_paths(tracked):
+        case InvalidPath() as invalid:
+            return invalid
+        case paths:
+            return file_tree(FrozenList((*paths, *mounted)))
+
+
 def file_tree(paths: OrderedSequence[RepoPath]) -> FileTree:
     root = _directory(
         ROOT,

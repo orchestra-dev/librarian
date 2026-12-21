@@ -204,7 +204,11 @@ def _source(
         resolved=edges if covered else None,
         imports=snapshot.graph.files.imported(file.path) if covered else None,
         search_roots=FrozenOrderedSet(
-            search_roots(str(file.path), layout=snapshot.graph.files.modules)
+            search_roots(
+                str(file.path),
+                layout=snapshot.graph.files.modules,
+                python_roots=snapshot.graph.packages.python_roots,
+            )
         )
         if covered and file.language is Language.PYTHON
         else None,

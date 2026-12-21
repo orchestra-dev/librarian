@@ -21,7 +21,15 @@ from librarian.shell.application import Librarian
 from librarian.shell.environment import VENV
 from librarian.shell.infrastructure.index import indexer_cache
 from librarian.shell.interfaces.library import Keys
-from tests.support import entry, symbol, tracked_file, write_file
+from tests.support import (
+    commit,
+    entry,
+    init,
+    stage,
+    symbol,
+    tracked_file,
+    write_file,
+)
 from tests.test_key_determinism import INTERFACE, LOCAL, MUTMUT, PYTEST
 lazy from librarian.core.reaches import UnitKey
 
@@ -185,3 +193,54 @@ def test_librarian_keys_change_only_inside_their_supports(
     assert before == kept
     assert all(isinstance(key, str) for key in kept.values())
     assert not unchanged
+
+
+def _billing_key(root: Path) -> str:
+    application = Librarian.at(root, environment=FrozenOrderedDict[str, str]())
+    assert application is not None
+    keys = Keys.opened(application)
+    assert isinstance(keys, Keys)
+    graph = keys.session.graph
+    assert symbol("rates.py::Rate.cents") in FrozenOrderedSet(
+        edge.dst for edge in graph.uses.get(symbol("billing.py::bill"), ())
+    )
+    test = entry(graph.by_id, symbol("test_billing.py::test_bill"))
+    unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
+    key = entry(keys.analysis.static_unit_keys((unit,)), unit)
+    assert isinstance(key, str)
+    return key
+
+
+@pytest.mark.slow
+def test_the_static_key_follows_a_method_returned_through_a_declared_root(
+    tmp_path: Path,
+) -> None:
+    write_file(
+        tmp_path, "pyproject.toml", '[tool.pytest]\npythonpath = ["lib"]\n'
+    )
+    write_file(
+        tmp_path,
+        "lib/basket.py",
+        "from rates import Rate\n\ndef rate() -> Rate:\n    return Rate()\n",
+    )
+    write_file(
+        tmp_path,
+        "billing.py",
+        "from basket import rate\n\ndef bill() -> int:\n    return rate().cents()\n",
+    )
+    write_file(
+        tmp_path,
+        "test_billing.py",
+        "from billing import bill\n\ndef test_bill() -> None:\n    assert bill() == 4\n",
+    )
+    method = "class Rate:\n    def cents(self) -> int:\n        return 4\n"
+    rates = tmp_path / "rates.py"
+    _ = rates.write_text(method)
+    init(tmp_path)
+    stage(tmp_path)
+    commit(tmp_path, "billing")
+    initial = _billing_key(tmp_path)
+    _ = rates.write_text(method.replace("return 4", "return 9"))
+    assert _billing_key(tmp_path) != initial
+    _ = rates.write_text(method)
+    assert _billing_key(tmp_path) == initial

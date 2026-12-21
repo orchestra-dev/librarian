@@ -239,8 +239,8 @@ class _Inputs:
         loaded = FrozenOrderedDict(
             (
                 path,
-                Source(
-                    doc=version.mounted(decoded)
+                Source.of(
+                    version.mounted(decoded)
                     if (version := self.versions.get(path)) is not None
                     else None,
                     snapshot=source.snapshot(pair.snapshot)

@@ -1,9 +1,9 @@
 import re
 from bisect import bisect_right
 from dataclasses import replace
-from enum import Enum, IntEnum, StrEnum, auto
+from enum import Enum, StrEnum, auto
 from functools import partial, reduce
-from itertools import accumulate, batched, chain, takewhile
+from itertools import batched, chain
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -11,6 +11,8 @@ lazy from collections.abc import (
     Iterator,
 )
 
+from std.codec import Protobuf
+from std.codec.protobuf import Field, fields
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -19,9 +21,17 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
-from std.record import error, record, stateful
-from std.result import Err, Ok, Result, collected
+from std.record import record, stateful
+from std.result import Err, Ok, Result, Steps, collected, do
+from std.schema import Malformed
 
+from librarian.core import scip_schema
+from librarian.core.columns import (
+    Columns,
+    PositionEncoding,
+    byte_position,
+    columns,
+)
 from librarian.core.digests import Digest, blob_id, content_digest
 from librarian.core.edges import Edge, EdgeKind, Site, kind_for_target
 from librarian.core.grouping import group
@@ -68,22 +78,11 @@ lazy from librarian.core.symbols import Symbol
 DECLARATIONS_PER_BLOCK: Final = 16
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
+DOCUMENT: Final = Protobuf(scip_schema.Document)
+DOCUMENT_PATH: Final = Protobuf(scip_schema.DocumentPath)
 INDEX_DOCUMENTS: Final = 2
-DOCUMENT_PATH: Final = 1
-DOCUMENT_OCCURRENCES: Final = 2
-DOCUMENT_SYMBOLS: Final = 3
-OCCURRENCE_RANGE: Final = 1
-OCCURRENCE_SYMBOL: Final = 2
-OCCURRENCE_ROLES: Final = 3
-OCCURRENCE_DIAGNOSTICS: Final = 6
-DIAGNOSTIC_SEVERITY: Final = 1
+LENGTH_DELIMITED: Final = 2
 SEVERITY_ERROR: Final = 1
-OCCURRENCE_SINGLE_LINE: Final = 8
-OCCURRENCE_MULTI_LINE: Final = 9
-INFO_SYMBOL: Final = 1
-INFO_RELATIONSHIPS: Final = 4
-RELATIONSHIP_SYMBOL: Final = 1
-RELATIONSHIP_IS_IMPLEMENTATION: Final = 3
 LOCAL: Final = "local "
 MODULE_SUFFIXES: Final = ("/", "/__init__:")
 
@@ -129,57 +128,7 @@ MAPPING_FORMS: Final = FrozenOrderedSet((
 ))
 
 
-class Wire(IntEnum):
-    VARINT = 0
-    FIXED64 = 1
-    LENGTH = 2
-    FIXED32 = 5
-
-
-FIXED_WIDTHS: Final = FrozenOrderedDict[int, int]((
-    (Wire.FIXED64, 8),
-    (Wire.FIXED32, 4),
-))
-
-
-@final
-@error
-class TruncatedVarintError(ValueError):
-    @override
-    def __str__(self) -> str:
-        return "truncated varint"
-
-
-@final
-@error
-class UnsupportedWireError(ValueError):
-    wire: int
-
-    @override
-    def __str__(self) -> str:
-        return f"unsupported wire type {self.wire}"
-
-
-@final
-@error
-class InvalidFieldError(ValueError):
-    @override
-    def __str__(self) -> str:
-        return "invalid SCIP field"
-
-
-type DecodeError = (
-    TruncatedVarintError | UnsupportedWireError | InvalidFieldError
-)
-type Decoded[T] = Result[T, DecodeError]
-type Read[T] = Decoded[tuple[T, int]]
-
-
-@final
-@record
-class Field:
-    number: int
-    value: int | bytes
+type Decoded[T] = Result[T, Malformed]
 
 
 class Diagnostic(Enum):
@@ -229,6 +178,50 @@ class Document:
     relative_path: ScipPath
     occurrences: FrozenList[Occurrence]
     implementations: FrozenList[Implementation]
+    encoding: PositionEncoding = PositionEncoding.UNSPECIFIED
+
+    def valid_positions(self, lines: Columns | None) -> bool:
+        return lines is not None and (
+            not lines
+            or all(
+                byte_position(at, lines=lines, encoding=self.encoding)
+                is not None
+                for item in self.occurrences
+                for at in (item.start, item.end)
+            )
+        )
+
+    def aligned(self, snapshot: Snapshot | None) -> Document:
+        if snapshot is None:
+            return self
+        lines = snapshot.columns
+        if lines is None:
+            return replace(
+                self, occurrences=FrozenList(), implementations=FrozenList()
+            )
+        if not lines:
+            return self
+
+        def aligned(found: Occurrence) -> Occurrence | None:
+            start = byte_position(
+                found.start, lines=lines, encoding=self.encoding
+            )
+            end = byte_position(found.end, lines=lines, encoding=self.encoding)
+            if start is found.start and end is found.end:
+                return found
+            return (
+                replace(found, start=start, end=end)
+                if start is not None and end is not None
+                else None
+            )
+
+        return replace(
+            self,
+            occurrences=FrozenList(
+                filter(None, map(aligned, self.occurrences))
+            ),
+            encoding=PositionEncoding.UTF8,
+        )
 
     @property
     def reports_error(self) -> bool:
@@ -246,6 +239,7 @@ class Snapshot:
     implicit: FrozenList[ImplicitCall]
     dispatch: Dispatch
     bodies: FrozenList[Span]
+    columns: Columns | None
 
 
 @final
@@ -397,154 +391,6 @@ def _starts(span: Span) -> Position:
     return span.start
 
 
-def _then[T, U](
-    decoded: Decoded[T], *, step: Callable[[T], Decoded[U]]
-) -> Decoded[U]:
-    match decoded:
-        case Ok(value):
-            return step(value)
-        case failed:
-            return Err(failed.error)
-
-
-def _varint(buf: bytes, *, start: int) -> Read[int]:
-    data = memoryview(buf)[start:]
-    size = next(
-        (offset + 1 for offset, byte in enumerate(data) if not byte & 0x80), 0
-    )
-    if not size:
-        return Err(TruncatedVarintError())
-    value = sum(
-        (byte & 0x7F) << (7 * offset) for offset, byte in enumerate(data[:size])
-    )
-    return Ok((value, start + size))
-
-
-def _bytes_field(
-    buf: bytes, *, number: int, begin: int, size: int
-) -> Read[Field]:
-    end = begin + size
-    if end > len(buf):
-        return Err(InvalidFieldError())
-    return Ok((Field(number=number, value=buf[begin:end]), end))
-
-
-def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
-    tag, start = tagged
-    number = tag >> 3
-    match tag & 7, _varint(buf, start=start):
-        case Wire.VARINT, Ok((value, end)):
-            return Ok((Field(number=number, value=value), end))
-        case Wire.LENGTH, Ok((size, begin)):
-            return _bytes_field(buf, number=number, begin=begin, size=size)
-        case Wire.VARINT | Wire.LENGTH, Err(error):
-            return Err(error)
-        case wire, _ if (width := FIXED_WIDTHS.get(wire)) is not None:
-            return _bytes_field(buf, number=number, begin=start, size=width)
-        case wire, _:
-            return Err(UnsupportedWireError(wire=wire))
-
-
-def _field(buf: bytes, *, start: int) -> Read[Field]:
-    def read_payload(tagged: tuple[int, int]) -> Read[Field]:
-        return _payload(buf, tagged=tagged)
-
-    return _then(
-        _varint(buf, start=start),
-        step=read_payload,
-    )
-
-
-def _after[T](
-    read: Read[T] | None, *, reader: Callable[[int], Read[T]], size: int
-) -> Read[T] | None:
-    match read:
-        case Ok((_, end)) if end < size:
-            return reader(end)
-        case _:
-            return None
-
-
-def _item[T](read: tuple[T, int]) -> Decoded[T]:
-    item, _ = read
-    return Ok(item)
-
-
-def _repeated[T](
-    reader: Callable[[int], Read[T]], *, size: int
-) -> Decoded[FrozenList[T]]:
-    def advance(read: Read[T] | None, _: int) -> Read[T] | None:
-        return _after(read, reader=reader, size=size)
-
-    reads = accumulate(
-        range(size),
-        advance,
-        initial=reader(0) if size else None,
-    )
-
-    def has_read(read: Read[T] | None) -> bool:
-        return read is not None
-
-    return collected(
-        _then(read, step=_item)
-        for read in takewhile(has_read, reads)
-        if read is not None
-    )
-
-
-def fields(buf: bytes) -> Decoded[FrozenList[Field]]:
-    def read_field(start: int) -> Read[Field]:
-        return _field(buf, start=start)
-
-    return _repeated(read_field, size=len(buf))
-
-
-def _int32(value: int) -> int:
-    unsigned = value & 0xFFFFFFFF
-    return unsigned - (1 << 32) if unsigned & 0x80000000 else unsigned
-
-
-def _packed(buf: bytes) -> Decoded[FrozenList[int]]:
-    def read_value(start: int) -> Read[int]:
-        return _varint(buf, start=start)
-
-    def signed(values: Iterable[int]) -> Decoded[FrozenList[int]]:
-        return Ok(FrozenList(map(_int32, values)))
-
-    return _then(
-        _repeated(read_value, size=len(buf)),
-        step=signed,
-    )
-
-
-def _blobs(
-    found: OrderedSequence[Field], *, number: int
-) -> OrderedSequence[bytes]:
-    return FrozenList(
-        field.value
-        for field in found
-        if field.number == number and isinstance(field.value, bytes)
-    )
-
-
-def _ints(
-    found: OrderedSequence[Field], *, number: int
-) -> OrderedSequence[int]:
-    return FrozenList(
-        _int32(field.value)
-        for field in found
-        if field.number == number and isinstance(field.value, int)
-    )
-
-
-def _text(found: OrderedSequence[Field], *, number: int) -> str:
-    return next(reversed(_blobs(found, number=number)), b"").decode()
-
-
-def _int(found: OrderedSequence[Field], *, number: int) -> int:
-    return next(reversed(_ints(found, number=number)), 0)
-
-
 def _span(values: OrderedSequence[int]) -> Span:
     match values:
         case [line, start, end]:
@@ -563,192 +409,85 @@ def _span(values: OrderedSequence[int]) -> Span:
             )
 
 
-def _numeric_range(found: OrderedSequence[Field]) -> Decoded[FrozenList[int]]:
-    def joined(packed: Iterable[Iterable[int]]) -> Decoded[FrozenList[int]]:
-        return Ok(
-            FrozenList(
-                chain(
-                    chain.from_iterable(packed),
-                    _ints(found, number=OCCURRENCE_RANGE),
-                )
-            )
-        )
-
-    return _then(
-        collected(
-            _packed(blob) for blob in _blobs(found, number=OCCURRENCE_RANGE)
-        ),
-        step=joined,
-    )
-
-
-def _numbered(
-    blob: bytes, *, numbers: Iterable[int]
-) -> Decoded[FrozenList[int]]:
-    def numbered(inner: OrderedSequence[Field]) -> Decoded[FrozenList[int]]:
-        return Ok(FrozenList(_int(inner, number=number) for number in numbers))
-
-    return _then(
-        fields(blob),
-        step=numbered,
-    )
-
-
-def _typed_range(
-    found: OrderedSequence[Field],
-) -> Decoded[FrozenList[int]] | None:
-    single = next(reversed(_blobs(found, number=OCCURRENCE_SINGLE_LINE)), None)
-    multi = next(reversed(_blobs(found, number=OCCURRENCE_MULTI_LINE)), None)
-    if multi is not None:
-        return _numbered(multi, numbers=(1, 2, 3, 4))
-    if single is not None:
-        return _numbered(single, numbers=(1, 2, 3))
-    return None
-
-
-def _severity(diagnostic: bytes) -> Decoded[int]:
-    def severity(found: OrderedSequence[Field]) -> Decoded[int]:
-        return Ok(_int(found, number=DIAGNOSTIC_SEVERITY))
-
-    return _then(
-        fields(diagnostic),
-        step=severity,
-    )
-
-
-def _diagnostic(found: OrderedSequence[Field]) -> Decoded[Diagnostic]:
-    def has_error(severities: Iterable[int]) -> Decoded[Diagnostic]:
-        return Ok(
-            Diagnostic.ERROR
-            if SEVERITY_ERROR in severities
-            else Diagnostic.NO_ERROR
-        )
-
-    return _then(
-        collected(
-            _severity(diagnostic)
-            for diagnostic in _blobs(found, number=OCCURRENCE_DIAGNOSTICS)
-        ),
-        step=has_error,
-    )
-
-
-def _occurrence(found: OrderedSequence[Field]) -> Decoded[Occurrence]:
-    def with_range(values: OrderedSequence[int]) -> Decoded[Occurrence]:
-        def with_error(error: Diagnostic) -> Decoded[Occurrence]:
-            return Ok(
-                Occurrence(
-                    symbol=_text(found, number=OCCURRENCE_SYMBOL),
-                    roles=_int(found, number=OCCURRENCE_ROLES),
-                    start=_span(values).start,
-                    end=_span(values).end,
-                    diagnostic=error,
-                )
-            )
-
-        return _then(
-            _diagnostic(found),
-            step=with_error,
-        )
-
-    return _then(
-        _typed_range(found) or _numeric_range(found),
-        step=with_range,
-    )
-
-
-def occurrence(buf: bytes) -> Decoded[Occurrence]:
-    return _then(fields(buf), step=_occurrence)
-
-
-def _target(found: OrderedSequence[Field]) -> str | None:
-    target = _blobs(found, number=RELATIONSHIP_SYMBOL)
-    if not _int(found, number=RELATIONSHIP_IS_IMPLEMENTATION) or not target:
-        return None
-    return _text(found, number=RELATIONSHIP_SYMBOL)
-
-
-def _implemented(relationship: bytes) -> Decoded[str | None]:
-    def target(found: OrderedSequence[Field]) -> Decoded[str | None]:
-        return Ok(_target(found))
-
-    return _then(fields(relationship), step=target)
-
-
-def _implementations_in(
-    found: OrderedSequence[Field],
-) -> Decoded[FrozenList[Implementation]]:
-    implementer = _text(found, number=INFO_SYMBOL)
-
-    def with_targets(
-        targets: Iterable[str | None],
-    ) -> Decoded[FrozenList[Implementation]]:
-        return Ok(
-            FrozenList(
-                Implementation(implementer=implementer, implemented=target)
-                for target in targets
-                if target is not None
-            )
-        )
-
-    return _then(
-        collected(
-            _implemented(relationship)
-            for relationship in _blobs(found, number=INFO_RELATIONSHIPS)
-        ),
-        step=with_targets,
-    )
-
-
-def _implementations(info: bytes) -> Decoded[FrozenList[Implementation]]:
-    return _then(fields(info), step=_implementations_in)
-
-
-def _document(found: OrderedSequence[Field]) -> Decoded[Document]:
-    def with_occurrences(
-        occurrences: Iterable[Occurrence],
-    ) -> Decoded[Document]:
-        def with_implementations(
-            implementations: Iterable[Iterable[Implementation]],
-        ) -> Decoded[Document]:
-            return Ok(
-                Document(
-                    relative_path=ScipPath(_text(found, number=DOCUMENT_PATH)),
-                    occurrences=FrozenList(occurrences),
-                    implementations=FrozenList(
-                        chain.from_iterable(implementations)
-                    ),
-                )
-            )
-
-        return _then(
-            collected(
-                _implementations(info)
-                for info in _blobs(found, number=DOCUMENT_SYMBOLS)
+def _range(found: scip_schema.Occurrence) -> Span:
+    if found.HasField("multi_line_range"):
+        multi = found.multi_line_range
+        return Span(
+            start=Position(
+                line=multi.start_line + 1, column=multi.start_character
             ),
-            step=with_implementations,
+            end=Position(line=multi.end_line + 1, column=multi.end_character),
         )
+    if found.HasField("single_line_range"):
+        single = found.single_line_range
+        line = single.line + 1
+        return Span(
+            start=Position(line=line, column=single.start_character),
+            end=Position(line=line, column=single.end_character),
+        )
+    return _span(FrozenList(found.range))
 
-    return _then(
-        collected(
-            occurrence(blob)
-            for blob in _blobs(found, number=DOCUMENT_OCCURRENCES)
-        ),
-        step=with_occurrences,
+
+def _occurrence(found: scip_schema.Occurrence) -> Occurrence:
+    span = _range(found)
+    return Occurrence(
+        symbol=found.symbol,
+        roles=found.symbol_roles,
+        start=span.start,
+        end=span.end,
+        diagnostic=Diagnostic.ERROR
+        if any(item.severity == SEVERITY_ERROR for item in found.diagnostics)
+        else Diagnostic.NO_ERROR,
+    )
+
+
+def _implementations(found: scip_schema.Document) -> Iterator[Implementation]:
+    return (
+        Implementation(implementer=info.symbol, implemented=link.symbol)
+        for info in found.symbols
+        for link in info.relationships
+        if link.is_implementation and link.HasField("symbol")
     )
 
 
 def document(buf: bytes) -> Decoded[Document]:
-    return _then(fields(buf), step=_document)
+    parsed = DOCUMENT.parse(buf)
+    if isinstance(parsed, Err):
+        return Err(parsed.error)
+    found = parsed.value
+    if found.position_encoding not in PositionEncoding:
+        return Err(
+            Malformed(
+                message=f"Unknown SCIP position encoding {found.position_encoding}"
+            )
+        )
+    return Ok(
+        Document(
+            relative_path=ScipPath(found.relative_path),
+            encoding=PositionEncoding(found.position_encoding),
+            occurrences=FrozenList(map(_occurrence, found.occurrences)),
+            implementations=FrozenList(_implementations(found)),
+        )
+    )
 
 
-def document_blobs(data: bytes) -> Decoded[OrderedSequence[bytes]]:
-    def blobs(found: OrderedSequence[Field]) -> Decoded[OrderedSequence[bytes]]:
-        return Ok(_blobs(found, number=INDEX_DOCUMENTS))
+def _index_fields(data: bytes) -> Decoded[FrozenList[Field]]:
+    found = fields(data)
+    if isinstance(found, Ok) and any(
+        item.number == INDEX_DOCUMENTS and item.wire != LENGTH_DELIMITED
+        for item in found.value
+    ):
+        return Err(Malformed(message="Invalid SCIP document field"))
+    return found
 
-    return _then(
-        fields(data),
-        step=blobs,
+
+@do
+def document_blobs(data: bytes) -> Steps[FrozenList[bytes], Malformed]:
+    items = yield from _index_fields(data)
+    return FrozenList(
+        data[item.payload : item.end]
+        for item in items
+        if item.number == INDEX_DOCUMENTS
     )
 
 
@@ -756,63 +495,44 @@ def document_blobs(data: bytes) -> Decoded[OrderedSequence[bytes]]:
 @record
 class EncodedDocument:
     encoded: bytes
-    path: bytes
+    path: ScipPath
     payload: bytes
 
 
 type IndexField = EncodedDocument | bytes
 
 
-def _encoded(payload: bytes, *, encoded: bytes) -> Decoded[EncodedDocument]:
-    match _field(payload, start=0):
-        case Ok((Field(number=number, value=bytes() as path), _)) if (
-            number == DOCUMENT_PATH and path
-        ):
-            return Ok(
-                EncodedDocument(encoded=encoded, path=path, payload=payload)
-            )
-        case _:
-            return Err(InvalidFieldError())
-
-
-def _index_field(data: bytes, *, start: int) -> Read[IndexField]:
-    match read := _field(data, start=start):
-        case Err(error):
-            return Err(error)
-        case Ok((field, end)):
-            encoded = data[start:end]
-            if field.number != INDEX_DOCUMENTS:
-                return Ok((encoded, end))
-            if isinstance(field.value, int):
-                return Err(InvalidFieldError())
-            match result := _encoded(field.value, encoded=encoded):
-                case Ok(found):
-                    return Ok((found, end))
-                case Err(error):
-                    return Err(error)
-                case _:
-                    assert_never(result)
-        case _:
-            assert_never(read)
-
-
-def index_fields(data: bytes) -> Decoded[FrozenList[IndexField]]:
-    def read(start: int) -> Read[IndexField]:
-        return _index_field(data, start=start)
-
-    return _repeated(read, size=len(data))
-
-
-def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
-    def documents(
-        blobs: OrderedSequence[bytes],
-    ) -> Decoded[FrozenList[Document]]:
-        return collected(document(blob) for blob in blobs)
-
-    return _then(
-        document_blobs(data),
-        step=documents,
+def _index_field(item: Field, *, data: bytes) -> Decoded[IndexField]:
+    encoded = data[item.start : item.end]
+    if item.number != INDEX_DOCUMENTS:
+        return Ok(encoded)
+    payload = data[item.payload : item.end]
+    parsed = DOCUMENT_PATH.parse(payload)
+    if isinstance(parsed, Err):
+        return Err(parsed.error)
+    if not parsed.value.relative_path:
+        return Err(Malformed(message="Missing SCIP document path"))
+    return Ok(
+        EncodedDocument(
+            encoded=encoded,
+            path=ScipPath(parsed.value.relative_path),
+            payload=payload,
+        )
     )
+
+
+@do
+def index_fields(data: bytes) -> Steps[FrozenList[IndexField], Malformed]:
+    items = yield from _index_fields(data)
+    return (
+        yield from collected(_index_field(item, data=data) for item in items)
+    )
+
+
+@do
+def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
+    blobs = yield from document_blobs(data)
+    return (yield from collected(map(document, blobs)))
 
 
 def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
@@ -825,6 +545,7 @@ def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
         implicit=FrozenList(implicit_calls(path, source=source)),
         dispatch=dispatch(path, source=source),
         bodies=FrozenList(body_spans(path, source=source)),
+        columns=columns(source),
     )
 
 
@@ -1925,7 +1646,10 @@ def scip_edges(
 ) -> FrozenList[Edge]:
     snapshots = meta.snapshots()
     inputs = FrozenList(
-        (doc, container_for(snapshots.get(doc.relative_path)))
+        (
+            doc.aligned(snap := snapshots.get(doc.relative_path)),
+            container_for(snap),
+        )
         for doc in documents
     )
     symbols = Referable.of(

@@ -47,11 +47,45 @@ index 8145efb..9a629f0 100644
          switch (this._peekKeywordType()) {
              case KeywordType.Pass:
                  return this._parsePassStatement();
+diff --git a/packages/pyright-scip/src/config.ts b/packages/pyright-scip/src/config.ts
+index 342f67c..f4fa339 100644
+--- a/packages/pyright-scip/src/config.ts
++++ b/packages/pyright-scip/src/config.ts
+@@ -6,3 +6,2 @@
+ import { ConfigOptions } from 'pyright-internal/common/configOptions';
+-import { FullAccessHost } from 'pyright-internal/common/fullAccessHost';
+ import { Host } from 'pyright-internal/common/host';
+@@ -44,2 +43 @@ export class ScipPyrightConfig {
+-    getConfigOptions(): ConfigOptions {
+-        const host = new FullAccessHost(this.fs);
++    getConfigOptions(host: Host): ConfigOptions {
 diff --git a/packages/pyright-scip/src/indexer.ts b/packages/pyright-scip/src/indexer.ts
-index 09350c6..c143454 100644
+index 09350c6..de725b2 100644
 --- a/packages/pyright-scip/src/indexer.ts
 +++ b/packages/pyright-scip/src/indexer.ts
-@@ -257,6 +257,22 @@ export class Indexer {
+@@ -11 +11 @@ import { TreeVisitor } from './treeVisitor';
+-import { FullAccessHost } from 'pyright-internal/common/fullAccessHost';
++import { FullAccessHost, LimitedAccessHost } from 'pyright-internal/common/fullAccessHost';
+@@ -18,1 +18,2 @@
+ import getEnvironment from './virtualenv/environment';
++import PythonEnvironment from './virtualenv/PythonEnvironment';
+@@ -85 +86,2 @@ export class Indexer {
+-        this.pyrightConfig = config.getConfigOptions();
++        const host = scipConfig.environment ? new FullAccessHost(fs) : new LimitedAccessHost();
++        this.pyrightConfig = config.getConfigOptions(host);
+@@ -122,2 +124,1 @@ export class Indexer {
+-        const host = new FullAccessHost(fs);
+         this.importResolver = new ImportResolver(fs, this.pyrightConfig, host);
+@@ -167,5 +168,3 @@ export class Indexer {
+-        const packageConfig = getEnvironment(
+-            this.projectFiles,
+-            this.scipConfig.projectVersion,
+-            this.scipConfig.environment
+-        );
++        const packageConfig = this.scipConfig.environment
++            ? getEnvironment(this.projectFiles, this.scipConfig.projectVersion, this.scipConfig.environment)
++            : new PythonEnvironment(this.projectFiles, this.scipConfig.projectVersion, []);
+@@ -257,6 +256,22 @@ export class Indexer {
                      };
                  }
  

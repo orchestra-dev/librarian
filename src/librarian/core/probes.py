@@ -131,10 +131,17 @@ def _depth(path: RepoPath) -> int:
 
 
 def _shadows(
-    importer: RepoPath, *, target: RepoPath, layout: ModuleLayout
+    importer: RepoPath,
+    *,
+    target: RepoPath,
+    layout: ModuleLayout,
+    python_roots: OrderedSequence[RepoPath],
 ) -> FrozenList[RepoPath]:
     roots = FrozenList(
-        _root(each) for each in search_roots(str(importer), layout=layout)
+        _root(each)
+        for each in search_roots(
+            str(importer), layout=layout, python_roots=python_roots
+        )
     )
     matched = FrozenList(root for root in roots if _under(target, root=root))
     if not matched:
@@ -161,7 +168,15 @@ def _import_shadows(
 ) -> OrderedMapping[RepoPath, FrozenList[RepoPath]]:
     files = snapshot.graph.files
     return FrozenOrderedDict(
-        (target, _shadows(importer.path, target=target, layout=files.modules))
+        (
+            target,
+            _shadows(
+                importer.path,
+                target=target,
+                layout=files.modules,
+                python_roots=snapshot.graph.packages.python_roots,
+            ),
+        )
         for target in files.targets(importer)
     )
 

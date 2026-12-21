@@ -5,13 +5,15 @@ lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSet
 
+from librarian.core.digests import Mode
 from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
+from librarian.core.indexers import index_setting
 from librarian.core.keys import Snapshot
 from librarian.core.lockfiles import Configs, third_party_paths
-from librarian.core.settings import ConfigFiles, config_paths
+from librarian.core.settings import LOCKFILES, ConfigFiles, config_format
 from librarian.core.tree import InvalidPath, RepoPath, parse_paths
 lazy from librarian.core.declarations import Literals
 lazy from librarian.core.digests import Digest, FileDigest
@@ -31,6 +33,7 @@ class Synced:
     files: FrozenOrderedDict[SyncedFilePath, Digest]
     resolutions: FrozenOrderedDict[SyncedFilePath, Digest] = FrozenOrderedDict()
     projection: Digest | None = None
+    fixture_config: Digest | None = None
 
 
 @final
@@ -118,14 +121,28 @@ def _stale_edges(
     )
 
 
+def config_digests(
+    files: OrderedMapping[RepoPath, FileDigest],
+) -> OrderedMapping[RepoPath, FileDigest]:
+    return FrozenOrderedDict(
+        (path, digest)
+        for path, digest in files.items()
+        if config_format(path) is not None
+        and (
+            digest.mode is not Mode.SYMLINK
+            or path.name in LOCKFILES
+            or index_setting(str(path))
+        )
+    )
+
+
 def stale_configs(
-    snapshot: Snapshot, *, digests: OrderedMapping[RepoPath, FileDigest]
-) -> OrderedSequence[RepoPath]:
-    return FrozenList(
-        path
-        for path in config_paths(snapshot.tree)
-        if (digest := digests.get(path)) is not None
-        and snapshot.files.get(path) != digest
+    snapshot: Snapshot, *, configs: OrderedMapping[RepoPath, FileDigest]
+) -> OrderedMapping[RepoPath, FileDigest]:
+    return FrozenOrderedDict(
+        (path, digest)
+        for path, digest in configs.items()
+        if snapshot.files.get(path) != digest
     )
 
 
@@ -143,9 +160,13 @@ def _carried[T](
     )
 
 
-def carried(snapshot: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
-    paths = config_paths(snapshot.tree)
-    decoded = FrozenOrderedSet(fresh.settings)
+def carried(
+    snapshot: Snapshot,
+    *,
+    fresh: ConfigFiles,
+    paths: OrderedSet[RepoPath],
+) -> ConfigFiles:
+    decoded = fresh.settings.keys()
     return ConfigFiles(
         settings=FrozenOrderedDict(
             _carried(

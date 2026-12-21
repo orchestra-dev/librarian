@@ -52,7 +52,12 @@ from librarian.core.tree import (
     parse_path,
 )
 lazy from librarian.core.edges import Edge, EdgeKind, Site
-lazy from librarian.core.imports import ModuleLayout, PartyUsers, module_files
+lazy from librarian.core.imports import (
+    ImportedPath,
+    ModuleLayout,
+    PartyUsers,
+    module_files,
+)
 lazy from librarian.core.lockfiles import Configs
 lazy from librarian.core.python_bindings import ModuleName
 lazy from librarian.core.settings import ConfigKey, KeyPath
@@ -286,12 +291,14 @@ class _Reexports:
     bindings: FrozenOrderedSet[FileImport]
     targets: FrozenOrderedDict[SymbolId, FrozenOrderedSet[RepoPath]]
     users: FrozenOrderedDict[RepoPath, FrozenOrderedSet[SymbolId]]
+    readers: FrozenOrderedDict[tuple[RepoPath, str], FrozenOrderedSet[SymbolId]]
 
 
 NO_REEXPORTS: Final = _Reexports(
     bindings=FrozenOrderedSet(),
     targets=FrozenOrderedDict(),
     users=FrozenOrderedDict(),
+    readers=FrozenOrderedDict(),
 )
 
 
@@ -307,6 +314,13 @@ class ImportGraph:
         imports = self.imports.get(owner.path, NO_IMPORTS)
         direct = imports.get(owner, NO_LINKS)
         return direct | self.reexports.targets.get(owner, NO_LINKS)
+
+    def executors(self, site: ImportedPath) -> OrderedSet[SymbolId]:
+        if site.deferred:
+            return self.reexports.readers.get(
+                (site.owner.path, site.deferred), FrozenOrderedSet()
+            )
+        return FrozenOrderedSet((site.owner,))
 
     def imported(self, path: RepoPath) -> FrozenOrderedSet[RepoPath]:
         return FrozenOrderedSet(
@@ -564,25 +578,34 @@ def _reexports(imports: Iterable[FileImport], *, tree: FileTree) -> _Reexports:
     def reads(row: FileImport) -> Iterable[FileImport]:
         return delayed.get((row.target, row.member), ())
 
-    def followed(row: FileImport) -> Iterator[tuple[SymbolId, RepoPath]]:
+    def followed(row: FileImport) -> Iterator[tuple[SymbolId, FileImport]]:
         accesses = _closure(
             FrozenOrderedSet(reads(row)),
             links=reads,
             allowed=bool,
         )
-        for access in accesses:
-            target = parse_path(access.target)
-            if isinstance(target, RepoPath):
-                yield from _with_packages(row.owner, target=target, tree=tree)
+        return ((row.owner, access) for access in accesses)
 
-    edges = FrozenOrderedSet(
+    accesses = FrozenOrderedSet(
         edge
         for row in bindings
         if not row.deferred and (row.target, row.member) in delayed
         for edge in followed(row)
     )
+    edges = FrozenOrderedSet(
+        edge
+        for owner, access in accesses
+        if isinstance(target := parse_path(access.target), RepoPath)
+        for edge in _with_packages(owner, target=target, tree=tree)
+    )
     return _Reexports(
         bindings=bindings,
+        readers=FrozenOrderedDict.of(
+            group(
+                ((access.owner.path, access.deferred), owner)
+                for owner, access in accesses
+            )
+        ),
         targets=FrozenOrderedDict.of(group(edges)),
         users=FrozenOrderedDict.of(group((dst, src) for src, dst in edges)),
     )

@@ -1,4 +1,4 @@
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import replace
 from enum import Enum
 from functools import cache, partial
@@ -43,10 +43,9 @@ from librarian.core.codemap import (
 )
 from librarian.core.collection import (
     DEFAULT_DISCOVERY,
-    PYTEST_CONFIGS,
-    UNCOLLECTED,
     Miscollected,
     PytestDiscovery,
+    fixture_config,
 )
 from librarian.core.declarations import Misdeclared
 from librarian.core.dependencies import (
@@ -62,6 +61,7 @@ from librarian.core.digests import (
     tree_ids,
 )
 from librarian.core.graph import Impact, Walk, start_walk, step, test_candidates
+from librarian.core.grouping import group
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import (
     AgentName,
@@ -69,16 +69,14 @@ from librarian.core.holds import (
     EditScope,
     WorktreeRoot,
 )
+from librarian.core.imports import uncertain_targets
 from librarian.core.indexers import (
-    TSCONFIG,
-    UV_LOCK,
     BuildSources,
     Commands,
     Detect,
     Disabled,
     IndexSource,
     compatible_index,
-    detected,
     given,
     index_setting,
     indexed,
@@ -124,6 +122,7 @@ from librarian.core.resync import (
     Since,
     SyncedFilePath,
     carried,
+    config_digests,
     resynced,
     stale_configs,
 )
@@ -132,7 +131,6 @@ from librarian.core.settings import (
     NO_KEYS,
     ConfigFiles,
     config_format,
-    config_paths,
     config_settings,
 )
 from librarian.core.symbols import (
@@ -155,6 +153,7 @@ from librarian.core.tree import (
     file_tree,
     is_bytecode,
     language_of,
+    mounted_tree,
     parse_path,
     parse_paths,
 )
@@ -192,14 +191,11 @@ from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.installations import installed
 from librarian.shell.manifests import (
     LOCKFILE,
-    Lockfile,
-    collection_settings,
+    PYPROJECT_PATH,
+    ConfigReads,
+    collection_ignores,
     config_value,
-    discovery,
     read_declarations,
-    read_lock,
-    read_manifest,
-    read_project_name,
 )
 from librarian.shell.tracked_files import mounted_digests
 from librarian.shell.version import VERSION
@@ -226,6 +222,7 @@ lazy from librarian.core.hermetic import (
     TreeRun,
     Unrunnable,
 )
+lazy from librarian.core.imports import ImportedPath, UncertainImports
 lazy from librarian.core.indexers import Build, Indexing, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
@@ -251,7 +248,7 @@ lazy from librarian.core.recordings import (
 lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexInfo
 lazy from librarian.core.selection import ImportRows
-lazy from librarian.core.settings import ConfigValue, SettingDigests
+lazy from librarian.core.settings import SettingDigests
 lazy from librarian.core.sync import (
     FileStat,
     ReadFile,
@@ -281,7 +278,6 @@ DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 MODULE_CODE: Final = "<module>"
 PYTEST_CACHE: Final = Segment(".pytest_cache")
-PYPROJECT: Final = RepoPath(parts=FrozenList((Segment("pyproject.toml"),)))
 PYTHON_VERSION: Final = RepoPath(
     parts=FrozenList((Segment(".python-version"),))
 )
@@ -313,16 +309,15 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
             return Proposed(changes=FrozenList(), edits=FrozenOrderedSet())
 
 
-def _collected(
-    snapshot: Snapshot, *, checkout: Worktree, value: ConfigValue | None
-) -> Snapshot | Miscollected:
-    match discovery(
-        tree_files(snapshot.tree), read=checkout.read, project=value
-    ):
-        case PytestDiscovery() as collection:
-            return replace(snapshot, collection=collection)
-        case wrong:
+def _declared(
+    snapshot: Snapshot, *, reads: ConfigReads
+) -> Snapshot | Misdeclared:
+    match read_declarations(reads.value(PYPROJECT_PATH)):
+        case Misdeclared() as wrong:
             return wrong
+        case declarations:
+            declared = replace(snapshot, declarations=declarations)
+            return misdeclared(declared) or declared
 
 
 def _diff(
@@ -447,6 +442,10 @@ class GraphRead(Protocol):
     def mentions(self) -> Mentions: ...
 
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
+
+    def source_imports(
+        self, targets: OrderedSet[str]
+    ) -> Iterable[ImportedPath]: ...
 
     def changed_rows(
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
@@ -680,6 +679,11 @@ class InterpreterEvidence(Enum):
     OMIT = 2
 
 
+class IndexPolicy(Enum):
+    EXISTING = "existing"
+    BUILD_IF_NEEDED = "build_if_needed"
+
+
 class Discovery(Enum):
     ENCLOSING = "enclosing"
     ROOT = "root"
@@ -708,7 +712,41 @@ def _unindexed(
 @stateful
 class KeyView:
     synced: resync.Synced
+    plan: IndexPlan
     snapshot: Callable[[Since | None], Snapshot | KeyingRefused]
+
+
+@final
+@record
+class _Verification:
+    plan: IndexPlan
+    collection: PytestDiscovery | Miscollected
+
+
+def _fixtures(collection: PytestDiscovery | Miscollected) -> PytestDiscovery:
+    return (
+        collection
+        if isinstance(collection, PytestDiscovery)
+        else DEFAULT_DISCOVERY
+    )
+
+
+def _discovered(
+    snapshot: Snapshot,
+    *,
+    collection: PytestDiscovery | Miscollected,
+    reads: ConfigReads,
+) -> Snapshot | Miscollected | GraphChanged:
+    match collection:
+        case Miscollected() as wrong:
+            return wrong
+        case settings:
+            resolved = collection_ignores(
+                settings, files=tree_files(snapshot.tree), reads=reads
+            )
+            if not reads.matches(snapshot.files):
+                return GraphChanged()
+            return replace(snapshot, collection=resolved)
 
 
 @final
@@ -717,10 +755,29 @@ class _Sources:
     index: IndexView
     graph: GraphRead
     checkout: Worktree
+    reads: ConfigReads
     interpreter: InterpreterEvidence = InterpreterEvidence.PROBE
 
+    def uncertain_imports(self, snapshot: Snapshot) -> UncertainImports:
+        targets = FrozenOrderedDict(
+            uncertain_targets(
+                snapshot.collection, layout=snapshot.graph.files.modules
+            )
+        )
+        if not targets:
+            return FrozenOrderedDict()
+        sites = self.graph.source_imports(FrozenOrderedSet(targets))
+        return FrozenOrderedDict.of(
+            group(
+                (owner, issue)
+                for site in sites
+                if (issue := targets.get(site.target)) is not None
+                for owner in snapshot.graph.files.executors(site)
+            )
+        )
+
     def tree(self) -> FileTree | InvalidPath:
-        return self.checkout.tree(mounted=self.index.mounted())
+        return mounted_tree(self.reads.tracked, mounted=self.index.mounted())
 
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
@@ -737,12 +794,11 @@ class _Sources:
         )
         return FrozenOrderedDict.of(tracked) | mounted
 
-    def same_files(self, tree: FileTree) -> bool:
-        tracked = FrozenOrderedSet((
-            *self.checkout.tracked_files(),
-            *map(str, self.index.mounted()),
-        ))
-        return tracked == FrozenOrderedSet(
+    def same_files(self, tree: FileTree, *, status: WorktreeStatus) -> bool:
+        present = status.tracked | FrozenOrderedSet(
+            map(str, self.index.mounted())
+        )
+        return present == FrozenOrderedSet(
             str(file.path) for file in tree_files(tree)
         )
 
@@ -755,11 +811,17 @@ class _Sources:
             return parsed == self.checkout.digest(name)
         return parsed == digest.content
 
-    def changed(self, snapshot: Snapshot) -> GraphChanged | None:
+    def changed(
+        self, snapshot: Snapshot, *, collection: PytestDiscovery
+    ) -> GraphChanged | None:
         root = self.graph.root
         if root.index is None:
             return None
-        if root.index != self.index.stamp or root.projection is None:
+        if (
+            root.index != self.index.stamp
+            or root.projection is None
+            or root.fixture_config != fixture_config(collection)
+        ):
             return GraphChanged()
         if not all(
             self._matches(file.path, snapshot.files.get(file.path))
@@ -828,31 +890,21 @@ class Librarian:
             tree=tree,
         )
 
+    def _config_reads(self) -> ConfigReads:
+        return ConfigReads(
+            self.checkout.contents, tracked=self.checkout.tracked_files()
+        )
+
     def refresh(self) -> Refresh:
         return self._refreshed(self.checkout.status(), view=self.index.view())
 
-    def _collection(self, paths: Iterable[str]) -> PytestDiscovery:
-        candidates = (
-            name
-            for name in paths
-            if Segment(PurePath(name).name) in PYTEST_CONFIGS
-        )
-        configs = (
-            path
-            for name in candidates
-            if isinstance(path := parse_path(name), RepoPath)
-            and classify(path).role not in UNCOLLECTED
-        )
-        selected = collection_settings(
-            configs, read=self.checkout.read, project=self._pyproject()
-        )
-        return (
-            selected
-            if isinstance(selected, PytestDiscovery)
-            else DEFAULT_DISCOVERY
-        )
-
-    def _refreshed(self, status: WorktreeStatus, *, view: IndexView) -> Refresh:
+    def _refreshed(
+        self,
+        status: WorktreeStatus,
+        *,
+        view: IndexView,
+        collection: PytestDiscovery | Miscollected | None = None,
+    ) -> Refresh:
         reindexed = self.graph.load_index(view.stamp, contents=view.load)
         checkout = self.checkout
         mounted = InstalledFiles(view.dependencies)
@@ -865,11 +917,18 @@ class Librarian:
         read = read_files(
             stale, contents=self._contents(FrozenList(stale), mounted=mounted)
         )
+        selected = (
+            collection
+            if collection is not None
+            else ConfigReads(
+                checkout.contents, tracked=status.tracked
+            ).collection
+        )
         return Refresh(
             files=self.graph.store(
                 present,
                 read=read,
-                collection=self._collection(paths),
+                collection=_fixtures(selected),
                 untracked=status.untracked,
             ),
             index=IndexRefresh.PERFORMED
@@ -918,6 +977,7 @@ class Librarian:
         self,
         view: IndexView,
         *,
+        reads: ConfigReads,
         interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
     ) -> Generator[_Sources]:
         with self.graph.pinned() as graph:
@@ -925,13 +985,15 @@ class Librarian:
                 index=view,
                 graph=graph,
                 checkout=self.checkout,
+                reads=reads,
                 interpreter=interpreter,
             )
 
     def _holding(self, view: IndexView) -> Opened | InvalidPath:
         status = self.checkout.status()
-        _ = self._refreshed(status, view=view)
-        with self._sources(view) as sources:
+        reads = ConfigReads(self.checkout.contents, tracked=status.tracked)
+        _ = self._refreshed(status, view=view, collection=reads.collection)
+        with self._sources(view, reads=reads) as sources:
             match sources.tree():
                 case InvalidPath() as invalid:
                     return invalid
@@ -940,19 +1002,19 @@ class Librarian:
 
     def _snapshot(self) -> Snapshot | InvalidPath:
         match self._holding(self.index.view()):
-            case InvalidPath() as invalid:
-                return invalid
-            case opened:
+            case Opened() as opened:
                 return opened.session
+            case problem:
+                return problem
 
     def resolve(
         self, symbols: Iterable[SymbolId]
     ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
         match self._snapshot():
-            case InvalidPath() as invalid:
-                return invalid
-            case snapshot:
+            case Snapshot() as snapshot:
                 return resolve(FrozenList(symbols), graph=snapshot.graph)
+            case problem:
+                return problem
 
     def _held(
         self, agent: Identity, *, terms: Terms, opened: Opened
@@ -979,9 +1041,8 @@ class Librarian:
         if not writes:
             return result
         recorded = self.graph.recorded_tests(writes)
-        match _collected(
-            snapshot, checkout=self.checkout, value=self._pyproject()
-        ):
+        reads = self._config_reads()
+        match _discovered(snapshot, collection=reads.collection, reads=reads):
             case Snapshot() as collected:
                 tested = collected
             case _:
@@ -1099,12 +1160,12 @@ class Librarian:
             for name in checkout.tracked_files(status=checkout.status())
             if isinstance(path := parse_path(name), RepoPath)
         )
-        settings = discovery(
-            files, read=checkout.read, project=self._pyproject()
-        )
+        reads = self._config_reads()
+        available = FrozenList(files)
+        settings = reads.collection
         by_id = FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
         discovered = (
-            settings
+            collection_ignores(settings, files=available, reads=reads)
             if isinstance(settings, PytestDiscovery)
             else DEFAULT_DISCOVERY
         )
@@ -1157,9 +1218,10 @@ class Librarian:
             ),
             files=FrozenOrderedDict.of(digests),
             pins=self._pins(
-                digests, built=built, interpreter=sources.interpreter
+                digests,
+                sources=sources,
             ),
-            lock=lock_of(self._lockfile().sources),
+            lock=lock_of(sources.reads.lock.sources),
             manifests=configs.manifests,
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
@@ -1173,33 +1235,26 @@ class Librarian:
         self,
         digests: OrderedMapping[RepoPath, FileDigest],
         *,
-        built: IndexInfo | None,
-        interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
+        sources: _Sources,
     ) -> Pins:
-        version = (
-            self.checkout.read(str(PYTHON_VERSION))
-            if PYTHON_VERSION in digests
-            else None
-        )
+        built = sources.index.built
         return Pins(
             key_format=KEY_FORMAT,
             librarian=VERSION,
-            python=python_pin(version),
+            python=python_pin(sources.reads.data(PYTHON_VERSION)),
             interpreter=self.tree.interpreter()
-            if LOCKFILE in digests and interpreter is InterpreterEvidence.PROBE
+            if LOCKFILE in digests
+            and sources.interpreter is InterpreterEvidence.PROBE
             else None,
             indexers=built.indexers if built is not None else FrozenList(),
             index=_indexed(built),
         )
 
-    def _lockfile(self) -> Lockfile:
-        return read_lock(_tracked_data(self.checkout, path=LOCKFILE))
-
     def _installed(self) -> FrozenList[Installed]:
         root = self.checkout.root
         return installed(root, listing=dist_infos(root))
 
-    def _behind(self, view: IndexView) -> bool:
+    def _behind(self, view: IndexView, *, reads: ConfigReads) -> bool:
         built = view.built
         checkout = self.checkout
         match checkout.tree(mounted=()):
@@ -1209,12 +1264,16 @@ class Librarian:
                 tracked = checkout.digests(tree, status=checkout.status())
         return (
             built is not None and index_behind(built, files=tracked) is not None
-        ) or self._dependencies_behind(tracked, view=view)
+        ) or self._dependencies_behind(tracked, view=view, reads=reads)
 
     def _dependencies_behind(
-        self, tracked: OrderedMapping[RepoPath, FileDigest], *, view: IndexView
+        self,
+        tracked: OrderedMapping[RepoPath, FileDigest],
+        *,
+        view: IndexView,
+        reads: ConfigReads,
     ) -> bool:
-        wanted = self._dependencies()
+        wanted = self._dependencies(reads)
         mounted = FrozenOrderedDict(
             (path, FileDigest(content=digest, mode=Mode.REGULAR))
             for dependency in view.dependencies
@@ -1229,32 +1288,18 @@ class Librarian:
             is not None
         )
 
-    def _pyproject(self) -> ConfigValue | None:
-        return config_value(
-            PYPROJECT, data=_tracked_data(self.checkout, path=PYPROJECT)
-        )
-
-    def _declared(
-        self, snapshot: Snapshot
-    ) -> Snapshot | Misdeclared | Miscollected:
-        value = self._pyproject()
-        match read_declarations(value):
-            case Misdeclared() as wrong:
-                return wrong
-            case declarations:
-                declared = replace(snapshot, declarations=declarations)
-                return misdeclared(declared) or _collected(
-                    declared, checkout=self.checkout, value=value
-                )
-
     def _refused(
-        self, snapshot: Snapshot, *, sources: _Sources
-    ) -> Snapshot | KeyingRefused:
+        self,
+        snapshot: Snapshot,
+        *,
+        sources: _Sources,
+        prepared: _Verification,
+    ) -> KeyingRefused | None:
         if problem := _unindexed(
-            snapshot, plan=_index_plan(self), view=sources.index
+            snapshot, plan=prepared.plan, view=sources.index
         ):
             return problem
-        lock = ProjectLock.of(self._lockfile(), versions=snapshot.lock)
+        lock = ProjectLock.of(sources.reads.lock, versions=snapshot.lock)
         local = self._installed()
         wanted = dependencies(lock.sources, installed=local)
         tested = self.tree.installed() if LOCKFILE in snapshot.files else ()
@@ -1267,43 +1312,112 @@ class Librarian:
             )
             or lock.refused(local)
             or (lock.refused(tested) if tested else None)
-            or sources.changed(snapshot)
-            or self._declared(snapshot)
+            or sources.changed(
+                snapshot, collection=_fixtures(prepared.collection)
+            )
         )
 
     @contextmanager
-    def verification(self) -> Generator[KeyView]:
+    def verification(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.EXISTING,
+        indexing: Callable[[], AbstractContextManager[None]] = nullcontext,
+    ) -> Generator[KeyView]:
+        with indexing():
+            reads = self._config_reads()
+            plan = _index_plan(self.indexers, reads=reads)
+            if policy is IndexPolicy.BUILD_IF_NEEDED:
+                self._build_index(plan, reads=reads)
+        prepared = _Verification(plan=plan, collection=reads.collection)
         view = self.index.view()
-        _ = self._refreshed(self.checkout.status(), view=view)
-        with self._sources(view) as sources:
+        _ = self._refreshed(
+            self.checkout.status(), view=view, collection=prepared.collection
+        )
+        with self._sources(view, reads=reads) as sources:
             yield KeyView(
                 synced=sources.graph.root,
-                snapshot=partial(self._keys, sources=sources),
+                plan=prepared.plan,
+                snapshot=partial(
+                    self._keys,
+                    sources=sources,
+                    prepared=prepared,
+                ),
             )
 
     def keys(self, *, since: Since | None = None) -> Snapshot | KeyingRefused:
-        with self._sources(self.index.view()) as sources:
-            return self._keys(since, sources=sources)
+        reads = self._config_reads()
+        prepared = _Verification(
+            plan=_index_plan(self.indexers, reads=reads),
+            collection=reads.collection,
+        )
+        with self._sources(self.index.view(), reads=reads) as sources:
+            return self._keys(
+                since,
+                sources=sources,
+                prepared=prepared,
+            )
 
     def _keys(
-        self, since: Since | None, *, sources: _Sources
+        self,
+        since: Since | None,
+        *,
+        sources: _Sources,
+        prepared: _Verification,
     ) -> Snapshot | KeyingRefused:
         if self.collection_error is not None:
             return self.collection_error
         if isinstance(synced := self.tree.synced(), EnvironmentFailed):
             return synced
+        status = self.checkout.status()
+        if status.tracked != sources.reads.tracked:
+            return GraphChanged()
         match since:
             case Since(session=snapshot, changed=changed) if sources.same_files(
-                snapshot.tree
+                snapshot.tree,
+                status=status,
             ):
                 found = self._resynced(
-                    snapshot, changed=changed, sources=sources
+                    snapshot,
+                    changed=changed,
+                    sources=sources,
+                    status=status,
                 )
             case _:
-                found = self._opened(sources)
+                found = self._opened(sources, status=status)
         match found:
             case Snapshot() as snapshot:
-                return self._refused(snapshot, sources=sources)
+                return self._verified(
+                    snapshot,
+                    sources=sources,
+                    prepared=prepared,
+                )
+            case failed:
+                return failed
+
+    def _verified(
+        self,
+        snapshot: Snapshot,
+        *,
+        sources: _Sources,
+        prepared: _Verification,
+    ) -> Snapshot | KeyingRefused:
+        reads = sources.reads
+        if problem := self._refused(
+            snapshot, sources=sources, prepared=prepared
+        ):
+            return problem
+        declared = _declared(snapshot, reads=reads)
+        if isinstance(declared, Misdeclared):
+            return declared
+        match _discovered(
+            declared, collection=prepared.collection, reads=reads
+        ):
+            case Snapshot() as collected:
+                return replace(
+                    collected,
+                    uncertain_imports=sources.uncertain_imports(collected),
+                )
             case failed:
                 return failed
 
@@ -1313,23 +1427,35 @@ class Librarian:
         *,
         changed: OrderedSet[RepoPath],
         sources: _Sources,
-    ) -> Snapshot | DuplicatePackage:
+        status: WorktreeStatus,
+    ) -> Snapshot | DuplicatePackage | GraphChanged:
         tree = snapshot.tree
-        checkout = self.checkout
-        digests = sources.digests(tree, status=checkout.status())
+        digests = sources.digests(tree, status=status)
+        _ = sources.reads.data(PYTHON_VERSION)
+        _ = sources.reads.data(LOCKFILE)
+        if not sources.reads.matches(digests):
+            return GraphChanged()
         built = sources.index.built
         if (
             not changed
             and digests == snapshot.files
-            and self._matches(snapshot, built=built)
+            and self._matches(snapshot, sources=sources)
         ):
             return snapshot
-        stale = stale_configs(snapshot, digests=digests)
+        inputs = config_digests(digests)
+        stale = stale_configs(snapshot, configs=inputs)
         configs = carried(
             snapshot,
-            fresh=self._decoded(stale, digests=digests, view=sources.index),
+            fresh=self._decoded(stale, sources=sources),
+            paths=inputs.keys(),
         )
-        match package_graph(configs.manifests.values(), tree=tree):
+        if not sources.reads.matches(digests):
+            return GraphChanged()
+        match package_graph(
+            configs.manifests.values(),
+            tree=tree,
+            python_roots=_fixtures(sources.reads.collection).python_roots,
+        ):
             case DuplicatePackage() as duplicate:
                 return duplicate
             case packages if (
@@ -1352,24 +1478,25 @@ class Librarian:
                     rows=sources.graph.changed_rows(changed, packages=packages),
                     current=Current(
                         files=FrozenOrderedDict.of(digests),
-                        pins=self._pins(digests, built=built),
-                        lock=lock_of(self._lockfile().sources),
+                        pins=self._pins(digests, sources=sources),
+                        lock=lock_of(sources.reads.lock.sources),
                         indexed_sources=_indexed_sources(built),
                     ),
                     configs=configs,
                     environment=self._environment(),
                 )
 
-    def _matches(self, snapshot: Snapshot, *, built: IndexInfo | None) -> bool:
+    def _matches(self, snapshot: Snapshot, *, sources: _Sources) -> bool:
+        built = sources.index.built
         return (
-            snapshot.pins == self._pins(snapshot.files, built=built)
+            snapshot.pins == self._pins(snapshot.files, sources=sources)
             and snapshot.indexed_sources == _indexed_sources(built)
             and snapshot.syntax_errors
             == FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             )
             and snapshot.graph.configs.environment == self._environment()
-            and snapshot.lock == lock_of(self._lockfile().sources)
+            and snapshot.lock == lock_of(sources.reads.lock.sources)
         )
 
     def _linked(
@@ -1380,10 +1507,12 @@ class Librarian:
         status: WorktreeStatus,
     ) -> Opened:
         digests = sources.digests(tree, status=status)
-        configs = self._decoded(
-            config_paths(tree), digests=digests, view=sources.index
-        )
-        match package_graph(configs.manifests.values(), tree=tree):
+        configs = self._decoded(config_digests(digests), sources=sources)
+        match package_graph(
+            configs.manifests.values(),
+            tree=tree,
+            python_roots=_fixtures(sources.reads.collection).python_roots,
+        ):
             case DuplicatePackage() as duplicate:
                 packages, unlinked = NO_PACKAGES, duplicate
             case packages:
@@ -1402,46 +1531,44 @@ class Librarian:
     def _opened(
         self,
         sources: _Sources,
-    ) -> Snapshot | InvalidPath | DuplicatePackage:
+        *,
+        status: WorktreeStatus,
+    ) -> Snapshot | InvalidPath | DuplicatePackage | GraphChanged:
         match sources.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                match self._linked(
-                    tree,
-                    sources=sources,
-                    status=self.checkout.status(),
-                ):
-                    case Opened(unlinked=DuplicatePackage() as duplicate):
-                        return duplicate
-                    case opened:
-                        return without_names(opened.session)
+                opened = self._linked(tree, sources=sources, status=status)
+                if not sources.reads.matches(opened.session.files):
+                    return GraphChanged()
+                return opened.unlinked or without_names(opened.session)
 
     def _decoded(
         self,
-        paths: OrderedSequence[RepoPath],
-        *,
         digests: OrderedMapping[RepoPath, FileDigest],
-        view: IndexView,
+        *,
+        sources: _Sources,
     ) -> ConfigFiles:
-        contents = self._contents(
-            FrozenList(str(path) for path in paths),
-            mounted=InstalledFiles(view.dependencies),
-        )
-        values = FrozenOrderedDict(
-            (path, config_value(path, data=contents.get(str(path))))
-            for path in paths
+        reads = sources.reads
+        reads.load(
+            digests,
+            contents=partial(
+                self._contents,
+                mounted=InstalledFiles(sources.index.dependencies),
+            ),
         )
         return ConfigFiles(
             settings=FrozenOrderedDict(
-                (path, config_settings(value, content=digest.content))
-                for path, value in values.items()
-                if (digest := digests.get(path)) is not None
+                (
+                    path,
+                    config_settings(reads.value(path), content=digest.content),
+                )
+                for path, digest in digests.items()
             ),
             manifests=FrozenOrderedDict(
                 (path, manifest)
-                for path, value in values.items()
-                if (manifest := read_manifest(path, value=value)) is not None
+                for path in digests
+                if (manifest := reads.manifest(path)) is not None
             ),
         )
 
@@ -1555,30 +1682,39 @@ class Librarian:
                 )
 
     def _reindex(self, staged: Iterable[str]) -> bool:
+        reads = self._config_reads()
         return _index_stale(
             self.checkout,
             built=self.index.last_build(),
-            plan=_index_plan(self),
+            plan=_index_plan(self.indexers, reads=reads),
             staged=staged,
         ) and self.index.rebuild(self.checkout.root)
 
-    def _dependencies(self) -> OrderedSequence[Dependency]:
-        return dependencies(
-            self._lockfile().sources, installed=self._installed()
-        )
+    def _dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
+        return dependencies(reads.lock.sources, installed=self._installed())
 
-    def _build_sources(self) -> BuildSources:
+    def _build_sources(
+        self,
+        reads: ConfigReads,
+    ) -> BuildSources:
         checkout = self.checkout
-        paths = checkout.tracked_files()
+        settings = FrozenList(
+            path
+            for name in filter(index_setting, reads.tracked)
+            if isinstance(path := parse_path(name), RepoPath)
+        )
+        reads.load(settings)
         return BuildSources(
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(
-                checkout.contents(filter(indexed, paths))
+                checkout.contents(filter(indexed, reads.tracked))
             ),
-            settings=FrozenOrderedDict.of(
-                checkout.contents(filter(index_setting, paths))
+            settings=FrozenOrderedDict(
+                (str(path), data)
+                for path in settings
+                if (data := reads.data(path)) is not None
             ),
-            dependencies=FrozenList(self._dependencies()),
+            dependencies=FrozenList(self._dependencies(reads)),
         )
 
     def _committed_changes(
@@ -1594,17 +1730,19 @@ class Librarian:
 
     def _map_relationships(self, codemap: CodeMap) -> CodeMap:
         view = self.index.view()
+        reads = self._config_reads()
+        plan = _index_plan(self.indexers, reads=reads)
         with self._sources(
-            view, interpreter=InterpreterEvidence.OMIT
+            view, reads=reads, interpreter=InterpreterEvidence.OMIT
         ) as sources:
-            result = self._opened(sources)
+            result = self._opened(sources, status=self.checkout.status())
         match result:
             case Snapshot() as opened:
                 pass
             case failure:
                 return replace(codemap, limitations=FrozenList((str(failure),)))
-        problem = _unindexed(opened, plan=_index_plan(self), view=view)
-        match read_declarations(self._pyproject()):
+        problem = _unindexed(opened, plan=plan, view=view)
+        match read_declarations(reads.value(PYPROJECT_PATH)):
             case Misdeclared() as invalid:
                 snapshot, declared = opened, invalid
             case declarations:
@@ -1685,7 +1823,12 @@ class Librarian:
                 return self._map_relationships(codemap)
 
     def build_index(self) -> IndexPlan:
-        chosen = _index_plan(self)
+        reads = self._config_reads()
+        chosen = _index_plan(self.indexers, reads=reads)
+        self._build_index(chosen, reads=reads)
+        return chosen
+
+    def _build_index(self, chosen: IndexPlan, *, reads: ConfigReads) -> None:
         view = self.index.view()
         built = view.built
         empty = not chosen.commands and (built is None or bool(built.commands))
@@ -1694,19 +1837,18 @@ class Librarian:
             or _index_stale(
                 self.checkout, built=view.last, plan=chosen, staged=()
             )
-            or self._behind(view)
+            or self._behind(view, reads=reads)
         ):
-            return chosen
+            return
         with self.tree.indexing() as synced:
             if isinstance(synced, EnvironmentFailed):
-                return chosen
+                return
             _ = self.index.build(
                 synced.root,
                 plan=chosen,
                 indexer=self.indexer,
-                snapshot=self._build_sources,
+                snapshot=partial(self._build_sources, reads),
             )
-        return chosen
 
 
 def collection_snapshot(
@@ -1895,35 +2037,17 @@ _NOTHING: Final = ClaimResult(
 )
 
 
-def _tracked_data(checkout: Worktree, *, path: RepoPath) -> bytes | None:
-    name = str(path)
-    return checkout.read(name) if name in checkout.tracked_files() else None
-
-
-def _index_plan(librarian: Librarian) -> IndexPlan:
-    checkout = librarian.checkout
+def _index_plan(indexers: Indexing, *, reads: ConfigReads) -> IndexPlan:
     project = project_name(
-        read_project_name(_tracked_data(checkout, path=PYPROJECT))
+        manifest.name if (manifest := reads.project) is not None else None
     )
-    match librarian.indexers:
+    match indexers:
         case Disabled():
             return given((), project=project)
         case Commands(steps=steps):
             return given(steps, project=project)
         case _:
-            tracked = checkout.tracked_files()
-            configs = FrozenOrderedSet((TSCONFIG, UV_LOCK))
-            present = checkout.stats(
-                FrozenList(path for path in configs if path in tracked)
-            )
-            return detected(
-                FrozenList(
-                    path
-                    for path in tracked
-                    if path not in configs or path in present
-                ),
-                project=project,
-            )
+            return reads.plan(project=project)
 
 
 def _index_stale(

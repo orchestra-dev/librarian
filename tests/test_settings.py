@@ -7,6 +7,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
+from librarian.core import units
 from librarian.core.collection import Miscollected
 from librarian.core.declared_reads import Reach
 from librarian.core.digests import Digest
@@ -79,6 +80,7 @@ from tests.fakes import (
 )
 from tests.support import (
     PINS,
+    entry,
     init,
     regular,
     repo_path,
@@ -86,8 +88,10 @@ from tests.support import (
     symbol,
     tracked_file,
 )
+from tests.test_data_keys import PYTEST
 lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Modules
+lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.settings import SettingDigests
 
 PYPROJECT: Final = "pyproject.toml"
@@ -441,31 +445,38 @@ def test_refreshed_keys_read_the_edited_config() -> None:
     assert before.graph.configs == _snapshot(CONFIG).graph.configs
 
 
-def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
+def test_verification_reads_the_project_once_and_carries_other_configs() -> (
+    None
+):
     worktree = FakeWorktree(
         Path("/repo"),
         FrozenOrderedDict((
             (PYPROJECT, CONFIG),
             ("a.py", ""),
             ("b.json", "{}"),
+            (".python-version", "3.15\n"),
+            ("uv.lock", "version = 1\n"),
         )),
     )
-    librarian = _librarian(worktree)
-    before = _opened(librarian)
+    before = _keys(worktree)
     opened = worktree.read_paths
+    unchanged = _refreshed(before)
+    reread = worktree.read_paths
     worktree.write("a.py", b"x = 1\n")
     worktree.stage()
-    after = _opened(
-        librarian,
-        since=Since(
-            session=before, changed=FrozenOrderedSet((repo_path("a.py"),))
-        ),
-    )
-    assert sorted(opened) == ["b.json", PYPROJECT]
-    assert worktree.read_paths == opened
-    assert FrozenList(after.manifests) == FrozenList((repo_path(PYPROJECT),))
-    assert after.manifests == before.manifests
-    assert after.graph.packages == before.graph.packages
+    after = _refreshed(before)
+    pins = FrozenOrderedSet((PYPROJECT, "uv.lock", ".python-version"))
+    configs = FrozenOrderedSet((*pins, "b.json"))
+    assert sorted(path for path in opened if path in configs) == sorted(configs)
+    assert sorted(
+        path for path in reread[len(opened) :] if path in configs
+    ) == sorted(pins)
+    assert sorted(
+        path for path in worktree.read_paths[len(reread) :] if path in configs
+    ) == sorted(pins)
+    assert unchanged.session == before.session
+    assert after.session.manifests == before.session.manifests
+    assert after.session.graph.packages == before.session.graph.packages
 
 
 WORKSPACE: Final = FrozenOrderedDict[str, str]((
@@ -1035,6 +1046,11 @@ def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
     ("file", "contents"),
     FrozenList((
         ("pytest.ini", "[section\n"),
+        ("pytest.ini", "[pytest]\npythonpath = ../outside\n"),
+        ("pytest.ini", "[pytest]\naddopts = -o pythonpath=vendor\n"),
+        ("pytest.toml", '[pytest]\npythonpath = ["/outside"]\n'),
+        (PYPROJECT, '[tool.pytest]\npythonpath = "src"\n'),
+        (PYPROJECT, '[tool.pytest]\npythonpath = ["untracked"]\n'),
         ("setup.cfg", "[pytest]\n"),
         ("pytest.toml", "[pytest]\npython_files = 4\n"),
         ("pytest.toml", TOML_CHECKS),
@@ -1052,3 +1068,214 @@ def test_invalid_collection_sources_refuse_keying(
         Path("/repo"), FrozenOrderedDict(((file, contents),))
     )
     assert isinstance(_librarian(worktree).keys(), Miscollected)
+
+
+def _test_key(keys: Keys, name: str) -> UnitKey:
+    test = entry(keys.session.graph.by_id, symbol(name))
+    unit = units.Unit(
+        check=PYTEST, subject=units.TestCase(test=test, case=None)
+    )
+    return entry(keys.analysis.static_unit_keys((unit,)), unit)
+
+
+TEST_IMPORT: Final = "test_billing.py::test_bill"
+TEST_OTHER: Final = "test_billing.py::test_other"
+BILLING_TESTS: Final = """def test_bill():
+    import billing
+    assert billing.bill() == 4
+
+
+def test_other():
+    assert True
+"""
+BILLING_IMPORT: Final = (
+    "from basket import rate\n\ndef bill():\n    return rate()\n"
+)
+
+
+@pytest.mark.parametrize(
+    "other",
+    FrozenList((
+        "basket.py",
+        "other/basket.py",
+        "other/basket/__init__.py",
+        "other/basket.pyi",
+    )),
+)
+def test_only_tests_reaching_a_shadowed_import_require_execution(
+    other: str,
+) -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib other\n"),
+            ("lib/basket.py", "def rate(): return 4\n"),
+            ("other/item.py", ""),
+            ("lib/billing.py", BILLING_IMPORT),
+            ("test_billing.py", BILLING_TESTS),
+        )),
+    )
+    before = _keys(worktree)
+    clean = _test_key(before, TEST_OTHER)
+    assert isinstance(clean, str)
+    assert isinstance(_test_key(before, TEST_IMPORT), str)
+    worktree.write(other, b"def rate(): return 9\n")
+    worktree.stage()
+    shadowed = _refreshed(before)
+    refused = _test_key(shadowed, TEST_IMPORT)
+    assert not isinstance(refused, str)
+    assert "basket" in str(refused)
+    assert _test_key(shadowed, TEST_OTHER) == clean
+    assert _test_key(_keys(worktree), TEST_IMPORT) == refused
+    worktree.write(other, None)
+    worktree.stage()
+    restored = _refreshed(shadowed)
+    assert _test_key(restored, TEST_IMPORT) == _test_key(before, TEST_IMPORT)
+
+
+@pytest.mark.parametrize(
+    "setup", FrozenList(("import basket\n", 'pytest_plugins = "basket"\n'))
+)
+def test_a_conflict_in_shared_setup_only_affects_tests_below_it(
+    tmp_path: Path,
+    setup: str,
+) -> None:
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("lib/basket.py", ""),
+            ("spec/lib/basket.py", ""),
+            ("spec/pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("spec/conftest.py", setup),
+            ("spec/test_one.py", "def test_one(): pass\n"),
+            ("test_billing.py", BILLING_TESTS),
+        )),
+    )
+    graph = GraphStore.open(tmp_path / "graph.db")
+    application = replace(_librarian(worktree), graph=graph)
+    before = Keys.opened(application)
+    assert isinstance(before, Keys)
+    affected = "spec/test_one.py::test_one"
+    assert "basket" in str(_test_key(before, affected))
+    unaffected = _test_key(before, TEST_OTHER)
+    assert isinstance(unaffected, str)
+    worktree.write("spec/pytest.ini", None)
+    worktree.stage()
+    refreshed = _refreshed(before)
+    assert isinstance(_test_key(refreshed, affected), str)
+    assert _test_key(refreshed, TEST_OTHER) == unaffected
+    reopened = Keys.opened(application)
+    assert isinstance(reopened, Keys)
+    assert _test_key(refreshed, affected) == _test_key(reopened, affected)
+
+
+def test_only_fixture_users_reach_its_import_even_if_another_test_names_the_file(
+    tmp_path: Path,
+) -> None:
+    source = """import pytest
+
+@pytest.fixture
+def price():
+    import basket
+    return basket.rate()
+"""
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("basket.py", "def rate(): return 9\n"),
+            ("lib/basket.py", "def rate(): return 4\n"),
+            ("conftest.py", source),
+            (
+                "test_billing.py",
+                "def test_bill(price): assert price == 4\n\ndef test_other():\n    import lib.basket\n    assert lib.basket.rate() == 4\n",
+            ),
+        )),
+    )
+    application = replace(
+        _librarian(worktree), graph=GraphStore.open(tmp_path / "graph.db")
+    )
+    before = Keys.opened(application)
+    assert isinstance(before, Keys)
+    assert "basket" in str(_test_key(before, TEST_IMPORT))
+    clean = _test_key(before, TEST_OTHER)
+    assert isinstance(clean, str)
+    worktree.write(
+        "conftest.py",
+        source.replace(
+            "    import basket", "    from lib import basket"
+        ).encode(),
+    )
+    worktree.stage()
+    after = _refreshed(before)
+    assert isinstance(_test_key(after, TEST_IMPORT), str)
+    assert _test_key(after, TEST_OTHER) == clean
+    reopened = Keys.opened(application)
+    assert isinstance(reopened, Keys)
+    assert _test_key(reopened, TEST_IMPORT) == _test_key(after, TEST_IMPORT)
+
+
+def test_a_provider_outside_the_tests_search_path_does_not_justify_reuse(
+    tmp_path: Path,
+) -> None:
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("lib/billing.py", "def bill(): return 4\n"),
+            ("spec/pytest.ini", "[pytest]\n"),
+            ("spec/test_billing.py", BILLING_TESTS),
+            ("test_billing.py", BILLING_TESTS),
+        )),
+    )
+    application = replace(
+        _librarian(worktree), graph=GraphStore.open(tmp_path / "graph.db")
+    )
+    before = Keys.opened(application)
+    assert isinstance(before, Keys)
+    assert isinstance(_test_key(before, TEST_IMPORT), str)
+    assert "outside" in str(_test_key(before, f"spec/{TEST_IMPORT}"))
+    assert isinstance(_test_key(before, f"spec/{TEST_OTHER}"), str)
+    worktree.write("pytest.ini", b"[pytest]\n")
+    worktree.stage()
+    after = _refreshed(before)
+    reopened = Keys.opened(application)
+    assert isinstance(reopened, Keys)
+    assert after.session.graph.files == reopened.session.graph.files
+    assert after.session.graph.files != before.session.graph.files
+    assert after.session.uncertain_imports == reopened.session.uncertain_imports
+    assert not after.session.uncertain_imports
+
+
+@pytest.mark.parametrize(
+    "imports",
+    FrozenList((
+        "lazy import basket as source",
+        "import bridge as source",
+    )),
+)
+def test_a_lazy_import_conflict_follows_reads_of_the_binding(
+    imports: str,
+) -> None:
+    tests = f"""{imports}
+
+def test_bill():
+    assert source.rate() == 4
+
+def test_other():
+    assert True
+"""
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("basket.py", "def rate(): return 9\n"),
+            ("lib/basket.py", "def rate(): return 4\n"),
+            ("bridge.py", "lazy from basket import rate\n"),
+            ("test_billing.py", tests),
+        )),
+    )
+    keys = _keys(worktree)
+    assert "basket" in str(_test_key(keys, TEST_IMPORT))
+    assert isinstance(_test_key(keys, TEST_OTHER), str)

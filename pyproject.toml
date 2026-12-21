@@ -5,7 +5,7 @@ description = "Orchestra's codebase graph for incremental verification and coord
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
-    "std[shell]",
+    "std[protobuf,shell]",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
@@ -32,7 +32,7 @@ dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
     "pytest", "pytest-xdist>=3.8.0", "coverage", "hypothesis",
     "mutmut; sys_platform != 'win32'",
-    "mcp>=2.3",
+    "mcp>=2.3", "types-protobuf>=7.34",
 ]
 
 [tool.uv]
@@ -119,7 +119,14 @@ ignore_imports = [
 ]
 
 [tool.standards]
-pure = ["packaging.specifiers", "packaging.version", "std.codec"]
+pure = [
+    "google.protobuf.descriptor_pb2",
+    "google.protobuf.descriptor_pool",
+    "google.protobuf.message_factory",
+    "packaging.specifiers",
+    "packaging.version",
+    "std.codec",
+]
 interfaces = [
     "librarian.core.capabilities",
     "librarian.core.dependency_graph",
