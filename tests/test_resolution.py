@@ -8,8 +8,9 @@ from librarian.shell.graph_nodes import index_for
 from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.index import document_versions
 from librarian.shell.infrastructure.shared.database import connect
+from librarian.shell.resolution_nodes import GRAPH
 from tests.scip_fixtures import field_bytes, index, symbol_info
-from tests.support import symbol
+from tests.support import entry, symbol
 from tests.test_scip_edges import (
     BASE,
     BASE_SOURCE,
@@ -40,7 +41,11 @@ def _source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
 
 
 def _refresh(
-    tmp_path: Path, before: IndexDocuments, *, after: IndexDocuments
+    tmp_path: Path,
+    before: IndexDocuments,
+    *,
+    after: IndexDocuments,
+    unread: str | None = None,
 ) -> Resolved:
     tmp_path.mkdir(exist_ok=True)
     database = tmp_path / "nodes.db"
@@ -57,6 +62,15 @@ def _refresh(
         )
     with connect(database) as reopened:
         store = SQLiteHistory(db=reopened)
+        if unread is not None:
+            graph = GRAPH.validate_json(
+                store.read(entry(store.roots(), "analysis/3/before"))
+            )
+            with reopened:
+                _ = reopened.execute(
+                    "UPDATE history_objects SET data = ? WHERE id = ?",
+                    (b"unavailable", entry(graph.facts, unread)),
+                )
         updated = index_for(store, "after", contents=edited, previous="before")
         fresh = index_for(
             store, "clean", contents=after.contents, previous=None
@@ -78,12 +92,14 @@ def test_an_unresolved_call_gains_a_target_and_loses_it_again(
 ) -> None:
     missing = _source(index(CALLER, OTHER), ("a.py", SOURCE), UNRELATED)
     present = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
-    added = _refresh(tmp_path, missing, after=present)
+    added = _refresh(tmp_path, missing, after=present, unread="other.py")
     assert FrozenOrderedSet(added.loaded) == FrozenOrderedSet(("a.py", "b.py"))
     assert FrozenList(edge.dst for edge in present.contents().edges) == (
         symbol("b.py::base"),
     )
-    removed = _refresh(tmp_path / "removed", present, after=missing)
+    removed = _refresh(
+        tmp_path / "removed", present, after=missing, unread="other.py"
+    )
     assert FrozenList(removed.loaded) == ("a.py",)
     assert "b.py" not in removed.index.files
 
@@ -174,6 +190,46 @@ def test_a_new_inherited_constructor_reaches_an_unchanged_call(
     ))
 
 
+def test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_facts(
+    tmp_path: Path,
+) -> None:
+    factory = "py factory/make()."
+    child = "py child/Child#"
+    base = "py base/Base#"
+    providers = (
+        document(
+            "factory.py",
+            occurrence(factory, 0, 4, 8, DEFINITION),
+            occurrence(child, 0, 14, 19),
+        ),
+        document("child.py", occurrence(child, 0, 6, 11, DEFINITION)),
+        document("relation.py", infos=field_bytes(3, symbol_info(child, base))),
+        document(
+            "base.py",
+            occurrence(base, 0, 6, 10, DEFINITION),
+            occurrence(f"{base}__str__().", 1, 8, 15, DEFINITION),
+        ),
+        PROVIDER,
+    )
+    sources = (
+        ("factory.py", b"def make() -> Child: ...\n"),
+        ("child.py", b"class Child: pass\n"),
+        ("base.py", b"class Base:\n    def __str__(self): pass\n"),
+        ("main.py", b"str(make())\n"),
+        ("b.py", BASE_SOURCE),
+    )
+    before = _source(index(document("main.py"), *providers), *sources)
+    call = document("main.py", occurrence(factory, 0, 4, 8))
+    after = _source(index(call, *providers), *sources)
+    refreshed = _refresh(tmp_path, before, after=after, unread="b.py")
+    assert FrozenList(refreshed.loaded) == ("main.py",)
+    assert FrozenList(
+        edge.dst
+        for edge in after.contents().edges
+        if str(edge.src.path) == "main.py"
+    ) == (symbol("factory.py::make"), symbol("base.py::Base.__str__"))
+
+
 def test_a_rust_trait_method_reaches_its_implementation_in_another_file(
     tmp_path: Path,
 ) -> None:
@@ -206,6 +262,33 @@ def test_reordered_competing_providers_rebind_the_caller(
     second = _source(index(CALLER, duplicate, PROVIDER), *sources)
     assert first.contents().edges != second.contents().edges
     _ = _refresh(tmp_path, first, after=second)
+
+
+def test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited(
+    tmp_path: Path,
+) -> None:
+    last = document("c.py", occurrence(BASE, 0, 4, 8, DEFINITION))
+    before = _source(
+        index(
+            PROVIDER,
+            document("a.py", occurrence(F, 3, 4, 5, DEFINITION)),
+            last,
+            OTHER,
+        ),
+        *SOURCES,
+        ("c.py", BASE_SOURCE),
+    )
+    after = _source(
+        index(PROVIDER, CALLER, last, OTHER),
+        ("a.py", SOURCE),
+        ("b.py", BASE_SOURCE.replace(b"base", b"cost")),
+        ("c.py", BASE_SOURCE),
+        UNRELATED,
+    )
+    assert FrozenList(edge.dst for edge in after.contents().edges) == (
+        symbol("c.py::base"),
+    )
+    _ = _refresh(tmp_path, before, after=after, unread="other.py")
 
 
 def test_duplicate_documents_resolve_together(tmp_path: Path) -> None:

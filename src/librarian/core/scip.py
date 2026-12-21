@@ -981,9 +981,21 @@ class ModuleAlias:
 @final
 @record
 class Bindings:
-    defined: FrozenOrderedDict[str, Target]
-    aliases: FrozenList[ModuleAlias]
-    implementations: FrozenList[Implementation]
+    defined: FrozenOrderedDict[str, Target] = FrozenOrderedDict()
+    aliases: FrozenList[ModuleAlias] = FrozenList()
+    implementations: FrozenList[Implementation] = FrozenList()
+
+    def structural(
+        self, shared: OrderedSet[str]
+    ) -> Iterator[tuple[str, Target]]:
+        for key, target in self.defined.items():
+            if (
+                key in shared
+                or target.category is SymbolKind.CLASS
+                or METHOD.search(key)
+                or RUST_TRAIT_IMPL.search(key)
+            ):
+                yield key, target
 
 
 def bindings(doc: Document, *, container: Container | None) -> Bindings:
@@ -1220,6 +1232,11 @@ class Classes:
             targets=FrozenList((target,) if target is not None else ()),
         )
 
+    def names(self) -> Iterator[str]:
+        return (
+            key for key in self.defined if self.constructed(key) is not None
+        )
+
     def constructed(self, symbol: str) -> str | None:
         target = self.defined.get(symbol)
         if target is None or target.category is not SymbolKind.CLASS:
@@ -1416,11 +1433,12 @@ class Types:
         )
 
 
-def type_key(ref: TypeRef, *, names: Names, classes: Classes) -> str | None:
+def type_key(
+    ref: TypeRef, *, names: Names, classes: OrderedSet[str]
+) -> str | None:
     symbol = names.named(ref.name)
-    cls = classes.constructed(symbol)
-    if cls is not None:
-        return cls
+    if symbol in classes:
+        return symbol
     return module_member(symbol, ref=ref)
 
 
@@ -1430,7 +1448,7 @@ def module_member(symbol: str, *, ref: TypeRef) -> str | None:
 
 
 def _type_keys(
-    types: OrderedSequence[TypeRef], *, names: Names, classes: Classes
+    types: OrderedSequence[TypeRef], *, names: Names, classes: OrderedSet[str]
 ) -> OrderedSequence[str]:
     return FrozenList(
         key
@@ -1461,7 +1479,9 @@ def _holds_its_parameter(alias: TypeAlias, *, names: Names) -> bool:
 
 
 def holders(
-    dispatches: OrderedSequence[tuple[Dispatch, Names]], *, classes: Classes
+    dispatches: OrderedSequence[tuple[Dispatch, Names]],
+    *,
+    classes: OrderedSet[str],
 ) -> OrderedSet[str]:
     return FrozenOrderedSet(
         key
@@ -1496,7 +1516,7 @@ def typed_ref(typed: Typed, *, names: Names) -> Ref | None:
 @record
 class Resolver:
     names: Names
-    classes: Classes
+    classes: FrozenOrderedSet[str]
     holding: FrozenOrderedSet[str]
 
     def _holds(self, elements: Elements) -> bool:
@@ -1552,10 +1572,10 @@ class Resolver:
 @final
 @record
 class Declarations:
-    declared: FrozenOrderedDict[str, Resolved]
-    iterated: FrozenOrderedDict[str, Resolved]
-    aliases: FrozenOrderedDict[str, Resolved]
-    returns: FrozenOrderedDict[str, Resolved]
+    declared: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+    iterated: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+    aliases: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
+    returns: FrozenOrderedDict[str, Resolved] = FrozenOrderedDict()
 
 
 def declarations_of(each: Dispatch, *, resolver: Resolver) -> Declarations:
@@ -1611,13 +1631,14 @@ def combined_types(documents: OrderedSequence[Declarations]) -> Types:
 def declared_types(
     dispatches: OrderedSequence[tuple[Dispatch, Names]], *, classes: Classes
 ) -> Types:
-    holding = FrozenOrderedSet(holders(dispatches, classes=classes))
+    names_of_classes = FrozenOrderedSet(classes.names())
+    holding = FrozenOrderedSet(holders(dispatches, classes=names_of_classes))
     return combined_types(
         FrozenList(
             declarations_of(
                 each,
                 resolver=Resolver(
-                    names=names, classes=classes, holding=holding
+                    names=names, classes=names_of_classes, holding=holding
                 ),
             )
             for each, names in dispatches
