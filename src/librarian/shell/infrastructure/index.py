@@ -125,6 +125,7 @@ from librarian.shell.index_wire import (
     ANALYSIS,
     META,
     DependencyIndex,
+    StoredMeta,
     analysis_bytes,
     decoded_meta,
     dependency_manifest,
@@ -846,7 +847,7 @@ GENERATION: Final = r"[a-f0-9]{64}"
 class Analysis:
     entry: Reference
     data: bytes
-    meta: IndexMeta
+    stored: StoredMeta
     dependencies: FrozenList[DependencyIndex]
 
 
@@ -875,7 +876,7 @@ def _analysis(request: _AnalysisRead) -> Analysis | None:
     return Analysis(
         entry=entry,
         data=data,
-        meta=replace(wire.meta.meta, commit=request.commit),
+        stored=replace(wire.meta, commit=request.commit).stored(),
         dependencies=FrozenList(each.indexed for each in wire.dependencies),
     )
 
@@ -939,7 +940,7 @@ class AnalysisStore:
         if catalog.failed is not None:
             return catalog.failed
         found = self._selected(catalog)
-        return found.meta if found is not None else None
+        return found.stored.meta if found is not None else None
 
     def _selected(self, catalog: Catalog) -> Analysis | None:
         selected = next(iter(catalog.recent), None)
@@ -965,10 +966,13 @@ class AnalysisStore:
         identity: Digest,
         meta: IndexMeta,
         dependencies: OrderedSequence[DependencyIndex],
+        previous: StoredMeta | None = None,
     ) -> None:
         if not _matches(staging, meta=meta):
             raise InvalidAnalysisError(staging)
-        payload = analysis_bytes(identity, meta=meta, dependencies=dependencies)
+        payload = analysis_bytes(
+            identity, meta=meta, dependencies=dependencies, previous=previous
+        )
         entry = Reference(identity=identity, generation=content_digest(payload))
         ensure_directory(self.directory)
         target = self.directory / entry.generation
@@ -1044,14 +1048,14 @@ class DependencyIndexes:
             / indexed.digest
         )
 
-    def _current(self, indexed: DependencyIndex) -> IndexMeta | None:
+    def _current(self, indexed: DependencyIndex) -> StoredMeta | None:
         entry = self._entry(indexed)
-        meta = decoded_meta(read_optional(entry / META_FILE))
+        stored = decoded_meta(read_optional(entry / META_FILE))
         return (
-            meta
-            if meta is not None
-            and meta.commands == dependency_identity(indexed.dependency)
-            and _matches(entry / INDEX, meta=meta)
+            stored
+            if stored is not None
+            and stored.meta.commands == dependency_identity(indexed.dependency)
+            and _matches(entry / INDEX, meta=stored.meta)
             else None
         )
 
@@ -1059,9 +1063,9 @@ class DependencyIndexes:
         self, dependencies: Iterable[DependencyIndex]
     ) -> OrderedMapping[PackageName, IndexMeta]:
         return FrozenOrderedDict(
-            (indexed.dependency.name, meta)
+            (indexed.dependency.name, stored.meta)
             for indexed in dependencies
-            if (meta := self._current(indexed)) is not None
+            if (stored := self._current(indexed)) is not None
         )
 
     def stamp(self, indexed: DependencyIndex) -> str:
@@ -1077,8 +1081,8 @@ class DependencyIndexes:
     ) -> IndexDocuments | None:
         entry = self._entry(indexed)
         match self._current(indexed), read_optional(entry / INDEX):
-            case IndexMeta() as meta, bytes() as data if (
-                content_digest(data) == meta.data
+            case StoredMeta() as stored, bytes() as data if (
+                content_digest(data) == stored.meta.data
             ):
                 return IndexDocuments(
                     versions=FrozenList(
@@ -1087,7 +1091,8 @@ class DependencyIndexes:
                             dependency=indexed.dependency,
                         )
                     ),
-                    meta=meta,
+                    meta=stored.meta,
+                    snapshots=stored.snapshots,
                 )
             case _:
                 return None
@@ -1176,10 +1181,10 @@ class DependencyIndexes:
     def _fresh(
         self, indexed: DependencyIndex, *, sources: OrderedMapping[str, bytes]
     ) -> bool:
-        meta = self._current(indexed)
-        return meta is not None and unchanged(
-            meta,
-            commands=meta.commands,
+        stored = self._current(indexed)
+        return stored is not None and unchanged(
+            stored.meta,
+            commands=stored.meta.commands,
             sources=_mounted_sources(indexed.dependency, sources=sources),
         )
 
@@ -1218,7 +1223,7 @@ class _Job:
         return read_optional(staging) if isinstance(attempted, Ok) else None
 
     def compatible(self, analysis: Analysis) -> bool:
-        recorded = analysis.meta
+        recorded = analysis.stored.meta
         previous = recorded.revision
         return previous is not None and (
             recorded.commands == self.plan.commands
@@ -1241,7 +1246,9 @@ class _Job:
             if (
                 found is not None
                 and self.compatible(found)
-                and covers_inputs(found.meta, plan=self.plan, taken=self.taken)
+                and covers_inputs(
+                    found.stored.meta, plan=self.plan, taken=self.taken
+                )
             ):
                 return found
         return None
@@ -1251,7 +1258,7 @@ class _Job:
     ) -> IndexMeta | None:
         if not self.compatible(analysis):
             return None
-        recorded = analysis.meta
+        recorded = analysis.stored.meta
         plan = narrowed(self.plan, taken=self.taken, recorded=recorded)
         if plan is None:
             return None
@@ -1403,7 +1410,7 @@ class IndexFiles:
 
     def built(self) -> IndexMeta | None:
         found = self.store.current()
-        return found.meta if found is not None else None
+        return found.stored.meta if found is not None else None
 
     def last_build(self) -> Build | None:
         return self.store.last_build()
@@ -1491,7 +1498,9 @@ class IndexFiles:
     def _load_documents(
         self, data: bytes, *, analysis: Analysis | None, read: VersionReader
     ) -> IndexDocuments:
-        meta = analysis.meta if analysis is not None else NO_CONTENTS.meta
+        meta = (
+            analysis.stored.meta if analysis is not None else NO_CONTENTS.meta
+        )
         found = FrozenList(
             each
             for indexed in (
@@ -1506,6 +1515,14 @@ class IndexFiles:
         return IndexDocuments(
             versions=versions,
             meta=merged(meta, mounted=FrozenList(each.meta for each in found)),
+            snapshots=FrozenOrderedDict(
+                chain(
+                    analysis.stored.snapshots.items()
+                    if analysis is not None
+                    else (),
+                    (pair for each in found for pair in each.snapshots.items()),
+                )
+            ),
         )
 
     def build(
@@ -1612,7 +1629,7 @@ class IndexFiles:
                 return self.store.failure(failed)
         if retained := job.retained(self.store):
             self.store.select(retained.entry, commit=taken.commit)
-            return retained.meta
+            return retained.stored.meta
         return self._indexed(job) or self.store.failure(failed)
 
     def _indexed(self, job: _Job) -> IndexMeta | None:
@@ -1632,5 +1649,6 @@ class IndexFiles:
                 identity=job.identity.exact,
                 meta=meta,
                 dependencies=job.mounted,
+                previous=previous.stored if previous is not None else None,
             )
             return meta if isinstance(published, Ok) else None

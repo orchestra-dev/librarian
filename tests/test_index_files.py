@@ -45,6 +45,7 @@ from librarian.core.scip import (
 from librarian.shell import version
 from librarian.shell.index_wire import (
     META,
+    decoded_meta,
     wire_index_meta,
 )
 from librarian.shell.infrastructure.index import (
@@ -368,7 +369,15 @@ def test_meta_is_written_in_its_stored_format() -> None:
         data=billing_index(),
     )
     assert META.dump_json(wire_index_meta(meta)) == _stored_meta()
-    assert META.validate_json(_stored_meta()).meta == meta
+    assert META.validate_json(_stored_meta()).stored().meta == meta
+
+
+def test_a_dependency_cannot_reuse_a_fingerprint_for_a_different_snapshot() -> (
+    None
+):
+    original = _stored_meta()
+    assert decoded_meta(original) is not None
+    assert decoded_meta(original.replace(b"billing.py", b"other.py")) is None
 
 
 def test_a_broken_catalog_counts_as_no_index(tmp_path: Path) -> None:
@@ -1140,6 +1149,35 @@ def test_inferred_javascript_support_changes_the_analysis(
     _ = _shop_build(root, files=files, indexer=indexer, chosen=changed)
     full = call("index", SHOP.python_files, SHOP.commands)
     assert indexer.log.calls == FrozenList((full, full))
+
+
+def _fingerprints(files: IndexFiles) -> OrderedMapping[str, str]:
+    analysis = files.store.current()
+    assert analysis is not None
+    return FrozenOrderedDict(
+        (path, version.digest)
+        for path, version in analysis.stored.snapshots.items()
+    )
+
+
+def test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _shop(root)
+    indexer = ShopIndex()
+    _ = _shop_build(root, files=files, indexer=indexer)
+    before = _fingerprints(files)
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    _ = _shop_build(root, files=_files(tmp_path), indexer=indexer)
+    after = _fingerprints(_files(tmp_path))
+    assert FrozenList(
+        path for path, key in after.items() if key != before.get(path)
+    ) == ("item.py",)
+    fresh = _files(root)
+    _ = _shop_build(root, files=fresh, indexer=ShopIndex())
+    assert after == _fingerprints(fresh)
 
 
 @pytest.mark.parametrize(
