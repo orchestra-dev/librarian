@@ -18,7 +18,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
+from librarian.core.collection import (
+    DEFAULT_DISCOVERY,
+    PytestDiscovery,
+    fixture_config,
+)
 from librarian.core.digests import Digest, content_digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site, of_kinds
 from librarian.core.fixtures import (
@@ -1359,6 +1363,7 @@ def _synced(db: Connection) -> Synced:
         index=SCHEMA.get(db, key="stamp"),
         resolutions=FrozenOrderedDict.of(_resolutions(db)),
         files=FrozenOrderedDict((path, digest) for path, digest, _ in files),
+        fixture_config=Digest(fixtures) if fixtures is not None else None,
         projection=content_digest(dumps((root, fixtures, files)).encode())
         if root is not None and fixtures is not None
         else None,
@@ -1506,20 +1511,7 @@ class GraphStore:
             )
             if reshaped:
                 _unresolve(db)
-            names = dumps(
-                FrozenList(
-                    (
-                        str(root),
-                        settings.functions,
-                        settings.files,
-                        settings.paths,
-                        settings.skipped,
-                        FrozenList(map(str, settings.ignored)),
-                        settings.ignored_globs,
-                    )
-                    for root, settings in collection.settings.items()
-                )
-            )
+            names = fixture_config(collection)
             if (
                 reshaped
                 or SCHEMA.get(db, key=FIXTURE_NAMES) != names

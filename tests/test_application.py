@@ -1,9 +1,11 @@
 from dataclasses import replace
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Final
 lazy from collections.abc import Iterable
 
+import pytest
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -11,11 +13,13 @@ from std.collections import (
     OrderedSequence,
 )
 
+from librarian.core import units
 from librarian.core.agents import Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.codemap import CodeMap
+from librarian.core.declarations import AlwaysRuns
 from librarian.core.diff import SignatureChanged, change_line
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, blob_id
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import (
@@ -26,6 +30,7 @@ from librarian.core.indexers import (
     FailedBuild,
 )
 from librarian.core.keys import GraphChanged, IndexerMissing, Snapshot
+from librarian.core.reaches import keyed_units
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.resync import Since, resync_paths
 from librarian.core.scip import (
@@ -36,8 +41,9 @@ from librarian.core.scip import (
     index_meta,
     scip_edges,
 )
+from librarian.core.selection import tree_files
 from librarian.core.symbols import body_of, extract
-from librarian.core.units import UnknownTest
+from librarian.core.units import Unit, UnknownTest
 from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import (
     CaseRun,
@@ -48,6 +54,7 @@ from librarian.shell.application import (
     SessionRuns,
     recorded,
 )
+from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import unwrapped
 from librarian.shell.interfaces.library import Keys
@@ -75,7 +82,9 @@ from tests.support import (
     repo_path,
     symbol,
     symbols,
+    write_file,
 )
+from tests.test_data_keys import PYTEST
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
 lazy from librarian.core.recordings import CaseRecording
@@ -93,6 +102,8 @@ REPORT: Final = symbol("caller.py::report")
 TOPLEVEL: Final = symbol("caller.py::<toplevel>")
 MODULE: Final = symbol("billing.py::")
 TEST_AMOUNT: Final = symbol("tests/test_billing.py::test_amount")
+MANDATORY: Final = f'[tool.librarian]\nalways = ["{TEST_AMOUNT}"]\n'
+OPTIONAL: Final = "[tool.librarian]\nalways = []\n"
 AGENT_A: Final = AgentName("a")
 AGENT_B: Final = AgentName("b")
 SRC: Final = BILLING.encode()
@@ -316,6 +327,162 @@ def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
     refreshed = Keys.opened(found)
     assert isinstance(refreshed, Keys)
     assert refreshed.synced == found.graph.synced()
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    FrozenList(((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY))),
+)
+def test_verification_keeps_the_declared_reuse_of_the_digested_project(
+    before: str, after: str
+) -> None:
+    worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, before)))
+    )
+    found = _librarian(worktree)
+    baseline = Keys.opened(found)
+    assert isinstance(baseline, Keys)
+    worktree.after_digests = partial(worktree.write, PYPROJECT, after.encode())
+    with found.verification() as current:
+        snapshot = current.snapshot(None)
+    assert isinstance(snapshot, Snapshot)
+    assert snapshot.content(repo_path(PYPROJECT)) == blob_id(before.encode())
+    unit = Unit(
+        check=PYTEST,
+        subject=units.TestCase(
+            test=entry(snapshot.graph.by_id, TEST_AMOUNT), case=None
+        ),
+    )
+    assert isinstance(
+        keyed_units((unit,), snapshot=snapshot).keys[unit], AlwaysRuns
+    ) == (before == MANDATORY)
+    held = replace(baseline, session=snapshot)
+    assert held.analysis.explain((unit,)) == baseline.analysis.explain((unit,))
+    clean = Keys.opened(
+        _librarian(
+            FakeWorktree(
+                ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, after)))
+            )
+        )
+    )
+    assert isinstance(clean, Keys)
+    worktree.after_digests = None
+    refreshed = baseline.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session == clean.session
+
+
+def test_refresh_drops_the_settings_and_manifest_of_a_missing_project() -> None:
+    worktree = FakeWorktree(
+        ROOT,
+        FrozenOrderedDict((
+            *FILES.items(),
+            (PYPROJECT, '[project]\nname = "billing"\n'),
+        )),
+    )
+    baseline = Keys.opened(_librarian(worktree))
+    assert isinstance(baseline, Keys)
+    worktree.write(PYPROJECT, None)
+    refreshed = baseline.refreshed()
+    clean_tree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+    )
+    clean_tree.write(PYPROJECT, None)
+    clean = Keys.opened(_librarian(clean_tree))
+    assert isinstance(refreshed, Keys)
+    assert isinstance(clean, Keys)
+    assert refreshed.session == clean.session
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after"),
+    FrozenList((
+        (".python-version", "3.15\n", "3.14\n"),
+        (
+            "uv.lock",
+            "version = 1\n",
+            'version = 1\n[[package]]\nname = "sample"\nversion = "1.0"\n',
+        ),
+    )),
+)
+def test_verification_refuses_pin_bytes_that_disagree_with_the_snapshot(
+    path: str, before: str, after: str
+) -> None:
+    worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (path, before)))
+    )
+    found = _librarian(worktree)
+    worktree.after_digests = partial(worktree.write, path, after.encode())
+    assert found.keys() == GraphChanged()
+
+
+def test_an_untracked_pytest_config_cannot_change_verification_discovery() -> (
+    None
+):
+    worktree, found = _billing()
+    clean = Keys.opened(found)
+    assert isinstance(clean, Keys)
+    worktree.write("pytest.ini", b"[pytest]\npython_files = different_*.py\n")
+    refreshed = clean.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session == clean.session
+
+
+def test_verification_uses_the_pytest_settings_of_the_digested_config() -> None:
+    config = "pytest.ini"
+    before = "[pytest]\npython_files = other_*.py\n"
+    worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (config, before)))
+    )
+    found = _librarian(worktree)
+    worktree.after_digests = partial(worktree.write, config, b"[pytest]\n")
+    with found.verification() as current:
+        snapshot = current.snapshot(None)
+    assert isinstance(snapshot, Snapshot)
+    assert snapshot.content(repo_path(config)) == blob_id(before.encode())
+    test = next(
+        file
+        for file in tree_files(snapshot.tree)
+        if file.path == TEST_AMOUNT.path
+    )
+    assert not snapshot.collection.includes(test)
+    worktree.after_digests = None
+    assert found.keys() == GraphChanged()
+    refreshed = Keys.opened(found)
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session.collection.includes(test)
+
+
+def test_revision_records_the_declarations_of_its_source(
+    tmp_path: Path,
+) -> None:
+    sources = FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+    for path, source in sources.items():
+        write_file(tmp_path, path, source)
+    checkout = FakeWorktree(tmp_path, sources)
+    application = _librarian(checkout)
+    with application.verification() as current:
+        checkout.after_digests = partial(
+            checkout.write, PYPROJECT, OPTIONAL.encode()
+        )
+        snapshot = current.snapshot(None)
+    assert isinstance(snapshot, Snapshot)
+    opened = Keys(
+        session=snapshot,
+        synced=current.synced,
+        application=application,
+    )
+    with History.sqlite(tmp_path / "history.db") as history:
+        recorded = opened.record_revision(
+            history,
+            root=tmp_path,
+            advance=Advance(branch="main", expected=None),
+            info=RevisionInfo(author="Ada", message="first"),
+            context="python",
+        )
+        view = history.view(recorded, context="python")
+    assert view is not None
+    assert view.session.declarations.always == FrozenOrderedSet((TEST_AMOUNT,))
 
 
 def test_free_symbol_is_auto_claimed() -> None:

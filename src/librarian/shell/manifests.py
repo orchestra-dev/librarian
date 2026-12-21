@@ -1,7 +1,7 @@
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
-from functools import partial
+from functools import cache, cached_property, partial
 from itertools import chain, pairwise, starmap
 from shlex import split
 from typing import Final, Never, TypedDict, assert_never, final
@@ -44,8 +44,9 @@ from librarian.core.dependencies import (
     Registry,
     Requires,
 )
+from librarian.core.digests import FileDigest, Mode, blob_id
 from librarian.core.fixtures import collect_ignore
-from librarian.core.indexers import UV_LOCK
+from librarian.core.indexers import PYPROJECT, UV_LOCK
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -82,6 +83,7 @@ from librarian.core.tree import (
 from librarian.shell.runtime import run
 
 LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
+PYPROJECT_PATH: Final = RepoPath(parts=FrozenList((Segment(PYPROJECT),)))
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
@@ -326,16 +328,6 @@ def _uv_tool(tools: PythonTools) -> UvTool:
     return tools.get("uv", UvTool())
 
 
-def read_project_name(data: bytes | None) -> PackageName | None:
-    if data is None:
-        return None
-    match Toml(Pyproject).parse(data.decode(errors="replace")):
-        case Ok({"project": {"name": name}}):
-            return _distribution(name)
-        case _:
-            return None
-
-
 def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
     project = toml.get("project", Named())
     tool = _uv_tool(toml.get("tool", PythonTools()))
@@ -515,10 +507,14 @@ class Lockfile:
     graph: LockGraph
 
 
-def read_lock(data: bytes | None) -> Lockfile:
-    parsed = Toml(UvLock).parse(data.decode(errors="replace")) if data else None
+def _lock_config(value: ConfigValue | None) -> Lockfile:
+    parsed = run(Ok(value) >> decode(UvLock))
     lock = parsed.value if isinstance(parsed, Ok) else UvLock()
     return Lockfile(sources=FrozenList(_locked(lock)), graph=_lock_graph(lock))
+
+
+def read_lock(data: bytes | None) -> Lockfile:
+    return _lock_config(config_value(LOCKFILE, data=data))
 
 
 def _npm_members(json: PackageJson) -> Members | None:
@@ -907,29 +903,91 @@ def _table(value: ConfigValue) -> CollectionSettings | Miscollected:
 
 
 type SourceReader = Callable[[str], bytes | None]
+type SourceBatch = Callable[[OrderedSequence[str]], OrderedMapping[str, bytes]]
+
+
+@final
+class ConfigReads:
+    def __init__(self, read: SourceReader, *, tracked: Iterable[str]) -> None:
+        self._read = read
+        self.tracked: Final = FrozenOrderedSet(tracked)
+        self._bytes = FrozenOrderedDict[RepoPath, bytes | None]()
+        self._value = cache(config_value)
+        self._digest = cache(blob_id)
+
+    def data(self, path: RepoPath) -> bytes | None:
+        if path not in self._bytes:
+            name = str(path)
+            data = self._read(name) if name in self.tracked else None
+            self._bytes |= FrozenOrderedDict(((path, data),))
+        return self._bytes[path]
+
+    def load(self, paths: Iterable[RepoPath], *, contents: SourceBatch) -> None:
+        if not (
+            missing := FrozenList(
+                path for path in paths if path not in self._bytes
+            )
+        ):
+            return
+        found = contents(FrozenList(map(str, missing)))
+        self._bytes |= FrozenOrderedDict(
+            (path, found.get(str(path))) for path in missing
+        )
+
+    def value(self, path: RepoPath) -> ConfigValue | None:
+        return self._value(path, data=self.data(path))
+
+    @cached_property
+    def project(self) -> Manifest | None:
+        return read_manifest(PYPROJECT_PATH, value=self.value(PYPROJECT_PATH))
+
+    def manifest(self, path: RepoPath) -> Manifest | None:
+        return (
+            self.project
+            if path == PYPROJECT_PATH
+            else read_manifest(path, value=self.value(path))
+        )
+
+    @cached_property
+    def lock(self) -> Lockfile:
+        return _lock_config(self.value(LOCKFILE))
+
+    def matches(self, files: OrderedMapping[RepoPath, FileDigest]) -> bool:
+        return all(
+            self._matches(data, digest=files.get(path))
+            for path, data in self._bytes.items()
+        )
+
+    def _matches(
+        self, data: bytes | None, *, digest: FileDigest | None
+    ) -> bool:
+        if digest is None:
+            return data is None
+        return (
+            data is not None
+            and digest.mode is not Mode.SYMLINK
+            and self._digest(data) == digest.content
+        )
 
 
 def _from_file(
     path: RepoPath,
     *,
-    read: SourceReader,
-    project: ConfigValue | None,
+    reads: ConfigReads,
 ) -> CollectionSettings | Miscollected | None:
     if path.parent == ROOT and path.name == "pyproject.toml":
-        return read_collection(project)
-    source = read(str(path))
+        return read_collection(reads.value(path))
+    source = reads.data(path)
     if source is None:
         return None
-    text = source.decode(errors="replace")
     if config_format(path) != ConfigFormat.TOML:
-        return _ini_collection(path, text=text)
-    return _toml_collection(path, text=text)
+        return _ini_collection(path, text=source.decode(errors="replace"))
+    return _toml_collection(path, value=reads.value(path))
 
 
 def _toml_collection(
-    path: RepoPath, *, text: str
+    path: RepoPath, *, value: ConfigValue | None
 ) -> CollectionSettings | Miscollected | None:
-    value = read_config(path, text=text)
     if value is None:
         return Miscollected(reason=f"Invalid TOML in {path}")
     if path.name == "pyproject.toml":
@@ -949,12 +1007,11 @@ def _toml_collection(
 def _local_settings(
     paths: OrderedSet[RepoPath],
     *,
-    read: SourceReader,
-    project: ConfigValue | None,
+    reads: ConfigReads,
 ) -> Iterator[CollectionSettings | Miscollected]:
     for directory in FrozenOrderedSet(path.parent for path in paths):
         candidates = (
-            _from_file(path, read=read, project=project)
+            _from_file(path, reads=reads)
             for name in PYTEST_CONFIGS
             if (path := directory.child(name)) in paths
         )
@@ -968,15 +1025,12 @@ def _local_settings(
                 pass
 
 
-def collection_settings(
+def _collection_settings(
     paths: Iterable[RepoPath],
     *,
-    read: SourceReader,
-    project: ConfigValue | None,
+    reads: ConfigReads,
 ) -> PytestDiscovery | Miscollected:
-    local = FrozenList(
-        _local_settings(FrozenOrderedSet(paths), read=read, project=project)
-    )
+    local = FrozenList(_local_settings(FrozenOrderedSet(paths), reads=reads))
     if wrong := next(
         (each for each in local if isinstance(each, Miscollected)), None
     ):
@@ -991,24 +1045,36 @@ def collection_settings(
 
 
 def discovery(
-    files: Iterable[File], *, read: SourceReader, project: ConfigValue | None
+    files: Iterable[File],
+    *,
+    reads: ConfigReads,
 ) -> PytestDiscovery | Miscollected:
     paths = FrozenOrderedSet(
         file.path
         for file in files
-        if file.role not in UNCOLLECTED
-        and (file.path.name in PYTEST_CONFIGS or file.path.name in CONFTESTS)
+        if file.role not in UNCOLLECTED and file.path.name in PYTEST_CONFIGS
     )
-    local = collection_settings(paths, read=read, project=project)
-    if isinstance(local, Miscollected):
-        return local
+    return _collection_settings(paths, reads=reads)
+
+
+def collection_ignores(
+    collection: PytestDiscovery,
+    *,
+    files: Iterable[File],
+    reads: ConfigReads,
+) -> PytestDiscovery:
+    conftests = (
+        file.path
+        for file in files
+        if file.path.name in CONFTESTS and file.role not in UNCOLLECTED
+    )
     ignores = FrozenList(
         collect_ignore(source, directory=path.parent)
-        for path in paths
-        if path.name in CONFTESTS and (source := read(str(path))) is not None
+        for path in conftests
+        if (source := reads.data(path)) is not None
     )
     return replace(
-        local,
+        collection,
         ignored=FrozenOrderedSet(
             found for values in ignores for found in values.paths
         ),

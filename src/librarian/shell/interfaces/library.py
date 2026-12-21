@@ -112,9 +112,9 @@ class Application(Protocol):
     @property
     def outcomes(self) -> OutcomeStore: ...
 
-    def build_index(self) -> IndexPlan: ...
-
-    def verification(self) -> AbstractContextManager[KeyView]: ...
+    def verification(
+        self, *, build: bool = False
+    ) -> AbstractContextManager[KeyView]: ...
 
     @property
     def tree(self) -> Tree: ...
@@ -233,10 +233,11 @@ class Keys:
         previous: Keys | None,
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
-        plan = application.build_index()
-        with application.verification() as current:
+        with application.verification(build=True) as current:
             synced = current.synced
-            since = _since(synced, previous=previous, view=view, plan=plan)
+            since = _since(
+                synced, previous=previous, view=view, plan=current.plan
+            )
             result = current.snapshot(since)
         match result:
             case Snapshot() as snapshot:
@@ -244,7 +245,7 @@ class Keys:
                     session=keys.without_names(snapshot),
                     synced=synced,
                     application=application,
-                    index_plan=plan,
+                    index_plan=current.plan,
                     keying=previous.keying.fork()
                     if previous is not None
                     else _Keying(),

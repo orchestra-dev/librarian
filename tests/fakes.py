@@ -28,7 +28,11 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.codemap import CodeMap, NoMergeBase
-from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
+from librarian.core.collection import (
+    DEFAULT_DISCOVERY,
+    PytestDiscovery,
+    fixture_config,
+)
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.fixtures import fixture_edges
 from librarian.core.graph import Impact, import_rows
@@ -354,10 +358,13 @@ class FakeApplication:
             log=self.log, found=self.recordings, stored=self.stored
         )
 
-    def verification(self) -> AbstractContextManager[KeyView]:
+    def verification(
+        self, *, build: bool = False
+    ) -> AbstractContextManager[KeyView]:
+        plan = self.build_index() if build else self.plan
         self._called("refresh")
         return nullcontext(
-            KeyView(synced=self.graph.synced(), snapshot=self._keys)
+            KeyView(synced=self.graph.synced(), plan=plan, snapshot=self._keys)
         )
 
     def _keys(self, since: Since | None) -> Snapshot | InvalidPath:
@@ -483,7 +490,14 @@ def _digest(data: bytes | None) -> Digest | None:
 
 @final
 class FakeWorktree:
-    __slots__ = ("_commits", "_files", "_staged", "read_paths", "root")
+    __slots__ = (
+        "_commits",
+        "_files",
+        "_staged",
+        "after_digests",
+        "read_paths",
+        "root",
+    )
 
     def __init__(self, root: Path, files: OrderedMapping[str, str]) -> None:
         self.root = root
@@ -494,9 +508,18 @@ class FakeWorktree:
         self._staged = encoded
         self._commits = FrozenList((encoded,))
         self.read_paths = FrozenList[str]()
+        self.after_digests: Callable[[], None] | None = None
 
-    def write(self, path: str, data: bytes) -> None:
-        self._files = FrozenOrderedDict((*self._files.items(), (path, data)))
+    def write(self, path: str, data: bytes | None) -> None:
+        self._files = (
+            FrozenOrderedDict((*self._files.items(), (path, data)))
+            if data is not None
+            else FrozenOrderedDict(
+                (name, kept)
+                for name, kept in self._files.items()
+                if name != path
+            )
+        )
 
     def stage(self) -> None:
         self._staged = self._files
@@ -516,6 +539,7 @@ class FakeWorktree:
         )
 
     def read(self, path: str) -> bytes | None:
+        self.read_paths = FrozenList((*self.read_paths, path))
         return self._files.get(path)
 
     def read_revision(self, path: str, *, revision: str = HEAD) -> bytes | None:
@@ -578,7 +602,7 @@ class FakeWorktree:
     def digests(
         self, tree: FileTree, *, status: WorktreeStatus
     ) -> OrderedMapping[RepoPath, FileDigest]:
-        return FrozenOrderedDict(
+        found = FrozenOrderedDict(
             (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
             for node in tree.nodes.values()
             if isinstance(node, File)
@@ -593,6 +617,9 @@ class FakeWorktree:
             )
             is not None
         )
+        if changed := self.after_digests:
+            changed()
+        return found
 
     def digest(self, path: str) -> Digest | None:
         return _digest(self._files.get(path))
@@ -881,6 +908,7 @@ class FakeGraph:
         return Synced(
             index=self._stamp,
             projection=Digest(self._stamp) if self._stamp is not None else None,
+            fixture_config=fixture_config(self._collection),
             files=FrozenOrderedDict(
                 (SyncedFilePath(path), Digest(file.hash))
                 for path, file in self._files.items()

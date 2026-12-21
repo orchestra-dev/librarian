@@ -441,31 +441,38 @@ def test_refreshed_keys_read_the_edited_config() -> None:
     assert before.graph.configs == _snapshot(CONFIG).graph.configs
 
 
-def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
+def test_verification_reads_the_project_once_and_carries_other_configs() -> (
+    None
+):
     worktree = FakeWorktree(
         Path("/repo"),
         FrozenOrderedDict((
             (PYPROJECT, CONFIG),
             ("a.py", ""),
             ("b.json", "{}"),
+            (".python-version", "3.15\n"),
+            ("uv.lock", "version = 1\n"),
         )),
     )
-    librarian = _librarian(worktree)
-    before = _opened(librarian)
+    before = _keys(worktree)
     opened = worktree.read_paths
+    unchanged = _refreshed(before)
+    reread = worktree.read_paths
     worktree.write("a.py", b"x = 1\n")
     worktree.stage()
-    after = _opened(
-        librarian,
-        since=Since(
-            session=before, changed=FrozenOrderedSet((repo_path("a.py"),))
-        ),
-    )
-    assert sorted(opened) == ["b.json", PYPROJECT]
-    assert worktree.read_paths == opened
-    assert FrozenList(after.manifests) == FrozenList((repo_path(PYPROJECT),))
-    assert after.manifests == before.manifests
-    assert after.graph.packages == before.graph.packages
+    after = _refreshed(before)
+    pins = FrozenOrderedSet((PYPROJECT, "uv.lock", ".python-version"))
+    configs = FrozenOrderedSet((*pins, "b.json"))
+    assert sorted(path for path in opened if path in configs) == sorted(configs)
+    assert sorted(
+        path for path in reread[len(opened) :] if path in configs
+    ) == sorted(pins)
+    assert sorted(
+        path for path in worktree.read_paths[len(reread) :] if path in configs
+    ) == sorted(pins)
+    assert unchanged.session == before.session
+    assert after.session.manifests == before.session.manifests
+    assert after.session.graph.packages == before.session.graph.packages
 
 
 WORKSPACE: Final = FrozenOrderedDict[str, str]((

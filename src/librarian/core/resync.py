@@ -31,6 +31,7 @@ class Synced:
     files: FrozenOrderedDict[SyncedFilePath, Digest]
     resolutions: FrozenOrderedDict[SyncedFilePath, Digest] = FrozenOrderedDict()
     projection: Digest | None = None
+    fixture_config: Digest | None = None
 
 
 @final
@@ -82,7 +83,10 @@ def resync_paths(
         if before.files.get(path) != digest
         or before.resolutions.get(path) != after.resolutions.get(path)
     )
-    if not changed and before.projection != after.projection:
+    if not changed and (
+        before.projection != after.projection
+        or before.fixture_config != after.fixture_config
+    ):
         return Rebuild()
     match parse_paths(changed):
         case InvalidPath():
@@ -143,8 +147,15 @@ def _carried[T](
     )
 
 
-def carried(snapshot: Snapshot, *, fresh: ConfigFiles) -> ConfigFiles:
-    paths = config_paths(snapshot.tree)
+def carried(
+    snapshot: Snapshot,
+    *,
+    fresh: ConfigFiles,
+    digests: OrderedMapping[RepoPath, FileDigest],
+) -> ConfigFiles:
+    paths = FrozenList(
+        path for path in config_paths(snapshot.tree) if path in digests
+    )
     decoded = FrozenOrderedSet(fresh.settings)
     return ConfigFiles(
         settings=FrozenOrderedDict(

@@ -1,5 +1,6 @@
 from fnmatch import fnmatchcase
 from itertools import accumulate, islice
+from json import dumps
 from typing import Final, NewType, final, override
 
 from std.collections import (
@@ -10,6 +11,7 @@ from std.collections import (
 )
 from std.record import record
 
+from librarian.core.digests import Digest, content_digest
 from librarian.core.tree import ROOT, SEPARATOR, File, RepoPath, Role, Segment
 
 CollectionGlob = NewType("CollectionGlob", str)
@@ -106,6 +108,28 @@ class PytestDiscovery:
 
 
 DEFAULT_DISCOVERY: Final = PytestDiscovery.at_root(DEFAULT_COLLECTION)
+
+
+def fixture_config(collection: PytestDiscovery) -> Digest:
+    settings = FrozenList(
+        (
+            str(root),
+            local.functions,
+            local.files,
+            local.paths,
+            local.skipped,
+            FrozenList(map(str, local.ignored)),
+            local.ignored_globs,
+        )
+        for root, local in sorted(collection.settings.items())
+    )
+    return content_digest(
+        dumps((
+            settings,
+            FrozenList(map(str, collection.ignored)),
+            collection.ignored_globs,
+        )).encode()
+    )
 
 
 def _within(path: RepoPath) -> FrozenList[RepoPath]:

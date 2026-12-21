@@ -4,7 +4,6 @@ from typing import final
 lazy from collections.abc import Generator
 
 from librarian.core.sync import IndexRefresh
-lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.shell.application import (
     KeyView,
     Librarian,
@@ -30,23 +29,28 @@ class MeasuredApplication:
     def tree(self) -> Tree:
         return self.application.tree
 
-    def build_index(self) -> IndexPlan:
-        started = monotonic()
-        before = self.application.index.view().stamp
-        plan = self.application.build_index()
-        self.index_refresh = (
-            IndexRefresh.PERFORMED
-            if self.application.index.view().stamp != before
-            else IndexRefresh.UNCHANGED
-        )
-        self.index_seconds = monotonic() - started
-        return plan
-
     @contextmanager
-    def verification(self) -> Generator[KeyView]:
+    def verification(self, *, build: bool = False) -> Generator[KeyView]:
         started = monotonic()
-        with self.application.verification() as current:
+        self.index_seconds = 0.0
+        with self.application.verification(
+            build=build, indexing=self._indexing
+        ) as current:
             opened = monotonic()
-            self.refresh_seconds = opened - started
+            self.refresh_seconds = opened - started - self.index_seconds
             yield current
         self.snapshot_seconds = monotonic() - opened
+
+    @contextmanager
+    def _indexing(self) -> Generator[None]:
+        started = monotonic()
+        before = self.application.index.view().stamp
+        try:
+            yield
+        finally:
+            self.index_refresh = (
+                IndexRefresh.PERFORMED
+                if self.application.index.view().stamp != before
+                else IndexRefresh.UNCHANGED
+            )
+            self.index_seconds = monotonic() - started
