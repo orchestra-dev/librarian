@@ -248,7 +248,7 @@ lazy from librarian.core.recordings import (
     started,
 )
 lazy from librarian.core.resync import ChangedRows
-lazy from librarian.core.scip import IndexInput, IndexMeta
+lazy from librarian.core.scip import IndexInfo, IndexInput
 lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import ConfigValue, SettingDigests
 lazy from librarian.core.sync import (
@@ -508,7 +508,7 @@ class Index(Protocol):
         self, dependencies: Iterable[Dependency], /
     ) -> IndexedDependencies: ...
 
-    def built(self) -> IndexMeta | None: ...
+    def built(self) -> IndexInfo | None: ...
 
     def last_build(self) -> Build | None: ...
 
@@ -592,7 +592,7 @@ class Recorded:
     data: FrozenOrderedDict[Path, RepoPath]
 
 
-def _indexed(built: IndexMeta | None) -> Indexed | NoIndex:
+def _indexed(built: IndexInfo | None) -> Indexed | NoIndex:
     match built:
         case None:
             return NoIndex()
@@ -600,7 +600,7 @@ def _indexed(built: IndexMeta | None) -> Indexed | NoIndex:
             return Indexed.by(built.commands)
 
 
-def _indexed_sources(built: IndexMeta | None) -> FrozenOrderedSet[RepoPath]:
+def _indexed_sources(built: IndexInfo | None) -> FrozenOrderedSet[RepoPath]:
     return (
         FrozenOrderedSet(row.path for row in built.files)
         if built is not None
@@ -1089,7 +1089,7 @@ class Librarian:
         self,
         digests: OrderedMapping[RepoPath, FileDigest],
         *,
-        built: IndexMeta | None,
+        built: IndexInfo | None,
         interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
     ) -> Pins:
         version = (
@@ -1115,7 +1115,7 @@ class Librarian:
         root = self.checkout.root
         return installed(root, listing=dist_infos(root))
 
-    def _behind(self, built: IndexMeta | None) -> bool:
+    def _behind(self, built: IndexInfo | None) -> bool:
         checkout = self.checkout
         match checkout.tree(mounted=()):
             case InvalidPath():
@@ -1264,7 +1264,7 @@ class Librarian:
                     environment=self._environment(),
                 )
 
-    def _matches(self, snapshot: Snapshot, *, built: IndexMeta | None) -> bool:
+    def _matches(self, snapshot: Snapshot, *, built: IndexInfo | None) -> bool:
         return (
             snapshot.pins == self._pins(snapshot.files, built=built)
             and snapshot.indexed_sources == _indexed_sources(built)

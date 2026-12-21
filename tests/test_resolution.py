@@ -4,9 +4,9 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.scip import IndexDocuments, index_meta
+from librarian.core.scip import IndexDocuments, IndexMeta, index_meta
 from librarian.shell.graph_nodes import index_for
-from librarian.shell.index_wire import wire_index_meta
+from librarian.shell.index_wire import EncodedMeta, StoredMeta
 from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.index import document_versions
 from librarian.shell.infrastructure.shared.database import connect
@@ -30,6 +30,11 @@ OTHER: Final = document("other.py", occurrence("local 0", 0, 4, 8, DEFINITION))
 UNRELATED: Final = ("other.py", BASE_SOURCE)
 
 
+def _stored(meta: IndexMeta) -> StoredMeta:
+    encoded = EncodedMeta.of(meta)
+    return StoredMeta(meta=encoded.manifest, snapshots=encoded.additions)
+
+
 def _source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
     meta = index_meta(
         None,
@@ -37,12 +42,7 @@ def _source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
         sources=FrozenOrderedDict(sources),
         data=data,
     )
-    stored = wire_index_meta(meta).stored()
-    return IndexDocuments(
-        versions=FrozenList(document_versions(data)),
-        meta=stored.meta,
-        snapshots=stored.snapshots,
-    )
+    return _stored(meta).documents(FrozenList(document_versions(data)))
 
 
 def _refresh(
@@ -142,8 +142,7 @@ def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
             for snap in before.meta.files
         ),
     )
-    stored = wire_index_meta(meta).stored()
-    after = replace(before, meta=stored.meta, snapshots=stored.snapshots)
+    after = _stored(meta).documents(before.versions)
     assert before.contents().edges
     assert not after.contents().edges
     updated = _refresh(tmp_path, before, after=after, unread="other.py")

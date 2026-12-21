@@ -48,6 +48,7 @@ from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import IndexRevision, index_meta
 from librarian.core.tree import RepoPath, Segment
+from librarian.shell.index_wire import EncodedMeta
 from tests.support import regular, repo_path
 
 SOURCES: Final = FrozenOrderedDict[str, bytes]((
@@ -223,7 +224,12 @@ def _std_index(files: OrderedMapping[str, bytes]) -> IndexedDependencies:
         (f"@deps/std/{path}", data) for path, data in files.items()
     )
     return FrozenOrderedDict((
-        (STD, index_meta(None, commands=FrozenList(INDEXED), sources=mounted)),
+        (
+            STD,
+            EncodedMeta.of(
+                index_meta(None, commands=FrozenList(INDEXED), sources=mounted)
+            ).manifest,
+        ),
     ))
 
 

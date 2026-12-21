@@ -25,6 +25,7 @@ from librarian.core.tree import (
     parse_path,
 )
 lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.scip import IndexManifest
 
 INSTALLER_WRITTEN: Final = FrozenOrderedSet((
     ".dist-info",
@@ -272,7 +273,7 @@ class DependencyBehind:
 
 
 type DependencyRefused = DependencyUnindexed | DependencyBehind
-type IndexedDependencies = FrozenOrderedDict[PackageName, IndexMeta]
+type IndexedDependencies = FrozenOrderedDict[PackageName, IndexManifest]
 
 
 def _package(path: RepoPath) -> Segment | None:
@@ -286,7 +287,7 @@ def _package(path: RepoPath) -> Segment | None:
 def dependency_refused(
     wanted: OrderedSequence[Dependency],
     *,
-    indexes: OrderedMapping[PackageName, IndexMeta],
+    indexes: OrderedMapping[PackageName, IndexManifest],
     files: OrderedMapping[RepoPath, FileDigest],
 ) -> DependencyRefused | None:
     missing = (

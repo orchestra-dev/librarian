@@ -46,7 +46,7 @@ lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.hermetic import EnvironmentFailed
 lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import DuplicatePackage, Manifest
-lazy from librarian.core.scip import IndexerPin, IndexMeta
+lazy from librarian.core.scip import IndexerPin, IndexInfo
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.settings import Setting
 lazy from librarian.core.symbols import Symbol, SymbolId
@@ -300,14 +300,14 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
 
 
-def _indexed(path: RepoPath, *, built: IndexMeta) -> bool:
+def _indexed(path: RepoPath, *, built: IndexInfo) -> bool:
     return DEPENDENCIES not in path.parts[:1] and (
         expected_index_input(str(path))
         or (built.revision is not None and index_setting(str(path)))
     )
 
 
-def _settings_hashes(built: IndexMeta) -> OrderedMapping[RepoPath, Digest]:
+def _settings_hashes(built: IndexInfo) -> OrderedMapping[RepoPath, Digest]:
     match built.revision:
         case None:
             return FrozenOrderedDict()
@@ -320,7 +320,7 @@ def _settings_hashes(built: IndexMeta) -> OrderedMapping[RepoPath, Digest]:
 
 
 def index_behind(
-    built: IndexMeta, *, files: OrderedMapping[RepoPath, FileDigest]
+    built: IndexInfo, *, files: OrderedMapping[RepoPath, FileDigest]
 ) -> IndexBehind | None:
     if not built.commands:
         return None

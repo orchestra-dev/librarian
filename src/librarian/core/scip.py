@@ -269,17 +269,46 @@ class IndexerPin:
 
 @final
 @record
-class IndexMeta:
+class SnapshotRef:
+    path: RepoPath
+    hash: str
+    digest: Digest
+
+
+type IndexFile = Snapshot | SnapshotRef
+
+
+@final
+@record
+class IndexMeta[T: IndexFile = Snapshot]:
     commit: str | None
-    files: FrozenList[Snapshot]
+    files: FrozenList[T]
     commands: FrozenList[str]
     syntax_errors: FrozenList[RepoPath] = FrozenList()
     revision: IndexRevision | None = None
     data: Digest | None = None
     indexers: FrozenList[IndexerPin] = FrozenList()
 
-    def snapshots(self) -> OrderedMapping[str, Snapshot]:
+    def snapshots(self) -> OrderedMapping[str, T]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
+
+    def with_files[V: IndexFile](
+        self, files: OrderedSequence[V]
+    ) -> IndexMeta[V]:
+        return IndexMeta(
+            commit=self.commit,
+            files=FrozenList(files),
+            commands=self.commands,
+            syntax_errors=self.syntax_errors,
+            revision=self.revision,
+            data=self.data,
+            indexers=self.indexers,
+        )
+
+
+type IndexManifest = IndexMeta[SnapshotRef]
+type IndexInfo = IndexMeta | IndexManifest
+type IndexUpdate = IndexMeta | IndexMeta[IndexFile]
 
 
 @final
@@ -838,7 +867,7 @@ def index_meta(
 
 
 def unchanged(
-    meta: IndexMeta,
+    meta: IndexManifest,
     *,
     commands: OrderedSequence[str],
     sources: OrderedMapping[str, bytes],

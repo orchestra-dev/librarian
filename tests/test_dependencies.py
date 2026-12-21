@@ -66,11 +66,12 @@ from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.environment import LockMarkerError, applying
 from librarian.shell.history import Advance, History, RevisionInfo
-from librarian.shell.index_wire import META, wire_index_meta
+from librarian.shell.index_wire import EncodedMeta, dependency_bytes
 from librarian.shell.infrastructure.index import (
     DEPENDENCY_CACHE,
     META_FILE,
     NO_ENVIRONMENT,
+    SNAPSHOTS,
     Package,
     PythonEnvironment,
 )
@@ -740,12 +741,12 @@ def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
 def _outdated(cache: Path) -> None:
     (meta,) = cache.rglob(META_FILE)
     _ = meta.write_bytes(
-        META.dump_json(
-            wire_index_meta(
+        dependency_bytes(
+            EncodedMeta.of(
                 index_meta(
                     None, commands=FrozenList(), sources=FrozenOrderedDict()
                 )
-            )
+            ).manifest
         )
     )
 
@@ -784,6 +785,24 @@ def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
     assert MOUNTED_LIST in _uses(MAKE, snapshot=_snapshot(found))
     assert indexer.dependency_runs() == TWO
     assert data.read_bytes() == STD_INDEX
+
+
+def test_a_damaged_dependency_snapshot_invalidates_the_mount(
+    tmp_path: Path,
+) -> None:
+    indexer = DependencyIndexer()
+    cache = tmp_path / "cache"
+    found = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
+    stamp = found.index.view().stamp
+    (folder,) = cache.rglob(SNAPSHOTS)
+    path = next(folder.iterdir())
+    original = path.read_bytes()
+    _ = path.write_bytes(b"damaged")
+    assert found.index.view().stamp != stamp
+    assert isinstance(found.keys(), DependencyUnindexed)
+    assert MOUNTED_LIST in _uses(MAKE, snapshot=_snapshot(found))
+    assert indexer.dependency_runs() == TWO
+    assert path.read_bytes() == original
 
 
 def test_another_environment_indexes_the_dependency_apart(

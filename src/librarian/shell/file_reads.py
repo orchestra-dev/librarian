@@ -12,6 +12,7 @@ lazy from std.collections import OrderedMapping
 from librarian.shell.runtime import run
 
 FILE_BYTES: Final = catching(OSError)(Path.read_bytes)
+FILE_LSTAT: Final = catching(OSError)(Path.lstat)
 
 
 @effect
@@ -76,11 +77,11 @@ def stat_all(
 def lstat_all(
     root: Path, paths: Iterable[str]
 ) -> OrderedMapping[str, stat_result]:
-    return read_values(root, paths, reader=catching(OSError)(Path.lstat))
+    return read_values(root, paths, reader=FILE_LSTAT)
 
 
 def _missing(path: Path) -> bool:
-    found = catching(OSError)(Path.lstat)(path)
+    found = FILE_LSTAT(path)
     return isinstance(found, Err) and isinstance(found.error, FileNotFoundError)
 
 

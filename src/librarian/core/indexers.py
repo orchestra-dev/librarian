@@ -12,7 +12,7 @@ lazy from std.collections import OrderedSequence
 
 from librarian.core.scip import IndexerPin
 lazy from librarian.core.dependencies import Dependency
-lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.scip import IndexInfo, IndexMeta
 
 
 @final
@@ -85,7 +85,7 @@ UNNAMED: Final = "project"
 SCIP_TYPESCRIPT: Final = IndexerPin(
     name="@sourcegraph/scip-typescript", version="0.6.2"
 )
-DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 2"
+DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 3"
 RUST_TOOLCHAIN: Final = "1.100.0"
 RUST_ANALYZER: Final = IndexerPin(
     name="rust-analyzer", version=f"{RUST_TOOLCHAIN} (0ef1bc3 2026-11-09)"
@@ -477,7 +477,7 @@ def expected_index_input(path: str) -> bool:
     return any(indexer.starts_on(path) for indexer in INDEXERS)
 
 
-def compatible_index(built: IndexMeta) -> bool:
+def compatible_index(built: IndexInfo) -> bool:
     return built.indexers == indexer_pins(built.commands)
 
 
@@ -497,7 +497,7 @@ class FailedBuild:
     commands: FrozenList[str]
 
 
-type Build = IndexMeta | FailedBuild
+type Build = IndexInfo | FailedBuild
 
 
 @final
