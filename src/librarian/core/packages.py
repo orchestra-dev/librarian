@@ -4,7 +4,11 @@ lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedCollection, OrderedMapping
+lazy from std.collections import (
+    OrderedCollection,
+    OrderedMapping,
+    OrderedSequence,
+)
 
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
@@ -23,6 +27,7 @@ from librarian.core.tree import (
 PackageName = NewType("PackageName", str)
 RelativePackagePath = NewType("RelativePackagePath", str)
 
+NO_ROOTS: Final = FrozenList[RepoPath]()
 NO_NAMES: Final = FrozenOrderedSet[PackageName]()
 
 type Entries = FrozenOrderedDict[str, FrozenList[str]]
@@ -44,6 +49,7 @@ class Package:
 class PackageGraph:
     packages: FrozenOrderedDict[PackageName, Package]
     depends: FrozenOrderedDict[PackageName, FrozenOrderedSet[PackageName]]
+    python_roots: FrozenList[RepoPath] = NO_ROOTS
 
 
 NO_PACKAGES: Final = PackageGraph(
@@ -189,7 +195,10 @@ def _depends(
 
 
 def package_graph(
-    manifests: OrderedCollection[Manifest], *, tree: FileTree
+    manifests: OrderedCollection[Manifest],
+    *,
+    tree: FileTree,
+    python_roots: OrderedSequence[RepoPath] = NO_ROOTS,
 ) -> PackageGraph | DuplicatePackage:
     members = FrozenOrderedDict(
         (package, (manifest, root))
@@ -208,6 +217,7 @@ def package_graph(
     )
     packages = FrozenOrderedDict((p.name, p) for p in members)
     return next(duplicates, None) or PackageGraph(
+        python_roots=FrozenList(python_roots),
         packages=packages,
         depends=FrozenOrderedDict(
             (

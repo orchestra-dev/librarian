@@ -44,6 +44,7 @@ lazy from librarian.core.dependencies import (
 )
 lazy from librarian.core.digests import Digest, FileDigest, TreeId
 lazy from librarian.core.hermetic import EnvironmentFailed
+lazy from librarian.core.imports import UncertainImports
 lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import DuplicatePackage, Manifest
 lazy from librarian.core.scip import IndexerPin, IndexInfo
@@ -231,6 +232,7 @@ class Snapshot:
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
     declarations: Declarations = NO_DECLARATIONS
     collection: PytestDiscovery = DEFAULT_DISCOVERY
+    uncertain_imports: UncertainImports = FrozenOrderedDict()
     name_edges: FrozenOrderedSet[Edge] = FrozenOrderedSet[Edge]()
 
     @property

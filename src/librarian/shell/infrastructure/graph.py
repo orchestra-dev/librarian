@@ -30,6 +30,7 @@ from librarian.core.fixtures import (
     FixtureRequest,
     RequestKind,
     fixture_edges,
+    plugin_imports,
 )
 from librarian.core.graph import (
     NameLink,
@@ -1103,12 +1104,13 @@ def _unresolve(db: Connection) -> None:
 
 
 def _resolution_key(packages: PackageGraph) -> str:
-    return dumps(
+    return dumps((
+        FrozenList(map(str, packages.python_roots)),
         FrozenList(
             (name, str(package.root.path), FrozenList(package.entries.items()))
             for name, package in packages.packages.items()
-        )
-    )
+        ),
+    ))
 
 
 def _unresolved(db: Connection) -> OrderedSequence[str]:
@@ -1387,6 +1389,26 @@ class PinnedGraph:
         db = self.db
         return FrozenList(
             chain(_touching(db, within=None), _named(db), _fixture_uses(db))
+        )
+
+    def source_imports(
+        self, targets: OrderedSet[str]
+    ) -> Iterable[ImportedPath]:
+        rows = fetch(
+            self.db,
+            adapter=IMPORTED_PATHS,
+            sql="SELECT owner, target, anchor, users, deferred, member FROM graph_imports WHERE anchor = ? AND target IN (SELECT value FROM json_each(?)) ORDER BY owner, target",
+            parameters=(Anchor.SOURCES.value, _paths(targets)),
+        )
+        plugins = fetch(
+            self.db,
+            adapter=FIXTURE_REQUESTS,
+            sql="SELECT requester, name, kind FROM graph_requests WHERE kind = ? ORDER BY requester, name",
+            parameters=(RequestKind.PLUGIN.value,),
+        )
+        return chain(
+            (row.imported for row in rows),
+            plugin_imports(plugin.request for plugin in plugins),
         )
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:

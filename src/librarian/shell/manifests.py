@@ -47,11 +47,8 @@ from librarian.core.dependencies import (
 )
 from librarian.core.digests import FileDigest, Mode, blob_id
 from librarian.core.fixtures import collect_ignore
-from librarian.core.grouping import group
-from librarian.core.imports import PYTHON_PACKAGE
 from librarian.core.indexers import (
     PYPROJECT,
-    PYTHON_SOURCES,
     TSCONFIG,
     UV_LOCK,
     detected,
@@ -1122,39 +1119,6 @@ def _local_settings(
                 pass
 
 
-def _import_name(path: PurePosixPath) -> PurePosixPath:
-    return path.parent if path.name in PYTHON_PACKAGE else path.with_suffix("")
-
-
-def _ambiguous_module(
-    roots: OrderedSequence[RepoPath], *, tracked: OrderedSet[str]
-) -> Miscollected | None:
-    directories = FrozenOrderedSet((ROOT, *roots))
-    if len(directories) == 1:
-        return None
-    sources = FrozenList(
-        path
-        for name in tracked
-        if (path := PurePosixPath(name)).suffix in PYTHON_SOURCES
-    )
-    providers = group(
-        (_import_name(path.relative_to(directory)), directory)
-        for directory in map(PurePosixPath, map(str, directories))
-        for path in sources
-        if path.is_relative_to(directory)
-    )
-    return next(
-        (
-            Miscollected(
-                reason=f"Multiple pythonpath roots provide {module} in {', '.join(map(str, locations))}"
-            )
-            for module, locations in providers.items()
-            if len(locations) > 1
-        ),
-        None,
-    )
-
-
 def _collection_settings(
     paths: OrderedSet[RepoPath],
     *,
@@ -1172,12 +1136,7 @@ def _collection_settings(
             if isinstance(each, CollectionSettings)
         ),
     )
-    roots = collection.python_roots
-    if any(each.pythonpath != roots for each in collection.settings.values()):
-        return Miscollected(
-            reason="Conflicting pythonpath settings cannot share one Python index"
-        )
-    for root in roots:
+    for root in collection.python_roots:
         prefix = f"{root}/"
         if root.parts and not any(
             name.startswith(prefix) for name in reads.tracked
@@ -1185,7 +1144,7 @@ def _collection_settings(
             return Miscollected(
                 reason=f"pythonpath entry {root} is not a tracked directory"
             )
-    return _ambiguous_module(roots, tracked=reads.tracked) or collection
+    return collection
 
 
 def collection_ignores(

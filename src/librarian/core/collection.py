@@ -91,7 +91,13 @@ class PytestDiscovery:
 
     @property
     def python_roots(self) -> FrozenList[RepoPath]:
-        return next(iter(self.settings.values()), DEFAULT_COLLECTION).pythonpath
+        return FrozenList(
+            FrozenOrderedSet(
+                root
+                for _, settings in sorted(self.settings.items())
+                for root in settings.pythonpath
+            )
+        )
 
     def for_path(self, path: RepoPath) -> CollectionSettings:
         return next(
@@ -126,6 +132,7 @@ def fixture_config(collection: PytestDiscovery) -> Digest:
             local.skipped,
             FrozenList(map(str, local.ignored)),
             local.ignored_globs,
+            FrozenList(map(str, local.pythonpath)),
         )
         for root, local in sorted(collection.settings.items())
     )

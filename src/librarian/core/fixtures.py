@@ -1,7 +1,8 @@
+from dataclasses import replace
 from enum import Enum, StrEnum, auto
 from itertools import chain, islice
 from typing import Final, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -24,7 +25,13 @@ from librarian.core.collection import (
 )
 from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
 from librarian.core.grouping import group
-from librarian.core.imports import module_files
+from librarian.core.imports import (
+    WHOLE_MODULE,
+    Anchor,
+    ImportedPath,
+    module_files,
+    python_targets,
+)
 from librarian.core.languages import (
     PYTHON,
     parser_for,
@@ -484,15 +491,19 @@ def _classes(
 
 
 def _plugins(
-    loaders: OrderedSequence[FixtureRequest], *, tree: FileTree
+    loaders: OrderedSequence[FixtureRequest],
+    *,
+    tree: FileTree,
+    collection: PytestDiscovery,
 ) -> Plugins:
     if not loaders:
         return FrozenOrderedDict()
     layout = modules_of(tree)
+    packages = replace(NO_PACKAGES, python_roots=collection.python_roots)
     return group(
         (req.requester.path, path)
         for req in loaders
-        for file in module_files(req.name, layout=layout, packages=NO_PACKAGES)
+        for file in module_files(req.name, layout=layout, packages=packages)
         if isinstance(path := parse_path(file), RepoPath)
     )
 
@@ -595,6 +606,22 @@ NO_REQUESTS: Final = FrozenList[FixtureRequest]()
 NO_NAMES: Final = FrozenOrderedSet[str]()
 
 
+def plugin_imports(
+    requests: Iterable[FixtureRequest],
+) -> Iterator[ImportedPath]:
+    plugins = grouped(requests, by=_kind).get(RequestKind.PLUGIN, NO_REQUESTS)
+    return (
+        ImportedPath(
+            owner=plugin.requester,
+            target=target,
+            anchor=Anchor.SOURCES,
+            users=WHOLE_MODULE,
+        )
+        for plugin in plugins
+        for target in python_targets(plugin.name)
+    )
+
+
 def _requester(
     source: SymbolId,
     *,
@@ -619,7 +646,11 @@ def fixture_edges(
     inherited: OrderedSequence[Edge] = NO_INHERITANCE,
 ) -> OrderedSequence[Edge]:
     sites = grouped(requests, by=_kind)
-    plugins = _plugins(sites.get(RequestKind.PLUGIN, NO_REQUESTS), tree=tree)
+    plugins = _plugins(
+        sites.get(RequestKind.PLUGIN, NO_REQUESTS),
+        tree=tree,
+        collection=collection,
+    )
     defined = FrozenOrderedSet(fixture.id for fixture in fixtures)
     lookups = group(
         (req.requester, req.name)

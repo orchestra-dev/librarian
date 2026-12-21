@@ -61,6 +61,7 @@ from librarian.core.digests import (
     tree_ids,
 )
 from librarian.core.graph import Impact, Walk, start_walk, step, test_candidates
+from librarian.core.grouping import group
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import (
     AgentName,
@@ -68,6 +69,7 @@ from librarian.core.holds import (
     EditScope,
     WorktreeRoot,
 )
+from librarian.core.imports import uncertain_targets
 from librarian.core.indexers import (
     BuildSources,
     Commands,
@@ -220,6 +222,7 @@ lazy from librarian.core.hermetic import (
     TreeRun,
     Unrunnable,
 )
+lazy from librarian.core.imports import ImportedPath, UncertainImports
 lazy from librarian.core.indexers import Build, Indexing, IndexPlan
 lazy from librarian.core.keys import Interpreter, Key
 lazy from librarian.core.lockfiles import Environment
@@ -439,6 +442,10 @@ class GraphRead(Protocol):
     def mentions(self) -> Mentions: ...
 
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
+
+    def source_imports(
+        self, targets: OrderedSet[str]
+    ) -> Iterable[ImportedPath]: ...
 
     def changed_rows(
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
@@ -750,6 +757,24 @@ class _Sources:
     checkout: Worktree
     reads: ConfigReads
     interpreter: InterpreterEvidence = InterpreterEvidence.PROBE
+
+    def uncertain_imports(self, snapshot: Snapshot) -> UncertainImports:
+        targets = FrozenOrderedDict(
+            uncertain_targets(
+                snapshot.collection, layout=snapshot.graph.files.modules
+            )
+        )
+        if not targets:
+            return FrozenOrderedDict()
+        sites = self.graph.source_imports(FrozenOrderedSet(targets))
+        return FrozenOrderedDict.of(
+            group(
+                (owner, issue)
+                for site in sites
+                if (issue := targets.get(site.target)) is not None
+                for owner in snapshot.graph.files.executors(site)
+            )
+        )
 
     def tree(self) -> FileTree | InvalidPath:
         return mounted_tree(self.reads.tracked, mounted=self.index.mounted())
@@ -1385,9 +1410,16 @@ class Librarian:
         declared = _declared(snapshot, reads=reads)
         if isinstance(declared, Misdeclared):
             return declared
-        return _discovered(
+        match _discovered(
             declared, collection=prepared.collection, reads=reads
-        )
+        ):
+            case Snapshot() as collected:
+                return replace(
+                    collected,
+                    uncertain_imports=sources.uncertain_imports(collected),
+                )
+            case failed:
+                return failed
 
     def _resynced(
         self,
@@ -1419,7 +1451,11 @@ class Librarian:
         )
         if not sources.reads.matches(digests):
             return GraphChanged()
-        match package_graph(configs.manifests.values(), tree=tree):
+        match package_graph(
+            configs.manifests.values(),
+            tree=tree,
+            python_roots=_fixtures(sources.reads.collection).python_roots,
+        ):
             case DuplicatePackage() as duplicate:
                 return duplicate
             case packages if (
@@ -1472,7 +1508,11 @@ class Librarian:
     ) -> Opened:
         digests = sources.digests(tree, status=status)
         configs = self._decoded(config_digests(digests), sources=sources)
-        match package_graph(configs.manifests.values(), tree=tree):
+        match package_graph(
+            configs.manifests.values(),
+            tree=tree,
+            python_roots=_fixtures(sources.reads.collection).python_roots,
+        ):
             case DuplicatePackage() as duplicate:
                 packages, unlinked = NO_PACKAGES, duplicate
             case packages:
