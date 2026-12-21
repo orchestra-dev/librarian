@@ -14,12 +14,7 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.digests import (
-    Digest,
-    chunks_digest,
-    content_digest,
-    source_chunks,
-)
+from librarian.core.digests import Digest, content_digest
 from librarian.core.grouping import regrouped
 from librarian.core.resolution import (
     Answers,
@@ -39,9 +34,8 @@ from librarian.core.scip import (
     resolved_edges,
 )
 from librarian.shell.history_objects import Object
-from librarian.shell.index_wire import SNAPSHOT, wire_snapshot
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.scip import Query, Snapshot, Use
+lazy from librarian.core.scip import Query, Use
 lazy from librarian.shell.history_objects import Store
 
 type Links = FrozenOrderedDict[str, FrozenOrderedSet[str]]
@@ -107,8 +101,15 @@ class _Directory:
 
 @final
 @record
+class _Input:
+    document: Digest | None
+    snapshot: Digest | None
+
+
+@final
+@record
 class _Graph:
-    inputs: FrozenOrderedDict[str, Digest] = FrozenOrderedDict()
+    inputs: FrozenOrderedDict[str, _Input] = FrozenOrderedDict()
     facts: FrozenOrderedDict[str, Digest] = FrozenOrderedDict()
     definitions: FrozenOrderedDict[str, Digest] = FrozenOrderedDict()
     readers: _Directory = _Directory()
@@ -117,7 +118,7 @@ class _Graph:
 
     @classmethod
     def load(cls, store: Store, *, stamp: str | None) -> _Graph:
-        if stamp is not None and (root := store.target(f"analysis/3/{stamp}")):
+        if stamp is not None and (root := store.target(f"analysis/4/{stamp}")):
             return GRAPH.validate_json(store.read(root))
         return cls()
 
@@ -147,29 +148,11 @@ LINKS: Final = TypeAdapter[Links](Links)
 CONTEXT: Final = TypeAdapter(Context)
 
 
-def _input(
-    path: str, *, document: Digest | None, snapshot: Snapshot | None
-) -> Digest:
-    return chunks_digest(
-        chain(
-            source_chunks(
-                path, data=document.encode() if document is not None else None
-            ),
-            source_chunks(
-                "snapshot",
-                data=SNAPSHOT.dump_json(wire_snapshot(snapshot))
-                if snapshot is not None
-                else None,
-            ),
-        )
-    )
-
-
 @final
 @record
 class _Inputs:
     documents: FrozenOrderedDict[str, Source]
-    inputs: FrozenOrderedDict[str, Digest]
+    inputs: FrozenOrderedDict[str, _Input]
 
     @classmethod
     def of(cls, source: IndexDocuments) -> _Inputs | None:
@@ -177,10 +160,12 @@ class _Inputs:
             (str(version.document.relative_path), version)
             for version in source.versions
         )
-        snapshots = source.meta.snapshots()
+        snapshots = source.snapshots
         if len(versions) != len(source.versions) or len(snapshots) != len(
             source.meta.files
         ):
+            return None
+        if not all(map(source.covers, source.meta.files)):
             return None
         paths = FrozenOrderedSet(chain(versions, snapshots))
         return cls(
@@ -191,7 +176,9 @@ class _Inputs:
                         doc=version.document
                         if (version := versions.get(path)) is not None
                         else None,
-                        snapshot=snapshots.get(path),
+                        snapshot=snap.snapshot
+                        if (snap := snapshots.get(path)) is not None
+                        else None,
                     ),
                 )
                 for path in paths
@@ -199,12 +186,13 @@ class _Inputs:
             inputs=FrozenOrderedDict(
                 (
                     path,
-                    _input(
-                        path,
+                    _Input(
                         document=item.digest
                         if (item := versions.get(path)) is not None
                         else None,
-                        snapshot=snapshots.get(path),
+                        snapshot=versioned.digest
+                        if (versioned := snapshots.get(path)) is not None
+                        else None,
                     ),
                 )
                 for path in paths
@@ -395,7 +383,7 @@ class Analysis:
     ) -> Iterator[tuple[str, Object]]:
         yield f"indexes/1/{stamp}", index
         if self.graph is not None:
-            yield f"analysis/3/{stamp}", self.graph
+            yield f"analysis/4/{stamp}", self.graph
 
 
 @final

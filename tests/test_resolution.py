@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final
 lazy from pathlib import Path
 
@@ -5,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.scip import IndexDocuments, index_meta
 from librarian.shell.graph_nodes import index_for
+from librarian.shell.index_wire import wire_index_meta
 from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.index import document_versions
 from librarian.shell.infrastructure.shared.database import connect
@@ -29,14 +31,17 @@ UNRELATED: Final = ("other.py", BASE_SOURCE)
 
 
 def _source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
+    meta = index_meta(
+        None,
+        commands=FrozenList(),
+        sources=FrozenOrderedDict(sources),
+        data=data,
+    )
+    stored = wire_index_meta(meta).stored()
     return IndexDocuments(
         versions=FrozenList(document_versions(data)),
-        meta=index_meta(
-            None,
-            commands=FrozenList(),
-            sources=FrozenOrderedDict(sources),
-            data=data,
-        ),
+        meta=stored.meta,
+        snapshots=stored.snapshots,
     )
 
 
@@ -64,7 +69,7 @@ def _refresh(
         store = SQLiteHistory(db=reopened)
         if unread is not None:
             graph = GRAPH.validate_json(
-                store.read(entry(store.roots(), "analysis/3/before"))
+                store.read(entry(store.roots(), "analysis/4/before"))
             )
             with reopened:
                 _ = reopened.execute(
@@ -122,6 +127,36 @@ def test_a_changed_definition_owner_redirects_a_caller_with_the_same_scip_bytes(
     assert FrozenList(edge.dst for edge in moved.contents().edges) == (
         symbol("b.py::cost"),
     )
+
+
+def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
+    tmp_path: Path,
+) -> None:
+    before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
+    meta = replace(
+        before.meta,
+        files=FrozenList(
+            replace(snap, imports=FrozenList((5,)))
+            if str(snap.path) == "a.py"
+            else snap
+            for snap in before.meta.files
+        ),
+    )
+    stored = wire_index_meta(meta).stored()
+    after = replace(before, meta=stored.meta, snapshots=stored.snapshots)
+    assert before.contents().edges
+    assert not after.contents().edges
+    updated = _refresh(tmp_path, before, after=after, unread="other.py")
+    assert FrozenList(updated.loaded) == ("a.py",)
+
+
+def test_missing_snapshot_versions_force_a_fresh_resolution(
+    tmp_path: Path,
+) -> None:
+    before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
+    after = replace(before, snapshots=FrozenOrderedDict())
+    updated = _refresh(tmp_path, before, after=after)
+    assert updated.loaded.keys() == updated.index.files.keys()
 
 
 def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_users(

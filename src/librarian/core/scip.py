@@ -1883,9 +1883,21 @@ class DocumentVersion:
 
 @final
 @record
+class SnapshotVersion:
+    snapshot: Snapshot
+    digest: Digest
+
+
+@final
+@record
 class IndexDocuments:
     versions: FrozenList[DocumentVersion]
     meta: IndexMeta
+    snapshots: FrozenOrderedDict[str, SnapshotVersion]
+
+    def covers(self, snap: Snapshot) -> bool:
+        version = self.snapshots.get(str(snap.path))
+        return version is not None and version.snapshot is snap
 
     @property
     def documents(self) -> OrderedSequence[Document]:
