@@ -1,7 +1,10 @@
 from ast import ClassDef, Expr, Module, TypeAlias, expr, parse, walk
+from functools import partial
 from pathlib import Path
 
+from std import blocking, runtime
 from std.collections import FrozenList, FrozenOrderedSet
+from std.result import value
 lazy from std.collections import OrderedSequence
 
 from librarian.core.python_bindings import ModuleName, ModuleSource, SymbolFact
@@ -161,6 +164,20 @@ def test_installed_stub_takes_precedence_over_executable_source(
         SymbolKind.CLASS,
         SymbolKind.ALIAS,
     )
+
+
+def test_namespace_imports_resolve_in_a_blocking_worker(tmp_path: Path) -> None:
+    folder = tmp_path / "widgets"
+    folder.mkdir()
+    stub = folder / "catalog.pyi"
+    _ = stub.write_text("class Panel: ...\n")
+    tree = parse("from widgets.catalog import Panel\n")
+    kinds = symbol_kinds(tree, file=tmp_path / "client.py", root=tmp_path)
+    lookup = blocking.call(partial(kinds.bound, "Panel"))
+    fact = value(runtime.run(lookup, core_limit=1))
+    assert fact is not None
+    assert fact.file == stub
+    assert _kind(fact) == SymbolKind.CLASS
 
 
 def test_lookup_reads_each_referenced_module_once(tmp_path: Path) -> None:

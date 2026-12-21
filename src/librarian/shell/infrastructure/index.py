@@ -636,7 +636,7 @@ def _staging(target: Path) -> Generator[Path]:
 
 def _published(staging: Path, target: Path) -> None:
     done = run(renamed(staging, to=target))
-    if isinstance(done, Err) and run(file_kind(target)) != Ok(
+    if isinstance(done, Err) and run(target >> file_kind) != Ok(
         FileKind.DIRECTORY
     ):
         raise done.error
@@ -663,7 +663,7 @@ class SharedInstalls:
     def tool(self, spec: IndexerPin) -> Path:
         name = PurePosixPath(spec.name).name
         target = self.path / name / spec.version
-        if run(file_kind(target)) != Ok(FileKind.DIRECTORY):
+        if run(target >> file_kind) != Ok(FileKind.DIRECTORY):
             ensure_parents(target.parent)
             with _staging(target) as staging:
                 self.install(spec, staging)

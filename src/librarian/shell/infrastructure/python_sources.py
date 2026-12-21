@@ -1,7 +1,8 @@
 import sys
 from ast import If, Module, parse, walk
-from functools import cache, partial, reduce
+from functools import cache, reduce
 from pathlib import Path
+from stat import S_ISDIR
 from sysconfig import get_path
 from typing import final, override
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -11,16 +12,15 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.effect import Effect, effect, settled
-from std.files import FileKind, file_kind, read
 from std.record import record, stateful
-from std.result import Err, Ok, catching, value
+from std.result import Err, Ok, catching
 from typeshed_client import (
     InvalidStub,
     SearchContext,
     evaluate_expression_truthiness,
     get_search_context,
 )
+lazy from std.collections import OrderedSequence
 
 from librarian.core.imports import SOURCE_ROOT
 from librarian.core.python_bindings import (
@@ -30,7 +30,7 @@ from librarian.core.python_bindings import (
     Point,
     point,
 )
-from librarian.shell.runtime import run
+from librarian.shell.file_reads import FILE_BYTES, FILE_STAT
 
 
 @final
@@ -97,64 +97,53 @@ class _Package:
     paths: FrozenList[Path]
 
 
-@effect
-async def _parents(roots: Iterable[Path], *, name: str) -> Ok[FrozenList[Path]]:
-    packages = FrozenList([
-        await _package(folder / name, stubs=folder / f"{name}-stubs")
+def _parents(roots: Iterable[Path], name: str) -> OrderedSequence[Path]:
+    packages = FrozenList(
+        _package(folder / name, stubs=folder / f"{name}-stubs")
         for folder in roots
-    ])
-    selected = next(
-        (package for package in packages if isinstance(package, _Package)), None
     )
-    return Ok(
-        selected.paths
-        if selected is not None
-        else FrozenList(
-            folder for folder in packages if isinstance(folder, Path)
-        )
-    )
+    for package in packages:
+        if isinstance(package, _Package):
+            return package.paths
+    return FrozenList(folder for folder in packages if isinstance(folder, Path))
 
 
-async def _package(folder: Path, *, stubs: Path) -> _Package | Path | None:
+def _package(folder: Path, *, stubs: Path) -> _Package | Path | None:
     for candidate in (stubs, folder):
         if any(file.is_file() for file in _initializers(candidate)):
             return _Package(paths=FrozenList((candidate,)))
     if any(file.is_file() for file in _files(folder)):
         return _Package(paths=FrozenList())
-    return folder if await file_kind(folder) == Ok(FileKind.DIRECTORY) else None
+    match FILE_STAT(folder):
+        case Ok(info) if S_ISDIR(info.st_mode):
+            return folder
+        case _:
+            return None
 
 
-def _nested(
-    roots: Effect[FrozenList[Path]], name: str
-) -> Effect[FrozenList[Path]]:
-    return roots >> partial(_parents, name=name)
-
-
-@effect
-async def _location(name: str, *, paths: Iterable[Path]) -> Ok[Path | None]:
+def _location(name: str, *, paths: Iterable[Path]) -> Path | None:
     *parents, leaf = name.split(".")
-    roots = value(
-        await reduce(_nested, parents, settled(Ok(FrozenList(paths))))
-    )
-    return Ok(
-        next(
-            (
-                file
-                for root in roots
-                for file in (
-                    *_initializers(root / f"{leaf}-stubs"),
-                    *_initializers(root / leaf),
-                    *_files(root / leaf),
-                )
-                if file.is_file()
-            ),
-            None,
-        )
+    roots = reduce(_parents, parents, paths)
+    return next(
+        (
+            file
+            for root in roots
+            for file in (
+                *_initializers(root / f"{leaf}-stubs"),
+                *_initializers(root / leaf),
+                *_files(root / leaf),
+            )
+            if file.is_file()
+        ),
+        None,
     )
 
 
 def _parse(file: Path) -> Module | None:
-    parsed = run(file >> read(bytes) >> partial(_parse_source, file=file))
+    data = FILE_BYTES(file)
+    if isinstance(data, Err):
+        return None
+    parsed = _parse_source(data.value, file=file)
     return parsed.value if isinstance(parsed, Ok) else None
 
 
@@ -194,7 +183,7 @@ class _Sources:
 
     def module(self, name: str) -> ModuleSource | None:
         if not (
-            (file := value(run(_location(name, paths=self.paths))))
+            (file := _location(name, paths=self.paths))
             and (tree := self.read(file))
         ):
             return None
