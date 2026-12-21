@@ -803,6 +803,7 @@ class ProcessIndexer:
         config = pyright_config(
             PurePosixPath(checkout),
             search_paths=environment.paths,
+            roots=plan.python_roots,
             files=plan.python_files,
         )
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(

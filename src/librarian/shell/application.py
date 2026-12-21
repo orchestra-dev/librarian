@@ -4,7 +4,7 @@ from enum import Enum
 from functools import cache, partial
 from hashlib import sha256
 from itertools import accumulate, chain, repeat
-from pathlib import Path, PurePath, PurePosixPath
+from pathlib import Path, PurePath
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
@@ -43,7 +43,6 @@ from librarian.core.codemap import (
 )
 from librarian.core.collection import (
     DEFAULT_DISCOVERY,
-    PYTEST_CONFIGS,
     Miscollected,
     PytestDiscovery,
     fixture_config,
@@ -70,14 +69,12 @@ from librarian.core.holds import (
     WorktreeRoot,
 )
 from librarian.core.indexers import (
-    TSCONFIG,
     BuildSources,
     Commands,
     Detect,
     Disabled,
     IndexSource,
     compatible_index,
-    detected,
     given,
     index_setting,
     indexed,
@@ -196,7 +193,6 @@ from librarian.shell.manifests import (
     ConfigReads,
     collection_ignores,
     config_value,
-    discovery,
     read_declarations,
 )
 from librarian.shell.tracked_files import mounted_digests
@@ -282,7 +278,6 @@ PYTEST_CACHE: Final = Segment(".pytest_cache")
 PYTHON_VERSION: Final = RepoPath(
     parts=FrozenList((Segment(".python-version"),))
 )
-TSCONFIG_PATH: Final = RepoPath(parts=FrozenList((Segment(TSCONFIG),)))
 
 
 def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
@@ -309,18 +304,6 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
             return proposed(found, old=old, new=new)
         case _:
             return Proposed(changes=FrozenList(), edits=FrozenOrderedSet())
-
-
-def _collection(reads: ConfigReads) -> PytestDiscovery | Miscollected:
-    return discovery(
-        (
-            classify(path)
-            for name in reads.tracked
-            if PurePosixPath(name).name in PYTEST_CONFIGS
-            and isinstance(path := parse_path(name), RepoPath)
-        ),
-        reads=reads,
-    )
 
 
 def _declared(
@@ -912,9 +895,9 @@ class Librarian:
         selected = (
             collection
             if collection is not None
-            else _collection(
-                ConfigReads(checkout.contents, tracked=status.tracked)
-            )
+            else ConfigReads(
+                checkout.contents, tracked=status.tracked
+            ).collection
         )
         return Refresh(
             files=self.graph.store(
@@ -984,7 +967,7 @@ class Librarian:
     def _holding(self, view: IndexView) -> Opened | InvalidPath:
         status = self.checkout.status()
         reads = ConfigReads(self.checkout.contents, tracked=status.tracked)
-        _ = self._refreshed(status, view=view, collection=_collection(reads))
+        _ = self._refreshed(status, view=view, collection=reads.collection)
         with self._sources(view, reads=reads) as sources:
             match sources.tree():
                 case InvalidPath() as invalid:
@@ -1034,7 +1017,7 @@ class Librarian:
             return result
         recorded = self.graph.recorded_tests(writes)
         reads = self._config_reads()
-        match _discovered(snapshot, collection=_collection(reads), reads=reads):
+        match _discovered(snapshot, collection=reads.collection, reads=reads):
             case Snapshot() as collected:
                 tested = collected
             case _:
@@ -1154,7 +1137,7 @@ class Librarian:
         )
         reads = self._config_reads()
         available = FrozenList(files)
-        settings = discovery(available, reads=reads)
+        settings = reads.collection
         by_id = FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
         discovered = (
             collection_ignores(settings, files=available, reads=reads)
@@ -1321,7 +1304,7 @@ class Librarian:
             plan = _index_plan(self.indexers, reads=reads)
             if policy is IndexPolicy.BUILD_IF_NEEDED:
                 self._build_index(plan, reads=reads)
-        prepared = _Verification(plan=plan, collection=_collection(reads))
+        prepared = _Verification(plan=plan, collection=reads.collection)
         view = self.index.view()
         _ = self._refreshed(
             self.checkout.status(), view=view, collection=prepared.collection
@@ -1341,7 +1324,7 @@ class Librarian:
         reads = self._config_reads()
         prepared = _Verification(
             plan=_index_plan(self.indexers, reads=reads),
-            collection=_collection(reads),
+            collection=reads.collection,
         )
         with self._sources(self.index.view(), reads=reads) as sources:
             return self._keys(
@@ -2024,17 +2007,7 @@ def _index_plan(indexers: Indexing, *, reads: ConfigReads) -> IndexPlan:
         case Commands(steps=steps):
             return given(steps, project=project)
         case _:
-            missing = FrozenOrderedSet(
-                str(path)
-                for path in (TSCONFIG_PATH, LOCKFILE)
-                if reads.data(path) is None
-            )
-            return detected(
-                FrozenList(
-                    path for path in reads.tracked if path not in missing
-                ),
-                project=project,
-            )
+            return reads.plan(project=project)
 
 
 def _index_stale(

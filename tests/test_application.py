@@ -884,6 +884,27 @@ def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:
     assert detected.build_index().commands != before.commands
 
 
+def test_the_index_uses_the_active_pytest_paths_in_declaration_order() -> None:
+    worktree = FakeWorktree(
+        ROOT,
+        FrozenOrderedDict((
+            *FILES.items(),
+            ("lib one/app.py", ""),
+            ("lib2/other.py", ""),
+            (PYPROJECT, '[tool.pytest]\npythonpath = ["lib2", "lib one"]\n'),
+        )),
+    )
+    librarian = replace(_librarian(worktree), indexers=Detect())
+    declared = FrozenList((repo_path("lib2"), repo_path("lib one")))
+    assert librarian.build_index().python_roots == declared
+    worktree.write("pytest.ini", b'[pytest]\npythonpath = "lib one" ./lib2/\n')
+    assert librarian.build_index().python_roots == declared
+    worktree.stage()
+    assert librarian.build_index().python_roots == FrozenList(
+        reversed(declared)
+    )
+
+
 def test_the_index_names_the_project_from_its_pyproject() -> None:
     named = FakeWorktree(
         ROOT,

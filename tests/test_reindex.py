@@ -29,6 +29,7 @@ from librarian.shell.infrastructure.index import (
     IndexFiles,
 )
 from tests.fakes import EMPTY_INDEX, CallLog, call
+from tests.support import repo_path
 
 BUILT: Final[IndexMeta] = IndexMeta(
     commit="abc", files=FrozenList(), commands=FrozenList(("index",))
@@ -50,6 +51,23 @@ def test_a_missing_planned_source_does_not_match_an_empty_module() -> None:
     assert absent.context == present.context
     assert absent.exact != present.exact
     assert not covers_inputs(BUILT, plan=plan, taken=missing)
+
+
+def test_import_order_changes_the_analysis_context_and_retained_index() -> None:
+    taken = BuildSources(commit=None, sources=FrozenOrderedDict())
+    roots = FrozenList((repo_path("app"), repo_path("vendor")))
+    plan = replace(
+        detected(FrozenList(("test_app.py",)), project="app"),
+        python_roots=roots,
+    )
+    reordered = replace(plan, python_roots=FrozenList(reversed(roots)))
+    first = analysis_identity(plan, taken=taken, environment=ENVIRONMENT)
+    second = analysis_identity(reordered, taken=taken, environment=ENVIRONMENT)
+    assert first is not None
+    assert second is not None
+    assert first.context != second.context
+    assert first.exact != second.exact
+    assert stale(BUILT, source=_source(changed=("pytest.ini",)))
 
 
 def test_setup_and_index_commands_have_distinct_roles_in_the_identity() -> None:

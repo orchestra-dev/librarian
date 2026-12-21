@@ -10,7 +10,9 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSequence
 
+from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.scip import IndexerPin
+from librarian.core.tree import RepoPath
 lazy from librarian.core.dependencies import Dependency
 lazy from librarian.core.scip import IndexInfo, IndexMeta
 
@@ -74,7 +76,7 @@ EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON_TAG: Final = "v0.6.8"
 SCIP_PYTHON_PATCH: Final = (
-    "ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772"
+    "eb81492990f8dd60132dbeecd974244dda300265be5073e7ae5f7d005c1dcadf"
 )
 SCIP_PYTHON: Final = IndexerPin(
     name="scip-python", version=f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
@@ -184,6 +186,7 @@ class IndexPlan:
     environment: str | None
     tsconfig: InferredTsconfig | None
     python_files: FrozenList[PythonSourcePath] = FrozenList()
+    python_roots: FrozenList[RepoPath] = FrozenList()
 
 
 @final
@@ -329,9 +332,11 @@ def pyright_config(
     root: PurePosixPath,
     *,
     search_paths: Iterable[str],
+    roots: Iterable[RepoPath] = (),
     files: Iterable[str] = (),
 ) -> PyrightConfig:
     linked = FrozenOrderedSet((
+        *(str(PurePosixPath(CHECKOUT_LINK, *path.parts)) for path in roots),
         CHECKOUT_LINK,
         *(
             str(PurePosixPath(CHECKOUT_LINK, path.relative_to(root)))
@@ -468,8 +473,10 @@ def indexed(path: str) -> bool:
 
 def index_setting(path: str) -> bool:
     pure = PurePosixPath(path)
-    return pure.name in ENVIRONMENT_INPUTS or any(
-        indexer.resolves(pure) for indexer in INDEXERS
+    return (
+        pure.name in PYTEST_CONFIGS
+        or pure.name in ENVIRONMENT_INPUTS
+        or any(indexer.resolves(pure) for indexer in INDEXERS)
     )
 
 

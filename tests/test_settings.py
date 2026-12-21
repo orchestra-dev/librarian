@@ -1042,6 +1042,11 @@ def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
     ("file", "contents"),
     FrozenList((
         ("pytest.ini", "[section\n"),
+        ("pytest.ini", "[pytest]\npythonpath = ../outside\n"),
+        ("pytest.ini", "[pytest]\naddopts = -o pythonpath=vendor\n"),
+        ("pytest.toml", '[pytest]\npythonpath = ["/outside"]\n'),
+        (PYPROJECT, '[tool.pytest]\npythonpath = "src"\n'),
+        (PYPROJECT, '[tool.pytest]\npythonpath = ["untracked"]\n'),
         ("setup.cfg", "[pytest]\n"),
         ("pytest.toml", "[pytest]\npython_files = 4\n"),
         ("pytest.toml", TOML_CHECKS),
@@ -1059,3 +1064,41 @@ def test_invalid_collection_sources_refuse_keying(
         Path("/repo"), FrozenOrderedDict(((file, contents),))
     )
     assert isinstance(_librarian(worktree).keys(), Miscollected)
+
+
+def test_incompatible_python_paths_explain_why_one_index_cannot_be_reused() -> (
+    None
+):
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("lib/a.py", ""),
+            ("spec/pytest.ini", "[pytest]\npythonpath = lib\n"),
+            ("spec/lib/a.py", ""),
+        )),
+    )
+    refused = _librarian(worktree).keys()
+    assert isinstance(refused, Miscollected)
+    assert "Conflicting pythonpath" in refused.reason
+
+
+@pytest.mark.parametrize(
+    "other",
+    FrozenList(("basket.py", "other/basket.py", "other/basket/__init__.py")),
+)
+def test_duplicate_import_names_refuse_a_potentially_shadowed_call(
+    other: str,
+) -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            ("pytest.ini", "[pytest]\npythonpath = lib other\n"),
+            ("lib/basket.py", ""),
+            ("other/item.py", ""),
+            (other, ""),
+        )),
+    )
+    refused = _librarian(worktree).keys()
+    assert isinstance(refused, Miscollected)
+    assert "Multiple pythonpath roots provide basket" in refused.reason

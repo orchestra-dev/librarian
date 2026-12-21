@@ -9,10 +9,12 @@ from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.files import resolved_path
 from std.record import record
 from std.result import Err, catching, raised, value
+lazy from std.collections import OrderedSequence
 
-from librarian.core.indexers import IndexPlan, detected
+from librarian.core.indexers import IndexPlan
 from librarian.core.scip import IndexerPin
 from librarian.shell.file_reads import glob_paths
+from librarian.shell.manifests import ConfigReads
 from librarian.shell.runtime import run
 from librarian.shell.wire import Listed
 
@@ -109,6 +111,20 @@ def repo_digest(sources: OrderedMapping[str, bytes]) -> str:
     return digest.hexdigest()
 
 
+def recording_plan(
+    sources: OrderedMapping[str, bytes], *, project: str
+) -> IndexPlan:
+    def contents(names: OrderedSequence[str]) -> OrderedMapping[str, bytes]:
+        return FrozenOrderedDict(
+            (name, data)
+            for name in names
+            if (data := sources.get(name)) is not None
+        )
+
+    reads = ConfigReads(contents, tracked=sources)
+    return reads.plan(project=project)
+
+
 def recorded(files: RecordingFiles) -> Recorded:
     data = files.metadata.read_bytes()
     loaded = catching(ValidationError)(RECORDING.validate_json)(data)
@@ -117,7 +133,7 @@ def recorded(files: RecordingFiles) -> Recorded:
     if (
         isinstance(loaded, Err)
         or loaded.value.repo != repo_digest(sources)
-        or loaded.value.plan != detected(FrozenList(sources), project=name)
+        or loaded.value.plan != recording_plan(sources, project=name)
     ):
         raise StaleRecordingError(name)
     return Recorded(

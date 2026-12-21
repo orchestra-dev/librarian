@@ -41,6 +41,7 @@ class CollectionSettings:
     ignored: FrozenOrderedSet[RepoPath]
     ignored_globs: FrozenList[CollectionGlob]
     root: RepoPath = ROOT
+    pythonpath: FrozenList[RepoPath] = FrozenList()
 
 
 DEFAULT_COLLECTION: Final = CollectionSettings(
@@ -87,6 +88,10 @@ class PytestDiscovery:
     @classmethod
     def at_root(cls, settings: CollectionSettings) -> PytestDiscovery:
         return cls(settings=FrozenOrderedDict(((ROOT, settings),)))
+
+    @property
+    def python_roots(self) -> FrozenList[RepoPath]:
+        return next(iter(self.settings.values()), DEFAULT_COLLECTION).pythonpath
 
     def for_path(self, path: RepoPath) -> CollectionSettings:
         return next(

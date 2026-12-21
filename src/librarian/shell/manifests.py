@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from functools import cache, cached_property, partial
 from itertools import chain, pairwise, starmap
+from pathlib import PurePosixPath, PureWindowsPath
 from shlex import split
 from typing import Final, Never, TypedDict, assert_never, final
 
@@ -46,7 +47,15 @@ from librarian.core.dependencies import (
 )
 from librarian.core.digests import FileDigest, Mode, blob_id
 from librarian.core.fixtures import collect_ignore
-from librarian.core.indexers import PYPROJECT, UV_LOCK
+from librarian.core.grouping import group
+from librarian.core.imports import PYTHON_PACKAGE
+from librarian.core.indexers import (
+    PYPROJECT,
+    PYTHON_SOURCES,
+    TSCONFIG,
+    UV_LOCK,
+    detected,
+)
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
@@ -81,7 +90,9 @@ from librarian.core.tree import (
     parse_path,
 )
 from librarian.shell.runtime import run
+lazy from librarian.core.indexers import IndexPlan
 
+TSCONFIG_PATH: Final = RepoPath(parts=FrozenList((Segment(TSCONFIG),)))
 LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
 PYPROJECT_PATH: Final = RepoPath(parts=FrozenList((Segment(PYPROJECT),)))
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
@@ -205,6 +216,7 @@ type Listed = str | FrozenList[str]
 
 
 class PytestOptions(TypedDict, total=False, extra_items=TomlValue):
+    pythonpath: Listed
     python_files: Listed
     python_classes: Listed
     python_functions: Listed
@@ -799,11 +811,48 @@ def _glob(text: str) -> CollectionGlob:
     return CollectionGlob(normalized(text))
 
 
+def _python_root(text: str) -> RepoPath | Miscollected:
+    path = PurePosixPath(text)
+    if path == PurePosixPath(CURRENT):
+        return ROOT
+    if (
+        not PureWindowsPath(text).drive
+        and "\\" not in text
+        and "\0" not in text
+        and isinstance(parsed := parse_path(str(path)), RepoPath)
+    ):
+        return parsed
+    return Miscollected(
+        reason=f"pythonpath entry {text!r} must stay inside the tracked checkout"
+    )
+
+
 @catching(ValueError)
-def _collection(tool: PytestOptions) -> CollectionSettings:
+def _collection(tool: PytestOptions) -> CollectionSettings | Miscollected:
     default = DEFAULT_COLLECTION
     options = _words(tool.get("addopts"), default=())
+    if any(
+        item.startswith((
+            "pythonpath=",
+            "-opythonpath=",
+            "--override-ini=pythonpath=",
+        ))
+        for item in options
+    ):
+        return Miscollected(
+            reason="Declare pythonpath in pytest settings instead of overriding it in addopts"
+        )
+    roots = FrozenList(
+        map(_python_root, _words(tool.get("pythonpath"), default=()))
+    )
+    if wrong := next(
+        (each for each in roots if isinstance(each, Miscollected)), None
+    ):
+        return wrong
     return CollectionSettings(
+        pythonpath=FrozenList(
+            each for each in roots if isinstance(each, RepoPath)
+        ),
         files=FrozenList(
             map(
                 CollectionGlob,
@@ -867,7 +916,7 @@ def read_collection(
                 return Miscollected(
                     reason="Choose one of [tool.pytest] and [tool.pytest.ini_options]"
                 )
-            return _table(native or ini or EMPTY)
+            return _native_table(native) if native else _table(ini or EMPTY)
         case Err(malformed):
             return Miscollected(reason=malformed.message)
         case _:
@@ -893,6 +942,16 @@ def _ini_collection(
     if path.name == "setup.cfg" and "pytest" in sections:
         return Miscollected(reason=f"{path} requires [tool:pytest]")
     return DEFAULT_COLLECTION if path.name in DEDICATED_INI else None
+
+
+def _native_table(
+    value: OrderedMapping[str, TomlValue],
+) -> CollectionSettings | Miscollected:
+    if isinstance(value.get("pythonpath"), str):
+        return Miscollected(
+            reason="Native TOML pythonpath requires a list of paths"
+        )
+    return _table(FrozenOrderedDict.of(value))
 
 
 def _table(value: ConfigValue) -> CollectionSettings | Miscollected:
@@ -940,6 +999,36 @@ class ConfigReads:
 
     def value(self, path: RepoPath) -> ConfigValue | None:
         return self._value(path, data=self.data(path))
+
+    @cached_property
+    def collection(self) -> PytestDiscovery | Miscollected:
+        configs = (
+            parse_path(name)
+            for name in self.tracked
+            if PurePosixPath(name).name in PYTEST_CONFIGS
+        )
+        paths = FrozenOrderedSet(
+            path
+            for path in configs
+            if isinstance(path, RepoPath)
+            and classify(path).role not in UNCOLLECTED
+        )
+        self.load(paths)
+        return _collection_settings(paths, reads=self)
+
+    def plan(self, *, project: str) -> IndexPlan:
+        missing = FrozenOrderedSet(
+            str(path)
+            for path in (TSCONFIG_PATH, LOCKFILE)
+            if self.data(path) is None
+        )
+        plan = detected(
+            FrozenList(path for path in self.tracked if path not in missing),
+            project=project,
+        )
+        if plan.python_files and isinstance(self.collection, PytestDiscovery):
+            return replace(plan, python_roots=self.collection.python_roots)
+        return plan
 
     @cached_property
     def project(self) -> Manifest | None:
@@ -1002,7 +1091,7 @@ def _toml_collection(
     tables = result.value
     pytest = tables.get("pytest")
     if pytest is not None:
-        return _table(pytest)
+        return _native_table(pytest)
     if any(not isinstance(item, FrozenOrderedDict) for item in tables.values()):
         return Miscollected(reason=f"{path} requires a [pytest] table")
     return DEFAULT_COLLECTION
@@ -1024,42 +1113,79 @@ def _local_settings(
                 yield wrong
                 return
             case CollectionSettings() as local:
-                yield replace(local, root=directory)
+                roots = FrozenList(
+                    RepoPath(parts=FrozenList((*directory.parts, *path.parts)))
+                    for path in local.pythonpath
+                )
+                yield replace(local, root=directory, pythonpath=roots)
             case _:
                 pass
 
 
+def _import_name(path: PurePosixPath) -> PurePosixPath:
+    return path.parent if path.name in PYTHON_PACKAGE else path.with_suffix("")
+
+
+def _ambiguous_module(
+    roots: OrderedSequence[RepoPath], *, tracked: OrderedSet[str]
+) -> Miscollected | None:
+    directories = FrozenOrderedSet((ROOT, *roots))
+    if len(directories) == 1:
+        return None
+    sources = FrozenList(
+        path
+        for name in tracked
+        if (path := PurePosixPath(name)).suffix in PYTHON_SOURCES
+    )
+    providers = group(
+        (_import_name(path.relative_to(directory)), directory)
+        for directory in map(PurePosixPath, map(str, directories))
+        for path in sources
+        if path.is_relative_to(directory)
+    )
+    return next(
+        (
+            Miscollected(
+                reason=f"Multiple pythonpath roots provide {module} in {', '.join(map(str, locations))}"
+            )
+            for module, locations in providers.items()
+            if len(locations) > 1
+        ),
+        None,
+    )
+
+
 def _collection_settings(
-    paths: Iterable[RepoPath],
+    paths: OrderedSet[RepoPath],
     *,
     reads: ConfigReads,
 ) -> PytestDiscovery | Miscollected:
-    local = FrozenList(_local_settings(FrozenOrderedSet(paths), reads=reads))
+    local = FrozenList(_local_settings(paths, reads=reads))
     if wrong := next(
         (each for each in local if isinstance(each, Miscollected)), None
     ):
         return wrong
-    return PytestDiscovery(
+    collection = PytestDiscovery(
         settings=FrozenOrderedDict(
             (each.root, each)
             for each in local
             if isinstance(each, CollectionSettings)
         ),
     )
-
-
-def discovery(
-    files: Iterable[File],
-    *,
-    reads: ConfigReads,
-) -> PytestDiscovery | Miscollected:
-    paths = FrozenOrderedSet(
-        file.path
-        for file in files
-        if file.role not in UNCOLLECTED and file.path.name in PYTEST_CONFIGS
-    )
-    reads.load(paths)
-    return _collection_settings(paths, reads=reads)
+    roots = collection.python_roots
+    if any(each.pythonpath != roots for each in collection.settings.values()):
+        return Miscollected(
+            reason="Conflicting pythonpath settings cannot share one Python index"
+        )
+    for root in roots:
+        prefix = f"{root}/"
+        if root.parts and not any(
+            name.startswith(prefix) for name in reads.tracked
+        ):
+            return Miscollected(
+                reason=f"pythonpath entry {root} is not a tracked directory"
+            )
+    return _ambiguous_module(roots, tracked=reads.tracked) or collection
 
 
 def collection_ignores(

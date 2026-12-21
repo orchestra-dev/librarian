@@ -11,7 +11,6 @@ from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
 from std.result import Ok, value
 
-from librarian.core.indexers import detected
 from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
@@ -24,6 +23,7 @@ from tools.recordings import (
     RECORDING,
     Recording,
     recording_files,
+    recording_plan,
     recording_repos,
     repo_digest,
     sources_of,
@@ -90,10 +90,10 @@ def _record(repo: Path, *, scratch: Path) -> None:
     sources = sources_of(repo)
     value(run(_copy(root, sources)))
     _committed(root)
-    chosen = detected(FrozenList(sources), project=repo.name)
+    chosen = recording_plan(sources, project=repo.name)
     output = scratch / "index.scip"
     ProcessIndexer.beside(
-        root / ".git" / "librarian" / "graph.db",
+        scratch / "graph.db",
         installs=indexer_cache(environ),
         venv=scratch / "venv",
     ).index(root, plan=chosen, output=output)

@@ -90,7 +90,7 @@ from tests.scip_fixtures import (
     index,
     occ,
 )
-from tests.support import BILLING, entry, sample
+from tests.support import BILLING, entry, repo_path, sample
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
@@ -665,6 +665,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         setup=FrozenList(),
         commands=FrozenList(("index {workdir} --output {output}",)),
         environment="environment",
+        python_roots=FrozenList((repo_path("custom"), repo_path("custom"))),
         python_files=FrozenList((
             PythonSourcePath("src/a.py"),
             PythonSourcePath(".github/tools/bootstrap.py"),
@@ -689,6 +690,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         )),
         exclude=FrozenList(("**/__pycache__", "**/node_modules")),
         extra_paths=FrozenList((
+            PythonSearchPath("checkout/custom"),
             PythonSearchPath("checkout"),
             PythonSearchPath("checkout/src"),
         )),

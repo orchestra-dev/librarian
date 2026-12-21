@@ -4,7 +4,7 @@
     "project": "shop",
     "setup": [],
     "commands": [
-      "scip-python@v0.6.8-ec05154f8863cea7468fa1af00efffc494fbc0613cb93bb09b3e582d546d8772 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
+      "scip-python@v0.6.8-eb81492990f8dd60132dbeecd974244dda300265be5073e7ae5f7d005c1dcadf index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --project-version {version} --output {output} --quiet"
     ],
     "environment": null,
     "tsconfig": null,
@@ -14,6 +14,11 @@
       "shop/lazy.py",
       "tests/test_billing.py",
       "tests/test_other.py"
+    ],
+    "python_roots": [
+      {
+        "parts": []
+      }
     ]
   },
   "indexers": [
