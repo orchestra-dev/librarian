@@ -205,26 +205,6 @@ def scope_for(facts: OrderedMapping[str, Facts]) -> Scope:
     )
 
 
-def _supplied(
-    documents: OrderedMapping[str, Source],
-    *,
-    cached: OrderedMapping[str, Facts],
-    symbols: OrderedMapping[str, Bindings],
-    context: Context,
-    local: OrderedMapping[str, FrozenOrderedSet[str]],
-) -> Iterator[tuple[str, Facts]]:
-    return (
-        (
-            path,
-            cached.get(path)
-            or context.facts(source, symbols=found, holding=held),
-        )
-        for path, source in documents.items()
-        if (found := symbols.get(path)) is not None
-        and (held := local.get(path)) is not None
-    )
-
-
 @final
 @record
 class Resolution:
@@ -272,76 +252,116 @@ class Resolution:
             relations=FrozenOrderedSet(),
         )
 
+
+def in_path_order[T](
+    paths: OrderedSet[str], values: OrderedMapping[str, T]
+) -> Iterator[tuple[str, T]]:
+    return (
+        (path, found)
+        for path in paths
+        if (found := values.get(path)) is not None
+    )
+
+
+def _held(
+    cached: OrderedMapping[str, Facts],
+    *,
+    edited: OrderedMapping[str, FrozenOrderedSet[str]],
+) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        chain.from_iterable(
+            chain((fact.holding for fact in cached.values()), edited.values())
+        )
+    )
+
+
+@final
+@record
+class SharedScope:
+    prior: Scope
+    current: Referable
+    symbols: FrozenOrderedDict[str, Bindings]
+    classes: FrozenOrderedSet[str]
+    cached: FrozenOrderedDict[str, Facts]
+    edited_holding: FrozenOrderedDict[str, FrozenOrderedSet[str]]
+
     @classmethod
     def of(
         cls,
-        documents: OrderedMapping[str, Source],
+        paths: OrderedSet[str],
         *,
         previous: OrderedMapping[str, Facts],
-        edited: OrderedSet[str],
-    ) -> Resolution:
+        edited: OrderedMapping[str, Source],
+    ) -> SharedScope:
         cached = FrozenOrderedDict(
-            (path, facts)
-            for path, facts in previous.items()
-            if path not in edited and path in documents
+            (path, fact)
+            for path, fact in previous.items()
+            if path in paths and path not in edited
         )
-        symbols = FrozenOrderedDict(
-            (
-                path,
-                known.symbols
-                if (known := cached.get(path)) is not None
-                else source.bindings(),
-            )
-            for path, source in documents.items()
+        defined = FrozenOrderedDict(
+            (path, fact.symbols) for path, fact in cached.items()
+        ) | FrozenOrderedDict(
+            (path, source.bindings()) for path, source in edited.items()
         )
+        symbols = FrozenOrderedDict(in_path_order(paths, defined))
         current = Referable.of(FrozenList(symbols.values()))
         prior = scope_for(previous)
         classes = FrozenOrderedSet(current.classes.names())
-        same_classes = classes == FrozenOrderedSet(
-            prior.symbols.classes.names()
-        )
         held = FrozenOrderedDict(
-            (
-                path,
-                known.holding
-                if same_classes and (known := cached.get(path)) is not None
-                else _holding(source, classes=classes),
-            )
-            for path, source in documents.items()
+            (path, _holding(source, classes=classes))
+            for path, source in edited.items()
         )
-        context = Context(
-            classes=classes,
-            other_shared=FrozenOrderedSet(_shared(symbols)) - classes,
-            holding=FrozenOrderedSet(chain.from_iterable(held.values())),
-            implementations=current.implementations,
-        )
-        reusable = same_classes and context.holding == FrozenOrderedSet(
+        reusable = classes == FrozenOrderedSet(
+            prior.symbols.classes.names()
+        ) and _held(cached, edited=held) == FrozenOrderedSet(
             key for fact in previous.values() for key in fact.holding
         )
-        facts = FrozenOrderedDict(
-            _supplied(
-                documents,
-                cached=cached if reusable else FrozenOrderedDict(),
-                symbols=symbols,
-                context=context,
-                local=held,
-            )
+        return cls(
+            prior=prior,
+            current=current,
+            symbols=symbols,
+            classes=classes,
+            cached=cached if reusable else FrozenOrderedDict(),
+            edited_holding=held,
         )
+
+    def required(self) -> OrderedSet[str]:
+        return self.symbols.keys() - self.cached.keys()
+
+    def resolve(self, documents: OrderedMapping[str, Source]) -> Resolution:
+        held = self.edited_holding | FrozenOrderedDict(
+            (path, _holding(source, classes=self.classes))
+            for path, source in documents.items()
+            if path not in self.edited_holding
+        )
+        context = Context(
+            classes=self.classes,
+            other_shared=FrozenOrderedSet(_shared(self.symbols)) - self.classes,
+            holding=_held(self.cached, edited=held),
+            implementations=self.current.implementations,
+        )
+        supplied = self.cached | FrozenOrderedDict(
+            (path, context.facts(source, symbols=symbols, holding=local))
+            for path, source in documents.items()
+            if (symbols := self.symbols.get(path)) is not None
+            and (local := held.get(path)) is not None
+        )
+        facts = FrozenOrderedDict(in_path_order(self.symbols.keys(), supplied))
         scope = Scope(
-            symbols=current,
+            symbols=self.current,
             types=combined_types(
                 FrozenList(fact.types for fact in facts.values())
             ),
         )
-        return cls(
+        return Resolution(
             facts=facts,
             context=context,
             scope=scope,
-            changed=_changes(prior, scope) if previous else FrozenOrderedSet(),
+            changed=_changes(self.prior, scope),
             relations=FrozenOrderedSet(
                 _changed(
-                    _relations(prior.symbols.implementations),
-                    _relations(current.implementations),
+                    _relations(self.prior.symbols.implementations),
+                    _relations(self.current.implementations),
                 )
             ),
         )

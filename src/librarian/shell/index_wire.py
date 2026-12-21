@@ -2,7 +2,7 @@ from dataclasses import replace
 from typing import Final, final
 
 from pydantic import TypeAdapter, ValidationError
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList
 from std.record import record
 from std.result import Ok, catching
 lazy from std.collections import OrderedSequence
@@ -24,13 +24,10 @@ from librarian.core.implicit import (
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
-    DocumentVersion,
-    IndexDocuments,
     IndexManifest,
     IndexUpdate,
     Snapshot,
     SnapshotRef,
-    SnapshotVersion,
 )
 from librarian.core.symbols import Span
 from librarian.shell.history_objects import HistoryError, Object
@@ -275,26 +272,6 @@ def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
 class StoredMeta:
     meta: IndexManifest
     snapshots: FrozenList[Object]
-
-    def documents(
-        self, versions: OrderedSequence[DocumentVersion]
-    ) -> IndexDocuments:
-        loaded = FrozenList(
-            SnapshotVersion(
-                snapshot=SNAPSHOT.validate_json(node.data).snapshot,
-                digest=node.id,
-            )
-            for node in self.snapshots
-        )
-        return IndexDocuments(
-            versions=FrozenList(versions),
-            meta=self.meta.with_files(
-                FrozenList(version.snapshot for version in loaded)
-            ),
-            snapshots=FrozenOrderedDict(
-                (str(version.snapshot.path), version) for version in loaded
-            ),
-        )
 
 
 type WireDependencies = Listed[WireDependencyIndex]

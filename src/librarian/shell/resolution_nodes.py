@@ -22,21 +22,28 @@ from librarian.core.resolution import (
     Facts,
     Owners,
     Resolution,
+    SharedScope,
     Source,
     answered,
+    in_path_order,
     questions,
     scope_for,
 )
 from librarian.core.scip import (
     IndexContents,
-    IndexDocuments,
     ScipPath,
     resolved_edges,
 )
+from librarian.core.tree import DEPENDENCIES, SEPARATOR
 from librarian.shell.history_objects import Object
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.scip import Query, Use
+lazy from librarian.core.scip import Query, Snapshot, Use
 lazy from librarian.shell.history_objects import Store
+lazy from librarian.shell.index_inputs import (
+    DocumentBlob,
+    Documents,
+    IndexDocuments,
+)
 
 type Links = FrozenOrderedDict[str, FrozenOrderedSet[str]]
 type Definitions = FrozenList[tuple[Owners, Digest]]
@@ -104,6 +111,7 @@ class _Directory:
 class _Input:
     document: Digest | None
     snapshot: Digest | None
+    prefix: str = ""
 
 
 @final
@@ -121,6 +129,16 @@ class _Graph:
         if stamp is not None and (root := store.target(f"analysis/4/{stamp}")):
             return GRAPH.validate_json(store.read(root))
         return cls()
+
+    def document_paths(self) -> OrderedMapping[tuple[str, Digest], str]:
+        return FrozenOrderedDict(
+            ((item.prefix, item.document), path)
+            for path, item in self.inputs.items()
+            if item.document is not None
+            and (
+                item.prefix or not path.startswith(f"{DEPENDENCIES}{SEPARATOR}")
+            )
+        )
 
     def ordered_like(self, paths: OrderedSet[str]) -> bool:
         previous = self.inputs.keys()
@@ -151,51 +169,94 @@ CONTEXT: Final = TypeAdapter(Context)
 @final
 @record
 class _Inputs:
-    documents: FrozenOrderedDict[str, Source]
-    inputs: FrozenOrderedDict[str, _Input]
+    fingerprints: FrozenOrderedDict[str, _Input]
+    versions: FrozenOrderedDict[str, DocumentBlob]
+    decoded: Documents
+    documents: FrozenOrderedDict[str, Source] = FrozenOrderedDict()
 
     @classmethod
-    def of(cls, source: IndexDocuments) -> _Inputs | None:
+    def of(
+        cls, source: IndexDocuments, *, graph: _Graph
+    ) -> _Inputs | IndexContents:
+        known = graph.document_paths()
+        decoded = source.documents(
+            FrozenList(
+                version
+                for version in source.versions
+                if (version.prefix, version.node.id) not in known
+            )
+        )
         versions = FrozenOrderedDict(
-            (str(version.document.relative_path), version)
+            (
+                path
+                if (path := known.get((version.prefix, version.node.id)))
+                is not None
+                else version.path(decoded),
+                version,
+            )
             for version in source.versions
         )
-        snapshots = source.snapshots
+        snapshots = source.meta.snapshots()
         if len(versions) != len(source.versions) or len(snapshots) != len(
             source.meta.files
         ):
-            return None
-        if not all(map(source.covers, source.meta.files)):
-            return None
+            return source.contents(known=decoded)
         paths = FrozenOrderedSet(chain(versions, snapshots))
         return cls(
-            documents=FrozenOrderedDict(
+            versions=versions,
+            decoded=decoded,
+            fingerprints=FrozenOrderedDict(
                 (
                     path,
-                    Source(
-                        doc=version.document
-                        if (version := versions.get(path)) is not None
+                    _Input(
+                        document=item.node.id
+                        if (item := versions.get(path)) is not None
                         else None,
-                        snapshot=snap.snapshot
-                        if (snap := snapshots.get(path)) is not None
+                        prefix=item.prefix if item is not None else "",
+                        snapshot=ref.digest
+                        if (ref := snapshots.get(path)) is not None
                         else None,
                     ),
                 )
                 for path in paths
             ),
-            inputs=FrozenOrderedDict(
-                (
-                    path,
-                    _Input(
-                        document=item.digest
-                        if (item := versions.get(path)) is not None
-                        else None,
-                        snapshot=versioned.digest
-                        if (versioned := snapshots.get(path)) is not None
-                        else None,
-                    ),
-                )
-                for path in paths
+        )
+
+    def load(
+        self, source: IndexDocuments, *, paths: OrderedSet[str]
+    ) -> _Inputs:
+        needed = (self.fingerprints.keys() & paths) - self.documents.keys()
+        if not needed:
+            return self
+        decoded = source.documents(
+            FrozenList(
+                version
+                for path in needed
+                if (version := self.versions.get(path)) is not None
+            ),
+            known=self.decoded,
+        )
+        loaded = FrozenOrderedDict(
+            (
+                path,
+                Source(
+                    doc=version.mounted(decoded)
+                    if (version := self.versions.get(path)) is not None
+                    else None,
+                    snapshot=source.snapshot(pair.snapshot)
+                    if pair.snapshot is not None
+                    else None,
+                ),
+            )
+            for path, pair in self.fingerprints.items()
+            if path in needed
+        )
+        documents = self.documents | loaded
+        return replace(
+            self,
+            decoded=decoded,
+            documents=FrozenOrderedDict(
+                in_path_order(self.fingerprints.keys(), documents)
             ),
         )
 
@@ -214,41 +275,6 @@ def _partition(read: tuple[str, str]) -> str:
 class _Previous:
     graph: _Graph
     facts: FrozenOrderedDict[str, Facts]
-
-    @classmethod
-    def of(
-        cls,
-        store: Store,
-        *,
-        graph: _Graph,
-        inputs: _Inputs,
-        edited: OrderedSet[str],
-    ) -> tuple[_Previous, Resolution]:
-        paths = inputs.inputs.keys()
-        touched = edited | (graph.inputs.keys() - paths)
-        facts = FrozenOrderedDict(graph.read(store, paths=touched))
-        if (
-            graph.context is not None
-            and graph.ordered_like(paths)
-            and (
-                local := Resolution.local(
-                    FrozenOrderedDict(
-                        (path, source)
-                        for path, source in inputs.documents.items()
-                        if path in edited
-                    ),
-                    previous=facts,
-                    context=CONTEXT.validate_json(store.read(graph.context)),
-                )
-            )
-        ):
-            return cls(graph=graph, facts=facts), local
-        all_facts = FrozenOrderedDict(
-            graph.read(store, paths=graph.facts.keys(), known=facts)
-        )
-        return cls(graph=graph, facts=all_facts), Resolution.of(
-            inputs.documents, previous=all_facts, edited=edited
-        )
 
     def answers(self, store: Store, *, path: str) -> _Saved:
         if not (node := self.graph.definitions.get(path)):
@@ -401,18 +427,92 @@ class _Refresh:
     inputs: _Inputs
     previous: _Previous
     resolution: Resolution
-    files: FrozenOrderedDict[ScipPath, _File]
+    files: FrozenOrderedDict[ScipPath, _File] = FrozenOrderedDict()
+
+    @classmethod
+    def of(
+        cls,
+        store: Store,
+        source: IndexDocuments,
+        *,
+        graph: _Graph,
+        inputs: _Inputs,
+        edited: OrderedSet[str],
+    ) -> _Refresh:
+        paths = inputs.fingerprints.keys()
+        touched = edited | (graph.inputs.keys() - paths)
+        facts = FrozenOrderedDict(graph.read(store, paths=touched))
+        changed = inputs.load(source, paths=edited)
+        if (
+            graph.context is not None
+            and graph.ordered_like(paths)
+            and (
+                local := Resolution.local(
+                    changed.documents,
+                    previous=facts,
+                    context=CONTEXT.validate_json(store.read(graph.context)),
+                )
+            )
+        ):
+            return cls(
+                inputs=changed,
+                previous=_Previous(graph=graph, facts=facts),
+                resolution=local,
+            )
+        all_facts = FrozenOrderedDict(
+            graph.read(store, paths=graph.facts.keys(), known=facts)
+        )
+        shared = SharedScope.of(
+            paths, previous=all_facts, edited=changed.documents
+        )
+        required = changed.load(source, paths=shared.required())
+        return cls(
+            inputs=required,
+            previous=_Previous(graph=graph, facts=all_facts),
+            resolution=shared.resolve(required.documents),
+        )
+
+    def selected(
+        self,
+        store: Store,
+        source: IndexDocuments,
+        *,
+        edited: OrderedSet[str],
+    ) -> _Refresh:
+        selected = (
+            edited
+            | self.resolution.relations
+            | FrozenOrderedSet(
+                self.previous.graph.readers.paths(
+                    store, names=self.resolution.changed
+                )
+            )
+        )
+        loaded = self.inputs.load(source, paths=selected)
+        files = FrozenOrderedDict(
+            (
+                ScipPath(path),
+                _File.of(
+                    document,
+                    previous=self.previous.answers(store, path=path),
+                    resolution=self.resolution,
+                ),
+            )
+            for path, document in loaded.documents.items()
+            if path in selected
+        )
+        return replace(self, inputs=loaded, files=files)
 
     def complete(self, store: Store) -> _Refresh:
-        if len(self.resolution.facts) == len(self.inputs.documents):
+        if len(self.resolution.facts) == len(self.inputs.fingerprints):
             return self
         steps = accumulate(
-            range(len(self.inputs.documents) + 1),
+            range(len(self.inputs.fingerprints) + 1),
             partial(self._expand, store=store),
             initial=_Step(
                 facts=self.resolution.facts,
                 files=self.files,
-                remaining=self.inputs.documents.keys()
+                remaining=self.inputs.fingerprints.keys()
                 - self.resolution.facts.keys(),
             ),
         )
@@ -437,9 +537,7 @@ class _Refresh:
             self.previous.graph.read(store, paths=required)
         )
         facts = FrozenOrderedDict(
-            (path, fact)
-            for path in self.inputs.documents
-            if (fact := known.get(path)) is not None
+            in_path_order(self.inputs.fingerprints.keys(), known)
         )
         resolution = replace(self.resolution, scope=scope_for(facts))
         return _Step(
@@ -461,7 +559,7 @@ class _Refresh:
         for path, file in self.files.items():
             yield from _reads(path, answers=file.prior.values)
         for removed in (
-            self.previous.graph.inputs.keys() - self.inputs.inputs.keys()
+            self.previous.graph.inputs.keys() - self.inputs.fingerprints.keys()
         ):
             prior = self.previous.answers(store, path=removed)
             yield from _reads(removed, answers=prior.values)
@@ -492,17 +590,19 @@ class _Refresh:
             ),
         )
 
+    def snapshots(self, source: IndexDocuments) -> Iterator[Snapshot]:
+        for ref in source.meta.files:
+            path = str(ref.path)
+            if path not in self.files:
+                continue
+            document = self.inputs.documents.get(path)
+            if document is not None and document.snapshot is not None:
+                yield document.snapshot
+
     def contents(self, source: IndexDocuments) -> IndexContents:
         implementations = self.resolution.context.implementations
         return IndexContents(
-            meta=replace(
-                source.meta,
-                files=FrozenList(
-                    snap
-                    for snap in source.meta.files
-                    if str(snap.path) in self.files
-                ),
-            ),
+            meta=source.meta.with_files(FrozenList(self.snapshots(source))),
             edges=FrozenList(
                 resolved_edges(
                     chain(
@@ -535,10 +635,12 @@ class _Refresh:
         providers = self.providers(store)
         context = Object.of(CONTEXT.dump_json(self.resolution.context))
         graph = _Graph(
-            inputs=self.inputs.inputs,
+            inputs=self.inputs.fingerprints,
             facts=FrozenOrderedDict(
                 _updated(
-                    prior.facts, changed=facts, paths=self.inputs.inputs.keys()
+                    prior.facts,
+                    changed=facts,
+                    paths=self.inputs.fingerprints.keys(),
                 )
             ),
             definitions=FrozenOrderedDict(
@@ -547,7 +649,7 @@ class _Refresh:
                     changed=FrozenOrderedDict(
                         (path, file.node) for path, file in stored.items()
                     ),
-                    paths=self.inputs.inputs.keys(),
+                    paths=self.inputs.fingerprints.keys(),
                 )
             ),
             readers=_Directory(parts=readers.parts),
@@ -594,36 +696,17 @@ def _updated(
 def analyze(
     store: Store, source: IndexDocuments, *, previous: str | None
 ) -> Analysis:
-    inputs = _Inputs.of(source)
-    if inputs is None:
-        return Analysis(contents=source.contents())
     graph = _Graph.load(store, stamp=previous)
+    inputs = _Inputs.of(source, graph=graph)
+    if isinstance(inputs, IndexContents):
+        return Analysis(contents=inputs)
     edited = FrozenOrderedSet(
         path
-        for path, key in inputs.inputs.items()
+        for path, key in inputs.fingerprints.items()
         if graph.inputs.get(path) != key
     )
-    prior, resolution = _Previous.of(
-        store, graph=graph, inputs=inputs, edited=edited
+    refresh = _Refresh.of(
+        store, source, graph=graph, inputs=inputs, edited=edited
     )
-    selected = (
-        edited
-        | resolution.relations
-        | FrozenOrderedSet(graph.readers.paths(store, names=resolution.changed))
-    )
-    files = FrozenOrderedDict(
-        (
-            ScipPath(path),
-            _File.of(
-                document,
-                previous=prior.answers(store, path=path),
-                resolution=resolution,
-            ),
-        )
-        for path, document in inputs.documents.items()
-        if path in selected
-    )
-    refresh = _Refresh(
-        inputs=inputs, previous=prior, resolution=resolution, files=files
-    )
-    return refresh.complete(store).analysis(source, store=store)
+    selected = refresh.selected(store, source, edited=edited)
+    return selected.complete(store).analysis(source, store=store)

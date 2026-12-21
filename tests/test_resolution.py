@@ -3,14 +3,17 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSequence
 
-from librarian.core.scip import IndexDocuments, IndexMeta, index_meta
+from librarian.core.scip import IndexMeta, index_meta
 from librarian.shell.graph_nodes import index_for
+from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
 from librarian.shell.infrastructure.graph import SQLiteHistory
-from librarian.shell.infrastructure.index import document_versions
+from librarian.shell.infrastructure.index import IndexPart, index_documents
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.resolution_nodes import GRAPH
+from tests.fakes import CallLog, call
 from tests.scip_fixtures import field_bytes, index, symbol_info
 from tests.support import entry, symbol
 from tests.test_scip_edges import (
@@ -24,7 +27,11 @@ from tests.test_scip_edges import (
     document,
     occurrence,
 )
+lazy from librarian.core.digests import Digest
+lazy from librarian.core.scip import Snapshot
 lazy from librarian.shell.graph_nodes import Resolved
+lazy from librarian.shell.history_objects import Object
+lazy from librarian.shell.index_inputs import Documents
 
 OTHER: Final = document("other.py", occurrence("local 0", 0, 4, 8, DEFINITION))
 UNRELATED: Final = ("other.py", BASE_SOURCE)
@@ -35,14 +42,35 @@ def _stored(meta: IndexMeta) -> StoredMeta:
     return StoredMeta(meta=encoded.manifest, snapshots=encoded.additions)
 
 
-def _source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
+def _part(
+    data: bytes, *sources: tuple[str, bytes], prefix: str = ""
+) -> IndexPart:
     meta = index_meta(
         None,
         commands=FrozenList(),
         sources=FrozenOrderedDict(sources),
         data=data,
     )
-    return _stored(meta).documents(FrozenList(document_versions(data)))
+    return IndexPart(data=data, stored=_stored(meta), prefix=prefix)
+
+
+def _source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
+    return index_documents(_part(data, *sources))
+
+
+def _observed(source: IndexDocuments, *, log: CallLog) -> IndexDocuments:
+    def read(nodes: OrderedSequence[Object]) -> Documents:
+        found = source.read(nodes)
+        for doc in found.values():
+            log.add("document", doc.relative_path)
+        return found
+
+    def snapshot(key: Digest) -> Snapshot:
+        found = source.snapshot(key)
+        log.add("snapshot", str(found.path))
+        return found
+
+    return replace(source, read=read, snapshot=snapshot)
 
 
 def _refresh(
@@ -51,6 +79,7 @@ def _refresh(
     *,
     after: IndexDocuments,
     unread: str | None = None,
+    log: CallLog | None = None,
 ) -> Resolved:
     tmp_path.mkdir(exist_ok=True)
     database = tmp_path / "nodes.db"
@@ -59,7 +88,7 @@ def _refresh(
         return before
 
     def edited() -> IndexDocuments:
-        return after
+        return _observed(after, log=log) if log is not None else after
 
     with connect(database) as db:
         _ = index_for(
@@ -119,7 +148,14 @@ def test_a_changed_definition_owner_redirects_a_caller_with_the_same_scip_bytes(
         ("b.py", BASE_SOURCE.replace(b"base", b"cost")),
         UNRELATED,
     )
-    updated = _refresh(tmp_path, _source(data, *SOURCES), after=moved)
+    log = CallLog()
+    updated = _refresh(tmp_path, _source(data, *SOURCES), after=moved, log=log)
+    assert log.calls == FrozenList((
+        call("document", "b.py"),
+        call("snapshot", "b.py"),
+        call("document", "a.py"),
+        call("snapshot", "a.py"),
+    ))
     assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
         "a.py",
         "b.py",
@@ -133,29 +169,23 @@ def test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip(
     tmp_path: Path,
 ) -> None:
     before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
+    original = before.contents().meta
     meta = replace(
-        before.meta,
+        original,
         files=FrozenList(
             replace(snap, imports=FrozenList((5,)))
             if str(snap.path) == "a.py"
             else snap
-            for snap in before.meta.files
+            for snap in original.files
         ),
     )
-    after = _stored(meta).documents(before.versions)
+    after = index_documents(
+        IndexPart(data=index(CALLER, PROVIDER, OTHER), stored=_stored(meta))
+    )
     assert before.contents().edges
     assert not after.contents().edges
     updated = _refresh(tmp_path, before, after=after, unread="other.py")
     assert FrozenList(updated.loaded) == ("a.py",)
-
-
-def test_missing_snapshot_versions_force_a_fresh_resolution(
-    tmp_path: Path,
-) -> None:
-    before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
-    after = replace(before, snapshots=FrozenOrderedDict())
-    updated = _refresh(tmp_path, before, after=after)
-    assert updated.loaded.keys() == updated.index.files.keys()
 
 
 def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_users(
@@ -167,9 +197,13 @@ def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_us
         index(document("a.py"), PROVIDER, sibling, OTHER), *sources
     )
     after = _source(index(CALLER, PROVIDER, sibling, OTHER), *sources)
-    assert FrozenList(_refresh(tmp_path, before, after=after).loaded) == (
-        "a.py",
-    )
+    log = CallLog()
+    updated = _refresh(tmp_path, before, after=after, log=log)
+    assert FrozenList(updated.loaded) == ("a.py",)
+    assert log.calls == FrozenList((
+        call("document", "a.py"),
+        call("snapshot", "a.py"),
+    ))
 
 
 def test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers(
@@ -295,7 +329,12 @@ def test_reordered_competing_providers_rebind_the_caller(
     first = _source(index(CALLER, PROVIDER, duplicate), *sources)
     second = _source(index(CALLER, duplicate, PROVIDER), *sources)
     assert first.contents().edges != second.contents().edges
-    _ = _refresh(tmp_path, first, after=second)
+    log = CallLog()
+    _ = _refresh(tmp_path, first, after=second, log=log)
+    assert log.calls == FrozenList((
+        call("document", "a.py"),
+        call("snapshot", "a.py"),
+    ))
 
 
 def test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited(
@@ -323,6 +362,21 @@ def test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited(
         symbol("c.py::base"),
     )
     _ = _refresh(tmp_path, before, after=after, unread="other.py")
+
+
+def test_an_identical_document_keeps_each_mount_distinct(
+    tmp_path: Path,
+) -> None:
+    data = index(PROVIDER)
+    local = _part(data, ("b.py", BASE_SOURCE))
+    mounted = _part(data, ("@deps/lib/b.py", BASE_SOURCE), prefix="@deps/lib/")
+    before = index_documents(local, mounted=FrozenList((mounted,)))
+    after = index_documents(local)
+    log = CallLog()
+    updated = _refresh(tmp_path, before, after=after, log=log)
+    assert FrozenList(updated.index.files) == ("b.py",)
+    assert not updated.loaded
+    assert not log.calls
 
 
 def test_duplicate_documents_resolve_together(tmp_path: Path) -> None:

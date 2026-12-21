@@ -15,19 +15,19 @@ from librarian.core.languages import parser_for
 from librarian.core.resync import SyncedFilePath
 from librarian.core.scip import (
     IndexContents,
-    IndexDocuments,
     indexed_grammars,
     indexed_hashes,
 )
 from librarian.core.sync import parsed
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.history_objects import Object, Update
+from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.resolution_nodes import Analysis, analyze
 from librarian.shell.wire import WireSymbol, wire_symbol
 lazy from librarian.core.imports import ImportUsers
-lazy from librarian.core.scip import IndexInput
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.shell.history_objects import Store
+lazy from librarian.shell.index_inputs import IndexInput
 
 SYMBOL: Final = TypeAdapter[WireSymbol](WireSymbol)
 
