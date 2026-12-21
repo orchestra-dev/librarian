@@ -195,7 +195,7 @@ def test_librarian_keys_change_only_inside_their_supports(
     assert not unchanged
 
 
-def _billing_key(root: Path) -> str:
+def _billing_key(root: Path, *, test_path: str) -> str:
     application = Librarian.at(root, environment=FrozenOrderedDict[str, str]())
     assert application is not None
     keys = Keys.opened(application)
@@ -204,7 +204,7 @@ def _billing_key(root: Path) -> str:
     assert symbol("rates.py::Rate.cents") in FrozenOrderedSet(
         edge.dst for edge in graph.uses.get(symbol("billing.py::bill"), ())
     )
-    test = entry(graph.by_id, symbol("test_billing.py::test_bill"))
+    test = entry(graph.by_id, symbol(f"{test_path}::test_bill"))
     unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
     key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
@@ -212,11 +212,18 @@ def _billing_key(root: Path) -> str:
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize(
+    ("manifest", "test_path", "library"),
+    FrozenList((
+        ("pyproject.toml", "test_billing.py", "lib"),
+        ("part/pyproject.toml", "part/test_billing.py", "../lib"),
+    )),
+)
 def test_the_static_key_follows_a_method_returned_through_a_declared_root(
-    tmp_path: Path,
+    tmp_path: Path, manifest: str, test_path: str, library: str
 ) -> None:
     write_file(
-        tmp_path, "pyproject.toml", '[tool.pytest]\npythonpath = ["lib"]\n'
+        tmp_path, manifest, f'[tool.pytest]\npythonpath = ["{library}"]\n'
     )
     write_file(
         tmp_path,
@@ -230,7 +237,7 @@ def test_the_static_key_follows_a_method_returned_through_a_declared_root(
     )
     write_file(
         tmp_path,
-        "test_billing.py",
+        test_path,
         "from billing import bill\n\ndef test_bill() -> None:\n    assert bill() == 4\n",
     )
     method = "class Rate:\n    def cents(self) -> int:\n        return 4\n"
@@ -239,8 +246,8 @@ def test_the_static_key_follows_a_method_returned_through_a_declared_root(
     init(tmp_path)
     stage(tmp_path)
     commit(tmp_path, "billing")
-    initial = _billing_key(tmp_path)
+    initial = _billing_key(tmp_path, test_path=test_path)
     _ = rates.write_text(method.replace("return 4", "return 9"))
-    assert _billing_key(tmp_path) != initial
+    assert _billing_key(tmp_path, test_path=test_path) != initial
     _ = rates.write_text(method)
-    assert _billing_key(tmp_path) == initial
+    assert _billing_key(tmp_path, test_path=test_path) == initial

@@ -7,7 +7,7 @@ from std.record import record
 from librarian.core.hermetic import RunnerProfile
 from librarian.core.probes import NO_NAMES, NO_SCANS
 lazy from librarian.core.hermetic import ExecutionProfile
-lazy from librarian.core.keys import Invocation, Part, Version
+lazy from librarian.core.keys import Invocation, Key, Part, Version
 lazy from librarian.core.probes import Scan
 lazy from librarian.core.selection import Settings
 lazy from librarian.core.symbols import Symbol, SymbolId
@@ -42,6 +42,7 @@ class RuleCode:
 @record
 class RuleTool:
     id: RuleId
+    arguments: FrozenList[str] = FrozenList[str]()
 
 
 type RuleEntry = RuleFile | RuleCode | RuleTool
@@ -58,8 +59,20 @@ type Rule = RuleEntry | RuleGroup
 
 @final
 @record
+class Included:
+    paths: FrozenOrderedSet[RepoPath]
+
+
+@final
+@record
+class Projection:
+    digest: Key
+
+
+@final
+@record
 class Local:
-    pass
+    inputs: Included | Projection | None = None
 
 
 @final
