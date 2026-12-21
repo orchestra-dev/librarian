@@ -1279,3 +1279,65 @@ def test_other():
     keys = _keys(worktree)
     assert "basket" in str(_test_key(keys, TEST_IMPORT))
     assert isinstance(_test_key(keys, TEST_OTHER), str)
+
+
+@pytest.mark.parametrize(
+    ("file", "source"),
+    FrozenList((
+        ("part/pytest.ini", "[pytest]\npythonpath = ../shared\n"),
+        ("part/pytest.ini", "[pytest]\npythonpath = ../part/../shared\n"),
+        ("part/pytest.toml", '[pytest]\npythonpath = ["../shared"]\n'),
+        ("part/pyproject.toml", '[tool.pytest]\npythonpath = ["../shared"]\n'),
+        (
+            "part/pyproject.toml",
+            '[tool.pytest.ini_options]\npythonpath = "../shared"\n',
+        ),
+    )),
+)
+def test_a_package_can_import_from_a_tracked_sibling(
+    file: str, source: str
+) -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            (file, source),
+            ("shared/basket.py", "def rate(): return 4\n"),
+            ("shared/billing.py", BILLING_IMPORT),
+            ("part/test_billing.py", BILLING_TESTS),
+        )),
+    )
+    before = _keys(worktree)
+    assert before.session.collection.python_roots == (repo_path("shared"),)
+    billing = f"part/{TEST_IMPORT}"
+    key = _test_key(before, billing)
+    assert isinstance(key, str)
+    worktree.write("billing.py", b"def bill(): return 9\n")
+    worktree.stage()
+    after = _refreshed(before)
+    assert "billing" in str(_test_key(after, billing))
+    assert _test_key(after, billing) == _test_key(_keys(worktree), billing)
+
+
+@pytest.mark.parametrize(
+    "path",
+    FrozenList((
+        "../../shared",
+        "/shared",
+        "D:/shared",
+        "../missing",
+        "missing/../../shared",
+        "pytest.ini/../../shared",
+        "../shared/basket.py/..",
+    )),
+)
+def test_a_package_cannot_name_an_outside_or_untracked_python_root(
+    path: str,
+) -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            ("part/pytest.ini", f"[pytest]\npythonpath = {path}\n"),
+            ("shared/basket.py", ""),
+        )),
+    )
+    assert isinstance(_librarian(worktree).keys(), Miscollected)

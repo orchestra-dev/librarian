@@ -63,6 +63,7 @@ from librarian.core.selection import (
     all_symbols,
     conftests,
     enclosing,
+    files_of,
     package_inits,
     probed_inits,
     select,
@@ -83,12 +84,14 @@ from librarian.core.tree import (
 from librarian.core.units import (
     Check,
     Composed,
+    Included,
     InFile,
     InPart,
     Interface,
     Local,
     Mutant,
     NamedTest,
+    Projection,
     Recorded,
     RuleCode,
     RuleFile,
@@ -161,7 +164,65 @@ def _under(
             return found
 
 
+def _included(
+    inputs: Included, *, snapshot: Snapshot
+) -> OrderedSequence[Read] | Untracked:
+    tree = snapshot.tree
+    files = FrozenOrderedSet(
+        file
+        for path in inputs.paths
+        if (node := tree.nodes.get(path)) is not None
+        for file in (
+            (node,)
+            if isinstance(node, File)
+            else files_of(
+                select(Under(directory=node), tree=tree, graph=snapshot.graph)
+            )
+        )
+    )
+    missing = next(
+        (path for path in inputs.paths if path not in tree.nodes),
+        None,
+    )
+    if missing is not None:
+        return Untracked(path=missing)
+    if absent := next(
+        (file.path for file in files if file.path not in snapshot.files), None
+    ):
+        return Untracked(path=absent)
+    return FrozenList(
+        Read(selection=Exactly(file=file), aspect=Aspect.BODY) for file in files
+    )
+
+
 def _local(
+    unit: Unit, *, local: Local, snapshot: Snapshot
+) -> OrderedSequence[Read] | Unsupported | Untracked | NotADirectory:
+    match unit.subject:
+        case InPart(part=part):
+            match snapshot.tree.directory(part.path):
+                case Directory():
+                    pass
+                case absent:
+                    return absent
+        case _:
+            pass
+    match local.inputs:
+        case Included(paths=paths) as inputs if paths and isinstance(
+            unit.subject, InPart | Whole
+        ):
+            return _included(inputs, snapshot=snapshot)
+        case Projection(digest=digest) if digest and isinstance(
+            unit.subject, InPart | Whole
+        ):
+            return FrozenList()
+        case None:
+            return _subject_reads(unit.subject, tree=snapshot.tree)
+        case _:
+            return Unsupported(reach=local, subject=unit.subject)
+
+
+def _subject_reads(
     subject: Subject, *, tree: FileTree
 ) -> FrozenList[Read] | Unsupported | Untracked | NotADirectory:
     match subject:
@@ -330,11 +391,11 @@ type Unreached = Unsupported | Untracked | NotADirectory
 
 def _reached(
     unit: Unit, *, reach: Reach
-) -> FrozenList[Read | Lookup] | Unreached:
+) -> OrderedSequence[Read | Lookup] | Unreached:
     snapshot = reach.snapshot
     match kind := unit.check.reach:
         case Local():
-            return _local(unit.subject, tree=snapshot.tree)
+            return _local(unit, local=kind, snapshot=snapshot)
         case Interface():
             return _interface(unit.subject, tree=snapshot.tree)
         case Recorded():
@@ -370,6 +431,26 @@ def _declared(tool: Tool, *, subject: Subject) -> FrozenList[Lookup]:
     ))
 
 
+def _probes(
+    unit: Unit, *, reached: OrderedSequence[Read | Lookup]
+) -> OrderedSet[Lookup]:
+    match unit.check.reach:
+        case Local(inputs=Included()):
+            return FrozenOrderedSet(
+                lookup
+                for item in reached
+                if isinstance(item, Read)
+                and isinstance(item.selection, Exactly)
+                for lookup in _declared(
+                    unit.check.tool, subject=InFile(file=item.selection.file)
+                )
+            )
+        case _:
+            return FrozenOrderedSet(
+                _declared(unit.check.tool, subject=unit.subject)
+            )
+
+
 def unit_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unreached:
@@ -381,7 +462,7 @@ def unit_reads(
             return FrozenList((
                 *_check_reads(unit.check, tree=snapshot.tree),
                 *reached,
-                *_declared(unit.check.tool, subject=unit.subject),
+                *_probes(unit, reached=reached),
             ))
 
 
@@ -714,9 +795,6 @@ def _checked_reads(
     unit: Unit, *, reach: Reach
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
-    always = always_runs(unit.subject, declarations=snapshot.declarations)
-    if always is not None:
-        return always
     profile = _profile_reads(unit.check, snapshot=snapshot)
     if isinstance(profile, AlwaysRuns):
         return profile
@@ -724,7 +802,10 @@ def _checked_reads(
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
         case found:
-            reads = FrozenList(each for each in found if isinstance(each, Read))
+            selected = FrozenList((*found, *profile))
+            reads = FrozenList(
+                each for each in selected if isinstance(each, Read)
+            )
             missing = (
                 _unavailable(unit, snapshot=snapshot)
                 or _unknown(reads, graph=snapshot.graph)
@@ -732,11 +813,7 @@ def _checked_reads(
                 or _unindexed(reads, reach=reach)
                 or _uncertain(unit, reads=found, snapshot=snapshot)
             )
-            return (
-                missing
-                if missing is not None
-                else FrozenList((*found, *profile))
-            )
+            return missing if missing is not None else selected
 
 
 @final
@@ -780,9 +857,23 @@ def _keyed(
 @final
 @record
 class ReadPlan:
+    declared: FrozenOrderedDict[Unit, AlwaysRuns]
     found: FrozenOrderedDict[Unit, FrozenList[Read | Lookup] | Unkeyable]
     covered: FrozenOrderedDict[Unit, FrozenList[Unit]]
     scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
+
+    def eligible(
+        self, fingerprints: OrderedMapping[Unit, UnitKey]
+    ) -> FrozenOrderedDict[Unit, UnitKey]:
+        static = FrozenOrderedDict.of(fingerprints)
+        if not self.declared:
+            return static
+        withheld = FrozenOrderedDict(
+            (unit, reason)
+            for unit, reason in self.declared.items()
+            if isinstance(fingerprints.get(unit), str)
+        )
+        return static | withheld
 
     def reads(self) -> Iterator[Read | Lookup]:
         yield from (
@@ -803,6 +894,7 @@ class Keyed:
     plan: ReadPlan
     digests: FrozenOrderedDict[Read | Lookup, Key]
     tested: FrozenOrderedDict[Unit, UnitKey]
+    fingerprints: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
     versions: ReadVersions = NO_READ_VERSIONS
 
@@ -859,7 +951,24 @@ def read_plan(wanted: OrderedSet[Unit], *, snapshot: Snapshot) -> ReadPlan:
         (unit, _checked_reads(unit, reach=reach))
         for unit in FrozenOrderedSet((*wanted, *tests))
     )
+    declared = FrozenOrderedDict(
+        (unit, reason)
+        for unit in found
+        if (
+            reason := always_runs(
+                unit.subject, declarations=snapshot.declarations
+            )
+        )
+        is not None
+    )
+    parents = FrozenOrderedDict(
+        (unit, reason)
+        for unit, children in covered.items()
+        for child in children
+        if (reason := declared.get(child)) is not None
+    )
     return ReadPlan(
+        declared=declared | parents,
         found=found,
         covered=covered,
         scopes=FrozenOrderedDict(_analyzer_scopes(found, reach=reach)),
@@ -903,29 +1012,31 @@ def keyed_units(
         for test, reads in plan.found.items()
         if test in tests
     )
+    fingerprints = FrozenOrderedDict(
+        (
+            unit,
+            _keyed(
+                unit,
+                found=reads,
+                covering=FrozenList(
+                    key
+                    for each in plan.covered.get(unit, FrozenList())
+                    if (key := tested.get(each)) is not None
+                ),
+                inputs=inputs,
+                key_for=key_for,
+            ),
+        )
+        for unit, reads in plan.found.items()
+        if unit in wanted
+    )
     return Keyed(
         versions=versioned.versions,
         plan=plan,
         digests=digests,
-        tested=tested,
-        keys=FrozenOrderedDict(
-            (
-                unit,
-                _keyed(
-                    unit,
-                    found=reads,
-                    covering=FrozenList(
-                        key
-                        for each in plan.covered.get(unit, FrozenList())
-                        if (key := tested.get(each)) is not None
-                    ),
-                    inputs=inputs,
-                    key_for=key_for,
-                ),
-            )
-            for unit, reads in plan.found.items()
-            if unit in wanted
-        ),
+        tested=plan.eligible(tested),
+        fingerprints=fingerprints,
+        keys=plan.eligible(fingerprints),
     )
 
 

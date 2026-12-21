@@ -14,7 +14,7 @@ from std.collections import (
 )
 from std.record import record, stateful
 
-from librarian.core import keys, mutants, selection, symbols
+from librarian.core import keys, mutants, selection, symbols, verification
 from librarian.core.capabilities import (
     BuildEvidence,
     index_evidence,
@@ -50,7 +50,7 @@ from librarian.core.holds import NO_READ_VERSIONS
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
-from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.core.outcomes import Observed
 from librarian.core.reaches import keyed_units
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree
@@ -320,6 +320,39 @@ class Keys:
     def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
         self.application.outcomes.put(observed)
 
+    def plan(
+        self,
+        requests: OrderedMapping[str, verification.Request],
+        *,
+        part: keys.Part,
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> verification.Plan:
+        profiles = FrozenOrderedSet(enforced)
+        work = verification.targets(requests, part=part, enforced=profiles)
+        keyed = self.keying.key(
+            verification.required(work), snapshot=self.session
+        )
+        resolved = verification.Resolution(
+            part=part,
+            pins=self.session.pins,
+            tree=self.tree,
+            fingerprints=keyed.fingerprints,
+            blocked=FrozenOrderedDict.of(
+                self.analysis.restrictions(keyed, enforced=profiles)
+            ),
+        )
+        return resolved.plan(work, requests=requests)
+
+    def decisions(
+        self, plan: verification.Plan, *, purpose: verification.Purpose
+    ) -> OrderedMapping[str, FrozenList[verification.Decision]]:
+        wanted = FrozenOrderedSet(plan.keys())
+        return verification.decisions(
+            plan,
+            purpose=purpose,
+            noted=self.outcomes(wanted) if wanted else FrozenOrderedDict(),
+        )
+
     def unit_keys(
         self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
     ) -> OrderedMapping[Unit, UnitKey]:
@@ -489,16 +522,7 @@ class PytestRunner:
         self, wanted: Iterable[keys.Key]
     ) -> OrderedMapping[keys.Key, Observed | None]:
         return FrozenOrderedDict(
-            (
-                key,
-                note
-                if (
-                    isinstance(note, Observed)
-                    and isinstance(note.outcome, Passed)
-                    and note.evidence is Evidence.PYTEST_READS
-                )
-                else None,
-            )
+            (key, verification.audited(note))
             for key, note in self.keys.outcomes(wanted).items()
         )
 

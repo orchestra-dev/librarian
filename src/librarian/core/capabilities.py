@@ -278,7 +278,11 @@ def _reads(plan: ReadPlan) -> FrozenList[Read | Lookup] | Unkeyable:
         ),
         None,
     )
-    return refused if refused is not None else FrozenList(plan.reads())
+    return (
+        refused
+        or next(iter(plan.declared.values()), None)
+        or FrozenList(plan.reads())
+    )
 
 
 def _scope(subject: Subject) -> ReuseScope:
@@ -525,20 +529,24 @@ def restrictions(
         if unit not in blocked
         and isinstance(keyed.plan.found.get(unit), FrozenList)
     )
-    return blocked | FrozenOrderedDict(
-        (unit, AlwaysRuns(limits=limits))
-        for unit in candidates
-        if (
-            limits := _limits(
-                unit,
-                commands=commands,
-                enforced=enforced,
-                cargo=None,
-                coverage=_coverage(
-                    _support_paths(unit, plan=keyed.plan),
-                    snapshot=snapshot,
-                    analysis=analysis,
-                ),
+    return (
+        keyed.plan.declared
+        | blocked
+        | FrozenOrderedDict(
+            (unit, AlwaysRuns(limits=limits))
+            for unit in candidates
+            if (
+                limits := _limits(
+                    unit,
+                    commands=commands,
+                    enforced=enforced,
+                    cargo=None,
+                    coverage=_coverage(
+                        _support_paths(unit, plan=keyed.plan),
+                        snapshot=snapshot,
+                        analysis=analysis,
+                    ),
+                )
             )
         )
     )

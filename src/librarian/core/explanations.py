@@ -199,12 +199,14 @@ def _support(
 
 NO_KEYS: Final = Keyed(
     plan=ReadPlan(
+        declared=FrozenOrderedDict(),
         scopes=FrozenOrderedDict(),
         found=FrozenOrderedDict(),
         covered=FrozenOrderedDict(),
     ),
     digests=FrozenOrderedDict(),
     tested=FrozenOrderedDict(),
+    fingerprints=FrozenOrderedDict(),
     keys=FrozenOrderedDict(),
 )
 

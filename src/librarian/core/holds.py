@@ -72,6 +72,7 @@ lazy from librarian.core.units import (
     Check,
     Composed,
     EveryMutation,
+    Included,
     InFile,
     InPart,
     Interface,
@@ -79,6 +80,7 @@ lazy from librarian.core.units import (
     Mutant,
     Mutation,
     NamedTest,
+    Projection,
     Reach,
     Recorded,
     Rule,
@@ -479,6 +481,8 @@ def _rule(rule: Rule) -> FrozenList[str]:
             return FrozenList(("file", str(file.path)))
         case RuleCode(symbol=symbol):
             return FrozenList(("code", str(symbol.id)))
+        case RuleTool(id=rule_id, arguments=arguments) if arguments:
+            return FrozenList(("configured", rule_id, _json(arguments)))
         case RuleTool(id=rule_id):
             return FrozenList(("tool", rule_id))
         case RuleGroup(rules=rules):
@@ -492,6 +496,10 @@ def _rule(rule: Rule) -> FrozenList[str]:
 
 def _reach(reach: Reach) -> str | _UnitCheckDocument:
     match reach:
+        case Local(inputs=Included(paths=paths)):
+            return _json(("included", FrozenList(map(str, paths))))
+        case Local(inputs=Projection(digest=digest)):
+            return _json(("projection", digest))
         case Local():
             return "local"
         case Interface():

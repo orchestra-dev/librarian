@@ -1,0 +1,509 @@
+from dataclasses import field, replace
+from enum import Enum, auto
+from itertools import chain
+from json import dumps
+from typing import NewType, assert_never, final
+lazy from collections.abc import Iterator
+
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    duplicates,
+)
+from std.record import record
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+
+from librarian.core.declarations import AlwaysRuns
+from librarian.core.digests import content_digest
+from librarian.core.holds import unit_key
+from librarian.core.keys import Key
+from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.core.reaches import execution_required
+from librarian.core.tree import NotADirectory, Untracked
+from librarian.core.units import (
+    Included,
+    InFile,
+    InPart,
+    Local,
+    Mutant,
+    NamedTest,
+    RuleGroup,
+    RuleTool,
+    TestCase,
+    Unit,
+)
+lazy from librarian.core.hermetic import RunnerProfile
+lazy from librarian.core.keys import Part, Pins
+lazy from librarian.core.outcomes import Noted, Outcome
+lazy from librarian.core.reaches import UnitKey
+lazy from librarian.core.tree import File, FileTree, RepoPath
+lazy from librarian.core.units import Check, RuleEntry, RuleId
+
+ScopeName = NewType("ScopeName", str)
+
+
+@final
+@record
+class Target:
+    scope: ScopeName
+    unit: Unit
+    tests: FrozenOrderedSet[Unit] = FrozenOrderedSet[Unit]()
+
+
+@final
+@record
+class RuleSelection:
+    definition: RuleEntry
+    arguments: FrozenList[str] = field(default_factory=FrozenList)
+
+
+@final
+@record
+class FileScan:
+    check: Check
+    files: FrozenOrderedSet[File]
+    rules: FrozenOrderedDict[RuleId, RuleSelection]
+
+
+type Request = FileScan | FrozenList[Target]
+type Targets = FrozenOrderedDict[str, FrozenList[Target]]
+
+
+def _entries(rule: RuleId, *, item: RuleSelection) -> Iterator[RuleEntry]:
+    yield RuleTool(id=rule, arguments=item.arguments)
+    yield item.definition
+
+
+def _scan_check(
+    scan: FileScan, *, rules: OrderedMapping[RuleId, RuleSelection]
+) -> Check:
+    check = scan.check
+    match check.rule:
+        case RuleGroup(rules=adapters):
+            base = adapters
+        case single:
+            base = FrozenList((single,))
+    members = FrozenList(
+        entry
+        for name, item in rules.items()
+        for entry in _entries(name, item=item)
+    )
+    return replace(check, rule=RuleGroup(rules=base + members))
+
+
+def rule_scope(rule: str, *, path: RepoPath) -> ScopeName:
+    return ScopeName(f"{rule} {path}")
+
+
+def _grouped(scan: FileScan, *, part: Part) -> Target:
+    paths = FrozenOrderedSet(file.path for file in scan.files)
+    check = _scan_check(scan, rules=scan.rules)
+    return Target(
+        scope=ScopeName(str(part.path) or "."),
+        unit=Unit(
+            check=replace(check, reach=Local(inputs=Included(paths=paths))),
+            subject=InPart(part=part),
+        ),
+    )
+
+
+def _scan(
+    scan: FileScan, *, part: Part, enforced: OrderedSet[RunnerProfile]
+) -> Iterator[Target]:
+    if not scan.files or not scan.rules:
+        return
+    if (
+        scan.check.reach == Local()
+        and execution_required(scan.check, enforced=enforced) is not None
+    ):
+        yield _grouped(scan, part=part)
+        return
+    for name, rule in scan.rules.items():
+        check = _scan_check(scan, rules=FrozenOrderedDict(((name, rule),)))
+        yield from (
+            Target(
+                scope=rule_scope(name, path=file.path),
+                unit=Unit(check=check, subject=InFile(file=file)),
+            )
+            for file in scan.files
+        )
+
+
+def targets(
+    requests: OrderedMapping[str, Request],
+    *,
+    part: Part,
+    enforced: OrderedSet[RunnerProfile],
+) -> Targets:
+    return FrozenOrderedDict(
+        (
+            name,
+            FrozenList(_scan(request, part=part, enforced=enforced))
+            if isinstance(request, FileScan)
+            else request,
+        )
+        for name, request in requests.items()
+    )
+
+
+def required(work: Targets) -> Iterator[Unit]:
+    yield from (
+        unit
+        for target in chain.from_iterable(work.values())
+        for unit in (target.unit, *target.tests)
+    )
+
+
+class Requirement(Enum):
+    TEST_AUDIT = auto()
+    MUTATION_WITNESS = auto()
+    FRESH_SCAN = auto()
+
+
+@final
+@record
+class Planned:
+    scope: ScopeName
+    unit: Unit
+    fingerprint: Key
+    required: AlwaysRuns | Requirement | None
+
+    @property
+    def key(self) -> Key | None:
+        return None if self.required is not None else self.fingerprint
+
+
+@final
+@record
+class Refusal:
+    check: str
+    scope: ScopeName
+    reason: str
+
+
+@final
+@record
+class Plan:
+    part: Part
+    checks: FrozenOrderedDict[str, FrozenList[Planned]]
+    refusals: FrozenList[Refusal] = field(default_factory=FrozenList)
+
+    def keys(self) -> Iterator[Key]:
+        if self.refusals:
+            return
+        yield from (
+            key
+            for work in self.checks.values()
+            for item in work
+            if (key := item.key) is not None
+        )
+
+    def expected(self) -> Iterator[str]:
+        if self.refusals:
+            return
+        yield from (
+            stamp
+            for name, work in self.checks.items()
+            if (stamp := _execution(self.part, name=name, work=work))
+            is not None
+        )
+
+    def completed(self, passed: OrderedSet[tuple[str, str]]) -> Iterator[str]:
+        if self.refusals:
+            return
+        yield from (
+            stamp
+            for name, work in self.checks.items()
+            if all(
+                (name, item.scope) in passed
+                for item in work
+                if item.required is not None
+            )
+            if (stamp := _execution(self.part, name=name, work=work))
+            is not None
+        )
+
+
+def _execution(
+    part: Part, *, name: str, work: OrderedSequence[Planned]
+) -> str | None:
+    covered = FrozenList(
+        (item.scope, item.fingerprint)
+        for item in work
+        if item.required is not None
+    )
+    if not covered:
+        return None
+    document = dumps(
+        ("execution", str(part.path), name, covered), separators=(",", ":")
+    )
+    return content_digest(document.encode())
+
+
+def _required(unit: Unit, *, part: Part) -> Requirement | None:
+    match unit.subject:
+        case Mutant():
+            return Requirement.MUTATION_WITNESS
+        case TestCase(case=None) if (
+            not part.path.parts and unit.check.tool.name == "pytest"
+        ):
+            return None
+        case TestCase() | NamedTest():
+            return Requirement.TEST_AUDIT
+        case _:
+            return None
+
+
+def _reason(found: UnitKey | None) -> str | None:
+    match found:
+        case str():
+            return None
+        case None:
+            return "librarian returned no key"
+        case Untracked(path=path):
+            return f"the snapshot has no file contents for {path}"
+        case NotADirectory(path=path):
+            return f"{path} is not a directory"
+        case _:
+            return str(found)
+
+
+def _fingerprint(unit: Unit, *, key: Key) -> Key:
+    match unit.subject:
+        case TestCase(case=str() as case):
+            return Key(
+                content_digest(
+                    dumps((key, case), separators=(",", ":")).encode()
+                )
+            )
+        case _:
+            return key
+
+
+def _invalid(target: Target) -> str | None:
+    if target.tests and not isinstance(target.unit.subject, Mutant):
+        return "only a mutation can declare additional covering tests"
+    if any(
+        not isinstance(test.subject, TestCase | NamedTest)
+        for test in target.tests
+    ):
+        return "a mutation's covering units must be tests"
+    return None
+
+
+@final
+@record
+class Resolution:
+    part: Part
+    pins: Pins
+    tree: FileTree
+    fingerprints: FrozenOrderedDict[Unit, UnitKey]
+    blocked: FrozenOrderedDict[Unit, AlwaysRuns]
+
+    def _item(self, target: Target, *, name: str) -> Planned | Refusal:
+        unit = target.unit
+        if reason := _invalid(target):
+            return Refusal(check=name, scope=target.scope, reason=reason)
+        selected = (unit, *target.tests)
+        for each in selected:
+            if reason := _reason(self.fingerprints.get(each)):
+                return Refusal(check=name, scope=target.scope, reason=reason)
+        match reads := FrozenList(
+            _fingerprint(each, key=found)
+            for each in selected
+            if isinstance(found := self.fingerprints.get(each), str)
+        ):
+            case [fingerprint]:
+                pass
+            case _:
+                fingerprint = unit_key(unit, reads=reads, pins=self.pins)
+        return Planned(
+            unit=unit,
+            scope=target.scope,
+            fingerprint=fingerprint,
+            required=self.blocked.get(unit) or _required(unit, part=self.part),
+        )
+
+    def _scan_error(self, request: FileScan, *, name: str) -> Refusal | None:
+        if not request.rules and (first := next(iter(request.files), None)):
+            return Refusal(
+                check=name,
+                scope=ScopeName(str(first.path)),
+                reason="no rules were supplied for the selected files",
+            )
+        if missing := next(
+            (
+                file
+                for file in request.files
+                if self.tree.file(file.path) != file
+            ),
+            None,
+        ):
+            return Refusal(
+                check=name,
+                scope=ScopeName(str(missing.path)),
+                reason=f"the snapshot no longer has the selected file {missing.path}",
+            )
+        return None
+
+    def _planned(
+        self,
+        request: Request | None,
+        *,
+        group: OrderedSequence[Planned | Refusal],
+    ) -> FrozenList[Planned]:
+        planned = FrozenList(
+            item for item in group if isinstance(item, Planned)
+        )
+        if (
+            isinstance(request, FileScan)
+            and request.check.reach == Local()
+            and len(planned) > 1
+            and all(item.required is not None for item in planned)
+        ):
+            target = _grouped(request, part=self.part)
+            fingerprint = unit_key(
+                target.unit,
+                reads=FrozenList(item.fingerprint for item in planned),
+                pins=self.pins,
+            )
+            return FrozenList((
+                Planned(
+                    unit=target.unit,
+                    scope=target.scope,
+                    fingerprint=fingerprint,
+                    required=Requirement.FRESH_SCAN,
+                ),
+            ))
+        return planned
+
+    def plan(
+        self, work: Targets, *, requests: OrderedMapping[str, Request]
+    ) -> Plan:
+        found = FrozenOrderedDict(
+            (
+                name,
+                FrozenList(self._item(target, name=name) for target in group),
+            )
+            for name, group in work.items()
+        )
+        return Plan(
+            part=self.part,
+            checks=FrozenOrderedDict(
+                (
+                    name,
+                    self._planned(requests.get(name), group=group),
+                )
+                for name, group in found.items()
+            ),
+            refusals=FrozenList((
+                *(
+                    error
+                    for name, request in requests.items()
+                    if isinstance(request, FileScan)
+                    if (error := self._scan_error(request, name=name))
+                ),
+                *(
+                    item
+                    for group in found.values()
+                    for item in group
+                    if isinstance(item, Refusal)
+                ),
+                *(
+                    Refusal(
+                        check=name,
+                        scope=ScopeName("."),
+                        reason="duplicate subject name",
+                    )
+                    for name, group in work.items()
+                    if duplicates((item.scope for item in group), at_most=1)
+                ),
+            )),
+        )
+
+
+@final
+@record
+class Execute: ...
+
+
+@final
+@record
+class Verify:
+    executions: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
+
+
+type Purpose = Execute | Verify
+
+
+@final
+@record
+class Unproven: ...
+
+
+@final
+@record
+class Decision:
+    item: Planned
+    result: Outcome | Execute | Unproven
+    evidence: Noted | None = None
+
+
+def audited(note: Noted | None) -> Observed | None:
+    match note:
+        case Observed(outcome=Passed(), evidence=Evidence.PYTEST_READS):
+            return note
+        case _:
+            return None
+
+
+def _decide(
+    item: Planned,
+    *,
+    purpose: Purpose,
+    noted: OrderedMapping[Key, Noted | None],
+    stamp: str | None,
+) -> Decision:
+    if (
+        item.required is not None
+        and isinstance(purpose, Verify)
+        and stamp in purpose.executions
+    ):
+        return Decision(item=item, result=Passed())
+    found = noted.get(item.fingerprint) if item.key is not None else None
+    if isinstance(found, Observed) and (
+        not isinstance(item.unit.subject, TestCase)
+        or not isinstance(found.outcome, Passed)
+        or audited(found) is not None
+    ):
+        return Decision(item=item, result=found.outcome, evidence=found)
+    match purpose:
+        case Execute():
+            return Decision(item=item, result=purpose, evidence=found)
+        case Verify():
+            return Decision(item=item, result=Unproven(), evidence=found)
+        case _:
+            assert_never(purpose)
+
+
+def decisions(
+    plan: Plan, *, purpose: Purpose, noted: OrderedMapping[Key, Noted | None]
+) -> OrderedMapping[str, FrozenList[Decision]]:
+    if plan.refusals:
+        return FrozenOrderedDict()
+    return FrozenOrderedDict(
+        (
+            name,
+            FrozenList(
+                _decide(item, purpose=purpose, noted=noted, stamp=stamp)
+                for item in work
+            ),
+        )
+        for name, work in plan.checks.items()
+        for stamp in (
+            _execution(plan.part, name=name, work=work)
+            if isinstance(purpose, Verify)
+            else None,
+        )
+    )
