@@ -57,7 +57,7 @@ Key = NewType("Key", str)
 
 type Lock = FrozenOrderedDict[PackageName, FrozenOrderedSet[Version]]
 
-KEY_FORMAT: Final = "9"
+KEY_FORMAT: Final = "10"
 NO_VERSIONS: Final = FrozenOrderedSet[Version]()
 NO_ERRORS: Final = FrozenOrderedSet[RepoPath]()
 NO_READERS: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()

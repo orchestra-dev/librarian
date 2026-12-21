@@ -22,6 +22,12 @@ from std.collections import (
 from std.record import error, record, stateful
 from std.result import Err, Ok, Result, collected
 
+from librarian.core.columns import (
+    Columns,
+    PositionEncoding,
+    byte_position,
+    columns,
+)
 from librarian.core.digests import Digest, blob_id, content_digest
 from librarian.core.edges import Edge, EdgeKind, Site, kind_for_target
 from librarian.core.grouping import group
@@ -72,6 +78,7 @@ INDEX_DOCUMENTS: Final = 2
 DOCUMENT_PATH: Final = 1
 DOCUMENT_OCCURRENCES: Final = 2
 DOCUMENT_SYMBOLS: Final = 3
+DOCUMENT_POSITION_ENCODING: Final = 6
 OCCURRENCE_RANGE: Final = 1
 OCCURRENCE_SYMBOL: Final = 2
 OCCURRENCE_ROLES: Final = 3
@@ -229,6 +236,50 @@ class Document:
     relative_path: ScipPath
     occurrences: FrozenList[Occurrence]
     implementations: FrozenList[Implementation]
+    encoding: PositionEncoding = PositionEncoding.UNSPECIFIED
+
+    def valid_positions(self, lines: Columns | None) -> bool:
+        return lines is not None and (
+            not lines
+            or all(
+                byte_position(at, lines=lines, encoding=self.encoding)
+                is not None
+                for item in self.occurrences
+                for at in (item.start, item.end)
+            )
+        )
+
+    def aligned(self, snapshot: Snapshot | None) -> Document:
+        if snapshot is None:
+            return self
+        lines = snapshot.columns
+        if lines is None:
+            return replace(
+                self, occurrences=FrozenList(), implementations=FrozenList()
+            )
+        if not lines:
+            return self
+
+        def aligned(found: Occurrence) -> Occurrence | None:
+            start = byte_position(
+                found.start, lines=lines, encoding=self.encoding
+            )
+            end = byte_position(found.end, lines=lines, encoding=self.encoding)
+            if start is found.start and end is found.end:
+                return found
+            return (
+                replace(found, start=start, end=end)
+                if start is not None and end is not None
+                else None
+            )
+
+        return replace(
+            self,
+            occurrences=FrozenList(
+                filter(None, map(aligned, self.occurrences))
+            ),
+            encoding=PositionEncoding.UTF8,
+        )
 
     @property
     def reports_error(self) -> bool:
@@ -246,6 +297,7 @@ class Snapshot:
     implicit: FrozenList[ImplicitCall]
     dispatch: Dispatch
     bodies: FrozenList[Span]
+    columns: Columns | None
 
 
 @final
@@ -705,6 +757,10 @@ def _implementations(info: bytes) -> Decoded[FrozenList[Implementation]]:
 
 
 def _document(found: OrderedSequence[Field]) -> Decoded[Document]:
+    encoding = _int(found, number=DOCUMENT_POSITION_ENCODING)
+    if encoding not in PositionEncoding:
+        return Err(InvalidFieldError())
+
     def with_occurrences(
         occurrences: Iterable[Occurrence],
     ) -> Decoded[Document]:
@@ -714,6 +770,7 @@ def _document(found: OrderedSequence[Field]) -> Decoded[Document]:
             return Ok(
                 Document(
                     relative_path=ScipPath(_text(found, number=DOCUMENT_PATH)),
+                    encoding=PositionEncoding(encoding),
                     occurrences=FrozenList(occurrences),
                     implementations=FrozenList(
                         chain.from_iterable(implementations)
@@ -825,6 +882,7 @@ def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
         implicit=FrozenList(implicit_calls(path, source=source)),
         dispatch=dispatch(path, source=source),
         bodies=FrozenList(body_spans(path, source=source)),
+        columns=columns(source),
     )
 
 
@@ -1925,7 +1983,10 @@ def scip_edges(
 ) -> FrozenList[Edge]:
     snapshots = meta.snapshots()
     inputs = FrozenList(
-        (doc, container_for(snapshots.get(doc.relative_path)))
+        (
+            doc.aligned(snap := snapshots.get(doc.relative_path)),
+            container_for(snap),
+        )
         for doc in documents
     )
     symbols = Referable.of(

@@ -193,7 +193,7 @@ class SQLiteHistory:
 NO_UNTRACKED: Final = FrozenOrderedSet[str]()
 FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = Schema(
-    version="28",
+    version="29",
     read="SELECT value FROM graph_meta WHERE key = ?",
     write="INSERT OR REPLACE INTO graph_meta VALUES (?, ?)",
     reset="""

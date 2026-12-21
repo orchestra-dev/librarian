@@ -85,6 +85,13 @@ class Source:
     doc: Document | None
     snapshot: Snapshot | None
 
+    @classmethod
+    def of(cls, doc: Document | None, *, snapshot: Snapshot | None) -> Source:
+        return cls(
+            doc=doc.aligned(snapshot) if doc is not None else None,
+            snapshot=snapshot,
+        )
+
     def bindings(self) -> Bindings:
         if self.doc is None:
             return Bindings()
