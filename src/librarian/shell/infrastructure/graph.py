@@ -193,7 +193,7 @@ class SQLiteHistory:
 NO_UNTRACKED: Final = FrozenOrderedSet[str]()
 FIXTURE_NAMES: Final = "fixture_names"
 SCHEMA: Final = Schema(
-    version="29",
+    version="30",
     read="SELECT value FROM graph_meta WHERE key = ?",
     write="INSERT OR REPLACE INTO graph_meta VALUES (?, ?)",
     reset="""
@@ -1436,7 +1436,9 @@ class GraphStore:
     def open(cls, path: Path) -> GraphStore:
         database = path.with_stem(f"{path.stem}.graph-v{SCHEMA.version}")
         SCHEMA.ensure(database)
-        return cls(path=database, nodes=path.with_stem(f"{path.stem}.nodes"))
+        return cls(
+            path=database, nodes=database.with_stem(f"{database.stem}.nodes")
+        )
 
     def load_index(
         self, stamp: str, *, contents: Callable[[], IndexInput]

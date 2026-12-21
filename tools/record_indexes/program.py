@@ -6,12 +6,13 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
 from pygit2 import Signature, init_repository
+from std.codec.protobuf import fields
 from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
 from std.result import Ok, value
 
 from librarian.core.indexers import detected
-from librarian.core.scip import IndexerPin, fields
+from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
 from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     indexer_cache,
@@ -42,11 +43,11 @@ class IncompleteRecordingError(RuntimeError):
         )
 
 
-def _texts(data: bytes, *numbers: int) -> Iterator[bytes]:
+def _texts(data: bytes, number: int) -> Iterator[bytes]:
     return (
-        field.value
+        data[field.payload : field.end]
         for field in unwrapped(fields(data))
-        if field.number in numbers and isinstance(field.value, bytes)
+        if field.number == number and field.wire == LENGTH_DELIMITED
     )
 
 

@@ -511,6 +511,16 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
             environment=environment,
         ),
     ))
+    registry, *others = installed
+    renamed = replace(
+        registry,
+        files=FrozenList((DistributionFile("pydantic/renamed.py"),)),
+    )
+    changed = FrozenList((renamed, *others))
+    assert all(
+        mount.environment != environment
+        for mount in dependencies(locked, installed=changed)
+    )
 
 
 def test_dependency_files_are_mounted_read_only() -> None:

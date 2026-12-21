@@ -188,7 +188,7 @@ type DocumentReader = Callable[[bytes], Decoded[Document]]
 
 DOCUMENT: Final = TypeAdapter(Document)
 PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
-TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v3 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
+TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v4 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
 
 
 def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
@@ -206,7 +206,7 @@ def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
 def _validated_document(db: Connection, *, digest: bytes) -> Document | None:
     row = PAYLOAD.validate_python(
         db.execute(
-            "SELECT payload FROM scip_documents_v3 WHERE digest = ?",
+            "SELECT payload FROM scip_documents_v4 WHERE digest = ?",
             (digest,),
         ).fetchone()
     )
@@ -224,7 +224,7 @@ def _read_document(
     found = decode(data)
     if isinstance(found, Ok):
         _ = db.execute(
-            "INSERT OR REPLACE INTO scip_documents_v3 VALUES (?, ?)",
+            "INSERT OR REPLACE INTO scip_documents_v4 VALUES (?, ?)",
             (digest, DOCUMENT.dump_json(found.value)),
         )
     return found
@@ -376,7 +376,7 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
         case Ok(value):
             return value
         case Err(failure):
-            raise failure
+            raise ValueError(failure.message)
         case _:
             assert_never(decoded)
 
@@ -438,7 +438,7 @@ class _IndexReader:
                 ((bytes.fromhex(key),) for key in self.retained),
             )
             _ = db.execute(
-                "DELETE FROM scip_documents_v3 WHERE digest NOT IN (SELECT digest FROM used)"
+                "DELETE FROM scip_documents_v4 WHERE digest NOT IN (SELECT digest FROM used)"
             )
             return FrozenOrderedDict(
                 (
@@ -1064,7 +1064,7 @@ class AnalysisStore:
 
     @property
     def directory(self) -> Path:
-        return self.path.with_name(f"{self.path.name}.analyses-v3")
+        return self.path.with_name(f"{self.path.name}.analyses-v4")
 
     @property
     def catalog_path(self) -> Path:

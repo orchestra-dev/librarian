@@ -2,6 +2,7 @@ from hashlib import sha256
 from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, final, override
+lazy from collections.abc import Iterator
 
 from std.collections import (
     FrozenList,
@@ -129,8 +130,8 @@ def _shipped(path: str) -> bool:
 
 def _sources(
     files: OrderedSequence[DistributionFile],
-) -> OrderedSequence[DistributionFile]:
-    return FrozenList(
+) -> Iterator[DistributionFile]:
+    return (
         path
         for path in files
         if _shipped(path) and isinstance(parse_path(path), RepoPath)
@@ -141,15 +142,17 @@ def _dependency(
     locked: Locked, *, installed: Installed, environment: str
 ) -> Dependency | None:
     pin = _pin(locked.source, version=installed.version)
-    files = _sources(installed.files)
-    if pin is None or not files:
+    if pin is None:
+        return None
+    files = FrozenList(_sources(installed.files))
+    if not files:
         return None
     return Dependency(
         name=locked.name,
         version=installed.version,
         pin=pin,
         location=installed.location,
-        files=FrozenList(files),
+        files=files,
         environment=environment,
     )
 
