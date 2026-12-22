@@ -4,25 +4,22 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from pygit2 import Commit, Repository, init_repository
+from pygit2 import Commit, Repository, Signature, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
 lazy from std.collections import OrderedMapping
 
 from librarian.core import holds
 from librarian.core.keys import Key
+from librarian.core.observations import Synced
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import OUTCOME_SCOPE, outcomes_at
-from librarian.shell.infrastructure.outcome_notes.data import RECORDER
-from librarian.shell.infrastructure.outcome_notes.plans import (
+from librarian.shell.interfaces import cli
+from librarian.shell.outcome_plan import (
     OutcomePlan,
     attest_plan,
     plan_json,
 )
-from librarian.shell.infrastructure.outcome_notes.snapshots import noted
-from librarian.shell.infrastructure.outcome_notes.transport import (
-    MAIN_REF,
-)
-from librarian.shell.interfaces import cli
+from librarian.shell.outcome_scope import OUTCOME_SCOPE
+from librarian.shell.results import Results, outcomes_at
 
 LIVE: Final = "1" * 64
 REMOVED: Final = "2" * 64
@@ -33,8 +30,9 @@ NO_ENVIRONMENT: Final = FrozenOrderedDict[str, str]()
 @pytest.fixture
 def checkout(tmp_path: Path) -> Repository:
     local = init_repository(tmp_path / "local", initial_head="main")
+    author = Signature("test", "test@example.com")
     _ = local.create_commit(
-        "HEAD", RECORDER, RECORDER, "main", local.TreeBuilder().write(), []
+        "HEAD", author, author, "main", local.TreeBuilder().write(), []
     )
     return local
 
@@ -103,10 +101,12 @@ def test_publication_keeps_only_staged_keys_in_the_attested_plan(
         FrozenOrderedDict((Key(key), observed) for key in (LIVE, REMOVED))
     )
     assert _publish(checkout, manifest) == cli.OK
-    published = server.lookup_reference(MAIN_REF).peel(Commit)
-    retained = noted(
-        server, keys=(Key(LIVE), Key(REMOVED)), sources=(published.id,)
-    )
+    reader = init_repository(tmp_path / "reader")
+    _ = reader.remotes.create("origin", server.path)
+    shared = Results(repository=reader, environment=NO_ENVIRONMENT)
+    assert isinstance(shared.fetch(), Synced)
+    fetched = outcomes_at(reader, environment=NO_ENVIRONMENT)
+    retained = fetched.noted((Key(LIVE), Key(REMOVED)))
     assert retained == FrozenOrderedDict((
         (Key(LIVE), observed),
         (Key(REMOVED), None),

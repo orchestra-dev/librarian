@@ -110,12 +110,10 @@ name = "stores stand alone"
 type = "independence"
 modules = ["librarian.shell.infrastructure.*"]
 ignore_imports = [
-    "librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**",
-    "librarian.shell.infrastructure.outcome_notes.plans -> librarian.shell.infrastructure.shared.files",
-    "librarian.shell.infrastructure.notes -> librarian.shell.infrastructure.outcome_notes.data",
-    "librarian.shell.infrastructure.notes -> librarian.shell.infrastructure.outcome_notes.snapshots",
-    "librarian.shell.infrastructure.notes -> librarian.shell.infrastructure.outcome_notes.transport",
+    "librarian.shell.infrastructure.** -> librarian.shell.infrastructure.shared",
+    "librarian.shell.infrastructure.** -> librarian.shell.infrastructure.shared.**",
 ]
+unmatched_ignore_imports_alerting = "none"
 
 [tool.standards]
 pure = [
@@ -139,8 +137,10 @@ interfaces = [
     "librarian.shell.python_symbols",
     "librarian.core.observations",
     "librarian.core.symbol_kinds",
-    "librarian.shell.infrastructure.notes",
-    "librarian.shell.infrastructure.outcome_notes.plans",
+    "librarian.shell.outcome_plan",
+    "librarian.shell.outcome_request",
+    "librarian.shell.outcome_scope",
+    "librarian.shell.results",
 ]
 
 [tool.librarian]

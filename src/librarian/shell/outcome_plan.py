@@ -5,18 +5,12 @@ from typing import Annotated, Final, Literal, final
 from pygit2 import Commit, Repository
 from std.codec import Json
 from std.collections import FrozenList, duplicates
-from std.files import read, write
+from std.files import read
 from std.record import record
-from std.result import Err, Ok, raised, value
+from std.result import Err, Ok, raised
 from std.schema import Pattern
 
-from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
-from librarian.shell.infrastructure.shared.files import (
-    STATE_DIR,
-    common_git_dir,
-    directories_below,
-    read_optional,
-)
+from librarian.shell.infrastructure.notes import plans
 from librarian.shell.runtime import run
 
 type Revision = Annotated[str, Pattern(regex=r"^[a-f0-9]{40}$")]
@@ -41,7 +35,7 @@ class InvalidPlanError(ValueError):
 
 
 def _validate_keys(plan: OutcomePlan) -> OutcomePlan:
-    if duplicates(plan.keys):
+    if duplicates(plan.keys, at_most=1):
         raise InvalidPlanError(reason="an outcome plan cannot repeat keys")
     return plan
 
@@ -62,12 +56,6 @@ def read_plan(path: Path) -> OutcomePlan:
             )
 
 
-def _receipt(git_dir: Path, plan: OutcomePlan) -> Path:
-    return (
-        git_dir / STATE_DIR / "outcome-plans-v1" / str(outcome_oid(plan.commit))
-    )
-
-
 def _fingerprint(plan: OutcomePlan) -> bytes:
     return sha256(raised(PLAN.render(plan)).encode()).digest()
 
@@ -80,12 +68,13 @@ def attest_plan(repository: Repository, plan: OutcomePlan) -> None:
         raise InvalidPlanError(
             reason="the plan must describe the checked-out revision"
         )
-    git_dir = common_git_dir(Path(repository.path))
-    path = _receipt(git_dir, _validate_keys(plan))
-    value(directories_below(git_dir, path.parent) > run)
-    raised(_fingerprint(plan) >> write(bytes, mode="replace") >> path > run)
+    valid = _validate_keys(plan)
+    plans.attest(
+        repository, revision=valid.commit, fingerprint=_fingerprint(valid)
+    )
 
 
 def plan_is_attested(repository: Repository, plan: OutcomePlan) -> bool:
-    git_dir = common_git_dir(Path(repository.path))
-    return read_optional(_receipt(git_dir, plan)) == _fingerprint(plan)
+    return plans.attested(
+        repository, revision=plan.commit, fingerprint=_fingerprint(plan)
+    )

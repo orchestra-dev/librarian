@@ -11,13 +11,13 @@ from std.collections import (
 
 from librarian.core.grouping import group
 from librarian.core.outcomes import agreed
-from librarian.shell.infrastructure.outcome_notes.data import (
-    RECORDER,
+from librarian.shell.infrastructure.notes.data import (
     WIRE_OBSERVATION,
     about_key,
     encoded,
     found_notes,
     lines,
+    note_commit,
     notes_tree,
 )
 lazy from librarian.core.digests import Digest
@@ -67,7 +67,7 @@ def materialize(
             for about, observations in retained.items()
         ),
     )
-    return repository.create_commit(None, RECORDER, RECORDER, message, tree, [])
+    return note_commit(repository, message=message, tree=tree)
 
 
 def rejected_reads(

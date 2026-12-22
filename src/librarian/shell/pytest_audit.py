@@ -40,8 +40,8 @@ lazy from librarian.core.keys import Snapshot
 lazy from librarian.core.reaches import Keyed, UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
-lazy from librarian.shell.application import OutcomeStore
 lazy from librarian.shell.pytest_audit_trail import Case
+lazy from librarian.shell.results import OutcomeStore
 
 
 class AuditStatus(StrEnum):

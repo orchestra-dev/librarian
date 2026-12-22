@@ -183,11 +183,12 @@ def started(
     *,
     slots: Slots,
     stack: ExitStack,
+    fork_process: Callable[[], int] = fork,
 ) -> Process:
     stdout, stderr = _file(stack), _file(stack)
     cleanup = stack.enter_context(ExitStack())
     with slots.worker():
-        pid = fork()
+        pid = fork_process()
         if not pid:
             _child(task, stdout=stdout, stderr=stderr)
         _ = cleanup.callback(_wait, pid)

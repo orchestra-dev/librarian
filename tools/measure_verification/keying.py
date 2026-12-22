@@ -5,12 +5,8 @@ lazy from collections.abc import Generator
 
 from librarian.core.sync import IndexRefresh
 from librarian.shell.application import IndexPolicy
-lazy from librarian.shell.application import (
-    KeyView,
-    Librarian,
-    OutcomeStore,
-    Tree,
-)
+lazy from librarian.shell.application import KeyView, Librarian, Tree
+lazy from librarian.shell.results import OutcomeStore
 
 
 @final

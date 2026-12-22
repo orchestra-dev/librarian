@@ -27,6 +27,10 @@ WIRE_OBSERVATION: Final = Json(WireObserved, preserve_type=False)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
+def note_commit(repository: Repository, *, message: str, tree: Oid) -> Oid:
+    return repository.create_commit(None, RECORDER, RECORDER, message, tree, [])
+
+
 @final
 class OutcomeRevisionError(ValueError):
     def __init__(self, revision: str) -> None:

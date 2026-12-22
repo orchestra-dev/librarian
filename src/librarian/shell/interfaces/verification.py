@@ -17,7 +17,7 @@ lazy from librarian.core.holds import Commit
 lazy from librarian.core.keys import Key, Part
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.units import Unit
-lazy from librarian.shell.application import OutcomeStore
+lazy from librarian.shell.results import OutcomeStore
 
 
 @final

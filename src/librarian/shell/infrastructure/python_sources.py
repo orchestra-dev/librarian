@@ -4,7 +4,7 @@ from functools import cache, reduce
 from pathlib import Path
 from stat import S_ISDIR
 from sysconfig import get_path
-from typing import final, override
+from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import (
@@ -13,7 +13,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, catching
+from std.result import Err, Ok, catching, raised
 from typeshed_client import (
     InvalidStub,
     SearchContext,
@@ -33,19 +33,9 @@ from librarian.core.python_bindings import (
 from librarian.shell.file_reads import FILE_BYTES, FILE_STAT
 
 
-@final
-class MissingTypeStubsError(RuntimeError):
-    @override
-    def __str__(self) -> str:
-        return "Cannot locate Python's bundled type stubs"
-
-
 @cache
 def _stubs() -> SearchContext:
-    found = _search_context()
-    if isinstance(found, Err):
-        raise MissingTypeStubsError from found.error
-    return found.value
+    return raised(_search_context())
 
 
 @catching(OSError, AssertionError, TypeError)
@@ -204,5 +194,6 @@ def source_at(tree: Module, *, file: Path, root: Path) -> ModuleSource:
     )
 
 
+@catching(OSError, AssertionError, TypeError)
 def source_reader(root: Path) -> Callable[[str], ModuleSource | None]:
     return _Sources(paths=_paths(root), read=cache(_parse)).module

@@ -11,8 +11,8 @@ lazy from std.collections import OrderedSequence
 from librarian.core import holds
 from librarian.core.digests import Digest
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import LOCAL_OUTCOMES, Log
-from librarian.shell.infrastructure.outcome_notes.data import WIRE_OBSERVATION
+from librarian.shell.infrastructure.notes.data import WIRE_OBSERVATION
+from librarian.shell.infrastructure.notes.store import LOCAL_OUTCOMES, Log
 from librarian.shell.wire import WireObserved, wire_observed
 
 SEEN: Final = wire_observed(

@@ -16,6 +16,7 @@ lazy from std.collections import (
 
 from librarian.core.receipts import Started
 from librarian.shell.infrastructure import workers
+from librarian.shell.infrastructure.index import SharedInstalls, indexer_cache
 from librarian.shell.infrastructure.receipts import Journal, Ledger
 lazy from librarian.core.receipts import (
     Checkout,
@@ -24,6 +25,16 @@ lazy from librarian.core.receipts import (
     Refused,
     Step,
 )
+lazy from librarian.core.scip import IndexerPin
+lazy from librarian.shell.process_environment import EnvironmentVariables
+
+
+def indexer_directory(
+    spec: IndexerPin,
+    *,
+    environment: EnvironmentVariables,
+) -> Path:
+    return SharedInstalls(path=indexer_cache(environment)).directory(spec)
 
 
 @final

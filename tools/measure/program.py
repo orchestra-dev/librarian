@@ -1,18 +1,13 @@
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextvars import ContextVar
-from functools import cache, partial
-from inspect import currentframe
-from os import getpid, sep
 from pathlib import Path
 from shlex import quote, split
-from sys import argv, monitoring, stdout
+from sys import argv, stdout
 from time import monotonic
-from types import CodeType, FrameType
 from typing import Final, final
 
 import pytest
-from coverage import Coverage, CoverageData
+from coverage import CoverageData
 from std.codec import Json
 from std.collections import (
     FrozenList,
@@ -46,18 +41,12 @@ from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.file_reads import glob_paths
 from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.runtime import run
+from tools.measure.calls import CALL, CALLS, LINES, OPTION, PLUGIN, Call
 
-OPTION: Final = "--measure-into"
-PLUGIN: Final = "tools.measure"
-LINES: Final = "lines"
-CALLS: Final = "calls-"
-SOURCES: Final = FrozenList(("src", "tests"))
 PARAMETERS: Final = "["
 WIDTH: Final = 10
-TOOL: Final = monitoring.PROFILER_ID
 NO_IDS: Final = FrozenOrderedSet[SymbolId]()
 NO_CALLERS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]()
-CONTEXT: Final = ContextVar[str]("measure_context", default="")
 USAGE: Final = (
     "usage: uv run python -m tools.measure run [report.json]\n"
     "       uv run python -m tools.measure compare <a.json> <b.json>\n"
@@ -71,59 +60,6 @@ HEADER: Final = FrozenList((
     "never run",
     "misses",
 ))
-
-
-@final
-@record
-class Call:
-    context: str
-    callee: str
-    callee_line: int
-    caller: str
-    caller_line: int
-
-
-CALL: Final = Json(Call, preserve_type=False)
-
-
-@final
-class Recorder:
-    def __init__(
-        self,
-        *,
-        coverage: Coverage,
-        roots: OrderedSequence[str],
-        record: Callable[[Call], None],
-    ) -> None:
-        self.coverage = coverage
-        self.roots = roots
-        self.record = record
-
-    def stop(self) -> None:
-        monitoring.set_events(TOOL, 0)
-        monitoring.free_tool_id(TOOL)
-        self.coverage.stop()
-        self.coverage.save()
-
-    def __call__(self, code: CodeType, _offset: int) -> None:
-        context = CONTEXT.get()
-        if context and _ours(code.co_filename, roots=self.roots):
-            match _caller(_parent(_parent(currentframe())), roots=self.roots):
-                case None:
-                    pass
-                case frame:
-                    self.record(
-                        Call(
-                            context=context,
-                            callee=code.co_filename,
-                            callee_line=code.co_firstlineno,
-                            caller=frame.f_code.co_filename,
-                            caller_line=frame.f_lineno or 0,
-                        )
-                    )
-
-
-RECORDER: Final = pytest.StashKey[Recorder]()
 
 
 @final
@@ -162,90 +98,6 @@ class Run:
     reached: FrozenOrderedSet[SymbolId]
     executed: FrozenOrderedSet[SymbolId]
     callers: FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
-
-
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(OPTION, default=None)
-
-
-def _ours(filename: str, *, roots: Iterable[str]) -> bool:
-    return any(filename.startswith(root) for root in roots)
-
-
-def _caller(
-    frame: FrameType | None,
-    *,
-    roots: OrderedSequence[str],
-) -> FrameType | None:
-    match frame:
-        case None:
-            return None
-        case _ if _ours(frame.f_code.co_filename, roots=roots):
-            return frame
-        case _:
-            return _caller(frame.f_back, roots=roots)
-
-
-def _parent(frame: FrameType | None) -> FrameType | None:
-    return frame.f_back if frame is not None else None
-
-
-def _write(call: Call, *, into: Path) -> None:
-    with (into / f"{CALLS}{getpid()}.jsonl").open("ab") as calls:
-        _ = calls.write(raised(CALL.render(call)).encode() + b"\n")
-
-
-def _record(root: Path, *, into: Path) -> Recorder:
-    roots = FrozenList(f"{root / source}{sep}" for source in SOURCES)
-    coverage = Coverage(
-        data_file=str(into / LINES),
-        data_suffix=True,
-        source=FrozenList(roots),
-        config_file=False,
-    )
-    coverage.set_option("run:core", "ctrace")
-    recorder = Recorder(
-        coverage=coverage, roots=roots, record=cache(partial(_write, into=into))
-    )
-    monitoring.use_tool_id(TOOL, PLUGIN)
-    _ = monitoring.register_callback(TOOL, monitoring.events.PY_START, recorder)
-    monitoring.set_events(TOOL, monitoring.events.PY_START)
-    coverage.start()
-    return recorder
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    match config.getoption(OPTION):
-        case str() as into:
-            _ = config.stash.setdefault(
-                RECORDER, _record(config.rootpath, into=Path(into))
-            )
-        case _:
-            pass
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_protocol(
-    item: pytest.Item,
-) -> Generator[None, object, object]:
-    match item.config.stash.get(RECORDER, None):
-        case None:
-            return (yield)
-        case recorder:
-            _ = recorder.coverage.switch_context(item.nodeid)
-            token = CONTEXT.set(item.nodeid)
-            outcome = yield
-            CONTEXT.reset(token)
-            _ = recorder.coverage.switch_context("")
-            return outcome
-
-
-def pytest_unconfigure(config: pytest.Config) -> None:
-    match config.stash.get(RECORDER, None):
-        case None:
-            pass
-        case recorder:
-            recorder.stop()
 
 
 def node_symbol(nodeid: str) -> SymbolId | None:
@@ -397,8 +249,8 @@ def new_misses(before: Report, *, after: Report) -> OrderedSequence[str]:
     )
 
 
-def _repo_path(file: str, *, root: Path) -> RepoPath | None:
-    match parse_path(Path(file).relative_to(root).as_posix()):
+def _repo_path(filename: str, *, root: Path) -> RepoPath | None:
+    match parse_path(Path(filename).relative_to(root).as_posix()):
         case InvalidPath():
             return None
         case found:
@@ -607,7 +459,7 @@ def _snapshot(librarian: Librarian) -> Snapshot:
 
 def measure(root: Path) -> Report:
     scratch_root = root / DEFAULT_REPORT.parent
-    scratch_root.mkdir(exist_ok=True)
+    _ = raised(scratch_root >> ensured_directory > run)
     with scratch_directory(inside=scratch_root) as into:
         with ThreadPoolExecutor() as pool:
             indexed = pool.submit(_index, root, into=into)
@@ -652,7 +504,8 @@ def main(arguments: Iterable[str] | None = None) -> int:
     match FrozenList(arguments):
         case ["run", *rest] if len(rest) <= 1:
             started = monotonic()
-            target = Path(next(iter(rest), DEFAULT_REPORT))
+            destination = next(iter(rest), DEFAULT_REPORT)
+            target = Path(destination)
             report = measure(Path.cwd())
             value(_write_report(target, report=report) > run)
             elapsed = monotonic() - started
@@ -668,7 +521,3 @@ def main(arguments: Iterable[str] | None = None) -> int:
             return 1 if found else 0
         case _:
             raise SystemExit(USAGE)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

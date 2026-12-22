@@ -653,9 +653,12 @@ class SharedInstalls:
     def __hash__(self) -> int:
         return hash((self.path, self.install))
 
+    def directory(self, spec: IndexerPin) -> Path:
+        return self.path / PurePosixPath(spec.name).name / spec.version
+
     def tool(self, spec: IndexerPin) -> Path:
         name = PurePosixPath(spec.name).name
-        target = self.path / name / spec.version
+        target = self.directory(spec)
         if (target >> file_kind > run) != Ok(FileKind.DIRECTORY):
             ensure_parents(target.parent)
             with _staging(target) as staging:

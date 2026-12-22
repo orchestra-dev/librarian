@@ -10,7 +10,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import Outcomes
+from librarian.shell.infrastructure.notes.store import Outcomes
 
 PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("c2"))
 WRITERS: Final = 8

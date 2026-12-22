@@ -1,17 +1,21 @@
 from argparse import ArgumentParser
-from asyncio import run, to_thread
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from enum import StrEnum, auto
-from errno import ENOENT
-from json import dumps
-from os import strerror
 from pathlib import Path
-from shutil import which
-from subprocess import check_output
+from subprocess import CalledProcessError
 from sys import stdout
 from tempfile import TemporaryDirectory
-from typing import Final, NamedTuple, final
+from typing import Final, final
+
+from std.codec import Json
+from std.collections import FrozenOrderedDict
+from std.command import INHERIT, executed
+from std.effect import effect
+from std.record import record
+from std.result import Ok, raised, value
+
+from librarian.shell.runtime import run
 
 NAMESPACES: Final = ("refs/notes", "refs/librarian")
 LEASE_SLOTS: Final = 64
@@ -53,16 +57,32 @@ def usage(ref: str) -> Usage:
     return Usage.UNKNOWN
 
 
-class Counts(NamedTuple):
+@final
+@record
+class Counts:
     usage: Usage
     commits: int
     entries: int
     raw_bytes: int
 
 
-class Churn(NamedTuple):
+@final
+@record
+class Churn:
     objects: int
     raw_bytes: int
+
+
+@final
+@record
+class Report:
+    repository: str
+    pack_bytes: int
+    added: Churn | None
+    refs: FrozenOrderedDict[str, Counts]
+
+
+REPORT: Final = Json(Report, preserve_type=False)
 
 
 async def git(
@@ -70,12 +90,18 @@ async def git(
     *arguments: str,
     data: bytes | None = None,
 ) -> bytes:
-    executable = which("git")
-    if executable is None:
-        raise FileNotFoundError(ENOENT, strerror(ENOENT), "git")
-    return await to_thread(
-        check_output, (executable, "-C", folder, *arguments), input=data
+    result = raised(
+        await executed(
+            ("git", "-C", str(folder), *arguments),
+            stdin=data,
+            stderr=INHERIT,
+        )
     )
+    if result.status:
+        raise CalledProcessError(
+            result.status, result.argv, output=result.stdout
+        )
+    return result.stdout
 
 
 async def counts(folder: Path, ref: str, *, kind: str) -> Counts:
@@ -89,13 +115,12 @@ async def counts(folder: Path, ref: str, *, kind: str) -> Counts:
 
 
 def tip_counts(ref: str, *, commits: int, leaves: bytes) -> Counts:
+    raw_bytes = sum(int(size) for size in leaves.splitlines() if size.isdigit())
     return Counts(
         usage=usage(ref),
         commits=commits,
         entries=leaves.count(b"\n"),
-        raw_bytes=sum(
-            int(size) for size in leaves.splitlines() if size.isdigit()
-        ),
+        raw_bytes=raw_bytes,
     )
 
 
@@ -140,10 +165,8 @@ def new_objects(current: bytes, *, previous: bytes) -> bytes:
 
 
 def churn_of(sizes: bytes) -> Churn:
-    return Churn(
-        objects=sizes.count(b"\n"),
-        raw_bytes=sum(map(int, sizes.splitlines())),
-    )
+    raw_bytes = sum(int(size) for size in sizes.splitlines())
+    return Churn(objects=sizes.count(b"\n"), raw_bytes=raw_bytes)
 
 
 def listed_refs(data: bytes) -> Iterator[tuple[str, str]]:
@@ -179,7 +202,7 @@ async def measure(
     remote: str,
     repository: str,
     before: str | None = None,
-) -> str:
+) -> Report:
     _ = await git(folder, "init", "--bare", "--quiet")
     await fetch(folder, remote=remote, prefix="")
     refs = await git(
@@ -191,31 +214,32 @@ async def measure(
     packs = (folder / "objects" / "pack").glob("*.pack")
     pack_bytes = sum(pack.stat().st_size for pack in packs)
     churn = await added(folder, before=before) if before is not None else None
-    return dumps(
-        {
-            "repository": repository,
-            "pack_bytes": pack_bytes,
-            "added": (
-                {"objects": churn.objects, "raw_bytes": churn.raw_bytes}
-                if churn is not None
-                else None
-            ),
-            "refs": {
-                ref: {
-                    "usage": tip.usage,
-                    "commits": tip.commits,
-                    "entries": tip.entries,
-                    "raw_bytes": tip.raw_bytes,
-                }
-                for ref, kind in listed_refs(refs)
-                for tip in (await counts(folder, ref, kind=kind),)
-            },
-        },
-        separators=(",", ":"),
+    tips = FrozenOrderedDict.of({
+        ref: await counts(folder, ref, kind=kind)
+        for ref, kind in listed_refs(refs)
+    })
+    return Report(
+        repository=repository, pack_bytes=pack_bytes, added=churn, refs=tips
     )
 
 
-async def main() -> None:
+@effect
+async def _run(args: Arguments) -> Ok[None]:
+    if args.unknown_only:
+        _ = stdout.write(await unrecognised(args.remote))
+        return Ok(None)
+    with TemporaryDirectory() as folder:
+        report = await measure(
+            Path(folder),
+            remote=args.remote,
+            repository=args.repository,
+            before=args.before,
+        )
+    _ = stdout.write(raised(REPORT.render(report)) + "\n")
+    return Ok(None)
+
+
+def main() -> None:
     parser = ArgumentParser(
         description="Measure the notes objects a fresh mirror downloads."
     )
@@ -235,18 +259,4 @@ async def main() -> None:
     )
     args = Arguments()
     _ = parser.parse_args(namespace=args)
-    if args.unknown_only:
-        _ = stdout.write(await unrecognised(args.remote))
-        return
-    with TemporaryDirectory() as folder:
-        report = await measure(
-            Path(folder),
-            remote=args.remote,
-            repository=args.repository,
-            before=args.before,
-        )
-    _ = stdout.write(report + "\n")
-
-
-if __name__ == "__main__":
-    run(main())
+    value(_run(args) > run)

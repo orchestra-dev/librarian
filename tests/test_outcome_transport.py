@@ -14,10 +14,10 @@ lazy from pygit2 import Repository
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import LOCAL_OUTCOMES, Outcomes
-from librarian.shell.infrastructure.outcome_notes.data import RECORDER
-from librarian.shell.infrastructure.outcome_notes.snapshots import noted
-from librarian.shell.infrastructure.outcome_notes.transport import (
+from librarian.shell.infrastructure.notes.data import RECORDER
+from librarian.shell.infrastructure.notes.snapshots import noted
+from librarian.shell.infrastructure.notes.store import LOCAL_OUTCOMES, Outcomes
+from librarian.shell.infrastructure.notes.transport import (
     MAIN_BACKUP,
     MAIN_REF,
     Promotion,
