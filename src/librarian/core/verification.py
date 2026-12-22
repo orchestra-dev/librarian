@@ -77,7 +77,9 @@ def _entries(rule: RuleId, *, item: RuleSelection) -> Iterator[RuleEntry]:
 
 
 def _scan_check(
-    scan: FileScan, *, rules: OrderedMapping[RuleId, RuleSelection]
+    scan: FileScan,
+    *,
+    rules: OrderedMapping[RuleId, RuleSelection],
 ) -> Check:
     check = scan.check
     match check.rule:
@@ -110,7 +112,10 @@ def _grouped(scan: FileScan, *, part: Part) -> Target:
 
 
 def _scan(
-    scan: FileScan, *, part: Part, enforced: OrderedSet[RunnerProfile]
+    scan: FileScan,
+    *,
+    part: Part,
+    enforced: OrderedSet[RunnerProfile],
 ) -> Iterator[Target]:
     if not scan.files or not scan.rules:
         return
@@ -245,7 +250,10 @@ def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:
 
 
 def _execution(
-    part: Part, *, name: str, work: OrderedSequence[Planned]
+    part: Part,
+    *,
+    name: str,
+    work: OrderedSequence[Planned],
 ) -> str | None:
     return (
         _binding(part, name=name, work=work)
@@ -392,7 +400,10 @@ class Resolution:
         return planned
 
     def plan(
-        self, work: Targets, *, requests: OrderedMapping[str, Request]
+        self,
+        work: Targets,
+        *,
+        requests: OrderedMapping[str, Request],
     ) -> Plan:
         found = FrozenOrderedDict(
             (
@@ -501,14 +512,19 @@ def _decide(
 
 
 def confirmed(
-    item: Planned, *, noted: OrderedMapping[Key, Noted | None]
+    item: Planned,
+    *,
+    noted: OrderedMapping[Key, Noted | None],
 ) -> bool:
     decision = _decide(item, purpose=Verify(), noted=noted, stamp=None)
     return isinstance(decision.result, Passed)
 
 
 def decisions(
-    plan: Plan, *, purpose: Purpose, noted: OrderedMapping[Key, Noted | None]
+    plan: Plan,
+    *,
+    purpose: Purpose,
+    noted: OrderedMapping[Key, Noted | None],
 ) -> OrderedMapping[str, FrozenList[Decision]]:
     if plan.refusals:
         return FrozenOrderedDict()

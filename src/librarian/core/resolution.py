@@ -119,7 +119,8 @@ class Source:
 
 
 def _changed[K, V](
-    before: OrderedMapping[K, V], after: OrderedMapping[K, V]
+    before: OrderedMapping[K, V],
+    after: OrderedMapping[K, V],
 ) -> Iterator[K]:
     return (
         key
@@ -158,7 +159,9 @@ def _relations(
 
 
 def _holding(
-    source: Source, *, classes: OrderedSet[str]
+    source: Source,
+    *,
+    classes: OrderedSet[str],
 ) -> FrozenOrderedSet[str]:
     if source.snapshot is None or not source.snapshot.dispatch.aliases:
         return FrozenOrderedSet()
@@ -188,7 +191,11 @@ class Context:
     implementations: FrozenList[Edge]
 
     def facts(
-        self, source: Source, *, symbols: Bindings, holding: OrderedSet[str]
+        self,
+        source: Source,
+        *,
+        symbols: Bindings,
+        holding: OrderedSet[str],
     ) -> Facts:
         dispatch, names = source.dispatch()
         return Facts(
@@ -261,7 +268,8 @@ class Resolution:
 
 
 def in_path_order[T](
-    paths: OrderedSet[str], values: OrderedMapping[str, T]
+    paths: OrderedSet[str],
+    values: OrderedMapping[str, T],
 ) -> Iterator[tuple[str, T]]:
     return (
         (path, found)
@@ -396,7 +404,10 @@ class Answers:
         )
 
     def reusable(
-        self, keys: OrderedSet[Query], *, changed: OrderedSet[str]
+        self,
+        keys: OrderedSet[Query],
+        *,
+        changed: OrderedSet[str],
     ) -> bool:
         return self.reads.isdisjoint(changed) and keys == FrozenOrderedSet(
             key for key, _ in self.rows
@@ -410,7 +421,9 @@ def questions(
 
 
 def answered(
-    uses: OrderedSequence[Use], *, answers: OrderedMapping[Owners, Answers]
+    uses: OrderedSequence[Use],
+    *,
+    answers: OrderedMapping[Owners, Answers],
 ) -> Iterator[Edge]:
     targets = FrozenOrderedDict(
         ((owners, key), values)

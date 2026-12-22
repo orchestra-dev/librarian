@@ -287,7 +287,8 @@ class IndexMeta[T: IndexFile = Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
 
     def with_files[V: IndexFile](
-        self, files: OrderedSequence[V]
+        self,
+        files: OrderedSequence[V],
     ) -> IndexMeta[V]:
         return IndexMeta(
             commit=self.commit,
@@ -736,7 +737,8 @@ class Bindings:
     implementations: FrozenList[Implementation] = FrozenList()
 
     def structural(
-        self, shared: OrderedSet[str]
+        self,
+        shared: OrderedSet[str],
     ) -> Iterator[tuple[str, Target]]:
         for key, target in self.defined.items():
             if (
@@ -867,7 +869,9 @@ def _is_reference(found: Occurrence, *, imports: OrderedSet[int]) -> bool:
 
 
 def _references(
-    doc: Document, *, container: Container
+    doc: Document,
+    *,
+    container: Container,
 ) -> OrderedSequence[Occurrence]:
     imports = FrozenOrderedSet(container.snapshot.imports)
     return FrozenList(
@@ -1184,7 +1188,10 @@ class Types:
 
 
 def type_key(
-    ref: TypeRef, *, names: Names, classes: OrderedSet[str]
+    ref: TypeRef,
+    *,
+    names: Names,
+    classes: OrderedSet[str],
 ) -> str | None:
     symbol = names.named(ref.name)
     if symbol in classes:
@@ -1198,7 +1205,10 @@ def module_member(symbol: str, *, ref: TypeRef) -> str | None:
 
 
 def _type_keys(
-    types: OrderedSequence[TypeRef], *, names: Names, classes: OrderedSet[str]
+    types: OrderedSequence[TypeRef],
+    *,
+    names: Names,
+    classes: OrderedSet[str],
 ) -> OrderedSequence[str]:
     return FrozenList(
         key
@@ -1379,7 +1389,9 @@ def combined_types(documents: OrderedSequence[Declarations]) -> Types:
 
 
 def declared_types(
-    dispatches: OrderedSequence[tuple[Dispatch, Names]], *, classes: Classes
+    dispatches: OrderedSequence[tuple[Dispatch, Names]],
+    *,
+    classes: Classes,
 ) -> Types:
     names_of_classes = FrozenOrderedSet(classes.names())
     holding = FrozenOrderedSet(holders(dispatches, classes=names_of_classes))
@@ -1451,7 +1463,9 @@ def _use(container: Container, *, at: Position, query: Query) -> Use:
 
 
 def implicit_query(
-    call: ImplicitCall, *, names: Names
+    call: ImplicitCall,
+    *,
+    names: Names,
 ) -> Construct | Render | None:
     match call:
         case Construction(callee=callee):
@@ -1490,7 +1504,10 @@ class Search:
 
     @classmethod
     def combined(
-        cls, reads: OrderedSet[str], *, searches: Iterable[Search]
+        cls,
+        reads: OrderedSet[str],
+        *,
+        searches: Iterable[Search],
     ) -> Search:
         found = FrozenList(searches)
         return cls(
@@ -1504,7 +1521,10 @@ class Search:
 
 
 def implemented(
-    query: Construct | Render, *, types: Types, classes: Classes
+    query: Construct | Render,
+    *,
+    types: Types,
+    classes: Classes,
 ) -> Search:
     match query:
         case Construct(callee=callee):
@@ -1536,7 +1556,10 @@ def implemented(
 
 
 def dispatched(
-    member: str, *, receivers: Receivers, classes: Classes
+    member: str,
+    *,
+    receivers: Receivers,
+    classes: Classes,
 ) -> Search:
     owner, _, descriptor = member.rpartition(CLASS_SUFFIX)
     if not owner or not descriptor:
@@ -1642,7 +1665,9 @@ def _uses(doc: Document, *, container: Container) -> _DocumentUses:
 
 
 def scip_edges(
-    documents: OrderedSequence[Document], *, meta: IndexMeta
+    documents: OrderedSequence[Document],
+    *,
+    meta: IndexMeta,
 ) -> FrozenList[Edge]:
     snapshots = meta.snapshots()
     inputs = FrozenList(

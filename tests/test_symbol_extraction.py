@@ -212,7 +212,8 @@ print(A)
     )),
 )
 def test_a_line_belongs_to_the_innermost_subject_holding_it(
-    line: int, owner: str
+    line: int,
+    owner: str,
 ) -> None:
     found = FrozenList(extract(PY_PATH, source=OWNED.encode()).values())
     held = owner_of(found, line=line)

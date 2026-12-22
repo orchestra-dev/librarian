@@ -4,7 +4,6 @@ from typing import Final, final
 lazy from pathlib import Path
 
 import pytest
-from pydantic import TypeAdapter
 from pygit2 import (
     Blob,
     Commit,
@@ -15,7 +14,9 @@ from pygit2 import (
     init_repository,
 )
 from pygit2.enums import FileMode
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import holds
@@ -81,7 +82,7 @@ from tests.support import (
 
 WRITER: Final = Signature("t", "t@example.com")
 RUNS_REF: Final = "refs/notes/librarian-runs"
-NUMBERS: Final = TypeAdapter(int)
+NUMBERS: Final = Json(int, preserve_type=False)
 RUN_NOTES: Final = FrozenList((RUNS,))
 TWO: Final = 2
 THREE: Final = 3
@@ -117,7 +118,11 @@ PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("c2"))
 @final
 class Clones:
     def __init__(
-        self, *, remote: Repository, ours: Repository, theirs: Repository
+        self,
+        *,
+        remote: Repository,
+        ours: Repository,
+        theirs: Repository,
     ) -> None:
         self.remote = remote
         self.ours = ours
@@ -227,14 +232,14 @@ def test_sibling_cases_share_one_closure_and_one_set_of_paths(
         first.closure, "refs/notes/librarian-runs"
     )
     assert str(closure.id) == first.closure
-    (part,) = CLOSURE.validate_json(closure.message).files
+    (part,) = raised(CLOSURE.parse(closure.message)).files
     files = Log(repository=clones.ours, ref=RUNS_REF, wire=RUN_FILE)
     (file,) = files.get(part)
     assert file.path == repo_path("billing.py")
     assert file.names == ("total",)
     opened = clones.ours.lookup_note(first.opened, "refs/notes/librarian-runs")
     assert str(opened.id) == first.opened
-    assert OPENED.validate_json(opened.message).paths == (
+    assert raised(OPENED.parse(opened.message)).paths == (
         repo_path("rates.json"),
     )
 
@@ -694,7 +699,8 @@ def _outcome(repository: Repository) -> Noted | None:
 
 @pytest.mark.parametrize("invalid", FrozenList((b"1\n", b"\xff\n")))
 def test_unreadable_evidence_prevents_reuse_until_a_new_run(
-    clones: Clones, invalid: bytes
+    clones: Clones,
+    invalid: bytes,
 ) -> None:
     repository = clones.ours
     outcomes = Outcomes(repository=repository)
@@ -726,7 +732,8 @@ def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
 
 @pytest.mark.parametrize("other", FrozenList((FAILED, PASSED)))
 def test_local_and_published_evidence_must_agree(
-    clones: Clones, other: Observed
+    clones: Clones,
+    other: Observed,
 ) -> None:
     Outcomes(repository=clones.remote).put(FrozenOrderedDict(((UNIT, FAILED),)))
     tip = clones.remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id

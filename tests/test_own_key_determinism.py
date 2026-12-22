@@ -60,7 +60,9 @@ def _under_test() -> Repository:
 
 
 def _present(
-    source: Path, *, entries: Iterable[object]
+    source: Path,
+    *,
+    entries: Iterable[object],
 ) -> OrderedSequence[str]:
     return FrozenList(
         path
@@ -117,7 +119,10 @@ def _widened(clone: Path) -> None:
 
 
 def _environment(
-    base: Path, name: str, *, extra: OrderedMapping[str, str]
+    base: Path,
+    name: str,
+    *,
+    extra: OrderedMapping[str, str],
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
     environment = FrozenOrderedDict((
@@ -220,7 +225,10 @@ def _billing_key(root: Path, *, test_path: str) -> str:
     )),
 )
 def test_the_static_key_follows_a_method_returned_through_a_declared_root(
-    tmp_path: Path, manifest: str, test_path: str, library: str
+    tmp_path: Path,
+    manifest: str,
+    test_path: str,
+    library: str,
 ) -> None:
     write_file(
         tmp_path, manifest, f'[tool.pytest]\npythonpath = ["{library}"]\n'

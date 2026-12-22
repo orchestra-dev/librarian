@@ -23,11 +23,8 @@ class Options:
 
 def bundle() -> bytes:
     compiled = raised(
-        run(
-            executed(
-                FrozenList(("npm", "run", "--silent", "bundle")), cwd=VIEWER
-            )
-        )
+        executed(FrozenList(("npm", "run", "--silent", "bundle")), cwd=VIEWER)
+        > run
     )
     if compiled.stderr:
         _ = stderr.buffer.write(compiled.stderr)
@@ -48,16 +45,13 @@ def main() -> int:
     _ = parser.parse_args(namespace=options)
     compiled = bundle()
     if options.check:
-        if decompress(raised(run(ASSET >> read(bytes)))) != compiled:
+        if decompress(raised(ASSET >> read(bytes) > run)) != compiled:
             parser.error(
                 "stale map viewer. Run uv run --frozen python -m tools.build_viewer"
             )
     else:
         raised(
-            run(
-                compress(compiled, mtime=0)
-                >> write(bytes, mode="replace")
-                >> ASSET
-            )
+            compress(compiled, mtime=0) >> write(bytes, mode="replace") >> ASSET
+            > run
         )
     return 0

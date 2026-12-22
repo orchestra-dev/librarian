@@ -215,7 +215,12 @@ class DependencyIndexer:
     log: CallLog = field(default_factory=CallLog)
 
     def index(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         self.log.add("index")
         _ = output.write_bytes(REPO_INDEX)
@@ -259,7 +264,11 @@ def _vcs(commit: str) -> str:
 
 
 def _install(
-    root: Path, name: str, files: OrderedMapping[str, str], *, origin: str = ""
+    root: Path,
+    name: str,
+    files: OrderedMapping[str, str],
+    *,
+    origin: str = "",
 ) -> None:
     info = f"{SITE}/{name}-0.1.0.dist-info"
     write_file(root, f"{info}/METADATA", f"Name: {name}\nVersion: 0.1.0\n")
@@ -312,7 +321,10 @@ def _staged(root: Path) -> Path:
 
 
 def _opened(
-    root: Path, *, cache: Path, indexer: DependencyIndexer
+    root: Path,
+    *,
+    cache: Path,
+    indexer: DependencyIndexer,
 ) -> Librarian:
     found = InProcessLaunch(
         indexer=indexer, commands=FrozenList(("index",))
@@ -661,7 +673,8 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
 
 @pytest.mark.parametrize("installed", FrozenList((CHANGED_BASE, None)))
 def test_alternating_checkouts_reuse_each_dependency_index(
-    tmp_path: Path, installed: str | None
+    tmp_path: Path,
+    installed: str | None,
 ) -> None:
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
@@ -699,7 +712,9 @@ def test_a_shared_cache_uses_the_environment_passed_to_the_indexer(
 ) -> None:
     first = DependencyIndexer()
     package = Package(
-        name="dep", version="1", files=FrozenList(("dep/mod.py",))
+        name="dep",
+        version="1",
+        files=FrozenList((DistributionFile("dep/mod.py"),)),
     )
     second = replace(
         first,
@@ -898,7 +913,10 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
 
 
 def _detected(
-    root: Path, *, state: Path, indexer: DependencyIndexer
+    root: Path,
+    *,
+    state: Path,
+    indexer: DependencyIndexer,
 ) -> Librarian:
     found = Librarian.at(
         root,
@@ -1166,7 +1184,12 @@ def _shipped_key(found: Librarian, *, config: str, under: str) -> UnitKey:
 
 
 def _shipped_keys(
-    tmp_path: Path, *, config: str, under: str, old: str, new: str
+    tmp_path: Path,
+    *,
+    config: str,
+    under: str,
+    old: str,
+    new: str,
 ) -> tuple[UnitKey, UnitKey]:
     root = _repo(tmp_path / "repo")
     found = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())

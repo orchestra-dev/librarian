@@ -316,7 +316,9 @@ def indexer_pins(commands: Iterable[str]) -> FrozenList[IndexerPin]:
 
 
 def environment_command(
-    indexers: Iterable[Indexer], *, has_uv_lock: UvLockPresence
+    indexers: Iterable[Indexer],
+    *,
+    has_uv_lock: UvLockPresence,
 ) -> str | None:
     in_uv = has_uv_lock is UvLockPresence.PRESENT and any(
         indexer.runtime is IndexerRuntime.UV for indexer in indexers
@@ -365,7 +367,9 @@ def inferred_tsconfig(files: Iterable[str]) -> InferredTsconfig:
 
 
 def typescript_config(
-    root: PurePosixPath, *, inferred: InferredTsconfig
+    root: PurePosixPath,
+    *,
+    inferred: InferredTsconfig,
 ) -> TypescriptConfig:
     return TypescriptConfig(
         compiler_options=CompilerOptions(

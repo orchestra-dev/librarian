@@ -69,7 +69,9 @@ class ChangedRows:
 
 
 def resync_paths(
-    before: Synced, *, after: Synced
+    before: Synced,
+    *,
+    after: Synced,
 ) -> FrozenOrderedSet[RepoPath] | Rebuild:
     if before.files.keys() != after.files.keys():
         return Rebuild()
@@ -95,7 +97,9 @@ def resync_paths(
 
 
 def _stale_edges(
-    graph: Graph, *, paths: OrderedSet[RepoPath]
+    graph: Graph,
+    *,
+    paths: OrderedSet[RepoPath],
 ) -> FrozenList[Edge]:
     return FrozenList(
         chain(
@@ -137,7 +141,9 @@ def config_digests(
 
 
 def stale_configs(
-    snapshot: Snapshot, *, configs: OrderedMapping[RepoPath, FileDigest]
+    snapshot: Snapshot,
+    *,
+    configs: OrderedMapping[RepoPath, FileDigest],
 ) -> OrderedMapping[RepoPath, FileDigest]:
     return FrozenOrderedDict(
         (path, digest)

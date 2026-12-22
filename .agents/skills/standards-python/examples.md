@@ -1,5 +1,25 @@
 # Examples of the Python standards
 
+## `name-delegated-result`
+
+Fails:
+
+```python
+def read_count_file(path):
+    return (yield from read_count(path))
+```
+
+Passes:
+
+```python
+from collections.abc import Generator
+
+
+def counted(rows: Generator[str, None, int]) -> Generator[str, None, int]:
+    count = yield from rows
+    return count
+```
+
 ## `name-each-value`
 
 Fails:
@@ -14,9 +34,9 @@ def cleaned(raw):
 Passes:
 
 ```python
-def cleaned(raw):
-    text = raw.strip()
-    return text
+def cleaned(raw: str) -> str:
+    stripped = raw.strip()
+    return stripped.lower()
 ```
 
 ## `names-stay-bound`
@@ -33,9 +53,11 @@ def counted(rows):
 Passes:
 
 ```python
-def counted(rows):
-    total = len(rows)
-    return total
+from std.collections import OrderedCollection
+
+
+def counted(rows: OrderedCollection[str]) -> int:
+    return len(rows)
 ```
 
 ## `strenum-auto`
@@ -77,8 +99,11 @@ def f(d, key, flag):
 Passes:
 
 ```python
-def f(key, flag):
-    return FrozenOrderedDict.of({key: 1 if flag else 2})
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def rate(key: str, balance: int) -> OrderedMapping[str, int]:
+    return FrozenOrderedDict.of({key: 1 if balance > 0 else 2})
 ```
 
 ## `declarations-are-final`
@@ -112,12 +137,11 @@ def counted(rows: Mapping[str, list[int]]) -> int:
 Passes:
 
 ```python
-from collections.abc import Mapping, Sequence
+from std.collections import OrderedMapping, OrderedSequence
 
 
-def counted(rows: Mapping[str, Sequence[int]]) -> int:
-    seen: FrozenOrderedSet[str] = FrozenOrderedSet(())
-    return len(seen) + len(rows)
+def counted(rows: OrderedMapping[str, OrderedSequence[int]]) -> int:
+    return sum(len(row) for row in rows.values())
 ```
 
 ## `immutable-constructors`
@@ -131,10 +155,11 @@ TABLE = dict()
 Passes:
 
 ```python
-def counted(rows: Sequence[int]) -> None:
-    listed = FrozenList(rows)
-    index = FrozenOrderedDict(())
-    print(listed, index)
+from std.collections import FrozenList, OrderedSequence
+
+
+def snapshot(rows: OrderedSequence[int]) -> OrderedSequence[int]:
+    return FrozenList(reversed(rows))
 ```
 
 ## `immutable-literals`
@@ -144,20 +169,17 @@ Fails:
 ```python
 import pygit2
 
-parents = [parent.id]
+project_call([])
 ```
 
 Passes:
 
 ```python
-def counted(rows: Sequence[int]) -> None:
-    listed = (1, 2)
-    mapped = FrozenOrderedDict.of({"one": 1})
-    setted = FrozenOrderedSet((1, 2))
-    doubled = FrozenList(row * 2 for row in rows)
-    keyed = FrozenOrderedDict.of({row: row for row in rows})
-    unique = FrozenOrderedSet(row for row in rows)
-    print(listed, mapped, setted, doubled, keyed, unique)
+from std.collections import FrozenList, OrderedSequence
+
+
+def defaults() -> OrderedSequence[int]:
+    return FrozenList((1,))
 ```
 
 ## `init-populate-iterate-dict`
@@ -176,10 +198,14 @@ def f(rows):
 Passes:
 
 ```python
-def f(rows):
-    totals = FrozenOrderedDict((row.key, row.value) for row in rows)
-    for key, value in totals.items():
-        g(key, value)
+from collections.abc import Iterable, Iterator
+
+from std.collections import FrozenOrderedDict
+
+
+def inventory(keys: Iterable[str]) -> Iterator[str]:
+    lengths = FrozenOrderedDict((key, len(key)) for key in keys)
+    return (f"{key} has {size} letters" for key, size in lengths.items())
 ```
 
 ## `manual-set-union-loop`
@@ -197,8 +223,13 @@ def f(rows):
 Passes:
 
 ```python
-def f(rows):
-    return FrozenOrderedSet(tag for row in rows for tag in row.tags())
+from collections.abc import Iterable
+
+from std.collections import FrozenOrderedSet, OrderedSet
+
+
+def tags(rows: Iterable[Iterable[str]]) -> OrderedSet[str]:
+    return FrozenOrderedSet(tag for row in rows for tag in row)
 ```
 
 ## `mapping-merge`
@@ -216,11 +247,17 @@ def merged(patches):
 Passes:
 
 ```python
-def merged(patches):
-    acc = {}
-    for patch in patches:
-        acc.update(normalize(patch))
-    return acc
+from collections.abc import Iterable
+
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def merged(
+    patches: Iterable[OrderedMapping[str, int]],
+) -> OrderedMapping[str, int]:
+    return FrozenOrderedDict.of({
+        key: value for patch in patches for key, value in patch.items()
+    })
 ```
 
 ## `no-fromkeys`
@@ -234,7 +271,12 @@ keys = dict.fromkeys(rows)
 Passes:
 
 ```python
-def unique(rows: Sequence[str]) -> FrozenOrderedSet[str]:
+from collections.abc import Iterable
+
+from std.collections import FrozenOrderedSet, OrderedSet
+
+
+def unique(rows: Iterable[str]) -> OrderedSet[str]:
     return FrozenOrderedSet(rows)
 ```
 
@@ -251,8 +293,11 @@ def with_tag(tags: list[str]) -> list[str]:
 Passes:
 
 ```python
-def total(prices: Sequence[int]) -> int:
-    return sum(prices)
+from std.collections import FrozenList, OrderedSequence
+
+
+def with_tag(tags: OrderedSequence[str]) -> OrderedSequence[str]:
+    return FrozenList((*tags, "reviewed"))
 ```
 
 ## `repeated-dict-key-assignment`
@@ -268,9 +313,13 @@ def f(d, a, b):
 Passes:
 
 ```python
-def f(d, a, b):
-    d["a"] = g(a)
-    d["b"] = h(b)
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def normalized(fields: OrderedMapping[str, str]) -> OrderedMapping[str, str]:
+    return FrozenOrderedDict(
+        (name, value.strip()) for name, value in fields.items()
+    )
 ```
 
 ## `replace-the-record`
@@ -294,17 +343,19 @@ Passes:
 
 ```python
 from dataclasses import replace
+from typing import final
 
 from std.record import record
 
 
+@final
 @record
 class Order:
     total: int
 
 
-def applied(order: Order, rate: int) -> Order:
-    return replace(order, total=order.total * rate)
+def charged(order: Order, fee: int) -> Order:
+    return replace(order, total=order.total + fee)
 ```
 
 ## `return-concrete`
@@ -324,13 +375,11 @@ def ranked(rows: Iterable[Row]) -> list[Row]:
 Passes:
 
 ```python
-from collections.abc import Iterable
-
-Row = tuple
+from collections.abc import Iterable, Iterator
 
 
-def ranked(rows: Iterable[Row]) -> tuple[Row, ...]:
-    return tuple(sorted(rows))
+def ranked(rows: Iterable[str]) -> Iterator[tuple[int, str]]:
+    return enumerate(rows, start=1)
 ```
 
 ## `slice-assign-listcomp-self`
@@ -345,8 +394,13 @@ def f(xs):
 Passes:
 
 ```python
-def f(xs):
-    return [x + 1 for x in xs]
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence
+
+
+def incremented(values: Iterable[int]) -> OrderedSequence[int]:
+    return FrozenList(value + 1 for value in values)
 ```
 
 ## `variadic-tuple`
@@ -360,7 +414,11 @@ rows = tuple(found)
 Passes:
 
 ```python
-rows = FrozenList(found)
+from std.collections import FrozenList, OrderedSequence
+
+
+def selected(rows: OrderedSequence[int]) -> OrderedSequence[int]:
+    return FrozenList(row for row in rows if row > 0)
 ```
 
 ## `verbose-dict-update`
@@ -378,8 +436,13 @@ def f(rows):
 Passes:
 
 ```python
-def f(rows):
-    return {row.key: row.value for row in rows}
+from collections.abc import Iterable
+
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def lengths(keys: Iterable[str]) -> OrderedMapping[str, int]:
+    return FrozenOrderedDict((name, len(name)) for name in keys)
 ```
 
 ## `bind-in-the-test`
@@ -396,9 +459,10 @@ def written(rows):
 Passes:
 
 ```python
-def written(rows):
-    if found := parse(rows):
-        print(found)
+def heading(row: str) -> str:
+    if title := row.strip():
+        return title.upper()
+    return "UNTITLED"
 ```
 
 ## `bind-the-match-subject`
@@ -416,10 +480,12 @@ def named(raw):
 Passes:
 
 ```python
-def named(raw):
-    match parse(raw):
+def first_word(raw: str) -> str:
+    match raw.split():
+        case [word, *_]:
+            return word
         case _:
-            return None
+            return ""
 ```
 
 ## `bounded-iteration`
@@ -435,23 +501,12 @@ def values():
 Passes:
 
 ```python
-def values():
-    for value in repeat(1, 3):
-        yield value
-```
+from collections.abc import Iterator
+from itertools import count, islice
 
-## `comprehension-used-but-ignored-result`
 
-Fails:
-
-```python
-[print(x) for x in xs]
-```
-
-Passes:
-
-```python
-names = [str(x) for x in xs]
+def labels(size: int) -> Iterator[int]:
+    return islice(count(1), size)
 ```
 
 ## `consecutive-if-same-variable`
@@ -470,12 +525,14 @@ def f(x):
 Passes:
 
 ```python
-def f(x, y):
-    if x == 1:
-        return "one"
-    if y == 2:
-        return "two"
-    return "many"
+def quantity(count: int) -> str:
+    match count:
+        case 0:
+            return "none"
+        case 1:
+            return "one"
+        case _:
+            return "many"
 ```
 
 ## `defensive-if-return-same`
@@ -492,10 +549,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if x:
-        return x + 1
-    return None
+def title(raw: str) -> str | None:
+    return raw.strip() or None
 ```
 
 ## `dispatch-by-string-equality`
@@ -514,12 +569,15 @@ def f(op):
 Passes:
 
 ```python
-def f(op):
-    if op == "add":
-        return 1
-    if op == "sub":
-        return 2
-    return 0
+from typing import Final
+
+from std.collections import FrozenOrderedDict
+
+CODES: Final = FrozenOrderedDict.of({"ADD": 1, "SUB": 2})
+
+
+def code(operation: str) -> int:
+    return CODES.get(operation, 0)
 ```
 
 ## `duplicated-if-condition`
@@ -536,10 +594,10 @@ elif a:
 Passes:
 
 ```python
-if a:
-    f()
-elif b:
-    g()
+def direction(delta: int) -> str:
+    if delta > 0:
+        return "up"
+    return "down" if delta < 0 else "level"
 ```
 
 ## `else-is-a-guard`
@@ -559,12 +617,14 @@ def written(rows, path):
 Passes:
 
 ```python
-def written(rows, path):
-    if rows:
-        print(path)
-        return len(rows)
-    else:
-        return None
+from std.collections import OrderedSequence
+from std.result import Err, Ok, Result
+
+
+def mean(rows: OrderedSequence[int]) -> Result[float, ValueError]:
+    if not rows:
+        return Err(ValueError())
+    return Ok(sum(rows) / len(rows))
 ```
 
 ## `explicit-lifetime`
@@ -580,9 +640,13 @@ class Value:
 Passes:
 
 ```python
-class Value:
-    def __init__(self):
-        pass
+from contextlib import closing
+from io import BytesIO
+
+
+def prefix(raw: bytes, size: int) -> bytes:
+    with closing(BytesIO(raw)) as stream:
+        return stream.read(size)
 ```
 
 ## `fixed-chunk-file-hash`
@@ -600,7 +664,12 @@ while True:
 Passes:
 
 ```python
-digest = hashlib.file_digest(f, "sha256")
+from hashlib import file_digest
+from io import BufferedReader
+
+
+def checksum(stream: BufferedReader) -> str:
+    return file_digest(stream, "sha256").hexdigest()
 ```
 
 ## `guard-return-none`
@@ -617,10 +686,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if x is None:
-        return 0
-    return x.y
+def trimmed(value: str | None) -> str | None:
+    return value.strip() if value is not None else None
 ```
 
 ## `happy-path-is-flat`
@@ -638,11 +705,14 @@ def written(rows, path):
 Passes:
 
 ```python
-def written(rows, path):
+from std.collections import OrderedSequence
+
+
+def summary(rows: OrderedSequence[int]) -> str:
     if not rows:
-        return None
-    print(path)
-    return len(rows)
+        return "empty"
+    total = sum(rows)
+    return f"{len(rows)} rows, total {total}"
 ```
 
 ## `if-pass-else-action`
@@ -660,9 +730,12 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if not x:
-        g()
+from collections.abc import Callable
+
+
+def start_if_idle(pending: int, start: Callable[[], None]) -> None:
+    if not pending:
+        start()
 ```
 
 ## `match-ends-in-a-catchall`
@@ -681,12 +754,23 @@ def named(found):
 Passes:
 
 ```python
-def named(found):
-    match found:
-        case Rejected():
+from enum import Enum, auto
+from typing import assert_never
+
+
+class Decision(Enum):
+    ACCEPT = auto()
+    REJECT = auto()
+
+
+def label(choice: Decision) -> str:
+    match choice:
+        case Decision.ACCEPT:
+            return "yes"
+        case Decision.REJECT:
             return "no"
         case _:
-            assert_never(found)
+            assert_never(choice)
 ```
 
 ## `pointless-bool-cast`
@@ -701,8 +785,10 @@ if bool(x):
 Passes:
 
 ```python
-if x:
-    f()
+def salutation(name: str) -> str:
+    if name:
+        return f"Hello {name}"
+    return "Hello"
 ```
 
 ## `redundant-bool-in-condition`
@@ -717,8 +803,10 @@ if bool(a) and b:
 Passes:
 
 ```python
-if a and b:
-    f()
+def joined(first: str, last: str) -> str:
+    if first and last:
+        return f"{first} {last}"
+    return first or last
 ```
 
 ## `redundant-continue`
@@ -734,10 +822,12 @@ for x in xs:
 Passes:
 
 ```python
-for x in xs:
-    if x:
-        continue
-    f(x)
+from collections.abc import Callable, Iterable
+
+
+def send(rows: Iterable[str], emit: Callable[[str], None]) -> None:
+    for row in rows:
+        emit(row)
 ```
 
 ## `redundant-guard-same-return`
@@ -754,10 +844,8 @@ def f(c, r):
 Passes:
 
 ```python
-def f(c, r):
-    if c:
-        return r
-    return 0
+def label(raw: str) -> str:
+    return raw.strip()
 ```
 
 ## `redundant-none-empty-check`
@@ -772,8 +860,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    return bool(x)
+def default_name(name: str | None) -> str:
+    return name or "guest"
 ```
 
 ## `repeated-function-or-chain`
@@ -788,8 +876,11 @@ def f(a, b, c, d):
 Passes:
 
 ```python
-def f(a, b, c, d):
-    return any(g(x) for x in (a, b, c, d))
+from collections.abc import Iterable
+
+
+def has_blank(rows: Iterable[str]) -> bool:
+    return any(not row.strip() for row in rows)
 ```
 
 ## `repeated-if-continue`
@@ -809,11 +900,11 @@ def f(items):
 Passes:
 
 ```python
-def f(items):
-    for item in items:
-        if item.a or item.b:
-            continue
-        g(item)
+from collections.abc import Iterable, Iterator
+
+
+def content(lines: Iterable[str]) -> Iterator[str]:
+    return (line for line in lines if line and not line.startswith("#"))
 ```
 
 ## `shift-under-and-is-bracketed`
@@ -827,7 +918,11 @@ paired = fetch_user & fetch_orders >> summarise
 Passes:
 
 ```python
-paired = (fetch_user & fetch_orders) >> summarise
+from std.effect import Effect
+
+
+def total(left: Effect[int], right: Effect[int]) -> Effect[int]:
+    return (left & right) >> sum
 ```
 
 ## `stdout-or-if-stdout`
@@ -841,7 +936,8 @@ out = (stdout or "") if stdout else ""
 Passes:
 
 ```python
-out = stdout or ""
+def output(stdout: str | None) -> str:
+    return stdout or ""
 ```
 
 ## `structured-tasks`
@@ -856,10 +952,13 @@ async def launch(job):
 Passes:
 
 ```python
-async def fan_out(sources: Sequence[str]) -> None:
-    async with asyncio.TaskGroup() as group:
-        for source in sources:
-            _ = group.create_task(fetch_report(Path(source)))
+from asyncio import Queue, TaskGroup
+
+
+async def received(queue: Queue[int]) -> int:
+    async with TaskGroup() as group:
+        task = group.create_task(queue.get())
+    return task.result()
 ```
 
 ## `tail-predicate-chain`
@@ -878,10 +977,8 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if not a:
-        return False
-    return a == b
+def same_positive(left: int, right: int) -> bool:
+    return left > 0 and right > 0 and left == right
 ```
 
 ## `ternary-none-comparison`
@@ -896,8 +993,8 @@ def f(x, y):
 Passes:
 
 ```python
-def f(x, y):
-    return x if x is not None else y
+def count(value: int | None, default: int) -> int:
+    return value if value is not None else default
 ```
 
 ## `verbose-and-return`
@@ -914,8 +1011,8 @@ def f(a):
 Passes:
 
 ```python
-def f(a):
-    return a.ok and a.ready()
+def inside(value: int, limit: int) -> bool:
+    return 0 <= value < limit
 ```
 
 ## `verbose-dict-elif-updates`
@@ -937,10 +1034,11 @@ def f(d, x):
 Passes:
 
 ```python
-def f(d, x):
-    a()
-    d["sign"] = 1 if x > 0 else -1
-    b()
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def direction(delta: int) -> OrderedMapping[str, int]:
+    return FrozenOrderedDict.of({"sign": 1 if delta > 0 else -1})
 ```
 
 ## `verbose-or-return`
@@ -957,8 +1055,56 @@ def f(a):
 Passes:
 
 ```python
-def f(a):
-    return a.ok or a.ready()
+def outside(value: int, limit: int) -> bool:
+    return value < 0 or value >= limit
+```
+
+## `class-method-count`
+
+Fails:
+
+```python
+class Reader:
+    def _read_1(self): ...
+    def _read_2(self): ...
+    def _read_3(self): ...
+    def _read_4(self): ...
+    def _read_5(self): ...
+    def _read_6(self): ...
+    def _read_7(self): ...
+    def _read_8(self): ...
+    def _read_9(self): ...
+    def _read_10(self): ...
+    def _read_11(self): ...
+    def _read_12(self): ...
+    def _read_13(self): ...
+    def _read_14(self): ...
+    @classmethod
+    async def open(cls): ...
+    @property
+    def current(self): ...
+```
+
+Passes:
+
+```python
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Header:
+    title: str
+
+
+def header(line: str) -> Header:
+    return Header(title=line.strip())
+
+
+def rendered(heading: Header) -> str:
+    return f"# {heading.title}"
 ```
 
 ## `closures-return-values`
@@ -981,9 +1127,13 @@ def counted(items):
 Passes:
 
 ```python
-def counted(items):
-    def step(carried, item):
-        return carried + item
+from collections.abc import Iterable
+from functools import reduce
+
+
+def charged(items: Iterable[int], fee: int) -> int:
+    def step(carried: int, price: int) -> int:
+        return carried + price + fee
 
     return reduce(step, items, 0)
 ```
@@ -1001,9 +1151,16 @@ class Box:
 Passes:
 
 ```python
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
 class Box:
-    def __init__(self):
-        self.size = 1
+    width: int
+    height: int
 ```
 
 ## `fetchone-none-check`
@@ -1021,11 +1178,15 @@ def f(cursor):
 Passes:
 
 ```python
-def f(cursor):
-    row = cursor.fetchall()
-    if row is None:
-        return 0
-    return row[0]
+from collections.abc import Callable
+
+
+def count(fetch_one_or_none: Callable[[], int | None]) -> int:
+    match fetch_one_or_none():
+        case None:
+            return 0
+        case amount:
+            return amount
 ```
 
 ## `keyword-only-tail`
@@ -1043,13 +1204,8 @@ def render(doc: Document, minify: bool, inline_css: bool) -> str:
 Passes:
 
 ```python
-Document = str
-
-
-def render(
-    doc: Document, *, minify: bool = False, inline_css: bool = False
-) -> str:
-    return doc
+def heading(title: str, *, prefix: str, suffix: str) -> str:
+    return f"{prefix}{title}{suffix}"
 ```
 
 ## `keywords-are-declared`
@@ -1066,16 +1222,8 @@ def configured(**options: Unpack[str]) -> None: ...
 Passes:
 
 ```python
-from typing import NotRequired, TypedDict, Unpack
-
-
-class Options(TypedDict):
-    width: int
-    label: NotRequired[str]
-
-
-def configured(**options: Unpack[Options]) -> int:
-    return options["width"]
+def configured(*, attempts: int, delay: int) -> int:
+    return attempts * delay
 ```
 
 ## `lambda-generator-throw`
@@ -1089,8 +1237,11 @@ fail = lambda: (_ for _ in ()).throw(ValueError())
 Passes:
 
 ```python
-def fail():
-    raise ValueError
+from std.result import Err
+
+
+def fail() -> Err[ValueError]:
+    return Err(ValueError())
 ```
 
 ## `len-arity-raise`
@@ -1107,10 +1258,28 @@ def f(args):
 Passes:
 
 ```python
-def f(args):
-    if not args:
-        raise ValueError
-    return args
+def span(start: int, end: int) -> int:
+    return end - start
+```
+
+## `measure-through-telemetry`
+
+Fails:
+
+```python
+started = time.perf_counter()
+```
+
+Passes:
+
+```python
+from typing import Never
+
+from std.effect import Effect, Tracer
+
+
+def measured[T](work: Effect[T]) -> Effect[T, Never, Tracer]:
+    return work.traced("refresh")
 ```
 
 ## `named-functions`
@@ -1124,11 +1293,8 @@ row_name = lambda row: row.name
 Passes:
 
 ```python
-def row_name(row):
-    return row.name
-
-
-rows.sort(key=row_name)
+def row_name(row: str) -> str:
+    return row.strip()
 ```
 
 ## `optional-param-self-getter-fallback`
@@ -1145,9 +1311,18 @@ class A:
 Passes:
 
 ```python
-class A:
-    def f(self):
-        return self.default()
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Page:
+    size: int
+
+    def offset(self, number: int) -> int:
+        return self.size * number
 ```
 
 ## `repeated-validation-calls`
@@ -1163,9 +1338,12 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    validate_name(x)
-    check_size(x)
+from collections.abc import Callable, Iterable
+
+
+def check(text: str, validators: Iterable[Callable[[str], None]]) -> None:
+    for validate in validators:
+        validate(text)
 ```
 
 ## `too-few-public-methods`
@@ -1184,8 +1362,11 @@ class Exporter:
 Passes:
 
 ```python
-def render(root: str, rows: Sequence[str]) -> bytes:
-    return "\n".join(rows).encode()
+from pathlib import Path
+
+
+def destination(root: Path, name: str) -> Path:
+    return root / f"{name}.csv"
 ```
 
 ## `update-if-present-dict`
@@ -1203,9 +1384,11 @@ def f(updates, a, b):
 Passes:
 
 ```python
-def f(updates, a):
-    if a is not None:
-        updates["a"] = a
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def updated(*, label: str, owner: str) -> OrderedMapping[str, str]:
+    return FrozenOrderedDict.of({"label": label, "owner": owner})
 ```
 
 ## `verbose-none-default`
@@ -1222,8 +1405,8 @@ def f(x=None):
 Passes:
 
 ```python
-def f(x=1):
-    return x
+def numbered(text: str, start: int = 1) -> str:
+    return f"{start}. {text}"
 ```
 
 ## `wrapper-isvalid-oneliner`
@@ -1263,12 +1446,13 @@ def events(payloads):
 Passes:
 
 ```python
-def rendered(self, headers):
-    parts: list[bytes] = []
-    for name, value in headers:
-        key, self.last = name.encode(), value.encode()
-        parts.append(key)
-    return b"".join(parts)
+from collections.abc import Iterable, Iterator
+
+
+def events(rows: Iterable[str]) -> Iterator[str]:
+    for row in rows:
+        if label := row.strip():
+            yield label.upper()
 ```
 
 ## `accept-abstract`
@@ -1283,11 +1467,11 @@ def total(prices: list[int]) -> int:
 Passes:
 
 ```python
-from collections.abc import Sequence
+from std.collections import OrderedSequence
 
 
-def with_tag(tags: Sequence[str] = ()) -> tuple[str, ...]:
-    return (*tags, "reviewed")
+def total(prices: OrderedSequence[int]) -> int:
+    return sum(prices)
 ```
 
 ## `attributes-are-declared`
@@ -1303,8 +1487,20 @@ class Marked:
 Passes:
 
 ```python
-def applied(registry, field, value):
-    registry.set_attr(field, value)
+from dataclasses import replace
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Ticket:
+    label: str
+
+
+def marked(ticket: Ticket, label: str) -> Ticket:
+    return replace(ticket, label=label)
 ```
 
 ## `bool-numeric-triple-guard`
@@ -1319,24 +1515,11 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    return isinstance(x, int) and x > 0
-```
+from typing import TypeGuard
 
-## `chained-dict-get`
 
-Fails:
-
-```python
-def f(config):
-    return config.get("a").get("b")
-```
-
-Passes:
-
-```python
-def f(config):
-    return config["a"]["b"]
+def is_count(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
 ```
 
 ## `classes-are-named`
@@ -1352,8 +1535,18 @@ class Held:
 Passes:
 
 ```python
-def named(node):
-    return CONTAINERS[type(node)]
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Held:
+    total: int
+
+    def doubled(self) -> Held:
+        return Held(total=self.total * 2)
 ```
 
 ## `closed-callables`
@@ -1374,8 +1567,8 @@ Passes:
 from collections.abc import Callable
 
 
-def read(callback: Callable[[int], str]) -> None:
-    pass
+def rendered(value: int, format_value: Callable[[int], str]) -> str:
+    return format_value(value)
 ```
 
 ## `closed-typeddict`
@@ -1413,9 +1606,19 @@ class Value:
 Passes:
 
 ```python
-class Value:
-    def __init__(self):
-        pass
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Token:
+    text: str
+
+
+def token(raw: str) -> Token:
+    return Token(text=raw.strip())
 ```
 
 ## `deep-dict-access`
@@ -1430,8 +1633,26 @@ def f(d):
 Passes:
 
 ```python
-def f(d):
-    return d["a"]["b"]
+from pathlib import Path
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Build:
+    cache: Path
+
+
+@final
+@record
+class Config:
+    build: Build
+
+
+def artifacts(config: Config) -> Path:
+    return config.build.cache / "artifacts"
 ```
 
 ## `defensive-function-isinstance-heavy`
@@ -1450,10 +1671,8 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a):
-    if not isinstance(a, int):
-        return 0
-    return 1
+def line_item(label: str, quantity: int) -> str:
+    return f"{quantity} x {label}"
 ```
 
 ## `defensive-function-nullable-heavy`
@@ -1472,10 +1691,8 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if a is None:
-        return 0
-    return a + b
+def total(price: int, quantity: int, *, tax: int) -> int:
+    return price * quantity + tax
 ```
 
 ## `defensive-isinstance-raise-heavy`
@@ -1495,11 +1712,8 @@ def f(a, b, c):
 Passes:
 
 ```python
-def f(a, b):
-    if not isinstance(a, int):
-        raise TypeError
-    if not isinstance(b, int):
-        raise TypeError
+def cost(price: int, quantity: int, *, shipping: int) -> int:
+    return price * quantity + shipping
 ```
 
 ## `defensive-isinstance-return`
@@ -1516,10 +1730,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if isinstance(x, int):
-        return x
-    return "error"
+def next_page(page: int) -> int:
+    return page + 1
 ```
 
 ## `defensive-none-return-heavy`
@@ -1540,12 +1752,8 @@ def f(a, b, c):
 Passes:
 
 ```python
-def f(a, b):
-    if a is None:
-        return None
-    if b is None:
-        return None
-    return a + b
+def distance(start: int, end: int, *, scale: int) -> int:
+    return (end - start) * scale
 ```
 
 ## `defensive-validator-returnmix`
@@ -1564,10 +1772,8 @@ def f(x, y):
 Passes:
 
 ```python
-def f(x, y):
-    if y is None:
-        return 1
-    return x
+def padded(width: int, padding: int) -> int:
+    return width + 2 * padding
 ```
 
 ## `direct-attributes`
@@ -1590,16 +1796,37 @@ class Basket:
 Passes:
 
 ```python
-class Journal:
-    def __init__(self) -> None:
-        self._entries: tuple[str, ...] = ()
+from typing import final
 
-    def append(self, entry: str) -> None:
-        self._entries += (entry,)
+from std.record import record
 
-    @property
-    def entries(self) -> tuple[str, ...]:
-        return self._entries
+
+@final
+@record
+class Basket:
+    owner: str
+```
+
+## `filesystem-path-type`
+
+Fails:
+
+```python
+def read(path: str) -> bytes:
+    return Path(path).read_bytes()
+```
+
+Passes:
+
+```python
+from pathlib import Path
+
+from std.effect import Effect
+from std.files import read
+
+
+def contents(path: Path) -> Effect[bytes, OSError]:
+    return path >> read(bytes)
 ```
 
 ## `function-with-many-type-guards`
@@ -1618,10 +1845,8 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if not isinstance(a, int):
-        return 0
-    return a + b
+def dimensions(width: int, height: int) -> str:
+    return f"{width} x {height}"
 ```
 
 ## `generic-with-any`
@@ -1639,8 +1864,11 @@ def f(x: dict[str, Any]) -> int:
 Passes:
 
 ```python
-def f(x: dict[str, int]) -> int:
-    return len(x)
+from std.collections import OrderedMapping
+
+
+def total(counts: OrderedMapping[str, int]) -> int:
+    return sum(counts.values())
 ```
 
 ## `implicit-type-alias`
@@ -1654,7 +1882,27 @@ Items = list[int]
 Passes:
 
 ```python
-type Items = list[int]
+from std.collections import OrderedSequence
+
+type Items = OrderedSequence[int]
+```
+
+## `isinstance-branch`
+
+Fails:
+
+```python
+def label(value: str | int) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    return str(value)
+```
+
+Passes:
+
+```python
+def label(value: str | int) -> str:
+    return str(value).strip()
 ```
 
 ## `isinstance-guard-raise`
@@ -1671,8 +1919,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    return x
+def next_count(count: int) -> int:
+    return count + 1
 ```
 
 ## `isinstance-return-constructor`
@@ -1689,10 +1937,15 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if isinstance(x, str):
-        return Path(x)
-    return None
+from decimal import Decimal
+
+
+def amount(value: Decimal | int) -> Decimal:
+    match value:
+        case Decimal():
+            return value
+        case _:
+            return Decimal(value)
 ```
 
 ## `isinstance-return-ladder`
@@ -1711,10 +1964,12 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if isinstance(x, int):
-        return "int"
-    return "other"
+def label(value: int | str) -> str:
+    match value:
+        case int():
+            return "number"
+        case _:
+            return "text"
 ```
 
 ## `isinstance-then-bound-check`
@@ -1733,10 +1988,17 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if not isinstance(x, int):
-        raise TypeError
-    return x
+from typing import NewType
+
+from std.result import Err, Ok, Result
+
+Count = NewType("Count", int)
+
+
+def count(value: int) -> Result[Count, ValueError]:
+    if value < 0:
+        return Err(ValueError())
+    return Ok(Count(value))
 ```
 
 ## `long-tuple-unpacking`
@@ -1752,9 +2014,21 @@ def f(row):
 Passes:
 
 ```python
-def f(row):
-    a, b, c, d = row
-    return a + b + c + d
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Box:
+    width: int
+    height: int
+    depth: int
+
+
+def volume(box: Box) -> int:
+    return box.width * box.height * box.depth
 ```
 
 ## `multi-none-or-chain`
@@ -1771,10 +2045,8 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if a is None:
-        return 0
-    return a + b
+def distance(start: int, stop: int) -> int:
+    return stop - start
 ```
 
 ## `mutual-isinstance-or-and`
@@ -1793,10 +2065,12 @@ def f(left, right):
 Passes:
 
 ```python
-def f(left, right):
-    if isinstance(left, int):
-        return left == right
-    return False
+def same_number(left: object, right: object) -> bool:
+    match left, right:
+        case int(), int():
+            return left == right
+        case _:
+            return False
 ```
 
 ## `name-the-fields`
@@ -1811,8 +2085,22 @@ def field_of(raw: str) -> tuple[str, str, str]:
 Passes:
 
 ```python
-def split(raw: str) -> tuple[str, str]:
-    return (raw, raw)
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Field:
+    key: str
+    separator: str
+    value: str
+
+
+def field_of(raw: str) -> Field:
+    key, separator, value = raw.partition("=")
+    return Field(key=key, separator=separator, value=value)
 ```
 
 ## `namespaces-are-declared`
@@ -1827,9 +2115,20 @@ def listed(target):
 Passes:
 
 ```python
-class Frozen:
-    def __setattr__(self, name, value):
-        raise FrozenInstanceError
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Item:
+    title: str
+    amount: int
+
+
+def listing(item: Item) -> str:
+    return f"{item.title} x {item.amount}"
 ```
 
 ## `no-dataclass`
@@ -1845,12 +2144,16 @@ class Point:
 Passes:
 
 ```python
+from typing import final
+
 from std.record import record
 
 
+@final
 @record
 class Point:
     across: int
+    down: int
 ```
 
 ## `no-reflection`
@@ -1865,8 +2168,19 @@ def read(value):
 Passes:
 
 ```python
-def read(value):
-    return value.name
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Event:
+    name: str
+
+
+def label(event: Event) -> str:
+    return event.name.upper()
 ```
 
 ## `own-hook-base`
@@ -1888,13 +2202,33 @@ class CsvExporter(Exporter):
 Passes:
 
 ```python
-from typing import final, override
-
-from app.shapes import Renderer
+from typing import Protocol
 
 
-class CsvRenderer(Renderer):
+class Exporter(Protocol):
     def render(self) -> bytes: ...
+
+
+def size(exporter: Exporter) -> int:
+    return len(exporter.render())
+```
+
+## `path-composition`
+
+Fails:
+
+```python
+target = Path(root, "config", name)
+```
+
+Passes:
+
+```python
+from pathlib import Path
+
+
+def target(root: Path, name: str) -> Path:
+    return root / "config" / name
 ```
 
 ## `per-method-assert-not-none`
@@ -1911,9 +2245,18 @@ class A:
 Passes:
 
 ```python
-class A:
-    def f(self):
-        return self.conn
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Account:
+    owner: str
+
+    def greeting(self) -> str:
+        return f"Hello {self.owner}"
 ```
 
 ## `redundant-coerce-to-str`
@@ -1928,8 +2271,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    return str(x)
+def page_label(number: int) -> str:
+    return str(number)
 ```
 
 ## `repeated-isinstance-validation`
@@ -1948,10 +2291,8 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if not isinstance(a, int):
-        raise TypeError
-    return a + b
+def days_to_hours(days: int, extra_hours: int) -> int:
+    return days * 24 + extra_hours
 ```
 
 ## `return-none-guard-ladder`
@@ -1970,12 +2311,13 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if a:
-        return None
-    if b:
-        return 0
-    return 1
+from std.result import Err, Ok, Result
+
+
+def discounted(price: int, credit: int) -> Result[int, ValueError]:
+    if credit < 0 or credit > price:
+        return Err(ValueError())
+    return Ok(price - credit)
 ```
 
 ## `returncode-int-cast`
@@ -1989,7 +2331,11 @@ code = int(proc.returncode)
 Passes:
 
 ```python
-code = proc.returncode
+from subprocess import CompletedProcess
+
+
+def exit_code(process: CompletedProcess[bytes]) -> int:
+    return process.returncode
 ```
 
 ## `rewrap-the-domain-type`
@@ -2010,14 +2356,14 @@ def discounted(total: Money, *, rate: Rate) -> Decimal:
 Passes:
 
 ```python
+from decimal import Decimal
 from typing import NewType
 
 Money = NewType("Money", Decimal)
-Rate = NewType("Rate", Decimal)
 
 
-def discounted(total: Money, *, rate: Rate) -> Money:
-    return Money(total * (1 - rate))
+def doubled(total: Money) -> Decimal:
+    return Money(total * 2)
 ```
 
 ## `stream-is-an-iterator`
@@ -2034,10 +2380,11 @@ def lines_of(source: Path) -> Iterable[str]:
 Passes:
 
 ```python
-def lines_of(source: Path) -> Iterator[str]:
-    with source.open(encoding="utf-8") as handle:
-        for line in handle:
-            yield line.rstrip("\n")
+from collections.abc import Iterable, Iterator
+
+
+def lines_of(rows: Iterable[str]) -> Iterator[str]:
+    return (row.removesuffix("\n") for row in rows)
 ```
 
 ## `stringly-typed-field`
@@ -2053,13 +2400,17 @@ class Reads:
 Passes:
 
 ```python
+from pathlib import Path
+from typing import final
+
+from std.collections import FrozenList
+from std.record import record
+
+
+@final
 @record
 class Reads:
-    files: FrozenList[Glob]
-    modules: FrozenList[ModuleName]
-    paths: std.collections.OrderedSequence[PurePosixPath]
-    path: PurePosixPath
-    description: str
+    files: FrozenList[Path]
 ```
 
 ## `structural-inheritance`
@@ -2085,17 +2436,11 @@ class CallCounter(ast.NodeVisitor):
 Passes:
 
 ```python
-from typing import Protocol
+from ast import Call, Module, walk
 
 
-class Renderer(Protocol):
-    root: str
-
-    def render(self) -> bytes: ...
-
-
-class CsvRenderer(Renderer):
-    def render(self) -> bytes: ...
+def call_count(tree: Module) -> int:
+    return sum(1 for node in walk(tree) if isinstance(node, Call))
 ```
 
 ## `type-probe-ladder`
@@ -2113,11 +2458,12 @@ def f(x):
 Passes:
 
 ```python
-def f(x, y):
-    if isinstance(x, int):
-        g(x)
-    if isinstance(y, str):
-        h(y)
+def heading(value: int | str) -> str:
+    match value:
+        case int():
+            return f"Chapter {value}"
+        case _:
+            return value.upper()
 ```
 
 ## `type-tests-are-variants`
@@ -2136,10 +2482,31 @@ def named(node):
 Passes:
 
 ```python
-def named(node):
-    if isinstance(node, Name):
-        return node.value
-    return None
+from typing import assert_never, final
+
+from std.record import record
+
+
+@final
+@record
+class Name:
+    value: str
+
+
+@final
+@record
+class Index:
+    number: int
+
+
+def label(node: Name | Index) -> str:
+    match node:
+        case Name(value=value):
+            return value
+        case Index(number=number):
+            return f"#{number}"
+        case _:
+            assert_never(node)
 ```
 
 ## `typeis-predicate`
@@ -2163,14 +2530,8 @@ Passes:
 from typing import TypeIs
 
 
-class Row: ...
-
-
-class UnpaidRow(Row): ...
-
-
-def is_unpaid(row: Row) -> TypeIs[UnpaidRow]:
-    return isinstance(row, UnpaidRow)
+def is_text(value: object) -> TypeIs[str]:
+    return isinstance(value, str)
 ```
 
 ## `defensive-fstring-raise-heavy`
@@ -2190,11 +2551,20 @@ def f(a, b, c):
 Passes:
 
 ```python
-def f(a, b):
-    if a:
-        raise ValueError(f"bad a {a}")
-    if b:
-        raise ValueError(f"bad b {b}")
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Interval:
+    start: int
+    end: int
+
+
+def duration(interval: Interval) -> int:
+    return interval.end - interval.start
 ```
 
 ## `defensive-validator-function`
@@ -2211,10 +2581,8 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    if not isinstance(x, int):
-        raise TypeError
-    return x
+def doubled(amount: int) -> int:
+    return amount * 2
 ```
 
 ## `double-guard-same-value`
@@ -2233,12 +2601,13 @@ def f(x):
 Passes:
 
 ```python
-def f(x, y):
-    if not isinstance(x, str):
-        raise TypeError
-    if not y:
-        raise ValueError
-    return x
+from std.result import Err, Ok, Result
+
+
+def require_text(value: str) -> Result[str, ValueError]:
+    if not value:
+        return Err(ValueError())
+    return Ok(value)
 ```
 
 ## `empty-exception-subclass`
@@ -2253,9 +2622,15 @@ class ParseError(Exception):
 Passes:
 
 ```python
+from typing import final
+
+from std.record import error
+
+
+@final
+@error
 class ParseError(Exception):
-    def __init__(self, line: int) -> None:
-        super().__init__(line)
+    line: int
 ```
 
 ## `go-style-err-tuple-return`
@@ -2272,8 +2647,13 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    return x, None
+from std.result import Err, Ok, Result
+
+
+def label(raw: str) -> Result[str, ValueError]:
+    if not raw:
+        return Err(ValueError())
+    return Ok(raw)
 ```
 
 ## `lbyl-isfile-before-open`
@@ -2289,8 +2669,14 @@ if os.path.isfile(path):
 Passes:
 
 ```python
-with open(path) as f:
-    read(f)
+from pathlib import Path
+
+from std.effect import Effect
+from std.files import read
+
+
+def contents(path: Path) -> Effect[bytes, OSError]:
+    return path >> read(bytes)
 ```
 
 ## `no-try-except`
@@ -2308,9 +2694,12 @@ def read(path: Path) -> Result[str, OSError]:
 Passes:
 
 ```python
-@catching(OSError)
-def read(path: Path) -> str:
-    return path.read_text()
+from std.result import catching
+
+
+@catching(ValueError)
+def quantity(text: str) -> int:
+    return int(text)
 ```
 
 ## `raise-guard-ladder`
@@ -2329,10 +2718,20 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a):
-    if a:
-        raise ValueError
-    return a
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Rectangle:
+    width: int
+    height: int
+
+
+def area(rectangle: Rectangle) -> int:
+    return rectangle.width * rectangle.height
 ```
 
 ## `repeated-if-return-error`
@@ -2351,12 +2750,13 @@ def f(a, b):
 Passes:
 
 ```python
-def f(a, b):
-    if a:
-        return "error: a"
-    if b:
-        return "ok"
-    return ""
+from std.result import Err, Ok, Result
+
+
+def validated(text: str) -> Result[str, ValueError]:
+    if not text or not text.isidentifier():
+        return Err(ValueError())
+    return Ok(text)
 ```
 
 ## `tuple-value-err-caller-unpack`
@@ -2374,9 +2774,19 @@ def f(x):
 Passes:
 
 ```python
-def f(x):
-    value, rest = parse(x)
-    return value + rest
+from typing import assert_never
+
+from std.result import Err, Ok, Result
+
+
+def described(result: Result[int, str]) -> str:
+    match result:
+        case Err(problem):
+            return problem
+        case Ok(value):
+            return str(value)
+        case _:
+            assert_never(result)
 ```
 
 ## `imports-keep-their-names`
@@ -2390,7 +2800,11 @@ import numpy as np
 Passes:
 
 ```python
-import re
+from decimal import Decimal
+
+
+def amount(raw: str) -> Decimal:
+    return Decimal(raw)
 ```
 
 ## `static-imports`
@@ -2405,7 +2819,11 @@ if fast:
 Passes:
 
 ```python
-import math
+from math import hypot
+
+
+def length(width: int, height: int) -> float:
+    return hypot(width, height)
 ```
 
 ## `static-modules`
@@ -2419,7 +2837,63 @@ from importlib import import_module
 Passes:
 
 ```python
-import vulture
+from decimal import Decimal
+
+
+def price(text: str) -> Decimal:
+    return Decimal(text)
+```
+
+## `telemetry-configured-once`
+
+Fails:
+
+```python
+import opentelemetry.sdk.trace as sdk
+```
+
+Passes:
+
+```python
+from std.effect import Effect, Environment, Scope, TracerPort, Unset
+from std.telemetry import written
+
+
+def traces() -> Effect[TracerPort, OSError | Unset, Scope | Environment]:
+    return written("checkout")
+```
+
+## `command-record-parser`
+
+Fails:
+
+```python
+parser.add_argument("--depth", type=int)
+```
+
+Passes:
+
+```python
+from typing import Annotated, Literal, final
+lazy from collections.abc import Iterable
+
+from standards_cli.arguments import build
+from standards_cli.schema import Help, Positional
+from std.record import record
+from std.result import catching
+
+
+@final
+@record
+class Show:
+    command: Literal["show"]
+    name: Annotated[str, Positional(text="symbol to show")]
+    depth: Annotated[int, Help(text="maximum hops")] = 1
+
+
+@catching(TypeError)
+def parse(words: Iterable[str]) -> Show:
+    return build(Show, program="symbols").parse(words)
 ```
 
 ## `comprehension-past-a-guard`
@@ -2440,11 +2914,11 @@ def amounts(rows):
 Passes:
 
 ```python
-def amounts(rows):
-    found: list[int] = []
-    for row in rows:
-        found.append(row.value)
-    return tuple(found)
+from collections.abc import Iterable, Iterator
+
+
+def amounts(rows: Iterable[str]) -> Iterator[int]:
+    return (int(text) for line in rows if (text := line.strip()).isdecimal())
 ```
 
 ## `consume-iterator-once`
@@ -2461,10 +2935,14 @@ def consume(rows):
 Passes:
 
 ```python
-def work(rows):
-    for row in rows:
-        values = (item for item in row)
-        consume(tuple(values))
+from collections.abc import Iterable
+
+from std.collections import FrozenList
+
+
+def total_and_count(rows: Iterable[int]) -> tuple[int, int]:
+    values = FrozenList(rows)
+    return sum(values), len(values)
 ```
 
 ## `dict-get-empty-string-default`
@@ -2482,11 +2960,13 @@ def f(data, key):
 Passes:
 
 ```python
-def f(data, key):
-    value = data.get(key)
-    if value is not None:
+from std.collections import OrderedMapping
+
+
+def title(data: OrderedMapping[str, str], key: str) -> str:
+    if (value := data.get(key)) is not None:
         return value
-    return "none"
+    return "Untitled"
 ```
 
 ## `fold-the-accumulator`
@@ -2504,11 +2984,11 @@ def total_of(rows):
 Passes:
 
 ```python
-def last_of(rows):
-    found = ""
-    for row in rows:
-        found = row.strip()
-    return found
+from collections.abc import Iterable
+
+
+def total_of(rows: Iterable[int]) -> int:
+    return sum(rows)
 ```
 
 ## `for-range-len`
@@ -2523,8 +3003,11 @@ for i in range(len(xs)):
 Passes:
 
 ```python
-for i, x in enumerate(xs):
-    f(i, x)
+from collections.abc import Iterable, Iterator
+
+
+def numbered(rows: Iterable[str]) -> Iterator[str]:
+    return (f"{i}. {text}" for i, text in enumerate(rows, start=1))
 ```
 
 ## `get-then-none-check`
@@ -2542,8 +3025,11 @@ def f(d):
 Passes:
 
 ```python
-def f(d):
-    match d.get("k"):
+from std.collections import OrderedMapping
+
+
+def amount(rows: OrderedMapping[str, int]) -> int:
+    match rows.get("k"):
         case None:
             return 0
         case found:
@@ -2561,7 +3047,13 @@ ok = len(xs) == 0
 Passes:
 
 ```python
-ok = len(xs) == 3
+from std.collections import OrderedSequence
+
+
+def heading(rows: OrderedSequence[str]) -> str:
+    if not rows:
+        return "empty"
+    return f"{len(rows)} rows"
 ```
 
 ## `len-comparison`
@@ -2575,7 +3067,13 @@ ok = len(xs) > 0
 Passes:
 
 ```python
-ok = len(xs) > 3
+from std.collections import OrderedSequence
+
+
+def summary(rows: OrderedSequence[str]) -> str:
+    if rows:
+        return ", ".join(rows)
+    return "none"
 ```
 
 ## `list-dict-keys`
@@ -2589,7 +3087,11 @@ ks = list(d.keys())
 Passes:
 
 ```python
-ks = list(d)
+from std.collections import FrozenList, OrderedMapping, OrderedSequence
+
+
+def keys(index: OrderedMapping[str, int]) -> OrderedSequence[str]:
+    return FrozenList(index)
 ```
 
 ## `list-map-filter`
@@ -2604,8 +3106,13 @@ def f(xs):
 Passes:
 
 ```python
-def f(xs):
-    return [str(x) for x in xs]
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence
+
+
+def labels(values: Iterable[int]) -> OrderedSequence[str]:
+    return FrozenList(str(value) for value in values if value > 0)
 ```
 
 ## `manual-dict-counter-if-else`
@@ -2626,8 +3133,13 @@ def f(words):
 Passes:
 
 ```python
-def f(words):
-    return FrozenOrderedDict.of(Counter(words))
+from collections.abc import Iterable
+
+from std.collections import OrderedMapping, tally
+
+
+def counts(words: Iterable[str]) -> OrderedMapping[str, int]:
+    return tally(words)
 ```
 
 ## `manual-find-return-none`
@@ -2645,11 +3157,11 @@ def f(items):
 Passes:
 
 ```python
-def f(items):
-    for item in items:
-        if item.ok:
-            return item
-    raise LookupError
+from collections.abc import Iterable
+
+
+def first_positive(values: Iterable[int]) -> int | None:
+    return next((value for value in values if value > 0), None)
 ```
 
 ## `materialize-then-sort-return`
@@ -2665,8 +3177,13 @@ def f(items):
 Passes:
 
 ```python
-def f(items):
-    return sorted(item.name for item in items)
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence
+
+
+def ordered(names: Iterable[str]) -> OrderedSequence[str]:
+    return FrozenList(sorted(name.strip() for name in names))
 ```
 
 ## `none-continue-in-loop`
@@ -2684,9 +3201,11 @@ def f(items):
 Passes:
 
 ```python
-def f(items):
-    for item in items:
-        g(item)
+from collections.abc import Iterable, Iterator
+
+
+def labels(items: Iterable[str | None]) -> Iterator[str]:
+    return (item.upper() for item in items if item is not None)
 ```
 
 ## `operator-item-access`
@@ -2702,7 +3221,11 @@ value = getitem(items, key)
 Passes:
 
 ```python
-value = box.first
+from std.collections import OrderedMapping
+
+
+def title(items: OrderedMapping[str, str]) -> str | None:
+    return items.get("title")
 ```
 
 ## `readability-budget`
@@ -2721,11 +3244,25 @@ cells = [
 Passes:
 
 ```python
-def is_selectable(cell, *, player):
-    return cell.visible and cell.owner == player and not cell.frozen
+from collections.abc import Iterable, Iterator
+from typing import final
+
+from std.record import record
 
 
-cells = [c for row in grid for c in row if is_selectable(c, player=player)]
+@final
+@record
+class Cell:
+    owner: str
+    contents: str
+
+
+def selectable(cell: Cell, player: str) -> bool:
+    return cell.owner == player and not cell.contents
+
+
+def choices(grid: Iterable[Cell], player: str) -> Iterator[Cell]:
+    return (cell for cell in grid if selectable(cell, player))
 ```
 
 ## `repetitive-list-append-elif`
@@ -2748,10 +3285,15 @@ def f(codes):
 Passes:
 
 ```python
-LABELS = FrozenOrderedDict.of({1: "one", 2: "two", 3: "three"})
+from collections.abc import Iterable
+from typing import Final
+
+from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
+
+LABELS: Final = FrozenOrderedDict.of({1: "open", 2: "closed"})
 
 
-def f(codes):
+def labels(codes: Iterable[int]) -> OrderedSequence[str]:
     return FrozenList(
         label for code in codes if (label := LABELS.get(code)) is not None
     )
@@ -2768,7 +3310,11 @@ ks = sorted(d.keys())
 Passes:
 
 ```python
-ks = sorted(d)
+from std.collections import FrozenList, OrderedMapping, OrderedSequence
+
+
+def sorted_names(amounts: OrderedMapping[str, int]) -> OrderedSequence[str]:
+    return FrozenList(sorted(amounts))
 ```
 
 ## `sorted-key-indexed-dict-comprehension`
@@ -2782,7 +3328,12 @@ d2 = {k: d[k] for k in sorted(d.keys())}
 Passes:
 
 ```python
-d2 = dict(sorted(d.items()))
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def ordered(values: OrderedMapping[str, int]) -> OrderedMapping[str, int]:
+    pairs = sorted(values.items())
+    return FrozenOrderedDict(pairs)
 ```
 
 ## `sorted-list-comprehension-wrap`
@@ -2796,7 +3347,13 @@ ys = sorted([f(x) for x in xs])
 Passes:
 
 ```python
-ys = sorted(f(x) for x in xs)
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence
+
+
+def ranked(words: Iterable[str]) -> OrderedSequence[int]:
+    return FrozenList(sorted(len(word) for word in words))
 ```
 
 ## `stateless-fields`
@@ -2812,9 +3369,20 @@ class Record:
 Passes:
 
 ```python
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Record:
+from collections.abc import Iterator
+from typing import final
+
+from std.collections import FrozenList
+from std.record import record
+
+
+@final
+@record
+class Rows:
     values: FrozenList[int]
+
+    def positive(self) -> Iterator[int]:
+        return (value for value in self.values if value > 0)
 ```
 
 ## `tokenizer-char-append-branch`
@@ -2831,9 +3399,16 @@ class Lexer:
 Passes:
 
 ```python
-class Lexer:
-    def step(self, token):
-        self.tokens.append(token)
+from collections.abc import Iterator
+from typing import Final
+
+from std.collections import FrozenOrderedDict
+
+TOKENS: Final = FrozenOrderedDict.of({"+": "plus", "-": "minus"})
+
+
+def tokens(text: str) -> Iterator[str]:
+    return (token for char in text if (token := TOKENS.get(char)) is not None)
 ```
 
 ## `triple-attr-none-default-chain`
@@ -2849,9 +3424,11 @@ def f(data):
 Passes:
 
 ```python
-def f(data):
-    name = data.get("name", "anonymous")
-    g(name)
+from std.collections import OrderedMapping
+
+
+def author(data: OrderedMapping[str, str]) -> str:
+    return data.get("name", "anonymous")
 ```
 
 ## `unnecessary-list-call`
@@ -2866,8 +3443,12 @@ for x in list(xs):
 Passes:
 
 ```python
-for x in xs:
-    f(x)
+from collections.abc import Callable, Iterable
+
+
+def emit_all(words: Iterable[str], emit: Callable[[str], None]) -> None:
+    for word in words:
+        emit(word)
 ```
 
 ## `verbose-dict-key-access`
@@ -2885,8 +3466,11 @@ def f(d):
 Passes:
 
 ```python
-def f(d):
-    return d.get("name")
+from std.collections import OrderedMapping
+
+
+def title(row: OrderedMapping[str, str]) -> str | None:
+    return row.get("name")
 ```
 
 ## `verbose-missing-remove-loop`
@@ -2905,8 +3489,15 @@ def f(required, target):
 Passes:
 
 ```python
-def f(required, target):
-    present = FrozenOrderedSet(target)
+from collections.abc import Iterable
+
+from std.collections import FrozenList, OrderedSequence, OrderedSet
+
+
+def missing(
+    required: Iterable[str],
+    present: OrderedSet[str],
+) -> OrderedSequence[str]:
     return FrozenList(item for item in required if item not in present)
 ```
 
@@ -2922,8 +3513,11 @@ for x, y in zip(xs, ys):
 Passes:
 
 ```python
-for point in points:
-    f(point.x, point.y)
+from std.collections import OrderedMapping
+
+
+def total(prices: OrderedMapping[str, int]) -> int:
+    return sum(prices.values())
 ```
 
 ## `double-conversion-int-float`
@@ -2937,7 +3531,8 @@ n = int(float(x))
 Passes:
 
 ```python
-n = int(x)
+def quantity(text: str) -> int:
+    return int(text)
 ```
 
 ## `duplicate-regex-return`
@@ -2956,12 +3551,11 @@ def kind(text):
 Passes:
 
 ```python
-def kind(text):
-    if re.search("a", text):
-        return 1
-    if re.search("b", text):
-        return 2
-    return 0
+from re import search
+
+
+def archived(name: str) -> bool:
+    return search(r"\.(zip|tar)$", name) is not None
 ```
 
 ## `join-list-comprehension`
@@ -2975,7 +3569,11 @@ s = "".join([str(x) for x in xs])
 Passes:
 
 ```python
-s = "".join(str(x) for x in xs)
+from collections.abc import Iterable
+
+
+def digits(values: Iterable[int]) -> str:
+    return "".join(str(number) for number in values)
 ```
 
 ## `manual-bool-str-parse`
@@ -2995,8 +3593,22 @@ def f(val):
 Passes:
 
 ```python
-def f(val):
-    return {"true": True, "false": False}.get(val)
+from enum import Enum, auto
+from typing import Final
+
+from std.collections import FrozenOrderedDict
+
+
+class Power(Enum):
+    ON = auto()
+    OFF = auto()
+
+
+STATES: Final = FrozenOrderedDict.of({"true": Power.ON, "false": Power.OFF})
+
+
+def power(text: str) -> Power | None:
+    return STATES.get(text)
 ```
 
 ## `manual-float-dot-check`
@@ -3014,8 +3626,12 @@ def f(val):
 Passes:
 
 ```python
-def f(val):
-    return float(val)
+from std.result import catching
+
+
+@catching(ValueError)
+def amount(text: str) -> float:
+    return float(text)
 ```
 
 ## `manual-line-continuation-join`
@@ -3033,7 +3649,10 @@ def f(parts):
 Passes:
 
 ```python
-def f(parts):
+from collections.abc import Iterable
+
+
+def line(parts: Iterable[str]) -> str:
     return " ".join(parts)
 ```
 
@@ -3052,8 +3671,8 @@ def f(val):
 Passes:
 
 ```python
-def f(val):
-    return val
+def unquoted(text: str) -> str:
+    return text.strip('"')
 ```
 
 ## `manual-removeprefix-replace`
@@ -3067,7 +3686,8 @@ t = s.replace(p, "") if s.startswith(p) else s
 Passes:
 
 ```python
-t = s.removeprefix(p)
+def label(text: str) -> str:
+    return text.removeprefix("Name ")
 ```
 
 ## `oswalk-relpath-sep-replace`
@@ -3091,12 +3711,12 @@ def f(root):
 Passes:
 
 ```python
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 
-def f(root):
-    for path in Path(root).rglob("*"):
-        g(path.relative_to(root).as_posix())
+def relative_names(root: Path, files: Iterable[Path]) -> Iterator[str]:
+    return (entry.relative_to(root).as_posix() for entry in files)
 ```
 
 ## `redundant-blank-check`
@@ -3117,12 +3737,11 @@ def f(lines):
 Passes:
 
 ```python
-def f(lines):
-    for line in lines:
-        text = line.strip()
-        if not text:
-            continue
-        g(text)
+from collections.abc import Iterable, Iterator
+
+
+def nonblank(lines: Iterable[str]) -> Iterator[str]:
+    return (text for line in lines if (text := line.strip()))
 ```
 
 ## `suffix-slice-removesuffix`
@@ -3136,7 +3755,8 @@ stem = name[: -len(".py")]
 Passes:
 
 ```python
-stem = name.removesuffix(".py")
+def module_name(name: str) -> str:
+    return name.removesuffix(".py")
 ```
 
 ## `verbose-string-concat-str`
@@ -3150,7 +3770,8 @@ s = str(x) + str(y)
 Passes:
 
 ```python
-s = f"{x}{y}"
+def initials(first: str, last: str) -> str:
+    return f"{first}{last}"
 ```
 
 ## `verbose-string-literal-plus-str`
@@ -3164,7 +3785,8 @@ s = "n=" + str(x)
 Passes:
 
 ```python
-s = f"n={x}"
+def quantity(count: int) -> str:
+    return f"n={count}"
 ```
 
 ## `verbose-type-conversion-chain`
@@ -3178,7 +3800,8 @@ s = str(int(x))
 Passes:
 
 ```python
-s = str(x)
+def parsed_count(text: str) -> int:
+    return int(text)
 ```
 
 ## `assert-meaningful`
@@ -3193,8 +3816,12 @@ def test_compute(value: int) -> None:
 Passes:
 
 ```python
-def test_compute(value: int) -> None:
-    assert value == value, "integer subclass equality"
+def subtotal(price: int, quantity: int) -> int:
+    return price * max(0, quantity)
+
+
+def test_subtotal_includes_each_item() -> None:
+    assert subtotal(4, 3) == 12
 ```
 
 ## `no-monkeypatch`
@@ -3209,8 +3836,16 @@ def test_reads(monkeypatch):
 Passes:
 
 ```python
-def test_reads(tmp_path):
-    assert ran(context(tmp_path, faked(printed("ok")), PATH="/bin"))
+from std.collections import FrozenOrderedDict, OrderedMapping
+
+
+def profile(environment: OrderedMapping[str, str]) -> str:
+    return environment.get("PROFILE", "default")
+
+
+def test_profile_uses_the_supplied_environment() -> None:
+    settings = FrozenOrderedDict.of({"PROFILE": "local"})
+    assert profile(settings) == "local"
 ```
 
 ## `setup-from-helpers`
@@ -3226,8 +3861,27 @@ def reset():
 Passes:
 
 ```python
-def test_counts_words():
-    assert counts(sample()) == {"a": 1}
+from typing import final
+
+from std.record import record
+
+
+@final
+@record
+class Cart:
+    items: int
+
+    def added(self) -> Cart:
+        return Cart(items=self.items + 1)
+
+
+def empty_cart() -> Cart:
+    return Cart(items=0)
+
+
+def test_adding_one_item() -> None:
+    cart = empty_cart()
+    assert cart.added().items == 1
 ```
 
 ## `starts-own-program`
@@ -3244,13 +3898,12 @@ def ran(case: Case, example: Path, project: Path, gate: Gate) -> Ran:
 Passes:
 
 ```python
-def ran(
-    case: Case,
-    *,
-    project: Mapping[str, str],
-    judge: Callable[[Case, Mapping[str, str]], Outcome],
-) -> Ran:
-    return reported(judge(case, project))
+def display_name(raw: str) -> str:
+    return raw.strip() or "anonymous"
+
+
+def test_blank_name_uses_default() -> None:
+    assert display_name("  ") == "anonymous"
 ```
 
 ## `pure-import-time`
@@ -3268,12 +3921,11 @@ register()
 Passes:
 
 ```python
-def register():
-    pass
+from collections.abc import Callable
 
 
-if __name__ == "__main__":
-    register()
+def start(register: Callable[[str], None]) -> None:
+    register("csv")
 ```
 
 ## `static-builtins`
@@ -3289,8 +3941,8 @@ build("1", "input", "eval")
 Passes:
 
 ```python
-def build(compile):
-    return compile()
+def perimeter(width: int, height: int) -> int:
+    return (width + height) * 2
 ```
 
 ## `clock-read`
@@ -3305,8 +3957,11 @@ def due() -> bool:
 Passes:
 
 ```python
-def due(now: datetime) -> bool:
-    return now > DEADLINE
+from datetime import datetime
+
+
+def due(now: datetime, *, deadline: datetime) -> bool:
+    return now >= deadline
 ```
 
 ## `core-no-raise`
@@ -3343,11 +3998,11 @@ def compute():
 Passes:
 
 ```python
-def compute(values: tuple[int, ...]) -> int:
-    total = 0
-    for value in values:
-        total += value
-    return total
+from collections.abc import Iterable
+
+
+def total(values: Iterable[int]) -> int:
+    return sum(values)
 ```
 
 ## `handle-results`
@@ -3362,8 +4017,19 @@ def compute():
 Passes:
 
 ```python
-def compute():
-    return compute()
+from typing import assert_never
+
+from std.result import Err, Ok, Result
+
+
+def described(found: Result[int, str]) -> str:
+    match found:
+        case Err(problem):
+            return problem
+        case Ok(count):
+            return f"{count} items"
+        case _:
+            assert_never(found)
 ```
 
 ## `the-core-touches-nothing`
@@ -3397,6 +4063,12 @@ class Payload(TypedDict):
 Passes:
 
 ```python
+from typing import final
+
+from std.record import record
+
+
+@final
 @record
 class Tally:
     word: str

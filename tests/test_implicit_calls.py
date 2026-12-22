@@ -76,7 +76,9 @@ def _uses(found: GraphStore, qualname: str) -> OrderedSet[SymbolId]:
     )),
 )
 def test_an_implicit_call_links_its_caller_to_the_implementation(
-    indexed_package: GraphStore, caller: str, implicit: str
+    indexed_package: GraphStore,
+    caller: str,
+    implicit: str,
 ) -> None:
     assert _sid(implicit) in _uses(indexed_package, caller)
 

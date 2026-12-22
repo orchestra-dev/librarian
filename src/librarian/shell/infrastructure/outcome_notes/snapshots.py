@@ -71,7 +71,9 @@ def materialize(
 
 
 def rejected_reads(
-    wanted: OrderedMapping[Key, Digest], *, tree: Tree | None
+    wanted: OrderedMapping[Key, Digest],
+    *,
+    tree: Tree | None,
 ) -> OrderedSet[Key]:
     rejected = FrozenOrderedSet(
         about for about, _ in found_notes(tree, abouts=wanted.values())

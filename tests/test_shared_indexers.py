@@ -74,7 +74,9 @@ def _installer(tmp_path: Path) -> CountingInstaller:
 
 
 def _repo_indexer(
-    tmp_path: Path, name: str, installer: CountingInstaller
+    tmp_path: Path,
+    name: str,
+    installer: CountingInstaller,
 ) -> ProcessIndexer:
     database = tmp_path / name / ".git" / "librarian" / "graph.db"
     indexer = ProcessIndexer.beside(

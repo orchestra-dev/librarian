@@ -161,7 +161,9 @@ class Checkouts:
 
 
 def _environment(
-    base: Path, name: str, extra: OrderedMapping[str, str] = PLAIN
+    base: Path,
+    name: str,
+    extra: OrderedMapping[str, str] = PLAIN,
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
     return FrozenOrderedDict((
@@ -239,21 +241,20 @@ def _audit_shop(
         _function_units(keys), root=root, directory=directory
     )
     found = raised(
-        run(
-            executed(
-                (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
-                cwd=root,
-                env=FrozenOrderedDict.of(environ)
-                | FrozenOrderedDict((
-                    ("PYTEST_ADDOPTS", "-q"),
-                    ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
-                    ("PYTEST_XDIST_WORKER", ""),
-                    *request.environment.items(),
-                    ("SHOP_MODE", "standard"),
-                ))
-                | FrozenOrderedDict.of(environment),
-            )
+        executed(
+            (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
+            cwd=root,
+            env=FrozenOrderedDict.of(environ)
+            | FrozenOrderedDict((
+                ("PYTEST_ADDOPTS", "-q"),
+                ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
+                ("PYTEST_XDIST_WORKER", ""),
+                *request.environment.items(),
+                ("SHOP_MODE", "standard"),
+            ))
+            | FrozenOrderedDict.of(environment),
         )
+        > run
     )
     assert found.status == expected
     assert (b"3 failed, 2 passed" if expected else b"5 passed") in found.stdout
@@ -337,7 +338,8 @@ def _audit_shops(tmp_path: Path) -> _AuditShops:
 
 
 def _share_checks(
-    shops: _AuditShops, static: OrderedMapping[Unit, UnitKey]
+    shops: _AuditShops,
+    static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     plan = OutcomePlan(
         commit=str(shops.revision),
@@ -382,7 +384,9 @@ def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
 
 
 def _assert_audit_rejections(
-    elsewhere: Keys, *, static: OrderedMapping[Unit, UnitKey]
+    elsewhere: Keys,
+    *,
+    static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     assert _matching_functions(elsewhere) == REACHING_SCALE
     evidence = elsewhere.analysis.explain(
@@ -711,6 +715,40 @@ def test_an_unavailable_pytest_trail_publishes_no_outcome(
         _ = trail.write_text("{")
 
 
+def test_malformed_audit_fields_cannot_publish_passes(tmp_path: Path) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    keys = _keys(root, shops.environment)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    path = execution.request.trail
+    original = path.read_text()
+    trail = raised(READ_TRAIL.parse(original))
+    first = next(iter(trail.cases)).test
+    for field, invalid in (
+        ('"status":0', '"status":false'),
+        ('"version":1', '"version":true'),
+        (f'"test":"{first}"', '"test":12'),
+        (f'"test":"{first}"', '"test":[]'),
+    ):
+        damaged = original.replace(field, invalid, 1)
+        assert damaged != original
+        _ = path.write_text(damaged)
+        result = keys.pytest.audit(
+            execution, commit=shops.revision, enforced=ENFORCED
+        )
+        assert result.gaps == (AuditGap.TRAIL_UNAVAILABLE,)
+        assert not _matching_functions(keys)
+    _ = path.write_text(original)
+    restored = keys.pytest.audit(
+        execution, commit=shops.revision, enforced=ENFORCED
+    )
+    assert not restored.gaps
+    assert _matching_functions(keys) == REACHING_RATES | REACHING_SCALE
+
+
 def test_an_unbound_audit_cannot_reject_other_runs(tmp_path: Path) -> None:
     shops = _audit_shops(tmp_path)
     keys = _keys(shops.baseline, shops.environment)
@@ -718,9 +756,11 @@ def test_an_unbound_audit_cannot_reject_other_runs(tmp_path: Path) -> None:
         keys, shops.baseline, directory=tmp_path, environment=shops.environment
     )
     path = execution.request.trail
-    trail = READ_TRAIL.validate_json(path.read_bytes())
+    original = path.read_text()
+    trail = raised(READ_TRAIL.parse(original))
     unbound = replace(trail, gaps=FrozenList((AuditGap.TRAIL_UNAVAILABLE,)))
-    _ = path.write_bytes(READ_TRAIL.dump_json(unbound))
+    document = raised(READ_TRAIL.render(unbound))
+    _ = path.write_text(document)
     result = keys.pytest.audit(
         execution, commit=shops.revision, enforced=ENFORCED
     )
@@ -976,7 +1016,9 @@ def _labels(keys: Keys) -> Keyed:
 
 
 def _noted(
-    origin: Path, clone: Path, environment: OrderedMapping[str, str]
+    origin: Path,
+    clone: Path,
+    environment: OrderedMapping[str, str],
 ) -> Keyed:
     _ = _cloned(origin, clone)
     _sync(clone, environment)
@@ -1082,7 +1124,9 @@ def _configured(origin: Path, base: Path) -> Keyed:
 
 
 def _edited(
-    origin: Path, clone: Path, environment: OrderedMapping[str, str]
+    origin: Path,
+    clone: Path,
+    environment: OrderedMapping[str, str],
 ) -> Keyed:
     _ = _cloned(origin, clone)
     _sync(clone, environment)
@@ -1244,7 +1288,10 @@ def test_a_data_edit_rekeys_only_the_tests_that_reach_it(
 
 
 def _passed(
-    keys: Keys, *, tests: Iterable[Unit], commit: holds.Commit
+    keys: Keys,
+    *,
+    tests: Iterable[Unit],
+    commit: holds.Commit,
 ) -> Observed:
     observed = Observed(outcome=Passed(), commit=commit)
     static = keys.analysis.static_unit_keys(tests)
@@ -1257,7 +1304,9 @@ def _passed(
 
 
 def _vat_effects(
-    comparisons: Iterable[UnitComparison], *, passed: Observed
+    comparisons: Iterable[UnitComparison],
+    *,
+    passed: Observed,
 ) -> None:
     vat = ReadFact(target=repo_path(RATES), aspect=Aspect.BODY)
     for comparison in comparisons:

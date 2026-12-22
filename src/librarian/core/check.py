@@ -78,7 +78,9 @@ class Proposed:
 
 
 def _scope(
-    symbol: Symbol, *, symbols: OrderedMapping[SymbolId, Symbol]
+    symbol: Symbol,
+    *,
+    symbols: OrderedMapping[SymbolId, Symbol],
 ) -> Target:
     match symbols.get(scope_of(symbol)):
         case None:
@@ -120,7 +122,10 @@ def required(
 
 
 def proposed(
-    path: RepoPath, *, old: bytes | None, new: bytes | None
+    path: RepoPath,
+    *,
+    old: bytes | None,
+    new: bytes | None,
 ) -> Proposed:
     before, after = (
         source_symbols(path, source=old),
@@ -166,7 +171,9 @@ def combined(parts: OrderedSequence[Proposed]) -> Proposed:
 
 
 def decide(
-    changes: OrderedSequence[Change], *, result: ClaimResult
+    changes: OrderedSequence[Change],
+    *,
+    result: ClaimResult,
 ) -> Decision:
     if result.ok:
         return Decision(

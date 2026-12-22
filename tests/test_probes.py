@@ -104,7 +104,8 @@ PYTEST: Final = _check("pytest", reach=Recorded())
 
 
 def _snapshot(
-    *added: tuple[str, str], removed: OrderedSequence[str] = NO_REMOVALS
+    *added: tuple[str, str],
+    removed: OrderedSequence[str] = NO_REMOVALS,
 ) -> Snapshot:
     texts = FrozenOrderedDict(
         (path, text)
@@ -144,7 +145,8 @@ def _snapshot(
 
 
 def _lint_keys(
-    snapshot: Snapshot, check: Check
+    snapshot: Snapshot,
+    check: Check,
 ) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict(
         (
@@ -164,7 +166,9 @@ def _lint_keys(
 
 
 def _relinted(
-    check: Check, after: Snapshot, before: Snapshot | None = None
+    check: Check,
+    after: Snapshot,
+    before: Snapshot | None = None,
 ) -> OrderedSequence[str]:
     old = _lint_keys(before or _snapshot(), check)
     new = _lint_keys(after, check)

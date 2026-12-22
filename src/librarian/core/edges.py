@@ -67,7 +67,9 @@ def kind_for_target(target: Symbol | None) -> EdgeKind:
 
 
 def of_kinds(
-    edges: OrderedSequence[Edge], *, kinds: OrderedSequence[EdgeKind] | None
+    edges: OrderedSequence[Edge],
+    *,
+    kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     wanted = FrozenOrderedSet(kinds) if kinds is not None else None
     return FrozenList(

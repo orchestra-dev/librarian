@@ -214,7 +214,9 @@ class FakeRecordings:
         return self.found.get(test)
 
     def recorded_tests(
-        self, symbol_ids: Iterable[SymbolId], /
+        self,
+        symbol_ids: Iterable[SymbolId],
+        /,
     ) -> OrderedSequence[RecordedTest]:
         wanted = FrozenList(symbol_ids)
         self.log.add("recorded_tests", wanted)
@@ -291,7 +293,11 @@ class FakeTree:
         return nullcontext(self.synced())
 
     def run(
-        self, _snapshot: Snapshot, /, *, profile: PytestProfile
+        self,
+        _snapshot: Snapshot,
+        /,
+        *,
+        profile: PytestProfile,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
         _ = profile
         return nullcontext(self.failed)
@@ -362,7 +368,9 @@ class FakeApplication:
         )
 
     def verification(
-        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.EXISTING,
     ) -> AbstractContextManager[KeyView]:
         plan = (
             self.build_index()
@@ -391,7 +399,10 @@ class FakeApplication:
         return self.decision
 
     def codemap(
-        self, base: str | None, *, inventory: str
+        self,
+        base: str | None,
+        *,
+        inventory: str,
     ) -> CodeMap | NoMergeBase:
         self._called("codemap", base, inventory)
         return self.codemapped
@@ -401,7 +412,8 @@ class FakeApplication:
         return FakePaths(log=self.log)
 
     def resolve(
-        self, symbols: Iterable[SymbolId]
+        self,
+        symbols: Iterable[SymbolId],
     ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
         self._called("resolve", FrozenList(symbols))
         return self.targets
@@ -435,19 +447,29 @@ class FakeApplication:
         return self.listed
 
     def dependents(
-        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
+        self,
+        symbol: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None,
     ) -> FrozenList[Edge]:
         self._called("dependents", symbol, kinds)
         return self.edges
 
     def dependencies(
-        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
+        self,
+        symbol: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None,
     ) -> FrozenList[Edge]:
         self._called("dependencies", symbol, kinds)
         return self.edges
 
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None, inventory: str
+        self,
+        symbols: Iterable[SymbolId],
+        *,
+        depth: int | None,
+        inventory: str,
     ) -> Impact:
         self._called("impact", FrozenList(symbols), depth, inventory)
         return self.reached
@@ -468,7 +490,10 @@ class FakeOpener:
         return self.log.calls
 
     def __call__(
-        self, start: Path, *, environment: EnvironmentVariables
+        self,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> FakeApplication | None:
         self.log.add("open", start, environment)
         return self.application
@@ -578,7 +603,9 @@ class FakeWorktree:
         )
 
     def tracked_files(
-        self, *, status: WorktreeStatus | None = None
+        self,
+        *,
+        status: WorktreeStatus | None = None,
     ) -> FrozenList[str]:
         return FrozenList(self._files if status is not None else self._staged)
 
@@ -598,12 +625,17 @@ class FakeWorktree:
         )
 
     def tree(
-        self, *, mounted: Iterable[RepoPath] = ()
+        self,
+        *,
+        mounted: Iterable[RepoPath] = (),
     ) -> FileTree | InvalidPath:
         return mounted_tree(self._staged, mounted=mounted)
 
     def digests(
-        self, tree: FileTree, *, status: WorktreeStatus
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
     ) -> OrderedMapping[RepoPath, FileDigest]:
         found = FrozenOrderedDict(
             (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
@@ -688,12 +720,18 @@ class FakeHolds:
                 )
 
     def renew(
-        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+        self,
+        agent: AgentName,
+        *,
+        renewable: Callable[[Held], bool],
     ) -> int:
         return len(FrozenList(filter(renewable, self.holds_for(agent))))
 
     def release(
-        self, agent: AgentName, *, revise: Callable[[Held], Held | None]
+        self,
+        agent: AgentName,
+        *,
+        revise: Callable[[Held], Held | None],
     ) -> int:
         kept = FrozenList(
             revised
@@ -792,7 +830,8 @@ class _GraphRead:
         return chain.from_iterable(file.imports for file in self.files.values())
 
     def source_imports(
-        self, targets: OrderedSet[str]
+        self,
+        targets: OrderedSet[str],
     ) -> Iterator[ImportedPath]:
         requests = chain.from_iterable(
             file.requests for file in self.files.values()
@@ -815,7 +854,10 @@ class _GraphRead:
         )
 
     def changed_rows(
-        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+        self,
+        paths: OrderedSet[RepoPath],
+        *,
+        packages: PackageGraph,
     ) -> ChangedRows:
         named = FrozenOrderedSet(str(path) for path in paths)
         rows = self.file_imports(packages)
@@ -880,7 +922,10 @@ class FakeGraph:
         )
 
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexInput]
+        self,
+        stamp: str,
+        *,
+        contents: Callable[[], IndexInput],
     ) -> bool:
         if self._stamp == stamp:
             return False
@@ -889,7 +934,10 @@ class FakeGraph:
         return True
 
     def stale(
-        self, present: OrderedMapping[str, FileStat], *, status: WorktreeStatus
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus,
     ) -> OrderedMapping[str, FileStat]:
         return to_read(self._files, present=present, status=status)
 
@@ -927,7 +975,8 @@ class FakeGraph:
         return self._reader().stored_symbols()
 
     def symbols_by_id(
-        self, symbol_ids: Iterable[SymbolId]
+        self,
+        symbol_ids: Iterable[SymbolId],
     ) -> OrderedMapping[SymbolId, Symbol]:
         wanted = FrozenOrderedSet(symbol_ids)
         return FrozenOrderedDict(
@@ -980,7 +1029,10 @@ class FakeGraph:
         )
 
     def edges_to(
-        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol_id: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> OrderedSequence[Edge]:
         allowed = FrozenOrderedSet(kinds) if kinds is not None else None
         return FrozenList(
@@ -991,7 +1043,10 @@ class FakeGraph:
         )
 
     def edges_from(
-        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol_id: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> OrderedSequence[Edge]:
         allowed = FrozenOrderedSet(kinds) if kinds is not None else None
         return FrozenList(
@@ -1014,13 +1069,18 @@ class FakeGraph:
         return FrozenList(self._recordings.values())
 
     def recorded_tests(
-        self, symbol_ids: Iterable[SymbolId], /
+        self,
+        symbol_ids: Iterable[SymbolId],
+        /,
     ) -> OrderedSequence[RecordedTest]:
         return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
 def fixture_environment(
-    _root: Path, /, *, plan: IndexPlan
+    _root: Path,
+    /,
+    *,
+    plan: IndexPlan,
 ) -> PythonEnvironment:
     _ = plan
     return NO_ENVIRONMENT
@@ -1033,12 +1093,22 @@ class RecordedIndex:
     prepare = staticmethod(fixture_environment)
 
     def index(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         _ = output.write_bytes(self.data)
 
     def index_dependency(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         _ = output.write_bytes(self.data)
 

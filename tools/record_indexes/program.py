@@ -9,7 +9,7 @@ from pygit2 import Signature, init_repository
 from std.codec.protobuf import fields
 from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
-from std.result import Ok, value
+from std.result import Ok, raised, value
 
 from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
 from librarian.shell.infrastructure.index import (
@@ -88,7 +88,7 @@ async def _copy(root: Path, sources: OrderedMapping[str, bytes]) -> Ok[None]:
 def _record(repo: Path, *, scratch: Path) -> None:
     root = scratch / repo.name
     sources = sources_of(repo)
-    value(run(_copy(root, sources)))
+    value(_copy(root, sources) > run)
     _committed(root)
     chosen = recording_plan(sources, project=repo.name)
     output = scratch / "index.scip"
@@ -110,7 +110,7 @@ def _record(repo: Path, *, scratch: Path) -> None:
     files.index.parent.mkdir(parents=True, exist_ok=True)
     _ = files.index.write_bytes(index)
     _ = files.metadata.write_bytes(
-        RECORDING.dump_json(recording, indent=2) + b"\n"
+        raised(RECORDING.render(recording)).encode() + b"\n"
     )
 
 

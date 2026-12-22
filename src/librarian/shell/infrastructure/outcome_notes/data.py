@@ -2,9 +2,9 @@ from hashlib import sha1
 from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
-from pydantic import TypeAdapter, ValidationError
 from pygit2 import GitError, Object, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
+from std.codec import Codec, Json, Utf8
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -12,7 +12,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.result import Err, Ok, catching
+from std.result import Err, Ok, catching, collected, raised, value
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
@@ -23,7 +23,7 @@ RECORDER: Final = Signature("librarian", "librarian@localhost")
 ATTEMPTS: Final = 3
 FANOUT: Final = 2
 MAX_LEAVES: Final = 4096
-WIRE_OBSERVATION: Final = TypeAdapter(WireObserved)
+WIRE_OBSERVATION: Final = Json(WireObserved, preserve_type=False)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 
 
@@ -45,18 +45,20 @@ def outcome_oid(revision: str) -> Oid:
     return found.value
 
 
-@catching(ValidationError)
-def _decode[T](wire: TypeAdapter[T], *, data: bytes) -> OrderedSequence[T]:
-    return FrozenList(wire.validate_json(line) for line in data.splitlines())
+def lines[T](wire: Codec[str, T], *, data: bytes) -> OrderedSequence[T]:
+    match Utf8.parse(data):
+        case Ok(text) if text:
+            records = text.removesuffix("\n").split("\n")
+            found = collected(map(wire.parse, records))
+            return value(found | Ok(FrozenList[T]()))
+        case _:
+            return FrozenList()
 
 
-def lines[T](wire: TypeAdapter[T], *, data: bytes) -> OrderedSequence[T]:
-    found = _decode(wire, data=data)
-    return found.value if isinstance(found, Ok) else FrozenList()
-
-
-def encoded[T](wire: TypeAdapter[T], *, values: Iterable[T]) -> bytes:
-    return b"".join(wire.dump_json(value) + b"\n" for value in values)
+def encoded[T](wire: Codec[str, T], *, values: Iterable[T]) -> bytes:
+    return b"".join(
+        raised(wire.render(value)).encode() + b"\n" for value in values
+    )
 
 
 def about_key(key: Key) -> Digest:
@@ -72,7 +74,9 @@ def subtree(tree: Tree | None, *, head: str) -> Tree | None:
 
 
 def found_notes(
-    tree: Tree | None, *, abouts: OrderedCollection[str]
+    tree: Tree | None,
+    *,
+    abouts: OrderedCollection[str],
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return

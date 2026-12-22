@@ -7,13 +7,12 @@ from sys import stdout
 from tempfile import TemporaryDirectory
 from typing import Final, final, override
 
-from pydantic import TypeAdapter
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited, executed
 from std.effect import effect
 from std.record import error, record
-from std.result import Err, Ok, value
+from std.result import Err, Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import (
@@ -136,7 +135,7 @@ class _Metadata:
     resolve: _Resolve
 
 
-CARGO_METADATA: Final = TypeAdapter(_Metadata)
+CARGO_METADATA: Final = Json(_Metadata, preserve_type=False)
 
 
 @final
@@ -217,7 +216,10 @@ class _Fixture:
         return self.checkout / "crate"
 
     async def execute(
-        self, arguments: OrderedSequence[str], *, output: str
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        output: str,
     ) -> Exited:
         environment = FrozenOrderedDict[str, str]((
             ("PATH", getenv("PATH", defpath)),
@@ -243,7 +245,10 @@ class _Fixture:
         return await self.checked(FrozenList(arguments), output="probe")
 
     async def checked(
-        self, arguments: OrderedSequence[str], *, output: str
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        output: str,
     ) -> str:
         completed = await self.execute(arguments, output=output)
         if completed.status:
@@ -275,7 +280,11 @@ def _crate(package: _Package, *, fixture: _Fixture) -> CargoCrate:
 
 
 async def _build(
-    fixture: _Fixture, *, case: _Case, tools: CargoTools, package_tree: TreeId
+    fixture: _Fixture,
+    *,
+    case: _Case,
+    tools: CargoTools,
+    package_tree: TreeId,
 ) -> CargoBuild:
     features = ("--features", ",".join(case.features)) if case.features else ()
     options = (*features, *case.flags)
@@ -289,7 +298,7 @@ async def _build(
         TARGET,
         *options,
     )
-    metadata = CARGO_METADATA.validate_json(printed)
+    metadata = raised(CARGO_METADATA.parse(printed))
     package = next(
         package
         for package in metadata.packages
@@ -371,7 +380,10 @@ def _files(
 
 @effect
 async def _index(
-    fixture: _Fixture, *, build: CargoBuild, case: _Case
+    fixture: _Fixture,
+    *,
+    build: CargoBuild,
+    case: _Case,
 ) -> Ok[bytes]:
     config = FrozenOrderedDict.of({
         "cargo": FrozenOrderedDict.of({
@@ -609,5 +621,5 @@ async def _probe() -> Ok[None]:
 
 
 def main() -> int:
-    value(run(_probe()))
+    value(_probe() > run)
     return 0

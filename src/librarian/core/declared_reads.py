@@ -58,7 +58,9 @@ lazy from librarian.core.units import NamedTest, Subject, TestCase
 
 
 def always_runs(
-    subject: Subject, *, declarations: Declarations
+    subject: Subject,
+    *,
+    declarations: Declarations,
 ) -> AlwaysRuns | None:
     always = declarations.always
     match subject:
@@ -132,7 +134,9 @@ def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
 
 
 def _declared_targets(
-    reached: Iterable[SymbolId], *, snapshot: Snapshot
+    reached: Iterable[SymbolId],
+    *,
+    snapshot: Snapshot,
 ) -> OrderedSet[Target]:
     declared = snapshot.declarations.reads
     return FrozenOrderedSet(
@@ -294,7 +298,9 @@ def closure_paths(mask: int, *, reach: Reach) -> OrderedSet[RepoPath]:
 
 
 def test_reads(
-    seeds: OrderedSequence[Selection], *, reach: Reach
+    seeds: OrderedSequence[Selection],
+    *,
+    reach: Reach,
 ) -> FrozenList[Read | ImportProbes | Probe]:
     snapshot = reach.snapshot
     initial = closed(Union(parts=FrozenList(seeds)), reach=reach)

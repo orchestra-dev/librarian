@@ -44,7 +44,10 @@ def committer(*, named: str | None, session: str | None) -> Committer | None:
 
 
 def identity(
-    *, named: str | None, session: str | None, agent: str | None
+    *,
+    named: str | None,
+    session: str | None,
+    agent: str | None,
 ) -> Identity | None:
     match committer(named=named, session=session):
         case Session(id=found) if agent:

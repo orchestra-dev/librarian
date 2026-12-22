@@ -17,7 +17,8 @@ ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
 
 
 def test_rebuild_builds_the_named_repository(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     application = FakeApplication()
     opener = FakeOpener(application=application)

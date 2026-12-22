@@ -77,7 +77,9 @@ def _changed(content: bytes, *, edit: Edit) -> bytes:
 
 
 def baseline(
-    sources: OrderedMapping[str, bytes], *, declaration: DataDeclaration
+    sources: OrderedMapping[str, bytes],
+    *,
+    declaration: DataDeclaration,
 ) -> OrderedMapping[str, bytes]:
     if declaration is DataDeclaration.DECLARED:
         return sources
@@ -118,7 +120,7 @@ def _commit(repository: Repository, *, scenario: Scenario) -> Commit:
 
 def prepare(root: Path, *, sources: OrderedMapping[str, bytes]) -> Repository:
     for name, content in sources.items():
-        value(run(_write(root / name, content=content)))
+        value(_write(root / name, content=content) > run)
     repository = init_repository(root)
     for source in sources:
         repository.index.add(source)
@@ -131,7 +133,10 @@ def _path(edit: Edit) -> str:
 
 
 def _replacements(
-    root: Path, *, scenario: Scenario, sources: OrderedMapping[str, bytes]
+    root: Path,
+    *,
+    scenario: Scenario,
+    sources: OrderedMapping[str, bytes],
 ) -> OrderedMapping[str, bytes]:
     if scenario is Scenario.REVERT:
         reverted = FrozenOrderedSet(map(_path, EDITS.values()))
@@ -158,6 +163,6 @@ def advance(
     if not replacements:
         return Commit(str(repository.head.target))
     for name, content in replacements.items():
-        value(run(_write(root / name, content=content)))
+        value(_write(root / name, content=content) > run)
         repository.index.add(name)
     return _commit(repository, scenario=scenario)

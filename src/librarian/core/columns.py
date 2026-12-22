@@ -66,7 +66,10 @@ def columns(source: bytes) -> Columns | None:
 
 
 def byte_position(
-    at: Position, *, lines: Columns, encoding: PositionEncoding
+    at: Position,
+    *,
+    lines: Columns,
+    encoding: PositionEncoding,
 ) -> Position | None:
     if not (offsets := lines.get(at.line)):
         return at

@@ -38,7 +38,10 @@ class Removal(Enum):
 
 
 def _remove_worktree(
-    repo: Path, *, checkout: Checkout, removal: Removal
+    repo: Path,
+    *,
+    checkout: Checkout,
+    removal: Removal,
 ) -> None:
     state = checkout.graph_database(None).parent
     rmtree(checkout.root)
@@ -52,7 +55,8 @@ def _remove_worktree(
 
 @pytest.mark.parametrize("removal", FrozenList(Removal))
 def test_delayed_writers_cannot_restore_a_removed_worktree(
-    repo: Path, removal: Removal
+    repo: Path,
+    removal: Removal,
 ) -> None:
     linked = repo / "linked"
     add_worktree(repo, "linked", linked)

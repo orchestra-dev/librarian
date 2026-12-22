@@ -166,7 +166,8 @@ def test_reading_notices_deletes_them(store: HoldStore) -> None:
 
 
 def test_notices_go_with_their_expired_hold(
-    store: HoldStore, clock: FakeClock
+    store: HoldStore,
+    clock: FakeClock,
 ) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL).ok
     assert _notify(store, "total moved") == 1
@@ -233,7 +234,8 @@ def test_holds_expire_and_renew(store: HoldStore, clock: FakeClock) -> None:
 
 
 def test_renew_skips_the_holds_it_is_not_asked_to_renew(
-    store: HoldStore, clock: FakeClock
+    store: HoldStore,
+    clock: FakeClock,
 ) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL).ok
     assert _claim(store, "a", Aspect.BODY, VAT).ok
@@ -250,7 +252,8 @@ def test_renew_skips_the_holds_it_is_not_asked_to_renew(
 
 
 def test_an_expired_hold_is_gone_once_seen_late(
-    store: HoldStore, clock: FakeClock
+    store: HoldStore,
+    clock: FakeClock,
 ) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL).ok
     assert not _later(store, clock, 700).holds_for(A)
@@ -345,7 +348,8 @@ LANE: Final = Subagent(session=SessionId("s"), agent="x")
     FrozenList((LANE, Named(name=AgentName("s/x"), session=SessionId("s")))),
 )
 def test_a_hold_keeps_its_agents_session(
-    store: HoldStore, holder: Subagent | Named
+    store: HoldStore,
+    holder: Subagent | Named,
 ) -> None:
     assert _claim(store, holder, Aspect.BODY, TOTAL).ok
     (held,) = store.active()

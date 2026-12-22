@@ -37,7 +37,8 @@ def repo_sources(files: RecordingFiles) -> OrderedMapping[str, bytes]:
 
 
 def recorded_contents(
-    files: RecordingFiles, sources: OrderedMapping[str, bytes]
+    files: RecordingFiles,
+    sources: OrderedMapping[str, bytes],
 ) -> IndexContents:
     recording = recorded(files)
     documents = unwrapped(decode_index(recording.index))
@@ -54,7 +55,8 @@ def recorded_contents(
 
 
 def present(
-    sources: OrderedMapping[str, bytes], mtime_ns: int = 0
+    sources: OrderedMapping[str, bytes],
+    mtime_ns: int = 0,
 ) -> OrderedMapping[str, FileStat]:
     kept = FrozenOrderedSet(graphed(FrozenList(sources)))
     return FrozenOrderedDict(
@@ -65,7 +67,9 @@ def present(
 
 
 def stored(
-    graph: GraphStore, sources: OrderedMapping[str, bytes], mtime_ns: int = 0
+    graph: GraphStore,
+    sources: OrderedMapping[str, bytes],
+    mtime_ns: int = 0,
 ) -> SyncReport:
     found = present(sources, mtime_ns)
     return graph.store(

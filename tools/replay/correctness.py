@@ -142,11 +142,14 @@ async def _edit(tree: Path, edit: Edit) -> None:
 
 
 def _read(tree: Path, relative: Path) -> str:
-    return raised(run((tree / relative) >> read(str)))
+    return raised((tree / relative) >> read(str) > run)
 
 
 def _revisions(
-    tree: Path, *, baseline: Commit, project: Path
+    tree: Path,
+    *,
+    baseline: Commit,
+    project: Path,
 ) -> Iterator[Revision]:
     billing = _read(tree, BILLING)
     config = _read(tree, PYPROJECT)
@@ -267,7 +270,7 @@ def _revision(context: Context, revision: Revision) -> Replayed:
     tree = context.scratch.tree
     if revision.restore is not None:
         _restore(context.repository, Oid(hex=revision.restore))
-    value(run(_edits(tree, revision.edits)))
+    value(_edits(tree, revision.edits) > run)
     commit = _commit(context.repository, revision.name)
     match replay_revision(
         context, revision.command, commit=str(commit), label=revision.name
@@ -318,17 +321,16 @@ async def _fixture(project: Path, root: Path) -> Ok[Scratch]:
 
 
 def _context(project: Path, root: Path) -> Context:
-    scratch = value(run(_fixture(project, root)))
+    scratch = value(_fixture(project, root) > run)
     repository = init_repository(scratch.tree, initial_head="main")
     value(
-        run(
-            _edits(
-                Path(repository.path),
-                FrozenList((
-                    Edit(path=Path("info/exclude"), text=".replay-toggle\n"),
-                )),
-            )
+        _edits(
+            Path(repository.path),
+            FrozenList((
+                Edit(path=Path("info/exclude"), text=".replay-toggle\n"),
+            )),
         )
+        > run
     )
     return Context(
         scratch=scratch,

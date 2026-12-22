@@ -64,7 +64,11 @@ NOTHING_REQUIRED: Final = LockGraph(
 
 
 def _requires(
-    package: str, needs: str, *, extra: str | None = None, extras: str = ""
+    package: str,
+    needs: str,
+    *,
+    extra: str | None = None,
+    extras: str = "",
 ) -> Requires:
     return Requires(
         package=PackageName(package),

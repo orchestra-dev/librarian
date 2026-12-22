@@ -75,11 +75,12 @@ async def _verified_files(
 
 
 def unchanged(
-    root: Path, indexed: OrderedMapping[str, Digest]
+    root: Path,
+    indexed: OrderedMapping[str, Digest],
 ) -> FrozenOrderedDict[str, Digest]:
     stats = lstat_all(root, indexed)
     return FrozenOrderedDict.of(
-        value(run(_verified_files(root, indexed=indexed, stats=stats)))
+        value(_verified_files(root, indexed=indexed, stats=stats) > run)
     )
 
 
@@ -112,7 +113,8 @@ def mounted_digests(
 
 
 def _targets(
-    root: Path, modes: OrderedMapping[str, Mode]
+    root: Path,
+    modes: OrderedMapping[str, Mode],
 ) -> OrderedMapping[str, bytes]:
     links = (name for name, mode in modes.items() if mode is Mode.SYMLINK)
     targets = read_values(root, links, reader=catching(OSError)(readlink))
@@ -126,7 +128,8 @@ def _regular(modes: OrderedMapping[str, Mode]) -> Iterator[str]:
 
 
 def _unindexed(
-    root: Path, modes: OrderedMapping[str, Mode]
+    root: Path,
+    modes: OrderedMapping[str, Mode],
 ) -> OrderedMapping[str, Digest]:
     return FrozenOrderedDict(
         (name, blob_id(target))

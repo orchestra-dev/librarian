@@ -1,5 +1,28 @@
 # Examples of the TypeScript standards
 
+## `name-each-value`
+
+Fails:
+
+```typescript
+const clean = (text: string): string => {
+  let label = text.trim();
+  label = label.toLowerCase();
+  return label;
+};
+export { clean };
+```
+
+Passes:
+
+```typescript
+const clean = (text: string): string => {
+  const trimmed = text.trim();
+  return trimmed.toLowerCase();
+};
+export { clean };
+```
+
 ## `module-binding`
 
 Fails:
@@ -387,6 +410,28 @@ Passes:
 
 ```typescript
 export const ready = (task: Task): boolean => task.ok || task.ready();
+```
+
+## `nested-effect-run`
+
+Fails:
+
+```typescript
+import { Effect } from "effect";
+const message = Effect.succeed("Ada");
+export const greeting = Effect.gen(function* () {
+  return Effect.runSync(message);
+});
+```
+
+Passes:
+
+```typescript
+import { Effect } from "effect";
+const message = Effect.succeed("Ada");
+export const greeting = Effect.gen(function* () {
+  return yield* message;
+});
 ```
 
 ## `repeated-validation-calls`
@@ -785,6 +830,25 @@ Passes:
 
 ```typescript
 const Name = Schema.String;
+```
+
+## `stringly-typed-field`
+
+Fails:
+
+```typescript
+interface Job {
+  readonly path: string;
+}
+```
+
+Passes:
+
+```typescript
+interface Job {
+  readonly path: RepoPath;
+  readonly jobId: JobId;
+}
 ```
 
 ## `untyped-parser`

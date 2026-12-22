@@ -39,10 +39,10 @@ class Journal:
         saved = (
             group >> write(CONTRIBUTION, mode="exclusive") >> self._path(step)
         )
-        raised(run(saved))
+        raised(saved > run)
 
     def _read(self, step: Step) -> Contribution | None:
-        match run(self._path(step) >> read(CONTRIBUTION)):
+        match self._path(step) >> read(CONTRIBUTION) > run:
             case Ok(group) if (
                 self.run and group.run == self.run and group.step == step
             ):
@@ -76,7 +76,7 @@ class Ledger:
     def start(self) -> str:
         name = token_hex(16)
         with waiting(self._lock()):
-            raised(run(name >> write(str, mode="replace") >> self.current))
+            raised(name >> write(str, mode="replace") >> self.current > run)
         return name
 
     def finish(
@@ -100,25 +100,27 @@ class Ledger:
             )
             if previous := self.latest():
                 return previous if previous == proof else Refused.SUPERSEDED
-            raised(run(proof >> write(RECEIPT, mode="replace") >> self.receipt))
+            raised(
+                proof >> write(RECEIPT, mode="replace") >> self.receipt > run
+            )
         return proof
 
     def _current(self) -> str | None:
-        match run(self.current >> read(str)):
+        match self.current >> read(str) > run:
             case Ok(name):
                 return name
             case _:
                 return None
 
     def absent(self) -> bool:
-        match run(self.current >> file_stat(follow_symlinks=False)):
+        match self.current >> file_stat(follow_symlinks=False) > run:
             case Err(FileNotFoundError()):
                 return True
             case _:
                 return False
 
     def latest(self) -> Receipt | None:
-        match run(self.receipt >> read(RECEIPT)):
+        match self.receipt >> read(RECEIPT) > run:
             case Ok(proof) if proof.run and self._current() == proof.run:
                 return proof
             case _:

@@ -108,7 +108,8 @@ def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
 
 
 def _keys(
-    db: Path, sources: OrderedMapping[str, bytes]
+    db: Path,
+    sources: OrderedMapping[str, bytes],
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     snapshot = _snapshot(db, sources)
     return unit_keys(

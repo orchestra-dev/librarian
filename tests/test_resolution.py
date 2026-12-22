@@ -7,6 +7,7 @@ lazy from std.collections import OrderedSequence
 
 from librarian.core.scip import IndexMeta, index_meta
 from librarian.shell.graph_nodes import index_for
+from librarian.shell.history_objects import restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
 from librarian.shell.infrastructure.graph import SQLiteHistory
@@ -43,7 +44,9 @@ def _stored(meta: IndexMeta) -> StoredMeta:
 
 
 def _part(
-    data: bytes, *sources: tuple[str, bytes], prefix: str = ""
+    data: bytes,
+    *sources: tuple[str, bytes],
+    prefix: str = "",
 ) -> IndexPart:
     meta = index_meta(
         None,
@@ -97,9 +100,8 @@ def _refresh(
     with connect(database) as reopened:
         store = SQLiteHistory(db=reopened)
         if unread is not None:
-            graph = GRAPH.validate_json(
-                store.read(entry(store.roots(), "analysis/4/before"))
-            )
+            key = entry(store.roots(), "analysis/4/before")
+            graph = restored(store, key, codec=GRAPH)
             with reopened:
                 _ = reopened.execute(
                     "UPDATE history_objects SET data = ? WHERE id = ?",

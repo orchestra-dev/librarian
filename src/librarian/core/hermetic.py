@@ -125,7 +125,9 @@ type ExecutionLimitation = (
 
 
 def pytest_limitation(
-    profile: PytestProfile, *, isolation: Isolation
+    profile: PytestProfile,
+    *,
+    isolation: Isolation,
 ) -> RequiresExecution:
     inputs = FrozenOrderedSet[InputEffect]((
         InputEffect.CLOCK,

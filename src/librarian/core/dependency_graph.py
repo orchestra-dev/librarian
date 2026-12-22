@@ -199,7 +199,10 @@ class DependencyGraph:
         return FrozenOrderedSet(self.by_input.get(node, ()))
 
     def walk(
-        self, start: Node, *, direction: Direction
+        self,
+        start: Node,
+        *,
+        direction: Direction,
     ) -> Iterator[Dependency]:
         index = (
             self.by_consumer if direction is Direction.INPUTS else self.by_input
@@ -257,7 +260,10 @@ def _read_kind(target: RepoPath | SymbolId | Setting) -> DependencyKind:
 
 
 def _read_edge(
-    unit: Unit, fact: ReadFact | PositionFact, *, evidence: KeyInput
+    unit: Unit,
+    fact: ReadFact | PositionFact,
+    *,
+    evidence: KeyInput,
 ) -> Dependency:
     match fact:
         case ReadFact(target=target, aspect=aspect):
@@ -281,7 +287,10 @@ def _read_edge(
 
 
 def _key_inputs(
-    unit: Unit, request: Read | Lookup, *, support: Support
+    unit: Unit,
+    request: Read | Lookup,
+    *,
+    support: Support,
 ) -> Iterator[Dependency]:
     match request:
         case Read() as read:
@@ -445,7 +454,9 @@ def _declarations(snapshot: Snapshot) -> Iterator[Dependency]:
 
 
 def _product_edges(
-    product: Product, *, snapshot: Snapshot
+    product: Product,
+    *,
+    snapshot: Snapshot,
 ) -> Iterator[Dependency]:
     artifact = product.artifact
     available = artifact in snapshot.files
@@ -569,7 +580,9 @@ def locations(nodes: Iterable[Node]) -> Iterator[Dependency]:
 
 
 def _relationships(
-    plan: Explaining, *, annotations: Annotations
+    plan: Explaining,
+    *,
+    annotations: Annotations,
 ) -> FrozenOrderedSet[Dependency]:
     snapshot = plan.snapshot
     products = snapshot.declarations.products
@@ -616,7 +629,9 @@ def dependency_graph(
 
 
 def planned_graph(
-    plan: Explaining, *, annotations: Annotations = NO_ANNOTATIONS
+    plan: Explaining,
+    *,
+    annotations: Annotations = NO_ANNOTATIONS,
 ) -> DependencyGraph:
     static = plan.snapshot
     keyed = plan.keyed

@@ -63,7 +63,8 @@ SHARED_REMOTE: Final = "shared"
 
 
 def _codes(
-    repo: Path, ran: OrderedSequence[FakeCode]
+    repo: Path,
+    ran: OrderedSequence[FakeCode],
 ) -> OrderedSequence[FakeCode]:
     return FrozenList(
         replace(code, co_filename=str(repo / code.co_filename)) for code in ran
@@ -137,7 +138,8 @@ def _synced(repo: Path) -> None:
 
 
 def test_recording_and_sharing_runs_changes_no_key(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     commit(make_repo(repo, index=RepoIndex.OMITTED), "tests")
     shared = tmp_path / "shared.git"

@@ -128,7 +128,10 @@ type Discovery = PytestDiscovery | NoTestDiscovery
 
 
 def index_evidence(
-    snapshot: Snapshot, *, plan: IndexPlan | None, built: Build | None
+    snapshot: Snapshot,
+    *,
+    plan: IndexPlan | None,
+    built: Build | None,
 ) -> Analysis:
     commands = plan.commands if plan is not None else None
     index = snapshot.pins.index
@@ -148,7 +151,9 @@ def index_evidence(
 
 
 def _built_index_problem(
-    built: IndexInfo, *, snapshot: Snapshot
+    built: IndexInfo,
+    *,
+    snapshot: Snapshot,
 ) -> IndexerMissing | IndexBehind | None:
     if (
         Indexed.by(built.commands) != snapshot.pins.index
@@ -217,7 +222,10 @@ def _source(
 
 
 def _sources(
-    paths: OrderedSet[RepoPath], *, snapshot: Snapshot, analysis: Analysis
+    paths: OrderedSet[RepoPath],
+    *,
+    snapshot: Snapshot,
+    analysis: Analysis,
 ) -> Iterator[tuple[RepoPath, SourceEvidence]]:
     guesses = group((edge.src.path, edge) for edge in snapshot.name_edges)
     yield from (
@@ -323,7 +331,10 @@ class _Coverage:
 
 
 def _coverage(
-    needed: OrderedSet[RepoPath], *, snapshot: Snapshot, analysis: Analysis
+    needed: OrderedSet[RepoPath],
+    *,
+    snapshot: Snapshot,
+    analysis: Analysis,
 ) -> _Coverage:
     return _Coverage(
         analysis=analysis,
@@ -382,7 +393,10 @@ def _limits(
 
 
 def _cargo_limits(
-    unit: Unit, *, cargo: CargoBuild | None, languages: OrderedSet[Language]
+    unit: Unit,
+    *,
+    cargo: CargoBuild | None,
+    languages: OrderedSet[Language],
 ) -> FrozenOrderedSet[Limit]:
     if unit.check.tool.name != "cargo" and Language.RUST not in languages:
         return FrozenOrderedSet()
@@ -562,7 +576,9 @@ def _support_paths(unit: Unit, *, plan: ReadPlan) -> OrderedSet[RepoPath]:
 
 
 def _commands(
-    pins: Pins, *, plan: IndexPlan | None
+    pins: Pins,
+    *,
+    plan: IndexPlan | None,
 ) -> OrderedSequence[Invocation]:
     if plan is not None:
         return Indexed.by(plan.commands).commands

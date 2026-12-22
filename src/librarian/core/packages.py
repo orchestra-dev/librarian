@@ -245,7 +245,9 @@ def _owners(
 
 
 def owners(
-    packages: PackageGraph, *, tree: FileTree
+    packages: PackageGraph,
+    *,
+    tree: FileTree,
 ) -> OrderedMapping[File, FrozenOrderedSet[PackageName]]:
     roots = group(
         FrozenList(

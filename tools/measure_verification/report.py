@@ -4,13 +4,12 @@ from statistics import median
 from typing import Final, final, override
 lazy from collections.abc import Iterator
 
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, grouped
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.sync import IndexRefresh
-from librarian.shell.wire import Listed
 from tools.measure_verification.results import Decision, Unkeyable
 from tools.measure_verification.scenarios import Scenario
 from tools.replay_report import findings
@@ -27,7 +26,7 @@ P95: Final = 0.95
 @record
 class UnitRun:
     unit: str
-    cases: Listed[str]
+    cases: FrozenList[str]
     decision: Decision
     key: Key | Unkeyable
 
@@ -74,7 +73,7 @@ class Sample:
     index_refresh: IndexRefresh
     incremental: Timings
     full_seconds: float
-    units: Listed[UnitRun]
+    units: FrozenList[UnitRun]
     selected: Suite
     fresh: Suite
     comparison: Comparison
@@ -87,16 +86,16 @@ class Report:
     fixture: str
     fixture_digest: str
     runner: str
-    indexers: Listed[str]
+    indexers: FrozenList[str]
     key_format: str
     cache_state: str
     command: str
     check: str
     declaration: DataDeclaration
-    samples: Listed[Sample]
+    samples: FrozenList[Sample]
 
 
-REPORT: Final = TypeAdapter(Report)
+REPORT: Final = Json(Report, preserve_type=False)
 
 
 @final

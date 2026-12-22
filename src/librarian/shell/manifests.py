@@ -8,7 +8,7 @@ from shlex import split
 from typing import Final, Never, TypedDict, assert_never, final
 
 from iniconfig import IniConfig, ParseError
-from std.codec import Json, JsonValue, Toml, TomlValue, decode
+from std.codec import Json, JsonValue, Toml, TomlValue, validated
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -87,7 +87,6 @@ from librarian.core.tree import (
     parse_path,
     parse_segment,
 )
-from librarian.shell.runtime import run
 lazy from librarian.core.indexers import IndexPlan
 
 TSCONFIG_PATH: Final = RepoPath(parts=FrozenList((Segment(TSCONFIG),)))
@@ -323,7 +322,9 @@ def _distribution(text: str | None) -> PackageName | None:
 
 
 def _uv_requirement(
-    name: PackageName, *, sources: OrderedMapping[PackageName, Declared]
+    name: PackageName,
+    *,
+    sources: OrderedMapping[PackageName, Declared],
 ) -> Requirement | None:
     match sources.get(name):
         case None:
@@ -518,7 +519,7 @@ class Lockfile:
 
 
 def _lock_config(value: ConfigValue | None) -> Lockfile:
-    parsed = run(Ok(value) >> decode(UvLock))
+    parsed = validated(value, UvLock)
     lock = parsed.value if isinstance(parsed, Ok) else UvLock()
     return Lockfile(sources=FrozenList(_locked(lock)), graph=_lock_graph(lock))
 
@@ -594,7 +595,9 @@ def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
 
 
 def _converted[T](
-    decoded: Result[T, Malformed], *, convert: Callable[[T], Manifest]
+    decoded: Result[T, Malformed],
+    *,
+    convert: Callable[[T], Manifest],
 ) -> Manifest | None:
     match decoded:
         case Ok(value):
@@ -604,17 +607,19 @@ def _converted[T](
 
 
 def read_manifest(
-    path: RepoPath, *, value: ConfigValue | None
+    path: RepoPath,
+    *,
+    value: ConfigValue | None,
 ) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
-            decoded = run(Ok(value) >> decode(CargoToml))
+            decoded = validated(value, CargoToml)
             return _converted(decoded, convert=partial(_cargo, path=path))
         case "pyproject.toml":
-            decoded = run(Ok(value) >> decode(Pyproject))
+            decoded = validated(value, Pyproject)
             return _converted(decoded, convert=partial(_uv, path=path))
         case "package.json":
-            decoded = run(Ok(value) >> decode(PackageJson))
+            decoded = validated(value, PackageJson)
             return _converted(decoded, convert=partial(_npm, path=path))
         case _:
             return None
@@ -679,7 +684,8 @@ def _valid[T](found: Iterable[T | Misdeclared]) -> Iterator[T] | Misdeclared:
 
 
 def _read(
-    text: str, targets: Iterable[str]
+    text: str,
+    targets: Iterable[str],
 ) -> tuple[SymbolId, FrozenOrderedSet[RepoPath | SymbolId]] | Misdeclared:
     symbol = _symbol(text)
     found = _valid(map(_target, targets))
@@ -753,9 +759,7 @@ def _product(name: str, entry: ProductTable) -> Product | Misdeclared:
 
 
 def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
-    match decoded := run(
-        Ok(value) >> decode(FrozenOrderedDict[str, ProductTable])
-    ):
+    match decoded := validated(value, FrozenOrderedDict[str, ProductTable]):
         case Ok(products):
             found = _valid(starmap(_product, products.items()))
             return (
@@ -774,7 +778,7 @@ def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
 
 
 def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
-    match checked := run(Ok(value or EMPTY) >> decode(Declaring)):
+    match checked := validated(value or EMPTY, Declaring):
         case Ok(declaring):
             return _declarations(declaring.get("tool", DeclaringTools()))
         case Err(malformed):
@@ -841,7 +845,9 @@ class _Location:
 
 @catching(ValueError)
 def _collection(
-    tool: PytestOptions, *, location: _Location
+    tool: PytestOptions,
+    *,
+    location: _Location,
 ) -> CollectionSettings | Miscollected:
     default = DEFAULT_COLLECTION
     options = _words(tool.get("addopts"), default=())
@@ -907,7 +913,9 @@ def _collection(
 
 
 def _settings(
-    tool: PytestOptions, *, location: _Location
+    tool: PytestOptions,
+    *,
+    location: _Location,
 ) -> CollectionSettings | Miscollected:
     collected = _collection(tool, location=location)
     if isinstance(collected, Err):
@@ -923,7 +931,7 @@ def read_collection(
     *,
     location: _Location = ROOT_LOCATION,
 ) -> CollectionSettings | Miscollected | None:
-    match checked := run(Ok(value or EMPTY) >> decode(Collecting)):
+    match checked := validated(value or EMPTY, Collecting):
         case Ok(collecting):
             tools = collecting.get("tool", CollectingTools())
             if not (section := tools.get("pytest")):
@@ -955,7 +963,10 @@ def _ini(path: RepoPath, *, text: str) -> IniConfig:
 
 
 def _ini_collection(
-    path: RepoPath, *, text: str, location: _Location
+    path: RepoPath,
+    *,
+    text: str,
+    location: _Location,
 ) -> CollectionSettings | Miscollected | None:
     parsed = _ini(path, text=text)
     if isinstance(parsed, Err):
@@ -983,9 +994,11 @@ def _native_table(
 
 
 def _table(
-    value: ConfigValue, *, location: _Location
+    value: ConfigValue,
+    *,
+    location: _Location,
 ) -> CollectionSettings | Miscollected:
-    result = run(Ok(value) >> decode(PytestOptions))
+    result = validated(value, PytestOptions)
     if isinstance(result, Err):
         return Miscollected(reason=result.error.message)
     return _settings(result.value, location=location)
@@ -997,7 +1010,10 @@ type SourceBatch = Callable[[OrderedSequence[str]], OrderedMapping[str, bytes]]
 @final
 class ConfigReads:
     def __init__(
-        self, contents: SourceBatch, *, tracked: Iterable[str]
+        self,
+        contents: SourceBatch,
+        *,
+        tracked: Iterable[str],
     ) -> None:
         self._contents = contents
         self.tracked: Final = FrozenOrderedSet(tracked)
@@ -1011,7 +1027,10 @@ class ConfigReads:
         return self._bytes.get(path)
 
     def load(
-        self, paths: Iterable[RepoPath], *, contents: SourceBatch | None = None
+        self,
+        paths: Iterable[RepoPath],
+        *,
+        contents: SourceBatch | None = None,
     ) -> None:
         missing = FrozenList(
             path
@@ -1082,7 +1101,10 @@ class ConfigReads:
         )
 
     def _matches(
-        self, data: bytes | None, *, digest: FileDigest | None
+        self,
+        data: bytes | None,
+        *,
+        digest: FileDigest | None,
     ) -> bool:
         if digest is None:
             return data is None
@@ -1112,13 +1134,16 @@ def _from_file(
 
 
 def _toml_collection(
-    path: RepoPath, *, value: ConfigValue | None, location: _Location
+    path: RepoPath,
+    *,
+    value: ConfigValue | None,
+    location: _Location,
 ) -> CollectionSettings | Miscollected | None:
     if value is None:
         return Miscollected(reason=f"Invalid TOML in {path}")
     if path.name == "pyproject.toml":
         return read_collection(value, location=location)
-    result = run(Ok(value) >> decode(CollectingTools))
+    result = validated(value, CollectingTools)
     if isinstance(result, Err):
         return Miscollected(reason=result.error.message)
     tables = result.value

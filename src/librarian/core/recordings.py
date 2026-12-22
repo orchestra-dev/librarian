@@ -123,7 +123,10 @@ def case_names(
 
 
 def case_name(
-    test: Symbol, *, case: str | None, graph: Graph
+    test: Symbol,
+    *,
+    case: str | None,
+    graph: Graph,
 ) -> CaseName | None:
     match graph.by_id.get(_toplevel(test.id.path)):
         case None:
@@ -191,7 +194,9 @@ def _enclosing(found: Iterable[Declaration], *, start: CodeStart) -> SymbolId:
 
 
 def _module(
-    path: RepoPath, *, found: Iterable[Declaration]
+    path: RepoPath,
+    *,
+    found: Iterable[Declaration],
 ) -> FrozenList[SymbolId]:
     return FrozenList((
         SymbolId(path=path, qualname=TOPLEVEL),
@@ -244,7 +249,10 @@ class ModuleVisit(Enum):
 
 
 def _start_ran(
-    start: Start, *, by: Started, visit: ModuleVisit
+    start: Start,
+    *,
+    by: Started,
+    visit: ModuleVisit,
 ) -> FrozenList[SymbolId]:
     enclosing = (
         (by.enclosing.get(start),) if isinstance(start, CodeStart) else ()
@@ -340,7 +348,10 @@ def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
 
 
 def file_cases(
-    test: RepoPath, *, graph: Graph, collection: CollectionSettings
+    test: RepoPath,
+    *,
+    graph: Graph,
+    collection: CollectionSettings,
 ) -> FrozenList[CaseName] | None:
     defined = graph.defines.get(test, FrozenOrderedSet())
     if any(_inherits(each, graph=graph) for each in defined):

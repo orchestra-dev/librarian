@@ -104,7 +104,10 @@ def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
 
 
 def _touched_by(
-    held: Held, *, writes: OrderedSet[Written], snapshot: Snapshot
+    held: Held,
+    *,
+    writes: OrderedSet[Written],
+    snapshot: Snapshot,
 ) -> OrderedSet[Written]:
     tree = snapshot.tree
     return touched(

@@ -13,6 +13,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+from std.result import Err, Ok, Result
 
 from librarian.core.grouping import group
 
@@ -126,6 +127,17 @@ class InvalidPath:
 class RepoPath:
     parts: FrozenList[Segment]
 
+    @classmethod
+    def from_text(cls, text: str, /) -> Result[RepoPath, InvalidPath]:
+        match parse_path(text):
+            case InvalidPath() as failure:
+                return Err(failure)
+            case found:
+                return Ok(found)
+
+    def to_text(self) -> str:
+        return str(self)
+
     @override
     def __str__(self) -> str:
         return SEPARATOR.join(self.parts)
@@ -210,7 +222,8 @@ class FileTree:
     nodes: FrozenOrderedDict[RepoPath, Directory | File]
 
     def directory(
-        self, path: RepoPath
+        self,
+        path: RepoPath,
     ) -> Directory | Untracked | NotADirectory:
         match self.nodes.get(path):
             case Directory() as found:
@@ -356,7 +369,9 @@ def _nodes(node: Directory | File) -> FrozenList[Directory | File]:
 
 
 def mounted_tree(
-    tracked: Iterable[str], *, mounted: Iterable[RepoPath]
+    tracked: Iterable[str],
+    *,
+    mounted: Iterable[RepoPath],
 ) -> FileTree | InvalidPath:
     match parse_paths(tracked):
         case InvalidPath() as invalid:

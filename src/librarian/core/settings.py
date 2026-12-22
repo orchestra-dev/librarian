@@ -15,6 +15,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+from std.result import Err, Ok, Result
 lazy from std.codec import JsonValue, TomlValue
 
 from librarian.core.digests import Digest
@@ -101,6 +102,17 @@ def _joined(text: str, part: KeyPart) -> str:
 @record
 class KeyPath:
     parts: FrozenList[KeyPart]
+
+    @classmethod
+    def from_text(cls, text: str, /) -> Result[KeyPath, InvalidKeyPath]:
+        match key_path(text):
+            case InvalidKeyPath() as failure:
+                return Err(failure)
+            case found:
+                return Ok(found)
+
+    def to_text(self) -> str:
+        return str(self)
 
     @override
     def __str__(self) -> str:
@@ -253,7 +265,9 @@ def _entry(value: ConfigValue) -> Entry | None:
 
 
 def _entries(
-    path: KeyPath, *, entries: OrderedSequence[ConfigValue]
+    path: KeyPath,
+    *,
+    entries: OrderedSequence[ConfigValue],
 ) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match entries:
         case [only]:
@@ -263,7 +277,9 @@ def _entries(
 
 
 def _below(
-    path: KeyPath, *, value: ConfigValue
+    path: KeyPath,
+    *,
+    value: ConfigValue,
 ) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match value:
         case {**values} if values:
@@ -293,7 +309,9 @@ def _below(
 
 
 def config_settings(
-    value: ConfigValue | None, *, content: Digest
+    value: ConfigValue | None,
+    *,
+    content: Digest,
 ) -> SettingDigests:
     match value:
         case None:
@@ -303,7 +321,9 @@ def config_settings(
 
 
 def changed_settings(
-    before: SettingDigests, *, after: SettingDigests
+    before: SettingDigests,
+    *,
+    after: SettingDigests,
 ) -> OrderedSequence[KeyPath]:
     return FrozenList(
         path

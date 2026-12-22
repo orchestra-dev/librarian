@@ -52,7 +52,8 @@ class Process:
     inherit: Inherit = Inherit.CALLER
 
     def variables(
-        self, caller: ProcessEnvironment
+        self,
+        caller: ProcessEnvironment,
     ) -> FrozenOrderedDict[str, str]:
         if self.inherit is Inherit.NONE:
             return self.environment
@@ -106,6 +107,8 @@ async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
 
 
 def start_process(
-    process: Process, *, inherited: ProcessEnvironment = environ
+    process: Process,
+    *,
+    inherited: ProcessEnvironment = environ,
 ) -> str:
-    return value(run(_start(process, inherited=inherited)))
+    return value(_start(process, inherited=inherited) > run)

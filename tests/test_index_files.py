@@ -11,6 +11,7 @@ lazy from collections.abc import Iterable
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest
@@ -33,6 +34,7 @@ from librarian.core.indexers import (
     plan,
 )
 from librarian.core.keys import Version
+from librarian.core.lockfiles import DistributionFile
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
@@ -179,7 +181,8 @@ def _files(tmp_path: Path) -> IndexFiles:
 
 
 def _starter(
-    tmp_path: Path, replies: OrderedMapping[Process, Reply] | None = None
+    tmp_path: Path,
+    replies: OrderedMapping[Process, Reply] | None = None,
 ) -> FakeStarter:
     return FakeStarter(
         replies=FrozenOrderedDict.of(
@@ -198,7 +201,8 @@ def _all_started(starter: FakeStarter) -> bool:
 
 
 def _indexer(
-    tmp_path: Path, starter: FakeStarter | None = None
+    tmp_path: Path,
+    starter: FakeStarter | None = None,
 ) -> ProcessIndexer:
     return ProcessIndexer(
         installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
@@ -642,9 +646,16 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     root = _project(tmp_path)
     work = (tmp_path / "work").resolve()
     environment = PythonEnvironment(
-        paths=FrozenList((f"{root.resolve()}/src", "/elsewhere")),
+        paths=FrozenList((
+            PythonSearchPath(f"{root.resolve()}/src"),
+            PythonSearchPath("/elsewhere"),
+        )),
         packages=FrozenList((
-            Package(name="dep", version="1.0", files=FrozenList(("dep.py",))),
+            Package(
+                name="dep",
+                version="1.0",
+                files=FrozenList((DistributionFile("dep.py"),)),
+            ),
         )),
     )
     starter = _starter(
@@ -652,7 +663,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         FrozenOrderedDict((
             (
                 _process(root, "environment", output=ProcessOutput.CAPTURE),
-                Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
+                Reply(stdout=raised(ENVIRONMENT.render(environment))),
             ),
             (
                 _process(root, "index", str(work), OUTPUT, _part(0)),
@@ -680,9 +691,8 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     )
     assert _all_started(starter)
     assert (work / "checkout").resolve() == root.resolve()
-    assert CONFIG.validate_json(
-        (work / "pyrightconfig.json").read_bytes()
-    ) == PyrightFile(
+    config = (work / "pyrightconfig.json").read_text()
+    assert raised(CONFIG.parse(config)) == PyrightFile(
         python_version="3.12",
         include=FrozenList((
             "checkout/src/a.py",
@@ -695,10 +705,8 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
             PythonSearchPath("checkout/src"),
         )),
     )
-    assert (
-        PACKAGES.validate_json((work / "environment.json").read_bytes())
-        == environment.packages
-    )
+    packages = (work / "environment.json").read_text()
+    assert raised(PACKAGES.parse(packages)) == environment.packages
 
 
 def test_search_path_changes_rebuild_even_without_mounted_dependencies(
@@ -711,14 +719,15 @@ def test_search_path_changes_rebuild_even_without_mounted_dependencies(
     )
     for directory, data in (("first", ONE), ("second", TWO)):
         environment = PythonEnvironment(
-            paths=FrozenList((str(root / directory),)), packages=FrozenList()
+            paths=FrozenList((PythonSearchPath(str(root / directory)),)),
+            packages=FrozenList(),
         )
         starter = _starter(
             tmp_path,
             FrozenOrderedDict((
                 (
                     _process(root, "environment", output=ProcessOutput.CAPTURE),
-                    Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
+                    Reply(stdout=raised(ENVIRONMENT.render(environment))),
                 ),
                 (_process(root, "index", OUTPUT, _part(0)), Reply(output=data)),
             )),
@@ -834,13 +843,23 @@ class EditingIndex:
     source: Path
 
     def index(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         _ = output.write_bytes(billing_index())
         _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
 
     def index_dependency(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         _ = output.write_bytes(self.source.read_bytes())
 
@@ -896,13 +915,23 @@ class CountingIndex:
         self.log = CallLog()
 
     def index(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         self.log.add("index")
         _ = output.write_bytes(billing_index())
 
     def index_dependency(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         self.log.add("index_dependency")
         _ = output.write_bytes(b"")
@@ -920,7 +949,12 @@ class ReportingIndex:
     dependencies: bytes = b""
 
     def index(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         error = field_bytes(6, field_int(1, 1))
         _ = output.write_bytes(
@@ -928,7 +962,12 @@ class ReportingIndex:
         )
 
     def index_dependency(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         _ = output.write_bytes(self.dependencies)
 
@@ -1066,7 +1105,12 @@ class ShopIndex:
         _ = output.write_bytes(data)
 
     def index_dependency(
-        self, _root: Path, /, *, output: Path, **_options: object
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
     ) -> None:
         self.log.add("index_dependency")
         _ = output.write_bytes(b"")
@@ -1151,7 +1195,8 @@ def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("suffix", FrozenList((".scip", ".json")))
 def test_a_damaged_retained_analysis_cannot_replace_the_current_one(
-    tmp_path: Path, suffix: str
+    tmp_path: Path,
+    suffix: str,
 ) -> None:
     root = _project(tmp_path)
     _shop(root)
@@ -1283,7 +1328,9 @@ def test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build(
     FrozenList(((PRICE, DISCOUNTED), (ORDERED, UNORDERED))),
 )
 def test_a_typed_return_edit_only_reindexes_its_python_document(
-    tmp_path: Path, before: str, edited: str
+    tmp_path: Path,
+    before: str,
+    edited: str,
 ) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
@@ -1319,7 +1366,8 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
     )),
 )
 def test_a_changed_binding_or_return_contract_requires_a_full_index(
-    tmp_path: Path, edited: str
+    tmp_path: Path,
+    edited: str,
 ) -> None:
     root = _project(tmp_path)
     _shop(root)
@@ -1540,7 +1588,10 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
 
 
 def _built(
-    tmp_path: Path, root: Path, chosen: IndexPlan, starter: FakeStarter
+    tmp_path: Path,
+    root: Path,
+    chosen: IndexPlan,
+    starter: FakeStarter,
 ) -> bytes:
     files = _files(tmp_path)
     _ = files.build(
@@ -1566,6 +1617,11 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     )
     package = recorded(package_files()).index
     uv = ("uv", "run", "--frozen", "--all-packages")
+    environment = PythonEnvironment(
+        paths=FrozenList((PythonSearchPath(f"{root.resolve()}/src"),)),
+        packages=FrozenList(),
+    )
+    output = raised(ENVIRONMENT.render(environment))
     starter = _starter(
         tmp_path,
         FrozenOrderedDict((
@@ -1590,14 +1646,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                     output=ProcessOutput.CAPTURE,
                     inherit=Inherit.TOOLCHAIN,
                 ),
-                Reply(
-                    stdout=ENVIRONMENT.dump_json(
-                        PythonEnvironment(
-                            paths=FrozenList((f"{root.resolve()}/src",)),
-                            packages=FrozenList(),
-                        )
-                    ).decode()
-                ),
+                Reply(stdout=output),
             ),
             (
                 _process(
@@ -1659,11 +1708,10 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
         )),
     )
     assert _built(tmp_path, root, chosen, starter) == TYPESCRIPT
-    assert TSCONFIG_FILE.validate_json(
-        (work / "tsconfig.json").read_bytes()
-    ) == TsconfigFile(
+    config = (work / "tsconfig.json").read_text()
+    assert raised(TSCONFIG_FILE.parse(config)) == TsconfigFile(
         compiler_options=TsconfigOptions(
-            allow_js=JavaScript.DISALLOWED,
+            allow_js=False,
             type_roots=FrozenList((f"{root.resolve()}/node_modules/@types",)),
         ),
         include=FrozenList((f"{root.resolve()}/**/*",)),

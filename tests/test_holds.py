@@ -196,7 +196,8 @@ def test_a_widened_claim_also_reads_the_wider_selection() -> None:
 
 @given(strategies.sampled_from(SYMBOLS), strategies.sampled_from(SYMBOLS))
 def test_body_writes_to_different_symbols_never_conflict(
-    mine: Symbol, theirs: Symbol
+    mine: Symbol,
+    theirs: Symbol,
 ) -> None:
     if mine != theirs:
         assert not _conflicts(
@@ -249,7 +250,8 @@ CLASHING: Final = FrozenOrderedSet(
 
 @given(strategies.sampled_from(Aspect), strategies.sampled_from(Aspect))
 def test_writes_to_one_symbol_conflict_when_their_aspects_clash(
-    mine: Aspect, theirs: Aspect
+    mine: Aspect,
+    theirs: Aspect,
 ) -> None:
     held = _claim(ALICE, MODEL, theirs)
     clash = FrozenOrderedSet((mine, theirs)) in CLASHING
@@ -364,7 +366,8 @@ def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
 
 @given(strategies.sampled_from(SYMBOLS), strategies.text(min_size=1))
 def test_a_hold_does_not_drift_when_only_a_body_changes(
-    target: Function | Class, digest: str
+    target: Function | Class,
+    digest: str,
 ) -> None:
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
     hold = _hold(

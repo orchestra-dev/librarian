@@ -28,12 +28,12 @@ STATE_DIR: Final = "librarian"
 
 
 def read_optional(path: Path) -> bytes | None:
-    found = run(path >> read(bytes))
+    found = path >> read(bytes) > run
     return found.value if isinstance(found, Ok) else None
 
 
 def resolved(path: Path) -> Path:
-    return raised(run(path >> resolved_path))
+    return raised(path >> resolved_path > run)
 
 
 def common_git_dir(git_dir: Path) -> Path:
@@ -42,7 +42,7 @@ def common_git_dir(git_dir: Path) -> Path:
 
 
 def stat_optional(path: Path) -> stat_result | None:
-    found = run(path >> file_stat(follow_symlinks=True))
+    found = path >> file_stat(follow_symlinks=True) > run
     return found.value if isinstance(found, Ok) else None
 
 
@@ -51,11 +51,11 @@ def cache_home(environment: EnvironmentVariables) -> Path:
 
 
 def ensure_directory(path: Path) -> None:
-    value(run(directories_below(path.parent, path)))
+    value(directories_below(path.parent, path) > run)
 
 
 def ensure_parents(path: Path) -> None:
-    raised(run(path >> ensured_directory))
+    raised(path >> ensured_directory > run)
 
 
 @effect
@@ -69,7 +69,10 @@ async def directories_below(root: Path, target: Path) -> Ok[None]:
 
 @effect
 async def _worktree_state(
-    workdir: Path, *, git_dir: Path, path: Path
+    workdir: Path,
+    *,
+    git_dir: Path,
+    path: Path,
 ) -> Ok[None]:
     _ = raised(await (workdir >> file_stat(follow_symlinks=True)))
     value(await directories_below(git_dir, path))
@@ -77,7 +80,7 @@ async def _worktree_state(
 
 
 def worktree_state(workdir: Path, *, git_dir: Path, path: Path) -> None:
-    value(run(_worktree_state(workdir, git_dir=git_dir, path=path)))
+    value(_worktree_state(workdir, git_dir=git_dir, path=path) > run)
 
 
 @final
@@ -93,14 +96,16 @@ async def _removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
 
 
 def remove_tree(path: Path, *, mode: Removal) -> None:
-    value(run(_removed_tree(path, mode=mode)))
+    value(_removed_tree(path, mode=mode) > run)
 
 
 @contextmanager
 def scratch_directory(
-    *, prefix: str = "librarian-", inside: Path | None = None
+    *,
+    prefix: str = "librarian-",
+    inside: Path | None = None,
 ) -> Generator[Path]:
-    folder = raised(run(allocate_directory(prefix=prefix, inside=inside)))
+    folder = raised(allocate_directory(prefix=prefix, inside=inside) > run)
     try:
         yield folder
     finally:
@@ -113,7 +118,7 @@ async def _opened_lock(lock: Path) -> Ok[BinaryIO]:
 
 
 def open_lock(lock: Path) -> BinaryIO:
-    return value(run(_opened_lock(lock)))
+    return value(_opened_lock(lock) > run)
 
 
 @contextmanager

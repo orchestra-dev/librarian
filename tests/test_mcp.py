@@ -7,8 +7,9 @@ from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import RequestParamsMeta
-from pydantic import JsonValue, TypeAdapter
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
+from std.result import raised
 
 from librarian.core.agents import (
     Committer,
@@ -23,10 +24,9 @@ from librarian.core.writes import Caller
 from librarian.shell.infrastructure.callers import CallerStore
 from librarian.shell.interfaces.mcp import TOOL_USE, AspectView, build_server
 from tests.fakes import FakeApplication, FakeWorktrees, call
-from tests.support import Structured, answer, call_tool
+from tests.support import Answer, answer, call_tool
 
 TOTAL: Final = "billing.py::total"
-JSON: Final = TypeAdapter[JsonValue](JsonValue)
 NAMED_A: Final = Named(name=AgentName("a"))
 START: Final = Path("/home/lane")
 OUTSIDE: Final = "librarian works inside a git repository"
@@ -36,8 +36,10 @@ CALLS: Final = FrozenList[tuple[str, OrderedMapping[str, object]]]((
         FrozenOrderedDict((
             (
                 "reads",
-                JSON.validate_json(
-                    f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]'
+                raised(
+                    Json.parse(
+                        f'[{{"symbol": "{TOTAL}", "aspect": "signature"}}]'
+                    )
                 ),
             ),
         )),
@@ -112,14 +114,9 @@ def test_a_read_without_an_aspect_is_refused_before_claiming(
 ) -> None:
     application = FakeApplication()
     server = _server(callers, _at((START, application)))
+    reads = raised(Json.parse(f'[{{"symbol": "{TOTAL}"}}]'))
     with pytest.raises(ToolError, match="aspect"):
-        run(
-            _call(
-                server,
-                "claim",
-                reads=JSON.validate_json(f'[{{"symbol": "{TOTAL}"}}]'),
-            )
-        )
+        run(_call(server, "claim", reads=reads))
     assert not application.log.calls
 
 
@@ -193,8 +190,7 @@ class OutsideView(TypedDict, closed=True):
     error: str
 
 
-type OutsideAnswer = Structured[OutsideView]
-OUTSIDE_ANSWER: Final = TypeAdapter[OutsideAnswer](OutsideAnswer)
+type OutsideAnswer = Answer[OutsideView]
 
 
 def _outside(cwd: str) -> OutsideView:
@@ -212,7 +208,7 @@ def test_outside_any_repository_every_tool_says_so(
                 found = await call_tool(
                     client, name, meta=_meta("toolu_unrecorded"), **arguments
                 )
-                assert answer(found, adapter=OUTSIDE_ANSWER) == _outside(
+                assert answer(found, schema=OutsideAnswer) == _outside(
                     str(START)
                 )
 
@@ -230,6 +226,6 @@ def test_a_caller_outside_any_repository_hears_its_own_folder(
     async def scenario() -> OutsideView:
         async with Client(server) as client:
             found = await client.call_tool("my_holds", meta=_meta("toolu_1"))
-            return answer(found, adapter=OUTSIDE_ANSWER)
+            return answer(found, schema=OutsideAnswer)
 
     assert run(scenario()) == _outside("/elsewhere")

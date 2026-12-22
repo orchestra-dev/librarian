@@ -160,7 +160,9 @@ def _matches(pattern: str, *, path: RepoPath) -> bool:
 
 
 def _start(
-    path: RepoPath, *, collection: CollectionSettings
+    path: RepoPath,
+    *,
+    collection: CollectionSettings,
 ) -> RepoPath | None:
     if not collection.paths:
         return ROOT
@@ -177,7 +179,9 @@ def _start(
 
 
 def _ignored(
-    path: RepoPath, *, collection: CollectionSettings | PytestDiscovery
+    path: RepoPath,
+    *,
+    collection: CollectionSettings | PytestDiscovery,
 ) -> bool:
     return any(
         each in collection.ignored
@@ -189,7 +193,10 @@ def _ignored(
 
 
 def _skipped(
-    path: RepoPath, *, start: RepoPath, collection: CollectionSettings
+    path: RepoPath,
+    *,
+    start: RepoPath,
+    collection: CollectionSettings,
 ) -> bool:
     return any(
         _matches(pattern, path=directory)

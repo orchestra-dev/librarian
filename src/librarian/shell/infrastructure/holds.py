@@ -1,13 +1,14 @@
 from dataclasses import field
 from time import time
-from typing import Annotated, Final, Literal, assert_never, final
+from typing import Final, Literal, assert_never, final
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from pydantic import Field, PlainValidator, TypeAdapter
+from std.codec import Json, json
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record, stateful
+from std.result import raised
 
 from librarian.core.agents import Named, Session, Subagent, name_of
 from librarian.core.claims import (
@@ -31,7 +32,6 @@ from librarian.shell.infrastructure.shared.database import (
     transaction,
 )
 from librarian.shell.wire import (
-    Listed,
     WireIntent,
     WireKeyPath,
     WirePath,
@@ -132,8 +132,8 @@ class WireReading:
 @final
 @record
 class WireTerms:
-    edits: Listed[WireEdit]
-    reads: Listed[WireReading]
+    edits: FrozenList[WireEdit]
+    reads: FrozenList[WireReading]
     intent: WireIntent
 
     @property
@@ -202,9 +202,7 @@ class WireSubagent:
         return Subagent(session=self.session, agent=self.agent)
 
 
-type WireIdentity = Annotated[
-    WireNamed | WireSession | WireSubagent, Field(discriminator="kind")
-]
+type WireIdentity = WireNamed | WireSession | WireSubagent
 
 
 def wire_identity(agent: Identity) -> WireNamed | WireSession | WireSubagent:
@@ -221,17 +219,12 @@ def wire_identity(agent: Identity) -> WireNamed | WireSession | WireSubagent:
             assert_never(agent)
 
 
-IDENTITY: Final = TypeAdapter[WireIdentity](WireIdentity)
-TERMS: Final = TypeAdapter(WireTerms)
+IDENTITY: Final = Json(WireIdentity, preserve_type=False)
+TERMS: Final = Json(WireTerms, preserve_type=False)
 
 
-type StoredIdentity = Annotated[
-    WireIdentity,
-    PlainValidator(IDENTITY.validate_json, json_schema_input_type=str),
-]
-type StoredTerms = Annotated[
-    WireTerms, PlainValidator(TERMS.validate_json, json_schema_input_type=str)
-]
+type StoredIdentity = json.Text[WireIdentity]
+type StoredTerms = json.Text[WireTerms]
 
 
 @final
@@ -258,22 +251,24 @@ class HeldRow:
         )
 
 
-type HeldRows = Listed[HeldRow]
-HOLDS: Final = TypeAdapter[HeldRows](HeldRows)
-type NoticeRows = Listed[Notice]
-NOTICES: Final = TypeAdapter[NoticeRows](NoticeRows)
+type HeldRows = FrozenList[HeldRow]
+type NoticeRows = FrozenList[Notice]
 
 
 def _holder(agent: Identity) -> str:
-    return IDENTITY.dump_json(wire_identity(agent)).decode()
+    wire = wire_identity(agent)
+    return raised(IDENTITY.render(wire))
 
 
 def _holds(
-    db: Connection, *, sql: str, parameters: Parameters = ()
+    db: Connection,
+    *,
+    sql: str,
+    parameters: Parameters = (),
 ) -> Iterator[Held]:
     return (
         row.held
-        for row in fetch(db, adapter=HOLDS, sql=sql, parameters=parameters)
+        for row in fetch(db, schema=HeldRows, sql=sql, parameters=parameters)
     )
 
 
@@ -285,7 +280,8 @@ def _purge(db: Connection, *, now: float) -> None:
 
 
 def _terms(terms: Terms) -> str:
-    return TERMS.dump_json(_wire_terms(terms)).decode()
+    wire = _wire_terms(terms)
+    return raised(TERMS.render(wire))
 
 
 def _revise(db: Connection, *, old: Held, new: Held | None) -> bool:
@@ -359,7 +355,10 @@ class HoldStore:
                     )
 
     def renew(
-        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+        self,
+        agent: AgentName,
+        *,
+        renewable: Callable[[Held], bool],
     ) -> int:
         now = self.clock()
         with transaction(self.path) as db:
@@ -377,7 +376,10 @@ class HoldStore:
             return len(extended)
 
     def release(
-        self, agent: AgentName, *, revise: Callable[[Held], Held | None]
+        self,
+        agent: AgentName,
+        *,
+        revise: Callable[[Held], Held | None],
     ) -> int:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())
@@ -441,7 +443,7 @@ class HoldStore:
         with transaction(self.path) as db:
             found = fetch(
                 db,
-                adapter=NOTICES,
+                schema=NoticeRows,
                 sql="SELECT id, hold, agent, message FROM notices WHERE agent = ? ORDER BY id",
                 parameters=(agent,),
             )

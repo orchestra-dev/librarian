@@ -13,7 +13,6 @@ from time import monotonic
 from typing import Final, assert_never, final
 
 import std.record
-from pydantic import ValidationError
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
 from std.collections import (
@@ -25,7 +24,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import read
-from std.result import Ok, catching, value
+from std.result import Ok, value
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Invocation, Key, Version
@@ -266,7 +265,9 @@ def _executable(name: str) -> str:
 
 @effect
 async def _run_process(
-    launch: Launch, *, deadline: float
+    launch: Launch,
+    *,
+    deadline: float,
 ) -> Ok[Finished | OutOfTime]:
     started = monotonic()
     program, *arguments = launch.command
@@ -306,7 +307,7 @@ def replay_environment() -> OrderedMapping[str, str]:
 
 
 def _run(launch: Launch, *, deadline: float) -> Finished | OutOfTime:
-    return value(run(_run_process(launch, deadline=deadline)))
+    return value(_run_process(launch, deadline=deadline) > run)
 
 
 def _in_tree(
@@ -334,7 +335,10 @@ def _refreshed(librarian: MeasuredApplication, *, keys: Keys | None) -> Keys:
 
 
 def _file_units(
-    file: File, *, keys: Keys, check: Check
+    file: File,
+    *,
+    keys: Keys,
+    check: Check,
 ) -> Iterator[tuple[str, Unit | None]]:
     session = keys.session
     graph = session.graph
@@ -368,7 +372,9 @@ def _units(keys: Keys, *, check: Check) -> OrderedMapping[str, Unit | None]:
 
 
 def _keys(
-    keys: Keys, *, units: OrderedMapping[str, Unit | None]
+    keys: Keys,
+    *,
+    units: OrderedMapping[str, Unit | None],
 ) -> OrderedMapping[str, UnitKey | None]:
     found = keys.analysis.static_unit_keys(
         unit for unit in units.values() if unit is not None
@@ -416,11 +422,7 @@ def _pytest(
         case OutOfTime():
             return result
         case Finished():
-            match run(
-                target
-                >> read(bytes)
-                >> catching(ValidationError)(RESULTS.validate_json)
-            ):
+            match target >> read(RESULTS) > run:
                 case Ok(suite):
                     return PytestRun(process=result, suite=suite)
                 case _:
@@ -433,7 +435,10 @@ def _pytest(
 
 
 def _fresh(
-    context: Context, command: OrderedSequence[str], *, label: str
+    context: Context,
+    command: OrderedSequence[str],
+    *,
+    label: str,
 ) -> Fresh | OutOfTime:
     match _pytest(context, command, label=f"{label}-full"):
         case OutOfTime() as timed:
@@ -484,7 +489,10 @@ def _replayed(
 
 
 def _uncertainty(
-    node: str, key: UnitKey | None, *, noted: OrderedMapping[Key, Noted | None]
+    node: str,
+    key: UnitKey | None,
+    *,
+    noted: OrderedMapping[Key, Noted | None],
 ) -> str | None:
     match key:
         case str():
@@ -547,7 +555,9 @@ def _picked(context: Context, *, check: Check) -> Picked:
 
 
 def _passes(
-    picked: Picked, *, executed: Suite
+    picked: Picked,
+    *,
+    executed: Suite,
 ) -> OrderedMapping[Key, FrozenList[CaseResult]]:
     cases = passed_cases(executed)
     return FrozenOrderedDict(
@@ -579,7 +589,10 @@ def _remember(
 
 
 def _pytest_version(
-    context: Context, command: OrderedSequence[str], *, label: str
+    context: Context,
+    command: OrderedSequence[str],
+    *,
+    label: str,
 ) -> Version | Stopped:
     result = _in_tree(
         (*command, "--version"),
@@ -612,7 +625,10 @@ AUDIT_TIMEOUT: Final = "out of budget auditing the baseline"
 
 
 def audit_baseline(
-    context: Context, *, command: OrderedSequence[str], step: Replayed
+    context: Context,
+    *,
+    command: OrderedSequence[str],
+    step: Replayed,
 ) -> pytest_audit.AuditResult:
     keys = context.keys
     if keys is None:
@@ -778,7 +794,10 @@ def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
 
 
 def _replay(
-    replay: Replay, *, context: Context, commits: Iterable[str]
+    replay: Replay,
+    *,
+    context: Context,
+    commits: Iterable[str],
 ) -> Replay:
     match FrozenList(commits):
         case [commit, *rest] if replay.stopped is None:
@@ -855,7 +874,7 @@ def _measure(context: Context, *, chosen: Options) -> int:
 def _experiment(project: Path, *, chosen: Options) -> int:
     started = monotonic()
     with temporary_replay(project) as directory:
-        scratch = value(run(scratch_at(directory)))
+        scratch = value(scratch_at(directory) > run)
         project_repository = Repository(project)
         repository = _clone(
             project_repository,

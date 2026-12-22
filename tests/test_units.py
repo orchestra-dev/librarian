@@ -4,6 +4,7 @@ from typing import Final
 lazy from collections.abc import Callable, Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, tree, units, verification
@@ -180,7 +181,9 @@ NO_EDGES: Final = FrozenList[Edge]()
 
 
 def _graph(
-    texts: OrderedMapping[str, str], *, edges: OrderedSequence[Edge]
+    texts: OrderedMapping[str, str],
+    *,
+    edges: OrderedSequence[Edge],
 ) -> Graph:
     tree = file_tree(FrozenList(map(repo_path, texts)))
     found = FrozenList(
@@ -260,7 +263,11 @@ def _ruff(keys: Keys) -> Settings:
 
 
 def _check(
-    keys: Keys, rule: Rule, *, version: Version = VERSION, reach: Reach = LOCAL
+    keys: Keys,
+    rule: Rule,
+    *,
+    version: Version = VERSION,
+    reach: Reach = LOCAL,
 ) -> Check:
     return Check(
         tool=Tool(name=ToolName("ast-grep"), version=version),
@@ -525,7 +532,10 @@ def _pytest(keys: Keys) -> Check:
 
 
 def _mutant(
-    keys: Keys, *, mutated: str = "helper", occurrence: int = 0
+    keys: Keys,
+    *,
+    mutated: str = "helper",
+    occurrence: int = 0,
 ) -> Unit:
     found = entry(keys.session.graph.by_id, symbol(f"checks.py::{mutated}"))
     return Unit(
@@ -813,7 +823,8 @@ def test_a_syntax_error_outside_a_units_support_leaves_its_key() -> None:
 
 
 def _changed(
-    *edits: tuple[str, str], edges: OrderedSequence[Edge] = NO_EDGES
+    *edits: tuple[str, str],
+    edges: OrderedSequence[Edge] = NO_EDGES,
 ) -> OrderedSet[str]:
     before = _interfaced(_keys())
     after = _interfaced(_keys(*edits, edges=edges))
@@ -985,7 +996,9 @@ def _plan(keys: Keys, scan: verification.FileScan) -> verification.Plan:
 
 
 def _decisions(
-    keys: Keys, plan: verification.Plan, purpose: verification.Purpose
+    keys: Keys,
+    plan: verification.Plan,
+    purpose: verification.Purpose,
 ) -> FrozenList[verification.Decision]:
     return entry(keys.decisions(plan, purpose=purpose), CHECK_NAME)
 
@@ -1091,7 +1104,8 @@ def test_deleted_and_unparsed_scan_inputs_refuse_the_whole_plan() -> None:
 
 
 def _controlled_requests(
-    keys: Keys, profile: RunnerProfile
+    keys: Keys,
+    profile: RunnerProfile,
 ) -> FrozenOrderedDict[str, verification.Request]:
     scan = _scan(keys)
     controlled = replace(scan, check=replace(scan.check, execution=profile))
@@ -1141,7 +1155,10 @@ def test_a_declared_profile_cannot_authorize_its_own_results() -> None:
 
 
 def _pytest_requests(
-    keys: Keys, profile: RunnerProfile, *, case: str | None = None
+    keys: Keys,
+    profile: RunnerProfile,
+    *,
+    case: str | None = None,
 ) -> FrozenOrderedDict[str, verification.Request]:
     test = entry(keys.session.graph.by_id, symbol(f"{TEST_HELPER}::test_plain"))
     unit = Unit(
@@ -1180,7 +1197,9 @@ def test_eligible_test_needs_an_audited_pass_at_the_repository_root() -> None:
 
 
 def _local_plan(
-    keys: Keys, *, inputs: units.Included | units.Projection
+    keys: Keys,
+    *,
+    inputs: units.Included | units.Projection,
 ) -> verification.Plan:
     target = verification.Target(
         scope=verification.ScopeName("."),
@@ -1708,7 +1727,9 @@ def test_the_generic_executor_cannot_certify_a_pytest_audit() -> None:
 
 
 def _trail(
-    request: PytestAudit, *, result: CaseResult = CaseResult.PASSED
+    request: PytestAudit,
+    *,
+    result: CaseResult = CaseResult.PASSED,
 ) -> bytes:
     trail = ReadTrail(
         version=1,
@@ -1724,7 +1745,7 @@ def _trail(
         reads=FrozenList(),
         gaps=FrozenList(),
     )
-    return READ_TRAIL.dump_json(trail)
+    return raised(READ_TRAIL.render(trail)).encode()
 
 
 def test_only_a_matching_audit_can_complete_a_reusable_test(
@@ -1993,7 +2014,9 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
     )
 
     def incomplete(
-        state: _Events, selection: execution.Selection[str], /
+        state: _Events,
+        selection: execution.Selection[str],
+        /,
     ) -> Reply[_Events]:
         if selection.name == "another":
             declined = execution.Completion(

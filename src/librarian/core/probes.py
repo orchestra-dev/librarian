@@ -164,7 +164,9 @@ def _shadows(
 
 
 def _import_shadows(
-    importer: SymbolId, *, snapshot: Snapshot
+    importer: SymbolId,
+    *,
+    snapshot: Snapshot,
 ) -> OrderedMapping[RepoPath, FrozenList[RepoPath]]:
     files = snapshot.graph.files
     return FrozenOrderedDict(
@@ -249,7 +251,9 @@ def _lookup_digest(paths: OrderedMapping[RepoPath, Presence]) -> Key:
 
 
 def lookup_presences(
-    lookups: Iterable[Lookup], *, snapshot: Snapshot
+    lookups: Iterable[Lookup],
+    *,
+    snapshot: Snapshot,
 ) -> OrderedMapping[Lookup, FrozenOrderedDict[RepoPath, Presence]]:
     unique = FrozenOrderedSet(lookups)
     if not unique:
@@ -280,7 +284,9 @@ def lookup_presences(
 
 
 def lookup_digests(
-    lookups: Iterable[Lookup], *, snapshot: Snapshot
+    lookups: Iterable[Lookup],
+    *,
+    snapshot: Snapshot,
 ) -> OrderedMapping[Lookup, Key]:
     return FrozenOrderedDict(
         (lookup, _lookup_digest(paths))

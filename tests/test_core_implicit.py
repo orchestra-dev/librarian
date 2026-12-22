@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable
 
 import pytest
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -13,6 +13,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.record import record
+from std.result import raised
 
 from librarian.core.implicit import (
     NO_DISPATCH,
@@ -217,7 +218,9 @@ def declared_as(*members: str) -> Types:
 
 
 def ids(
-    call: ImplicitCall, callee: str, types: Types = NO_TYPES
+    call: ImplicitCall,
+    callee: str,
+    types: Types = NO_TYPES,
 ) -> OrderedSequence[SymbolId]:
     names = Names(
         defined=FrozenOrderedDict(),
@@ -316,7 +319,8 @@ def test_a_receiver_without_a_declared_class_uses_nothing(types: Types) -> None:
     )),
 )
 def test_a_python_class_symbol_has_its_dotted_name(
-    symbol: str, name: str | None
+    symbol: str,
+    name: str | None,
 ) -> None:
     assert qualified_class(symbol) == name
 
@@ -484,7 +488,8 @@ def test_a_property_declares_its_return_annotation() -> None:
     )),
 )
 def test_an_annotation_declares_its_union_members_and_element_types(
-    annotation: bytes, declared: str
+    annotation: bytes,
+    declared: str,
 ) -> None:
     found = dispatch_of(b"x: " + annotation + b" = f()\n").declared
     assert FrozenList(shown(each.declared) for each in found) == (
@@ -578,7 +583,8 @@ UNION_CLASSES: Final = Classes(
 
 
 def dispatched_ids(
-    member: str, receivers: Iterable[str]
+    member: str,
+    receivers: Iterable[str],
 ) -> OrderedSequence[SymbolId]:
     return FrozenList(
         found.id
@@ -633,7 +639,8 @@ def test_an_alias_expands_to_the_classes_it_names() -> None:
     )),
 )
 def test_a_receiver_takes_the_classes_its_declared_type_names(
-    symbol: str, classes: OrderedSequence[str]
+    symbol: str,
+    classes: OrderedSequence[str],
 ) -> None:
     types = Types(
         declared=FrozenOrderedDict((
@@ -663,7 +670,9 @@ def document_of(path: str, *occurrences: Occurrence) -> Document:
 
 
 def types_of(
-    found: Dispatch, occurrences: OrderedSequence[Occurrence], classes: Classes
+    found: Dispatch,
+    occurrences: OrderedSequence[Occurrence],
+    classes: Classes,
 ) -> Types:
     return declared_types(
         FrozenList(((found, names_of(document_of("a.py", *occurrences))),)),
@@ -711,7 +720,8 @@ def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
     )),
 )
 def test_a_declared_name_takes_the_class_scip_resolves_its_type_to(
-    annotation: Occurrence, classes: OrderedSequence[str]
+    annotation: Occurrence,
+    classes: OrderedSequence[str],
 ) -> None:
     assert classes_of(1, annotation) == classes
 
@@ -879,7 +889,8 @@ def test_a_variable_over_a_call_takes_the_element_type_it_returns() -> None:
     )),
 )
 def test_a_variable_over_no_declared_element_type_is_undeclared(
-    declared: DeclaredType, form: str
+    declared: DeclaredType,
+    form: str,
 ) -> None:
     assert iterated(declared, form) == FrozenOrderedSet()
 
@@ -895,7 +906,8 @@ def test_a_variable_over_no_declared_element_type_is_undeclared(
     )),
 )
 def test_a_python_module_symbol_has_its_dotted_name(
-    symbol: str, name: str | None
+    symbol: str,
+    name: str | None,
 ) -> None:
     assert module_name(symbol) == name
 
@@ -939,7 +951,9 @@ def assigned(callee: str, returned: str) -> OrderedSet[str]:
     )),
 )
 def test_a_name_assigned_a_call_takes_the_type_the_callee_declares(
-    callee: str, returned: str, classes: OrderedSequence[str]
+    callee: str,
+    returned: str,
+    classes: OrderedSequence[str],
 ) -> None:
     assert assigned(callee, returned) == FrozenOrderedSet(classes)
 
@@ -1110,7 +1124,8 @@ def container_occurrences() -> OrderedSequence[Occurrence]:
     )),
 )
 def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
-    variable: str, classes: OrderedSequence[str]
+    variable: str,
+    classes: OrderedSequence[str],
 ) -> None:
     types = types_of(
         dispatch_of(CONTAINERS), container_occurrences(), UNION_CLASSES
@@ -1122,6 +1137,7 @@ def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
 
 def test_a_dispatch_reads_back_as_it_was_written() -> None:
     found = dispatch_of(CONTAINERS)
-    adapter = TypeAdapter(WireDispatch)
-    written = adapter.dump_json(wire_dispatch(found))
-    assert adapter.validate_json(written).dispatch == found
+    adapter = Json(WireDispatch, preserve_type=False)
+    wire = wire_dispatch(found)
+    written = raised(adapter.render(wire))
+    assert raised(adapter.parse(written)).dispatch == found

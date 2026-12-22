@@ -5,11 +5,10 @@ from typing import final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
-from pydantic import ValidationError
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import read, write
 from std.record import record
-from std.result import Ok, catching, raised
+from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
 from librarian.core.capabilities import restrictions
@@ -111,7 +110,11 @@ def _absent(keyed: Keyed, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
 
 
 def prepare(
-    units: Iterable[Unit], *, snapshot: Snapshot, root: Path, directory: Path
+    units: Iterable[Unit],
+    *,
+    snapshot: Snapshot,
+    root: Path,
+    directory: Path,
 ) -> PytestAudit:
     session = token_hex(16)
     trail = directory.absolute() / f"librarian-reads-{session}.json"
@@ -124,7 +127,7 @@ def prepare(
         files=FrozenList(snapshot.project_files.items()),
         absent=FrozenList(_absent(keyed, snapshot=snapshot)),
     )
-    raised(run(AUDIT_INPUTS.dump_json(inputs) >> write(bytes) >> trail))
+    raised(inputs >> write(AUDIT_INPUTS) >> trail > run)
     return PytestAudit(
         snapshot=snapshot,
         keyed=keyed,
@@ -143,18 +146,15 @@ class PytestRun:
 
 def _load(execution: PytestRun) -> ReadTrail:
     request = execution.request
-    parsed = run(
-        request.trail
-        >> read(bytes)
-        >> catching(ValidationError)(READ_TRAIL.validate_json)
-    )
-    if (
-        isinstance(parsed, Ok)
-        and parsed.value.root == str(request.root)
-        and parsed.value.session == request.session
-        and parsed.value.status == execution.status
-    ):
-        return parsed.value
+    match request.trail >> read(READ_TRAIL) > run:
+        case Ok(trail) if (
+            trail.root == str(request.root)
+            and trail.session == request.session
+            and trail.status == execution.status
+        ):
+            return trail
+        case _:
+            pass
     return ReadTrail(
         version=1,
         root=str(request.root),
@@ -190,7 +190,11 @@ class _Evidence:
     blocked: FrozenOrderedDict[Unit, AlwaysRuns]
 
     def test(
-        self, unit: Unit, *, identity: SymbolId, key: UnitKey
+        self,
+        unit: Unit,
+        *,
+        identity: SymbolId,
+        key: UnitKey,
     ) -> AuditedUnit:
         inputs = self.keyed.plan.found.get(unit)
         if not isinstance(key, str) or not isinstance(inputs, FrozenList):
@@ -276,7 +280,10 @@ def assess(
 
 
 def publish(
-    result: AuditResult, *, store: OutcomeStore, commit: Commit
+    result: AuditResult,
+    *,
+    store: OutcomeStore,
+    commit: Commit,
 ) -> None:
     store.reject_reads(
         unit.key

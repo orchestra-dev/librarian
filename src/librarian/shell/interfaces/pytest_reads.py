@@ -9,7 +9,6 @@ lazy from collections.abc import Generator, Iterable
 lazy from types import FrameType
 
 import pytest
-from pydantic import ValidationError
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -124,11 +123,7 @@ def _path(target: str, *, root: Path) -> RepoPath | None:
 
 
 def _inputs(trail: Path, *, session: str) -> AuditInputs | None:
-    parsed = run(
-        trail
-        >> read(bytes)
-        >> catching(ValidationError)(AUDIT_INPUTS.validate_json)
-    )
+    parsed = trail >> read(AUDIT_INPUTS) > run
     return (
         parsed.value
         if isinstance(parsed, Ok) and parsed.value.session == session
@@ -202,7 +197,10 @@ class _Audit:
             self.gap(AuditGap.NATIVE_IO)
 
     def _opened(
-        self, arguments: OrderedSequence[object], *, frame: FrameType
+        self,
+        arguments: OrderedSequence[object],
+        *,
+        frame: FrameType,
     ) -> None:
         match arguments:
             case [_, _, int() as flags] if (
@@ -276,7 +274,7 @@ class _Audit:
             reads=FrozenList(self.reads),
             gaps=FrozenList(self.gaps),
         )
-        raised(run(_write(self.trail, trail)))
+        raised(_write(self.trail, trail) > run)
 
 
 def _module(frame: FrameType) -> bool:
@@ -302,13 +300,7 @@ async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
         if any(opened != opened.resolve() for opened in paths)
         else trail
     )
-    raised(
-        await (
-            READ_TRAIL.dump_json(complete)
-            >> write(bytes, mode="replace")
-            >> path
-        )
-    )
+    raised(await (complete >> write(READ_TRAIL, mode="replace") >> path))
     return Ok(None)
 
 

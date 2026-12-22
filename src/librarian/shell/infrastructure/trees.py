@@ -12,9 +12,9 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from os import stat_result
 
-from pydantic import TypeAdapter, ValidationError
 from pygit2 import IndexEntry, Repository
 from std import effect
+from std.codec import Json
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -23,7 +23,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.effect import collected
-from std.files import unlinked, write
+from std.files import read, unlinked, write
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
@@ -84,7 +84,6 @@ from librarian.shell.tracked_files import (
     mounted_digests,
     tracked_digests,
 )
-from librarian.shell.wire import Listed
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.keys import Interpreter, Snapshot
 
@@ -126,8 +125,8 @@ class TreeSync:
     removed: int
 
 
-type Manifest = Listed[Placed]
-MANIFEST: Final = TypeAdapter(Manifest)
+type Manifest = FrozenList[Placed]
+MANIFEST: Final = Json(Manifest, preserve_type=False)
 
 
 def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:
@@ -138,7 +137,8 @@ def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:
         for name, stamp in sorted(placed.items())
         if PurePosixPath(name).name in ENVIRONMENT_INPUTS
     )
-    return MANIFEST.dump_json(FrozenList(inputs))
+    manifest = FrozenList(inputs)
+    return raised(MANIFEST.render(manifest)).encode()
 
 
 def _copyable(found: stat_result) -> bool:
@@ -180,7 +180,11 @@ async def _discard(path: Path) -> Ok[None]:
 
 @effect.effect
 async def _placed(
-    source: Path, *, target: Path, staging: Path, found: stat_result
+    source: Path,
+    *,
+    target: Path,
+    staging: Path,
+    found: stat_result,
 ) -> Ok[Path | None]:
     value(await _discard(staging))
     written = await _written(source, staging=staging, found=found)
@@ -229,7 +233,7 @@ async def _projected(root: Path) -> Ok[OrderedSequence[str]]:
 
 
 def _matches(root: Path, *, snapshot: Snapshot) -> bool:
-    listed = value(run(_projected(root)))
+    listed = value(_projected(root) > run)
     paths = parse_paths(listed)
     if isinstance(paths, InvalidPath):
         return False
@@ -247,7 +251,7 @@ async def _link(python: Path) -> Path:
 
 def _python_homes(python: Path) -> Iterator[str]:
     yield str(resolved(python).parent.parent)
-    if isinstance(linked := run(_link(python)), Ok):
+    if isinstance(linked := (_link(python) > run), Ok):
         yield str((python.parent / linked.value).parent.parent)
 
 
@@ -314,7 +318,10 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
 
 
 def _executed(
-    found: TreeRun, *, arguments: Iterable[str], start: Start
+    found: TreeRun,
+    *,
+    arguments: Iterable[str],
+    start: Start,
 ) -> PytestResult | EnvironmentFailed:
     process = Process(
         arguments=FrozenList((*found.command, *arguments)),
@@ -385,24 +392,23 @@ class TrackedTree:
         return self.path / "tree.json"
 
     def _known(self) -> OrderedMapping[str, str]:
-        data = read_optional(self._manifest)
-        if data is None:
-            return FrozenOrderedDict()
-        placed = _read_manifest(data)
-        if isinstance(placed, Err):
-            return FrozenOrderedDict()
-        return FrozenOrderedDict(
-            (str(each.path), each.stamp) for each in placed.value
-        )
+        match self._manifest >> read(MANIFEST) > run:
+            case Ok(placed):
+                return FrozenOrderedDict(
+                    (str(each.path), each.stamp) for each in placed
+                )
+            case _:
+                return FrozenOrderedDict()
 
     def _recorded(self, placed: OrderedMapping[str, str]) -> None:
-        data = MANIFEST.dump_json(
-            FrozenList(
-                Placed(path=PurePosixPath(path), stamp=stamp)
-                for path, stamp in placed.items()
-            )
+        entries = FrozenList(
+            Placed(path=PurePosixPath(path), stamp=stamp)
+            for path, stamp in placed.items()
         )
-        raised(run(data >> write(bytes, mode="replace") >> self._manifest))
+        raised(
+            Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
+            > run
+        )
 
     def _current(self) -> OrderedMapping[str, stat_result]:
         workdir = Path(self.repository.workdir)
@@ -416,7 +422,11 @@ class TrackedTree:
 
     @effect.effect
     async def _copied(
-        self, path: str, *, workdir: Path, found: stat_result
+        self,
+        path: str,
+        *,
+        workdir: Path,
+        found: stat_result,
     ) -> Ok[Placed | None]:
         placed = await _placed(
             workdir / path,
@@ -431,7 +441,10 @@ class TrackedTree:
         )
 
     def _synced(
-        self, snapshot: Snapshot | None, *, known: OrderedMapping[str, str]
+        self,
+        snapshot: Snapshot | None,
+        *,
+        known: OrderedMapping[str, str],
     ) -> TreeSync | EnvironmentFailed:
         if not known:
             remove_tree(self.root, mode=Removal.BEST_EFFORT)
@@ -439,19 +452,18 @@ class TrackedTree:
         current = self._current()
         gone = FrozenList(path for path in known if path not in current)
         if gone:
-            value(run(_removed(self.root, paths=gone)))
+            value(_removed(self.root, paths=gone) > run)
         workdir = Path(self.repository.workdir)
         copied = value(
-            run(
-                collected(
-                    (
-                        self._copied(path, workdir=workdir, found=found)
-                        for path, found in current.items()
-                        if known.get(path) != file_stamp(found)
-                    ),
-                    at_once=1,
-                )
+            collected(
+                (
+                    self._copied(path, workdir=workdir, found=found)
+                    for path, found in current.items()
+                    if known.get(path) != file_stamp(found)
+                ),
+                at_once=1,
             )
+            > run
         )
         changed = FrozenList(each for each in copied if each is not None)
         kept = FrozenOrderedDict(
@@ -487,14 +499,17 @@ class TrackedTree:
             yield self._synced(None, known=FrozenOrderedDict())
 
     def _prepare(
-        self, inputs: bytes | None, *, snapshot: Snapshot | None
+        self,
+        inputs: bytes | None,
+        *,
+        snapshot: Snapshot | None,
     ) -> EnvironmentFailed | None:
         marker = self.venv / ".librarian-inputs"
         if snapshot is None and (
             inputs is None or read_optional(marker) == inputs
         ):
             return None
-        value(run(_discard(marker)))
+        value(_discard(marker) > run)
         if snapshot is not None and not _matches(self.root, snapshot=snapshot):
             return EnvironmentFailed(
                 command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
@@ -513,7 +528,7 @@ class TrackedTree:
         if snapshot is not None:
             return self._validated(snapshot)
         if inputs is not None:
-            raised(run(inputs >> write(bytes, mode="replace") >> marker))
+            raised(inputs >> write(bytes, mode="replace") >> marker > run)
         return None
 
     def _validated(self, snapshot: Snapshot) -> EnvironmentFailed | None:
@@ -565,7 +580,11 @@ class TrackedTree:
 
     @contextmanager
     def run(
-        self, snapshot: Snapshot, /, *, profile: PytestProfile = TRACKED_PYTEST
+        self,
+        snapshot: Snapshot,
+        /,
+        *,
+        profile: PytestProfile = TRACKED_PYTEST,
     ) -> Generator[TreeRun | Unrunnable]:
         with self._private() as projection, as_file(files(PLUGINS)) as plugins:
             yield projection.prepared(
@@ -573,7 +592,11 @@ class TrackedTree:
             )
 
     def prepared(
-        self, snapshot: Snapshot, *, plugins: Path, profile: PytestProfile
+        self,
+        snapshot: Snapshot,
+        *,
+        plugins: Path,
+        profile: PytestProfile,
     ) -> TreeRun | Unrunnable:
         match ready := self._synced(snapshot, known=FrozenOrderedDict()):
             case TreeSync():
@@ -590,7 +613,7 @@ class TrackedTree:
             scratch=scratch,
             profile=profile,
             plugins=PurePosixPath(plugins)
-            if value(run(glob_paths(venv, HYPOTHESIS)))
+            if value(glob_paths(venv, HYPOTHESIS) > run)
             else None,
         )
         return _sandbox(found, scratch=scratch, start=self.start)
@@ -607,8 +630,3 @@ class TrackedTree:
             if isinstance(found, EnvironmentFailed):
                 return found
             return _executed(found, arguments=arguments, start=self.start)
-
-
-@catching(ValidationError)
-def _read_manifest(data: bytes) -> FrozenList[Placed]:
-    return MANIFEST.validate_json(data)

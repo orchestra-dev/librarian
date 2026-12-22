@@ -66,7 +66,9 @@ class Churn(NamedTuple):
 
 
 async def git(
-    folder: Path, *arguments: str, data: bytes | None = None
+    folder: Path,
+    *arguments: str,
+    data: bytes | None = None,
 ) -> bytes:
     executable = which("git")
     if executable is None:
@@ -172,7 +174,11 @@ async def unrecognised(remote: str) -> str:
 
 
 async def measure(
-    folder: Path, *, remote: str, repository: str, before: str | None = None
+    folder: Path,
+    *,
+    remote: str,
+    repository: str,
+    before: str | None = None,
 ) -> str:
     _ = await git(folder, "init", "--bare", "--quiet")
     await fetch(folder, remote=remote, prefix="")

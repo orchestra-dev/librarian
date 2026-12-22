@@ -212,7 +212,11 @@ def test_remote_snapshots_isolate_prs_and_filter_promotion(
 @final
 class NotesBackup:
     def __init__(
-        self, *, repository: Repository, commits: int, packed_bytes: int
+        self,
+        *,
+        repository: Repository,
+        commits: int,
+        packed_bytes: int,
     ) -> None:
         self.repository = repository
         self.commits = commits
@@ -315,7 +319,10 @@ def _backup_size(backup: NotesBackup) -> tuple[int, int]:
 
 
 def _refresh_pr_backup(
-    repos: Repositories, path: Path, *, baseline: NotesBackup
+    repos: Repositories,
+    path: Path,
+    *,
+    baseline: NotesBackup,
 ) -> tuple[Commit, Commit]:
     _open_pr(repos, revision=repos.pr_head, key=ONLY_PR)
     opened = _backup(repos.server, path / "opened")

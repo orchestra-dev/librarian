@@ -308,7 +308,10 @@ class _Collect:
         )
 
     def _parameters(
-        self, nodes: Iterable[type_param], *, frame: Frame
+        self,
+        nodes: Iterable[type_param],
+        *,
+        frame: Frame,
     ) -> Iterator[Entry]:
         for node in nodes:
             if not isinstance(node, (TypeVar, ParamSpec, TypeVarTuple)):
@@ -363,7 +366,10 @@ class _Collect:
         yield from self.entries(node.value, frame=enclosed)
 
     def _import_from(
-        self, node: ImportFrom, *, frame: Frame
+        self,
+        node: ImportFrom,
+        *,
+        frame: Frame,
     ) -> Iterator[Entry]:
         module = _relative(node.level, node.module or "", source=self.source)
         if module is None:
@@ -379,7 +385,10 @@ class _Collect:
         )
 
     def _assign(
-        self, node: Assign | AnnAssign, *, frame: Frame
+        self,
+        node: Assign | AnnAssign,
+        *,
+        frame: Frame,
     ) -> Iterator[Entry]:
         targets = node.targets if isinstance(node, Assign) else (node.target,)
         annotation = node.annotation if isinstance(node, AnnAssign) else None
@@ -501,7 +510,11 @@ class _Collect:
                 yield from self._children(node, frame=frame)
 
     def _captured(
-        self, node: pattern | ExceptHandler, name: str | None, *, frame: Frame
+        self,
+        node: pattern | ExceptHandler,
+        name: str | None,
+        *,
+        frame: Frame,
     ) -> Iterator[Entry]:
         if name:
             yield self._define(
@@ -525,7 +538,10 @@ class _Collect:
                 yield from self._children(node, frame=frame)
 
     def _nodes(
-        self, nodes: Iterable[AST | None], *, frame: Frame
+        self,
+        nodes: Iterable[AST | None],
+        *,
+        frame: Frame,
     ) -> Iterator[Entry]:
         return chain.from_iterable(
             self.entries(node, frame=frame)
@@ -566,7 +582,8 @@ class ModuleBindings:
     directives: FrozenOrderedDict[Frame, FrozenList[Directive]]
 
     def names(
-        self, frame: Frame
+        self,
+        frame: Frame,
     ) -> FrozenOrderedDict[str, FrozenList[Declaration]]:
         return self.declarations.get(frame, FrozenOrderedDict())
 

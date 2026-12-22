@@ -60,7 +60,9 @@ def _probe(prefix: str, value: int) -> str:
     )),
 )
 def test_a_reference_binds_to_the_definition_after_the_prefix(
-    prefix: str, column: int, encoding: bytes
+    prefix: str,
+    column: int,
+    encoding: bytes,
 ) -> None:
     source = _probe(prefix, 7).encode()
     (edge,) = edges(
@@ -70,7 +72,11 @@ def test_a_reference_binds_to_the_definition_after_the_prefix(
 
 
 def _build(
-    root: Path, source: bytes, *, plan: IndexPlan, data: bytes
+    root: Path,
+    source: bytes,
+    *,
+    plan: IndexPlan,
+    data: bytes,
 ) -> IndexFiles:
     root.mkdir(exist_ok=True)
     _ = (root / PROBE).write_bytes(source)
@@ -89,7 +95,8 @@ def _build(
 
 @pytest.mark.parametrize("encoding", FrozenList((b"", field_int(6, 25))))
 def test_ambiguous_or_unsupported_columns_cannot_publish_an_index(
-    tmp_path: Path, encoding: bytes
+    tmp_path: Path,
+    encoding: bytes,
 ) -> None:
     files = _build(
         tmp_path,
@@ -106,7 +113,9 @@ def test_ambiguous_or_unsupported_columns_cannot_publish_an_index(
     FrozenList(((11, 2), (11, 1), (13, 1))),
 )
 def test_a_column_inside_a_character_cannot_supply_a_binding(
-    tmp_path: Path, column: int, encoding: int
+    tmp_path: Path,
+    column: int,
+    encoding: int,
 ) -> None:
     files = _build(
         tmp_path,

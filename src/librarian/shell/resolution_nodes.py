@@ -4,7 +4,7 @@ from itertools import accumulate, chain
 from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -35,7 +35,7 @@ from librarian.core.scip import (
     resolved_edges,
 )
 from librarian.core.tree import DEPENDENCIES, SEPARATOR
-from librarian.shell.history_objects import Object
+from librarian.shell.history_objects import Object, restored
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.scip import Query, Snapshot, Use
 lazy from librarian.shell.history_objects import Store
@@ -64,7 +64,7 @@ class _Directory:
 
     def bucket(self, store: Store, *, name: str) -> Links:
         if key := self.parts.get(name):
-            return LINKS.validate_json(store.read(key))
+            return restored(store, key, codec=LINKS)
         return FrozenOrderedDict()
 
     def paths(self, store: Store, *, names: OrderedSet[str]) -> Iterator[str]:
@@ -82,19 +82,18 @@ class _Directory:
         old, new = FrozenOrderedSet(before), FrozenOrderedSet(after)
         removed = grouped(old - new, by=_partition)
         added = grouped(new - old, by=_partition)
-        nodes = FrozenOrderedDict(
-            (
-                name,
-                Object.of(
-                    LINKS.dump_json(
-                        regrouped(
-                            self.bucket(store, name=name),
-                            removed=removed.get(name, ()),
-                            added=added.get(name, ()),
-                        )
-                    )
-                ),
+
+        def updated_bucket(name: str) -> Object:
+            previous = self.bucket(store, name=name)
+            contents = regrouped(
+                previous,
+                removed=removed.get(name, ()),
+                added=added.get(name, ()),
             )
+            return Object.encoded(contents, codec=LINKS)
+
+        nodes = FrozenOrderedDict(
+            (name, updated_bucket(name))
             for name in removed.keys() | added.keys()
         )
         return _Changes(
@@ -127,7 +126,7 @@ class _Graph:
     @classmethod
     def load(cls, store: Store, *, stamp: str | None) -> _Graph:
         if stamp is not None and (root := store.target(f"analysis/4/{stamp}")):
-            return GRAPH.validate_json(store.read(root))
+            return restored(store, root, codec=GRAPH)
         return cls()
 
     def document_paths(self) -> OrderedMapping[tuple[str, Digest], str]:
@@ -152,18 +151,21 @@ class _Graph:
         known: OrderedMapping[str, Facts] = NO_FACTS,
     ) -> Iterator[tuple[str, Facts]]:
         return (
-            (path, known.get(path) or FACTS.validate_json(store.read(node)))
+            (
+                path,
+                known.get(path) or restored(store, node, codec=FACTS),
+            )
             for path in paths
             if (node := self.facts.get(path)) is not None
         )
 
 
-GRAPH: Final = TypeAdapter(_Graph)
-FACTS: Final = TypeAdapter(Facts)
-ANSWERS: Final = TypeAdapter(Answers)
-DEFINITIONS: Final = TypeAdapter[Definitions](Definitions)
-LINKS: Final = TypeAdapter[Links](Links)
-CONTEXT: Final = TypeAdapter(Context)
+GRAPH: Final = Json(_Graph, preserve_type=False)
+FACTS: Final = Json(Facts, preserve_type=False)
+ANSWERS: Final = Json(Answers, preserve_type=False)
+DEFINITIONS: Final = Json(Definitions, preserve_type=False)
+LINKS: Final = Json(Links, preserve_type=False)
+CONTEXT: Final = Json(Context, preserve_type=False)
 
 
 @final
@@ -176,7 +178,10 @@ class _Inputs:
 
     @classmethod
     def of(
-        cls, source: IndexDocuments, *, graph: _Graph
+        cls,
+        source: IndexDocuments,
+        *,
+        graph: _Graph,
     ) -> _Inputs | IndexContents:
         known = graph.document_paths()
         decoded = source.documents(
@@ -223,7 +228,10 @@ class _Inputs:
         )
 
     def load(
-        self, source: IndexDocuments, *, paths: OrderedSet[str]
+        self,
+        source: IndexDocuments,
+        *,
+        paths: OrderedSet[str],
     ) -> _Inputs:
         needed = (self.fingerprints.keys() & paths) - self.documents.keys()
         if not needed:
@@ -279,11 +287,14 @@ class _Previous:
     def answers(self, store: Store, *, path: str) -> _Saved:
         if not (node := self.graph.definitions.get(path)):
             return _Saved(links=FrozenOrderedDict(), values=FrozenOrderedDict())
-        links = FrozenOrderedDict(DEFINITIONS.validate_json(store.read(node)))
+        links = FrozenOrderedDict(restored(store, node, codec=DEFINITIONS))
         return _Saved(
             links=links,
             values=FrozenOrderedDict(
-                (owners, ANSWERS.validate_json(store.read(key)))
+                (
+                    owners,
+                    restored(store, key, codec=ANSWERS),
+                )
                 for owners, key in links.items()
             ),
         )
@@ -308,7 +319,11 @@ class _File:
 
     @classmethod
     def of(
-        cls, source: Source, *, previous: _Saved, resolution: Resolution
+        cls,
+        source: Source,
+        *,
+        previous: _Saved,
+        resolution: Resolution,
     ) -> _File:
         queries = source.queries()
         return _file(
@@ -334,7 +349,10 @@ class _File:
 
 
 def _answer(
-    keys: OrderedSet[Query], *, previous: Answers | None, resolution: Resolution
+    keys: OrderedSet[Query],
+    *,
+    previous: Answers | None,
+    resolution: Resolution,
 ) -> Answers:
     if previous is not None and previous.reusable(
         keys, changed=resolution.changed
@@ -344,7 +362,10 @@ def _answer(
 
 
 def _file(
-    uses: OrderedSequence[Use], *, previous: _Saved, resolution: Resolution
+    uses: OrderedSequence[Use],
+    *,
+    previous: _Saved,
+    resolution: Resolution,
 ) -> _File:
     return _File(
         uses=FrozenList(uses),
@@ -364,7 +385,9 @@ def _file(
 
 
 def _reads(
-    path: str, *, answers: OrderedMapping[Owners, Answers]
+    path: str,
+    *,
+    answers: OrderedMapping[Owners, Answers],
 ) -> Iterator[tuple[str, str]]:
     return ((key, path) for node in answers.values() for key in node.reads)
 
@@ -378,7 +401,7 @@ class _Stored:
 
 def _stored(file: _File) -> _Stored:
     added = FrozenOrderedDict(
-        (owners, Object.of(ANSWERS.dump_json(node)))
+        (owners, Object.encoded(node, codec=ANSWERS))
         for owners in file.recomputed()
         if (node := file.answers.get(owners)) is not None
     )
@@ -391,7 +414,7 @@ def _stored(file: _File) -> _Stored:
         if (key := links.get(owners)) is not None
     )
     return _Stored(
-        node=Object.of(DEFINITIONS.dump_json(current)),
+        node=Object.encoded(current, codec=DEFINITIONS),
         added=FrozenList(added.values()),
     )
 
@@ -405,7 +428,10 @@ class Analysis:
     recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
 
     def roots(
-        self, stamp: str, *, index: Object
+        self,
+        stamp: str,
+        *,
+        index: Object,
     ) -> Iterator[tuple[str, Object]]:
         yield f"indexes/1/{stamp}", index
         if self.graph is not None:
@@ -450,7 +476,7 @@ class _Refresh:
                 local := Resolution.local(
                     changed.documents,
                     previous=facts,
-                    context=CONTEXT.validate_json(store.read(graph.context)),
+                    context=restored(store, graph.context, codec=CONTEXT),
                 )
             )
         ):
@@ -624,7 +650,7 @@ class _Refresh:
     def analysis(self, source: IndexDocuments, *, store: Store) -> Analysis:
         prior = self.previous.graph
         facts = FrozenOrderedDict(
-            (path, Object.of(FACTS.dump_json(node)))
+            (path, Object.encoded(node, codec=FACTS))
             for path, node in self.resolution.facts.items()
             if node is not self.previous.facts.get(path)
         )
@@ -633,7 +659,7 @@ class _Refresh:
         )
         readers = self.readers(store)
         providers = self.providers(store)
-        context = Object.of(CONTEXT.dump_json(self.resolution.context))
+        context = Object.encoded(self.resolution.context, codec=CONTEXT)
         graph = _Graph(
             inputs=self.inputs.fingerprints,
             facts=FrozenOrderedDict(
@@ -662,7 +688,7 @@ class _Refresh:
         )
         return Analysis(
             contents=self.contents(source),
-            graph=Object.of(GRAPH.dump_json(graph)),
+            graph=Object.encoded(graph, codec=GRAPH),
             objects=FrozenList(
                 chain(
                     facts.values(),
@@ -694,7 +720,10 @@ def _updated(
 
 
 def analyze(
-    store: Store, source: IndexDocuments, *, previous: str | None
+    store: Store,
+    source: IndexDocuments,
+    *,
+    previous: str | None,
 ) -> Analysis:
     graph = _Graph.load(store, stamp=previous)
     inputs = _Inputs.of(source, graph=graph)

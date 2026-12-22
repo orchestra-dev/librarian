@@ -139,7 +139,10 @@ def _sources(
 
 
 def _dependency(
-    locked: Locked, *, installed: Installed, environment: str
+    locked: Locked,
+    *,
+    installed: Installed,
+    environment: str,
 ) -> Dependency | None:
     pin = _pin(locked.source, version=installed.version)
     if pin is None:
@@ -165,7 +168,9 @@ def environment_digest(installed: OrderedSequence[Installed]) -> str:
 
 
 def dependencies(
-    locked: OrderedSequence[Locked], *, installed: OrderedSequence[Installed]
+    locked: OrderedSequence[Locked],
+    *,
+    installed: OrderedSequence[Installed],
 ) -> OrderedSequence[Dependency]:
     by_name = FrozenOrderedDict(
         (distribution_name(found.name), found) for found in installed
@@ -212,7 +217,9 @@ class Reinstalled:
 
 
 def reinstalled(
-    installed: OrderedSequence[Installed], *, locked: OrderedSequence[Locked]
+    installed: OrderedSequence[Installed],
+    *,
+    locked: OrderedSequence[Locked],
 ) -> Reinstalled | None:
     sources = group(
         FrozenList(

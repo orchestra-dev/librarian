@@ -101,7 +101,10 @@ class Unnamed:
 
 
 def hook_request(
-    call: ToolCall, *, named: str | None, cwd: str
+    call: ToolCall,
+    *,
+    named: str | None,
+    cwd: str,
 ) -> WriteRequest | Caller | Unnamed | None:
     where = call.cwd or cwd
     agent = identity(named=named, session=call.session_id, agent=call.agent_id)
@@ -161,7 +164,10 @@ def _written(tool_input: ToolInput) -> bytes | None:
 
 
 def new_content(
-    tool: str, *, tool_input: ToolInput, current: bytes | None
+    tool: str,
+    *,
+    tool_input: ToolInput,
+    current: bytes | None,
 ) -> bytes | None:
     if tool == WRITE:
         return _written(tool_input)

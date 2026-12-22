@@ -37,7 +37,7 @@ def uv_environment(venv: Path) -> FrozenOrderedDict[str, str]:
 
 
 def venv_listing(venv: Path) -> FrozenList[str]:
-    paths = value(run(glob_paths(venv, DIST_INFO)))
+    paths = value(glob_paths(venv, DIST_INFO) > run)
     return FrozenList(sorted(str(path.relative_to(venv)) for path in paths))
 
 
@@ -68,12 +68,14 @@ def _located(found: metadata.PathDistribution, *, location: Path) -> Installed:
 
 
 def installed(root: Path, *, listing: Iterable[str]) -> FrozenList[Installed]:
-    return FrozenList(value(run(_installations(root, listing=listing))))
+    return FrozenList(value(_installations(root, listing=listing) > run))
 
 
 @effect
 async def _installations(
-    root: Path, *, listing: Iterable[str]
+    root: Path,
+    *,
+    listing: Iterable[str],
 ) -> Ok[OrderedSequence[Installed]]:
     distributions = (
         metadata.PathDistribution(root / found) for found in listing

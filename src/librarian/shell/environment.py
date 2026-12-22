@@ -151,7 +151,8 @@ class ProjectLock:
         )
 
     def refused(
-        self, packages: OrderedSequence[Installed]
+        self,
+        packages: OrderedSequence[Installed],
     ) -> Unlocked | Reinstalled | None:
         return unlocked(
             packages, lock=self.versions, applying=self.graph

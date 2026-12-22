@@ -6,9 +6,10 @@ from typing import Final, final
 lazy from collections.abc import Iterator
 
 import pytest
-from pydantic import TypeAdapter
+from std.codec import validated
 from std.collections import FrozenList
 from std.record import stateful
+from std.result import raised
 
 from librarian.core.inventory import (
     DEFAULT_INVENTORY,
@@ -27,7 +28,7 @@ from librarian.shell.interfaces.recording import collected_symbol
 from librarian.shell.manifests import IGNORE, IGNORE_GLOB
 lazy from librarian.core.digests import Digest
 
-EXCLUSIONS: Final = TypeAdapter(FrozenList[str])
+type Exclusions = FrozenList[str]
 
 COLLECT_ONLY: Final = "collectonly"
 NAME_OPTION: Final = "--librarian-inventory"
@@ -96,12 +97,15 @@ def _path(text: str, *, directory: Path) -> str:
 
 def _excluded(config: pytest.Config, *, flag: str) -> Iterator[str]:
     paths: object = config.getoption(flag)
-    for path in EXCLUSIONS.validate_python(paths or ()):
+    for path in raised(validated(paths or (), Exclusions)):
         yield f"{flag}={_path(path, directory=config.invocation_params.dir)}"
 
 
 def _invocation(
-    config: pytest.Config, *, librarian: Librarian, name: str
+    config: pytest.Config,
+    *,
+    librarian: Librarian,
+    name: str,
 ) -> PytestInvocation:
     directory = config.invocation_params.dir
     targets = FrozenList(

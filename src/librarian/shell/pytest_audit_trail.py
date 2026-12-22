@@ -1,11 +1,12 @@
 from enum import StrEnum, auto
 from typing import Final, Literal, final
 
-from pydantic import TypeAdapter
+from std.codec import Json
+from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.digests import FileDigest
-from librarian.shell.wire import Listed, WireId, WirePath
+from librarian.shell.wire import WireId, WirePath
 
 TRAIL: Final = "LIBRARIAN_PYTEST_READS"
 SESSION: Final = "LIBRARIAN_PYTEST_READ_SESSION"
@@ -26,11 +27,11 @@ class AuditGap(StrEnum):
 @record
 class AuditInputs:
     session: str
-    files: Listed[tuple[WirePath, FileDigest]]
-    absent: Listed[WirePath]
+    files: FrozenList[tuple[WirePath, FileDigest]]
+    absent: FrozenList[WirePath]
 
 
-AUDIT_INPUTS: Final = TypeAdapter(AuditInputs)
+AUDIT_INPUTS: Final = Json(AuditInputs, preserve_type=False)
 
 
 @final
@@ -60,9 +61,9 @@ class ReadTrail:
     root: str
     session: str
     status: int
-    cases: Listed[Case]
-    reads: Listed[FileRead]
-    gaps: Listed[AuditGap]
+    cases: FrozenList[Case]
+    reads: FrozenList[FileRead]
+    gaps: FrozenList[AuditGap]
 
 
-READ_TRAIL: Final = TypeAdapter(ReadTrail)
+READ_TRAIL: Final = Json(ReadTrail, preserve_type=False)

@@ -8,7 +8,6 @@ lazy from pathlib import Path
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
-from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import reachable
@@ -25,7 +24,12 @@ from librarian.shell.history_graph import (
     Projection,
     project,
 )
-from librarian.shell.history_objects import HistoryError, Object, Update
+from librarian.shell.history_objects import (
+    HistoryError,
+    Object,
+    Update,
+    restored,
+)
 from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.shared.database import connect
 lazy from librarian.core.edges import Edge
@@ -70,7 +74,10 @@ class Observation:
     projection: Digest | None = None
 
     def project(
-        self, source: Digest, *, files: Iterable[SourceFile]
+        self,
+        source: Digest,
+        *,
+        files: Iterable[SourceFile],
     ) -> Projection:
         if (
             FrozenOrderedDict((file.path, file.digest()) for file in files)
@@ -139,7 +146,7 @@ def _manifest(
         _Entry(path=path, mode=mode, blob=blob.id)
         for path, (mode, blob) in blobs.items()
     )
-    return Object.of(raised(SOURCE.render(_Source(entries=entries))).encode())
+    return Object.encoded(_Source(entries=entries), codec=SOURCE)
 
 
 @final
@@ -188,7 +195,7 @@ class History:
         return self._store.target(_head(branch))
 
     def revision(self, key: Digest) -> Revision:
-        return raised(REVISION.parse(self._store.read(key).decode()))
+        return restored(self._store, key, codec=REVISION)
 
     def _file(self, entry: _Entry) -> SourceFile:
         data = self._store.read(entry.blob)
@@ -199,7 +206,7 @@ class History:
         )
 
     def _source(self, source: Digest) -> _Source:
-        return raised(SOURCE.parse(self._store.read(source).decode()))
+        return restored(self._store, source, codec=SOURCE)
 
     def files(self, key: Digest) -> OrderedSequence[SourceFile]:
         source = self._source(self.revision(key).source)
@@ -223,7 +230,7 @@ class History:
         )
         source = _manifest(ordered, blobs)
         revision = Revision(source=source.id, info=info, parents=ancestry)
-        commit = Object.of(raised(REVISION.render(revision)).encode())
+        commit = Object.encoded(revision, codec=REVISION)
         update = Update(
             name=_head(advance.branch),
             expected=advance.expected,
@@ -277,13 +284,13 @@ class History:
         selected = self._store.target(_view(source, context))
         if selected is None:
             return None
-        analysis = raised(ANALYSIS.parse(self._store.read(selected).decode()))
+        analysis = restored(self._store, selected, codec=ANALYSIS)
         if analysis.source != source or analysis.context != context:
             raise HistoryError(
                 reason="Wrong analysis for source or build context"
             )
         items = FrozenList(
-            raised(DEFINITION.parse(self._store.read(digest).decode()))
+            restored(self._store, digest, codec=DEFINITION)
             for digest in analysis.definitions
         )
         return HistoricalView(
@@ -332,9 +339,7 @@ class History:
         terms = FrozenOrderedSet(
             term
             for key in analyses
-            for term in raised(
-                ANALYSIS.parse(self._store.read(key).decode())
-            ).definitions
+            for term in restored(self._store, key, codec=ANALYSIS).definitions
         )
         ids = sources | analyses | terms
         destination._store.publish(

@@ -1,8 +1,10 @@
 from typing import Final, Protocol, final
 lazy from collections.abc import Iterable
 
+from std.codec import Codec, Decoder, Utf8
 from std.collections import FrozenOrderedDict
 from std.record import record
+from std.result import raised
 
 from librarian.core.digests import Digest, content_digest
 
@@ -32,6 +34,12 @@ class Object:
     def of(cls, data: bytes) -> Object:
         return cls(id=content_digest(data), data=data)
 
+    @classmethod
+    def encoded[T](cls, value: T, *, codec: Codec[str, T]) -> Object:
+        text = raised(codec.render(value))
+        data = raised(Utf8.render(text))
+        return cls.of(data)
+
     def checked(self) -> bytes:
         if content_digest(self.data) != self.id:
             raise HistoryError(reason=f"Damaged history object {self.id}")
@@ -55,5 +63,14 @@ class Store(Protocol):
     def target(self, name: str) -> Digest | None: ...
     def read(self, key: Digest) -> bytes: ...
     def publish(
-        self, updates: Iterable[Update], *, objects: Iterable[Object]
+        self,
+        updates: Iterable[Update],
+        *,
+        objects: Iterable[Object],
     ) -> None: ...
+
+
+def restored[T](store: Store, key: Digest, *, codec: Decoder[str, T]) -> T:
+    data = store.read(key)
+    text = raised(Utf8.parse(data))
+    return raised(codec.parse(text))

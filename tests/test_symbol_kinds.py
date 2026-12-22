@@ -174,7 +174,7 @@ def test_namespace_imports_resolve_in_a_blocking_worker(tmp_path: Path) -> None:
     tree = parse("from widgets.catalog import Panel\n")
     kinds = symbol_kinds(tree, file=tmp_path / "client.py", root=tmp_path)
     lookup = blocking.call(partial(kinds.bound, "Panel"))
-    fact = value(runtime.run(lookup, core_limit=1))
+    fact = value(lookup > runtime.run(core_limit=1))
     assert fact is not None
     assert fact.file == stub
     assert _kind(fact) == SymbolKind.CLASS

@@ -51,7 +51,8 @@ def test_librarian_agent_wins_then_the_subagent_then_the_session() -> None:
     )),
 )
 def test_a_name_joins_the_session_and_the_subagent(
-    agent: Named | Session | Subagent, name: str
+    agent: Named | Session | Subagent,
+    name: str,
 ) -> None:
     assert name_of(agent) == name
 

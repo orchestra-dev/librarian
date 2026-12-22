@@ -8,7 +8,6 @@ from typing import Final, final
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, RequestParamsMeta
-from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -30,7 +29,6 @@ from librarian.shell.interfaces.mcp import (
     SymbolView,
     build_server,
 )
-from librarian.shell.wire import Listed
 from tests.fakes import EMPTY_INDEX, RecordedIndex
 from tests.program import (
     InProcessLaunch,
@@ -44,7 +42,7 @@ from tests.program import (
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
     BILLING,
-    Structured,
+    Answer,
     add_worktree,
     answer,
     call_tool,
@@ -90,12 +88,9 @@ SHOP_INDEX: Final = index(
 PLAIN: Final = FrozenOrderedDict[str, str]()
 SESSION: Final = Session(id=SessionId("s"))
 AS_A: Final = Named(name=AgentName("a"))
-type Claimed = Structured[ClaimView]
-type Holds = Structured[Listed[HoldView]]
-type Symbols = Structured[Listed[SymbolView]]
-CLAIMED: Final = TypeAdapter[Claimed](Claimed)
-HOLDS: Final = TypeAdapter[Holds](Holds)
-SYMBOLS: Final = TypeAdapter[Symbols](Symbols)
+type Claimed = Answer[ClaimView]
+type Holds = Answer[FrozenList[HoldView]]
+type Symbols = Answer[FrozenList[SymbolView]]
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
@@ -186,7 +181,8 @@ def test_a_subagents_commit_holds_nothing(repo: Path) -> None:
 
 
 def test_worktrees_keep_their_own_graph_and_hear_no_unread_change(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     write_file(
         repo,
@@ -258,7 +254,8 @@ def test_a_claim_reads_a_call_added_since_the_last_index(repo: Path) -> None:
 
 
 def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     wa, wb = _shop(repo, tmp_path)
     a, b = librarian_at(wa), librarian_at(wb)
@@ -284,7 +281,8 @@ def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
 
 
 def test_an_agents_own_commit_does_not_notify_its_holds(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     _, wb = _shop(repo, tmp_path)
     b = librarian_at(wb)
@@ -334,7 +332,12 @@ def _hook(
 
 
 def _subagent_claims(
-    launch: InProcessLaunch, *, session: Path, agent: str, cwd: Path, write: str
+    launch: InProcessLaunch,
+    *,
+    session: Path,
+    agent: str,
+    cwd: Path,
+    write: str,
 ) -> None:
     tool_use = f"toolu_{agent}"
     env = _state(session.parent)
@@ -374,7 +377,8 @@ def _subagent_claims(
 
 
 def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     wa, wb = _shop(repo, tmp_path)
     launch = InProcessLaunch(indexer=EMPTY_INDEX)
@@ -436,7 +440,11 @@ def _second_repository(tmp_path: Path) -> Path:
 @final
 class Lane:
     def __init__(
-        self, *, callers: CallerStore, client: Client, cwd: Path
+        self,
+        *,
+        callers: CallerStore,
+        client: Client,
+        cwd: Path,
     ) -> None:
         self.callers = callers
         self.client = client
@@ -464,20 +472,21 @@ class Lane:
                     AspectView(symbol=str(symbol), aspect="body"),
                 )),
             ),
-            adapter=CLAIMED,
+            schema=Claimed,
         )
 
     async def holders(self) -> OrderedSequence[str]:
-        found = answer(await self.call("my_holds"), adapter=HOLDS)
+        found = answer(await self.call("my_holds"), schema=Holds)
         return FrozenList(held.get("agent") for held in found)
 
     async def symbols(self, path: str) -> OrderedSequence[str]:
-        found = answer(await self.call("symbols", path=path), adapter=SYMBOLS)
+        found = answer(await self.call("symbols", path=path), schema=Symbols)
         return FrozenList(listed.get("id") for listed in found)
 
 
 def test_a_server_started_outside_any_repository_serves_one_below_it(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     (repo / "sub").mkdir()
     callers, server = _served(tmp_path)
@@ -493,7 +502,8 @@ def test_a_server_started_outside_any_repository_serves_one_below_it(
 
 
 def test_two_repositories_from_one_server_answer_for_themselves(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     other = _second_repository(tmp_path)
     callers, server = _served(tmp_path)

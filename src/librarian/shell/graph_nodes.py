@@ -1,11 +1,11 @@
 from itertools import chain
-from json import dumps
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+from std.result import raised
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest, chunks_digest, source_chunks
@@ -20,16 +20,17 @@ from librarian.core.scip import (
 )
 from librarian.core.sync import parsed
 from librarian.core.tree import RepoPath, parse_path
-from librarian.shell.history_objects import Object, Update
+from librarian.shell.history_objects import Object, Update, restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.resolution_nodes import Analysis, analyze
 from librarian.shell.wire import WireSymbol, wire_symbol
 lazy from librarian.core.imports import ImportUsers
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import IndexInput
 
-SYMBOL: Final = TypeAdapter[WireSymbol](WireSymbol)
+SYMBOL: Final = Json(WireSymbol, preserve_type=False)
 
 
 def stored_users(users: ImportUsers) -> str | None:
@@ -37,7 +38,8 @@ def stored_users(users: ImportUsers) -> str | None:
         case WholeModule():
             return None
         case UsedBy(symbols=symbols):
-            return dumps(FrozenList(map(str, symbols)))
+            names = FrozenList(symbol.to_text() for symbol in symbols)
+            return raised(Json.render(names))
         case _:
             assert_never(users)
 
@@ -48,6 +50,16 @@ class _Symbol:
     symbol: str
     name: str
     payload: str
+
+    @classmethod
+    def of(cls, symbol: Symbol) -> _Symbol:
+        wire = wire_symbol(symbol)
+        payload = raised(SYMBOL.render(wire))
+        return cls(
+            symbol=symbol.id.to_text(),
+            name=symbol.id.name,
+            payload=payload,
+        )
 
 
 @final
@@ -87,12 +99,7 @@ class FileRows:
         return cls(
             path=SyncedFilePath(str(path)),
             symbols=FrozenList(
-                _Symbol(
-                    symbol=str(symbol.id),
-                    name=symbol.id.name,
-                    payload=SYMBOL.dump_json(wire_symbol(symbol)).decode(),
-                )
-                for symbol in contents.symbols
+                _Symbol.of(symbol) for symbol in contents.symbols
             ),
             names=FrozenList(
                 (str(row.src), row.name) for row in contents.names
@@ -144,7 +151,7 @@ class Files:
     parsed: int
 
 
-FILE: Final = TypeAdapter(FileRows)
+FILE: Final = Json(FileRows, preserve_type=False)
 
 
 def _file(store: Store, file: ReadFile, *, path: RepoPath) -> _File:
@@ -152,15 +159,20 @@ def _file(store: Store, file: ReadFile, *, path: RepoPath) -> _File:
     name = f"parses/1/{identity}"
     if known := store.target(name):
         return _File(
-            rows=FILE.validate_json(store.read(known)), id=known, addition=None
+            rows=restored(store, known, codec=FILE),
+            id=known,
+            addition=None,
         )
     rows = FileRows.of(path, data=file.data)
-    node = Object.of(FILE.dump_json(rows))
+    node = Object.encoded(rows, codec=FILE)
     return _File(rows=rows, id=node.id, addition=(name, node))
 
 
 def files_for(
-    store: Store, files: Iterable[ReadFile], *, untracked: OrderedSet[str]
+    store: Store,
+    files: Iterable[ReadFile],
+    *,
+    untracked: OrderedSet[str],
 ) -> Files:
     found = FrozenOrderedDict(
         (file.path, _file(store, file, path=path))
@@ -220,8 +232,8 @@ class Index:
     files: FrozenOrderedDict[SyncedFilePath, Digest]
 
 
-INDEXED: Final = TypeAdapter(IndexedFile)
-INDEX: Final = TypeAdapter(Index)
+INDEXED: Final = Json(IndexedFile, preserve_type=False)
+INDEX: Final = Json(Index, preserve_type=False)
 
 
 def _indexed_files(
@@ -273,20 +285,25 @@ class Resolved:
     recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
 
     def file(
-        self, store: Store, path: SyncedFilePath, *, digest: Digest
+        self,
+        store: Store,
+        path: SyncedFilePath,
+        *,
+        digest: Digest,
     ) -> IndexedFile:
-        return self.loaded.get(path) or INDEXED.validate_json(
-            store.read(digest)
-        )
+        return self.loaded.get(path) or restored(store, digest, codec=INDEXED)
 
 
 def _kept(
-    store: Store, source: IndexInput, *, previous: Digest | None
+    store: Store,
+    source: IndexInput,
+    *,
+    previous: Digest | None,
 ) -> Iterator[tuple[SyncedFilePath, Digest]]:
     if previous is None:
         return
     current = source.meta.snapshots()
-    before = INDEX.validate_json(store.read(previous))
+    before = restored(store, previous, codec=INDEX)
     yield from (
         (path, digest)
         for path, digest in before.files.items()
@@ -305,7 +322,7 @@ def index_for(
     if known := store.target(name):
         return Resolved(
             id=known,
-            index=INDEX.validate_json(store.read(known)),
+            index=restored(store, known, codec=INDEX),
             loaded=FrozenOrderedDict(),
         )
     source = contents()
@@ -321,7 +338,7 @@ def index_for(
     )
     files = FrozenOrderedDict(_indexed_files(selection.contents))
     nodes = FrozenOrderedDict(
-        (path, Object.of(INDEXED.dump_json(file)))
+        (path, Object.encoded(file, codec=INDEXED))
         for path, file in files.items()
     )
     updated = FrozenOrderedDict(
@@ -334,7 +351,7 @@ def index_for(
         grammars=" ".join(sorted(indexed_grammars(source.meta))),
         files=FrozenOrderedDict(sorted(updated.items())),
     )
-    root = Object.of(INDEX.dump_json(index))
+    root = Object.encoded(index, codec=INDEX)
     roots = FrozenOrderedDict(selection.roots(stamp, index=root))
     store.publish(
         (

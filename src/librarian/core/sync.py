@@ -177,7 +177,9 @@ def to_read[T: StoredFile | ReadFile](
 
 
 def changed(
-    stored: OrderedMapping[str, StoredFile], *, read: OrderedSequence[ReadFile]
+    stored: OrderedMapping[str, StoredFile],
+    *,
+    read: OrderedSequence[ReadFile],
 ) -> OrderedSequence[ReadFile]:
     return FrozenList(
         file
@@ -187,7 +189,9 @@ def changed(
 
 
 def touched(
-    stored: OrderedMapping[str, StoredFile], *, read: OrderedSequence[ReadFile]
+    stored: OrderedMapping[str, StoredFile],
+    *,
+    read: OrderedSequence[ReadFile],
 ) -> OrderedSequence[ReadFile]:
     return FrozenList(
         file for file in read if file.only_touched(stored.get(file.path))

@@ -31,7 +31,9 @@ class RecordedTest:
 
 
 def granted_writes(
-    granted: OrderedSequence[Held], *, snapshot: Snapshot
+    granted: OrderedSequence[Held],
+    *,
+    snapshot: Snapshot,
 ) -> OrderedSet[SymbolId]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedSet(
@@ -61,7 +63,10 @@ def _static_test(
 
 
 def _reaches(
-    test: File, *, writes: OrderedSet[SymbolId], snapshot: Snapshot
+    test: File,
+    *,
+    writes: OrderedSet[SymbolId],
+    snapshot: Snapshot,
 ) -> bool:
     tree, graph = snapshot.tree, snapshot.graph
     return any(

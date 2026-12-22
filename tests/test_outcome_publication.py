@@ -66,7 +66,9 @@ def _publish(
 
 
 def test_publication_refuses_an_edited_plan(
-    checkout: Repository, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Repository,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     plan = _plan(checkout)
     attest_plan(checkout, plan)
@@ -82,7 +84,8 @@ def test_publication_refuses_an_edited_plan(
 
 
 def test_publication_keeps_only_staged_keys_in_the_attested_plan(
-    checkout: Repository, tmp_path: Path
+    checkout: Repository,
+    tmp_path: Path,
 ) -> None:
     server = init_repository(
         tmp_path / "remote", bare=True, initial_head="main"
@@ -112,7 +115,8 @@ def test_publication_keeps_only_staged_keys_in_the_attested_plan(
 
 
 def test_lifecycle_flags_refuse_incompatible_requests(
-    checkout: Repository, capsys: pytest.CaptureFixture[str]
+    checkout: Repository,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     plan = Path("unused.json")
     assert _publish(checkout, plan, "--promote", "42") == cli.REFUSED
@@ -121,7 +125,8 @@ def test_lifecycle_flags_refuse_incompatible_requests(
 
 @pytest.fixture
 def pending_pull(
-    checkout: Repository, tmp_path: Path
+    checkout: Repository,
+    tmp_path: Path,
 ) -> FrozenOrderedDict[str, str]:
     server = init_repository(
         tmp_path / "remote", bare=True, initial_head="main"

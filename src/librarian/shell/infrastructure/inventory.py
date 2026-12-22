@@ -21,7 +21,7 @@ DOCUMENT: Final = Json(InventoryDocument, preserve_type=False)
 
 
 def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:
-    found = run(path >> read(DOCUMENT))
+    found = path >> read(DOCUMENT) > run
     if isinstance(found, Err):
         return (
             InventoryStatus.MISSING
@@ -33,4 +33,4 @@ def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:
 
 def save_inventory(path: Path, *, inventory: RunnerInventory) -> None:
     document = InventoryDocument(version=2, inventory=inventory)
-    raised(run(document >> write(DOCUMENT, mode="replace") >> path))
+    raised(document >> write(DOCUMENT, mode="replace") >> path > run)

@@ -74,7 +74,9 @@ class IndexDocuments:
         )
 
     def contents(
-        self, *, known: OrderedMapping[Digest, Document] = NO_DOCUMENTS
+        self,
+        *,
+        known: OrderedMapping[Digest, Document] = NO_DOCUMENTS,
     ) -> IndexContents:
         loaded = self.documents(self.versions, known=known)
         documents = FrozenList(

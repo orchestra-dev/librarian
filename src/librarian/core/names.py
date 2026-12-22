@@ -60,7 +60,9 @@ type Owned = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
 
 
 def _owned(
-    parsed: ParsedSource, *, found: Callable[[Node], str | None]
+    parsed: ParsedSource,
+    *,
+    found: Callable[[Node], str | None],
 ) -> Owned:
     symbols = declarations(FrozenList(parsed.symbols.values()))
     toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
