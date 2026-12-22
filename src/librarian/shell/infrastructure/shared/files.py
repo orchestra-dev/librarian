@@ -69,7 +69,10 @@ async def directories_below(root: Path, target: Path) -> Ok[None]:
 
 @effect
 async def _worktree_state(
-    workdir: Path, *, git_dir: Path, path: Path
+    workdir: Path,
+    *,
+    git_dir: Path,
+    path: Path,
 ) -> Ok[None]:
     _ = raised(await (workdir >> file_stat(follow_symlinks=True)))
     value(await directories_below(git_dir, path))
@@ -98,7 +101,9 @@ def remove_tree(path: Path, *, mode: Removal) -> None:
 
 @contextmanager
 def scratch_directory(
-    *, prefix: str = "librarian-", inside: Path | None = None
+    *,
+    prefix: str = "librarian-",
+    inside: Path | None = None,
 ) -> Generator[Path]:
     folder = raised(allocate_directory(prefix=prefix, inside=inside) > run)
     try:

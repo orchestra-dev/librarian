@@ -79,7 +79,10 @@ def _modified(sid: SymbolId, *, before: Symbol, after: Symbol) -> Change | None:
 
 
 def _change(
-    sid: SymbolId, *, before: Symbol | None, after: Symbol | None
+    sid: SymbolId,
+    *,
+    before: Symbol | None,
+    after: Symbol | None,
 ) -> Change | None:
     match before, after:
         case None, None:
@@ -110,7 +113,9 @@ def diff_symbols[O: Symbol, N: Symbol](
 
 
 def source_symbols(
-    path: RepoPath, *, source: bytes | None
+    path: RepoPath,
+    *,
+    source: bytes | None,
 ) -> OrderedMapping[SymbolId, Symbol]:
     return (
         extract(path, source=source)

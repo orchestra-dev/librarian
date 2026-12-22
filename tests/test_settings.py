@@ -693,7 +693,9 @@ def _by_path(file: str, *, config: str = PYPROJECT) -> ByPath:
 
 
 def _entries(
-    selection: Selection, *, snapshot: Snapshot
+    selection: Selection,
+    *,
+    snapshot: Snapshot,
 ) -> OrderedSequence[str]:
     return FrozenList(
         str(node.path)
@@ -725,7 +727,9 @@ def _ignores_key(file: str, *, snapshot: Snapshot) -> Key:
     )),
 )
 def test_path_keyed_entries_apply_to_the_files_their_globs_match(
-    file: str, config: str, entries: OrderedSequence[str]
+    file: str,
+    config: str,
+    entries: OrderedSequence[str],
 ) -> None:
     found = _entries(
         _by_path(file, config=config), snapshot=_ignores_session(IGNORES)
@@ -851,7 +855,8 @@ def _exception_key(file: str, *, text: str) -> Key:
     )),
 )
 def test_field_keyed_entries_apply_to_the_files_their_paths_match(
-    file: str, paths: OrderedSequence[str]
+    file: str,
+    paths: OrderedSequence[str],
 ) -> None:
     assert _field_paths(file, text=EXCEPTIONS) == FrozenList(paths)
 
@@ -916,7 +921,8 @@ def _collected_names(*files: tuple[str, str]) -> Iterator[str]:
     )),
 )
 def test_collection_reads_the_pytest_config_files(
-    file: str, options: str
+    file: str,
+    options: str,
 ) -> None:
     assert FrozenOrderedSet(
         _collected_names((file, options))
@@ -1062,7 +1068,8 @@ def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
     )),
 )
 def test_invalid_collection_sources_refuse_keying(
-    file: str, contents: str
+    file: str,
+    contents: str,
 ) -> None:
     worktree = FakeWorktree(
         Path("/repo"), FrozenOrderedDict(((file, contents),))
@@ -1295,7 +1302,8 @@ def test_other():
     )),
 )
 def test_a_package_can_import_from_a_tracked_sibling(
-    file: str, source: str
+    file: str,
+    source: str,
 ) -> None:
     worktree = FakeWorktree(
         Path("/repo"),

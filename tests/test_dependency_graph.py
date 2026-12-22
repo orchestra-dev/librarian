@@ -301,7 +301,10 @@ def test_a_malformed_product_declaration_leaves_unit_support_available() -> (
 
 
 def _annotations(
-    unit: Unit, *, graph: DependencyGraph, snapshot: Snapshot
+    unit: Unit,
+    *,
+    graph: DependencyGraph,
+    snapshot: Snapshot,
 ) -> Annotations:
     key = entry(graph.keys, unit)
     digest = snapshot.content(TEST.path)
@@ -475,7 +478,10 @@ def _recursive_call(target: SymbolId) -> Snapshot:
 
 
 def _redirect(
-    unit: Unit, *, before: Snapshot, after: Snapshot
+    unit: Unit,
+    *,
+    before: Snapshot,
+    after: Snapshot,
 ) -> ReferenceChanges:
     old = Keys.opened(FakeApplication(snapshot=before))
     new = Keys.opened(FakeApplication(snapshot=after))

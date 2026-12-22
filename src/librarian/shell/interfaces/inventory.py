@@ -102,7 +102,10 @@ def _excluded(config: pytest.Config, *, flag: str) -> Iterator[str]:
 
 
 def _invocation(
-    config: pytest.Config, *, librarian: Librarian, name: str
+    config: pytest.Config,
+    *,
+    librarian: Librarian,
+    name: str,
 ) -> PytestInvocation:
     directory = config.invocation_params.dir
     targets = FrozenList(

@@ -27,7 +27,8 @@ TOOL_USE: Final = ToolUseId("toolu_1")
     FrozenList((LANE, Session(id=SessionId("s")), Named(name=AgentName("a")))),
 )
 def test_a_recorded_caller_is_read_once(
-    callers: CallerStore, caller: Identity
+    callers: CallerStore,
+    caller: Identity,
 ) -> None:
     recorded = Caller(tool_use=TOOL_USE, cwd="/repo/wb", agent=caller)
     callers.record_caller(recorded)
@@ -36,7 +37,8 @@ def test_a_recorded_caller_is_read_once(
 
 
 def test_a_caller_unread_for_an_hour_goes_stale(
-    callers: CallerStore, clock: FakeClock
+    callers: CallerStore,
+    clock: FakeClock,
 ) -> None:
     callers.record_caller(Caller(tool_use=TOOL_USE, cwd="/repo", agent=LANE))
     later = CallerStore(
@@ -46,7 +48,8 @@ def test_a_caller_unread_for_an_hour_goes_stale(
 
 
 def test_a_caller_read_within_the_hour_is_found(
-    callers: CallerStore, clock: FakeClock
+    callers: CallerStore,
+    clock: FakeClock,
 ) -> None:
     recorded = Caller(tool_use=TOOL_USE, cwd="/repo", agent=LANE)
     callers.record_caller(recorded)
@@ -70,7 +73,10 @@ def test_without_a_state_folder_the_store_lives_under_home() -> None:
 
 
 def test_a_session_commits_as_its_subagent_last_seen_in_the_worktree(
-    callers: CallerStore, clock: FakeClock, repo: Path, tmp_path: Path
+    callers: CallerStore,
+    clock: FakeClock,
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     lane, other = tmp_path / "lane", tmp_path / "other"
     add_worktree(repo, "lane", lane)
@@ -123,7 +129,9 @@ def test_a_session_commits_as_its_subagent_last_seen_in_the_worktree(
 
 
 def test_the_latest_caller_in_the_worktree_commits(
-    callers: CallerStore, clock: FakeClock, repo: Path
+    callers: CallerStore,
+    clock: FakeClock,
+    repo: Path,
 ) -> None:
     session = Session(id=SessionId("s"))
     callers.record_caller(Caller(tool_use=TOOL_USE, cwd=str(repo), agent=LANE))

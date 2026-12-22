@@ -376,7 +376,10 @@ def _body(graph: GraphStore, test: str) -> Digest:
 
 
 def _ran(
-    graph: GraphStore, test: str, *ran: str, body: Digest | None = None
+    graph: GraphStore,
+    test: str,
+    *ran: str,
+    body: Digest | None = None,
 ) -> OrderedMapping[str, FrozenOrderedSet[str]]:
     notes = FakeNotes()
     graph.record(

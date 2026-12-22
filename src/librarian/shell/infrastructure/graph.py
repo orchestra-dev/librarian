@@ -138,12 +138,16 @@ class SQLiteHistory:
         )
 
     def roots(self) -> Roots:
-        rows = self.db.execute("SELECT name,target FROM history_roots ORDER BY name").fetchall()
+        rows = self.db.execute(
+            "SELECT name,target FROM history_roots ORDER BY name"
+        ).fetchall()
         references = raised(validated(rows, References))
         return FrozenOrderedDict(references)
 
     def target(self, name: str) -> Digest | None:
-        rows = self.db.execute("SELECT target FROM history_roots WHERE name=?", (name,))
+        rows = self.db.execute(
+            "SELECT target FROM history_roots WHERE name=?", (name,)
+        )
         row = raised(selected(rows, schema=Target))
         if row is None:
             return None
@@ -151,7 +155,9 @@ class SQLiteHistory:
         return target
 
     def read(self, key: Digest) -> bytes:
-        rows = self.db.execute("SELECT data FROM history_objects WHERE id=?", (key,))
+        rows = self.db.execute(
+            "SELECT data FROM history_objects WHERE id=?", (key,)
+        )
         row = raised(selected(rows, schema=Payload))
         if row is None:
             raise HistoryError(reason=f"Missing history object {key}")
@@ -159,7 +165,10 @@ class SQLiteHistory:
         return Object(id=key, data=data).checked()
 
     def publish(
-        self, updates: Iterable[Update], *, objects: Iterable[Object]
+        self,
+        updates: Iterable[Update],
+        *,
+        objects: Iterable[Object],
     ) -> None:
         changes = FrozenList(updates)
         with self.db:
@@ -633,7 +642,10 @@ def _ids(symbol_ids: Iterable[SymbolId]) -> str:
 
 
 def _edges(
-    db: Connection, *, sql: str, parameters: Parameters = ()
+    db: Connection,
+    *,
+    sql: str,
+    parameters: Parameters = (),
 ) -> Iterator[Edge]:
     return (
         row.edge
@@ -642,7 +654,10 @@ def _edges(
 
 
 def _hashes(
-    db: Connection, *, sql: str, parameters: Parameters = ()
+    db: Connection,
+    *,
+    sql: str,
+    parameters: Parameters = (),
 ) -> Iterator[SymbolHashes]:
     return (
         row.hashes
@@ -653,7 +668,10 @@ def _hashes(
 
 
 def _symbols(
-    db: Connection, *, sql: str, parameters: Parameters = ()
+    db: Connection,
+    *,
+    sql: str,
+    parameters: Parameters = (),
 ) -> Iterator[Symbol]:
     rows = db.execute(sql, FrozenList(parameters))
     records = rows.fetchall()
@@ -662,7 +680,9 @@ def _symbols(
 
 
 def _by_id(
-    db: Connection, *, symbol_ids: Iterable[SymbolId]
+    db: Connection,
+    *,
+    symbol_ids: Iterable[SymbolId],
 ) -> OrderedMapping[SymbolId, Symbol]:
     found = _symbols(
         db,
@@ -822,7 +842,9 @@ def _stored(db: Connection) -> OrderedMapping[str, StoredFile]:
 
 
 def _fixture_edges(
-    db: Connection, *, collection: PytestDiscovery
+    db: Connection,
+    *,
+    collection: PytestDiscovery,
 ) -> FrozenList[Edge]:
     match parse_paths(FrozenList(_stored(db))):
         case InvalidPath():
@@ -856,7 +878,9 @@ def _fixture_edges(
 
 
 def _fixture_rows(
-    db: Connection, *, paths: Iterable[str]
+    db: Connection,
+    *,
+    paths: Iterable[str],
 ) -> tuple[FrozenList[FixtureRow], FrozenList[FixtureRequestRow]]:
     listed = (_paths(paths),)
     return (
@@ -894,7 +918,9 @@ FIXTURE_USES_TO: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM g
 
 
 def _stored_symbols(
-    db: Connection, *, within: str | None
+    db: Connection,
+    *,
+    within: str | None,
 ) -> FrozenList[Symbol]:
     return FrozenList(
         _symbols(
@@ -934,7 +960,9 @@ def _grammars(db: Connection) -> OrderedSet[Grammar]:
 
 
 def _named(
-    db: Connection, *, sources: str | None = None
+    db: Connection,
+    *,
+    sources: str | None = None,
 ) -> OrderedSequence[Edge]:
     indexed = _grammars(db)
     sql = NAMED + " AND n.src" + IN_IDS if sources is not None else NAMED
@@ -976,7 +1004,9 @@ def _literals(db: Connection, *, within: str | None) -> Literals:
 
 
 def _position_readers(
-    db: Connection, *, within: str | None
+    db: Connection,
+    *,
+    within: str | None,
 ) -> OrderedSet[SymbolId]:
     rows = fetch(
         db,
@@ -1030,7 +1060,10 @@ def _direct_uses(db: Connection, *, sources: EditSources) -> Graph:
 
 
 def _file_imports(
-    db: Connection, *, within: str, packages: PackageGraph
+    db: Connection,
+    *,
+    within: str,
+    packages: PackageGraph,
 ) -> ImportRows:
     names = fetch(
         db,
@@ -1083,7 +1116,11 @@ def _unresolved(db: Connection) -> OrderedSequence[str]:
 
 
 def _cache_imports(
-    db: Connection, *, key: str, stale: OrderedSequence[str], rows: ImportRows
+    db: Connection,
+    *,
+    key: str,
+    stale: OrderedSequence[str],
+    rows: ImportRows,
 ) -> None:
     if SCHEMA.get(db, key="packages") != key:
         _unresolve(db)
@@ -1175,7 +1212,10 @@ def _combined_imports(cached: ImportRows, *, fresh: ImportRows) -> ImportRows:
 
 
 def _environment(
-    db: Connection, *, listing: OrderedSequence[str], digest: Digest
+    db: Connection,
+    *,
+    listing: OrderedSequence[str],
+    digest: Digest,
 ) -> Environment | None:
     plugins = SCHEMA.get(db, key="plugins")
     if SCHEMA.get(db, key="environment") != digest or plugins is None:
@@ -1195,7 +1235,10 @@ def _environment(
 
 
 def _keep_environment(
-    db: Connection, *, environment: Environment, digest: Digest
+    db: Connection,
+    *,
+    environment: Environment,
+    digest: Digest,
 ) -> None:
     _ = db.execute("DELETE FROM graph_modules")
     _ = db.executemany(
@@ -1319,7 +1362,9 @@ def _replace_index(db: Connection, *, store: Store, resolved: Resolved) -> None:
 
 
 def _synced(db: Connection) -> Synced:
-    rows = db.execute("SELECT path, hash, node FROM graph_files ORDER BY path").fetchall()
+    rows = db.execute(
+        "SELECT path, hash, node FROM graph_files ORDER BY path"
+    ).fetchall()
     files = raised(validated(rows, ProjectionFiles))
     root = SCHEMA.get(db, key="index_root")
     fixtures = SCHEMA.get(db, key=FIXTURE_NAMES)
@@ -1354,7 +1399,8 @@ class PinnedGraph:
         )
 
     def source_imports(
-        self, targets: OrderedSet[str]
+        self,
+        targets: OrderedSet[str],
     ) -> Iterable[ImportedPath]:
         rows = fetch(
             self.db,
@@ -1395,7 +1441,10 @@ class PinnedGraph:
         return _combined_imports(cached, fresh=fresh)
 
     def changed_rows(
-        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+        self,
+        paths: OrderedSet[RepoPath],
+        *,
+        packages: PackageGraph,
     ) -> ChangedRows:
         within = _paths(str(path) for path in paths)
         db = self.db
@@ -1425,7 +1474,10 @@ class GraphStore:
         )
 
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexInput]
+        self,
+        stamp: str,
+        *,
+        contents: Callable[[], IndexInput],
     ) -> bool:
         with connect(self.path) as db:
             if SCHEMA.get(db, key="stamp") == stamp:
@@ -1520,13 +1572,17 @@ class GraphStore:
         return found.exact == 1
 
     def symbols_by_id(
-        self, symbol_ids: Iterable[SymbolId]
+        self,
+        symbol_ids: Iterable[SymbolId],
     ) -> OrderedMapping[SymbolId, Symbol]:
         with connect(self.path) as db:
             return _by_id(db, symbol_ids=symbol_ids)
 
     def edges_to(
-        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol_id: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
             scip = _edges(
@@ -1557,7 +1613,10 @@ class GraphStore:
         )
 
     def _fixture_uses(
-        self, sql: str, *, symbol_id: SymbolId
+        self,
+        sql: str,
+        *,
+        symbol_id: SymbolId,
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
             return FrozenList(
@@ -1606,7 +1665,10 @@ class GraphStore:
         return FrozenList()
 
     def edges_from(
-        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol_id: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
         return of_kinds(
             FrozenList((
@@ -1664,7 +1726,10 @@ class GraphStore:
             return graph.root
 
     def changed_rows(
-        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+        self,
+        paths: OrderedSet[RepoPath],
+        *,
+        packages: PackageGraph,
     ) -> ChangedRows:
         with self.pinned() as graph:
             return graph.changed_rows(paths, packages=packages)
@@ -1720,7 +1785,8 @@ class GraphStore:
             return FrozenList(_recorded(db, row=row) for row in recorded)
 
     def recorded_tests(
-        self, symbol_ids: Iterable[SymbolId]
+        self,
+        symbol_ids: Iterable[SymbolId],
     ) -> OrderedSequence[RecordedTest]:
         with connect(self.path) as db:
             found = fetch(

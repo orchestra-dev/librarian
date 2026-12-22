@@ -47,7 +47,8 @@ def _gathered[K](keys: Iterable[K], *, mask: Callable[[K], int]) -> int:
 
 
 def _round(
-    masks: Masks, successors: OrderedMapping[int, FrozenList[int]]
+    masks: Masks,
+    successors: OrderedMapping[int, FrozenList[int]],
 ) -> Masks:
     def mask(bit: int) -> int:
         return masks.get(bit, 0)
@@ -161,7 +162,9 @@ def _more[K](layer: _Layer[K]) -> bool:
 
 
 def reachable[K](
-    starts: OrderedSet[K], *, links: Neighbors[K]
+    starts: OrderedSet[K],
+    *,
+    links: Neighbors[K],
 ) -> Iterator[tuple[K, FrozenOrderedSet[K]]]:
     first = _Layer(
         seen=FrozenOrderedSet(starts),
@@ -176,7 +179,9 @@ def reachable[K](
 
 
 def connected[K](
-    starts: OrderedSet[K], *, edges: OrderedMapping[K, FrozenOrderedSet[K]]
+    starts: OrderedSet[K],
+    *,
+    edges: OrderedMapping[K, FrozenOrderedSet[K]],
 ) -> OrderedSet[K]:
     def following(node: K) -> FrozenOrderedSet[K]:
         return edges.get(node, FrozenOrderedSet[K]())

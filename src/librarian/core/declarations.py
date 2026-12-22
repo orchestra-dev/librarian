@@ -34,7 +34,10 @@ class Product:
 
 
 def product_inputs(
-    path: RepoPath, *, tree: FileTree, files: Iterable[RepoPath]
+    path: RepoPath,
+    *,
+    tree: FileTree,
+    files: Iterable[RepoPath],
 ) -> Iterator[RepoPath]:
     yield path
     if isinstance(tree.nodes.get(path), Directory):

@@ -188,7 +188,10 @@ def _failed(last: Build | None, *, planned: Iterable[str]) -> bool:
 
 
 def unindexed(
-    index: Indexed | NoIndex, *, planned: Iterable[str], last: Build | None
+    index: Indexed | NoIndex,
+    *,
+    planned: Iterable[str],
+    last: Build | None,
 ) -> NoIndex | IndexerMissing | None:
     wanted = FrozenList(planned)
     match index:
@@ -330,7 +333,9 @@ def _settings_hashes(built: IndexInfo) -> OrderedMapping[RepoPath, Digest]:
 
 
 def index_behind(
-    built: IndexInfo, *, files: OrderedMapping[RepoPath, FileDigest]
+    built: IndexInfo,
+    *,
+    files: OrderedMapping[RepoPath, FileDigest],
 ) -> IndexBehind | None:
     if not built.commands:
         return None
@@ -399,7 +404,9 @@ def _activated(
 
 
 def _missing(
-    installed: Iterable[Installed], *, applying: LockGraph
+    installed: Iterable[Installed],
+    *,
+    applying: LockGraph,
 ) -> Unlocked | None:
     present = FrozenOrderedSet(
         distribution_name(each.name) for each in installed
@@ -423,7 +430,10 @@ def _missing(
 
 
 def unlocked(
-    installed: Iterable[Installed], *, lock: Lock, applying: LockGraph
+    installed: Iterable[Installed],
+    *,
+    lock: Lock,
+    applying: LockGraph,
 ) -> Unlocked | None:
     listed = FrozenList(installed)
     found = (_unlocked(each, lock=lock) for each in listed)

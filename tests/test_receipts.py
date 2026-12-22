@@ -52,7 +52,8 @@ def test_only_the_current_run_can_install_or_reuse_a_receipt(
 
 @pytest.mark.parametrize("field", FrozenList(("commit", "tree", "index")))
 def test_each_checkout_projection_must_stay_fixed(
-    tmp_path: Path, field: str
+    tmp_path: Path,
+    field: str,
 ) -> None:
     runs = _runs(tmp_path)
     before = runs.start()

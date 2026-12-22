@@ -74,7 +74,9 @@ def subtree(tree: Tree | None, *, head: str) -> Tree | None:
 
 
 def found_notes(
-    tree: Tree | None, *, abouts: OrderedCollection[str]
+    tree: Tree | None,
+    *,
+    abouts: OrderedCollection[str],
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return

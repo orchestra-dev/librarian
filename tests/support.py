@@ -77,7 +77,9 @@ class Invoice:
 
 
 def unit_keys(
-    units: Iterable[Unit], *, snapshot: Snapshot
+    units: Iterable[Unit],
+    *,
+    snapshot: Snapshot,
 ) -> FrozenOrderedDict[Unit, UnitKey]:
     return keyed_units(units, snapshot=snapshot).keys
 
@@ -157,7 +159,11 @@ def add_worktree(root: Path, name: str, path: Path) -> None:
 
 
 async def call_tool(
-    client: Client, name: str, *, meta: RequestParamsMeta, **arguments: object
+    client: Client,
+    name: str,
+    *,
+    meta: RequestParamsMeta,
+    **arguments: object,
 ) -> CallToolResult:
     return await client.call_tool(name, arguments, meta=meta)
 

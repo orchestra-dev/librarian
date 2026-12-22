@@ -28,7 +28,9 @@ EVERY: Final = FrozenList(LINKS)
 
 
 def _digested(
-    bodies: OrderedMapping[str, str], *, starts: OrderedSequence[str] = EVERY
+    bodies: OrderedMapping[str, str],
+    *,
+    starts: OrderedSequence[str] = EVERY,
 ) -> OrderedMapping[str, Key]:
     return merkle(starts, edges=LINKS, owns=bodies)
 

@@ -172,7 +172,9 @@ def _join(left: str, right: str) -> str:
 
 
 def _modules(
-    parts: Iterable[str], *, forms: OrderedSequence[str]
+    parts: Iterable[str],
+    *,
+    forms: OrderedSequence[str],
 ) -> OrderedSequence[str]:
     return FrozenList(
         form.format(prefix)
@@ -182,7 +184,9 @@ def _modules(
 
 
 def _under(
-    base: PurePosixPath, *, targets: Iterable[str]
+    base: PurePosixPath,
+    *,
+    targets: Iterable[str],
 ) -> OrderedSequence[str]:
     return FrozenList(str(base / target) for target in targets)
 
@@ -203,7 +207,9 @@ def _dotted(node: Node) -> FrozenList[str]:
 
 
 def _relative(
-    path: str, *, node: Node
+    path: str,
+    *,
+    node: Node,
 ) -> tuple[PurePosixPath, FrozenList[str]]:
     prefix, *rest = node.named_children
     parts = FrozenList(chain.from_iterable(_dotted(part) for part in rest))
@@ -447,7 +453,9 @@ def _parent(module: OrderedSequence[str]) -> OrderedSequence[str]:
 
 
 def _local(
-    module: OrderedSequence[str], *, segments: Iterable[str]
+    module: OrderedSequence[str],
+    *,
+    segments: Iterable[str],
 ) -> FrozenList[str]:
     match FrozenList(segments):
         case ["crate", *rest]:
@@ -522,7 +530,10 @@ class _Owners:
 
 
 def _executors(
-    node: Node, *, owners: _Owners, spec: LanguageSpec
+    node: Node,
+    *,
+    owners: _Owners,
+    spec: LanguageSpec,
 ) -> OrderedSequence[SymbolId]:
     found = innermost(owners.declared, position=start_of(node))
     if found is None:
@@ -542,7 +553,10 @@ def _member(node: Node, *, spec: LanguageSpec) -> bool:
 
 
 def _names_one_of(
-    node: Node, *, names: OrderedSet[str], spec: LanguageSpec
+    node: Node,
+    *,
+    names: OrderedSet[str],
+    spec: LanguageSpec,
 ) -> bool:
     return (
         node.type in spec.identifier_types
@@ -658,7 +672,11 @@ def _read_by(
 
 
 def _named_uses(
-    root: Node, *, names: OrderedSet[str], spec: LanguageSpec, owners: _Owners
+    root: Node,
+    *,
+    names: OrderedSet[str],
+    spec: LanguageSpec,
+    owners: _Owners,
 ) -> _Reads:
     return group(
         (text(node), read)
@@ -826,14 +844,20 @@ def _named(specifier: str) -> tuple[PackageName, str]:
 
 
 def _existing(
-    root: Directory, *, candidate: str, files: OrderedSet[ImportFilePath]
+    root: Directory,
+    *,
+    candidate: str,
+    files: OrderedSet[ImportFilePath],
 ) -> OrderedSequence[str]:
     targets = _script_targets(normalized(f"{root.path}/{candidate}"))
     return FrozenList(target for target in targets if target in files)
 
 
 def _entry(
-    specifier: str, *, packages: PackageGraph, files: OrderedSet[ImportFilePath]
+    specifier: str,
+    *,
+    packages: PackageGraph,
+    files: OrderedSet[ImportFilePath],
 ) -> OrderedSequence[str]:
     name, subpath = _named(specifier)
     match packages.packages.get(name):
@@ -952,7 +976,9 @@ def _python_module_name(target: str) -> str:
 
 
 def uncertain_targets(
-    collection: PytestDiscovery, *, layout: ModuleLayout
+    collection: PytestDiscovery,
+    *,
+    layout: ModuleLayout,
 ) -> Iterator[tuple[str, UncertainImport]]:
     declared = collection.python_roots
     roots = FrozenOrderedDict(
@@ -1046,7 +1072,10 @@ def python_targets(module: str) -> OrderedSequence[str]:
 
 
 def module_files(
-    module: str, *, layout: ModuleLayout, packages: PackageGraph
+    module: str,
+    *,
+    layout: ModuleLayout,
+    packages: PackageGraph,
 ) -> OrderedSet[str]:
     roots = FrozenOrderedSet((
         *(str(root) or CURRENT for root in packages.python_roots),
@@ -1074,7 +1103,9 @@ def _top_level(target: str) -> str:
 
 
 def _third_party(
-    found: ImportedPath, *, packages: PackageGraph
+    found: ImportedPath,
+    *,
+    packages: PackageGraph,
 ) -> ThirdParty | None:
     spec = spec_for(str(found.owner.path))
     match found.anchor, spec.grammar if spec is not None else None:

@@ -116,7 +116,10 @@ def kept(
 
 
 def _noting(
-    keys: MutantKeys, *, fate: Fate, commit: Commit
+    keys: MutantKeys,
+    *,
+    fate: Fate,
+    commit: Commit,
 ) -> Iterable[tuple[Key, Observed]]:
     match fate:
         case Killed(by=by) if (key := keys.kills.get(by)) is not None:
@@ -131,7 +134,9 @@ def _noting(
 
 
 def noting(
-    fates: OrderedMapping[MutantKeys, Fate], *, commit: Commit
+    fates: OrderedMapping[MutantKeys, Fate],
+    *,
+    commit: Commit,
 ) -> OrderedMapping[Key, Observed]:
     return FrozenOrderedDict(
         pair
@@ -186,7 +191,10 @@ def _mutant_keys(
 
 
 def keyed_mutants(
-    keyed: Keyed, *, units: Iterable[Unit], pins: Pins
+    keyed: Keyed,
+    *,
+    units: Iterable[Unit],
+    pins: Pins,
 ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
     key_for = unit_keyer(pins)
     return FrozenOrderedDict(

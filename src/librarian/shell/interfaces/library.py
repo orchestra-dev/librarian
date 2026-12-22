@@ -106,7 +106,9 @@ def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
 
 
 def _eligible[V](
-    keyed: OrderedMapping[Unit, V], *, blocked: OrderedMapping[Unit, AlwaysRuns]
+    keyed: OrderedMapping[Unit, V],
+    *,
+    blocked: OrderedMapping[Unit, AlwaysRuns],
 ) -> OrderedMapping[Unit, V | AlwaysRuns]:
     return FrozenOrderedDict[Unit, V | AlwaysRuns](
         (unit, blocked.get(unit, key)) for unit, key in keyed.items()
@@ -118,7 +120,9 @@ class Application(Protocol):
     def outcomes(self) -> OutcomeStore: ...
 
     def verification(
-        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.EXISTING,
     ) -> AbstractContextManager[KeyView]: ...
 
     @property
@@ -127,7 +131,10 @@ class Application(Protocol):
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: EnvironmentVariables
+        self,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> Application | None: ...
 
 
@@ -149,7 +156,8 @@ class _Comparison:
 
 
 def _compared(
-    before: CheckExplanation | None, after: CheckExplanation | None
+    before: CheckExplanation | None,
+    after: CheckExplanation | None,
 ) -> UnitComparison:
     return UnitComparison(
         before=before,
@@ -221,12 +229,17 @@ class Keys:
 
     @classmethod
     def opened(
-        cls, application: Application, *, view: HistoricalView | None = None
+        cls,
+        application: Application,
+        *,
+        view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused:
         return cls._prepared(application, previous=None, view=view)
 
     def refreshed(
-        self, *, view: HistoricalView | None = None
+        self,
+        *,
+        view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused:
         return self._prepared(self.application, previous=self, view=view)
 
@@ -282,7 +295,9 @@ class Keys:
         )
 
     def tree_run(
-        self, *, profile: PytestProfile = TRACKED_PYTEST
+        self,
+        *,
+        profile: PytestProfile = TRACKED_PYTEST,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
         return self.application.tree.run(self.session, profile=profile)
 
@@ -313,7 +328,8 @@ class Keys:
         return self.session.owner(file, line=line)
 
     def outcomes(
-        self, wanted: Iterable[keys.Key]
+        self,
+        wanted: Iterable[keys.Key],
     ) -> OrderedMapping[keys.Key, Noted | None]:
         return self.application.outcomes.noted(wanted)
 
@@ -344,7 +360,10 @@ class Keys:
         return resolved.plan(work, requests=requests)
 
     def decisions(
-        self, plan: verification.Plan, *, purpose: verification.Purpose
+        self,
+        plan: verification.Plan,
+        *,
+        purpose: verification.Purpose,
     ) -> OrderedMapping[str, FrozenList[verification.Decision]]:
         wanted = FrozenOrderedSet(plan.keys())
         return verification.decisions(
@@ -354,7 +373,10 @@ class Keys:
         )
 
     def unit_keys(
-        self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
+        self,
+        units: Iterable[Unit],
+        *,
+        enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, UnitKey]:
         keyed = self.keying.key(units, snapshot=self.session)
         return _eligible(
@@ -363,7 +385,10 @@ class Keys:
         )
 
     def mutant_keys(
-        self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
+        self,
+        units: Iterable[Unit],
+        *,
+        enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
         keyed = self.keying.key(units, snapshot=self.session)
         return _eligible(
@@ -372,7 +397,8 @@ class Keys:
         )
 
     def kept(
-        self, keyed: OrderedMapping[Unit, MutantKeys]
+        self,
+        keyed: OrderedMapping[Unit, MutantKeys],
     ) -> OrderedMapping[Unit, Kept | None]:
         noted = self.outcomes(
             key for keys in keyed.values() for key in keys.noted
@@ -386,7 +412,10 @@ class Keys:
         )
 
     def observe_fates(
-        self, fates: OrderedMapping[MutantKeys, Fate], *, commit: Commit
+        self,
+        fates: OrderedMapping[MutantKeys, Fate],
+        *,
+        commit: Commit,
     ) -> None:
         self.observe_all(noting(fates, commit=commit))
 
@@ -397,7 +426,10 @@ class CheckAnalysis:
     keys: Keys
 
     def restrictions(
-        self, keyed: Keyed, *, enforced: Iterable[RunnerProfile]
+        self,
+        keyed: Keyed,
+        *,
+        enforced: Iterable[RunnerProfile],
     ) -> OrderedMapping[Unit, AlwaysRuns]:
         return restrictions(
             keyed,
@@ -407,7 +439,8 @@ class CheckAnalysis:
         )
 
     def static_unit_keys(
-        self, units: Iterable[Unit]
+        self,
+        units: Iterable[Unit],
     ) -> FrozenOrderedDict[Unit, UnitKey]:
         return self.keys.keying.key(units, snapshot=self.keys.session).keys
 
@@ -428,7 +461,10 @@ class CheckAnalysis:
         )
 
     def explain(
-        self, units: Iterable[Unit], *, enforced: Iterable[RunnerProfile] = ()
+        self,
+        units: Iterable[Unit],
+        *,
+        enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, CheckExplanation]:
         return _results(
             self.keys,
@@ -449,7 +485,10 @@ class CheckAnalysis:
 
 
 def _results(
-    session: Keys, plan: Explaining, *, enforced: Iterable[RunnerProfile]
+    session: Keys,
+    plan: Explaining,
+    *,
+    enforced: Iterable[RunnerProfile],
 ) -> OrderedMapping[Unit, CheckExplanation]:
     if not plan.keyed.keys:
         return FrozenOrderedDict()
@@ -519,7 +558,8 @@ class PytestRunner:
         )
 
     def audited_outcomes(
-        self, wanted: Iterable[keys.Key]
+        self,
+        wanted: Iterable[keys.Key],
     ) -> OrderedMapping[keys.Key, Observed | None]:
         return FrozenOrderedDict(
             (key, verification.audited(note))
@@ -527,7 +567,11 @@ class PytestRunner:
         )
 
     def prepare_audit(
-        self, units: Iterable[Unit], *, root: Path, directory: Path
+        self,
+        units: Iterable[Unit],
+        *,
+        root: Path,
+        directory: Path,
     ) -> pytest_audit.PytestAudit:
         return pytest_audit.prepare(
             units, snapshot=self.keys.session, root=root, directory=directory

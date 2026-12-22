@@ -65,7 +65,10 @@ class Application(Protocol):
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: EnvironmentVariables
+        self,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> Application | None: ...
 
 

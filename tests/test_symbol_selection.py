@@ -282,7 +282,9 @@ def _of_symbols(symbols: OrderedSet[Node]) -> Selection:
 
 
 def _repeated(
-    reached: OrderedSet[Node], step: type[SymbolStep], graph: Graph
+    reached: OrderedSet[Node],
+    step: type[SymbolStep],
+    graph: Graph,
 ) -> FrozenOrderedSet[Node]:
     grown = select(
         Union(
@@ -309,7 +311,9 @@ def _repeated(
     strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
-    graph: Graph, seeds: Iterable[Symbol], step: type[SymbolStep]
+    graph: Graph,
+    seeds: Iterable[Symbol],
+    step: type[SymbolStep],
 ) -> None:
     once = step(
         of=Union(parts=FrozenList(One(symbol=seed) for seed in seeds)),

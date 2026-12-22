@@ -439,7 +439,9 @@ def _annotated(node: Node) -> OrderedSequence[ImplicitCall]:
 
 
 def implicit_calls(
-    path: RepoPath, *, source: bytes
+    path: RepoPath,
+    *,
+    source: bytes,
 ) -> OrderedSequence[ImplicitCall]:
     if spec_for(str(path)) is not PYTHON:
         return FrozenList()
@@ -618,7 +620,9 @@ def _bound(function: Node) -> Declared | None:
 
 
 def _declared_at(
-    name: Span | None, *, annotation: Node | None
+    name: Span | None,
+    *,
+    annotation: Node | None,
 ) -> Declared | None:
     return _typed(name, declared=_declared_type(annotation))
 
@@ -861,7 +865,9 @@ def module_names(path: RepoPath, *, source: bytes) -> FrozenList[TypeRef]:
 
 
 def _named_in(
-    node: Node, *, bound: OrderedMapping[str, str]
+    node: Node,
+    *,
+    bound: OrderedMapping[str, str],
 ) -> OrderedSequence[TypeRef]:
     if node.type in PYTHON.import_types:
         return FrozenList()

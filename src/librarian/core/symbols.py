@@ -331,7 +331,10 @@ def parse_qualname(text: str) -> QualName | IdFault:
 
 
 def _qualified(
-    text: str, *, path: RepoPath, qualname: QualName | IdFault
+    text: str,
+    *,
+    path: RepoPath,
+    qualname: QualName | IdFault,
 ) -> SymbolId | InvalidSymbolId:
     match qualname:
         case QualName():
@@ -446,7 +449,11 @@ def _bytes(node: Node, *, source: bytes) -> bytes:
 
 
 def _tokens(
-    node: Node, *, start: int, end: int, spec: LanguageSpec
+    node: Node,
+    *,
+    start: int,
+    end: int,
+    spec: LanguageSpec,
 ) -> Iterator[Node]:
     if node.end_byte <= start or node.start_byte >= end:
         return
@@ -466,7 +473,12 @@ def _enclosing(node: Node, *, start: int) -> Node:
 
 
 def _normalized(
-    node: Node, *, start: int, end: int, spec: LanguageSpec, source: bytes
+    node: Node,
+    *,
+    start: int,
+    end: int,
+    spec: LanguageSpec,
+    source: bytes,
 ) -> bytes:
     return b" ".join(
         source[max(token.start_byte, start) : min(token.end_byte, end)]
@@ -481,7 +493,9 @@ def _joined(digests: Iterable[Digest]) -> Digest:
 
 
 def _spanning(
-    definitions: OrderedSequence[Symbol], *, last: Declaration
+    definitions: OrderedSequence[Symbol],
+    *,
+    last: Declaration,
 ) -> Span:
     return Span(
         start=next(
@@ -539,7 +553,10 @@ class ParsedSource:
 
 
 def parsed_source(
-    path: RepoPath, *, source: bytes, parsers: Parsers
+    path: RepoPath,
+    *,
+    source: bytes,
+    parsers: Parsers,
 ) -> ParsedSource | None:
     spec = spec_for(str(path))
     if spec is None:
@@ -596,7 +613,9 @@ def bound_name(name: Node) -> str:
 
 
 def _import_bindings(
-    node: Node, *, spec: LanguageSpec
+    node: Node,
+    *,
+    spec: LanguageSpec,
 ) -> OrderedSequence[tuple[str, bytes]]:
     module = node.child_by_field_name("module_name")
     source = (module.text or b"") if module is not None else b""
@@ -615,7 +634,9 @@ def _import_bindings(
 
 
 def _imported_names(
-    imports: OrderedSequence[Node], *, spec: LanguageSpec
+    imports: OrderedSequence[Node],
+    *,
+    spec: LanguageSpec,
 ) -> OrderedMapping[str, FrozenOrderedSet[bytes]]:
     return group(
         FrozenList(
@@ -647,14 +668,19 @@ def _uses_import(
 
 
 def _owner(
-    node: Node, *, declared: OrderedSequence[Declaration], toplevel: SymbolId
+    node: Node,
+    *,
+    declared: OrderedSequence[Declaration],
+    toplevel: SymbolId,
 ) -> SymbolId:
     found = innermost(declared, position=start_of(node))
     return found.id if found is not None else toplevel
 
 
 def _binds(
-    used: OrderedSet[bytes], *, everywhere: OrderedSequence[bytes]
+    used: OrderedSet[bytes],
+    *,
+    everywhere: OrderedSequence[bytes],
 ) -> Digest:
     return _hash(b"\n".join((*sorted(used), *everywhere)))
 
@@ -715,7 +741,9 @@ def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
 
 
 def extract(
-    path: RepoPath, *, source: bytes
+    path: RepoPath,
+    *,
+    source: bytes,
 ) -> FrozenOrderedDict[SymbolId, Symbol]:
     match parsed_source(path, source=source, parsers=parser_for):
         case ParsedSource(symbols=symbols):
@@ -738,7 +766,9 @@ def _size(declaration: Declaration) -> Position:
 
 
 def innermost(
-    symbols: OrderedSequence[Declaration], *, position: Position
+    symbols: OrderedSequence[Declaration],
+    *,
+    position: Position,
 ) -> Declaration | None:
     return min(
         (symbol for symbol in symbols if _contains(symbol, position=position)),
@@ -839,7 +869,9 @@ def _run_of(segment: Iterable[Node]) -> Run:
 
 
 def _runs(
-    children: OrderedSequence[Node], *, spec: LanguageSpec
+    children: OrderedSequence[Node],
+    *,
+    spec: LanguageSpec,
 ) -> tuple[FrozenList[Run], FrozenList[Node]]:
     ends = FrozenList(
         index + 1
@@ -983,7 +1015,10 @@ def _constructed_path(child: Node, *, builders: OrderedSet[str]) -> str | None:
 
 
 def _initializers(
-    found: Found, *, root: Node, spec: LanguageSpec
+    found: Found,
+    *,
+    root: Node,
+    spec: LanguageSpec,
 ) -> Iterator[SymbolId]:
     if spec is not PYTHON or not found.initializers:
         return iter(found.initializers)
@@ -1184,7 +1219,9 @@ def _alias(declaring: Declaring) -> FrozenList[Symbol]:
 
 
 def _bound_names(
-    node: Node | None, *, spec: LanguageSpec
+    node: Node | None,
+    *,
+    spec: LanguageSpec,
 ) -> OrderedSequence[Node]:
     match node:
         case Node(type=kind) if kind in spec.identifier_types:
@@ -1204,7 +1241,9 @@ def _bound_names(
 
 
 def _name_nodes(
-    definition: Node, *, spec: LanguageSpec
+    definition: Node,
+    *,
+    spec: LanguageSpec,
 ) -> FrozenList[Node | None]:
     named = definition.child_by_field_name(spec.name_field)
     bound = _bound_names(definition.child_by_field_name(BOUND_NAME), spec=spec)
@@ -1232,7 +1271,9 @@ def _definition(child: Node, *, spec: LanguageSpec) -> Node:
 
 
 def _bindings(
-    scope: Scope, *, spec: LanguageSpec
+    scope: Scope,
+    *,
+    spec: LanguageSpec,
 ) -> FrozenList[tuple[Build, FrozenOrderedSet[str]]]:
     if scope.parent is not None:
         return FrozenList()
@@ -1255,7 +1296,11 @@ def _builder(node: Node, *, spec: LanguageSpec, scope: Scope) -> Build | None:
 
 
 def _declarations(
-    scope: Scope, *, child: Node, spec: LanguageSpec, source: bytes
+    scope: Scope,
+    *,
+    child: Node,
+    spec: LanguageSpec,
+    source: bytes,
 ) -> OrderedSequence[DeclarationSyntax]:
     definition = _definition(child, spec=spec)
     build = _builder(definition, spec=spec, scope=scope)
@@ -1329,7 +1374,10 @@ def _declarators(node: Node, *, spec: LanguageSpec) -> OrderedSequence[Node]:
 
 
 def _bound_functions(
-    node: Node, *, spec: LanguageSpec, source: bytes
+    node: Node,
+    *,
+    spec: LanguageSpec,
+    source: bytes,
 ) -> OrderedSequence[DeclarationSyntax]:
     return FrozenList(
         found
@@ -1340,7 +1388,10 @@ def _bound_functions(
 
 
 def _bound_function(
-    declarator: Node, *, spec: LanguageSpec, source: bytes
+    declarator: Node,
+    *,
+    spec: LanguageSpec,
+    source: bytes,
 ) -> DeclarationSyntax | None:
     match (
         declarator.child_by_field_name(spec.value_field),

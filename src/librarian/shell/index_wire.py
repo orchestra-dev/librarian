@@ -283,7 +283,9 @@ type WireDependencies = FrozenList[WireDependencyIndex]
 DEPENDENCIES: Final = Json(WireDependencies, preserve_type=False)
 
 
-def _wire_dependencies(mounted: OrderedSequence[DependencyIndex]) -> WireDependencies:
+def _wire_dependencies(
+    mounted: OrderedSequence[DependencyIndex],
+) -> WireDependencies:
     return FrozenList(_wire_dependency(index) for index in mounted)
 
 

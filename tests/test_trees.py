@@ -81,7 +81,9 @@ def _repo(tmp_path: Path) -> Path:
 
 
 def _tree(
-    root: Path, *, starts: Callable[[Process], str] | None = None
+    root: Path,
+    *,
+    starts: Callable[[Process], str] | None = None,
 ) -> TrackedTree:
     found = TrackedTree.of(Repository(root))
     return TrackedTree(
@@ -232,7 +234,9 @@ def _run(keys: Keys) -> TreeRun:
 
 
 def _keyed(
-    root: Path, *, starts: Callable[[Process], str] | None = None
+    root: Path,
+    *,
+    starts: Callable[[Process], str] | None = None,
 ) -> Keys:
     found = Keys.opened(
         replace(librarian_at(root), tree=_tree(root, starts=starts))

@@ -57,7 +57,9 @@ def read_plan(path: Path) -> OutcomePlan:
         case Err(OSError() as error):
             raise error
         case _:
-            raise InvalidPlanError(reason="expected a complete version 1 outcome plan")
+            raise InvalidPlanError(
+                reason="expected a complete version 1 outcome plan"
+            )
 
 
 def _receipt(git_dir: Path, plan: OutcomePlan) -> Path:

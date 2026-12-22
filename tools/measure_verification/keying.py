@@ -32,7 +32,9 @@ class MeasuredApplication:
 
     @contextmanager
     def verification(
-        self, *, policy: IndexPolicy = IndexPolicy.EXISTING
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.EXISTING,
     ) -> Generator[KeyView]:
         started = monotonic()
         self.index_seconds = 0.0

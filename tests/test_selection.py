@@ -82,7 +82,9 @@ def _files(*texts: str) -> OrderedSequence[File]:
 
 
 def _selected(
-    selection: Selection, tree: FileTree = TREE, graph: ImportGraph = GRAPH
+    selection: Selection,
+    tree: FileTree = TREE,
+    graph: ImportGraph = GRAPH,
 ) -> FrozenList[File]:
     return FrozenList(
         files_of(
@@ -286,7 +288,8 @@ def test_a_selection_minus_itself_is_empty(selection: Selection) -> None:
 
 @given(SELECTIONS, SELECTIONS)
 def test_union_does_not_depend_on_the_order_of_its_parts(
-    first: Selection, second: Selection
+    first: Selection,
+    second: Selection,
 ) -> None:
     assert _selected(Union(parts=FrozenList((first, second)))) == _selected(
         Union(parts=FrozenList((second, first)))
@@ -319,7 +322,9 @@ def _of_files(files: OrderedSequence[File]) -> Selection:
 
 
 def _repeated(
-    reached: OrderedSequence[File], step: type[FileStep], graph: ImportGraph
+    reached: OrderedSequence[File],
+    step: type[FileStep],
+    graph: ImportGraph,
 ) -> FrozenList[File]:
     grown = _selected(
         Union(
@@ -344,7 +349,9 @@ def _repeated(
     strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
-    graph: ImportGraph, seeds: Iterable[str], step: type[FileStep]
+    graph: ImportGraph,
+    seeds: Iterable[str],
+    step: type[FileStep],
 ) -> None:
     once = step(
         of=_of_files(_files(*seeds)), within=Under(directory=ROOT_DIRECTORY)

@@ -118,7 +118,10 @@ class Checkout:
 
     @classmethod
     def at(
-        cls, start: Path, *, environment: EnvironmentVariables
+        cls,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> Checkout | None:
         match _repository(start, ceilings=environment.get(CEILING_ENV) or ""):
             case Err(error):
@@ -186,7 +189,10 @@ class Checkout:
         )
 
     def digests(
-        self, tree: FileTree, *, status: WorktreeStatus
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
     ) -> FrozenOrderedDict[RepoPath, FileDigest]:
         return tracked_digests(
             self.root,
@@ -209,7 +215,10 @@ class Checkout:
         )
 
     def read_revision(
-        self, path: str, *, revision: str = "HEAD"
+        self,
+        path: str,
+        *,
+        revision: str = "HEAD",
     ) -> bytes | None:
         found = _revision_blob(self.repository, f"{revision}:{path}")
         return found.value if isinstance(found, Ok) else None
@@ -238,7 +247,9 @@ class Checkout:
         return FrozenList(self._entries())
 
     def tree(
-        self, *, mounted: Iterable[RepoPath] = ()
+        self,
+        *,
+        mounted: Iterable[RepoPath] = (),
     ) -> FileTree | InvalidPath:
         return mounted_tree(self._indexed(), mounted=mounted)
 
@@ -255,7 +266,9 @@ class Checkout:
         return FrozenList(sorted(paths))
 
     def tracked_files(
-        self, *, status: WorktreeStatus | None = None
+        self,
+        *,
+        status: WorktreeStatus | None = None,
     ) -> FrozenList[str]:
         if status is None:
             return FrozenList(sorted(self._indexed()))

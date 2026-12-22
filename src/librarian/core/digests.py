@@ -111,7 +111,9 @@ def _tree_id(entries: Iterable[_Entry]) -> TreeId:
 
 
 def _trees(
-    directory: RepoPath, *, listing: _Listing
+    directory: RepoPath,
+    *,
+    listing: _Listing,
 ) -> FrozenOrderedDict[RepoPath, TreeId]:
     children = listing.directories.get(directory, FrozenOrderedSet())
     below = FrozenOrderedDict(

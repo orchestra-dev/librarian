@@ -110,7 +110,10 @@ OTHER: Final = symbol("shop.py::other")
 
 
 def _snapshot(
-    target: SymbolId = ORIGINAL, *, text: str = TEXT, extra: Iterable[Edge] = ()
+    target: SymbolId = ORIGINAL,
+    *,
+    text: str = TEXT,
+    extra: Iterable[Edge] = (),
 ) -> Snapshot:
     tree = file_tree(FrozenList((SOURCE.path,)))
     definitions = extract(SOURCE.path, source=text.encode())

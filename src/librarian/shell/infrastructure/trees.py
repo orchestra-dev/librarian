@@ -180,7 +180,11 @@ async def _discard(path: Path) -> Ok[None]:
 
 @effect.effect
 async def _placed(
-    source: Path, *, target: Path, staging: Path, found: stat_result
+    source: Path,
+    *,
+    target: Path,
+    staging: Path,
+    found: stat_result,
 ) -> Ok[Path | None]:
     value(await _discard(staging))
     written = await _written(source, staging=staging, found=found)
@@ -314,7 +318,10 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
 
 
 def _executed(
-    found: TreeRun, *, arguments: Iterable[str], start: Start
+    found: TreeRun,
+    *,
+    arguments: Iterable[str],
+    start: Start,
 ) -> PytestResult | EnvironmentFailed:
     process = Process(
         arguments=FrozenList((*found.command, *arguments)),
@@ -398,7 +405,10 @@ class TrackedTree:
             Placed(path=PurePosixPath(path), stamp=stamp)
             for path, stamp in placed.items()
         )
-        raised(Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest > run)
+        raised(
+            Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
+            > run
+        )
 
     def _current(self) -> OrderedMapping[str, stat_result]:
         workdir = Path(self.repository.workdir)
@@ -412,7 +422,11 @@ class TrackedTree:
 
     @effect.effect
     async def _copied(
-        self, path: str, *, workdir: Path, found: stat_result
+        self,
+        path: str,
+        *,
+        workdir: Path,
+        found: stat_result,
     ) -> Ok[Placed | None]:
         placed = await _placed(
             workdir / path,
@@ -427,7 +441,10 @@ class TrackedTree:
         )
 
     def _synced(
-        self, snapshot: Snapshot | None, *, known: OrderedMapping[str, str]
+        self,
+        snapshot: Snapshot | None,
+        *,
+        known: OrderedMapping[str, str],
     ) -> TreeSync | EnvironmentFailed:
         if not known:
             remove_tree(self.root, mode=Removal.BEST_EFFORT)
@@ -482,7 +499,10 @@ class TrackedTree:
             yield self._synced(None, known=FrozenOrderedDict())
 
     def _prepare(
-        self, inputs: bytes | None, *, snapshot: Snapshot | None
+        self,
+        inputs: bytes | None,
+        *,
+        snapshot: Snapshot | None,
     ) -> EnvironmentFailed | None:
         marker = self.venv / ".librarian-inputs"
         if snapshot is None and (
@@ -560,7 +580,11 @@ class TrackedTree:
 
     @contextmanager
     def run(
-        self, snapshot: Snapshot, /, *, profile: PytestProfile = TRACKED_PYTEST
+        self,
+        snapshot: Snapshot,
+        /,
+        *,
+        profile: PytestProfile = TRACKED_PYTEST,
     ) -> Generator[TreeRun | Unrunnable]:
         with self._private() as projection, as_file(files(PLUGINS)) as plugins:
             yield projection.prepared(
@@ -568,7 +592,11 @@ class TrackedTree:
             )
 
     def prepared(
-        self, snapshot: Snapshot, *, plugins: Path, profile: PytestProfile
+        self,
+        snapshot: Snapshot,
+        *,
+        plugins: Path,
+        profile: PytestProfile,
     ) -> TreeRun | Unrunnable:
         match ready := self._synced(snapshot, known=FrozenOrderedDict()):
             case TreeSync():

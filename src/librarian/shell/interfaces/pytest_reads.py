@@ -197,7 +197,10 @@ class _Audit:
             self.gap(AuditGap.NATIVE_IO)
 
     def _opened(
-        self, arguments: OrderedSequence[object], *, frame: FrameType
+        self,
+        arguments: OrderedSequence[object],
+        *,
+        frame: FrameType,
     ) -> None:
         match arguments:
             case [_, _, int() as flags] if (

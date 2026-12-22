@@ -66,7 +66,9 @@ def _position(declaration: Declaration) -> Point:
 
 
 def _available(
-    declarations: Iterable[Declaration], *, at: Point | None
+    declarations: Iterable[Declaration],
+    *,
+    at: Point | None,
 ) -> Iterator[Declaration]:
     return (
         declaration
@@ -158,7 +160,11 @@ class SymbolKinds:
         return None
 
     def _from_star(
-        self, binding: Binding, name: str, *, seen: Visited
+        self,
+        binding: Binding,
+        name: str,
+        *,
+        seen: Visited,
     ) -> Resolved | None:
         match binding:
             case Imported(module=module):
@@ -277,7 +283,12 @@ class SymbolKinds:
         )
 
     def _enum_base(
-        self, node: expr, frame: Frame, *, index: ModuleBindings, seen: Visited
+        self,
+        node: expr,
+        frame: Frame,
+        *,
+        index: ModuleBindings,
+        seen: Visited,
     ) -> bool:
         base = self._expression(node, frame, index=index, seen=seen)
         return isinstance(base, SymbolFact) and base.enum_members is not None
@@ -355,7 +366,11 @@ class SymbolKinds:
         return None
 
     def _member(
-        self, owner: SymbolFact, name: str, *, seen: Visited
+        self,
+        owner: SymbolFact,
+        name: str,
+        *,
+        seen: Visited,
     ) -> Resolved | None:
         if index := self._module(owner.module):
             body = index.classes.get((owner.line, owner.column))
@@ -368,7 +383,11 @@ class SymbolKinds:
         return None
 
     def _attribute(
-        self, owner: Resolved | None, name: str, *, seen: Visited
+        self,
+        owner: Resolved | None,
+        name: str,
+        *,
+        seen: Visited,
     ) -> Resolved | None:
         match owner:
             case Imported(module=parent):
@@ -405,7 +424,10 @@ class SymbolKinds:
                 return None
 
     def resolve(
-        self, node: expr, *, module: str | None = None
+        self,
+        node: expr,
+        *,
+        module: str | None = None,
     ) -> SymbolFact | None:
         index = self._module(module) if module is not None else self._index
         if index is not None and (use := index.uses.get(site(node))):
@@ -431,7 +453,10 @@ class SymbolKinds:
         return None
 
     def resolve_annotation(
-        self, node: expr, *, owner: SymbolFact
+        self,
+        node: expr,
+        *,
+        owner: SymbolFact,
     ) -> SymbolFact | None:
         index = self._module(owner.module)
         if index is None or index.source.file != owner.file:

@@ -271,7 +271,9 @@ def subject_of(symbol: SymbolId) -> Subject:
 
 
 def _resolved(
-    symbol: SymbolId, *, known: OrderedMapping[SymbolId, Symbol]
+    symbol: SymbolId,
+    *,
+    known: OrderedMapping[SymbolId, Symbol],
 ) -> Target | UnknownSymbol:
     match subject_of(symbol):
         case Setting() as setting:
@@ -283,7 +285,9 @@ def _resolved(
 
 
 def resolve(
-    symbols: OrderedSequence[SymbolId], *, graph: Graph
+    symbols: OrderedSequence[SymbolId],
+    *,
+    graph: Graph,
 ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol:
     found = FrozenOrderedDict(
         (symbol, _resolved(symbol, known=graph.by_id)) for symbol in symbols
@@ -421,7 +425,9 @@ def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
 
 
 def _subjects(
-    live: Iterable[Held], *, snapshot: ReadScope
+    live: Iterable[Held],
+    *,
+    snapshot: ReadScope,
 ) -> OrderedMapping[Hold, ClaimSubjects]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedDict(
@@ -529,7 +535,10 @@ def plan_claim(
 
 
 def released(
-    held: Held, *, symbols: OrderedSet[SymbolId], snapshot: Snapshot
+    held: Held,
+    *,
+    symbols: OrderedSet[SymbolId],
+    snapshot: Snapshot,
 ) -> Held | None:
     subjects = FrozenOrderedSet(map(subject_of, symbols))
     terms = replace(
@@ -596,7 +605,10 @@ def _touches(owned: Owned, *, claim: Claim, snapshot: Snapshot) -> bool:
 
 
 def touching(
-    owned: Owned, *, live: OrderedSequence[Held], snapshot: Snapshot
+    owned: Owned,
+    *,
+    live: OrderedSequence[Held],
+    snapshot: Snapshot,
 ) -> OrderedSequence[Held]:
     return FrozenList(
         held

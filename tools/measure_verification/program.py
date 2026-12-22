@@ -118,7 +118,11 @@ class MeasurementError(RuntimeError):
 @final
 class SuiteError(RuntimeError):
     def __init__(
-        self, status: int | None, *, root: Path, output: bytes
+        self,
+        status: int | None,
+        *,
+        root: Path,
+        output: bytes,
     ) -> None:
         super().__init__(
             f"pytest exited {status} in {root}\n{output.decode(errors='replace')}"
@@ -154,7 +158,10 @@ class Runner:
 
     @effect
     async def run_suite(
-        self, destination: Path, *, arguments: OrderedSequence[str]
+        self,
+        destination: Path,
+        *,
+        arguments: OrderedSequence[str],
     ) -> Ok[Suite]:
         await to_thread(destination.unlink, missing_ok=True)
         process = await create_subprocess_exec(
@@ -297,7 +304,9 @@ class Verification:
 
 
 def _refresh(
-    application: MeasuredApplication, *, previous: Keys | None
+    application: MeasuredApplication,
+    *,
+    previous: Keys | None,
 ) -> Keys:
     match (
         previous.refreshed()
@@ -393,7 +402,11 @@ class Sequence:
         )
 
     def sample(
-        self, scenario: Scenario, *, number: int, commit: Commit
+        self,
+        scenario: Scenario,
+        *,
+        number: int,
+        commit: Commit,
     ) -> Sample:
         started = monotonic()
         application = self.measured or self._open()

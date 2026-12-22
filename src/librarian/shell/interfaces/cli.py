@@ -49,7 +49,10 @@ DAY_SECONDS: Final = 86_400
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: EnvironmentVariables
+        self,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> mcp.Application | None: ...
 
 
@@ -110,7 +113,10 @@ class McpCommand:
     repo: str
 
     def run(
-        self, *, environment: EnvironmentVariables, open_application: Opener
+        self,
+        *,
+        environment: EnvironmentVariables,
+        open_application: Opener,
     ) -> int:
         mcp.build_server(
             callers_at(environment),
@@ -468,7 +474,9 @@ def _in_repository(
 
 
 def _committing(
-    command: GateCommand | MapCommand, *, environment: EnvironmentVariables
+    command: GateCommand | MapCommand,
+    *,
+    environment: EnvironmentVariables,
 ) -> Identity | None:
     match command, _fallback(environment):
         case GateCommand(repo=repo), Session() as session:

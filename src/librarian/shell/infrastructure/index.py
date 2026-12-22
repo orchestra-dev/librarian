@@ -205,7 +205,9 @@ def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
 
 @do
 def _validated_document(
-    db: Connection, *, digest: bytes
+    db: Connection,
+    *,
+    digest: bytes,
 ) -> Steps[Document | None, Malformed]:
     row = yield from selected(
         db.execute(
@@ -223,7 +225,11 @@ def _validated_document(
 
 
 def _read_document(
-    data: bytes, *, db: Connection, decode: DocumentReader, digest: bytes
+    data: bytes,
+    *,
+    db: Connection,
+    decode: DocumentReader,
+    digest: bytes,
 ) -> Decoded[Document]:
     if cached := _cached_document(db, digest=digest):
         return Ok(cached)
@@ -412,7 +418,10 @@ class _IndexReader:
 
     @catching(DatabaseError)
     def _cached(
-        self, nodes: OrderedSequence[Object], *, database: Path
+        self,
+        nodes: OrderedSequence[Object],
+        *,
+        database: Path,
     ) -> Documents:
         with transaction(database) as db:
             _ = db.execute(TABLE)
@@ -486,7 +495,11 @@ class Indexer(Protocol):
     ) -> None: ...
 
     def prepare(
-        self, root: Path, /, *, plan: IndexPlan
+        self,
+        root: Path,
+        /,
+        *,
+        plan: IndexPlan,
     ) -> PythonEnvironment: ...
 
     def index_dependency(
@@ -614,7 +627,9 @@ def _staging(target: Path) -> Generator[Path]:
 
 def _published(staging: Path, target: Path) -> None:
     match renamed(staging, to=target) > run:
-        case Err(error) if (target >> file_kind > run) != Ok(FileKind.DIRECTORY):
+        case Err(error) if (target >> file_kind > run) != Ok(
+            FileKind.DIRECTORY
+        ):
             raise error
         case _:
             return
@@ -689,7 +704,11 @@ class ProcessIndexer:
 
     @classmethod
     def beside(
-        cls, database: Path, *, installs: Path, venv: Path
+        cls,
+        database: Path,
+        *,
+        installs: Path,
+        venv: Path,
     ) -> ProcessIndexer:
         return cls(
             installs=SharedInstalls(path=installs),
@@ -710,7 +729,11 @@ class ProcessIndexer:
                 return FrozenList()
 
     def _started(
-        self, command: str, *, root: Path, output: ProcessOutput
+        self,
+        command: str,
+        *,
+        root: Path,
+        output: ProcessOutput,
     ) -> str:
         arguments = self._resolved(FrozenList(split(command)))
         program, *_ = arguments
@@ -727,7 +750,12 @@ class ProcessIndexer:
         )
 
     def _run(
-        self, command: str, *, root: Path, target: Target, part: Path
+        self,
+        command: str,
+        *,
+        root: Path,
+        target: Target,
+        part: Path,
     ) -> Path:
         if FrozenList(split(command)) == RUST_ARGUMENTS:
             version = self._started(
@@ -755,7 +783,10 @@ class ProcessIndexer:
         return self._environment(plan.environment, root=root)
 
     def _environment(
-        self, command: str | None, *, root: Path
+        self,
+        command: str | None,
+        *,
+        root: Path,
     ) -> PythonEnvironment:
         match command:
             case None:
@@ -767,7 +798,11 @@ class ProcessIndexer:
                 return raised(ENVIRONMENT.parse(text))
 
     def _configure(
-        self, plan: IndexPlan, *, source: Path, environment: PythonEnvironment
+        self,
+        plan: IndexPlan,
+        *,
+        source: Path,
+        environment: PythonEnvironment,
     ) -> None:
         checkout = resolved(source)
         link = self.workdir / CHECKOUT_LINK
@@ -1178,7 +1213,9 @@ def _ordered_files(dependency: Dependency) -> Dependency:
 
 
 def _mounted_sources(
-    dependency: Dependency, *, sources: OrderedMapping[str, bytes]
+    dependency: Dependency,
+    *,
+    sources: OrderedMapping[str, bytes],
 ) -> OrderedMapping[str, bytes]:
     return FrozenOrderedDict(
         (dependency.mounted(path), data) for path, data in sources.items()
@@ -1198,7 +1235,10 @@ def _dependency_data(
 
 
 def _dependency_part(
-    entry: Path, *, dependency: Dependency, node: Object | None
+    entry: Path,
+    *,
+    dependency: Dependency,
+    node: Object | None,
 ) -> IndexPart | None:
     if node is None:
         return None
@@ -1238,7 +1278,8 @@ class DependencyIndexes:
         )
 
     def mounts(
-        self, dependencies: OrderedSequence[DependencyIndex]
+        self,
+        dependencies: OrderedSequence[DependencyIndex],
     ) -> Iterator[_Mount]:
         entries = FrozenOrderedDict(
             (self._entry(indexed), indexed) for indexed in dependencies
@@ -1345,7 +1386,10 @@ class DependencyIndexes:
             )
 
     def _fresh(
-        self, indexed: DependencyIndex, *, sources: OrderedMapping[str, bytes]
+        self,
+        indexed: DependencyIndex,
+        *,
+        sources: OrderedMapping[str, bytes],
     ) -> bool:
         (mounted,) = self.mounts(FrozenList((indexed,)))
         part = mounted.part
@@ -1358,7 +1402,9 @@ class DependencyIndexes:
 
 @effect
 async def _stage_sources(
-    root: Path, *, sources: OrderedMapping[str, bytes]
+    root: Path,
+    *,
+    sources: OrderedMapping[str, bytes],
 ) -> Ok[None]:
     await to_thread(root.mkdir)
     for path, data in sources.items():
@@ -1421,7 +1467,10 @@ class _Job:
         return None
 
     def incremental(
-        self, analysis: Analysis, *, staging: Path
+        self,
+        analysis: Analysis,
+        *,
+        staging: Path,
     ) -> IndexMeta[IndexFile] | None:
         if not self.compatible(analysis):
             return None
@@ -1489,7 +1538,8 @@ class IndexView:
             yield from dependency.mounts()
 
     def dependency_indexes(
-        self, wanted: Iterable[Dependency]
+        self,
+        wanted: Iterable[Dependency],
     ) -> OrderedMapping[PackageName, IndexManifest]:
         selected = FrozenOrderedSet(map(_ordered_files, wanted))
         return FrozenOrderedDict(
@@ -1535,7 +1585,11 @@ class IndexFiles:
 
     @classmethod
     def beside(
-        cls, database: Path, *, override: str | None, cache: Path
+        cls,
+        database: Path,
+        *,
+        override: str | None,
+        cache: Path,
     ) -> IndexFiles:
         path = Path(override) if override else database.with_name("index.scip")
         if override:
@@ -1625,7 +1679,10 @@ class IndexFiles:
         )
 
     def _supplied(
-        self, data: bytes | None, *, decode: DocumentReader
+        self,
+        data: bytes | None,
+        *,
+        decode: DocumentReader,
     ) -> IndexInput:
         if data is None:
             return NO_CONTENTS

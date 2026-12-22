@@ -173,7 +173,8 @@ def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:
 
 
 def _tsconfig(
-    *files: str, has_tsconfig: TsconfigPresence
+    *files: str,
+    has_tsconfig: TsconfigPresence,
 ) -> InferredTsconfig | None:
     return plan(
         files,

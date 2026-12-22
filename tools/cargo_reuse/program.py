@@ -216,7 +216,10 @@ class _Fixture:
         return self.checkout / "crate"
 
     async def execute(
-        self, arguments: OrderedSequence[str], *, output: str
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        output: str,
     ) -> Exited:
         environment = FrozenOrderedDict[str, str]((
             ("PATH", getenv("PATH", defpath)),
@@ -242,7 +245,10 @@ class _Fixture:
         return await self.checked(FrozenList(arguments), output="probe")
 
     async def checked(
-        self, arguments: OrderedSequence[str], *, output: str
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        output: str,
     ) -> str:
         completed = await self.execute(arguments, output=output)
         if completed.status:
@@ -274,7 +280,11 @@ def _crate(package: _Package, *, fixture: _Fixture) -> CargoCrate:
 
 
 async def _build(
-    fixture: _Fixture, *, case: _Case, tools: CargoTools, package_tree: TreeId
+    fixture: _Fixture,
+    *,
+    case: _Case,
+    tools: CargoTools,
+    package_tree: TreeId,
 ) -> CargoBuild:
     features = ("--features", ",".join(case.features)) if case.features else ()
     options = (*features, *case.flags)
@@ -370,7 +380,10 @@ def _files(
 
 @effect
 async def _index(
-    fixture: _Fixture, *, build: CargoBuild, case: _Case
+    fixture: _Fixture,
+    *,
+    build: CargoBuild,
+    case: _Case,
 ) -> Ok[bytes]:
     config = FrozenOrderedDict.of({
         "cargo": FrozenOrderedDict.of({

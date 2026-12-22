@@ -28,7 +28,9 @@ def indexed(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
     FrozenList((("asserted", "C.refresh"), ("matched", "C.refresh"))),
 )
 def test_a_call_on_a_typed_receiver_links_its_method(
-    indexed: GraphStore, caller: str, called: str
+    indexed: GraphStore,
+    caller: str,
+    called: str,
 ) -> None:
     assert _sid(called) in FrozenOrderedSet(
         edge.dst for edge in indexed.edges_from(_sid(caller))

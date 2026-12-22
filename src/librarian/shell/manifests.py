@@ -322,7 +322,9 @@ def _distribution(text: str | None) -> PackageName | None:
 
 
 def _uv_requirement(
-    name: PackageName, *, sources: OrderedMapping[PackageName, Declared]
+    name: PackageName,
+    *,
+    sources: OrderedMapping[PackageName, Declared],
 ) -> Requirement | None:
     match sources.get(name):
         case None:
@@ -593,7 +595,9 @@ def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
 
 
 def _converted[T](
-    decoded: Result[T, Malformed], *, convert: Callable[[T], Manifest]
+    decoded: Result[T, Malformed],
+    *,
+    convert: Callable[[T], Manifest],
 ) -> Manifest | None:
     match decoded:
         case Ok(value):
@@ -603,7 +607,9 @@ def _converted[T](
 
 
 def read_manifest(
-    path: RepoPath, *, value: ConfigValue | None
+    path: RepoPath,
+    *,
+    value: ConfigValue | None,
 ) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
@@ -678,7 +684,8 @@ def _valid[T](found: Iterable[T | Misdeclared]) -> Iterator[T] | Misdeclared:
 
 
 def _read(
-    text: str, targets: Iterable[str]
+    text: str,
+    targets: Iterable[str],
 ) -> tuple[SymbolId, FrozenOrderedSet[RepoPath | SymbolId]] | Misdeclared:
     symbol = _symbol(text)
     found = _valid(map(_target, targets))
@@ -838,7 +845,9 @@ class _Location:
 
 @catching(ValueError)
 def _collection(
-    tool: PytestOptions, *, location: _Location
+    tool: PytestOptions,
+    *,
+    location: _Location,
 ) -> CollectionSettings | Miscollected:
     default = DEFAULT_COLLECTION
     options = _words(tool.get("addopts"), default=())
@@ -904,7 +913,9 @@ def _collection(
 
 
 def _settings(
-    tool: PytestOptions, *, location: _Location
+    tool: PytestOptions,
+    *,
+    location: _Location,
 ) -> CollectionSettings | Miscollected:
     collected = _collection(tool, location=location)
     if isinstance(collected, Err):
@@ -952,7 +963,10 @@ def _ini(path: RepoPath, *, text: str) -> IniConfig:
 
 
 def _ini_collection(
-    path: RepoPath, *, text: str, location: _Location
+    path: RepoPath,
+    *,
+    text: str,
+    location: _Location,
 ) -> CollectionSettings | Miscollected | None:
     parsed = _ini(path, text=text)
     if isinstance(parsed, Err):
@@ -980,7 +994,9 @@ def _native_table(
 
 
 def _table(
-    value: ConfigValue, *, location: _Location
+    value: ConfigValue,
+    *,
+    location: _Location,
 ) -> CollectionSettings | Miscollected:
     result = validated(value, PytestOptions)
     if isinstance(result, Err):
@@ -994,7 +1010,10 @@ type SourceBatch = Callable[[OrderedSequence[str]], OrderedMapping[str, bytes]]
 @final
 class ConfigReads:
     def __init__(
-        self, contents: SourceBatch, *, tracked: Iterable[str]
+        self,
+        contents: SourceBatch,
+        *,
+        tracked: Iterable[str],
     ) -> None:
         self._contents = contents
         self.tracked: Final = FrozenOrderedSet(tracked)
@@ -1008,7 +1027,10 @@ class ConfigReads:
         return self._bytes.get(path)
 
     def load(
-        self, paths: Iterable[RepoPath], *, contents: SourceBatch | None = None
+        self,
+        paths: Iterable[RepoPath],
+        *,
+        contents: SourceBatch | None = None,
     ) -> None:
         missing = FrozenList(
             path
@@ -1079,7 +1101,10 @@ class ConfigReads:
         )
 
     def _matches(
-        self, data: bytes | None, *, digest: FileDigest | None
+        self,
+        data: bytes | None,
+        *,
+        digest: FileDigest | None,
     ) -> bool:
         if digest is None:
             return data is None
@@ -1109,7 +1134,10 @@ def _from_file(
 
 
 def _toml_collection(
-    path: RepoPath, *, value: ConfigValue | None, location: _Location
+    path: RepoPath,
+    *,
+    value: ConfigValue | None,
+    location: _Location,
 ) -> CollectionSettings | Miscollected | None:
     if value is None:
         return Miscollected(reason=f"Invalid TOML in {path}")

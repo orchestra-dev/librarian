@@ -150,7 +150,10 @@ def _project_setting(section: KeyPath) -> bool:
 
 
 def _python_project(
-    path: RepoPath, *, snapshot: Snapshot, content: Digest
+    path: RepoPath,
+    *,
+    snapshot: Snapshot,
+    content: Digest,
 ) -> Iterator[AnalyzerSetting]:
     settings = snapshot.graph.configs.settings.get(path)
     file = snapshot.tree.file(path)
@@ -261,7 +264,9 @@ def _product_consumers(product: Product) -> Iterator[RepoPath]:
 
 
 def _product_paths(
-    product: Product, *, snapshot: Snapshot
+    product: Product,
+    *,
+    snapshot: Snapshot,
 ) -> Iterator[tuple[RepoPath, RepoPath]]:
     consumers = FrozenOrderedSet(_product_consumers(product))
     sources = (
@@ -290,7 +295,9 @@ def _product_sources(
 
 
 def _indexed_selection(
-    index: Indexed, *, snapshot: Snapshot
+    index: Indexed,
+    *,
+    snapshot: Snapshot,
 ) -> SelectAnalyzers:
     commands = index.commands
     pins = snapshot.pins.indexers
@@ -362,7 +369,8 @@ def _indexed_selection(
         )
 
     def selected(
-        graph: OrderedSet[RepoPath], build: OrderedSet[RepoPath]
+        graph: OrderedSet[RepoPath],
+        build: OrderedSet[RepoPath],
     ) -> AnalyzerInputs:
         if (
             unidentified

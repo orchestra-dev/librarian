@@ -334,7 +334,8 @@ def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
     FrozenList(((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY))),
 )
 def test_verification_keeps_the_declared_reuse_of_the_digested_project(
-    before: str, after: str
+    before: str,
+    after: str,
 ) -> None:
     worktree = FakeWorktree(
         ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, before)))
@@ -406,7 +407,9 @@ def test_refresh_drops_the_settings_and_manifest_of_a_missing_project() -> None:
     )),
 )
 def test_verification_refuses_pin_bytes_that_disagree_with_the_snapshot(
-    path: str, before: str, after: str
+    path: str,
+    before: str,
+    after: str,
 ) -> None:
     worktree = FakeWorktree(
         ROOT, FrozenOrderedDict((*FILES.items(), (path, before)))

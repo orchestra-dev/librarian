@@ -70,13 +70,15 @@ def stat_paths(
 
 
 def stat_all(
-    root: Path, paths: Iterable[str]
+    root: Path,
+    paths: Iterable[str],
 ) -> OrderedMapping[str, stat_result]:
     return stat_paths(_paths(root, paths))
 
 
 def lstat_all(
-    root: Path, paths: Iterable[str]
+    root: Path,
+    paths: Iterable[str],
 ) -> OrderedMapping[str, stat_result]:
     return read_values(root, paths, reader=FILE_LSTAT)
 

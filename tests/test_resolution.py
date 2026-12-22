@@ -44,7 +44,9 @@ def _stored(meta: IndexMeta) -> StoredMeta:
 
 
 def _part(
-    data: bytes, *sources: tuple[str, bytes], prefix: str = ""
+    data: bytes,
+    *sources: tuple[str, bytes],
+    prefix: str = "",
 ) -> IndexPart:
     meta = index_meta(
         None,

@@ -300,7 +300,9 @@ IMPORTS: Final = FrozenList((
 
 
 def _fixture_uses(
-    texts: OrderedMapping[str, str], *, tree: FileTree
+    texts: OrderedMapping[str, str],
+    *,
+    tree: FileTree,
 ) -> OrderedSequence[Edge]:
     sites = FrozenList(
         fixture_sites(source_of(path, source=text.encode()))
@@ -317,7 +319,8 @@ def _fixture_uses(
 
 
 def _snapshot(
-    *edits: tuple[str, str], imports: OrderedSequence[FileImport] = IMPORTS
+    *edits: tuple[str, str],
+    imports: OrderedSequence[FileImport] = IMPORTS,
 ) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
@@ -499,7 +502,8 @@ def test_a_lazy_import_added_to_a_reached_module_rekeys_nothing() -> None:
 
 
 def _imported(
-    *added: FileImport, edits: Iterable[tuple[str, str]] = ()
+    *added: FileImport,
+    edits: Iterable[tuple[str, str]] = (),
 ) -> OrderedSequence[str]:
     before = _test_keys(_snapshot(*edits))
     after = _test_keys(
@@ -619,7 +623,8 @@ def test_a_module_imported_for_its_side_effects_rekeys_its_importers() -> None:
 
 
 def _side_effect_keys(
-    source: str, edited: tuple[str, str]
+    source: str,
+    edited: tuple[str, str],
 ) -> OrderedMapping[str, UnitKey]:
     path, _ = edited
     imports = import_rows(
@@ -1204,7 +1209,8 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
 
 
 def _kept(
-    fate: Callable[[Snapshot], Fate], *edits: tuple[str, str]
+    fate: Callable[[Snapshot], Fate],
+    *edits: tuple[str, str],
 ) -> Kept | None:
     before = _snapshot()
     noted = noting(
@@ -1247,7 +1253,9 @@ def test_a_survivor_reruns_when_any_candidate_changes() -> None:
 
 
 def _contradictory(
-    keys: MutantKeys, *, before: Snapshot
+    keys: MutantKeys,
+    *,
+    before: Snapshot,
 ) -> OrderedMapping[Key, Observed]:
     killed = noting(
         FrozenOrderedDict(((keys, _killed(before)),)), commit=Commit("c1")

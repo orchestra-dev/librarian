@@ -96,7 +96,8 @@ def test_embedded_data_escapes_the_start_of_a_tag() -> None:
     ),
 )
 def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
-    path: str, names: OrderedSequence[str]
+    path: str,
+    names: OrderedSequence[str],
 ) -> None:
     qualname = QualName(parts=FrozenList(Name(name) for name in names))
     model = class_named("a.py::Model")

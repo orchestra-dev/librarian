@@ -184,7 +184,8 @@ def test_gate_names_the_claude_code_session_without_an_agent(
 
 
 def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
-    repo: Path, tmp_path: Path
+    repo: Path,
+    tmp_path: Path,
 ) -> None:
     environment = _in_session(tmp_path)
     lane = Subagent(session=SessionId("s"), agent="x")

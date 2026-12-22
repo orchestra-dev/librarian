@@ -50,7 +50,9 @@ pub fn total(items: &[Item]) -> f64 {
 
 
 def kinds(
-    path: str, old: str, new: str
+    path: str,
+    old: str,
+    new: str,
 ) -> OrderedMapping[SymbolId, type[Change]]:
     return FrozenOrderedDict(
         (c.symbol_id, type(c))

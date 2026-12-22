@@ -161,7 +161,11 @@ class Runs:
         return None
 
     def finish(
-        self, started: Started, *, folder: Path, steps: Iterable[Step]
+        self,
+        started: Started,
+        *,
+        folder: Path,
+        steps: Iterable[Step],
     ) -> Receipt | Refused:
         collected = Journal(folder=folder, run=started.run).collect(steps)
         return self._ledger.finish(
@@ -185,6 +189,9 @@ def record(step: Step, *, run: str, folder: Path, coverage: Coverage) -> None:
 
 
 def collect(
-    folder: Path, *, run: str, steps: Iterable[Step]
+    folder: Path,
+    *,
+    run: str,
+    steps: Iterable[Step],
 ) -> Coverage | Refused:
     return Journal(folder=folder, run=run).collect(steps)

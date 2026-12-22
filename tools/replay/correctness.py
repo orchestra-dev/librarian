@@ -146,7 +146,10 @@ def _read(tree: Path, relative: Path) -> str:
 
 
 def _revisions(
-    tree: Path, *, baseline: Commit, project: Path
+    tree: Path,
+    *,
+    baseline: Commit,
+    project: Path,
 ) -> Iterator[Revision]:
     billing = _read(tree, BILLING)
     config = _read(tree, PYPROJECT)

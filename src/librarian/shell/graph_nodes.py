@@ -98,7 +98,9 @@ class FileRows:
         contents = parsed(path, data=data, parsers=parser_for)
         return cls(
             path=SyncedFilePath(str(path)),
-            symbols=FrozenList(_Symbol.of(symbol) for symbol in contents.symbols),
+            symbols=FrozenList(
+                _Symbol.of(symbol) for symbol in contents.symbols
+            ),
             names=FrozenList(
                 (str(row.src), row.name) for row in contents.names
             ),
@@ -167,7 +169,10 @@ def _file(store: Store, file: ReadFile, *, path: RepoPath) -> _File:
 
 
 def files_for(
-    store: Store, files: Iterable[ReadFile], *, untracked: OrderedSet[str]
+    store: Store,
+    files: Iterable[ReadFile],
+    *,
+    untracked: OrderedSet[str],
 ) -> Files:
     found = FrozenOrderedDict(
         (file.path, _file(store, file, path=path))
@@ -280,13 +285,20 @@ class Resolved:
     recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
 
     def file(
-        self, store: Store, path: SyncedFilePath, *, digest: Digest
+        self,
+        store: Store,
+        path: SyncedFilePath,
+        *,
+        digest: Digest,
     ) -> IndexedFile:
         return self.loaded.get(path) or restored(store, digest, codec=INDEXED)
 
 
 def _kept(
-    store: Store, source: IndexInput, *, previous: Digest | None
+    store: Store,
+    source: IndexInput,
+    *,
+    previous: Digest | None,
 ) -> Iterator[tuple[SyncedFilePath, Digest]]:
     if previous is None:
         return

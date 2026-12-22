@@ -177,7 +177,10 @@ class SnapshotRemote:
         return present
 
     def sources(
-        self, number: int | None = None, *, included: Iterable[int] = ()
+        self,
+        number: int | None = None,
+        *,
+        included: Iterable[int] = (),
     ) -> FrozenList[Oid]:
         selected = (number, *included) if number is not None else included
         scoped = FrozenList(pr_ref(pr) for pr in FrozenOrderedSet(selected))
@@ -293,7 +296,10 @@ def _marker(remote: SnapshotRemote, *, status: str) -> Oid:
 
 
 def _retirement_updates(
-    *, number: int, marker: Oid, at: OrderedMapping[str, Oid]
+    *,
+    number: int,
+    marker: Oid,
+    at: OrderedMapping[str, Oid],
 ) -> FrozenOrderedDict[str, Oid | None]:
     ref = pr_ref(number)
     deletion = ((ref, None),) if ref in at else ()
@@ -585,7 +591,9 @@ def _confirm_pr(
 
 @catching(Exception)
 def _pr_state_after_push(
-    *, current: Callable[[], Oid | None], merged: Callable[[], bool] | None
+    *,
+    current: Callable[[], Oid | None],
+    merged: Callable[[], bool] | None,
 ) -> tuple[Oid | None, bool]:
     after = current()
     return after, after is None and not (merged is not None and merged())
@@ -654,7 +662,11 @@ def publish_pr(
 
 
 def _restore_retired_pr(
-    remote: SnapshotRemote, *, number: int, prior: Oid | None, marker: Oid
+    remote: SnapshotRemote,
+    *,
+    number: int,
+    prior: Oid | None,
+    marker: Oid,
 ) -> None:
     if prior is None:
         return

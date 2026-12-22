@@ -118,7 +118,11 @@ PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("c2"))
 @final
 class Clones:
     def __init__(
-        self, *, remote: Repository, ours: Repository, theirs: Repository
+        self,
+        *,
+        remote: Repository,
+        ours: Repository,
+        theirs: Repository,
     ) -> None:
         self.remote = remote
         self.ours = ours
@@ -695,7 +699,8 @@ def _outcome(repository: Repository) -> Noted | None:
 
 @pytest.mark.parametrize("invalid", FrozenList((b"1\n", b"\xff\n")))
 def test_unreadable_evidence_prevents_reuse_until_a_new_run(
-    clones: Clones, invalid: bytes
+    clones: Clones,
+    invalid: bytes,
 ) -> None:
     repository = clones.ours
     outcomes = Outcomes(repository=repository)
@@ -727,7 +732,8 @@ def test_an_outcome_is_written_once_per_key(clones: Clones) -> None:
 
 @pytest.mark.parametrize("other", FrozenList((FAILED, PASSED)))
 def test_local_and_published_evidence_must_agree(
-    clones: Clones, other: Observed
+    clones: Clones,
+    other: Observed,
 ) -> None:
     Outcomes(repository=clones.remote).put(FrozenOrderedDict(((UNIT, FAILED),)))
     tip = clones.remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id

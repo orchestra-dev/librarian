@@ -23,12 +23,17 @@ class Application(Protocol):
 
 class Opener(Protocol):
     def __call__(
-        self, start: Path, *, environment: EnvironmentVariables
+        self,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> Application | None: ...
 
 
 def _at_root(
-    start: Path, *, environment: EnvironmentVariables
+    start: Path,
+    *,
+    environment: EnvironmentVariables,
 ) -> Application | None:
     return Librarian.at(
         start, environment=environment, discovery=Discovery.ROOT
@@ -36,7 +41,10 @@ def _at_root(
 
 
 def _rebuild(
-    root: Path, *, environment: EnvironmentVariables, open_application: Opener
+    root: Path,
+    *,
+    environment: EnvironmentVariables,
+    open_application: Opener,
 ) -> int:
     match open_application(root, environment=environment):
         case None:

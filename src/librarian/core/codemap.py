@@ -128,7 +128,8 @@ def _check_name(unit: Unit) -> str:
 
 
 def _reuse_reason(
-    current: CheckExplanation, previous: CheckExplanation | None
+    current: CheckExplanation,
+    previous: CheckExplanation | None,
 ) -> str:
     if previous is not None and current.key == previous.key:
         return "Reuse recorded pass · the key stayed the same"
@@ -289,7 +290,8 @@ def _analyzer_versions(
 
 
 def _pin_changes(
-    before: CheckExplanation, after: CheckExplanation
+    before: CheckExplanation,
+    after: CheckExplanation,
 ) -> Iterator[str]:
     left, right = _analyzer_versions(before), _analyzer_versions(after)
     for name in FrozenOrderedSet((*left, *right)):
@@ -322,7 +324,8 @@ def _check_changes(before: Check, after: Check) -> Iterator[str]:
 
 
 def _context_changes(
-    previous: CheckExplanation | None, current: CheckExplanation
+    previous: CheckExplanation | None,
+    current: CheckExplanation,
 ) -> Iterator[str]:
     if previous is None or previous.key == current.key:
         return
@@ -420,7 +423,9 @@ def _evidence(edge: Dependency) -> str:
 
 
 def _project(
-    edges: Iterable[Dependency], *, checks: OrderedMapping[Unit, MapCheckId]
+    edges: Iterable[Dependency],
+    *,
+    checks: OrderedMapping[Unit, MapCheckId],
 ) -> Iterator[MapRelationship]:
     @cache
     def label(node: Node) -> str:

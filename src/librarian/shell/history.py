@@ -24,7 +24,12 @@ from librarian.shell.history_graph import (
     Projection,
     project,
 )
-from librarian.shell.history_objects import HistoryError, Object, Update, restored
+from librarian.shell.history_objects import (
+    HistoryError,
+    Object,
+    Update,
+    restored,
+)
 from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.shared.database import connect
 lazy from librarian.core.edges import Edge
@@ -69,7 +74,10 @@ class Observation:
     projection: Digest | None = None
 
     def project(
-        self, source: Digest, *, files: Iterable[SourceFile]
+        self,
+        source: Digest,
+        *,
+        files: Iterable[SourceFile],
     ) -> Projection:
         if (
             FrozenOrderedDict((file.path, file.digest()) for file in files)

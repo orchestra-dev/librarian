@@ -165,7 +165,9 @@ def _under(
 
 
 def _included(
-    inputs: Included, *, snapshot: Snapshot
+    inputs: Included,
+    *,
+    snapshot: Snapshot,
 ) -> OrderedSequence[Read] | Untracked:
     tree = snapshot.tree
     files = FrozenOrderedSet(
@@ -196,7 +198,10 @@ def _included(
 
 
 def _local(
-    unit: Unit, *, local: Local, snapshot: Snapshot
+    unit: Unit,
+    *,
+    local: Local,
+    snapshot: Snapshot,
 ) -> OrderedSequence[Read] | Unsupported | Untracked | NotADirectory:
     match unit.subject:
         case InPart(part=part):
@@ -223,7 +228,9 @@ def _local(
 
 
 def _subject_reads(
-    subject: Subject, *, tree: FileTree
+    subject: Subject,
+    *,
+    tree: FileTree,
 ) -> FrozenList[Read] | Unsupported | Untracked | NotADirectory:
     match subject:
         case InFile(file=file):
@@ -241,7 +248,9 @@ def _subject_reads(
 
 
 def _composed(
-    reach: Composed, *, subject: Subject
+    reach: Composed,
+    *,
+    subject: Subject,
 ) -> FrozenList[Read] | Unsupported:
     match subject:
         case Mutant(symbol=symbol):
@@ -255,7 +264,9 @@ def _composed(
 
 
 def _interface(
-    subject: Subject, *, tree: FileTree
+    subject: Subject,
+    *,
+    tree: FileTree,
 ) -> FrozenList[Read | Lookup] | Unsupported:
     match subject:
         case InFile(file=file):
@@ -334,7 +345,10 @@ def _setup_probe(file: File, *, tree: FileTree) -> Probe:
 
 
 def _test_reads(
-    seed: Selection, *, file: File | None, reach: Reach
+    seed: Selection,
+    *,
+    file: File | None,
+    reach: Reach,
 ) -> FrozenList[Read | Lookup]:
     snapshot = reach.snapshot
     tree, graph = snapshot.tree, snapshot.graph
@@ -366,7 +380,9 @@ def _test_reads(
 
 
 def _tested(
-    subject: Subject, *, reach: Reach
+    subject: Subject,
+    *,
+    reach: Reach,
 ) -> FrozenList[Read | Lookup] | Unsupported:
     match subject:
         case TestCase(test=test):
@@ -390,7 +406,9 @@ type Unreached = Unsupported | Untracked | NotADirectory
 
 
 def _reached(
-    unit: Unit, *, reach: Reach
+    unit: Unit,
+    *,
+    reach: Reach,
 ) -> OrderedSequence[Read | Lookup] | Unreached:
     snapshot = reach.snapshot
     match kind := unit.check.reach:
@@ -432,7 +450,9 @@ def _declared(tool: Tool, *, subject: Subject) -> FrozenList[Lookup]:
 
 
 def _probes(
-    unit: Unit, *, reached: OrderedSequence[Read | Lookup]
+    unit: Unit,
+    *,
+    reached: OrderedSequence[Read | Lookup],
 ) -> OrderedSet[Lookup]:
     match unit.check.reach:
         case Local(inputs=Included()):
@@ -452,7 +472,9 @@ def _probes(
 
 
 def unit_reads(
-    unit: Unit, *, reach: Reach
+    unit: Unit,
+    *,
+    reach: Reach,
 ) -> FrozenList[Read | Lookup] | Unreached:
     snapshot = reach.snapshot
     match _reached(unit, reach=reach):
@@ -544,7 +566,11 @@ class TestScope(Enum):
 
 
 def _reached_tests(
-    test: _TestFile, *, reached: int, include: TestScope, reach: Reach
+    test: _TestFile,
+    *,
+    reached: int,
+    include: TestScope,
+    reach: Reach,
 ) -> OrderedSequence[TestCase | NamedTest]:
     match test.cases:
         case None:
@@ -569,7 +595,9 @@ def _reached_tests(
 
 
 def candidates(
-    symbol: Symbol, *, keying: Keying
+    symbol: Symbol,
+    *,
+    keying: Keying,
 ) -> OrderedSequence[TestCase | NamedTest]:
     reach = keying.reach
     reached = declared_reaching(symbol.id, reach=reach)
@@ -625,7 +653,9 @@ def _profile_file(path: RepoPath, *, snapshot: Snapshot) -> File | None:
 
 
 def _profile_reads(
-    check: Check, *, snapshot: Snapshot
+    check: Check,
+    *,
+    snapshot: Snapshot,
 ) -> OrderedSequence[Read] | AlwaysRuns:
     files = FrozenOrderedDict(
         (path, _profile_file(path, snapshot=snapshot))
@@ -687,7 +717,9 @@ def _stepped(selection: Selection) -> OrderedSequence[Selection]:
 
 
 def _stepped_paths(
-    selection: Selection, *, reach: Reach
+    selection: Selection,
+    *,
+    reach: Reach,
 ) -> OrderedSet[RepoPath]:
     snapshot = reach.snapshot
     match selection:
@@ -715,7 +747,9 @@ def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
 
 
 def _missing_input(
-    target: RepoPath | SymbolId, *, snapshot: Snapshot
+    target: RepoPath | SymbolId,
+    *,
+    snapshot: Snapshot,
 ) -> Untracked | Unparsed | AlwaysRuns | None:
     path = target.path if isinstance(target, SymbolId) else target
     if path not in snapshot.files or not isinstance(
@@ -759,7 +793,9 @@ def _rule_inputs(rule: Rule) -> Iterator[RepoPath | SymbolId]:
 
 
 def _unavailable(
-    unit: Unit, *, snapshot: Snapshot
+    unit: Unit,
+    *,
+    snapshot: Snapshot,
 ) -> Untracked | Unparsed | AlwaysRuns | None:
     return next(
         (
@@ -772,7 +808,10 @@ def _unavailable(
 
 
 def _uncertain(
-    unit: Unit, *, reads: Iterable[Read | Lookup], snapshot: Snapshot
+    unit: Unit,
+    *,
+    reads: Iterable[Read | Lookup],
+    snapshot: Snapshot,
 ) -> UncertainImport | None:
     if not snapshot.uncertain_imports:
         return None
@@ -792,7 +831,9 @@ def _uncertain(
 
 
 def _checked_reads(
-    unit: Unit, *, reach: Reach
+    unit: Unit,
+    *,
+    reach: Reach,
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
     profile = _profile_reads(unit.check, snapshot=snapshot)
@@ -863,7 +904,8 @@ class ReadPlan:
     scopes: FrozenOrderedDict[Unit, AnalyzerSelection]
 
     def eligible(
-        self, fingerprints: OrderedMapping[Unit, UnitKey]
+        self,
+        fingerprints: OrderedMapping[Unit, UnitKey],
     ) -> FrozenOrderedDict[Unit, UnitKey]:
         static = FrozenOrderedDict.of(fingerprints)
         if not self.declared:
@@ -919,7 +961,9 @@ def _analyzer_scopes(
 
 
 def _covering(
-    wanted: OrderedSet[Unit], *, reach: Reach
+    wanted: OrderedSet[Unit],
+    *,
+    reach: Reach,
 ) -> Iterator[tuple[Unit, FrozenList[Unit]]]:
     if not (
         composed := FrozenList(
@@ -1041,7 +1085,9 @@ def keyed_units(
 
 
 def execution_required(
-    check: Check, *, enforced: OrderedSet[RunnerProfile]
+    check: Check,
+    *,
+    enforced: OrderedSet[RunnerProfile],
 ) -> AlwaysRuns | None:
     if check.execution is None:
         return AlwaysRuns(execution=MissingProfile())

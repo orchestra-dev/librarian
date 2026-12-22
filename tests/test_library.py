@@ -238,7 +238,8 @@ def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
 
 
 def _under(
-    keys: Keys, text: str
+    keys: Keys,
+    text: str,
 ) -> Under | InvalidPath | Untracked | NotADirectory:
     match parse_path(text):
         case RepoPath() as path:

@@ -30,7 +30,8 @@ class _Run:
     @overload
     @staticmethod
     def _run[T, E](
-        found: Effect[T, E, _RuntimeServices], /
+        found: Effect[T, E, _RuntimeServices],
+        /,
     ) -> Result[T, E]: ...
 
     @staticmethod

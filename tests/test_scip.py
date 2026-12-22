@@ -72,7 +72,8 @@ def encoded(sources: OrderedMapping[str, str]) -> OrderedMapping[str, bytes]:
 
 
 def named_graph(
-    tmp_path: Path, sources: OrderedMapping[str, str] = ORIGINAL
+    tmp_path: Path,
+    sources: OrderedMapping[str, str] = ORIGINAL,
 ) -> GraphStore:
     graph = GraphStore.open(tmp_path / "graph.db")
     _ = stored(graph, encoded(sources))
@@ -103,7 +104,8 @@ def dependents(graph: GraphStore, symbol_id: SymbolId) -> OrderedSet[SymbolId]:
 
 
 def dependencies(
-    graph: GraphStore, symbol_id: SymbolId
+    graph: GraphStore,
+    symbol_id: SymbolId,
 ) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.dst for edge in graph.edges_from(symbol_id))
 
@@ -119,7 +121,8 @@ def named(graph: GraphStore, *paths: str) -> OrderedSet[str]:
 
 
 def users(
-    found: OrderedSequence[Edge], symbol_id: SymbolId
+    found: OrderedSequence[Edge],
+    symbol_id: SymbolId,
 ) -> OrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.src for edge in found if edge.dst == symbol_id)
 

@@ -82,12 +82,20 @@ class _Directory:
         old, new = FrozenOrderedSet(before), FrozenOrderedSet(after)
         removed = grouped(old - new, by=_partition)
         added = grouped(new - old, by=_partition)
+
         def updated_bucket(name: str) -> Object:
             previous = self.bucket(store, name=name)
-            contents = regrouped(previous, removed=removed.get(name, ()), added=added.get(name, ()))
+            contents = regrouped(
+                previous,
+                removed=removed.get(name, ()),
+                added=added.get(name, ()),
+            )
             return Object.encoded(contents, codec=LINKS)
 
-        nodes = FrozenOrderedDict((name, updated_bucket(name)) for name in removed.keys() | added.keys())
+        nodes = FrozenOrderedDict(
+            (name, updated_bucket(name))
+            for name in removed.keys() | added.keys()
+        )
         return _Changes(
             parts=self.parts
             | FrozenOrderedDict(
@@ -145,8 +153,7 @@ class _Graph:
         return (
             (
                 path,
-                known.get(path)
-                or restored(store, node, codec=FACTS),
+                known.get(path) or restored(store, node, codec=FACTS),
             )
             for path in paths
             if (node := self.facts.get(path)) is not None
@@ -171,7 +178,10 @@ class _Inputs:
 
     @classmethod
     def of(
-        cls, source: IndexDocuments, *, graph: _Graph
+        cls,
+        source: IndexDocuments,
+        *,
+        graph: _Graph,
     ) -> _Inputs | IndexContents:
         known = graph.document_paths()
         decoded = source.documents(
@@ -218,7 +228,10 @@ class _Inputs:
         )
 
     def load(
-        self, source: IndexDocuments, *, paths: OrderedSet[str]
+        self,
+        source: IndexDocuments,
+        *,
+        paths: OrderedSet[str],
     ) -> _Inputs:
         needed = (self.fingerprints.keys() & paths) - self.documents.keys()
         if not needed:
@@ -274,9 +287,7 @@ class _Previous:
     def answers(self, store: Store, *, path: str) -> _Saved:
         if not (node := self.graph.definitions.get(path)):
             return _Saved(links=FrozenOrderedDict(), values=FrozenOrderedDict())
-        links = FrozenOrderedDict(
-            restored(store, node, codec=DEFINITIONS)
-        )
+        links = FrozenOrderedDict(restored(store, node, codec=DEFINITIONS))
         return _Saved(
             links=links,
             values=FrozenOrderedDict(
@@ -308,7 +319,11 @@ class _File:
 
     @classmethod
     def of(
-        cls, source: Source, *, previous: _Saved, resolution: Resolution
+        cls,
+        source: Source,
+        *,
+        previous: _Saved,
+        resolution: Resolution,
     ) -> _File:
         queries = source.queries()
         return _file(
@@ -334,7 +349,10 @@ class _File:
 
 
 def _answer(
-    keys: OrderedSet[Query], *, previous: Answers | None, resolution: Resolution
+    keys: OrderedSet[Query],
+    *,
+    previous: Answers | None,
+    resolution: Resolution,
 ) -> Answers:
     if previous is not None and previous.reusable(
         keys, changed=resolution.changed
@@ -344,7 +362,10 @@ def _answer(
 
 
 def _file(
-    uses: OrderedSequence[Use], *, previous: _Saved, resolution: Resolution
+    uses: OrderedSequence[Use],
+    *,
+    previous: _Saved,
+    resolution: Resolution,
 ) -> _File:
     return _File(
         uses=FrozenList(uses),
@@ -364,7 +385,9 @@ def _file(
 
 
 def _reads(
-    path: str, *, answers: OrderedMapping[Owners, Answers]
+    path: str,
+    *,
+    answers: OrderedMapping[Owners, Answers],
 ) -> Iterator[tuple[str, str]]:
     return ((key, path) for node in answers.values() for key in node.reads)
 
@@ -405,7 +428,10 @@ class Analysis:
     recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
 
     def roots(
-        self, stamp: str, *, index: Object
+        self,
+        stamp: str,
+        *,
+        index: Object,
     ) -> Iterator[tuple[str, Object]]:
         yield f"indexes/1/{stamp}", index
         if self.graph is not None:
@@ -694,7 +720,10 @@ def _updated(
 
 
 def analyze(
-    store: Store, source: IndexDocuments, *, previous: str | None
+    store: Store,
+    source: IndexDocuments,
+    *,
+    previous: str | None,
 ) -> Analysis:
     graph = _Graph.load(store, stamp=previous)
     inputs = _Inputs.of(source, graph=graph)

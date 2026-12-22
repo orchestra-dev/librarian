@@ -111,7 +111,9 @@ def repo_digest(sources: OrderedMapping[str, bytes]) -> str:
 
 
 def recording_plan(
-    sources: OrderedMapping[str, bytes], *, project: str
+    sources: OrderedMapping[str, bytes],
+    *,
+    project: str,
 ) -> IndexPlan:
     def contents(names: OrderedSequence[str]) -> OrderedMapping[str, bytes]:
         return FrozenOrderedDict(

@@ -63,7 +63,10 @@ class Store(Protocol):
     def target(self, name: str) -> Digest | None: ...
     def read(self, key: Digest) -> bytes: ...
     def publish(
-        self, updates: Iterable[Update], *, objects: Iterable[Object]
+        self,
+        updates: Iterable[Update],
+        *,
+        objects: Iterable[Object],
     ) -> None: ...
 
 

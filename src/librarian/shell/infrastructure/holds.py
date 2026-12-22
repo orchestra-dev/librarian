@@ -261,7 +261,10 @@ def _holder(agent: Identity) -> str:
 
 
 def _holds(
-    db: Connection, *, sql: str, parameters: Parameters = ()
+    db: Connection,
+    *,
+    sql: str,
+    parameters: Parameters = (),
 ) -> Iterator[Held]:
     return (
         row.held
@@ -352,7 +355,10 @@ class HoldStore:
                     )
 
     def renew(
-        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+        self,
+        agent: AgentName,
+        *,
+        renewable: Callable[[Held], bool],
     ) -> int:
         now = self.clock()
         with transaction(self.path) as db:
@@ -370,7 +376,10 @@ class HoldStore:
             return len(extended)
 
     def release(
-        self, agent: AgentName, *, revise: Callable[[Held], Held | None]
+        self,
+        agent: AgentName,
+        *,
+        revise: Callable[[Held], Held | None],
     ) -> int:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())

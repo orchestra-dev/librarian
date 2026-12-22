@@ -236,7 +236,9 @@ def _entry(parent: Named, *, name: str) -> KeyPath:
 
 
 def _locked_under(
-    party: ThirdParty, *, environment: Environment
+    party: ThirdParty,
+    *,
+    environment: Environment,
 ) -> OrderedSequence[KeyPath]:
     match party.ecosystem:
         case Ecosystem.PYTHON if not environment.listing:
@@ -280,7 +282,10 @@ class _Lock:
         )
 
     def entries(
-        self, party: ThirdParty, *, environment: Environment
+        self,
+        party: ThirdParty,
+        *,
+        environment: Environment,
     ) -> OrderedSequence[KeyPath]:
         return FrozenList(
             key
@@ -390,7 +395,10 @@ def _transitive(
 
 
 def _lock(
-    path: RepoPath, *, ecosystem: Ecosystem, keys: SettingDigests
+    path: RepoPath,
+    *,
+    ecosystem: Ecosystem,
+    keys: SettingDigests,
 ) -> _Lock:
     return _Lock(
         path=path,

@@ -71,7 +71,9 @@ class RejectedReads:
 
 
 def _rejection(
-    key: UnitKey, *, rejected: OrderedSet[Key]
+    key: UnitKey,
+    *,
+    rejected: OrderedSet[Key],
 ) -> RejectedReads | None:
     return (
         RejectedReads(key=key)
@@ -151,7 +153,9 @@ class Explaining:
 
 
 def _support(
-    keyed: Keyed, *, snapshot: Snapshot
+    keyed: Keyed,
+    *,
+    snapshot: Snapshot,
 ) -> Iterator[tuple[Unit, Support]]:
     traces = read_traces(
         (read for read in keyed.digests if isinstance(read, Read)),
@@ -375,7 +379,8 @@ class SupportChanges:
 
 
 def _changes[K, V](
-    before: OrderedMapping[K, V], after: OrderedMapping[K, V]
+    before: OrderedMapping[K, V],
+    after: OrderedMapping[K, V],
 ) -> Iterator[tuple[K, InputChange[V]]]:
     yield from (
         (key, InputChange(before=left, after=right))
@@ -405,7 +410,8 @@ def _walks(supports: Iterable[Support]) -> OrderedMapping[Read, ReadEvidence]:
 
 
 def _reference_changes(
-    before: ReadEvidence | None, after: ReadEvidence | None
+    before: ReadEvidence | None,
+    after: ReadEvidence | None,
 ) -> ReferenceChanges | None:
     starts = InputChange(
         before=before.trace.starts if before is not None else None,
@@ -427,7 +433,8 @@ def _reference_changes(
 
 
 def _references(
-    before: Iterable[Support], after: Iterable[Support]
+    before: Iterable[Support],
+    after: Iterable[Support],
 ) -> Iterator[tuple[Read, ReferenceChanges]]:
     left, right = _walks(before), _walks(after)
     same = FrozenOrderedSet(
@@ -469,7 +476,8 @@ def _settings(
 
 
 def key_change(
-    before: CheckExplanation | None, after: CheckExplanation | None
+    before: CheckExplanation | None,
+    after: CheckExplanation | None,
 ) -> KeyChange:
     match before, after:
         case CheckExplanation(key=str() as left), CheckExplanation(
@@ -503,7 +511,8 @@ def _supports(
 
 
 def support_changes(
-    before: CheckExplanation | None, after: CheckExplanation | None
+    before: CheckExplanation | None,
+    after: CheckExplanation | None,
 ) -> SupportChanges | None:
     match _supports(before), _supports(after):
         case FrozenList() as left, FrozenList() as right:

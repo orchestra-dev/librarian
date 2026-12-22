@@ -222,7 +222,8 @@ class FileTree:
     nodes: FrozenOrderedDict[RepoPath, Directory | File]
 
     def directory(
-        self, path: RepoPath
+        self,
+        path: RepoPath,
     ) -> Directory | Untracked | NotADirectory:
         match self.nodes.get(path):
             case Directory() as found:
@@ -368,7 +369,9 @@ def _nodes(node: Directory | File) -> FrozenList[Directory | File]:
 
 
 def mounted_tree(
-    tracked: Iterable[str], *, mounted: Iterable[RepoPath]
+    tracked: Iterable[str],
+    *,
+    mounted: Iterable[RepoPath],
 ) -> FileTree | InvalidPath:
     match parse_paths(tracked):
         case InvalidPath() as invalid:

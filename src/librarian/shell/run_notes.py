@@ -166,7 +166,9 @@ def _run(
 
 
 def run_lines(
-    recording: Recording, *, noted_at: int
+    recording: Recording,
+    *,
+    noted_at: int,
 ) -> Iterator[tuple[str, str]]:
     yield from _run(
         module_name(recording.module), ran=recording.module, noted_at=noted_at

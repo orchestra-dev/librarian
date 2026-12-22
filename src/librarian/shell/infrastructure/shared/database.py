@@ -32,7 +32,11 @@ def transaction(path: Path) -> Generator[Connection]:
         yield db
 
 
-def selected[T](rows: Iterable[Iterable[object]], *, schema: TypeForm[T]) -> Result[T, Malformed]:
+def selected[T](
+    rows: Iterable[Iterable[object]],
+    *,
+    schema: TypeForm[T],
+) -> Result[T, Malformed]:
     row = next(iter(rows), None)
     return validated(row, schema)
 

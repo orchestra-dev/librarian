@@ -78,10 +78,20 @@ type TestStatus = (
 
 
 class StatusHook(Protocol):
-    def __call__(self, *, report: pytest.TestReport, config: pytest.Config) -> object: ...
+    def __call__(
+        self,
+        *,
+        report: pytest.TestReport,
+        config: pytest.Config,
+    ) -> object: ...
 
 
-def _category(hook: StatusHook, *, report: pytest.TestReport, config: pytest.Config) -> str:
+def _category(
+    hook: StatusHook,
+    *,
+    report: pytest.TestReport,
+    config: pytest.Config,
+) -> str:
     raw = hook(report=report, config=config)
     status = raised(validated(raw, TestStatus))
     if status is None:
@@ -135,7 +145,11 @@ class Results:
         self.reports = FrozenOrderedDict[str, FrozenList[Outcome | None]]()
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        category = _category(self.config.hook.pytest_report_teststatus, report=report, config=self.config)
+        category = _category(
+            self.config.hook.pytest_report_teststatus,
+            report=report,
+            config=self.config,
+        )
         if not category and report.passed and report.when != "call":
             return
         previous = self.reports.get(report.nodeid, FrozenList())
@@ -143,7 +157,9 @@ class Results:
         self.reports |= FrozenOrderedDict(((report.nodeid, reports),))
 
     def pytest_sessionfinish(
-        self, session: pytest.Session, exitstatus: int
+        self,
+        session: pytest.Session,
+        exitstatus: int,
     ) -> None:
         suite = Suite(
             cases=FrozenList(

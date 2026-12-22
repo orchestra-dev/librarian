@@ -39,7 +39,10 @@ class InProcessLaunch:
     log: CallLog = field(default_factory=CallLog)
 
     def opened(
-        self, start: Path, *, environment: EnvironmentVariables
+        self,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
     ) -> Librarian | None:
         found = Librarian.at(start, environment=environment)
         return self.wired(found) if found is not None else None

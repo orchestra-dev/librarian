@@ -104,7 +104,10 @@ def _lowered(frame: _Frame, *, low: int, at: int) -> _Frame:
 
 
 def _after(
-    members: OrderedSequence[int], *, state: _State, graph: _Graph
+    members: OrderedSequence[int],
+    *,
+    state: _State,
+    graph: _Graph,
 ) -> FrozenList[Key]:
     found = FrozenOrderedSet(
         digest
@@ -133,7 +136,11 @@ def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
 
 
 def _entered(
-    state: _State, *, node: int, below: _Frame | None, graph: _Graph
+    state: _State,
+    *,
+    node: int,
+    below: _Frame | None,
+    graph: _Graph,
 ) -> _State:
     index = state.entered
     return replace(

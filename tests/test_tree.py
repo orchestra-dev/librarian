@@ -80,7 +80,8 @@ def test_a_path_prints_and_parses_back(segments: Iterable[str]) -> None:
     )),
 )
 def test_a_segment_rejects_what_is_not_one_name(
-    text: str, fault: Fault
+    text: str,
+    fault: Fault,
 ) -> None:
     assert parse_segment(text) == InvalidSegment(text=text, fault=fault)
 
@@ -105,7 +106,8 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
     )),
 )
 def test_normalizing_drops_current_and_climbs_parent_segments(
-    text: str, path: str
+    text: str,
+    path: str,
 ) -> None:
     assert normalized(text) == path
 
@@ -154,7 +156,9 @@ def test_a_path_is_named_by_its_last_segment() -> None:
     )),
 )
 def test_the_classifier_assigns_each_role(
-    text: str, language: Language, role: Role
+    text: str,
+    language: Language,
+    role: Role,
 ) -> None:
     path = _path(text)
     assert classify(path) == File(path=path, language=language, role=role)

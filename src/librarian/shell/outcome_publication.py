@@ -151,7 +151,10 @@ def _open_head(remote: SnapshotRemote, *, number: int) -> Oid | None:
 
 
 def _closed(
-    remote: SnapshotRemote, *, number: int, state: type[ClosedPull | MergedPull]
+    remote: SnapshotRemote,
+    *,
+    number: int,
+    state: type[ClosedPull | MergedPull],
 ) -> bool:
     return isinstance(_pull(remote, number=number), state)
 
@@ -216,7 +219,10 @@ def _verified_plan(repository: Repository, path: Path) -> OutcomePlan:
 
 
 def _publish(
-    remote: SnapshotRemote, *, request: Publication, plan: SnapshotPlan
+    remote: SnapshotRemote,
+    *,
+    request: Publication,
+    plan: SnapshotPlan,
 ) -> bool:
     if isinstance(request, PullPublication):
         return publish_pr(
@@ -245,7 +251,9 @@ def _publish(
 
 
 def _promotion(
-    remote: SnapshotRemote, *, request: Publication
+    remote: SnapshotRemote,
+    *,
+    request: Publication,
 ) -> Promotion | None:
     match request:
         case PromotedPublication(number=number, merge_plan=path):

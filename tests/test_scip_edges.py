@@ -23,7 +23,11 @@ IMPORT: Final = 2
 
 
 def occurrence(
-    symbol: str, line: int, start: int, end: int, roles: int = 0
+    symbol: str,
+    line: int,
+    start: int,
+    end: int,
+    roles: int = 0,
 ) -> bytes:
     return (
         field_bytes(

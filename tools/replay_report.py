@@ -153,7 +153,11 @@ def _problems(
 
 
 def _suites(
-    full: Suite, *, repeated: Suite | None, inventory: Suite | None, ran: Suite
+    full: Suite,
+    *,
+    repeated: Suite | None,
+    inventory: Suite | None,
+    ran: Suite,
 ) -> Iterator[tuple[str, Suite]]:
     yield "fresh", full
     if repeated is not None:
@@ -351,7 +355,9 @@ def options(arguments: Iterable[str]) -> Options | None:
 
 
 def suite_files(
-    tree: FileTree, *, collection: PytestDiscovery = DEFAULT_DISCOVERY
+    tree: FileTree,
+    *,
+    collection: PytestDiscovery = DEFAULT_DISCOVERY,
 ) -> OrderedSequence[File]:
     return FrozenList(
         node

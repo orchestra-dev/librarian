@@ -310,7 +310,9 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
 
 
 def _declared(
-    snapshot: Snapshot, *, reads: ConfigReads
+    snapshot: Snapshot,
+    *,
+    reads: ConfigReads,
 ) -> Snapshot | Misdeclared:
     match read_declarations(reads.value(PYPROJECT_PATH)):
         case Misdeclared() as wrong:
@@ -321,7 +323,10 @@ def _declared(
 
 
 def _diff(
-    path: str, *, old: bytes | None, new: bytes | None
+    path: str,
+    *,
+    old: bytes | None,
+    new: bytes | None,
 ) -> FrozenList[Change]:
     return _proposed(path, old=old, new=new).changes
 
@@ -346,7 +351,10 @@ class Worktree(Protocol):
     def read(self, path: str) -> bytes | None: ...
 
     def read_revision(
-        self, path: str, *, revision: str = "HEAD"
+        self,
+        path: str,
+        *,
+        revision: str = "HEAD",
     ) -> bytes | None: ...
 
     def read_staged(self, path: str) -> bytes | None: ...
@@ -356,7 +364,9 @@ class Worktree(Protocol):
     def status(self) -> WorktreeStatus: ...
 
     def tracked_files(
-        self, *, status: WorktreeStatus | None = None
+        self,
+        *,
+        status: WorktreeStatus | None = None,
     ) -> FrozenList[str]: ...
 
     def contents(self, paths: Iterable[str]) -> OrderedMapping[str, bytes]: ...
@@ -364,11 +374,16 @@ class Worktree(Protocol):
     def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]: ...
 
     def tree(
-        self, *, mounted: Iterable[RepoPath]
+        self,
+        *,
+        mounted: Iterable[RepoPath],
     ) -> FileTree | InvalidPath: ...
 
     def digests(
-        self, tree: FileTree, *, status: WorktreeStatus
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
     ) -> OrderedMapping[RepoPath, FileDigest]: ...
 
     def digest(self, path: str) -> Digest | None: ...
@@ -380,7 +395,8 @@ class Worktree(Protocol):
     def changed_paths(self, base: str) -> OrderedSequence[str]: ...
 
     def changed_since(
-        self, commit: str | None
+        self,
+        commit: str | None,
     ) -> OrderedSequence[str] | None: ...
 
 
@@ -396,7 +412,8 @@ class OutcomeStore(Protocol):
     def rejected_reads(self, keys: Iterable[Key]) -> OrderedSet[Key]: ...
 
     def noted(
-        self, keys: Iterable[Key]
+        self,
+        keys: Iterable[Key],
     ) -> OrderedMapping[Key, Noted | None]: ...
 
 
@@ -415,11 +432,17 @@ class Holds(Protocol):
     ) -> ClaimResult: ...
 
     def renew(
-        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+        self,
+        agent: AgentName,
+        *,
+        renewable: Callable[[Held], bool],
     ) -> int: ...
 
     def release(
-        self, agent: AgentName, *, revise: Callable[[Held], Held | None]
+        self,
+        agent: AgentName,
+        *,
+        revise: Callable[[Held], Held | None],
     ) -> int: ...
 
     def holds_for(self, agent: AgentName) -> OrderedSequence[Held]: ...
@@ -444,21 +467,31 @@ class GraphRead(Protocol):
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
     def source_imports(
-        self, targets: OrderedSet[str]
+        self,
+        targets: OrderedSet[str],
     ) -> Iterable[ImportedPath]: ...
 
     def changed_rows(
-        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+        self,
+        paths: OrderedSet[RepoPath],
+        *,
+        packages: PackageGraph,
     ) -> ChangedRows: ...
 
 
 class SymbolGraph(Protocol):
     def load_index(
-        self, stamp: str, *, contents: Callable[[], IndexInput]
+        self,
+        stamp: str,
+        *,
+        contents: Callable[[], IndexInput],
     ) -> bool: ...
 
     def stale(
-        self, present: OrderedMapping[str, FileStat], *, status: WorktreeStatus
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus,
     ) -> OrderedMapping[str, FileStat]: ...
 
     def store(
@@ -471,7 +504,8 @@ class SymbolGraph(Protocol):
     ) -> SyncReport: ...
 
     def symbols_by_id(
-        self, symbol_ids: Iterable[SymbolId]
+        self,
+        symbol_ids: Iterable[SymbolId],
     ) -> OrderedMapping[SymbolId, Symbol]: ...
 
     def stored_symbols(self) -> OrderedSequence[Symbol]: ...
@@ -491,21 +525,33 @@ class SymbolGraph(Protocol):
     def synced(self) -> resync.Synced: ...
 
     def edges_to(
-        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol_id: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> OrderedSequence[Edge]: ...
 
     def edges_from(
-        self, symbol_id: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol_id: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> OrderedSequence[Edge]: ...
 
     def record(
-        self, run: str, /, *, recordings: Iterable[Recording]
+        self,
+        run: str,
+        /,
+        *,
+        recordings: Iterable[Recording],
     ) -> None: ...
 
     def shared_of(self, run: str | RepoPath, /) -> FrozenList[Recording]: ...
 
     def recorded_tests(
-        self, symbol_ids: Iterable[SymbolId], /
+        self,
+        symbol_ids: Iterable[SymbolId],
+        /,
     ) -> OrderedSequence[RecordedTest]: ...
 
 
@@ -537,7 +583,11 @@ class Tree(Protocol):
     ) -> AbstractContextManager[TreeSync | EnvironmentFailed]: ...
 
     def run(
-        self, snapshot: Snapshot, /, *, profile: PytestProfile
+        self,
+        snapshot: Snapshot,
+        /,
+        *,
+        profile: PytestProfile,
     ) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
     def pytest(
@@ -619,7 +669,9 @@ def _start(code: Code, *, path: RepoPath) -> Start:
 
 
 def _starts(
-    codes: Iterable[Code], *, sources: OrderedMapping[str, RepoPath]
+    codes: Iterable[Code],
+    *,
+    sources: OrderedMapping[str, RepoPath],
 ) -> OrderedSet[Start]:
     return FrozenOrderedSet(
         _start(code, path=path)
@@ -690,7 +742,10 @@ class Discovery(Enum):
 
 
 def _unindexed(
-    snapshot: Snapshot, *, plan: IndexPlan, view: IndexView
+    snapshot: Snapshot,
+    *,
+    plan: IndexPlan,
+    view: IndexView,
 ) -> NoIndex | IndexerMissing | IndexBehind | None:
     built = view.built
     if built is not None and (
@@ -780,7 +835,10 @@ class _Sources:
         return mounted_tree(self.reads.tracked, mounted=self.index.mounted())
 
     def digests(
-        self, tree: FileTree, *, status: WorktreeStatus
+        self,
+        tree: FileTree,
+        *,
+        status: WorktreeStatus,
     ) -> OrderedMapping[RepoPath, FileDigest]:
         tracked = self.checkout.digests(tree, status=status)
         paths = FrozenList(self.index.mounted())
@@ -812,7 +870,10 @@ class _Sources:
         return parsed == digest.content
 
     def changed(
-        self, snapshot: Snapshot, *, collection: PytestDiscovery
+        self,
+        snapshot: Snapshot,
+        *,
+        collection: PytestDiscovery,
     ) -> GraphChanged | None:
         root = self.graph.root
         if root.index is None:
@@ -937,7 +998,10 @@ class Librarian:
         )
 
     def _contents(
-        self, paths: OrderedSequence[str], *, mounted: InstalledFiles
+        self,
+        paths: OrderedSequence[str],
+        *,
+        mounted: InstalledFiles,
     ) -> FrozenOrderedDict[str, bytes]:
         return mounted.contents(paths) | self.checkout.contents(
             FrozenList(path for path in paths if path not in mounted.files)
@@ -1008,7 +1072,8 @@ class Librarian:
                 return problem
 
     def resolve(
-        self, symbols: Iterable[SymbolId]
+        self,
+        symbols: Iterable[SymbolId],
     ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
         match self._snapshot():
             case Snapshot() as snapshot:
@@ -1017,7 +1082,11 @@ class Librarian:
                 return problem
 
     def _held(
-        self, agent: Identity, *, terms: Terms, opened: Opened
+        self,
+        agent: Identity,
+        *,
+        terms: Terms,
+        opened: Opened,
     ) -> ClaimResult:
         name = name_of(agent)
 
@@ -1035,7 +1104,10 @@ class Librarian:
         return replace(result, unlinked=opened.unlinked)
 
     def _tested(
-        self, result: ClaimResult, *, snapshot: Snapshot
+        self,
+        result: ClaimResult,
+        *,
+        snapshot: Snapshot,
     ) -> ClaimResult:
         writes = granted_writes(result.granted, snapshot=snapshot)
         if not writes:
@@ -1096,7 +1168,10 @@ class Librarian:
         return self.holds.renew(agent, renewable=renewable)
 
     def release(
-        self, agent: AgentName, *, symbols: Iterable[SymbolId] = ()
+        self,
+        agent: AgentName,
+        *,
+        symbols: Iterable[SymbolId] = (),
     ) -> int:
         selected = FrozenOrderedSet(symbols)
         if not selected:
@@ -1142,17 +1217,26 @@ class Librarian:
         return self.holds.notices(agent)
 
     def dependents(
-        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
         return FrozenList(self._current().edges_to(symbol, kinds=kinds))
 
     def dependencies(
-        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None = None
+        self,
+        symbol: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None = None,
     ) -> FrozenList[Edge]:
         return FrozenList(self._current().edges_from(symbol, kinds=kinds))
 
     def _test_candidates(
-        self, symbols: OrderedSequence[Symbol], *, inventory: TestInventory
+        self,
+        symbols: OrderedSequence[Symbol],
+        *,
+        inventory: TestInventory,
     ) -> FrozenOrderedSet[SymbolId]:
         checkout = self.checkout
         files = (
@@ -1590,7 +1674,11 @@ class Librarian:
         )
 
     def _committable(
-        self, author: AgentName, *, owner: Owner, change: Proposed
+        self,
+        author: AgentName,
+        *,
+        owner: Owner,
+        change: Proposed,
     ) -> ClaimResult:
         if not change.edits:
             return _NOTHING
@@ -1608,7 +1696,11 @@ class Librarian:
                 return replace(checked, unlinked=opened.unlinked)
 
     def _check_edit(
-        self, request: WriteRequest, *, path: str, current: bytes | None
+        self,
+        request: WriteRequest,
+        *,
+        path: str,
+        current: bytes | None,
     ) -> Decision | None:
         match new_content(
             request.tool, tool_input=request.tool_input, current=current
@@ -1718,7 +1810,10 @@ class Librarian:
         )
 
     def _committed_changes(
-        self, base: str, *, paths: Iterable[str]
+        self,
+        base: str,
+        *,
+        paths: Iterable[str],
     ) -> Iterator[Change]:
         checkout = self.checkout
         for path in paths:
@@ -1794,7 +1889,10 @@ class Librarian:
                 )
 
     def codemap(
-        self, base: str | None = None, *, inventory: str = DEFAULT_INVENTORY
+        self,
+        base: str | None = None,
+        *,
+        inventory: str = DEFAULT_INVENTORY,
     ) -> CodeMap | NoMergeBase:
         match self._changes_since(base):
             case NoMergeBase() as unrelated:
@@ -1852,7 +1950,9 @@ class Librarian:
 
 
 def collection_snapshot(
-    checkout: Worktree, *, expected: Snapshot | None = None
+    checkout: Worktree,
+    *,
+    expected: Snapshot | None = None,
 ) -> Digest | None:
     status = checkout.status()
     paths = parse_paths(checkout.tracked_files(status=status))
@@ -1921,7 +2021,10 @@ def saved_inventory(
 
 
 def record_collection(
-    librarian: Librarian, inventory: RunnerInventory, *, name: str
+    librarian: Librarian,
+    inventory: RunnerInventory,
+    *,
+    name: str,
 ) -> None:
     path = _inventory_file(librarian.inventory_path, name=name)
     if path is None:
@@ -2071,7 +2174,9 @@ def _index_stale(
 
 
 def _sources(
-    checkout: Worktree, *, codes: Iterable[Code]
+    checkout: Worktree,
+    *,
+    codes: Iterable[Code],
 ) -> Iterator[tuple[str, RepoPath]]:
     tracked = FrozenOrderedSet(
         graphed(checkout.tracked_files(status=checkout.status()))
@@ -2087,7 +2192,10 @@ def _sources(
 
 
 def _datum(
-    checkout: Worktree, *, tracked: OrderedSet[str], filename: Path
+    checkout: Worktree,
+    *,
+    tracked: OrderedSet[str],
+    filename: Path,
 ) -> RepoPath | None:
     relative = checkout.relative(filename)
     if relative is None or relative not in tracked:
@@ -2102,7 +2210,9 @@ def _datum(
 
 
 def _data(
-    checkout: Worktree, *, opened: Iterable[Path]
+    checkout: Worktree,
+    *,
+    opened: Iterable[Path],
 ) -> Iterator[tuple[Path, RepoPath]]:
     tracked = FrozenOrderedSet(checkout.tracked_files(status=checkout.status()))
     for filename in FrozenOrderedSet(opened):
@@ -2111,7 +2221,9 @@ def _data(
 
 
 def _ran(
-    codes: Iterable[Code], *, found: Recorded
+    codes: Iterable[Code],
+    *,
+    found: Recorded,
 ) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
         ran_by(found.started, starts=_starts(codes, sources=found.sources))
@@ -2119,7 +2231,9 @@ def _ran(
 
 
 def _data_opened(
-    opened: Iterable[Path], *, found: Recorded
+    opened: Iterable[Path],
+    *,
+    found: Recorded,
 ) -> Iterator[RepoPath]:
     for name in opened:
         if datum := found.data.get(name):
@@ -2127,7 +2241,10 @@ def _data_opened(
 
 
 def _case(
-    run: CaseRun, *, path: RepoPath, found: Recorded
+    run: CaseRun,
+    *,
+    path: RepoPath,
+    found: Recorded,
 ) -> CaseRecording | UnparsableTest | UnknownTest:
     match parse_qualname(run.test):
         case QualName() as qualname:
@@ -2150,7 +2267,10 @@ def _case(
 
 
 def _module(
-    run: ModuleRun | None, *, path: RepoPath, found: Recorded
+    run: ModuleRun | None,
+    *,
+    path: RepoPath,
+    found: Recorded,
 ) -> ModuleRecording | UnknownModule:
     match run, found.symbols.get(SymbolId(path=path, qualname=TOPLEVEL)):
         case (None, _) | (_, None):
@@ -2167,7 +2287,11 @@ def _module(
 
 
 def _recording(
-    librarian: Librarian, *, test: Path, runs: SessionRuns, found: Recorded
+    librarian: Librarian,
+    *,
+    test: Path,
+    runs: SessionRuns,
+    found: Recorded,
 ) -> FrozenList[Recording | Unrecorded]:
     checkout = librarian.checkout
     relative = checkout.relative(test)

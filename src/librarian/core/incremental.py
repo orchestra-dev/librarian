@@ -232,7 +232,10 @@ def known_columns(
 
 
 def covers_inputs(
-    recorded: IndexInfo, *, plan: IndexPlan, taken: BuildSources
+    recorded: IndexInfo,
+    *,
+    plan: IndexPlan,
+    taken: BuildSources,
 ) -> bool:
     files = FrozenOrderedDict(
         (path, FileDigest(content=blob_id(data), mode=Mode.REGULAR))
@@ -246,7 +249,9 @@ def covers_inputs(
 
 
 def _sources(
-    files: OrderedSequence[PythonSourcePath], *, taken: BuildSources
+    files: OrderedSequence[PythonSourcePath],
+    *,
+    taken: BuildSources,
 ) -> Iterator[tuple[str, bytes]]:
     return (
         (str(name), source)
@@ -256,7 +261,10 @@ def _sources(
 
 
 def revision(
-    *, taken: BuildSources, plan: IndexPlan, context: Digest
+    *,
+    taken: BuildSources,
+    plan: IndexPlan,
+    context: Digest,
 ) -> IndexRevision:
     return IndexRevision(
         context=context,
@@ -271,7 +279,10 @@ def revision(
 
 
 def _changed(
-    path: str, *, taken: BuildSources, known: OrderedMapping[str, SnapshotRef]
+    path: str,
+    *,
+    taken: BuildSources,
+    known: OrderedMapping[str, SnapshotRef],
 ) -> bool:
     before = known.get(path)
     source = taken.sources.get(path)
@@ -283,7 +294,10 @@ def _changed(
 
 
 def narrowed(
-    plan: IndexPlan, *, taken: BuildSources, recorded: IndexManifest
+    plan: IndexPlan,
+    *,
+    taken: BuildSources,
+    recorded: IndexManifest,
 ) -> IndexPlan | None:
     basis = recorded.revision
     if (
@@ -350,7 +364,10 @@ def _valid(item: EncodedDocument, *, source: bytes) -> bool:
 
 
 def _matches(
-    partial: _Parts, *, original: _Parts, changed: OrderedMapping[str, bytes]
+    partial: _Parts,
+    *,
+    original: _Parts,
+    changed: OrderedMapping[str, bytes],
 ) -> bool:
     return all(
         path in partial.documents and path in original.documents

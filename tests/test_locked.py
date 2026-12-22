@@ -203,7 +203,9 @@ def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
 
 
 def _snapshot(
-    locks: OrderedMapping[str, str], *, environment: Environment = INSTALLED
+    locks: OrderedMapping[str, str],
+    *,
+    environment: Environment = INSTALLED,
 ) -> Snapshot:
     return Snapshot(
         tree=TREE,
@@ -246,7 +248,9 @@ def _symbol_locked(text: str) -> Locked:
 
 
 def _selected(
-    path: str, *, environment: Environment = INSTALLED
+    path: str,
+    *,
+    environment: Environment = INSTALLED,
 ) -> OrderedSet[str]:
     snapshot = _snapshot(LOCKFILES, environment=environment)
     found = select(_locked(path), tree=snapshot.tree, graph=snapshot.graph)

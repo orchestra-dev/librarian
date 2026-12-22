@@ -110,7 +110,11 @@ def _absent(keyed: Keyed, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
 
 
 def prepare(
-    units: Iterable[Unit], *, snapshot: Snapshot, root: Path, directory: Path
+    units: Iterable[Unit],
+    *,
+    snapshot: Snapshot,
+    root: Path,
+    directory: Path,
 ) -> PytestAudit:
     session = token_hex(16)
     trail = directory.absolute() / f"librarian-reads-{session}.json"
@@ -186,7 +190,11 @@ class _Evidence:
     blocked: FrozenOrderedDict[Unit, AlwaysRuns]
 
     def test(
-        self, unit: Unit, *, identity: SymbolId, key: UnitKey
+        self,
+        unit: Unit,
+        *,
+        identity: SymbolId,
+        key: UnitKey,
     ) -> AuditedUnit:
         inputs = self.keyed.plan.found.get(unit)
         if not isinstance(key, str) or not isinstance(inputs, FrozenList):
@@ -272,7 +280,10 @@ def assess(
 
 
 def publish(
-    result: AuditResult, *, store: OutcomeStore, commit: Commit
+    result: AuditResult,
+    *,
+    store: OutcomeStore,
+    commit: Commit,
 ) -> None:
     store.reject_reads(
         unit.key

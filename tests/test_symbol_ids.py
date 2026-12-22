@@ -59,7 +59,8 @@ def _id(segments: Iterable[str], names: Iterable[str]) -> SymbolId:
 @example(FrozenList(("a.py",)), FrozenList((":b",)))
 @example(FrozenList(("a.py",)), FrozenList())
 def test_a_symbol_id_prints_and_parses_back(
-    segments: Iterable[str], names: Iterable[str]
+    segments: Iterable[str],
+    names: Iterable[str],
 ) -> None:
     found = _id(segments, names)
     assert parse_symbol_id(str(found)) == found

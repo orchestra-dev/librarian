@@ -226,7 +226,10 @@ def _fixture_decorator(function: Node) -> Node | None:
 
 
 def _definitions(
-    root: Node, *, kind: str, named: OrderedMapping[Position, Function | Class]
+    root: Node,
+    *,
+    kind: str,
+    named: OrderedMapping[Position, Function | Class],
 ) -> Iterator[tuple[Node, Symbol]]:
     return (
         (node, found)
@@ -237,7 +240,9 @@ def _definitions(
 
 
 def _named(
-    node: Node, *, named: OrderedMapping[Position, Function | Class]
+    node: Node,
+    *,
+    named: OrderedMapping[Position, Function | Class],
 ) -> Symbol | None:
     name = node.child_by_field_name("name")
     return named.get(start_of(name)) if name is not None else None
@@ -345,7 +350,10 @@ def _applied(
 
 
 def _class_requests(
-    node: Node, *, scope: SymbolId, declared: OrderedSequence[Declared]
+    node: Node,
+    *,
+    scope: SymbolId,
+    declared: OrderedSequence[Declared],
 ) -> Iterator[FixtureRequest]:
     parents = node.child_by_field_name("superclasses")
     if parents is not None:
@@ -509,7 +517,10 @@ def _plugins(
 
 
 def _loaded(
-    path: RepoPath, *, plugins: Plugins, seen: OrderedSet[RepoPath] = NO_PLUGINS
+    path: RepoPath,
+    *,
+    plugins: Plugins,
+    seen: OrderedSet[RepoPath] = NO_PLUGINS,
 ) -> Iterator[RepoPath]:
     if path in seen:
         return
@@ -521,7 +532,10 @@ def _loaded(
 
 
 def _modules(
-    path: RepoPath, *, tree: FileTree, plugins: Plugins
+    path: RepoPath,
+    *,
+    tree: FileTree,
+    plugins: Plugins,
 ) -> Iterator[SymbolId]:
     file = tree.file(path)
     local = (
@@ -554,7 +568,10 @@ class _Scopes:
     modules: FrozenOrderedDict[RepoPath, FrozenOrderedSet[SymbolId]]
 
     def uses(
-        self, source: SymbolId, *, names: OrderedSet[str]
+        self,
+        source: SymbolId,
+        *,
+        names: OrderedSet[str],
     ) -> Iterator[Edge]:
         classes = FrozenOrderedSet(
             _classes(_parent(source), parents=self.parents)

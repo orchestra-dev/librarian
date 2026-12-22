@@ -209,8 +209,7 @@ def project(
     session = without_names(snapshot)
     graph = session.graph
     terms = FrozenList(
-        Object.encoded(term, codec=DEFINITION)
-        for term in definitions(graph)
+        Object.encoded(term, codec=DEFINITION) for term in definitions(graph)
     )
     analysis = Analysis(
         source=source,

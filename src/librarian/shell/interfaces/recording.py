@@ -163,7 +163,8 @@ class Recorder:
         return found if found is not None else EMPTY
 
     def collect(
-        self, collector: pytest.Collector
+        self,
+        collector: pytest.Collector,
     ) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
         match collector:
             case pytest.Module(path=path):
@@ -175,7 +176,8 @@ class Recorder:
                 return (yield)
 
     def set_up(
-        self, fixturedef: pytest.FixtureDef[object]
+        self,
+        fixturedef: pytest.FixtureDef[object],
     ) -> Generator[None, object, object]:
         before = len(self._codes())
         found = yield
@@ -254,7 +256,8 @@ def pytest_make_collect_report(
 
 @pytest.hookimpl(wrapper=True)
 def pytest_fixture_setup(
-    fixturedef: pytest.FixtureDef[object], request: pytest.FixtureRequest
+    fixturedef: pytest.FixtureDef[object],
+    request: pytest.FixtureRequest,
 ) -> Generator[None, object, object]:
     match request.config.stash.get(RECORDER, None):
         case None:
@@ -283,7 +286,8 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
 
 
 def pytest_terminal_summary(
-    terminalreporter: pytest.TerminalReporter, config: pytest.Config
+    terminalreporter: pytest.TerminalReporter,
+    config: pytest.Config,
 ) -> None:
     match config.stash.get(RECORDER, None):
         case None:

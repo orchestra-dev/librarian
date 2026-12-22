@@ -100,7 +100,9 @@ class Ledger:
             )
             if previous := self.latest():
                 return previous if previous == proof else Refused.SUPERSEDED
-            raised(proof >> write(RECEIPT, mode="replace") >> self.receipt > run)
+            raised(
+                proof >> write(RECEIPT, mode="replace") >> self.receipt > run
+            )
         return proof
 
     def _current(self) -> str | None:

@@ -264,7 +264,8 @@ class Application(Protocol):
     def checkout(self) -> Paths: ...
 
     def resolve(
-        self, symbols: Iterable[SymbolId]
+        self,
+        symbols: Iterable[SymbolId],
     ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
@@ -272,7 +273,10 @@ class Application(Protocol):
     def renew(self, agent: AgentName) -> int: ...
 
     def release(
-        self, agent: AgentName, *, symbols: Iterable[SymbolId]
+        self,
+        agent: AgentName,
+        *,
+        symbols: Iterable[SymbolId],
     ) -> int: ...
 
     def held(self, agent: AgentName) -> OrderedSequence[Held]: ...
@@ -284,25 +288,41 @@ class Application(Protocol):
     def symbols(self, path: str) -> FrozenList[Symbol]: ...
 
     def dependents(
-        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
+        self,
+        symbol: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None,
     ) -> FrozenList[Edge]: ...
 
     def dependencies(
-        self, symbol: SymbolId, *, kinds: Iterable[EdgeKind] | None
+        self,
+        symbol: SymbolId,
+        *,
+        kinds: Iterable[EdgeKind] | None,
     ) -> FrozenList[Edge]: ...
 
     def impact(
-        self, symbols: Iterable[SymbolId], *, depth: int | None, inventory: str
+        self,
+        symbols: Iterable[SymbolId],
+        *,
+        depth: int | None,
+        inventory: str,
     ) -> Impact: ...
 
     def diff(self, path: str) -> FrozenList[Change]: ...
 
     def gate(
-        self, committer: Identity, *, notify: Notification
+        self,
+        committer: Identity,
+        *,
+        notify: Notification,
     ) -> Decision: ...
 
     def codemap(
-        self, base: str | None, *, inventory: str
+        self,
+        base: str | None,
+        *,
+        inventory: str,
     ) -> CodeMap | NoMergeBase: ...
 
 
@@ -354,7 +374,8 @@ class Acting:
         return name_of(self.agent)
 
     def resolve(
-        self, symbols: Iterable[str]
+        self,
+        symbols: Iterable[str],
     ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
         return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
 
@@ -397,7 +418,8 @@ class Tools:
                 return self.callers.caller(tool_use)
 
     def _repository(
-        self, caller: Caller | None
+        self,
+        caller: Caller | None,
     ) -> Application | OutsideRepository:
         folder = Path(caller.cwd) if caller is not None else self.start
         folders = FrozenOrderedSet((folder, self.start))
@@ -423,7 +445,10 @@ class Tools:
                 raise MissingAgentError
 
     def _answer[T](
-        self, context: Context | None, *, answer: Callable[[Application], T]
+        self,
+        context: Context | None,
+        *,
+        answer: Callable[[Application], T],
     ) -> T | OutsideRepository:
         match self._repository(self._caller(context)):
             case OutsideRepository() as outside:
@@ -466,7 +491,10 @@ class Tools:
         )
 
     def renew(
-        self, agent: str | None = None, *, context: Context | None = None
+        self,
+        agent: str | None = None,
+        *,
+        context: Context | None = None,
     ) -> Renewed | OutsideRepository:
         def renew_for(acting: Acting) -> Renewed:
             return Renewed(renewed=acting.librarian.renew(acting.name))

@@ -173,7 +173,9 @@ def _ours(filename: str, *, roots: Iterable[str]) -> bool:
 
 
 def _caller(
-    frame: FrameType | None, *, roots: OrderedSequence[str]
+    frame: FrameType | None,
+    *,
+    roots: OrderedSequence[str],
 ) -> FrameType | None:
     match frame:
         case None:
@@ -439,7 +441,10 @@ def _data(data_file: Path) -> CoverageData:
 
 
 def _file_runs(
-    data: CoverageData, *, measured: str, functions: Iterable[Function]
+    data: CoverageData,
+    *,
+    measured: str,
+    functions: Iterable[Function],
 ) -> Iterator[tuple[str, SymbolId]]:
     return (
         (context, function.id)

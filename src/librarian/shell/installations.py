@@ -73,7 +73,9 @@ def installed(root: Path, *, listing: Iterable[str]) -> FrozenList[Installed]:
 
 @effect
 async def _installations(
-    root: Path, *, listing: Iterable[str]
+    root: Path,
+    *,
+    listing: Iterable[str],
 ) -> Ok[OrderedSequence[Installed]]:
     distributions = (
         metadata.PathDistribution(root / found) for found in listing

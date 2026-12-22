@@ -23,7 +23,10 @@ ROOT_ENV: Final = "LIBRARIAN_RECORDED_ROOT"
 
 
 def _store_runs(
-    runs: SessionRuns, *, librarian: Librarian, run: str
+    runs: SessionRuns,
+    *,
+    librarian: Librarian,
+    run: str,
 ) -> FrozenList[Unrecorded]:
     found = recorded(librarian, runs=runs)
     librarian.graph.record(run, recordings=found.recordings)
@@ -31,7 +34,10 @@ def _store_runs(
 
 
 def _store_and_share_runs(
-    runs: SessionRuns, *, librarian: Librarian, run: str
+    runs: SessionRuns,
+    *,
+    librarian: Librarian,
+    run: str,
 ) -> FrozenList[Unrecorded]:
     unrecorded = _store_runs(runs, librarian=librarian, run=run)
     share_run(librarian, run=run)

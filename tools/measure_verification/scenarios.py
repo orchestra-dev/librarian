@@ -77,7 +77,9 @@ def _changed(content: bytes, *, edit: Edit) -> bytes:
 
 
 def baseline(
-    sources: OrderedMapping[str, bytes], *, declaration: DataDeclaration
+    sources: OrderedMapping[str, bytes],
+    *,
+    declaration: DataDeclaration,
 ) -> OrderedMapping[str, bytes]:
     if declaration is DataDeclaration.DECLARED:
         return sources
@@ -131,7 +133,10 @@ def _path(edit: Edit) -> str:
 
 
 def _replacements(
-    root: Path, *, scenario: Scenario, sources: OrderedMapping[str, bytes]
+    root: Path,
+    *,
+    scenario: Scenario,
+    sources: OrderedMapping[str, bytes],
 ) -> OrderedMapping[str, bytes]:
     if scenario is Scenario.REVERT:
         reverted = FrozenOrderedSet(map(_path, EDITS.values()))

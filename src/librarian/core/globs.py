@@ -65,7 +65,10 @@ def _anchored(glob: str, *, base: str) -> FrozenList[str]:
 
 
 def _patterns(
-    glob: str, *, base: str, reading: Reading
+    glob: str,
+    *,
+    base: str,
+    reading: Reading,
 ) -> FrozenList[FrozenList[str]]:
     match reading:
         case Reading.WIDE if glob.startswith(NEGATION):

@@ -252,7 +252,10 @@ def overlaps(subject: Subject, *, other: Subject) -> bool:
 
 
 def _found(
-    selection: Selection, *, tree: FileTree, graph: Graph
+    selection: Selection,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> OrderedSet[Node]:
     match selection:
         case One(symbol=symbol):
@@ -285,7 +288,10 @@ def _written(write: Write, *, subject: Subject) -> Written:
 
 
 def _targets(
-    selection: Selection, *, tree: FileTree, graph: Graph
+    selection: Selection,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> FrozenOrderedSet[Subject]:
     nodes = _found(selection, tree=tree, graph=graph)
     return FrozenOrderedSet((
@@ -295,7 +301,10 @@ def _targets(
 
 
 def written(
-    claim: Claim, *, tree: FileTree, graph: Graph
+    claim: Claim,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> OrderedSet[Written]:
     return FrozenOrderedSet(
         _written(write, subject=subject)
@@ -313,7 +322,11 @@ def _path_of(subject: Subject) -> RepoPath:
 
 
 def touched(
-    claim: Claim, *, writes: OrderedSet[Written], tree: FileTree, graph: Graph
+    claim: Claim,
+    *,
+    writes: OrderedSet[Written],
+    tree: FileTree,
+    graph: Graph,
 ) -> OrderedSet[Written]:
     return FrozenOrderedSet(
         write
@@ -334,7 +347,9 @@ def _reaches(written: Aspect, *, read: Aspect) -> bool:
 
 
 def _touching(
-    *, writes: OrderedSet[Written], nodes: OrderedSet[Node]
+    *,
+    writes: OrderedSet[Written],
+    nodes: OrderedSet[Node],
 ) -> OrderedSet[Written]:
     files = FrozenOrderedSet(file.path for file in files_of(nodes))
     subjects = _subjects(nodes)
@@ -347,7 +362,10 @@ def _touching(
 
 
 def read_subjects(
-    claim: Claim, *, tree: FileTree, graph: Graph
+    claim: Claim,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> OrderedSet[Subject]:
     return FrozenOrderedSet(
         subject
@@ -357,7 +375,9 @@ def read_subjects(
 
 
 def _under_reads(
-    writes: OrderedSet[Written], *, reads: OrderedSet[Subject]
+    writes: OrderedSet[Written],
+    *,
+    reads: OrderedSet[Subject],
 ) -> OrderedSet[Subject]:
     return FrozenOrderedSet(
         write.subject
@@ -375,7 +395,10 @@ class ClaimSubjects:
 
 
 def claim_subjects(
-    claim: Claim, *, tree: FileTree, graph: Graph
+    claim: Claim,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> ClaimSubjects:
     return ClaimSubjects(
         writes=FrozenOrderedSet(written(claim, tree=tree, graph=graph)),
@@ -384,7 +407,11 @@ def claim_subjects(
 
 
 def _against(
-    claim: Claim, *, mine: ClaimSubjects, hold: Hold, theirs: ClaimSubjects
+    claim: Claim,
+    *,
+    mine: ClaimSubjects,
+    hold: Hold,
+    theirs: ClaimSubjects,
 ) -> FrozenList[Conflict]:
     both = (
         BothWrite(
@@ -679,7 +706,9 @@ def _flat(read: Read, *, snapshot: ReadScope) -> _FlatRead:
 
 
 def _setting_document(
-    setting: Setting, *, digest: Digest | None
+    setting: Setting,
+    *,
+    digest: Digest | None,
 ) -> _SettingDocument:
     return _SettingDocument(
         file=SettingFile(str(setting.file.path)),
@@ -723,7 +752,11 @@ class _Over:
 @final
 class _Walked:
     def __init__(
-        self, *, over: _Over, starts: OrderedSet[SymbolId], links: Links
+        self,
+        *,
+        over: _Over,
+        starts: OrderedSet[SymbolId],
+        links: Links,
     ) -> None:
         self.over = over
         self.starts = starts
@@ -731,7 +764,10 @@ class _Walked:
 
 
 def _lock_document(
-    setting: Setting, *, aspect: Aspect, graph: Graph
+    setting: Setting,
+    *,
+    aspect: Aspect,
+    graph: Graph,
 ) -> _SettingDocument:
     return _setting_document(
         setting,
@@ -785,7 +821,9 @@ def _own(
 
 
 def _walked(
-    reads: Iterable[Read], *, snapshot: ReadScope
+    reads: Iterable[Read],
+    *,
+    snapshot: ReadScope,
 ) -> OrderedMapping[Read, _Walked]:
     tree, graph = snapshot.tree, snapshot.graph
     rooted_reads = FrozenOrderedDict(
@@ -855,7 +893,10 @@ class _Traversal:
 
 
 def _traverse(
-    walks: OrderedSet[_Walked], *, over: _Over, snapshot: ReadScope
+    walks: OrderedSet[_Walked],
+    *,
+    over: _Over,
+    snapshot: ReadScope,
 ) -> _Traversal:
     starts = FrozenOrderedSet(start for each in walks for start in each.starts)
     edges = FrozenOrderedDict(reachable(starts, links=next(iter(walks)).links))
@@ -901,7 +942,10 @@ def _merkle(
 
 
 def _merkles(
-    walked: Iterable[_Walked], *, snapshot: ReadScope, previous: ReadVersions
+    walked: Iterable[_Walked],
+    *,
+    snapshot: ReadScope,
+    previous: ReadVersions,
 ) -> ReadVersions:
     by_over = group(FrozenList((each.over, each) for each in walked))
     return FrozenOrderedDict(
@@ -1013,7 +1057,10 @@ class ReadTrace:
 
 
 def _closure_facts(
-    walks: OrderedSet[_Walked], *, over: _Over, snapshot: Snapshot
+    walks: OrderedSet[_Walked],
+    *,
+    over: _Over,
+    snapshot: Snapshot,
 ) -> Iterator[tuple[_Walked, ReadTrace]]:
     found = _traverse(walks, over=over, snapshot=snapshot)
     facts = FrozenOrderedDict(
@@ -1070,7 +1117,9 @@ def _closure_facts(
 
 
 def read_facts(
-    reads: Iterable[Read], *, snapshot: Snapshot
+    reads: Iterable[Read],
+    *,
+    snapshot: Snapshot,
 ) -> OrderedMapping[Read, ReadFacts]:
     return FrozenOrderedDict(
         (read, trace.facts)
@@ -1079,7 +1128,9 @@ def read_facts(
 
 
 def read_traces(
-    reads: Iterable[Read], *, snapshot: Snapshot
+    reads: Iterable[Read],
+    *,
+    snapshot: Snapshot,
 ) -> OrderedMapping[Read, ReadTrace]:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
@@ -1127,7 +1178,10 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
         return _json(asdict(_unit_check(check)))
 
     def key(
-        unit: Unit, *, reads: OrderedSequence[Key], analyzers: AnalyzerInputs
+        unit: Unit,
+        *,
+        reads: OrderedSequence[Key],
+        analyzers: AnalyzerInputs,
     ) -> Key:
         subject = _json(_unit_subject(unit.subject))
         digests = _json(sorted(FrozenOrderedSet(reads)))
@@ -1157,7 +1211,10 @@ class VersionedReads:
 
 
 def versioned_reads(
-    reads: Iterable[Read], *, snapshot: ReadScope, previous: ReadVersions
+    reads: Iterable[Read],
+    *,
+    snapshot: ReadScope,
+    previous: ReadVersions,
 ) -> VersionedReads:
     unique = FrozenOrderedSet(reads)
     walked = _walked(unique, snapshot=snapshot)
@@ -1175,7 +1232,9 @@ def versioned_reads(
 
 
 def read_digests(
-    reads: Iterable[Read], *, snapshot: ReadScope
+    reads: Iterable[Read],
+    *,
+    snapshot: ReadScope,
 ) -> OrderedMapping[Read, Key]:
     return versioned_reads(
         reads, snapshot=snapshot, previous=NO_READ_VERSIONS
@@ -1183,7 +1242,9 @@ def read_digests(
 
 
 def digested[R](
-    reads: Iterable[R], *, digests: OrderedMapping[R, Key]
+    reads: Iterable[R],
+    *,
+    digests: OrderedMapping[R, Key],
 ) -> OrderedSequence[Key]:
     return FrozenList(
         digest for read in reads if (digest := digests.get(read)) is not None

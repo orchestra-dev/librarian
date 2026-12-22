@@ -136,7 +136,8 @@ EDGES: Final = (
 
 
 def _snapshot(
-    *edits: tuple[str, str], declarations: Declarations = DECLARED
+    *edits: tuple[str, str],
+    declarations: Declarations = DECLARED,
 ) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
     tree = file_tree(FrozenList(map(repo_path, texts)))
@@ -197,7 +198,8 @@ def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
 
 
 def _rekeyed(
-    *edits: tuple[str, str], declarations: Declarations = DECLARED
+    *edits: tuple[str, str],
+    declarations: Declarations = DECLARED,
 ) -> OrderedSequence[str]:
     before = _keys(_snapshot(declarations=declarations))
     after = _keys(_snapshot(*edits, declarations=declarations))

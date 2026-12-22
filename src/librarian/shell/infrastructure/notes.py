@@ -207,7 +207,10 @@ def outcome_scope(environment: EnvironmentVariables) -> OutcomeScope | None:
 
 
 def staged_tip(
-    repository: Repository, *, revision: Oid, environment: EnvironmentVariables
+    repository: Repository,
+    *,
+    revision: Oid,
+    environment: EnvironmentVariables,
 ) -> Oid | None:
     scope = outcome_scope(environment)
     if scope is None or not scope.writable:
@@ -249,7 +252,9 @@ def _remove_staging(repository: Repository, *, ref: str, staged: Oid) -> bool:
 
 
 def outcomes_at(
-    repository: Repository, *, environment: EnvironmentVariables
+    repository: Repository,
+    *,
+    environment: EnvironmentVariables,
 ) -> Outcomes:
     scope = outcome_scope(environment)
     if scope is None:
@@ -363,7 +368,8 @@ def _appended(
 
 
 def _same_outcome(
-    noted: OrderedSequence[WireObserved], value: WireObserved
+    noted: OrderedSequence[WireObserved],
+    value: WireObserved,
 ) -> bool:
     return any(
         each.observed.outcome == value.observed.outcome
@@ -382,7 +388,11 @@ class MovedNotesError(OSError):
 
 
 def _advanced(
-    repository: Repository, *, ref: str, at: Oid | None, to: Oid
+    repository: Repository,
+    *,
+    ref: str,
+    at: Oid | None,
+    to: Oid,
 ) -> None:
     with repository.transaction() as moving:
         moving.lock_ref(ref)
@@ -573,7 +583,10 @@ def _local_heads(repository: Repository) -> OrderedSet[Oid]:
 
 
 def _protected_trees(
-    repository: Repository, *, heads: OrderedSet[Oid], before: int
+    repository: Repository,
+    *,
+    heads: OrderedSet[Oid],
+    before: int,
 ) -> Iterator[Tree]:
     history = repository.walk(None)
     for head in heads:
@@ -584,7 +597,9 @@ def _protected_trees(
 
 
 def _versions(
-    path: RepoPath, *, trees: OrderedSequence[Tree]
+    path: RepoPath,
+    *,
+    trees: OrderedSequence[Tree],
 ) -> Iterator[bytes]:
     name = str(path)
     blobs = FrozenOrderedDict(
@@ -596,7 +611,11 @@ def _versions(
 
 
 def _pruned(
-    repository: Repository, *, tip: Oid, heads: OrderedSet[Oid], before: int
+    repository: Repository,
+    *,
+    tip: Oid,
+    heads: OrderedSet[Oid],
+    before: int,
 ) -> Oid:
     trees = FrozenList(_protected_trees(repository, heads=heads, before=before))
     notes = _notes(repository.revparse_single(str(tip)).peel(Tree))
@@ -644,7 +663,10 @@ def _prune_once(remote: SnapshotRemote, *, before: int) -> bool:
 
 
 def _prune_merged(
-    remote: SnapshotRemote, *, at: OrderedMapping[str, Oid], before: int
+    remote: SnapshotRemote,
+    *,
+    at: OrderedMapping[str, Oid],
+    before: int,
 ) -> bool:
     repository = remote.repository
     match _tip(repository, ref=_ref(RUNS)):
@@ -736,7 +758,10 @@ class _Exchange(Enum):
 
 
 def _exchange_once(
-    remote: SnapshotRemote, *, kind: Kind, exchange: _Exchange
+    remote: SnapshotRemote,
+    *,
+    kind: Kind,
+    exchange: _Exchange,
 ) -> bool:
     ref = _ref(kind)
     at = remote.refs(ref)
@@ -753,7 +778,10 @@ def _exchange_once(
 
 @catching(GitError, OSError, KeyError, ValueError)
 def _exchange(
-    remote: SnapshotRemote, *, kind: Kind, exchange: _Exchange
+    remote: SnapshotRemote,
+    *,
+    kind: Kind,
+    exchange: _Exchange,
 ) -> bool:
     if kind != OUTCOMES:
         return any(

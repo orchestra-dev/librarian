@@ -265,7 +265,9 @@ def _entry(value: ConfigValue) -> Entry | None:
 
 
 def _entries(
-    path: KeyPath, *, entries: OrderedSequence[ConfigValue]
+    path: KeyPath,
+    *,
+    entries: OrderedSequence[ConfigValue],
 ) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match entries:
         case [only]:
@@ -275,7 +277,9 @@ def _entries(
 
 
 def _below(
-    path: KeyPath, *, value: ConfigValue
+    path: KeyPath,
+    *,
+    value: ConfigValue,
 ) -> OrderedSequence[tuple[KeyPath, Digest]]:
     match value:
         case {**values} if values:
@@ -305,7 +309,9 @@ def _below(
 
 
 def config_settings(
-    value: ConfigValue | None, *, content: Digest
+    value: ConfigValue | None,
+    *,
+    content: Digest,
 ) -> SettingDigests:
     match value:
         case None:
@@ -315,7 +321,9 @@ def config_settings(
 
 
 def changed_settings(
-    before: SettingDigests, *, after: SettingDigests
+    before: SettingDigests,
+    *,
+    after: SettingDigests,
 ) -> OrderedSequence[KeyPath]:
     return FrozenList(
         path

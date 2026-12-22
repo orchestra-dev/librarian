@@ -161,7 +161,9 @@ class Checkouts:
 
 
 def _environment(
-    base: Path, name: str, extra: OrderedMapping[str, str] = PLAIN
+    base: Path,
+    name: str,
+    extra: OrderedMapping[str, str] = PLAIN,
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
     return FrozenOrderedDict((
@@ -336,7 +338,8 @@ def _audit_shops(tmp_path: Path) -> _AuditShops:
 
 
 def _share_checks(
-    shops: _AuditShops, static: OrderedMapping[Unit, UnitKey]
+    shops: _AuditShops,
+    static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     plan = OutcomePlan(
         commit=str(shops.revision),
@@ -381,7 +384,9 @@ def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
 
 
 def _assert_audit_rejections(
-    elsewhere: Keys, *, static: OrderedMapping[Unit, UnitKey]
+    elsewhere: Keys,
+    *,
+    static: OrderedMapping[Unit, UnitKey],
 ) -> None:
     assert _matching_functions(elsewhere) == REACHING_SCALE
     evidence = elsewhere.analysis.explain(
@@ -1011,7 +1016,9 @@ def _labels(keys: Keys) -> Keyed:
 
 
 def _noted(
-    origin: Path, clone: Path, environment: OrderedMapping[str, str]
+    origin: Path,
+    clone: Path,
+    environment: OrderedMapping[str, str],
 ) -> Keyed:
     _ = _cloned(origin, clone)
     _sync(clone, environment)
@@ -1117,7 +1124,9 @@ def _configured(origin: Path, base: Path) -> Keyed:
 
 
 def _edited(
-    origin: Path, clone: Path, environment: OrderedMapping[str, str]
+    origin: Path,
+    clone: Path,
+    environment: OrderedMapping[str, str],
 ) -> Keyed:
     _ = _cloned(origin, clone)
     _sync(clone, environment)
@@ -1279,7 +1288,10 @@ def test_a_data_edit_rekeys_only_the_tests_that_reach_it(
 
 
 def _passed(
-    keys: Keys, *, tests: Iterable[Unit], commit: holds.Commit
+    keys: Keys,
+    *,
+    tests: Iterable[Unit],
+    commit: holds.Commit,
 ) -> Observed:
     observed = Observed(outcome=Passed(), commit=commit)
     static = keys.analysis.static_unit_keys(tests)
@@ -1292,7 +1304,9 @@ def _passed(
 
 
 def _vat_effects(
-    comparisons: Iterable[UnitComparison], *, passed: Observed
+    comparisons: Iterable[UnitComparison],
+    *,
+    passed: Observed,
 ) -> None:
     vat = ReadFact(target=repo_path(RATES), aspect=Aspect.BODY)
     for comparison in comparisons:

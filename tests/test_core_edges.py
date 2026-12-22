@@ -74,7 +74,9 @@ def test_a_path_picks_the_language_of_its_suffix() -> None:
     )),
 )
 def test_each_language_parses_its_own_grammar(
-    spec: LanguageSpec, source: bytes, root: str
+    spec: LanguageSpec,
+    source: bytes,
+    root: str,
 ) -> None:
     tree = parse(spec, source=source)
     assert tree.root_node.type == root

@@ -113,7 +113,10 @@ class GitHistory:
         return written
 
     def publish(
-        self, updates: Iterable[Update], *, objects: Iterable[Object]
+        self,
+        updates: Iterable[Update],
+        *,
+        objects: Iterable[Object],
     ) -> None:
         with self.repo.transaction() as transaction:
             transaction.lock_ref(LOG)

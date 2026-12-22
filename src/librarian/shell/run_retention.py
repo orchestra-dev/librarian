@@ -34,7 +34,10 @@ def _path(name: RunName) -> RepoPath:
 
 
 def _matches(
-    path: RepoPath, *, data: bytes, wanted: OrderedSet[RunName]
+    path: RepoPath,
+    *,
+    data: bytes,
+    wanted: OrderedSet[RunName],
 ) -> Iterator[RunName]:
     symbols = extract(path, source=data)
     match symbols.get(SymbolId(path=path, qualname=TOPLEVEL)):
@@ -57,7 +60,9 @@ def _matches(
 
 
 def _missing(
-    names: Iterable[RunName], *, versions: Versions
+    names: Iterable[RunName],
+    *,
+    versions: Versions,
 ) -> Iterator[RunName]:
     for path, candidates in grouped(names, by=_path).items():
         wanted = FrozenOrderedSet(candidates)
@@ -94,7 +99,9 @@ def _old(row: _Row, *, before: int) -> bool:
 
 
 def _references(
-    rows: Iterable[_Row], *, content: OrderedMapping[str, str]
+    rows: Iterable[_Row],
+    *,
+    content: OrderedMapping[str, str],
 ) -> OrderedSet[Digest]:
     roots = FrozenOrderedSet(
         ref
@@ -122,7 +129,10 @@ def _subject(row: _Row) -> str:
 
 
 def retained(
-    notes: OrderedMapping[str, str], *, before: int, versions: Versions
+    notes: OrderedMapping[str, str],
+    *,
+    before: int,
+    versions: Versions,
 ) -> OrderedMapping[str, str]:
     rows = FrozenList(_rows(notes))
     old = FrozenList(row for row in rows if _old(row, before=before))
