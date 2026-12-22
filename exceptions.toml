@@ -7,10 +7,13 @@ names = [
 reason = "external-caller: MCP clients read the renewal count"
 
 [[exception]]
-path = "src/librarian/shell/infrastructure/shared/database.py"
+path = "src/librarian/shell/infrastructure/**/*.py"
 rule = "direct-io"
-names = ["librarian.shell.infrastructure.shared.database.connect"]
-reason = "third-party-shape: SQLite requires a connection to be opened and used on the same thread. This context manager gives its synchronous caller the connection, including when that caller already owns an event loop."
+names = [
+    "librarian.shell.infrastructure.shared.database.connect",
+    "librarian.shell.infrastructure.workers.started",
+]
+reason = "third-party-shape: Both APIs must run on the caller's thread. SQLite connections stay on the thread that opened them. POSIX fork must start on the main thread while it owns the worker lock."
 
 [[exception]]
 path = "tools/measure*.py"

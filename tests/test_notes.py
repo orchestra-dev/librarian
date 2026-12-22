@@ -863,3 +863,21 @@ def test_processes_observing_at_once_keep_every_outcome(clones: Clones) -> None:
     )
     found = Outcomes(repository=Repository(clones.ours.path)).noted(keys)
     assert all(found.get(key) == PASSED for key in keys)
+
+
+def test_private_outcomes_keep_rejections_inside_their_own_run(
+    clones: Clones,
+) -> None:
+    local = Outcomes(repository=clones.ours)
+    queue = Outcomes.private(clones.ours, name="queue/one")
+    next_run = Outcomes.private(clones.ours, name="queue/two")
+    queue.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    assert entry(queue.noted((UNIT,)), UNIT) == PASSED
+    queue.reject_reads((UNIT,))
+    assert queue.noted((UNIT,)).get(UNIT) is None
+    assert queue.rejected_reads((UNIT,)) == FrozenOrderedSet((UNIT,))
+    for other in (local, next_run):
+        assert not other.rejected_reads((UNIT,))
+        assert other.noted((UNIT,)).get(UNIT) is None
+    next_run.put(FrozenOrderedDict(((UNIT, PASSED),)))
+    assert entry(next_run.noted((UNIT,)), UNIT) == PASSED

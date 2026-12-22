@@ -1,7 +1,6 @@
 from asyncio import to_thread
 from contextlib import contextmanager
 from dataclasses import field, replace
-from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
@@ -27,7 +26,6 @@ from sys import executable
 from typing import Annotated, Final, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from sqlite3 import Connection
-lazy from typing import BinaryIO
 
 from pydantic import (
     BeforeValidator,
@@ -150,10 +148,10 @@ from librarian.shell.index_wire import (
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
     Removal,
+    available,
     cache_home,
     ensure_directory,
     ensure_parents,
-    open_lock,
     read_optional,
     remove_tree,
     resolved,
@@ -486,17 +484,6 @@ def index_documents(
         snapshot=reader.snapshot,
         read=reader.read,
     )
-
-
-@contextmanager
-def _exclusive(lock: Path) -> Generator[bool]:
-    with open_lock(lock) as held:
-        yield isinstance(_try_lock(held), Ok)
-
-
-@catching(BlockingIOError)
-def _try_lock(held: BinaryIO) -> None:
-    flock(held, LOCK_EX | LOCK_NB)
 
 
 class Indexer(Protocol):
@@ -1619,7 +1606,7 @@ class IndexFiles:
         return self.store.last_build()
 
     def busy(self) -> bool:
-        with _exclusive(self.store.lock_path) as free:
+        with available(self.store.lock_path) as free:
             return not free
 
     def start(self, spawn: Callable[[], None]) -> bool:
@@ -1685,7 +1672,7 @@ class IndexFiles:
         indexer: Indexer,
         snapshot: Callable[[], BuildSources],
     ) -> Build | None:
-        with _exclusive(self.store.lock_path) as free:
+        with available(self.store.lock_path) as free:
             return (
                 self._built(root, plan=plan, indexer=indexer, taken=snapshot())
                 if free

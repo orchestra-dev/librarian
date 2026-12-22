@@ -1,7 +1,7 @@
 from asyncio import to_thread
 from contextlib import contextmanager
 from enum import Enum, auto
-from fcntl import LOCK_EX, flock
+from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from shutil import rmtree
 from typing import Final, final
@@ -17,7 +17,7 @@ from std.files import (
     read,
     resolved_path,
 )
-from std.result import Ok, raised, value
+from std.result import Ok, catching, raised, value
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -121,3 +121,14 @@ def waiting(lock: Path) -> Generator[None]:
     with open_lock(lock) as held:
         flock(held, LOCK_EX)
         yield
+
+
+@contextmanager
+def available(lock: Path) -> Generator[bool]:
+    with open_lock(lock) as held:
+        yield isinstance(_try_lock(held), Ok)
+
+
+@catching(BlockingIOError)
+def _try_lock(held: BinaryIO) -> None:
+    flock(held, LOCK_EX | LOCK_NB)

@@ -1,0 +1,286 @@
+from typing import final
+lazy from collections.abc import Iterator
+
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    duplicates,
+)
+from std.record import record, stateful
+lazy from std.collections import OrderedMapping, OrderedSequence
+
+from librarian.core import verification
+from librarian.core.outcomes import Observed, Passed
+from librarian.core.units import Mutant, NamedTest, TestCase
+lazy from librarian.core.hermetic import RunnerProfile
+lazy from librarian.core.holds import Commit
+lazy from librarian.core.keys import Key, Snapshot
+lazy from librarian.core.outcomes import Outcome
+lazy from librarian.core.receipts import Coverage
+lazy from librarian.core.units import Unit
+lazy from librarian.core.verification import (
+    Decision,
+    Plan,
+    Planned,
+    Refusal,
+    ScopeName,
+)
+
+
+@final
+@stateful
+class Definition[T]:
+    check: T
+    request: verification.Request
+
+
+@final
+@stateful
+class Program[T]:
+    plan: Plan
+    checks: FrozenOrderedDict[str, T]
+    snapshot: Snapshot
+    enforced: FrozenOrderedSet[RunnerProfile]
+
+    def refused(self, snapshot: Snapshot) -> FrozenList[Refusal]:
+        if self.snapshot is not snapshot:
+            return problem(
+                "check definitions were prepared on a different snapshot"
+            )
+        if FrozenList(self.plan.checks) != FrozenList(self.checks):
+            return problem("check definitions differ from the plan")
+        return self.plan.refusals
+
+
+def problem(reason: str) -> FrozenList[Refusal]:
+    return FrozenList((
+        verification.Refusal(
+            check=".", scope=verification.ScopeName("."), reason=reason
+        ),
+    ))
+
+
+@final
+@stateful
+class Selection[T]:
+    name: str
+    check: T
+    settled: FrozenList[Decision]
+    pending: FrozenList[Planned]
+
+
+def audit_units(
+    work: OrderedSequence[Planned],
+) -> OrderedMapping[Unit, Key]:
+    return FrozenOrderedDict(
+        (item.unit, item.key)
+        for item in work
+        if item.key is not None and isinstance(item.unit.subject, TestCase)
+    )
+
+
+def selected[T](
+    program: Program[T],
+    *,
+    decisions: OrderedMapping[str, FrozenList[Decision]],
+) -> Iterator[Selection[T]]:
+    for name, check in program.checks.items():
+        choices = decisions.get(name, FrozenList())
+        yield Selection(
+            name=name,
+            check=check,
+            settled=FrozenList(
+                choice
+                for choice in choices
+                if not isinstance(choice.result, verification.Execute)
+            ),
+            pending=FrozenList(
+                choice.item
+                for choice in choices
+                if isinstance(choice.result, verification.Execute)
+            ),
+        )
+
+
+@final
+@record
+class Completion:
+    scope: ScopeName
+    outcome: Outcome | None
+
+
+@final
+@record
+class Report:
+    check: str
+    pending: FrozenList[Planned]
+    completed: FrozenList[Completion]
+
+    def problems(self) -> Iterator[Refusal]:
+        expected = FrozenOrderedSet(item.scope for item in self.pending)
+        given = FrozenList(item.scope for item in self.completed)
+        repeated = duplicates(given, at_most=1)
+        received = FrozenOrderedSet(given)
+        for reason, scopes in (
+            ("scope was reported more than once", repeated),
+            ("scope was not requested", received - expected),
+            ("scope has no result", expected - received),
+        ):
+            yield from (
+                verification.Refusal(
+                    check=self.check, scope=scope, reason=reason
+                )
+                for scope in scopes
+            )
+
+    def tests(self) -> OrderedMapping[Unit, Key]:
+        return audit_units(self.pending)
+
+    def declined(self) -> Iterator[Refusal]:
+        return (
+            verification.Refusal(
+                check=self.check,
+                scope=done.scope,
+                reason="execution returned no outcome",
+            )
+            for done in self.completed
+            if done.outcome is None
+        )
+
+    def unsuccessful(self) -> Iterator[Key]:
+        passed = FrozenOrderedSet(
+            done.scope
+            for done in self.completed
+            if isinstance(done.outcome, Passed)
+        )
+        return (
+            item.key
+            for item in self.pending
+            if item.key is not None and item.scope not in passed
+        )
+
+    def observed(
+        self,
+        *,
+        current: Plan,
+        commit: Commit,
+    ) -> Iterator[tuple[Key, Observed]]:
+        after = FrozenOrderedDict(
+            (item.scope, item)
+            for item in current.checks.get(self.check, FrozenList())
+        )
+        outcomes = FrozenOrderedDict(
+            (done.scope, done.outcome) for done in self.completed
+        )
+        for item in self.pending:
+            if (
+                item.key is None
+                or after.get(item.scope) != item
+                or isinstance(item.unit.subject, TestCase | NamedTest | Mutant)
+            ):
+                continue
+            if result := outcomes.get(item.scope):
+                yield item.key, Observed(outcome=result, commit=commit)
+
+
+@final
+@record
+class Evidence:
+    auditable: FrozenOrderedSet[Key] = FrozenOrderedSet()
+    observed: FrozenOrderedDict[Key, Observed] = FrozenOrderedDict()
+    coverage: Coverage | None = None
+    refusals: FrozenList[Refusal] = FrozenList()
+
+
+def _unambiguous(
+    entries: OrderedSequence[tuple[Key, Observed]],
+) -> Iterator[tuple[Key, Observed]]:
+    outcomes = FrozenOrderedDict(entries)
+    conflicts = FrozenOrderedSet(
+        key for key, outcome in entries if outcomes.get(key) != outcome
+    )
+    return (
+        (key, outcome)
+        for key, outcome in outcomes.items()
+        if key not in conflicts
+    )
+
+
+def accepted[T](
+    plan: Plan,
+    *,
+    current: Plan,
+    commit: Commit,
+    selections: OrderedSequence[Selection[T]],
+    reports: OrderedSequence[Report],
+) -> Evidence:
+    errors = FrozenList(
+        problem for report in reports for problem in report.problems()
+    )
+    if plan.part != current.part:
+        return Evidence(
+            refusals=problem("the selected part changed during execution")
+        )
+    if errors or plan.refusals or current.refusals:
+        return Evidence(refusals=plan.refusals + current.refusals + errors)
+    entries = FrozenList(
+        entry
+        for report in reports
+        for entry in report.observed(current=current, commit=commit)
+    )
+    changed = (
+        problem("the verification plan changed during execution")
+        if plan != current
+        or FrozenList(plan.checks) != FrozenList(current.checks)
+        else FrozenList[verification.Refusal]()
+    )
+    refused = changed + FrozenList(
+        reason for report in reports for reason in report.declined()
+    )
+    complete = (
+        not refused
+        and all(
+            isinstance(choice.result, Passed)
+            for selection in selections
+            for choice in selection.settled
+        )
+        and all(
+            isinstance(done.outcome, Passed)
+            for report in reports
+            for done in report.completed
+        )
+    )
+    return Evidence(
+        auditable=FrozenOrderedSet()
+        if changed
+        else FrozenOrderedSet(plan.audited_keys()),
+        observed=FrozenOrderedDict(_unambiguous(entries)),
+        coverage=plan.coverage() if complete else None,
+        refusals=refused,
+    )
+
+
+@final
+@stateful
+class Inspection[T]:
+    selections: FrozenList[Selection[T]] = FrozenList()
+    refusals: FrozenList[Refusal] = FrozenList()
+
+
+@final
+@stateful
+class Rechecked[S]:
+    state: S
+    requests: FrozenOrderedDict[str, verification.Request] | None
+    commit: Commit
+
+
+@final
+@stateful
+class Run[S]:
+    state: S
+    refresh_seconds: float | None = None
+    written: FrozenOrderedSet[Key] = FrozenOrderedSet()
+    coverage: Coverage | None = None
+    refusals: FrozenList[Refusal] = FrozenList()

@@ -20,6 +20,7 @@ from librarian.core.holds import unit_key
 from librarian.core.keys import Key
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.reaches import execution_required
+from librarian.core.receipts import Coverage
 from librarian.core.tree import NotADirectory, Untracked
 from librarian.core.units import (
     Included,
@@ -199,6 +200,16 @@ class Plan:
             if (key := item.key) is not None
         )
 
+    def audited_keys(self) -> Iterator[Key]:
+        if self.refusals:
+            return
+        yield from (
+            item.key
+            for work in self.checks.values()
+            for item in work
+            if item.key is not None and isinstance(item.unit.subject, TestCase)
+        )
+
     def expected(self) -> Iterator[str]:
         if self.refusals:
             return
@@ -209,36 +220,38 @@ class Plan:
             is not None
         )
 
-    def completed(self, passed: OrderedSet[tuple[str, str]]) -> Iterator[str]:
+    def coverage(self) -> Coverage:
         if self.refusals:
-            return
-        yield from (
-            stamp
+            return Coverage()
+        bindings = FrozenList(
+            _binding(self.part, name=name, work=work)
             for name, work in self.checks.items()
-            if all(
-                (name, item.scope) in passed
-                for item in work
-                if item.required is not None
-            )
-            if (stamp := _execution(self.part, name=name, work=work))
-            is not None
+            if any(item.key is not None for item in work)
         )
+        return Coverage(
+            executions=FrozenList(self.expected()), bindings=bindings
+        )
+
+
+def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:
+    covered = FrozenList(
+        (item.scope, item.fingerprint, item.required is not None)
+        for item in work
+    )
+    document = dumps(
+        ("execution", str(part.path), name, covered), separators=(",", ":")
+    )
+    return content_digest(document.encode())
 
 
 def _execution(
     part: Part, *, name: str, work: OrderedSequence[Planned]
 ) -> str | None:
-    covered = FrozenList(
-        (item.scope, item.fingerprint)
-        for item in work
-        if item.required is not None
+    return (
+        _binding(part, name=name, work=work)
+        if any(item.required is not None for item in work)
+        else None
     )
-    if not covered:
-        return None
-    document = dumps(
-        ("execution", str(part.path), name, covered), separators=(",", ":")
-    )
-    return content_digest(document.encode())
 
 
 def _required(unit: Unit, *, part: Part) -> Requirement | None:
@@ -485,6 +498,13 @@ def _decide(
             return Decision(item=item, result=Unproven(), evidence=found)
         case _:
             assert_never(purpose)
+
+
+def confirmed(
+    item: Planned, *, noted: OrderedMapping[Key, Noted | None]
+) -> bool:
+    decision = _decide(item, purpose=Verify(), noted=noted, stamp=None)
+    return isinstance(decision.result, Passed)
 
 
 def decisions(
