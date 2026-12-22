@@ -353,14 +353,17 @@ def _request_meta(context: Context) -> RequestParamsMeta | None:
 def _tool_use(context: Context | None) -> ToolUseId | None:
     if context is None:
         return None
-    found = _request_meta(context)
-    if not isinstance(found, Ok) or found.value is None:
-        return None
-    match found.value.get(TOOL_USE):
-        case str() as tool_use:
+    match _request_meta(context):
+        case Ok(meta) if meta is not None and isinstance(
+            tool_use := meta.get(TOOL_USE), str
+        ):
             return ToolUseId(tool_use)
         case _:
             return None
+
+
+def _symbol_ids(symbols: Iterable[str]) -> FrozenList[SymbolId]:
+    return FrozenList(map(read_symbol_id, symbols))
 
 
 @final
@@ -377,7 +380,7 @@ class Acting:
         self,
         symbols: Iterable[str],
     ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
-        return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
+        return self.librarian.resolve(_symbol_ids(symbols))
 
 
 @final
@@ -423,7 +426,8 @@ class Tools:
     ) -> Application | OutsideRepository:
         folder = Path(caller.cwd) if caller is not None else self.start
         folders = FrozenOrderedSet((folder, self.start))
-        match next(filter(None, map(self.worktree, folders)), None):
+        repositories = map(self.worktree, folders)
+        match next(filter(None, repositories), None):
             case None:
                 return _outside(folder)
             case found:
@@ -497,7 +501,8 @@ class Tools:
         context: Context | None = None,
     ) -> Renewed | OutsideRepository:
         def renew_for(acting: Acting) -> Renewed:
-            return Renewed(renewed=acting.librarian.renew(acting.name))
+            renewed = acting.librarian.renew(acting.name)
+            return Renewed(renewed=renewed)
 
         return self._act(
             agent,
@@ -513,12 +518,10 @@ class Tools:
         context: Context | None = None,
     ) -> Released | OutsideRepository:
         def release_for(acting: Acting) -> Released:
-            return Released(
-                released=acting.librarian.release(
-                    acting.name,
-                    symbols=FrozenList(map(read_symbol_id, symbols)),
-                )
+            released = acting.librarian.release(
+                acting.name, symbols=_symbol_ids(symbols)
             )
+            return Released(released=released)
 
         return self._act(
             agent,
@@ -574,7 +577,8 @@ class Tools:
         context: Context | None = None,
     ) -> ToolItems[SymbolView] | OutsideRepository:
         def symbols_for(librarian: Application) -> ToolItems[SymbolView]:
-            return symbol_views(librarian.symbols(_path(librarian, path=path)))
+            requested = _path(librarian, path=path)
+            return symbol_views(librarian.symbols(requested))
 
         return self._answer(
             context,
@@ -589,9 +593,8 @@ class Tools:
         context: Context | None = None,
     ) -> ToolItems[EdgeView] | OutsideRepository:
         def dependents_for(librarian: Application) -> ToolItems[EdgeView]:
-            return edge_views(
-                librarian.dependents(read_symbol_id(symbol), kinds=kinds)
-            )
+            edges = librarian.dependents(read_symbol_id(symbol), kinds=kinds)
+            return edge_views(edges)
 
         return self._answer(
             context,
@@ -606,9 +609,8 @@ class Tools:
         context: Context | None = None,
     ) -> ToolItems[EdgeView] | OutsideRepository:
         def dependencies_for(librarian: Application) -> ToolItems[EdgeView]:
-            return edge_views(
-                librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
-            )
+            edges = librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
+            return edge_views(edges)
 
         return self._answer(
             context,
@@ -625,14 +627,10 @@ class Tools:
         context: Context | None = None,
     ) -> ImpactView | OutsideRepository:
         def impact_for(librarian: Application) -> ImpactView:
-            return impact_view(
-                librarian.impact(
-                    FrozenList(map(read_symbol_id, symbols)),
-                    depth=depth,
-                    inventory=inventory,
-                ),
-                view=tests_only,
+            impact = librarian.impact(
+                _symbol_ids(symbols), depth=depth, inventory=inventory
             )
+            return impact_view(impact, view=tests_only)
 
         return self._answer(
             context,
@@ -717,10 +715,11 @@ def build_server(
     start: Path,
     worktree: Callable[[Path], Application | None],
 ) -> MCPServer:
-    ready = _server()
-    if isinstance(ready, Err):
-        raise ServerSettingsError(ready.error) from ready.error
-    server = ready.value
+    match _server():
+        case Err(error):
+            raise ServerSettingsError(error) from error
+        case ready:
+            server = ready.value
     tools = Tools(
         callers=callers, fallback=fallback, start=start, worktree=worktree
     )

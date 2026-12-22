@@ -5,7 +5,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.digests import Digest
 from librarian.core.symbols import Function, Position, Span, SymbolId
 from tests.support import symbol
-from tools.measure import (
+from tools.measure.program import (
     Miss,
     Report,
     Row,

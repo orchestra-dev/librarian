@@ -1,13 +1,18 @@
 from typing import Final
 
+from std.collections import FrozenOrderedDict
+from std.result import raised
+
 from librarian.shell.infrastructure.outcome_notes.transport import (
     LEASE_SLOTS,
     MAIN_BACKUP,
     MAIN_REF,
     pr_ref,
 )
-from tools.measure_notes import (
+from tools.measure_notes.program import (
+    REPORT,
     Churn,
+    Report,
     Usage,
     churn_of,
     new_objects,
@@ -75,3 +80,17 @@ def test_unknown_only_reports_leftovers_without_calling_them_expired() -> None:
         f"01\t{MAIN_REF}\n02\t{UNCLAIMED}\n03\t{LEASE}/0\n04\t{LEASE}/99\n"
     )
     assert unknown_refs(advertised.encode()) == f"{UNCLAIMED}\n{LEASE}/99\n"
+
+
+def test_report_keeps_named_counts_and_null_for_an_absent_mirror() -> None:
+    tip = tip_counts(UNCLAIMED, commits=2, leaves=b"20\n3\n")
+    report = Report(
+        repository="sample",
+        pack_bytes=42,
+        added=None,
+        refs=FrozenOrderedDict(((UNCLAIMED, tip),)),
+    )
+    assert raised(REPORT.render(report)) == (
+        '{"repository":"sample","pack_bytes":42,"added":null,"refs":{'
+        '"refs/notes/checks":{"usage":"unknown","commits":2,"entries":2,"raw_bytes":23}}}'
+    )
