@@ -3,7 +3,7 @@ from typing import Final
 from std.collections import FrozenOrderedDict
 from std.result import raised
 
-from librarian.shell.infrastructure.outcome_notes.transport import (
+from librarian.shell.infrastructure.notes.transport import (
     LEASE_SLOTS,
     MAIN_BACKUP,
     MAIN_REF,

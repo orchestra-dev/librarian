@@ -27,7 +27,7 @@ from librarian.shell.application import (
     recorded,
     share_run,
 )
-from librarian.shell.infrastructure.notes import KINDS, sync
+from librarian.shell.infrastructure.notes.store import KINDS, sync
 from librarian.shell.interfaces.library import Keys
 from tests.program import RepoIndex, librarian_at, make_repo, write_index
 from tests.scip_fixtures import billing_index

@@ -13,19 +13,13 @@ from std.record import record
 from std.result import Err, raised
 
 from librarian.core.keys import Key
-from librarian.shell.infrastructure.notes import (
+from librarian.shell.infrastructure.notes.data import outcome_oid
+from librarian.shell.infrastructure.notes.store import (
     clear_published_staging,
     staged_tip,
 )
-from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
-from librarian.shell.infrastructure.outcome_notes.plans import (
-    InvalidPlanError,
-    OutcomePlan,
-    Revision,
-    plan_is_attested,
-    read_plan,
-)
-from librarian.shell.infrastructure.outcome_notes.transport import (
+from librarian.shell.infrastructure.notes.transport import (
+    MAIN_BRANCH,
     Promotion,
     SnapshotPlan,
     SnapshotRemote,
@@ -33,11 +27,19 @@ from librarian.shell.infrastructure.outcome_notes.transport import (
     publish_pr,
     retire_pr,
 )
+from librarian.shell.outcome_plan import (
+    InvalidPlanError,
+    OutcomePlan,
+    Revision,
+    plan_is_attested,
+    read_plan,
+)
 from librarian.shell.outcome_request import (
     PromotedPublication,
     Publication,
     PullPublication,
 )
+from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.runtime import run
 
 
@@ -77,7 +79,6 @@ elif .state == "closed" and .merged == false then
 else error("unexpected pull request state")
 end
 """
-MAIN: Final = "refs/heads/main"
 
 
 def _project(repository: Repository) -> str:
@@ -165,7 +166,7 @@ def _merged(remote: SnapshotRemote, *, number: int, revision: str) -> bool:
 
 
 def _main_head(remote: SnapshotRemote) -> Oid | None:
-    return remote.refs(MAIN).get(MAIN)
+    return remote.refs(MAIN_BRANCH).get(MAIN_BRANCH)
 
 
 def _checked_out(repository: Repository, revision: Oid) -> bool:
@@ -190,7 +191,7 @@ def publish(remote: SnapshotRemote, *, request: Publication) -> bool:
     )
     environment = FrozenOrderedDict(
         remote.environment.items()
-    ) | FrozenOrderedDict((("LIBRARIAN_OUTCOME_SCOPE", scope),))
+    ) | FrozenOrderedDict(((OUTCOME_SCOPE, scope),))
     staged = staged_tip(repository, revision=revision, environment=environment)
     plan = SnapshotPlan(
         revision=revision,

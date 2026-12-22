@@ -44,7 +44,7 @@ from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
-from librarian.core.outcomes import agreed
+from librarian.core.outcomes import OutcomeValues, agreed
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import SymbolId
@@ -72,7 +72,6 @@ from librarian.shell.infrastructure.index import (
     IndexView,
     PythonEnvironment,
 )
-from librarian.shell.infrastructure.notes import OutcomeValues
 from librarian.shell.infrastructure.trees import TreeSync
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import ClaimPlan, EditSources, Owned, Target

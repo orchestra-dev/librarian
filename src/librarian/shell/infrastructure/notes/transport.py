@@ -3,10 +3,11 @@ from enum import Enum, auto
 from functools import partial
 from os import environ
 from pathlib import Path
+from re import fullmatch
 from secrets import token_hex
 from shutil import which
 from typing import Final, Protocol, final
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 
 from pygit2 import Commit, GitError, Oid, Repository
 from std.collections import (
@@ -19,16 +20,19 @@ from std.command import Exited, executed
 from std.record import stateful
 from std.result import Err, Ok, catching, raised
 
-from librarian.shell.infrastructure.outcome_notes.data import (
+from librarian.shell.infrastructure.notes.data import (
     ATTEMPTS,
-    RECORDER,
     TOKENS,
+    note_commit,
 )
-from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
+from librarian.shell.infrastructure.notes.snapshots import materialize
 from librarian.shell.runtime import run
 lazy from librarian.core.keys import Key
 lazy from librarian.shell.process_environment import ProcessEnvironment
 
+MAIN_BRANCH: Final = "refs/heads/main"
+PULLS: Final = "refs/notes/librarian-outcomes-pr/"
+LEASES: Final = "refs/librarian/outcome-leases/"
 MAIN_REF: Final = "refs/notes/librarian-outcomes-main"
 MAIN_BACKUP: Final = "refs/notes/librarian-outcomes-main-pending"
 NO_PREVIOUS_MAIN: Final = "No previous main outcomes"
@@ -36,11 +40,17 @@ LEASE_SLOTS: Final = 64
 
 
 def pr_ref(number: int) -> str:
-    return f"refs/notes/librarian-outcomes-pr/{number}"
+    return f"{PULLS}{number}"
+
+
+def _pull_number(ref: str) -> int:
+    if found := fullmatch(rf"{PULLS}([1-9][0-9]*)", ref):
+        return int(found.group(1))
+    raise SnapshotTransportError(action="parse pull request outcome ref")
 
 
 def _pr_state(number: int) -> str:
-    return f"refs/librarian/outcome-leases/{number % LEASE_SLOTS}"
+    return f"{LEASES}{number % LEASE_SLOTS}"
 
 
 def _environment(
@@ -148,6 +158,16 @@ class SnapshotRemote:
                 action="parse advertised note refs"
             ) from advertised.error
         return advertised.value
+
+    def publication_state(self) -> tuple[bool, Oid | None]:
+        refs = self.refs(
+            MAIN_BRANCH, MAIN_REF, MAIN_BACKUP, f"{PULLS}*", f"{LEASES}*"
+        )
+        return any(ref != MAIN_BRANCH for ref in refs), refs.get(MAIN_BRANCH)
+
+    def pull_requests(self) -> Iterator[int]:
+        refs = self.refs(f"{PULLS}*")
+        return (_pull_number(ref) for ref in refs)
 
     def fetch_tips(
         self,
@@ -285,13 +305,11 @@ def _snapshot(
 
 def _marker(remote: SnapshotRemote, *, status: str) -> Oid:
     repository = remote.repository
-    return repository.create_commit(
-        None,
-        RECORDER,
-        RECORDER,
-        f"Pull request {status}\n\n{token_hex(16)}",
-        repository.TreeBuilder().write(),
-        [],
+    tree = repository.TreeBuilder().write()
+    return note_commit(
+        repository,
+        message=f"Pull request {status}\n\n{token_hex(16)}",
+        tree=tree,
     )
 
 
@@ -344,8 +362,8 @@ def _fresh_copy(remote: SnapshotRemote, *, source: Oid | None) -> Oid:
         commit = _snapshot_commit(repo, source)
         description, _, _ = commit.message.partition("\n")
         tree = commit.tree_id
-    return repo.create_commit(
-        None, RECORDER, RECORDER, f"{description}\n\n{token_hex(16)}", tree, []
+    return note_commit(
+        repo, message=f"{description}\n\n{token_hex(16)}", tree=tree
     )
 
 

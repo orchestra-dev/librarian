@@ -16,22 +16,27 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
-from librarian.shell.infrastructure.notes import (
+from librarian.shell.infrastructure.notes.data import note_commit
+from librarian.shell.infrastructure.notes.snapshots import materialize
+from librarian.shell.infrastructure.notes.store import (
     LOCAL_OUTCOMES,
     OUTCOMES,
     READ_REJECTIONS,
+    RUNS,
     Outcomes,
     clear_published_staging,
     fetched,
+    note_ref,
     outcomes_at,
     staged_tip,
     sync,
 )
-from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
-from librarian.shell.infrastructure.outcome_notes.transport import (
+from librarian.shell.infrastructure.notes.transport import (
     MAIN_REF,
     pr_ref,
 )
+from librarian.shell.outcome_scope import OUTCOME_SCOPE
+from librarian.shell.results import Results
 from tests.support import repo_path
 
 FANOUT_PREFIX_LENGTH: Final = 2
@@ -472,3 +477,70 @@ def test_sync_reads_main_and_never_publishes_unscoped_results(
         (UNCHANGED, None),
     ))
     assert not remote.references.get(MAIN_REF)
+
+
+def _results(tmp_path: Path) -> tuple[Repository, Results]:
+    remote = init_repository(tmp_path / "remote", bare=True)
+    repository = init_repository(tmp_path / "checkout")
+    _ = repository.remotes.create("origin", remote.path)
+    results = Results(
+        repository=repository,
+        environment=FrozenOrderedDict.of({OUTCOME_SCOPE: "merge/12"}),
+    )
+    return remote, results
+
+
+def test_publication_state_distinguishes_an_unscoped_origin(
+    tmp_path: Path,
+) -> None:
+    remote, results = _results(tmp_path)
+    assert results.publication_state() is None
+    _ = _published(remote, MAIN_REF, UNCHANGED)
+    assert results.snapshot(number=12, channel="checks", slot=1) is None
+    _ = _published(remote, pr_ref(12), NEW)
+    assert results.publication_state() is not None
+    assert results.pull_requests() == FrozenOrderedSet((12,))
+
+
+def test_proof_requires_matching_sources_and_an_unchanged_slot(
+    tmp_path: Path,
+) -> None:
+    remote, results = _results(tmp_path)
+    _ = _published(remote, MAIN_REF, UNCHANGED)
+    _ = _published(remote, pr_ref(12), NEW)
+    before = results.snapshot(number=12, channel="checks", slot=1)
+    assert before is not None
+    assert before.proof() is None
+    assert not before.publish("unfetched")
+    assert isinstance(results.fetch(), Synced)
+    assert before.publish("verified")
+    assert not before.publish("stale")
+    after = results.snapshot(number=12, channel="checks", slot=1)
+    assert after is not None
+    assert after.versions == before.versions
+    assert after.proof() == "verified"
+    Outcomes(repository=results.repository).reject_reads((UNCHANGED,))
+    assert not after.publish("unshared rejection")
+
+
+def test_proof_compares_run_contents_across_different_commits(
+    tmp_path: Path,
+) -> None:
+    remote, results = _results(tmp_path)
+    original = _published(remote, MAIN_REF, UNCHANGED)
+    changed = _published(remote, pr_ref(12), NEW)
+    runs = note_ref(RUNS)
+    _ = remote.references.create(runs, original)
+    assert isinstance(results.fetch(), Synced)
+    repo = results.repository
+    tree = repo.lookup_reference(runs).peel(Commit).tree_id
+    merged = note_commit(repo, message="Merge notes", tree=tree)
+    assert merged != original
+    _ = repo.references.create(runs, merged, force=True)
+    before = results.snapshot(number=12, channel="checks", slot=1)
+    assert before is not None
+    assert before.publish("same contents")
+    after = results.snapshot(number=12, channel="checks", slot=1)
+    assert after is not None
+    _ = repo.references.create(runs, changed, force=True)
+    assert not after.publish("different contents")

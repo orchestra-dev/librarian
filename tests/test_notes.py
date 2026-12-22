@@ -41,7 +41,12 @@ from librarian.core.recordings import (
     module_name,
 )
 from librarian.core.symbols import Position, Span, body_of, extract
-from librarian.shell.infrastructure.notes import (
+from librarian.shell.infrastructure.notes.data import (
+    about_key,
+    notes_tree,
+)
+from librarian.shell.infrastructure.notes.snapshots import materialize
+from librarian.shell.infrastructure.notes.store import (
     LOCAL_OUTCOMES,
     OUTCOMES,
     RUNS,
@@ -52,12 +57,7 @@ from librarian.shell.infrastructure.notes import (
     prune_runs,
     sync,
 )
-from librarian.shell.infrastructure.outcome_notes.data import (
-    about_key,
-    notes_tree,
-)
-from librarian.shell.infrastructure.outcome_notes.snapshots import materialize
-from librarian.shell.infrastructure.outcome_notes.transport import (
+from librarian.shell.infrastructure.notes.transport import (
     MAIN_REF,
     SnapshotRemote,
 )

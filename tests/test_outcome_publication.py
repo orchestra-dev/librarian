@@ -11,18 +11,19 @@ lazy from std.collections import OrderedMapping
 from librarian.core import holds
 from librarian.core.keys import Key
 from librarian.core.outcomes import Observed, Passed
-from librarian.shell.infrastructure.notes import OUTCOME_SCOPE, outcomes_at
-from librarian.shell.infrastructure.outcome_notes.data import RECORDER
-from librarian.shell.infrastructure.outcome_notes.plans import (
+from librarian.shell.infrastructure.notes.data import RECORDER
+from librarian.shell.infrastructure.notes.snapshots import noted
+from librarian.shell.infrastructure.notes.transport import (
+    MAIN_REF,
+)
+from librarian.shell.interfaces import cli
+from librarian.shell.outcome_plan import (
     OutcomePlan,
     attest_plan,
     plan_json,
 )
-from librarian.shell.infrastructure.outcome_notes.snapshots import noted
-from librarian.shell.infrastructure.outcome_notes.transport import (
-    MAIN_REF,
-)
-from librarian.shell.interfaces import cli
+from librarian.shell.outcome_scope import OUTCOME_SCOPE
+from librarian.shell.results import outcomes_at
 
 LIVE: Final = "1" * 64
 REMOVED: Final = "2" * 64

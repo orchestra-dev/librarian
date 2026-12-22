@@ -1,11 +1,12 @@
 from enum import StrEnum, auto
-from typing import final
+from typing import Protocol, final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 lazy from librarian.core.holds import Commit
+lazy from librarian.core.keys import Key
 lazy from librarian.core.symbols import Span
 lazy from librarian.core.tree import RepoPath
 
@@ -50,6 +51,10 @@ class Observed:
     outcome: Outcome
     commit: Commit
     evidence: Evidence = Evidence.UNAUDITED
+
+
+class OutcomeValues(Protocol):
+    def items(self) -> Iterable[tuple[Key, Observed]]: ...
 
 
 @final

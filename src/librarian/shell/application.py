@@ -177,16 +177,7 @@ from librarian.shell.infrastructure.index import (
 )
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.inventory import read_inventory
-from librarian.shell.infrastructure.notes import (
-    KINDS,
-    RecordingNotes,
-    outcomes_at,
-    prune_runs,
-    sync,
-)
-from librarian.shell.infrastructure.outcome_notes.transport import (
-    SnapshotRemote,
-)
+from librarian.shell.infrastructure.notes.store import RecordingNotes
 from librarian.shell.infrastructure.trees import TrackedTree, TreeSync
 from librarian.shell.installations import installed
 from librarian.shell.manifests import (
@@ -197,6 +188,7 @@ from librarian.shell.manifests import (
     config_value,
     read_declarations,
 )
+from librarian.shell.results import Results, outcomes_at
 from librarian.shell.tracked_files import mounted_digests
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
@@ -224,11 +216,10 @@ lazy from librarian.core.hermetic import (
 )
 lazy from librarian.core.imports import ImportedPath, UncertainImports
 lazy from librarian.core.indexers import Build, Indexing, IndexPlan
-lazy from librarian.core.keys import Interpreter, Key
+lazy from librarian.core.keys import Interpreter
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
-lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import (
     CaseRecording,
@@ -263,16 +254,12 @@ lazy from librarian.shell.infrastructure.callers import (
     callers_path,
 )
 lazy from librarian.shell.infrastructure.inventory import save_inventory
-lazy from librarian.shell.infrastructure.notes import OutcomeValues
-lazy from librarian.shell.outcome_publication import (
-    publish,
-    retire,
-)
 lazy from librarian.shell.outcome_request import Publication
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
 )
+lazy from librarian.shell.results import OutcomeStore
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
@@ -402,19 +389,6 @@ class Worktree(Protocol):
 
 class Notes(Protocol):
     def put(self, recordings: Iterable[Recording]) -> None: ...
-
-
-class OutcomeStore(Protocol):
-    def put(self, observed: OutcomeValues) -> None: ...
-
-    def reject_reads(self, keys: Iterable[Key]) -> None: ...
-
-    def rejected_reads(self, keys: Iterable[Key]) -> OrderedSet[Key]: ...
-
-    def noted(
-        self,
-        keys: Iterable[Key],
-    ) -> OrderedMapping[Key, Noted | None]: ...
 
 
 def share(recordings: Iterable[Recording], *, notes: Notes) -> None:
@@ -2046,12 +2020,10 @@ def publish_notes(
     checkout = Checkout.at(start, environment=environment)
     if checkout is None:
         raise FileNotFoundError(start)
-    remote = SnapshotRemote(
-        repository=checkout.repository, remote="origin", environment=environment
-    )
+    results = Results(repository=checkout.repository, environment=environment)
     if isinstance(operation, int):
-        return retire(remote, number=operation)
-    return publish(remote, request=operation)
+        return results.retire(number=operation)
+    return results.publish(operation)
 
 
 def sync_notes(
@@ -2061,25 +2033,15 @@ def sync_notes(
     environment: ProcessEnvironment,
     prune_before: int | None = None,
 ) -> Synced | Refused | None:
-    match Checkout.at(start, environment=environment):
-        case None:
-            return None
-        case checkout if prune_before is not None:
-            return prune_runs(
-                SnapshotRemote(
-                    repository=checkout.repository,
-                    remote=remote,
-                    environment=environment,
-                ),
-                before=prune_before,
-            )
-        case checkout:
-            return sync(
-                checkout.repository,
-                kinds=KINDS,
-                remote=remote,
-                environment=environment,
-            )
+    checkout = Checkout.at(start, environment=environment)
+    if checkout is None:
+        return None
+    results = Results(
+        repository=checkout.repository, remote=remote, environment=environment
+    )
+    if prune_before is not None:
+        return results.prune_runs(before=prune_before)
+    return results.sync()
 
 
 def callers_at(environment: EnvironmentVariables) -> CallerStore:

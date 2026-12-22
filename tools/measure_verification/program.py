@@ -33,9 +33,9 @@ from librarian.core.units import (
     Unit,
 )
 from librarian.shell.application import Librarian
-from librarian.shell.infrastructure.notes import OUTCOME_SCOPE
 from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.runtime import run
 from tools.measure.program import node_symbol
 from tools.measure_verification.keying import MeasuredApplication

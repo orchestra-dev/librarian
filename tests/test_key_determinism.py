@@ -51,12 +51,6 @@ from librarian.core.units import (
     Whole,
 )
 from librarian.shell.application import Librarian, publish_notes, sync_notes
-from librarian.shell.infrastructure.notes import OUTCOME_SCOPE
-from librarian.shell.infrastructure.outcome_notes.plans import (
-    OutcomePlan,
-    attest_plan,
-    plan_json,
-)
 from librarian.shell.infrastructure.shared.processes import (
     Inherit,
     Process,
@@ -65,7 +59,13 @@ from librarian.shell.infrastructure.shared.processes import (
 )
 from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys, MapRun, verification_map
+from librarian.shell.outcome_plan import (
+    OutcomePlan,
+    attest_plan,
+    plan_json,
+)
 from librarian.shell.outcome_request import MainPublication
+from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.pytest_audit import AuditStatus, PytestRun
 from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap
 from librarian.shell.runtime import run

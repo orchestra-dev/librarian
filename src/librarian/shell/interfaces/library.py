@@ -89,7 +89,7 @@ lazy from librarian.core.resync import Synced
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import File, Untracked
 lazy from librarian.core.units import Change, Mutation, Unit
-lazy from librarian.shell.application import KeyView, OutcomeStore, Tree
+lazy from librarian.shell.application import KeyView, Tree
 lazy from librarian.shell.history import (
     Advance,
     HistoricalView,
@@ -98,6 +98,7 @@ lazy from librarian.shell.history import (
     RevisionInfo,
 )
 lazy from librarian.shell.process_environment import EnvironmentVariables
+lazy from librarian.shell.results import OutcomeStore
 lazy from librarian.shell.tracked_files import source_files
 
 

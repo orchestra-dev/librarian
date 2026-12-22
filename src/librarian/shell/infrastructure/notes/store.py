@@ -2,9 +2,8 @@ from enum import Enum, auto
 from functools import lru_cache, partial
 from itertools import chain
 from operator import contains
-from re import fullmatch
 from time import monotonic, sleep, time
-from typing import Final, Literal, Protocol, final
+from typing import Final, Literal, final
 lazy from collections.abc import (
     Callable,
     Iterable,
@@ -28,7 +27,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, stateful
+from std.record import stateful
 from std.result import Err, Ok, catching
 lazy from std.collections import OrderedSet
 
@@ -40,28 +39,34 @@ from librarian.core.observations import (
     merged,
 )
 from librarian.core.outcomes import Evidence
-from librarian.shell.infrastructure.outcome_notes.data import (
+from librarian.shell.infrastructure.notes.data import (
     ATTEMPTS,
-    RECORDER,
     WIRE_OBSERVATION,
     about_key,
     encoded,
     found_notes,
     lines,
+    note_commit,
     notes_tree,
     outcome_oid,
 )
-from librarian.shell.infrastructure.outcome_notes.transport import (
+from librarian.shell.infrastructure.notes.transport import (
     ReplaceRefs,
     SnapshotRemote,
+)
+from librarian.shell.outcome_scope import (
+    MAIN_SCOPE,
+    OUTCOME_REVISION,
+    OutcomeScope,
+    outcome_scope,
 )
 from librarian.shell.wire import wire_observed
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.keys import Key
-lazy from librarian.core.outcomes import Noted, Observed
+lazy from librarian.core.outcomes import Noted, Observed, OutcomeValues
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.tree import RepoPath
-lazy from librarian.shell.infrastructure.outcome_notes.snapshots import (
+lazy from librarian.shell.infrastructure.notes.snapshots import (
     noted,
     rejected_reads,
 )
@@ -83,15 +88,13 @@ READ_REJECTION: Final = Json(
     Literal["pytest-audit-rejected"], preserve_type=False
 )
 KINDS: Final = (READ_REJECTIONS, RUNS, OUTCOMES)
-OUTCOME_SCOPE: Final = "LIBRARIAN_OUTCOME_SCOPE"
-OUTCOME_REVISION: Final = "LIBRARIAN_OUTCOME_REVISION"
 WORKTREE_OUTCOMES: Final = "refs/worktree/librarian/outcomes"
 LOCAL_OUTCOMES: Final = f"{WORKTREE_OUTCOMES}/local"
 BRANCHES: Final = "refs/heads/*"
 KEEP_REFS: Final = ("refs/heads/", "refs/remotes/")
 
 
-def _ref(kind: Kind) -> str:
+def note_ref(kind: Kind) -> str:
     return f"refs/notes/librarian-{kind.name}"
 
 
@@ -154,56 +157,16 @@ def _contents(
     )
 
 
-@final
-@record
-class OutcomeScope:
-    name: str
-    number: int | None = None
-    included: FrozenOrderedSet[int] = FrozenOrderedSet()
-
-    @property
-    def writable(self) -> bool:
-        return not self.included
-
-    def staged_ref(self, revision: Oid) -> str:
-        return f"{WORKTREE_OUTCOMES}/{self.name}/local/{revision}"
-
-    def source_refs(self) -> OrderedSequence[str]:
-        count = 1 + (1 if self.number is not None else len(self.included))
-        return FrozenList(
-            f"{WORKTREE_OUTCOMES}/{self.name}/source/{index}"
-            for index in range(count)
-        )
+def _staged_ref(scope: OutcomeScope, revision: Oid) -> str:
+    return f"{WORKTREE_OUTCOMES}/{scope.name}/local/{revision}"
 
 
-MAIN_SCOPE: Final = OutcomeScope(name="main")
-
-
-@final
-class InvalidOutcomeScopeError(ValueError):
-    def __init__(self) -> None:
-        super().__init__(
-            f"{OUTCOME_SCOPE} must be main, pr/<number>, or merge/<numbers>"
-        )
-
-
-def outcome_scope(environment: EnvironmentVariables) -> OutcomeScope | None:
-    match scope := environment.get(OUTCOME_SCOPE):
-        case None | "":
-            return None
-        case "main":
-            return MAIN_SCOPE
-        case str() if fullmatch(r"pr/[1-9][0-9]*", scope):
-            return OutcomeScope(
-                name=scope, number=int(scope.removeprefix("pr/"))
-            )
-        case str() if fullmatch(r"merge/[1-9][0-9]*(,[1-9][0-9]*)*", scope):
-            included = FrozenOrderedSet(
-                int(part) for part in scope.removeprefix("merge/").split(",")
-            )
-            return OutcomeScope(name=scope, included=included)
-        case _:
-            raise InvalidOutcomeScopeError
+def source_refs(scope: OutcomeScope) -> OrderedSequence[str]:
+    count = 1 + (1 if scope.number is not None else len(scope.included))
+    return FrozenList(
+        f"{WORKTREE_OUTCOMES}/{scope.name}/source/{index}"
+        for index in range(count)
+    )
 
 
 def staged_tip(
@@ -215,7 +178,7 @@ def staged_tip(
     scope = outcome_scope(environment)
     if scope is None or not scope.writable:
         return None
-    return _tip(repository, ref=scope.staged_ref(revision))
+    return _tip(repository, ref=_staged_ref(scope, revision))
 
 
 def clear_published_staging(
@@ -236,7 +199,7 @@ def clear_published_staging(
     ):
         return False
     removed = _remove_staging(
-        repository, ref=scope.staged_ref(revision), staged=staged
+        repository, ref=_staged_ref(scope, revision), staged=staged
     )
     return isinstance(removed, Ok) and removed.value
 
@@ -267,16 +230,12 @@ def outcomes_at(
             if revision is not None
             else repository.head.peel(Commit).id
         )
-        local = scope.staged_ref(tip)
+        local = _staged_ref(scope, tip)
     else:
         local = None
     return Outcomes(
-        repository=repository, local=local, sources=scope.source_refs()
+        repository=repository, local=local, sources=source_refs(scope)
     )
-
-
-class OutcomeValues(Protocol):
-    def items(self) -> Iterable[tuple[Key, Observed]]: ...
 
 
 @final
@@ -284,9 +243,9 @@ class OutcomeValues(Protocol):
 class Outcomes:
     repository: Repository
     local: str | None = LOCAL_OUTCOMES
-    sources: OrderedSequence[str] = MAIN_SCOPE.source_refs()
+    sources: OrderedSequence[str] = source_refs(MAIN_SCOPE)
 
-    rejection_ref: str = _ref(READ_REJECTIONS)
+    rejection_ref: str = note_ref(READ_REJECTIONS)
 
     @classmethod
     def private(cls, repository: Repository, *, name: str) -> Outcomes:
@@ -434,14 +393,7 @@ def _noted_once(
             for about, data in changed.items()
         )
         tree = notes_tree(repository, previous=noted, blobs=blobs)
-        commit = repository.create_commit(
-            None,
-            RECORDER,
-            RECORDER,
-            "Record notes",
-            tree,
-            [],
-        )
+        commit = note_commit(repository, message="Record notes", tree=tree)
         moving.set_target(ref, commit)
 
 
@@ -481,7 +433,7 @@ class RecordingNotes:
             return
         _noted_at_once(
             self.repository,
-            ref=_ref(RUNS),
+            ref=note_ref(RUNS),
             abouts=FrozenOrderedSet[str](lines),
             notes=partial(_appended, lines=lines),
         )
@@ -508,6 +460,14 @@ def _leaves(tree: Tree, *, prefix: str) -> Iterator[tuple[str, Object]]:
                 yield path, entry
 
 
+def local_observations(repository: Repository) -> Iterator[Observed]:
+    tree = _noted_tree(repository, tip=_tip(repository, ref=LOCAL_OUTCOMES))
+    if tree is not None:
+        for _, entry in _leaves(tree, prefix=""):
+            for record in lines(WIRE_OBSERVATION, data=entry.peel(Blob).data):
+                yield record.observed
+
+
 def _notes(tree: Tree) -> OrderedMapping[str, str]:
     return FrozenOrderedDict(
         (about, entry.peel(Blob).data.decode())
@@ -523,7 +483,7 @@ def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
 
 
 def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
-    ref = _ref(kind)
+    ref = note_ref(kind)
     local = _tip(repository, ref=ref)
     match local:
         case None:
@@ -555,9 +515,7 @@ def _merged_once(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     commit = (
         incoming
         if tree == theirs.id
-        else repository.create_commit(
-            None, RECORDER, RECORDER, "Merge notes", tree, []
-        )
+        else note_commit(repository, message="Merge notes", tree=tree)
     )
     _advanced(repository, ref=ref, at=local, to=commit)
 
@@ -627,14 +585,8 @@ def _pruned(
     blobs = FrozenOrderedDict(
         (about, repository.create_blob(text)) for about, text in keep.items()
     )
-    return repository.create_commit(
-        None,
-        RECORDER,
-        RECORDER,
-        "Prune run notes",
-        notes_tree(repository, blobs=blobs),
-        [],
-    )
+    tree = notes_tree(repository, blobs=blobs)
+    return note_commit(repository, message="Prune run notes", tree=tree)
 
 
 def _remote_heads(at: OrderedMapping[str, Oid]) -> OrderedSet[Oid]:
@@ -645,7 +597,7 @@ def _remote_heads(at: OrderedMapping[str, Oid]) -> OrderedSet[Oid]:
 
 def _prune_once(remote: SnapshotRemote, *, before: int) -> bool:
     repository = remote.repository
-    ref = _ref(RUNS)
+    ref = note_ref(RUNS)
     at = remote.refs(ref, BRANCHES)
     published = at.get(ref)
     branches = _remote_heads(at)
@@ -669,7 +621,7 @@ def _prune_merged(
     before: int,
 ) -> bool:
     repository = remote.repository
-    match _tip(repository, ref=_ref(RUNS)):
+    match _tip(repository, ref=note_ref(RUNS)):
         case None:
             return True
         case tip:
@@ -691,7 +643,7 @@ def _publish_pruned(
     pruned: Oid,
     local: OrderedSet[Oid],
 ) -> bool:
-    ref = _ref(RUNS)
+    ref = note_ref(RUNS)
     repository = remote.repository
     if (
         remote.refs(ref, BRANCHES) != at
@@ -737,7 +689,7 @@ def _publish_tip(
 def _snapshot_sources(remote: SnapshotRemote) -> None:
     scope = outcome_scope(remote.environment) or MAIN_SCOPE
     repository = remote.repository
-    refs = scope.source_refs()
+    refs = source_refs(scope)
     with repository.transaction() as updating:
         for ref in refs:
             updating.lock_ref(ref)
@@ -763,7 +715,7 @@ def _exchange_once(
     kind: Kind,
     exchange: _Exchange,
 ) -> bool:
-    ref = _ref(kind)
+    ref = note_ref(kind)
     at = remote.refs(ref)
     match remote.fetch_tips((at.get(ref),), at=at, watching=(ref,)):
         case FrozenList() as tips:
