@@ -4,6 +4,7 @@ lazy from pathlib import Path
 
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 
 from librarian.core import holds
 from librarian.core.keys import Key
@@ -16,7 +17,7 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
-from librarian.shell.infrastructure.notes.data import note_commit
+from librarian.core.tree import RepoPath
 from librarian.shell.infrastructure.notes.snapshots import materialize
 from librarian.shell.infrastructure.notes.store import (
     LOCAL_OUTCOMES,
@@ -35,9 +36,7 @@ from librarian.shell.infrastructure.notes.transport import (
     MAIN_REF,
     pr_ref,
 )
-from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.results import Results
-from tests.support import repo_path
 
 FANOUT_PREFIX_LENGTH: Final = 2
 UNCHANGED: Final = Key("unchanged")
@@ -50,7 +49,7 @@ PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("old"))
 FAILED: Final = Observed(
     outcome=Failed(
         first=Finding(
-            path=repo_path("check.py"),
+            path=raised(RepoPath.from_text("check.py")),
             span=None,
             rule="check",
             message="failed",
@@ -485,7 +484,9 @@ def _results(tmp_path: Path) -> tuple[Repository, Results]:
     _ = repository.remotes.create("origin", remote.path)
     results = Results(
         repository=repository,
-        environment=FrozenOrderedDict.of({OUTCOME_SCOPE: "merge/12"}),
+        environment=FrozenOrderedDict.of({
+            "LIBRARIAN_OUTCOME_SCOPE": "merge/12"
+        }),
     )
     return remote, results
 
@@ -534,7 +535,10 @@ def test_proof_compares_run_contents_across_different_commits(
     assert isinstance(results.fetch(), Synced)
     repo = results.repository
     tree = repo.lookup_reference(runs).peel(Commit).tree_id
-    merged = note_commit(repo, message="Merge notes", tree=tree)
+    author = Signature("test", "test@example.com")
+    merged = repo.create_commit(
+        None, author, author, "Merge notes", tree, list[Oid]((original,))
+    )
     assert merged != original
     _ = repo.references.create(runs, merged, force=True)
     before = results.snapshot(number=12, channel="checks", slot=1)
