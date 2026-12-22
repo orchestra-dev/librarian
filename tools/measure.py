@@ -1,4 +1,3 @@
-from asyncio import to_thread
 from collections.abc import Callable, Generator, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
@@ -14,7 +13,7 @@ from typing import Final, final
 
 import pytest
 from coverage import Coverage, CoverageData
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -25,8 +24,9 @@ from std.collections import (
     OrderedSet,
 )
 from std.effect import effect
+from std.files import ensured_directory, read, write
 from std.record import record
-from std.result import Ok, value
+from std.result import Ok, raised, value
 
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
@@ -46,7 +46,6 @@ from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.file_reads import glob_paths
 from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.runtime import run
-from librarian.shell.wire import Listed
 
 OPTION: Final = "--measure-into"
 PLUGIN: Final = "tools.measure"
@@ -84,7 +83,7 @@ class Call:
     caller_line: int
 
 
-CALL: Final = TypeAdapter(Call)
+CALL: Final = Json(Call, preserve_type=False)
 
 
 @final
@@ -131,7 +130,7 @@ RECORDER: Final = pytest.StashKey[Recorder]()
 @record
 class Miss:
     function: str
-    called_from: Listed[str]
+    called_from: FrozenList[str]
 
 
 @final
@@ -141,17 +140,17 @@ class Row:
     reached: int
     executed: int
     never_run: int
-    misses: Listed[Miss]
+    misses: FrozenList[Miss]
 
 
 @final
 @record
 class Report:
-    tests: Listed[Row]
-    files: Listed[Row]
+    tests: FrozenList[Row]
+    files: FrozenList[Row]
 
 
-REPORT: Final = TypeAdapter(Report)
+REPORT: Final = Json(Report, preserve_type=False)
 
 type Callers = OrderedMapping[SymbolId, FrozenOrderedSet[str]]
 
@@ -191,7 +190,7 @@ def _parent(frame: FrameType | None) -> FrameType | None:
 
 def _write(call: Call, *, into: Path) -> None:
     with (into / f"{CALLS}{getpid()}.jsonl").open("ab") as calls:
-        _ = calls.write(CALL.dump_json(call) + b"\n")
+        _ = calls.write(raised(CALL.render(call)).encode() + b"\n")
 
 
 def _record(root: Path, *, into: Path) -> Recorder:
@@ -505,13 +504,13 @@ def _resolved(
 @effect
 async def _calls(into: Path) -> Ok[OrderedSequence[Call]]:
     paths = value(await glob_paths(into, f"{CALLS}*.jsonl"))
-    return Ok(
-        FrozenList([
-            CALL.validate_json(line)
-            for found in paths
-            for line in (await to_thread(found.read_bytes)).splitlines()
-        ])
+    records = FrozenList([raised(await (path >> read(str))) for path in paths])
+    calls = FrozenList(
+        raised(CALL.parse(line))
+        for document in records
+        for line in document.splitlines()
     )
+    return Ok(calls)
 
 
 def _callers(
@@ -522,7 +521,7 @@ def _callers(
 ) -> OrderedMapping[str, Callers]:
     resolved = FrozenList(
         found
-        for call in value(run(_calls(into)))
+        for call in value(_calls(into) > run)
         if (found := _resolved(call, root=root, functions=functions))
         is not None
     )
@@ -612,13 +611,10 @@ def measure(root: Path) -> Report:
         if status not in {0, 1}:
             raise SystemExit(status)
         functions = _functions(librarian.graph.stored_symbols())
+        paths = value(glob_paths(into, f"{LINES}.*") > run)
         runs = _runs(
             _snapshot(librarian),
-            executed=_executed(
-                value(run(glob_paths(into, f"{LINES}.*"))),
-                root=root,
-                functions=functions,
-            ),
+            executed=_executed(paths, root=root, functions=functions),
             callers=_callers(into, root=root, functions=functions),
         )
     by_file = group(FrozenList((run.test.path, run) for run in runs))
@@ -639,14 +635,9 @@ def measure(root: Path) -> Report:
 
 
 @effect
-async def _read(path: str) -> Ok[Report]:
-    return Ok(REPORT.validate_json(await to_thread(Path(path).read_bytes)))
-
-
-@effect
 async def _write_report(target: Path, *, report: Report) -> Ok[None]:
-    await to_thread(target.parent.mkdir, parents=True, exist_ok=True)
-    _ = await to_thread(target.write_bytes, REPORT.dump_json(report, indent=2))
+    _ = raised(await (target.parent >> ensured_directory))
+    _ = raised(await (report >> write(REPORT) >> target))
     return Ok(None)
 
 
@@ -658,16 +649,16 @@ def main(arguments: Iterable[str] | None = None) -> int:
             started = monotonic()
             target = Path(next(iter(rest), DEFAULT_REPORT))
             report = measure(Path.cwd())
-            value(run(_write_report(target, report=report)))
+            value(_write_report(target, report=report) > run)
             elapsed = monotonic() - started
             _ = stdout.write(
                 f"{table(report)}\n\nwrote {target} in {elapsed:.0f}s\n"
             )
             return 0
         case ["compare", before, after]:
-            found = new_misses(
-                value(run(_read(before))), after=value(run(_read(after)))
-            )
+            baseline = raised(Path(before) >> read(REPORT) > run)
+            current = raised(Path(after) >> read(REPORT) > run)
+            found = new_misses(baseline, after=current)
             _ = stdout.write("\n".join(found or ("no new misses",)) + "\n")
             return 1 if found else 0
         case _:

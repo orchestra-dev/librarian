@@ -118,7 +118,7 @@ def _commit(repository: Repository, *, scenario: Scenario) -> Commit:
 
 def prepare(root: Path, *, sources: OrderedMapping[str, bytes]) -> Repository:
     for name, content in sources.items():
-        value(run(_write(root / name, content=content)))
+        value(_write(root / name, content=content) > run)
     repository = init_repository(root)
     for source in sources:
         repository.index.add(source)
@@ -158,6 +158,6 @@ def advance(
     if not replacements:
         return Commit(str(repository.head.target))
     for name, content in replacements.items():
-        value(run(_write(root / name, content=content)))
+        value(_write(root / name, content=content) > run)
         repository.index.add(name)
     return _commit(repository, scenario=scenario)

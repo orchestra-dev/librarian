@@ -14,6 +14,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record, stateful
+from std.result import Err, Ok, Result
 from tree_sitter import Node
 lazy from std.collections import OrderedSet
 
@@ -126,6 +127,17 @@ WHOLE_FILE: Final = QualName(parts=FrozenList((Name("*"),)))
 class SymbolId:
     path: RepoPath
     qualname: QualName
+
+    @classmethod
+    def from_text(cls, text: str, /) -> Result[SymbolId, InvalidSymbolId]:
+        match parse_symbol_id(text):
+            case InvalidSymbolId() as failure:
+                return Err(failure)
+            case found:
+                return Ok(found)
+
+    def to_text(self) -> str:
+        return str(self)
 
     def __lt__(self, other: SymbolId) -> bool:
         return (self.path, self.qualname) < (other.path, other.qualname)

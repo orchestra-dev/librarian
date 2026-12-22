@@ -11,7 +11,6 @@ lazy from collections.abc import (
     Iterator,
 )
 
-from pydantic import TypeAdapter
 from pygit2 import (
     Blob,
     Commit,
@@ -21,6 +20,7 @@ from pygit2 import (
     Repository,
     Tree,
 )
+from std.codec import Codec, Json
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -79,7 +79,9 @@ CONTENDED_ATTEMPTS: Final = 1000
 OUTCOMES: Final = Kind(name="outcomes")
 RUNS: Final = Kind(name="runs")
 READ_REJECTIONS: Final = Kind(name="read-rejections")
-READ_REJECTION: Final = TypeAdapter(Literal["pytest-audit-rejected"])
+READ_REJECTION: Final = Json(
+    Literal["pytest-audit-rejected"], preserve_type=False
+)
 KINDS: Final = (READ_REJECTIONS, RUNS, OUTCOMES)
 OUTCOME_SCOPE: Final = "LIBRARIAN_OUTCOME_SCOPE"
 OUTCOME_REVISION: Final = "LIBRARIAN_OUTCOME_REVISION"
@@ -98,7 +100,7 @@ def _ref(kind: Kind) -> str:
 class Log[T]:
     repository: Repository
     ref: str
-    wire: TypeAdapter[T]
+    wire: Codec[str, T]
 
     def add(
         self,

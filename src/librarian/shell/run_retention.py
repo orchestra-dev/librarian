@@ -9,7 +9,7 @@ from std.collections import (
     grouped,
 )
 from std.record import record
-from std.result import Ok, catching
+from std.result import Ok
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.digests import Digest, blob_id
@@ -106,17 +106,14 @@ def _references(
         file
         for digest in roots
         if (text := content.get(digest)) is not None
-        and isinstance(
-            parsed := catching(ValueError)(CLOSURE.validate_json)(text), Ok
-        )
+        and isinstance(parsed := CLOSURE.parse(text), Ok)
         for file in parsed.value.files
     )
 
 
 def _payload(text: str) -> bool:
     return any(
-        isinstance(catching(ValueError)(wire.validate_json)(text), Ok)
-        for wire in (CLOSURE, OPENED, RUN_FILE)
+        isinstance(wire.parse(text), Ok) for wire in (CLOSURE, OPENED, RUN_FILE)
     )
 
 

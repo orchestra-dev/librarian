@@ -36,7 +36,7 @@ WRITER: Final = Signature("Librarian", "history@localhost")
 
 @catching(GitError, OSError)
 def _repository(path: Path) -> Repository:
-    if value(run(glob_paths(path, "*"))):
+    if value(glob_paths(path, "*") > run):
         return Repository(path, flags=RepositoryOpenFlag.NO_SEARCH)
     return init_repository(path, bare=True)
 

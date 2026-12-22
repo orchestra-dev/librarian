@@ -15,6 +15,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+from std.result import Err, Ok, Result
 lazy from std.codec import JsonValue, TomlValue
 
 from librarian.core.digests import Digest
@@ -101,6 +102,17 @@ def _joined(text: str, part: KeyPart) -> str:
 @record
 class KeyPath:
     parts: FrozenList[KeyPart]
+
+    @classmethod
+    def from_text(cls, text: str, /) -> Result[KeyPath, InvalidKeyPath]:
+        match key_path(text):
+            case InvalidKeyPath() as failure:
+                return Err(failure)
+            case found:
+                return Ok(found)
+
+    def to_text(self) -> str:
+        return str(self)
 
     @override
     def __str__(self) -> str:

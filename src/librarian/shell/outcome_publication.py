@@ -5,12 +5,12 @@ from re import fullmatch
 from shutil import which
 from typing import Final, Literal, final
 
-from pydantic import TypeAdapter, ValidationError
 from pygit2 import Commit, Oid, Repository
+from std.codec import Json, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import executed
 from std.record import record
-from std.result import Err, catching, raised
+from std.result import Err, raised
 
 from librarian.core.keys import Key
 from librarian.shell.infrastructure.notes import (
@@ -66,7 +66,7 @@ class MergedPull:
 
 type PullRequest = OpenPull | ClosedPull | MergedPull
 
-PULL: Final = TypeAdapter(PullRequest)
+PULL: Final = Json(PullRequest, preserve_type=False)
 PULL_FIELDS: Final = """
 if .state == "open" and .merged == false then
     {state: "open", base: .base.ref, head: .head.sha}
@@ -116,26 +116,25 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
             reason="GitHub CLI is required for PR publication"
         )
     result = raised(
-        run(
-            executed(
-                (
-                    executable,
-                    "api",
-                    "--hostname",
-                    "github.com",
-                    "--jq",
-                    PULL_FIELDS,
-                    f"repos/{_project(remote.repository)}/pulls/{number}",
-                ),
-                env=environment,
-            )
+        executed(
+            (
+                executable,
+                "api",
+                "--hostname",
+                "github.com",
+                "--jq",
+                PULL_FIELDS,
+                f"repos/{_project(remote.repository)}/pulls/{number}",
+            ),
+            env=environment,
         )
+        > run
     )
     if result.status:
         raise InvalidPlanError(
             reason=f"GitHub could not confirm the state of PR {number}"
         )
-    decoded = catching(ValidationError)(PULL.validate_json)(result.stdout)
+    decoded = Utf8.parse(result.stdout) >> PULL.parse > run
     if isinstance(decoded, Err):
         raise InvalidPlanError(
             reason="GitHub returned an invalid pull request"

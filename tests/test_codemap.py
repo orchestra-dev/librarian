@@ -1,8 +1,9 @@
 from dataclasses import replace
 from typing import Final
 
-from pydantic import JsonValue, TypeAdapter
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 
 from librarian.core.codemap import (
     COLLECT_AGAIN,
@@ -27,7 +28,6 @@ from librarian.core.graph import Impact
 from librarian.shell.interfaces.map.render import embedded
 from tests.support import function_named, repo_path, sample, symbol
 
-JSON: Final = TypeAdapter(JsonValue)
 SOURCE: Final = repo_path("a/b.py")
 TOTAL: Final = function_named("a/b.py::total")
 TEST: Final = function_named("tests/t.py::test_total")
@@ -131,7 +131,7 @@ def test_embedded_data_cannot_close_its_script() -> None:
     hostile = replace(PLAIN, limitations=FrozenList((attack,)))
     found = embedded(map_data(hostile))
     assert "<" not in found
-    payload = JSON.validate_json(found)
+    payload = raised(Json.parse(found))
     assert isinstance(payload, dict)
     limits = payload.get("limitations")
     assert isinstance(limits, list)

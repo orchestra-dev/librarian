@@ -13,6 +13,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+from std.result import Err, Ok, Result
 
 from librarian.core.grouping import group
 
@@ -125,6 +126,17 @@ class InvalidPath:
 @record
 class RepoPath:
     parts: FrozenList[Segment]
+
+    @classmethod
+    def from_text(cls, text: str, /) -> Result[RepoPath, InvalidPath]:
+        match parse_path(text):
+            case InvalidPath() as failure:
+                return Err(failure)
+            case found:
+                return Ok(found)
+
+    def to_text(self) -> str:
+        return str(self)
 
     @override
     def __str__(self) -> str:

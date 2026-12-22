@@ -23,22 +23,13 @@ from sqlite3 import DatabaseError
 from stat import S_ISREG
 from subprocess import SubprocessError
 from sys import executable
-from typing import Annotated, Final, Protocol, assert_never, final, override
+from typing import Final, Protocol, TypedDict, assert_never, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from sqlite3 import Connection
 
-from pydantic import (
-    BeforeValidator,
-    ConfigDict,
-    PlainSerializer,
-    TypeAdapter,
-    ValidationError,
-    with_config,
-)
-from pydantic.alias_generators import to_camel
 from pygit2 import Commit, Diff, GitError, init_repository
 from pygit2.enums import ApplyLocation, ResetMode
-from std.codec import Json
+from std.codec import Json, Utf8
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -57,7 +48,18 @@ from std.files import (
     write,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, Result, catching, raised, value
+from std.result import (
+    Err,
+    FailureError,
+    Ok,
+    Result,
+    Steps,
+    catching,
+    do,
+    raised,
+    value,
+)
+from std.schema import Malformed, camel, keyed
 
 from librarian.core.dependencies import Dependency, IndexedDependencies
 from librarian.core.digests import (
@@ -92,6 +94,7 @@ from librarian.core.indexers import (
     UNNAMED,
     FailedBuild,
     JavaScript,
+    PythonSearchPath,
     compatible_index,
     dependency_identity,
     dependency_plan,
@@ -99,6 +102,7 @@ from librarian.core.indexers import (
     pyright_config,
     typescript_config,
 )
+from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -145,7 +149,7 @@ from librarian.shell.index_wire import (
     dependency_bytes,
     dependency_manifest,
 )
-from librarian.shell.infrastructure.shared.database import transaction
+from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     Removal,
     available,
@@ -171,7 +175,6 @@ from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import file_stamp
 from librarian.shell.version import VERSION
-from librarian.shell.wire import Listed
 lazy from librarian.core.indexers import (
     Build,
     BuildSources,
@@ -184,8 +187,8 @@ lazy from librarian.core.tree import RepoPath
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
-DOCUMENT: Final = TypeAdapter(Document)
-PAYLOAD: Final = TypeAdapter[tuple[bytes] | None](tuple[bytes] | None)
+DOCUMENT: Final = Json(Document, preserve_type=False)
+type Payload = tuple[bytes] | None
 TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v4 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
 
 
@@ -195,23 +198,28 @@ def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
         return cached.value
     getLogger(__name__).warning(
         "Rebuilding invalid cached SCIP document: %s",
-        cached.error.errors(include_input=False, include_url=False),
+        cached.error.message,
     )
     return None
 
 
-@catching(ValidationError)
-def _validated_document(db: Connection, *, digest: bytes) -> Document | None:
-    row = PAYLOAD.validate_python(
+@do
+def _validated_document(
+    db: Connection, *, digest: bytes
+) -> Steps[Document | None, Malformed]:
+    row = yield from selected(
         db.execute(
             "SELECT payload FROM scip_documents_v4 WHERE digest = ?",
             (digest,),
-        ).fetchone()
+        ),
+        schema=Payload,
     )
     if row is None:
         return None
     (payload,) = row
-    return DOCUMENT.validate_json(payload)
+    text = yield from Utf8.parse(payload)
+    document = yield from DOCUMENT.parse(text)
+    return document
 
 
 def _read_document(
@@ -223,7 +231,7 @@ def _read_document(
     if isinstance(found, Ok):
         _ = db.execute(
             "INSERT OR REPLACE INTO scip_documents_v4 VALUES (?, ?)",
-            (digest, DOCUMENT.dump_json(found.value)),
+            (digest, raised(DOCUMENT.render(found.value)).encode()),
         )
     return found
 
@@ -233,67 +241,46 @@ def _read_document(
 class Package:
     name: str
     version: str
-    files: Listed[str]
+    files: FrozenList[DistributionFile]
 
 
 @final
 @record
 class PythonEnvironment:
-    paths: Listed[str]
-    packages: Listed[Package]
+    paths: FrozenList[PythonSearchPath]
+    packages: FrozenList[Package]
 
 
 @final
-@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
+@keyed(camel)
 @record
 class PyrightFile:
-    exclude: Listed[str] = FrozenList()
+    exclude: FrozenList[str] = FrozenList()
     python_version: str
-    include: Listed[str]
-    extra_paths: Listed[str]
+    include: FrozenList[str]
+    extra_paths: FrozenList[PythonSearchPath]
 
 
-def _javascript_mode(allowed: object) -> object:
-    if isinstance(allowed, bool):
-        return JavaScript.ALLOWED if allowed else JavaScript.DISALLOWED
-    return allowed
+@keyed(camel)
+class TsconfigOptions(TypedDict, closed=True):
+    allow_js: bool
+    type_roots: FrozenList[str]
 
 
-def _allows_javascript(mode: JavaScript) -> bool:
-    return mode is JavaScript.ALLOWED
-
-
-type WireJavaScript = Annotated[
-    JavaScript,
-    BeforeValidator(_javascript_mode),
-    PlainSerializer(_allows_javascript),
-]
-
-
-@final
-@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
-@record
-class TsconfigOptions:
-    allow_js: WireJavaScript
-    type_roots: Listed[str]
-
-
-@final
-@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
-@record
-class TsconfigFile:
+@keyed(camel)
+class TsconfigFile(TypedDict, closed=True):
     compiler_options: TsconfigOptions
-    include: Listed[str]
+    include: FrozenList[str]
 
 
-type Packages = Listed[Package]
+type Packages = FrozenList[Package]
 NO_ENVIRONMENT: Final = PythonEnvironment(
     paths=FrozenList(), packages=FrozenList()
 )
-CONFIG: Final = TypeAdapter(PyrightFile)
-TSCONFIG_FILE: Final = TypeAdapter(TsconfigFile)
-ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
-PACKAGES: Final = TypeAdapter[Packages](Packages)
+CONFIG: Final = Json(PyrightFile, preserve_type=False)
+TSCONFIG_FILE: Final = Json(TsconfigFile, preserve_type=False)
+ENVIRONMENT: Final = Json(PythonEnvironment, preserve_type=False)
+PACKAGES: Final = Json(Packages, preserve_type=False)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 SOURCE: Final = "source"
 INDEX: Final = "index.scip"
@@ -348,7 +335,7 @@ type Launch = Callable[[Detached], None]
 
 
 def launch_detached(detached: Detached) -> None:
-    value(run(_launch(detached)))
+    value(_launch(detached) > run)
 
 
 @effect
@@ -406,7 +393,8 @@ class _IndexReader:
             case None:
                 raise HistoryError(reason=f"Missing parsed snapshot {digest}")
             case node:
-                return SNAPSHOT.validate_json(node.data).snapshot
+                text = raised(Utf8.parse(node.data))
+                return raised(SNAPSHOT.parse(text)).snapshot
 
     def read(self, nodes: OrderedSequence[Object]) -> Documents:
         if self.database is not None:
@@ -625,11 +613,11 @@ def _staging(target: Path) -> Generator[Path]:
 
 
 def _published(staging: Path, target: Path) -> None:
-    done = run(renamed(staging, to=target))
-    if isinstance(done, Err) and run(target >> file_kind) != Ok(
-        FileKind.DIRECTORY
-    ):
-        raise done.error
+    match renamed(staging, to=target) > run:
+        case Err(error) if (target >> file_kind > run) != Ok(FileKind.DIRECTORY):
+            raise error
+        case _:
+            return
 
 
 @final
@@ -653,7 +641,7 @@ class SharedInstalls:
     def tool(self, spec: IndexerPin) -> Path:
         name = PurePosixPath(spec.name).name
         target = self.path / name / spec.version
-        if run(target >> file_kind) != Ok(FileKind.DIRECTORY):
+        if (target >> file_kind > run) != Ok(FileKind.DIRECTORY):
             ensure_parents(target.parent)
             with _staging(target) as staging:
                 self.install(spec, staging)
@@ -773,11 +761,10 @@ class ProcessIndexer:
             case None:
                 return NO_ENVIRONMENT
             case _:
-                return ENVIRONMENT.validate_json(
-                    self._started(
-                        command, root=root, output=ProcessOutput.CAPTURE
-                    )
+                text = self._started(
+                    command, root=root, output=ProcessOutput.CAPTURE
                 )
+                return raised(ENVIRONMENT.parse(text))
 
     def _configure(
         self, plan: IndexPlan, *, source: Path, environment: PythonEnvironment
@@ -794,19 +781,24 @@ class ProcessIndexer:
             files=plan.python_files,
         )
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
-            CONFIG.dump_json(
-                PyrightFile(
-                    python_version=config.python_version,
-                    include=config.include,
-                    exclude=FrozenList(("**/__pycache__", "**/node_modules"))
-                    if plan.python_files
-                    else FrozenList(),
-                    extra_paths=FrozenList(config.extra_paths),
+            raised(
+                CONFIG.render(
+                    PyrightFile(
+                        python_version=config.python_version,
+                        include=config.include,
+                        exclude=FrozenList((
+                            "**/__pycache__",
+                            "**/node_modules",
+                        ))
+                        if plan.python_files
+                        else FrozenList(),
+                        extra_paths=config.extra_paths,
+                    )
                 )
-            )
+            ).encode()
         )
         _ = (self.workdir / ENVIRONMENT_FILE).write_bytes(
-            PACKAGES.dump_json(environment.packages)
+            raised(PACKAGES.render(environment.packages)).encode()
         )
 
     def _tsconfig(self, inferred: InferredTsconfig, *, root: Path) -> None:
@@ -814,15 +806,18 @@ class ProcessIndexer:
             PurePosixPath(resolved(root)), inferred=inferred
         )
         _ = (self.workdir / TSCONFIG).write_bytes(
-            TSCONFIG_FILE.dump_json(
-                TsconfigFile(
-                    compiler_options=TsconfigOptions(
-                        allow_js=config.compiler_options.allow_js,
-                        type_roots=config.compiler_options.type_roots,
-                    ),
-                    include=config.include,
+            raised(
+                TSCONFIG_FILE.render(
+                    TsconfigFile(
+                        compiler_options=TsconfigOptions(
+                            allow_js=config.compiler_options.allow_js
+                            is JavaScript.ALLOWED,
+                            type_roots=config.compiler_options.type_roots,
+                        ),
+                        include=config.include,
+                    )
                 )
-            )
+            ).encode()
         )
 
     def index_target(
@@ -848,7 +843,7 @@ class ProcessIndexer:
             for number, command in enumerate(plan.commands)
         )
         data = b"".join(part.read_bytes() for part in parts)
-        raised(run(data >> write(bytes) >> output))
+        raised(data >> write(bytes) >> output > run)
         for part in parts:
             part.unlink()
 
@@ -983,7 +978,7 @@ def _publish_snapshots(directory: Path, meta: IndexUpdate) -> IndexManifest:
     for item in encoded.additions:
         path = root / item.id
         if read_optional(path) != item.data:
-            raised(run(item.data >> write(bytes, mode="replace") >> path))
+            raised(item.data >> write(bytes, mode="replace") >> path > run)
     if _stored(directory, encoded.manifest) is None:
         raise InvalidAnalysisError(root)
     return encoded.manifest
@@ -1015,14 +1010,15 @@ class _AnalysisRead:
     stamp: str
 
 
-@catching(ValidationError)
-def _analysis(request: _AnalysisRead) -> _Selected | None:
+@do
+def _analysis(request: _AnalysisRead) -> Steps[_Selected | None, Malformed]:
     path = request.path
     entry = request.entry
     payload = read_optional(path)
     if payload is None or content_digest(payload) != entry.generation:
         return None
-    wire = ANALYSIS.validate_json(payload)
+    text = yield from Utf8.parse(payload)
+    wire = yield from ANALYSIS.parse(text)
     if wire.identity != entry.identity:
         return None
     data = read_optional(path.with_suffix(".scip"))
@@ -1035,9 +1031,7 @@ def _analysis(request: _AnalysisRead) -> _Selected | None:
     )
 
 
-type Reader = Callable[
-    [_AnalysisRead], Result[_Selected | None, ValidationError]
-]
+type Reader = Callable[[_AnalysisRead], Result[_Selected | None, Malformed]]
 
 
 def _reader() -> Reader:
@@ -1067,7 +1061,7 @@ class AnalysisStore:
         return self.path.with_name(f"{self.path.name}.log")
 
     def catalog(self) -> Catalog:
-        found = run(self.catalog_path >> read(CATALOG))
+        found = self.catalog_path >> read(CATALOG) > run
         return found.value if isinstance(found, Ok) else Catalog()
 
     def failure(self, failed: FailedBuild) -> FailedBuild:
@@ -1077,7 +1071,7 @@ class AnalysisStore:
 
     def _save(self, catalog: Catalog) -> None:
         raised(
-            run(catalog >> write(CATALOG, mode="replace") >> self.catalog_path)
+            catalog >> write(CATALOG, mode="replace") >> self.catalog_path > run
         )
 
     def current(self) -> Analysis | None:
@@ -1134,13 +1128,12 @@ class AnalysisStore:
         )
         entry = Reference(identity=identity, generation=content_digest(payload))
         target = self.directory / entry.generation
-        raised(run(renamed(staging, to=target.with_suffix(".scip"))))
+        raised(renamed(staging, to=target.with_suffix(".scip")) > run)
         raised(
-            run(
-                payload
-                >> write(bytes, mode="replace")
-                >> target.with_suffix(".json")
-            )
+            payload
+            >> write(bytes, mode="replace")
+            >> target.with_suffix(".json")
+            > run
         )
         self.select(entry, commit=meta.commit)
         return manifest
@@ -1151,13 +1144,13 @@ class AnalysisStore:
         if selected != catalog:
             self._save(selected)
         retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
-        for path in value(run(glob_paths(self.directory, "*"))):
+        for path in value(glob_paths(self.directory, "*") > run):
             if (
                 path.suffix in {".json", ".scip"}
                 and path.stem not in retained
                 and fullmatch(GENERATION, path.stem)
             ):
-                _ = run(path >> unlinked)
+                _ = path >> unlinked > run
 
 
 def _index_stamp(path: Path, meta: Path) -> str:
@@ -1279,7 +1272,7 @@ class DependencyIndexes:
         entry = self._entry(indexed)
         with _staging(entry) as work:
             source = work / SOURCE
-            raised(run(_stage_sources(source, sources=sources)))
+            raised(_stage_sources(source, sources=sources) > run)
             staging = work / STAGING
             built = catching(OSError, SubprocessError)(
                 indexer.index_dependency
@@ -1305,9 +1298,9 @@ class DependencyIndexes:
             if valid:
                 written = work / META_FILE
                 payload = dependency_bytes(_publish_snapshots(entry, meta))
-                raised(run(payload >> write(bytes) >> written))
-                raised(run(renamed(staging, to=entry / INDEX)))
-                raised(run(renamed(written, to=entry / META_FILE)))
+                raised(payload >> write(bytes) >> written > run)
+                raised(renamed(staging, to=entry / INDEX) > run)
+                raised(renamed(written, to=entry / META_FILE) > run)
             return valid
 
     def build(
@@ -1326,7 +1319,7 @@ class DependencyIndexes:
             dependency=installed,
             digest=chunks_digest(
                 chain(
-                    (PACKAGES.dump_json(environment.packages),),
+                    (raised(PACKAGES.render(environment.packages)).encode(),),
                     (
                         chunk
                         for path in installed.files
@@ -1392,7 +1385,7 @@ class _Job:
                 self.root, plan=plan, output=staging, prepared=self.prepared
             )
             if plan.commands
-            else run(b"" >> write(bytes) >> staging)
+            else (b"" >> write(bytes) >> staging > run)
         )
         return read_optional(staging) if isinstance(attempted, Ok) else None
 
@@ -1446,7 +1439,7 @@ class _Job:
             taken=self.taken,
         )
         if data is None or isinstance(
-            run(data >> write(bytes) >> staging), Err
+            (data >> write(bytes) >> staging > run), Err
         ):
             return None
         return updated_meta(
@@ -1701,7 +1694,7 @@ class IndexFiles:
             is not None
         )
 
-    @catching(OSError, SubprocessError, ValidationError)
+    @catching(OSError, SubprocessError, FailureError)
     def _prepared(
         self,
         root: Path,
@@ -1731,7 +1724,7 @@ class IndexFiles:
                 version=indexer.version
                 if isinstance(indexer, ProcessIndexer)
                 else VERSION,
-                python=ENVIRONMENT.dump_json(environment),
+                python=raised(ENVIRONMENT.render(environment)).encode(),
                 mounted=dependency_manifest(mounted),
             ),
         )

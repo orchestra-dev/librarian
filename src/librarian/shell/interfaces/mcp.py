@@ -12,12 +12,6 @@ from typing import (
 )
 lazy from collections.abc import Callable, Iterable
 
-from pydantic import (
-    BeforeValidator,
-    PlainSerializer,
-    TypeAdapter,
-    ValidationError,
-)
 from std.collections import (
     FrozenList,
     FrozenOrderedSet,
@@ -54,8 +48,6 @@ from librarian.core.symbols import (
 from librarian.core.tree import InvalidPath
 from librarian.core.writes import Caller
 from librarian.shell.wire import (
-    InputItems,
-    Listed,
     WireIntent,
     read_symbol_id,
     wire_intent,
@@ -101,6 +93,9 @@ PREVIEW: Final = (
 )
 
 
+type ToolItems[T] = Annotated[OrderedSequence[T], FrozenList[T]]
+
+
 class AspectView(TypedDict, closed=True):
     symbol: str
     aspect: str
@@ -109,8 +104,8 @@ class AspectView(TypedDict, closed=True):
 class HoldView(TypedDict, closed=True):
     id: int
     agent: str
-    writes: Listed[AspectView]
-    reads: Listed[AspectView]
+    writes: FrozenList[AspectView]
+    reads: FrozenList[AspectView]
     intent: WireIntent
     base: str | None
     expires_at: float
@@ -118,10 +113,10 @@ class HoldView(TypedDict, closed=True):
 
 class ClaimView(TypedDict, closed=True):
     ok: bool
-    granted: Listed[HoldView]
-    conflicts: Listed[str]
+    granted: ToolItems[HoldView]
+    conflicts: FrozenList[str]
     error: str | None
-    tests: Listed[str]
+    tests: FrozenList[str]
     unlinked: str | None
 
 
@@ -157,13 +152,13 @@ class Hop(TypedDict, closed=True):
 
 class TestView(TypedDict, closed=True):
     symbol: str
-    cases: Listed[str]
+    cases: FrozenList[str]
 
 
 class ImpactView(TypedDict, closed=True):
-    affected: NotRequired[Listed[Hop]]
-    tests: Listed[TestView]
-    candidates: Listed[str]
+    affected: NotRequired[FrozenList[Hop]]
+    tests: FrozenList[TestView]
+    candidates: FrozenList[str]
     collection: InventoryReport
 
 
@@ -171,7 +166,7 @@ def _aspect_view(target: Target, *, aspect: Aspect) -> AspectView:
     return AspectView(symbol=str(target_subject(target)), aspect=aspect.value)
 
 
-def hold_views(holds: Iterable[Held]) -> Listed[HoldView]:
+def hold_views(holds: Iterable[Held]) -> ToolItems[HoldView]:
     return FrozenList(
         HoldView(
             id=held.id,
@@ -205,7 +200,7 @@ def claim_view(result: ClaimResult) -> ClaimView:
     )
 
 
-def symbol_views(symbols: OrderedSequence[Symbol]) -> Listed[SymbolView]:
+def symbol_views(symbols: OrderedSequence[Symbol]) -> ToolItems[SymbolView]:
     return FrozenList(
         SymbolView(
             id=str(symbol.id),
@@ -216,7 +211,7 @@ def symbol_views(symbols: OrderedSequence[Symbol]) -> Listed[SymbolView]:
     )
 
 
-def edge_views(edges: Iterable[Edge]) -> Listed[EdgeView]:
+def edge_views(edges: Iterable[Edge]) -> ToolItems[EdgeView]:
     return FrozenList(
         EdgeView(
             src=str(edge.src),
@@ -320,7 +315,7 @@ class AspectItem:
 
 @final
 class ServerSettingsError(RuntimeError):
-    def __init__(self, invalid: ValidationError) -> None:
+    def __init__(self, invalid: ValueError) -> None:
         super().__init__(f"the MCP server refused its settings: {invalid}")
 
 
@@ -383,29 +378,7 @@ def _path(librarian: Application, *, path: str) -> str:
     return librarian.checkout.relative(requested) or str(requested)
 
 
-_BOOLEAN: Final = TypeAdapter(bool)
 _NO_ITEMS: Final = FrozenList[Never]()
-
-
-def _detail(value: object) -> ImpactDetail:
-    if isinstance(value, ImpactDetail):
-        return value
-    return (
-        ImpactDetail.TESTS
-        if _BOOLEAN.validate_python(value)
-        else ImpactDetail.ALL
-    )
-
-
-def _tests_only(view: ImpactDetail) -> bool:
-    return view is ImpactDetail.TESTS
-
-
-type TestsOnly = Annotated[
-    ImpactDetail,
-    BeforeValidator(_detail, json_schema_input_type=bool),
-    PlainSerializer(_tests_only, return_type=bool),
-]
 
 
 @final
@@ -479,9 +452,9 @@ class Tools:
 
     def claim(
         self,
-        writes: InputItems[AspectItem] = _NO_ITEMS,
+        writes: ToolItems[AspectItem] = _NO_ITEMS,
         *,
-        reads: InputItems[AspectItem] = _NO_ITEMS,
+        reads: ToolItems[AspectItem] = _NO_ITEMS,
         intent: str = "",
         agent: str | None = None,
         context: Context | None = None,
@@ -506,7 +479,7 @@ class Tools:
 
     def release(
         self,
-        symbols: InputItems[str] = _NO_ITEMS,
+        symbols: ToolItems[str] = _NO_ITEMS,
         *,
         agent: str | None = None,
         context: Context | None = None,
@@ -526,14 +499,20 @@ class Tools:
         )
 
     def who_owns(
-        self, target: str, *, context: Context | None = None
-    ) -> Listed[HoldView] | Refused | OutsideRepository:
+        self,
+        target: str,
+        *,
+        context: Context | None = None,
+    ) -> ToolItems[HoldView] | Refused | OutsideRepository:
         return self._answer(context, answer=partial(_who_owns, target=target))
 
     def my_holds(
-        self, agent: str | None = None, *, context: Context | None = None
-    ) -> Listed[HoldView] | OutsideRepository:
-        def held_for(acting: Acting) -> Listed[HoldView]:
+        self,
+        agent: str | None = None,
+        *,
+        context: Context | None = None,
+    ) -> ToolItems[HoldView] | OutsideRepository:
+        def held_for(acting: Acting) -> ToolItems[HoldView]:
             return hold_views(acting.librarian.held(acting.name))
 
         return self._act(
@@ -543,9 +522,12 @@ class Tools:
         )
 
     def notices(
-        self, agent: str | None = None, *, context: Context | None = None
-    ) -> Listed[str] | OutsideRepository:
-        def messages_for(acting: Acting) -> Listed[str]:
+        self,
+        agent: str | None = None,
+        *,
+        context: Context | None = None,
+    ) -> ToolItems[str] | OutsideRepository:
+        def messages_for(acting: Acting) -> ToolItems[str]:
             return FrozenList(
                 notice.message
                 for notice in acting.librarian.notices(acting.name)
@@ -558,9 +540,12 @@ class Tools:
         )
 
     def symbols(
-        self, path: str, *, context: Context | None = None
-    ) -> Listed[SymbolView] | OutsideRepository:
-        def symbols_for(librarian: Application) -> Listed[SymbolView]:
+        self,
+        path: str,
+        *,
+        context: Context | None = None,
+    ) -> ToolItems[SymbolView] | OutsideRepository:
+        def symbols_for(librarian: Application) -> ToolItems[SymbolView]:
             return symbol_views(librarian.symbols(_path(librarian, path=path)))
 
         return self._answer(
@@ -572,10 +557,10 @@ class Tools:
         self,
         symbol: str,
         *,
-        kinds: InputItems[EdgeKind] | None = None,
+        kinds: ToolItems[EdgeKind] | None = None,
         context: Context | None = None,
-    ) -> Listed[EdgeView] | OutsideRepository:
-        def dependents_for(librarian: Application) -> Listed[EdgeView]:
+    ) -> ToolItems[EdgeView] | OutsideRepository:
+        def dependents_for(librarian: Application) -> ToolItems[EdgeView]:
             return edge_views(
                 librarian.dependents(read_symbol_id(symbol), kinds=kinds)
             )
@@ -589,10 +574,10 @@ class Tools:
         self,
         symbol: str,
         *,
-        kinds: InputItems[EdgeKind] | None = None,
+        kinds: ToolItems[EdgeKind] | None = None,
         context: Context | None = None,
-    ) -> Listed[EdgeView] | OutsideRepository:
-        def dependencies_for(librarian: Application) -> Listed[EdgeView]:
+    ) -> ToolItems[EdgeView] | OutsideRepository:
+        def dependencies_for(librarian: Application) -> ToolItems[EdgeView]:
             return edge_views(
                 librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
             )
@@ -604,10 +589,10 @@ class Tools:
 
     def impact(
         self,
-        symbols: InputItems[str],
+        symbols: ToolItems[str],
         *,
         depth: int | None = None,
-        tests_only: TestsOnly = ImpactDetail.ALL,
+        tests_only: ImpactDetail = ImpactDetail.ALL,
         inventory: str = DEFAULT_INVENTORY,
         context: Context | None = None,
     ) -> ImpactView | OutsideRepository:
@@ -618,7 +603,7 @@ class Tools:
                     depth=depth,
                     inventory=inventory,
                 ),
-                view=_detail(tests_only),
+                view=tests_only,
             )
 
         return self._answer(
@@ -627,9 +612,12 @@ class Tools:
         )
 
     def preview(
-        self, path: str, *, context: Context | None = None
-    ) -> Listed[str] | OutsideRepository:
-        def preview_for(librarian: Application) -> Listed[str]:
+        self,
+        path: str,
+        *,
+        context: Context | None = None,
+    ) -> ToolItems[str] | OutsideRepository:
+        def preview_for(librarian: Application) -> ToolItems[str]:
             return FrozenList(
                 change_line(change)
                 for change in librarian.diff(_path(librarian, path=path))
@@ -677,8 +665,10 @@ def _claim(
 
 
 def _who_owns(
-    librarian: Application, *, target: str
-) -> Listed[HoldView] | Refused:
+    librarian: Application,
+    *,
+    target: str,
+) -> ToolItems[HoldView] | Refused:
     path, separator, qualname = target.partition(ID_SEPARATOR)
     match parse_owned(f"{_path(librarian, path=path)}{separator}{qualname}"):
         case InvalidSymbolId() | InvalidPath() as refused:
@@ -687,7 +677,7 @@ def _who_owns(
             return hold_views(librarian.who_owns(owned))
 
 
-@catching(ValidationError)
+@catching(ValueError)
 def _server() -> MCPServer:
     return MCPServer("librarian")
 

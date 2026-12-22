@@ -10,7 +10,7 @@ from librarian.shell.runtime import run
 
 
 def file_content_digest(path: Path) -> Digest:
-    return raised(run(_file_content_digest(path)))
+    return raised(_file_content_digest(path) > run)
 
 
 @catching(OSError)

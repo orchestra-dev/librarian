@@ -5,9 +5,9 @@ from typing import Final, NotRequired, Protocol, TypedDict
 lazy from collections.abc import Callable
 lazy from typing import IO
 
-from pydantic import TypeAdapter, ValidationError
+from std.codec import Json, JsonValue
 from std.collections import FrozenList
-from std.result import Ok, catching
+from std.result import Ok
 
 from librarian.core.agents import AGENT_ENV, SessionId, ToolUseId
 from librarian.core.writes import (
@@ -32,13 +32,13 @@ lazy from librarian.core.check import Decision
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 
-class EditPayload(TypedDict, extra_items=object):
+class EditPayload(TypedDict, extra_items=JsonValue):
     old_string: NotRequired[str]
     new_string: NotRequired[str]
     replace_all: NotRequired[bool]
 
 
-class ToolPayload(TypedDict, extra_items=object):
+class ToolPayload(TypedDict, extra_items=JsonValue):
     old_string: NotRequired[str]
     new_string: NotRequired[str]
     replace_all: NotRequired[bool]
@@ -47,7 +47,7 @@ class ToolPayload(TypedDict, extra_items=object):
     edits: NotRequired[FrozenList[EditPayload]]
 
 
-class Payload(TypedDict, extra_items=object):
+class Payload(TypedDict, extra_items=JsonValue):
     tool_name: NotRequired[str]
     tool_input: NotRequired[ToolPayload]
     cwd: NotRequired[HookPath]
@@ -56,7 +56,7 @@ class Payload(TypedDict, extra_items=object):
     tool_use_id: NotRequired[ToolUseId]
 
 
-PAYLOAD: Final = TypeAdapter(Payload)
+PAYLOAD: Final = Json(Payload, preserve_type=False)
 
 
 class Application(Protocol):
@@ -113,13 +113,8 @@ def _tool_call(payload: Payload) -> ToolCall:
     )
 
 
-@catching(ValidationError)
-def _payload(text: str) -> Payload:
-    return PAYLOAD.validate_json(text)
-
-
 def _decode(text: str) -> ToolCall:
-    match _payload(text):
+    match PAYLOAD.parse(text):
         case Ok(payload):
             return _tool_call(payload)
         case _:

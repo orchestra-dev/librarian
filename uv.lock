@@ -410,7 +410,6 @@ source = { editable = "." }
 dependencies = [
     { name = "iniconfig" },
     { name = "packaging" },
-    { name = "pydantic" },
     { name = "pygit2" },
     { name = "std", extra = ["protobuf", "shell"] },
     { name = "tree-sitter" },
@@ -445,9 +444,8 @@ requires-dist = [
     { name = "iniconfig", specifier = ">=2.3" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "packaging", specifier = ">=26" },
-    { name = "pydantic", specifier = ">=2.14" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=50ce142beffea7df40938c1158c0246bf92f9a41" },
+    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=ec27747999def928ce8abb192e983940399e2825" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -989,7 +987,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=50ce142beffea7df40938c1158c0246bf92f9a41#50ce142beffea7df40938c1158c0246bf92f9a41" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=ec27747999def928ce8abb192e983940399e2825#ec27747999def928ce8abb192e983940399e2825" }
 dependencies = [
     { name = "anyio" },
 ]

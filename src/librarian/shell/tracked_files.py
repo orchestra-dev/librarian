@@ -79,7 +79,7 @@ def unchanged(
 ) -> FrozenOrderedDict[str, Digest]:
     stats = lstat_all(root, indexed)
     return FrozenOrderedDict.of(
-        value(run(_verified_files(root, indexed=indexed, stats=stats)))
+        value(_verified_files(root, indexed=indexed, stats=stats) > run)
     )
 
 

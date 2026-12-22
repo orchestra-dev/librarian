@@ -11,6 +11,7 @@ lazy from collections.abc import Iterable
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest
@@ -33,6 +34,7 @@ from librarian.core.indexers import (
     plan,
 )
 from librarian.core.keys import Version
+from librarian.core.lockfiles import DistributionFile
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
@@ -642,9 +644,9 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     root = _project(tmp_path)
     work = (tmp_path / "work").resolve()
     environment = PythonEnvironment(
-        paths=FrozenList((f"{root.resolve()}/src", "/elsewhere")),
+        paths=FrozenList((PythonSearchPath(f"{root.resolve()}/src"), PythonSearchPath("/elsewhere"))),
         packages=FrozenList((
-            Package(name="dep", version="1.0", files=FrozenList(("dep.py",))),
+            Package(name="dep", version="1.0", files=FrozenList((DistributionFile("dep.py"),))),
         )),
     )
     starter = _starter(
@@ -652,7 +654,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         FrozenOrderedDict((
             (
                 _process(root, "environment", output=ProcessOutput.CAPTURE),
-                Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
+                Reply(stdout=raised(ENVIRONMENT.render(environment))),
             ),
             (
                 _process(root, "index", str(work), OUTPUT, _part(0)),
@@ -680,9 +682,8 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     )
     assert _all_started(starter)
     assert (work / "checkout").resolve() == root.resolve()
-    assert CONFIG.validate_json(
-        (work / "pyrightconfig.json").read_bytes()
-    ) == PyrightFile(
+    config = (work / "pyrightconfig.json").read_text()
+    assert raised(CONFIG.parse(config)) == PyrightFile(
         python_version="3.12",
         include=FrozenList((
             "checkout/src/a.py",
@@ -695,10 +696,8 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
             PythonSearchPath("checkout/src"),
         )),
     )
-    assert (
-        PACKAGES.validate_json((work / "environment.json").read_bytes())
-        == environment.packages
-    )
+    packages = (work / "environment.json").read_text()
+    assert raised(PACKAGES.parse(packages)) == environment.packages
 
 
 def test_search_path_changes_rebuild_even_without_mounted_dependencies(
@@ -711,14 +710,14 @@ def test_search_path_changes_rebuild_even_without_mounted_dependencies(
     )
     for directory, data in (("first", ONE), ("second", TWO)):
         environment = PythonEnvironment(
-            paths=FrozenList((str(root / directory),)), packages=FrozenList()
+            paths=FrozenList((PythonSearchPath(str(root / directory)),)), packages=FrozenList()
         )
         starter = _starter(
             tmp_path,
             FrozenOrderedDict((
                 (
                     _process(root, "environment", output=ProcessOutput.CAPTURE),
-                    Reply(stdout=ENVIRONMENT.dump_json(environment).decode()),
+                    Reply(stdout=raised(ENVIRONMENT.render(environment))),
                 ),
                 (_process(root, "index", OUTPUT, _part(0)), Reply(output=data)),
             )),
@@ -1566,6 +1565,11 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
     )
     package = recorded(package_files()).index
     uv = ("uv", "run", "--frozen", "--all-packages")
+    environment = PythonEnvironment(
+        paths=FrozenList((PythonSearchPath(f"{root.resolve()}/src"),)),
+        packages=FrozenList(),
+    )
+    output = raised(ENVIRONMENT.render(environment))
     starter = _starter(
         tmp_path,
         FrozenOrderedDict((
@@ -1590,14 +1594,7 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
                     output=ProcessOutput.CAPTURE,
                     inherit=Inherit.TOOLCHAIN,
                 ),
-                Reply(
-                    stdout=ENVIRONMENT.dump_json(
-                        PythonEnvironment(
-                            paths=FrozenList((f"{root.resolve()}/src",)),
-                            packages=FrozenList(),
-                        )
-                    ).decode()
-                ),
+                Reply(stdout=output),
             ),
             (
                 _process(
@@ -1659,11 +1656,10 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
         )),
     )
     assert _built(tmp_path, root, chosen, starter) == TYPESCRIPT
-    assert TSCONFIG_FILE.validate_json(
-        (work / "tsconfig.json").read_bytes()
-    ) == TsconfigFile(
+    config = (work / "tsconfig.json").read_text()
+    assert raised(TSCONFIG_FILE.parse(config)) == TsconfigFile(
         compiler_options=TsconfigOptions(
-            allow_js=JavaScript.DISALLOWED,
+            allow_js=False,
             type_roots=FrozenList((f"{root.resolve()}/node_modules/@types",)),
         ),
         include=FrozenList((f"{root.resolve()}/**/*",)),

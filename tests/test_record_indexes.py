@@ -5,6 +5,7 @@ lazy from pathlib import Path
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList
+from std.result import raised
 
 from tests.examples import billing_files, narrowed_files
 from tools.recordings import (
@@ -70,11 +71,14 @@ def test_a_changed_plan_is_stale_before_the_index_is_read(
     tmp_path: Path,
 ) -> None:
     path = billing_files().metadata
-    recording = RECORDING.validate_json(path.read_bytes())
+    contents = path.read_text()
+    recording = raised(RECORDING.parse(contents))
     smaller = replace(
         recording, plan=replace(recording.plan, commands=FrozenList())
     )
-    _ = (tmp_path / path.name).write_bytes(RECORDING.dump_json(smaller))
+    _ = (tmp_path / path.name).write_bytes(
+        raised(RECORDING.render(smaller)).encode()
+    )
     with pytest.raises(StaleRecordingError, match=billing_files().repo.name):
         _ = recorded(
             replace(

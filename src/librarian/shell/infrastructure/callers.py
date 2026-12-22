@@ -4,7 +4,7 @@ from time import time
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterator
 
-from pydantic import TypeAdapter
+from std.collections import FrozenList
 from std.record import record, stateful
 
 from librarian.core.agents import Named, Session, Subagent
@@ -16,7 +16,6 @@ from librarian.shell.infrastructure.shared.database import (
     first,
     transaction,
 )
-from librarian.shell.wire import Listed
 lazy from librarian.core.agents import Identity, SessionId, ToolUseId
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
@@ -82,8 +81,7 @@ class CallerRow:
         return Caller(tool_use=self.tool_use_id, cwd=self.cwd, agent=agent)
 
 
-type CallerRows = Listed[CallerRow]
-CALLERS: Final = TypeAdapter[CallerRows](CallerRows)
+type CallerRows = FrozenList[CallerRow]
 
 
 @final
@@ -120,7 +118,7 @@ class CallerStore:
         with transaction(self.path) as db:
             found = first(
                 db,
-                adapter=CALLERS,
+                schema=CallerRows,
                 sql="DELETE FROM callers WHERE tool_use_id = ? AND recorded_at > ? RETURNING tool_use_id, session, agent, cwd",
                 parameters=(tool_use, self.clock() - CALLER_TTL),
             )
@@ -130,7 +128,7 @@ class CallerStore:
         with connect(self.path) as db:
             found = fetch(
                 db,
-                adapter=CALLERS,
+                schema=CallerRows,
                 sql="SELECT tool_use_id, session, agent, cwd FROM callers WHERE session = ? AND recorded_at > ? ORDER BY recorded_at DESC",
                 parameters=(session, self.clock() - CALLER_TTL),
             )

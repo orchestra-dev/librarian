@@ -699,7 +699,7 @@ def test_a_shared_cache_uses_the_environment_passed_to_the_indexer(
 ) -> None:
     first = DependencyIndexer()
     package = Package(
-        name="dep", version="1", files=FrozenList(("dep/mod.py",))
+        name="dep", version="1", files=FrozenList((DistributionFile("dep/mod.py"),))
     )
     second = replace(
         first,

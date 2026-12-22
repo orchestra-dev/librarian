@@ -1,11 +1,11 @@
 from pathlib import Path
 from sys import executable
-from typing import Final, final
+from typing import Final, Protocol, TypeForm, final
 lazy from collections.abc import Iterable
 
 from mcp.client import Client
-from pydantic import TypeAdapter
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
+from std.codec import validated
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -13,6 +13,7 @@ from std.collections import (
     OrderedMapping,
 )
 from std.record import record
+from std.result import raised
 lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
@@ -295,19 +296,10 @@ class Answer[T]:
     result: T
 
 
-@final
-@record
-class Structured[T]:
-    structured_content: Answer[T]
+class Structured(Protocol):
+    @property
+    def structured_content(self) -> object: ...
 
 
-def answer[T](
-    found: CallToolResult, *, adapter: TypeAdapter[Structured[T]]
-) -> T:
-    return adapter.validate_json(
-        found.model_dump_json(
-            include=FrozenOrderedDict[str, bool]((
-                ("structured_content", True),
-            ))
-        )
-    ).structured_content.result
+def answer[T](found: Structured, *, schema: TypeForm[Answer[T]]) -> T:
+    return raised(validated(found.structured_content, schema)).result

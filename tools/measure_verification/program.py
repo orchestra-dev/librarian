@@ -14,8 +14,9 @@ lazy from collections.abc import Iterator
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
 from std.effect import effect
+from std.files import read
 from std.record import record
-from std.result import Ok, value
+from std.result import Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.indexers import SCIP_PYTHON
@@ -176,9 +177,8 @@ class Runner:
                 _ = await process.wait()
         if process.returncode not in {0, 1, 5}:
             raise SuiteError(process.returncode, root=self.root, output=output)
-        return Ok(
-            RESULTS.validate_json(await to_thread(destination.read_bytes))
-        )
+        suite = raised(await (destination >> read(RESULTS)))
+        return Ok(suite)
 
 
 def _unit(keys: Keys, *, node: str) -> Unit | None:
@@ -338,7 +338,9 @@ class Sequence:
         commit: Commit,
     ) -> Verification:
         collecting = monotonic()
-        inventory = value(run(self.runner.run_suite(result, arguments=COLLECT)))
+        inventory = value(
+            self.runner.run_suite(result, arguments=COLLECT) > run
+        )
         collected = monotonic()
         keyed = _keyed(keys, inventory)
         computed = monotonic()
@@ -361,7 +363,7 @@ class Sequence:
         )
         executing = monotonic()
         suite = (
-            value(run(self.runner.run_suite(result, arguments=selection)))
+            value(self.runner.run_suite(result, arguments=selection) > run)
             if selection
             else EMPTY_SUITE
         )
@@ -413,7 +415,7 @@ class Sequence:
         )
         verified_at = monotonic()
         fresh = value(
-            run(self.runner.run_suite(result, arguments=FrozenList()))
+            self.runner.run_suite(result, arguments=FrozenList()) > run
         )
         full_seconds = monotonic() - verified_at
         return Sample(
@@ -533,6 +535,8 @@ def main() -> int:
         parser.error("--samples must be positive")
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     report = _report(Path.cwd(), arguments=arguments)
-    _ = arguments.output.write_bytes(REPORT.dump_json(report, indent=2) + b"\n")
+    _ = arguments.output.write_bytes(
+        raised(REPORT.render(report)).encode() + b"\n"
+    )
     _ = stdout.write(f"{table(report)}\n\nRaw samples in {arguments.output}\n")
     return int(any(not sample.comparison.agrees for sample in report.samples))

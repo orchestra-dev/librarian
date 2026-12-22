@@ -1,10 +1,11 @@
 from dataclasses import replace
 from typing import Final, final
 
-from pydantic import TypeAdapter, ValidationError
+from std.codec import Json, Utf8
 from std.collections import FrozenList
 from std.record import record
-from std.result import Ok, catching
+from std.result import Ok, Steps, catching, do, raised
+from std.schema import Malformed
 lazy from std.collections import OrderedSequence
 
 from librarian.core.columns import Columns
@@ -32,14 +33,14 @@ from librarian.core.scip import (
 )
 from librarian.core.symbols import Span
 from librarian.shell.history_objects import HistoryError, Object
-from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
+from librarian.shell.wire import WirePath, WireSymbol, wire_symbol
 
 
 @final
 @record
 class WireElements:
     form: TypeRef
-    arguments: Listed[WireDeclaredType]
+    arguments: FrozenList[WireDeclaredType]
 
     @property
     def elements(self) -> Elements:
@@ -54,9 +55,9 @@ class WireElements:
 @final
 @record
 class WireDeclaredType:
-    members: Listed[TypeRef]
-    elements: Listed[WireElements]
-    sources: Listed[Typed]
+    members: FrozenList[TypeRef]
+    elements: FrozenList[WireElements]
+    sources: FrozenList[Typed]
 
     @property
     def declared_type(self) -> DeclaredType:
@@ -103,7 +104,7 @@ def _wire_declared(declared: Declared) -> WireDeclared:
 class WireTypeAlias:
     alias: TypeRef
     aliased: WireDeclaredType
-    parameters: Listed[str]
+    parameters: FrozenList[str]
 
     @property
     def type_alias(self) -> TypeAlias:
@@ -117,11 +118,11 @@ class WireTypeAlias:
 @final
 @record
 class WireDispatch:
-    declared: Listed[WireDeclared]
-    returns: Listed[WireDeclared]
-    aliases: Listed[WireTypeAlias]
-    iterations: Listed[Iteration]
-    accesses: Listed[Access]
+    declared: FrozenList[WireDeclared]
+    returns: FrozenList[WireDeclared]
+    aliases: FrozenList[WireTypeAlias]
+    iterations: FrozenList[Iteration]
+    accesses: FrozenList[Access]
 
     @property
     def dispatch(self) -> Dispatch:
@@ -156,12 +157,12 @@ def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
 class WireSnapshot:
     path: WirePath
     hash: str
-    symbols: Listed[WireSymbol]
-    imports: Listed[int]
-    module_names: Listed[TypeRef]
-    implicit: Listed[ImplicitCall]
+    symbols: FrozenList[WireSymbol]
+    imports: FrozenList[int]
+    module_names: FrozenList[TypeRef]
+    implicit: FrozenList[ImplicitCall]
     dispatch: WireDispatch
-    bodies: Listed[Span]
+    bodies: FrozenList[Span]
     columns: Columns | None
 
     @property
@@ -207,7 +208,7 @@ class WireDependencyIndex:
     version: str
     pin: str
     location: str
-    files: Listed[str]
+    files: FrozenList[DistributionFile]
     environment: str
     digest: Digest
 
@@ -219,7 +220,7 @@ class WireDependencyIndex:
                 version=self.version,
                 pin=self.pin,
                 location=self.location,
-                files=FrozenList(map(DistributionFile, self.files)),
+                files=self.files,
                 environment=self.environment,
             ),
             digest=self.digest,
@@ -233,15 +234,15 @@ def _wire_dependency(indexed: DependencyIndex) -> WireDependencyIndex:
         version=dependency.version,
         pin=dependency.pin,
         location=dependency.location,
-        files=FrozenList(map(str, dependency.files)),
+        files=dependency.files,
         environment=dependency.environment,
         digest=indexed.digest,
     )
 
 
-SNAPSHOT: Final = TypeAdapter(WireSnapshot)
-META: Final = TypeAdapter(IndexManifest)
-ENVELOPE: Final = TypeAdapter(Object)
+SNAPSHOT: Final = Json(WireSnapshot, preserve_type=False)
+META: Final = Json(IndexManifest, preserve_type=False)
+ENVELOPE: Final = Json(Object, preserve_type=False)
 
 
 @final
@@ -265,7 +266,7 @@ class EncodedMeta:
 
 
 def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
-    node = Object.of(SNAPSHOT.dump_json(_wire_snapshot(snapshot)))
+    node = Object.encoded(_wire_snapshot(snapshot), codec=SNAPSHOT)
     return SnapshotRef(
         path=snapshot.path, hash=snapshot.hash, digest=node.id
     ), node
@@ -278,16 +279,22 @@ class StoredMeta:
     snapshots: FrozenList[Object]
 
 
-type WireDependencies = Listed[WireDependencyIndex]
-DEPENDENCIES: Final = TypeAdapter[WireDependencies](WireDependencies)
+type WireDependencies = FrozenList[WireDependencyIndex]
+DEPENDENCIES: Final = Json(WireDependencies, preserve_type=False)
+
+
+def _wire_dependencies(mounted: OrderedSequence[DependencyIndex]) -> WireDependencies:
+    return FrozenList(_wire_dependency(index) for index in mounted)
 
 
 def dependency_manifest(mounted: OrderedSequence[DependencyIndex]) -> bytes:
-    return DEPENDENCIES.dump_json(FrozenList(map(_wire_dependency, mounted)))
+    dependencies = _wire_dependencies(mounted)
+    return raised(DEPENDENCIES.render(dependencies)).encode()
 
 
 def dependency_bytes(meta: IndexManifest) -> bytes:
-    return ENVELOPE.dump_json(Object.of(META.dump_json(meta)))
+    envelope = Object.encoded(meta, codec=META)
+    return raised(ENVELOPE.render(envelope)).encode()
 
 
 def decoded_meta(data: bytes | None) -> IndexManifest | None:
@@ -297,9 +304,16 @@ def decoded_meta(data: bytes | None) -> IndexManifest | None:
     return decoded.value if isinstance(decoded, Ok) else None
 
 
-@catching(ValidationError, HistoryError)
-def _validate_meta(data: bytes) -> IndexManifest:
-    return META.validate_json(ENVELOPE.validate_json(data).checked())
+@do
+def _validate_meta(
+    data: bytes,
+) -> Steps[IndexManifest, Malformed | HistoryError]:
+    text = yield from Utf8.parse(data)
+    envelope = yield from ENVELOPE.parse(text)
+    payload = yield from catching(HistoryError)(envelope.checked)()
+    document = yield from Utf8.parse(payload)
+    meta = yield from META.parse(document)
+    return meta
 
 
 @final
@@ -310,7 +324,7 @@ class WireAnalysis:
     dependencies: WireDependencies
 
 
-ANALYSIS: Final = TypeAdapter(WireAnalysis)
+ANALYSIS: Final = Json(WireAnalysis, preserve_type=False)
 
 
 def analysis_bytes(
@@ -319,10 +333,9 @@ def analysis_bytes(
     meta: IndexManifest,
     dependencies: OrderedSequence[DependencyIndex],
 ) -> bytes:
-    return ANALYSIS.dump_json(
-        WireAnalysis(
-            identity=identity,
-            meta=replace(meta, commit=None),
-            dependencies=FrozenList(map(_wire_dependency, dependencies)),
-        )
+    analysis = WireAnalysis(
+        identity=identity,
+        meta=replace(meta, commit=None),
+        dependencies=_wire_dependencies(dependencies),
     )
+    return raised(ANALYSIS.render(analysis)).encode()

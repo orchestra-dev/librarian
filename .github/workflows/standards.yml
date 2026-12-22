@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: orchestra-dev/standards
-          ref: c667e046bf2552bb1f68abde77901df134209c27
+          ref: c8b51c4476ff0b3c42366c2439fc55d16701c1bf
           path: .standards
           persist-credentials: false
 
@@ -40,12 +40,27 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version-file: .standards/packages/typescript/config/tools/package.json
+          node-version-file: .standards/packages/typescript/src/standards_typescript/config/tools/package.json
 
       - run: npm ci --ignore-scripts --prefix viewer
 
       - run: uv sync --frozen
 
-      - env:
+      - name: Install tools for the merge queue
+        if: github.event_name == 'merge_group'
+        env:
+          GOBIN: ${{ runner.temp }}/standards-tools
+        run: |
+          uv run --frozen -q --all-packages --project .standards/checks python -I -m checks.runtime.queue_tools
+          echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
+
+      - name: Verify the merge group and run checks missing evidence
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify --reuse-proof
+
+      - if: github.event_name != 'merge_group'
+        env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify

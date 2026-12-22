@@ -3,8 +3,9 @@ lazy from collections.abc import Iterable
 
 import pytest
 from hypothesis import example, given, strategies
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import FrozenList
+from std.result import Ok, raised
 
 from librarian.core.symbols import (
     MODULE,
@@ -40,7 +41,7 @@ NAMES: Final = strategies.text(
     ),
     min_size=1,
 )
-IDS: Final = TypeAdapter(WireId)
+IDS: Final = Json(WireId, preserve_type=False)
 
 
 def _id(segments: Iterable[str], names: Iterable[str]) -> SymbolId:
@@ -62,7 +63,8 @@ def test_a_symbol_id_prints_and_parses_back(
 ) -> None:
     found = _id(segments, names)
     assert parse_symbol_id(str(found)) == found
-    assert IDS.validate_json(IDS.dump_json(found)) == found
+    text = raised(IDS.render(found))
+    assert IDS.parse(text) == Ok(found)
 
 
 def test_a_symbol_id_prints_as_path_and_dotted_qualname() -> None:

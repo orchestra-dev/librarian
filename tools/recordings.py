@@ -3,12 +3,12 @@ from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Callable
 
-from pydantic import TypeAdapter, ValidationError
 from pygit2 import Repository, discover_repository
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
-from std.files import resolved_path
+from std.files import read, resolved_path
 from std.record import record
-from std.result import Err, catching, raised, value
+from std.result import Err, raised, value
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import IndexPlan
@@ -16,9 +16,8 @@ from librarian.core.scip import IndexerPin
 from librarian.shell.file_reads import glob_paths
 from librarian.shell.manifests import ConfigReads
 from librarian.shell.runtime import run
-from librarian.shell.wire import Listed
 
-ROOT: Final = raised(run(Path(__file__) >> resolved_path)).parent.parent
+ROOT: Final = raised(Path(__file__) >> resolved_path > run).parent.parent
 RERECORD: Final = "uv run python -m tools.record_indexes"
 
 
@@ -48,10 +47,10 @@ def recording_files(repo: Path) -> RecordingFiles:
 class Recording:
     repo: str
     plan: IndexPlan
-    indexers: Listed[IndexerPin]
+    indexers: FrozenList[IndexerPin]
 
 
-RECORDING: Final = TypeAdapter(Recording)
+RECORDING: Final = Json(Recording, preserve_type=False)
 
 
 @final
@@ -90,7 +89,7 @@ def _ignored(repo: Path) -> Callable[[Path], bool]:
 
 def sources_of(repo: Path) -> OrderedMapping[str, bytes]:
     ignored = _ignored(repo)
-    paths = value(run(glob_paths(repo, "**/*")))
+    paths = value(glob_paths(repo, "**/*") > run)
 
     def relative(path: Path) -> str:
         return path.relative_to(repo).as_posix()
@@ -126,8 +125,7 @@ def recording_plan(
 
 
 def recorded(files: RecordingFiles) -> Recorded:
-    data = files.metadata.read_bytes()
-    loaded = catching(ValidationError)(RECORDING.validate_json)(data)
+    loaded = files.metadata >> read(RECORDING) > run
     sources = sources_of(files.repo)
     name = files.repo.name
     if (

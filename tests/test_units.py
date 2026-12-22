@@ -4,6 +4,7 @@ from typing import Final
 lazy from collections.abc import Callable, Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, tree, units, verification
@@ -1724,7 +1725,7 @@ def _trail(
         reads=FrozenList(),
         gaps=FrozenList(),
     )
-    return READ_TRAIL.dump_json(trail)
+    return raised(READ_TRAIL.render(trail)).encode()
 
 
 def test_only_a_matching_audit_can_complete_a_reusable_test(

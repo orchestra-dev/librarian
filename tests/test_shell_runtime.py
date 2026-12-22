@@ -11,7 +11,7 @@ from librarian.shell.runtime import run
 
 
 def _run_inside_loop[T, E](found: Effect[T, E], /) -> Ok[Result[T, E]]:
-    return Ok(run(found))
+    return Ok(found > run)
 
 
 async def _on_loop[T, E](found: Effect[T, E], /) -> Result[T, E]:

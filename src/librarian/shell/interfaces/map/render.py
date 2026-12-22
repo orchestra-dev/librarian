@@ -1,26 +1,26 @@
-from dataclasses import asdict
 from gzip import decompress
 from html import escape
 from importlib.resources import as_file, files
-from json import dumps
 from string import Template
+from typing import Final
 
+from std.codec import Json
 from std.files import read
 from std.result import raised
 
 from librarian.core.codemap import CodeMap, MapData, map_data, title
 from librarian.shell.runtime import run
 
+MAP: Final = Json(MapData, preserve_type=False)
+
 
 def embedded(data: MapData) -> str:
-    return dumps(asdict(data), separators=(",", ":"), default=dict).replace(
-        "<", "\\u003c"
-    )
+    return raised(MAP.render(data)).replace("<", "\\u003c")
 
 
 def _asset(name: str) -> bytes:
     with as_file(files().joinpath(name)) as path:
-        return raised(run(path >> read(bytes)))
+        return raised(path >> read(bytes) > run)
 
 
 def page(codemap: CodeMap) -> str:

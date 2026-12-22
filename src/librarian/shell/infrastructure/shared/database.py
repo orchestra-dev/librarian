@@ -1,14 +1,16 @@
 import sqlite3
 from contextlib import closing, contextmanager
-from sqlite3 import Connection, Cursor, OperationalError, Row
-from typing import Final, final
+from functools import partial
+from sqlite3 import Connection, OperationalError, Row
+from typing import Final, TypeForm, final
 lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
 
-from pydantic import TypeAdapter
+from std.codec import validated
 from std.collections import FrozenList
 from std.record import record
-from std.result import Ok, catching
+from std.result import Ok, Result, catching, raised
+from std.schema import Malformed
 
 type Parameters = Iterable[str | int | float | None]
 TIMEOUT: Final = 60
@@ -30,46 +32,48 @@ def transaction(path: Path) -> Generator[Connection]:
         yield db
 
 
-def _fetched(cursor: Cursor) -> Iterable[Iterable[object]]:
-    return cursor.fetchall()
+def selected[T](rows: Iterable[Iterable[object]], *, schema: TypeForm[T]) -> Result[T, Malformed]:
+    row = next(iter(rows), None)
+    return validated(row, schema)
 
 
 def fetch[T](
     db: Connection,
     *,
-    adapter: TypeAdapter[FrozenList[T]],
+    schema: TypeForm[FrozenList[T]],
     sql: str,
     parameters: Parameters = (),
 ) -> FrozenList[T]:
     cursor = db.execute(sql, FrozenList(parameters))
-    rows = (Row(cursor, FrozenList(row)) for row in _fetched(cursor))
-    return adapter.validate_python(FrozenList(map(dict, rows)))
+    rows = map(partial(Row, cursor), cursor)
+    records = FrozenList(map(dict, rows))
+    return raised(validated(records, schema))
 
 
 def one[T](
     db: Connection,
     *,
-    adapter: TypeAdapter[FrozenList[T]],
+    schema: TypeForm[FrozenList[T]],
     sql: str,
     parameters: Parameters = (),
 ) -> T:
-    (row,) = fetch(db, adapter=adapter, sql=sql, parameters=parameters)
+    (row,) = fetch(db, schema=schema, sql=sql, parameters=parameters)
     return row
 
 
 def first[T](
     db: Connection,
     *,
-    adapter: TypeAdapter[FrozenList[T]],
+    schema: TypeForm[FrozenList[T]],
     sql: str,
     parameters: Parameters = (),
 ) -> T | None:
     return next(
-        iter(fetch(db, adapter=adapter, sql=sql, parameters=parameters)), None
+        iter(fetch(db, schema=schema, sql=sql, parameters=parameters)), None
     )
 
 
-META: Final = TypeAdapter[tuple[str] | None](tuple[str] | None)
+type Meta = tuple[str] | None
 
 
 @final
@@ -81,7 +85,8 @@ class Schema:
     reset: str
 
     def get(self, db: Connection, *, key: str) -> str | None:
-        found = META.validate_python(db.execute(self.read, (key,)).fetchone())
+        rows = db.execute(self.read, (key,))
+        found = raised(selected(rows, schema=Meta))
         if found is None:
             return None
         (value,) = found

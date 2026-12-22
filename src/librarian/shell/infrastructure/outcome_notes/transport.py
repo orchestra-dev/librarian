@@ -131,13 +131,12 @@ class SnapshotRemote:
         if git is None:
             raise SnapshotTransportError(action="find Git")
         return raised(
-            run(
-                executed(
-                    (git, f"--git-dir={self.repository.path}", *arguments),
-                    cwd=Path(self.repository.workdir or self.repository.path),
-                    env=_environment(self.environment),
-                )
+            executed(
+                (git, f"--git-dir={self.repository.path}", *arguments),
+                cwd=Path(self.repository.workdir or self.repository.path),
+                env=_environment(self.environment),
             )
+            > run
         )
 
     def refs(self, *refs: str) -> OrderedMapping[str, Oid]:

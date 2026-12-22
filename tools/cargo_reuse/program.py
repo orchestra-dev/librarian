@@ -7,13 +7,12 @@ from sys import stdout
 from tempfile import TemporaryDirectory
 from typing import Final, final, override
 
-from pydantic import TypeAdapter
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited, executed
 from std.effect import effect
 from std.record import error, record
-from std.result import Err, Ok, value
+from std.result import Err, Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import (
@@ -136,7 +135,7 @@ class _Metadata:
     resolve: _Resolve
 
 
-CARGO_METADATA: Final = TypeAdapter(_Metadata)
+CARGO_METADATA: Final = Json(_Metadata, preserve_type=False)
 
 
 @final
@@ -289,7 +288,7 @@ async def _build(
         TARGET,
         *options,
     )
-    metadata = CARGO_METADATA.validate_json(printed)
+    metadata = raised(CARGO_METADATA.parse(printed))
     package = next(
         package
         for package in metadata.packages
@@ -609,5 +608,5 @@ async def _probe() -> Ok[None]:
 
 
 def main() -> int:
-    value(run(_probe()))
+    value(_probe() > run)
     return 0

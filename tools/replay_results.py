@@ -3,11 +3,11 @@ from importlib.metadata import version
 from itertools import groupby
 from os import environ
 from pathlib import Path
-from typing import Final, final
+from typing import Final, Protocol, final
 lazy from collections.abc import Iterator
 
 import pytest
-from pydantic import TypeAdapter
+from std.codec import Json, validated
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
 from std.files import write
 from std.record import record
@@ -71,8 +71,23 @@ class Suite:
 
 
 RESULT_ENV: Final = "LIBRARIAN_REPLAY_RESULTS"
-RESULTS: Final = TypeAdapter(Suite)
-TEST_STATUS: Final = TypeAdapter(pytest.TestShortLogReport | None)
+RESULTS: Final = Json(Suite, preserve_type=False)
+type TestStatus = (
+    tuple[str, str, str | tuple[str, FrozenOrderedDict[str, bool]]] | None
+)
+
+
+class StatusHook(Protocol):
+    def __call__(self, *, report: pytest.TestReport, config: pytest.Config) -> object: ...
+
+
+def _category(hook: StatusHook, *, report: pytest.TestReport, config: pytest.Config) -> str:
+    raw = hook(report=report, config=config)
+    status = raised(validated(raw, TestStatus))
+    if status is None:
+        return ""
+    category, _, _ = status
+    return category
 
 
 def _case_function(case: CaseResult) -> str:
@@ -120,12 +135,7 @@ class Results:
         self.reports = FrozenOrderedDict[str, FrozenList[Outcome | None]]()
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
-        status = TEST_STATUS.validate_python(
-            self.config.hook.pytest_report_teststatus(
-                report=report, config=self.config
-            )
-        )
-        category = status.category if status is not None else ""
+        category = _category(self.config.hook.pytest_report_teststatus, report=report, config=self.config)
         if not category and report.passed and report.when != "call":
             return
         previous = self.reports.get(report.nodeid, FrozenList())
@@ -149,7 +159,7 @@ class Results:
             if exitstatus in FINISHED
             else f"pytest exited {exitstatus}",
         )
-        raised(run(RESULTS.dump_json(suite) >> write(bytes) >> self.target))
+        raised(suite >> write(RESULTS) >> self.target > run)
 
 
 def pytest_configure(config: pytest.Config) -> None:

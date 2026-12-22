@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable
 
 import pytest
-from pydantic import TypeAdapter
+from std.codec import Json
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -13,6 +13,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.record import record
+from std.result import raised
 
 from librarian.core.implicit import (
     NO_DISPATCH,
@@ -1122,6 +1123,7 @@ def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
 
 def test_a_dispatch_reads_back_as_it_was_written() -> None:
     found = dispatch_of(CONTAINERS)
-    adapter = TypeAdapter(WireDispatch)
-    written = adapter.dump_json(wire_dispatch(found))
-    assert adapter.validate_json(written).dispatch == found
+    adapter = Json(WireDispatch, preserve_type=False)
+    wire = wire_dispatch(found)
+    written = raised(adapter.render(wire))
+    assert raised(adapter.parse(written)).dispatch == found

@@ -5,7 +5,6 @@ from typing import Final, final
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-from std.result import raised
 lazy from std.collections import OrderedSequence
 
 from librarian.core.collection import PytestDiscovery
@@ -210,7 +209,7 @@ def project(
     session = without_names(snapshot)
     graph = session.graph
     terms = FrozenList(
-        Object.of(raised(DEFINITION.render(term)).encode())
+        Object.encoded(term, codec=DEFINITION)
         for term in definitions(graph)
     )
     analysis = Analysis(
@@ -253,6 +252,6 @@ def project(
         ),
     )
     return Projection(
-        analysis=Object.of(raised(ANALYSIS.render(analysis)).encode()),
+        analysis=Object.encoded(analysis, codec=ANALYSIS),
         terms=terms,
     )

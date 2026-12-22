@@ -13,7 +13,6 @@ from time import monotonic
 from typing import Final, assert_never, final
 
 import std.record
-from pydantic import ValidationError
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
 from std.collections import (
@@ -25,7 +24,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import read
-from std.result import Ok, catching, value
+from std.result import Ok, value
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Invocation, Key, Version
@@ -306,7 +305,7 @@ def replay_environment() -> OrderedMapping[str, str]:
 
 
 def _run(launch: Launch, *, deadline: float) -> Finished | OutOfTime:
-    return value(run(_run_process(launch, deadline=deadline)))
+    return value(_run_process(launch, deadline=deadline) > run)
 
 
 def _in_tree(
@@ -416,11 +415,7 @@ def _pytest(
         case OutOfTime():
             return result
         case Finished():
-            match run(
-                target
-                >> read(bytes)
-                >> catching(ValidationError)(RESULTS.validate_json)
-            ):
+            match target >> read(RESULTS) > run:
                 case Ok(suite):
                     return PytestRun(process=result, suite=suite)
                 case _:
@@ -855,7 +850,7 @@ def _measure(context: Context, *, chosen: Options) -> int:
 def _experiment(project: Path, *, chosen: Options) -> int:
     started = monotonic()
     with temporary_replay(project) as directory:
-        scratch = value(run(scratch_at(directory)))
+        scratch = value(scratch_at(directory) > run)
         project_repository = Repository(project)
         repository = _clone(
             project_repository,

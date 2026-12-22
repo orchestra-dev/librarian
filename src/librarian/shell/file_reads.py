@@ -50,7 +50,7 @@ def read_values[T](
     *,
     reader: Callable[[Path], Result[T, OSError]],
 ) -> OrderedMapping[str, T]:
-    return value(run(_observed(_paths(root, paths), read=reader)))
+    return value(_observed(_paths(root, paths), read=reader) > run)
 
 
 def read_all(root: Path, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
@@ -60,13 +60,13 @@ def read_all(root: Path, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
 def read_paths(paths: OrderedMapping[str, Path]) -> OrderedMapping[str, bytes]:
     if not paths:
         return FrozenOrderedDict()
-    return value(run(_observed(paths, read=FILE_BYTES)))
+    return value(_observed(paths, read=FILE_BYTES) > run)
 
 
 def stat_paths(
     paths: OrderedMapping[str, Path],
 ) -> OrderedMapping[str, stat_result]:
-    return value(run(_observed(paths, read=FILE_STAT)))
+    return value(_observed(paths, read=FILE_STAT) > run)
 
 
 def stat_all(
@@ -92,4 +92,4 @@ async def _absent(paths: Iterable[Path]) -> Ok[bool]:
 
 
 def paths_absent(root: Path, paths: Iterable[str]) -> bool:
-    return value(run(_absent(_paths(root, paths).values())))
+    return value(_absent(_paths(root, paths).values()) > run)

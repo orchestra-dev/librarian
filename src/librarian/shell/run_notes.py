@@ -4,10 +4,10 @@ from json import dumps
 from typing import Final, final
 lazy from collections.abc import Iterator
 
-from pydantic import TypeAdapter, ValidationError
+from std.codec import Codec, Json
 from std.collections import FrozenList, FrozenOrderedSet, grouped
 from std.record import record
-from std.result import Ok, catching
+from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest, blob_id
@@ -17,7 +17,7 @@ from librarian.core.recordings import (
     case_names,
     module_name,
 )
-from librarian.shell.wire import Listed, WireId, WirePath
+from librarian.shell.wire import WireId, WirePath
 lazy from librarian.core.recordings import (
     CaseRecording,
     ModuleRecording,
@@ -31,19 +31,19 @@ lazy from librarian.core.tree import RepoPath
 @record
 class WireRunFile:
     path: WirePath
-    names: Listed[str]
+    names: FrozenList[str]
 
 
 @final
 @record
 class WireClosure:
-    files: Listed[Digest]
+    files: FrozenList[Digest]
 
 
 @final
 @record
 class WireOpened:
-    paths: Listed[WirePath]
+    paths: FrozenList[WirePath]
 
 
 @final
@@ -78,13 +78,13 @@ class WireModuleRun:
         return ModuleName(path=self.path, body=self.body)
 
 
-RUN_FILE: Final = TypeAdapter(WireRunFile)
-CLOSURE: Final = TypeAdapter(WireClosure)
-OPENED: Final = TypeAdapter(WireOpened)
-CASE: Final = TypeAdapter(WireCaseRun)
-MODULE: Final = TypeAdapter(WireModuleRun)
+RUN_FILE: Final = Json(WireRunFile, preserve_type=False)
+CLOSURE: Final = Json(WireClosure, preserve_type=False)
+OPENED: Final = Json(WireOpened, preserve_type=False)
+CASE: Final = Json(WireCaseRun, preserve_type=False)
+MODULE: Final = Json(WireModuleRun, preserve_type=False)
 type WireRun = WireCaseRun | WireModuleRun
-RUN: Final = TypeAdapter(WireRun)
+RUN: Final = Json(WireRun, preserve_type=False)
 
 
 def _about_names(*names: str | None) -> Digest:
@@ -104,8 +104,9 @@ def _path(symbol: SymbolId) -> RepoPath:
     return symbol.path
 
 
-def _content(data: bytes) -> tuple[Digest, str]:
-    return blob_id(data + b"\n"), data.decode()
+def _content[T](item: T, *, codec: Codec[str, T]) -> tuple[Digest, str]:
+    data = raised(codec.render(item))
+    return blob_id(data.encode() + b"\n"), data
 
 
 def _file_notes(symbols: OrderedSet[SymbolId]) -> Iterator[tuple[Digest, str]]:
@@ -114,12 +115,12 @@ def _file_notes(symbols: OrderedSet[SymbolId]) -> Iterator[tuple[Digest, str]]:
             path=path,
             names=FrozenList(str(symbol.qualname) for symbol in members),
         )
-        yield _content(RUN_FILE.dump_json(file))
+        yield _content(file, codec=RUN_FILE)
 
 
 def opened_note(paths: OrderedSet[RepoPath]) -> tuple[Digest, str]:
     opened = WireOpened(paths=FrozenList(sorted(paths)))
-    return _content(OPENED.dump_json(opened))
+    return _content(opened, codec=OPENED)
 
 
 def _run(
@@ -130,34 +131,38 @@ def _run(
 ) -> Iterator[tuple[Digest, str]]:
     files = FrozenList(_file_notes(ran.symbols))
     members = WireClosure(files=FrozenList(digest for digest, _ in files))
-    closure, symbols = _content(CLOSURE.dump_json(members))
+    closure, symbols = _content(members, codec=CLOSURE)
     opened, paths = opened_note(ran.opened)
     yield from files
     yield closure, symbols
     yield opened, paths
     if isinstance(name, CaseName):
-        data = CASE.dump_json(
-            WireCaseRun(
-                test=name.test,
-                case=name.case,
-                body=name.body,
-                module=name.module,
-                closure=closure,
-                opened=opened,
-                noted_at=noted_at,
+        data = raised(
+            CASE.render(
+                WireCaseRun(
+                    test=name.test,
+                    case=name.case,
+                    body=name.body,
+                    module=name.module,
+                    closure=closure,
+                    opened=opened,
+                    noted_at=noted_at,
+                )
             )
         )
     else:
-        data = MODULE.dump_json(
-            WireModuleRun(
-                path=name.path,
-                body=name.body,
-                closure=closure,
-                opened=opened,
-                noted_at=noted_at,
+        data = raised(
+            MODULE.render(
+                WireModuleRun(
+                    path=name.path,
+                    body=name.body,
+                    closure=closure,
+                    opened=opened,
+                    noted_at=noted_at,
+                )
             )
         )
-    yield about_run(name), data.decode()
+    yield about_run(name), data
 
 
 def run_lines(
@@ -170,13 +175,8 @@ def run_lines(
         yield from _run(name, ran=ran, noted_at=noted_at)
 
 
-@catching(ValidationError, TypeError, AttributeError)
-def _read(text: str) -> WireRun:
-    return RUN.validate_json(text)
-
-
 def read_run(text: str) -> WireRun | None:
-    found = _read(text)
+    found = RUN.parse(text)
     return found.value if isinstance(found, Ok) else None
 
 

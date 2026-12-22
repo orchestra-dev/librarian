@@ -11,7 +11,6 @@ dependencies = [
     "tree-sitter-typescript>=0.23",
     "tree-sitter-rust>=0.23",
     "pygit2>=1.21",
-    "pydantic>=2.14",
     "packaging>=26",
     "iniconfig>=2.3",
     "typeshed-client>=2.15.0",
@@ -39,7 +38,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "50ce142beffea7df40938c1158c0246bf92f9a41" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "ec27747999def928ce8abb192e983940399e2825" }
 
 [tool.importlinter]
 root_package = "librarian"

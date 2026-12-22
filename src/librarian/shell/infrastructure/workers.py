@@ -167,7 +167,7 @@ def _child(
 
 def _wait(pid: int) -> int:
     wait = blocking.call(partial(waitpid, pid, 0), catching=OSError)
-    _, status = raised(run(wait))
+    _, status = raised(wait > run)
     return status
 
 
@@ -175,7 +175,7 @@ def _file(stack: ExitStack) -> IO[str]:
     opened = blocking.call(
         partial(TemporaryFile, "w+", encoding="utf-8"), catching=OSError
     )
-    return stack.enter_context(raised(run(opened)))
+    return stack.enter_context(raised(opened > run))
 
 
 def started(

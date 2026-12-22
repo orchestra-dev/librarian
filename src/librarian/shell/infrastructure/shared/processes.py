@@ -108,4 +108,4 @@ async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
 def start_process(
     process: Process, *, inherited: ProcessEnvironment = environ
 ) -> str:
-    return value(run(_start(process, inherited=inherited)))
+    return value(_start(process, inherited=inherited) > run)

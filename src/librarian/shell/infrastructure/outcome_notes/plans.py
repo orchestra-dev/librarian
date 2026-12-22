@@ -2,12 +2,13 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Final, Literal, final
 
-from pydantic import StringConstraints, TypeAdapter, ValidationError
 from pygit2 import Commit, Repository
+from std.codec import Json
 from std.collections import FrozenList, duplicates
 from std.files import read, write
 from std.record import record
-from std.result import Err, catching, raised, value
+from std.result import Err, Ok, raised, value
+from std.schema import Pattern
 
 from librarian.shell.infrastructure.outcome_notes.data import outcome_oid
 from librarian.shell.infrastructure.shared.files import (
@@ -18,8 +19,8 @@ from librarian.shell.infrastructure.shared.files import (
 )
 from librarian.shell.runtime import run
 
-type Revision = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{40}$")]
-type UnitAddress = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+type Revision = Annotated[str, Pattern(regex=r"^[a-f0-9]{40}$")]
+type UnitAddress = Annotated[str, Pattern(regex=r"^[a-f0-9]{64}$")]
 
 
 @final
@@ -30,7 +31,7 @@ class OutcomePlan:
     version: Literal[1] = 1
 
 
-PLAN: Final = TypeAdapter(OutcomePlan)
+PLAN: Final = Json(OutcomePlan, preserve_type=False)
 
 
 @final
@@ -46,17 +47,17 @@ def _validate_keys(plan: OutcomePlan) -> OutcomePlan:
 
 
 def plan_json(plan: OutcomePlan) -> str:
-    return PLAN.dump_json(plan).decode() + "\n"
+    return raised(PLAN.render(plan)) + "\n"
 
 
 def read_plan(path: Path) -> OutcomePlan:
-    contents = raised(run(path >> read(bytes)))
-    plan = catching(ValidationError)(PLAN.validate_json)(contents)
-    if isinstance(plan, Err):
-        raise InvalidPlanError(
-            reason="expected a complete version 1 outcome plan"
-        ) from None
-    return _validate_keys(plan.value)
+    match path >> read(PLAN) > run:
+        case Ok(plan):
+            return _validate_keys(plan)
+        case Err(OSError() as error):
+            raise error
+        case _:
+            raise InvalidPlanError(reason="expected a complete version 1 outcome plan")
 
 
 def _receipt(git_dir: Path, plan: OutcomePlan) -> Path:
@@ -66,7 +67,7 @@ def _receipt(git_dir: Path, plan: OutcomePlan) -> Path:
 
 
 def _fingerprint(plan: OutcomePlan) -> bytes:
-    return sha256(PLAN.dump_json(plan)).digest()
+    return sha256(raised(PLAN.render(plan)).encode()).digest()
 
 
 def attest_plan(repository: Repository, plan: OutcomePlan) -> None:
@@ -79,8 +80,8 @@ def attest_plan(repository: Repository, plan: OutcomePlan) -> None:
         )
     git_dir = common_git_dir(Path(repository.path))
     path = _receipt(git_dir, _validate_keys(plan))
-    value(run(directories_below(git_dir, path.parent)))
-    raised(run(_fingerprint(plan) >> write(bytes, mode="replace") >> path))
+    value(directories_below(git_dir, path.parent) > run)
+    raised(_fingerprint(plan) >> write(bytes, mode="replace") >> path > run)
 
 
 def plan_is_attested(repository: Repository, plan: OutcomePlan) -> bool:

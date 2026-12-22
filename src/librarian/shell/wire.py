@@ -1,24 +1,15 @@
 from functools import lru_cache
-from types import GenericAlias
-from typing import Annotated, Final, Literal, assert_never, final, get_args
+from typing import Annotated, Final, Literal, assert_never, final
 
-from pydantic import (
-    AfterValidator,
-    Field,
-    GetCoreSchemaHandler,
-    GetPydanticSchema,
-    PlainSerializer,
-    PlainValidator,
-    Strict,
-)
-from pydantic_core import core_schema
-from std.collections import FrozenList, OrderedSequence
+from std.collections import FrozenList
 from std.record import record
+from std.result import Ok
+from std.schema import Length, TextForm
 
 from librarian.core.digests import Digest
 from librarian.core.holds import Auto, Commit, Stated
 from librarian.core.outcomes import Evidence, Failed, Finding, Observed, Passed
-from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
+from librarian.core.settings import KeyPath
 from librarian.core.symbols import (
     Alias,
     Class,
@@ -30,16 +21,13 @@ from librarian.core.symbols import (
     Position,
     Span,
     SymbolId,
-    SymbolKind,
     TopLevel,
-    parse_symbol_id,
 )
-from librarian.core.tree import InvalidPath, RepoPath, parse_path
+from librarian.core.tree import RepoPath
 lazy from librarian.core.holds import Intent
 lazy from librarian.core.outcomes import Outcome
 lazy from librarian.core.symbols import Declaration, Symbol
 
-NOT_LISTED: Final = "Listed takes exactly one item type"
 READ_CACHE: Final = 1 << 16
 
 
@@ -51,99 +39,22 @@ class InvalidSymbolIdError(ValueError):
 
 @lru_cache(maxsize=READ_CACHE)
 def read_symbol_id(text: str) -> SymbolId:
-    match parse_symbol_id(text):
-        case SymbolId() as found:
+    match SymbolId.from_text(text):
+        case Ok(found):
             return found
-        case invalid:
-            raise InvalidSymbolIdError(invalid)
+        case failure:
+            raise InvalidSymbolIdError(failure.error)
 
 
-@final
-class InvalidKeyPathError(ValueError):
-    def __init__(self, invalid: InvalidKeyPath) -> None:
-        super().__init__(invalid.text)
-
-
-def read_key_path(text: str) -> KeyPath:
-    match key_path(text):
-        case KeyPath() as found:
-            return found
-        case invalid:
-            raise InvalidKeyPathError(invalid)
-
-
-@lru_cache(maxsize=READ_CACHE)
-def read_path(text: str) -> RepoPath | InvalidPath:
-    return parse_path(text)
-
-
-def _wire_path(text: str) -> RepoPath:
-    match read_path(text):
-        case InvalidPath() as invalid:
-            raise ValueError(str(invalid))
-        case path:
-            return path
-
-
-type WireId = Annotated[
-    SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
-]
-type WireKeyPath = Annotated[
-    KeyPath, PlainValidator(read_key_path), PlainSerializer(str)
-]
-
-
-type _PathText = Annotated[str, Strict(), AfterValidator(_wire_path)]
-
-
-def _path_schema(
-    _path_type: object, handler: GetCoreSchemaHandler
-) -> core_schema.CoreSchema:
-    return handler.generate_schema(_PathText)
-
-
-type WirePath = Annotated[
-    RepoPath,
-    GetPydanticSchema(_path_schema),
-    PlainSerializer(str),
-]
-
-
-def _item(listed: object) -> object:
-    match get_args(listed):
-        case (object() as item,):
-            return item
-        case _:
-            raise TypeError(NOT_LISTED)
-
-
-@final
-@record
-class ListedSchema:
-    def __call__(
-        self, listed: object, handler: GetCoreSchemaHandler
-    ) -> core_schema.CoreSchema:
-        return handler.generate_schema(
-            GenericAlias(tuple, (_item(listed), ...))
-        )
-
-
-type Listed[T] = Annotated[
-    FrozenList[T], GetPydanticSchema(ListedSchema()), AfterValidator(FrozenList)
-]
-
-
-type InputItems[T] = Annotated[
-    OrderedSequence[T],
-    GetPydanticSchema(ListedSchema()),
-    AfterValidator(FrozenList),
-]
+type WireId = TextForm[SymbolId]
+type WireKeyPath = TextForm[KeyPath]
+type WirePath = TextForm[RepoPath]
 
 
 @final
 @record
 class WireFunction:
-    kind: Literal[SymbolKind.FUNCTION]
+    kind: Literal["function"]
     id: WireId
     parent: WireId | None
     span: Span
@@ -166,7 +77,7 @@ class WireFunction:
 @final
 @record
 class WireClass:
-    kind: Literal[SymbolKind.CLASS]
+    kind: Literal["class"]
     id: WireId
     parent: WireId | None
     span: Span
@@ -189,7 +100,7 @@ class WireClass:
 @final
 @record
 class WireContract:
-    kind: Literal[SymbolKind.CONTRACT]
+    kind: Literal["contract"]
     id: WireId
     parent: WireId | None
     span: Span
@@ -210,7 +121,7 @@ class WireContract:
 @final
 @record
 class WireConstant:
-    kind: Literal[SymbolKind.CONSTANT]
+    kind: Literal["constant"]
     id: WireId
     span: Span
     name_at: Position
@@ -231,7 +142,7 @@ class WireConstant:
 @final
 @record
 class WireAlias:
-    kind: Literal[SymbolKind.ALIAS]
+    kind: Literal["alias"]
     id: WireId
     span: Span
     name_at: Position
@@ -250,11 +161,11 @@ class WireAlias:
 @final
 @record
 class WireTopLevel:
-    kind: Literal[SymbolKind.TOPLEVEL]
+    kind: Literal["toplevel"]
     path: WirePath
     span: Span
     body: Digest
-    initializers: Listed[WireId]
+    initializers: FrozenList[WireId]
 
     @property
     def symbol(self) -> TopLevel:
@@ -269,7 +180,7 @@ class WireTopLevel:
 @final
 @record
 class WireFile:
-    kind: Literal[SymbolKind.FILE]
+    kind: Literal["file"]
     path: WirePath
     content: Digest
 
@@ -278,23 +189,22 @@ class WireFile:
         return File(path=self.path, content=self.content)
 
 
-type WireSymbol = Annotated[
+type WireSymbol = (
     WireFunction
     | WireClass
     | WireContract
     | WireConstant
     | WireAlias
     | WireTopLevel
-    | WireFile,
-    Field(discriminator="kind"),
-]
+    | WireFile
+)
 
 
 def _wire_declaration(declaration: Declaration) -> WireSymbol:
     match declaration:
         case Function():
             return WireFunction(
-                kind=SymbolKind.FUNCTION,
+                kind="function",
                 id=declaration.id,
                 parent=declaration.parent,
                 span=declaration.span,
@@ -304,7 +214,7 @@ def _wire_declaration(declaration: Declaration) -> WireSymbol:
             )
         case Class():
             return WireClass(
-                kind=SymbolKind.CLASS,
+                kind="class",
                 id=declaration.id,
                 parent=declaration.parent,
                 span=declaration.span,
@@ -314,7 +224,7 @@ def _wire_declaration(declaration: Declaration) -> WireSymbol:
             )
         case Contract():
             return WireContract(
-                kind=SymbolKind.CONTRACT,
+                kind="contract",
                 id=declaration.id,
                 parent=declaration.parent,
                 span=declaration.span,
@@ -323,7 +233,7 @@ def _wire_declaration(declaration: Declaration) -> WireSymbol:
             )
         case Constant():
             return WireConstant(
-                kind=SymbolKind.CONSTANT,
+                kind="constant",
                 id=declaration.id,
                 span=declaration.span,
                 name_at=declaration.name_at,
@@ -332,7 +242,7 @@ def _wire_declaration(declaration: Declaration) -> WireSymbol:
             )
         case Alias():
             return WireAlias(
-                kind=SymbolKind.ALIAS,
+                kind="alias",
                 id=declaration.id,
                 span=declaration.span,
                 name_at=declaration.name_at,
@@ -346,7 +256,7 @@ def wire_symbol(symbol: Symbol) -> WireSymbol:
     match symbol:
         case TopLevel():
             return WireTopLevel(
-                kind=SymbolKind.TOPLEVEL,
+                kind="toplevel",
                 path=symbol.path,
                 span=symbol.span,
                 body=symbol.body,
@@ -354,7 +264,7 @@ def wire_symbol(symbol: Symbol) -> WireSymbol:
             )
         case File():
             return WireFile(
-                kind=SymbolKind.FILE, path=symbol.path, content=symbol.content
+                kind="file", path=symbol.path, content=symbol.content
             )
         case _:
             return _wire_declaration(symbol)
@@ -381,7 +291,7 @@ class WireStated:
         return Stated(text=self.text)
 
 
-type WireIntent = Annotated[WireAuto | WireStated, Field(discriminator="kind")]
+type WireIntent = WireAuto | WireStated
 
 
 def wire_intent(intent: Intent) -> WireAuto | WireStated:
@@ -423,7 +333,7 @@ class WirePassed:
 @record
 class WireFailed:
     kind: Literal["failed"]
-    findings: Annotated[Listed[WireFinding], Field(min_length=1)]
+    findings: Annotated[FrozenList[WireFinding], Length(least=1)]
 
     @property
     def outcome(self) -> Failed:
@@ -431,9 +341,7 @@ class WireFailed:
         return Failed(first=first, rest=FrozenList(rest))
 
 
-type WireOutcome = Annotated[
-    WirePassed | WireFailed, Field(discriminator="kind")
-]
+type WireOutcome = WirePassed | WireFailed
 
 
 @final

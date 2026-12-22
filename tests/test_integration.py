@@ -8,7 +8,6 @@ from typing import Final, final
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, RequestParamsMeta
-from pydantic import TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -30,7 +29,6 @@ from librarian.shell.interfaces.mcp import (
     SymbolView,
     build_server,
 )
-from librarian.shell.wire import Listed
 from tests.fakes import EMPTY_INDEX, RecordedIndex
 from tests.program import (
     InProcessLaunch,
@@ -44,7 +42,7 @@ from tests.program import (
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
     BILLING,
-    Structured,
+    Answer,
     add_worktree,
     answer,
     call_tool,
@@ -90,12 +88,9 @@ SHOP_INDEX: Final = index(
 PLAIN: Final = FrozenOrderedDict[str, str]()
 SESSION: Final = Session(id=SessionId("s"))
 AS_A: Final = Named(name=AgentName("a"))
-type Claimed = Structured[ClaimView]
-type Holds = Structured[Listed[HoldView]]
-type Symbols = Structured[Listed[SymbolView]]
-CLAIMED: Final = TypeAdapter[Claimed](Claimed)
-HOLDS: Final = TypeAdapter[Holds](Holds)
-SYMBOLS: Final = TypeAdapter[Symbols](Symbols)
+type Claimed = Answer[ClaimView]
+type Holds = Answer[FrozenList[HoldView]]
+type Symbols = Answer[FrozenList[SymbolView]]
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
@@ -464,15 +459,15 @@ class Lane:
                     AspectView(symbol=str(symbol), aspect="body"),
                 )),
             ),
-            adapter=CLAIMED,
+            schema=Claimed,
         )
 
     async def holders(self) -> OrderedSequence[str]:
-        found = answer(await self.call("my_holds"), adapter=HOLDS)
+        found = answer(await self.call("my_holds"), schema=Holds)
         return FrozenList(held.get("agent") for held in found)
 
     async def symbols(self, path: str) -> OrderedSequence[str]:
-        found = answer(await self.call("symbols", path=path), adapter=SYMBOLS)
+        found = answer(await self.call("symbols", path=path), schema=Symbols)
         return FrozenList(listed.get("id") for listed in found)
 
 
