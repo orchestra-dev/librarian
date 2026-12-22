@@ -1,3 +1,4 @@
+from secrets import token_hex
 from typing import Final, final
 lazy from collections.abc import Callable, Iterable
 lazy from pathlib import Path
@@ -7,10 +8,10 @@ from std.collections import FrozenList
 from std.files import file_stat, read, write
 from std.record import record
 from std.result import Err, Ok, raised
-lazy from std.collections import OrderedSequence
 
 from librarian.core.receipts import (
     Contribution,
+    Coverage,
     Receipt,
     Refused,
     Started,
@@ -33,10 +34,8 @@ class Journal:
     def _path(self, step: Step) -> Path:
         return self.folder / f"executed-{step.identity()}.json"
 
-    def record(self, step: Step, *, executions: Iterable[str]) -> None:
-        group = Contribution(
-            run=self.run, step=step, executions=FrozenList(executions)
-        )
+    def record(self, step: Step, *, coverage: Coverage) -> None:
+        group = Contribution(run=self.run, step=step, coverage=coverage)
         saved = (
             group >> write(CONTRIBUTION, mode="exclusive") >> self._path(step)
         )
@@ -51,7 +50,7 @@ class Journal:
             case _:
                 return None
 
-    def collect(self, steps: Iterable[Step]) -> FrozenList[str] | Refused:
+    def collect(self, steps: Iterable[Step]) -> Coverage | Refused:
         selected = FrozenList(steps)
         valid = FrozenList(
             group
@@ -74,36 +73,30 @@ class Ledger:
     def _lock(self) -> Path:
         return self.current.with_name(f"{self.current.name}.lock")
 
-    def start(self, name: str) -> None:
+    def start(self) -> str:
+        name = token_hex(16)
         with waiting(self._lock()):
-            previous = self._receipt()
-            if (
-                not name
-                or self._current() == name
-                or (previous is not None and previous.run == name)
-            ):
-                message = "each run needs a distinct nonempty name"
-                raise ValueError(message)
             raised(run(name >> write(str, mode="replace") >> self.current))
+        return name
 
     def finish(
         self,
         started: Started,
         *,
         checkout: Callable[[], Checkout | None],
-        executions: OrderedSequence[str] | Refused,
+        coverage: Coverage | Refused,
     ) -> Receipt | Refused:
         with waiting(self._lock()):
             if self._current() != started.run:
                 return Refused.SUPERSEDED
-            if isinstance(executions, Refused):
-                return executions
+            if isinstance(coverage, Refused):
+                return coverage
             if started.checkout != checkout():
                 return Refused.CHANGED
             proof = Receipt(
                 run=started.run,
                 checkout=started.checkout,
-                executions=FrozenList(executions),
+                coverage=coverage,
             )
             if previous := self.latest():
                 return previous if previous == proof else Refused.SUPERSEDED
@@ -125,16 +118,8 @@ class Ledger:
                 return False
 
     def latest(self) -> Receipt | None:
-        proof = self._receipt()
-        return (
-            proof
-            if proof is not None and proof.run == self._current()
-            else None
-        )
-
-    def _receipt(self) -> Receipt | None:
         match run(self.receipt >> read(RECEIPT)):
-            case Ok(proof) if proof.run:
+            case Ok(proof) if proof.run and self._current() == proof.run:
                 return proof
             case _:
                 return None

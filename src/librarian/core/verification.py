@@ -20,6 +20,7 @@ from librarian.core.holds import unit_key
 from librarian.core.keys import Key
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.reaches import execution_required
+from librarian.core.receipts import Coverage
 from librarian.core.tree import NotADirectory, Untracked
 from librarian.core.units import (
     Included,
@@ -219,21 +220,38 @@ class Plan:
             is not None
         )
 
+    def coverage(self) -> Coverage:
+        if self.refusals:
+            return Coverage()
+        bindings = FrozenList(
+            _binding(self.part, name=name, work=work)
+            for name, work in self.checks.items()
+            if any(item.key is not None for item in work)
+        )
+        return Coverage(
+            executions=FrozenList(self.expected()), bindings=bindings
+        )
 
-def _execution(
-    part: Part, *, name: str, work: OrderedSequence[Planned]
-) -> str | None:
+
+def _binding(part: Part, *, name: str, work: OrderedSequence[Planned]) -> str:
     covered = FrozenList(
-        (item.scope, item.fingerprint)
+        (item.scope, item.fingerprint, item.required is not None)
         for item in work
-        if item.required is not None
     )
-    if not covered:
-        return None
     document = dumps(
         ("execution", str(part.path), name, covered), separators=(",", ":")
     )
     return content_digest(document.encode())
+
+
+def _execution(
+    part: Part, *, name: str, work: OrderedSequence[Planned]
+) -> str | None:
+    return (
+        _binding(part, name=name, work=work)
+        if any(item.required is not None for item in work)
+        else None
+    )
 
 
 def _required(unit: Unit, *, part: Part) -> Requirement | None:

@@ -1,7 +1,7 @@
 from dataclasses import replace
 from functools import partial, reduce
 from time import monotonic
-from typing import Protocol, final
+from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -28,14 +28,12 @@ class Reply[S]:
     audit: pytest_audit.PytestRun | None = None
 
 
-class Driver[T, S](Protocol):
-    def present(self, state: S, *, selection: execution.Selection[T]) -> S: ...
-
-    def execute(
-        self, state: S, *, selection: execution.Selection[T]
-    ) -> Reply[S]: ...
-
-    def recheck(self, state: S, *, keys: Keys) -> execution.Rechecked[S]: ...
+@final
+@stateful
+class Driver[T, S]:
+    present: Callable[[S, execution.Selection[T]], S]
+    execute: Callable[[S, execution.Selection[T]], Reply[S]]
+    recheck: Callable[[S, Keys], execution.Rechecked[S]]
 
 
 @final
@@ -52,10 +50,10 @@ def _advance[T, S](
     *,
     driver: Driver[T, S],
 ) -> _Progress[S]:
-    state = driver.present(progress.state, selection=selection)
+    state = driver.present(progress.state, selection)
     if not selection.pending:
         return replace(progress, state=state)
-    reply = driver.execute(state, selection=selection)
+    reply = driver.execute(state, selection)
     report = execution.Report(
         check=selection.name,
         pending=selection.pending,
@@ -108,9 +106,7 @@ def _finished[S, T](
     )
     return execution.Run(
         state=progress.state,
-        executions=FrozenList(plan.expected())
-        if passed and not errors
-        else None,
+        coverage=plan.coverage() if passed and not errors else None,
         refusals=errors,
     )
 
@@ -209,7 +205,7 @@ class _Publication:
         audited = FrozenOrderedSet(
             key
             for report in progress.reports
-            if not accepted.refusals
+            if accepted.auditable
             and (run := progress.audits.get(report.check)) is not None
             for key in self._audit(report, run=run, blocked=excluded)
         )
@@ -224,14 +220,14 @@ class _Publication:
                     written=written,
                 )
             )
-            if accepted.executions is not None
+            if accepted.coverage is not None
             else accepted.refusals
         )
         return execution.Run(
             state=progress.state,
             written=written,
             refusals=errors,
-            executions=None if errors else accepted.executions,
+            coverage=None if errors else accepted.coverage,
         )
 
 
@@ -241,6 +237,33 @@ def _conflicts(note: Noted | None) -> bool:
             return True
         case _:
             return False
+
+
+@final
+@stateful
+class _Confirmation:
+    source: OrderedMapping[Key, Noted | None]
+    destination: OrderedMapping[Key, Noted | None]
+    required: OrderedSet[Key]
+    missing: OrderedSet[Key]
+    audited: OrderedSet[Key]
+    rejected: OrderedSet[Key]
+
+    def reason(self, item: verification.Planned, *, key: Key) -> str | None:
+        if key in self.rejected:
+            return "pytest rejected the recorded reads"
+        if _conflicts(self.source.get(key)) or _conflicts(
+            self.destination.get(key)
+        ):
+            return "contradictory observations prevent reuse"
+        if key in self.missing:
+            if key in self.audited:
+                return "a reusable test needs a complete passing audit"
+            return "no unambiguous outcome was written for the selected subject"
+        noted = self.destination if key in self.required else self.source
+        if verification.confirmed(item, noted=noted):
+            return None
+        return "the expected pass is unavailable after execution"
 
 
 def _unconfirmed(
@@ -257,31 +280,30 @@ def _unconfirmed(
     source_notes = source.noted(keys)
     shared = store is source
     destination = source_notes if shared else store.noted(required)
-    audited = FrozenOrderedSet(plan.audited_keys()) & required
+    audited = FrozenOrderedSet(plan.audited_keys())
+    denied = (
+        store.rejected_reads(audited) if audited else FrozenOrderedSet[Key]()
+    )
     rejected = (
         source.rejected_reads(audited)
         if not shared and audited
         else FrozenOrderedSet[Key]()
     )
 
-    def confirmed(item: verification.Planned, *, key: Key) -> bool:
-        if key not in required:
-            return verification.confirmed(item, noted=source_notes)
-        if key not in written or key in rejected:
-            return False
-        if not shared and _conflicts(source_notes.get(key)):
-            return False
-        return verification.confirmed(item, noted=destination)
-
+    confirmation = _Confirmation(
+        source=source_notes,
+        destination=destination,
+        required=required,
+        missing=required - written,
+        audited=audited,
+        rejected=denied | rejected,
+    )
     yield from (
-        verification.Refusal(
-            check=name,
-            scope=item.scope,
-            reason="missing, contradictory or unaudited evidence after execution",
-        )
+        verification.Refusal(check=name, scope=item.scope, reason=error)
         for name, work in plan.checks.items()
         for item in work
-        if item.key is not None and not confirmed(item, key=item.key)
+        if item.key is not None
+        and (error := confirmation.reason(item, key=item.key))
     )
 
 
@@ -368,7 +390,7 @@ class Checks:
                         f"cannot refresh the verification graph: {failed}"
                     ),
                 )
-        rechecked = driver.recheck(progress.state, keys=refreshed)
+        rechecked = driver.recheck(progress.state, refreshed)
         if rechecked.requests is None:
             return execution.Run(
                 state=rechecked.state,

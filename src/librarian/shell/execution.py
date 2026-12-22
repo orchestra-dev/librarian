@@ -9,7 +9,6 @@ lazy from pathlib import Path
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.record import stateful
 lazy from std.collections import (
-    FrozenList,
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
@@ -18,7 +17,13 @@ lazy from std.collections import (
 from librarian.core.receipts import Started
 from librarian.shell.infrastructure import workers
 from librarian.shell.infrastructure.receipts import Journal, Ledger
-lazy from librarian.core.receipts import Checkout, Receipt, Refused, Step
+lazy from librarian.core.receipts import (
+    Checkout,
+    Coverage,
+    Receipt,
+    Refused,
+    Step,
+)
 
 
 @final
@@ -149,8 +154,8 @@ class Runs:
     def _ledger(self) -> Ledger:
         return Ledger(current=self.current, receipt=self.receipt)
 
-    def start(self, name: str) -> Started | None:
-        self._ledger.start(name)
+    def start(self) -> Started | None:
+        name = self._ledger.start()
         if checkout := self.checkout():
             return Started(run=name, checkout=checkout)
         return None
@@ -160,7 +165,7 @@ class Runs:
     ) -> Receipt | Refused:
         collected = Journal(folder=folder, run=started.run).collect(steps)
         return self._ledger.finish(
-            started, checkout=self.checkout, executions=collected
+            started, checkout=self.checkout, coverage=collected
         )
 
     def _supplied(self, imported: Receipt | None) -> Receipt | None:
@@ -175,13 +180,11 @@ class Runs:
         return proof if self._supplied(imported) == proof else None
 
 
-def record(
-    step: Step, *, run: str, folder: Path, executions: Iterable[str]
-) -> None:
-    Journal(folder=folder, run=run).record(step, executions=executions)
+def record(step: Step, *, run: str, folder: Path, coverage: Coverage) -> None:
+    Journal(folder=folder, run=run).record(step, coverage=coverage)
 
 
 def collect(
     folder: Path, *, run: str, steps: Iterable[Step]
-) -> FrozenList[str] | Refused:
+) -> Coverage | Refused:
     return Journal(folder=folder, run=run).collect(steps)

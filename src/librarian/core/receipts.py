@@ -18,20 +18,43 @@ class Checkout:
 
 @final
 @record
+class Coverage:
+    executions: FrozenList[str] = FrozenList()
+    bindings: FrozenList[str] = FrozenList()
+
+    def valid(self) -> bool:
+        return all(
+            all(values)
+            and values == FrozenList(sorted(FrozenOrderedSet(values)))
+            for values in (self.executions, self.bindings)
+        )
+
+
+def coverage(parts: Iterable[Coverage]) -> Coverage:
+    given = FrozenList(parts)
+    executions = FrozenList(
+        sorted(stamp for item in given for stamp in item.executions)
+    )
+    if not executions:
+        return Coverage()
+    bindings = FrozenList(
+        sorted(stamp for item in given for stamp in item.bindings)
+    )
+    return Coverage(executions=executions, bindings=bindings)
+
+
+@final
+@record
 class Receipt:
     run: str
     checkout: Checkout
-    executions: FrozenList[str]
-
-    def covers(self, expected: Iterable[str]) -> bool:
-        return self.executions == FrozenList(sorted(expected))
+    coverage: Coverage
 
     def valid(self, checkout: Checkout | None) -> bool:
         return (
             bool(self.run)
             and self.checkout == checkout
-            and self.covers(FrozenOrderedSet(self.executions))
-            and all(self.executions)
+            and self.coverage.valid()
         )
 
 
@@ -52,7 +75,7 @@ class Step:
 class Contribution:
     run: str
     step: Step
-    executions: FrozenList[str]
+    coverage: Coverage
 
 
 @final
@@ -70,16 +93,13 @@ class Refused(Enum):
 
 def combined(
     contributions: Iterable[Contribution],
-) -> FrozenList[str] | Refused:
+) -> Coverage | Refused:
     groups = FrozenList(contributions)
-    stamps = FrozenList(
-        sorted(stamp for item in groups for stamp in item.executions)
-    )
+    covered = coverage(item.coverage for item in groups)
     if (
         not groups
         or duplicates((item.step for item in groups), at_most=1)
-        or duplicates(stamps, at_most=1)
-        or not all(stamps)
+        or not covered.valid()
     ):
         return Refused.INCOMPLETE
-    return stamps
+    return covered

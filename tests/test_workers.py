@@ -216,3 +216,27 @@ def test_one_failed_task_keeps_its_cause_and_the_last_group(
     assert "ValueError: worker stopped" in output.getvalue()
     assert "fast last end" in output.getvalue()
     assert "slow" not in output.getvalue()
+
+
+def test_a_task_cannot_exit_the_coordinator_with_success(
+    tmp_path: Path,
+) -> None:
+    def abort(stage: str, output: Output) -> int:
+        _ = output.tell(f"{stage} leaving\n")
+        raise SystemExit(0)
+
+    lines = StringIO()
+    tasks = FrozenOrderedDict[str, Task[str]]((
+        ("early", abort),
+        ("last", partial(_say, name="last")),
+    ))
+    statuses = Workers(folder=tmp_path, size=1).run(
+        tasks,
+        stages=STAGES,
+        output=_collected(lines),
+        last=FrozenOrderedSet(("last",)),
+    )
+    assert FrozenList(statuses.values()) == (2, 0)
+    assert "SystemExit: 0" in lines.getvalue()
+    assert "fast last end" in lines.getvalue()
+    assert "slow" not in lines.getvalue()

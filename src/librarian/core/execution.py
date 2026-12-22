@@ -17,6 +17,7 @@ lazy from librarian.core.hermetic import RunnerProfile
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.outcomes import Outcome
+lazy from librarian.core.receipts import Coverage
 lazy from librarian.core.units import Unit
 lazy from librarian.core.verification import (
     Decision,
@@ -186,8 +187,9 @@ class Report:
 @final
 @record
 class Evidence:
+    auditable: FrozenOrderedSet[Key] = FrozenOrderedSet()
     observed: FrozenOrderedDict[Key, Observed] = FrozenOrderedDict()
-    executions: FrozenList[str] | None = None
+    coverage: Coverage | None = None
     refusals: FrozenList[Refusal] = FrozenList()
 
 
@@ -250,8 +252,11 @@ def accepted[T](
         )
     )
     return Evidence(
+        auditable=FrozenOrderedSet()
+        if changed
+        else FrozenOrderedSet(plan.audited_keys()),
         observed=FrozenOrderedDict(_unambiguous(entries)),
-        executions=FrozenList(plan.expected()) if complete else None,
+        coverage=plan.coverage() if complete else None,
         refusals=refused,
     )
 
@@ -277,5 +282,5 @@ class Run[S]:
     state: S
     refresh_seconds: float | None = None
     written: FrozenOrderedSet[Key] = FrozenOrderedSet()
-    executions: FrozenList[str] | None = None
+    coverage: Coverage | None = None
     refusals: FrozenList[Refusal] = FrozenList()

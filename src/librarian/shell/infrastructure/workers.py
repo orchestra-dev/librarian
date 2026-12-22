@@ -10,10 +10,11 @@ from traceback import format_exception, print_exception
 from typing import IO, Final, Never, final
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
+lazy from types import TracebackType
 
 from std import blocking
 from std.record import stateful
-from std.result import Err, catching, raised
+from std.result import raised
 
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -101,19 +102,38 @@ def _code(result: int) -> int:
     return result if 0 <= result <= MAX_EXIT_CODE else UNFINISHED
 
 
+@final
+@stateful
+class _WorkerErrors:
+    tell: Write
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self,
+        _kind: type[BaseException] | None,
+        cause: BaseException | None,
+        _trace: TracebackType | None,
+    ) -> bool:
+        match cause:
+            case Exception() | SystemExit():
+                details = format_exception(cause)
+                _ = self.tell("".join(details))
+                return True
+            case _:
+                return False
+
+
 def invoked(
     task: Callable[[Write, Write], int],
     *,
     write: Write,
     tell: Write,
 ) -> int:
-    attempt = catching(Exception)(task)
-    match attempt(write, tell):
-        case Err(error):
-            _ = tell("".join(format_exception(error)))
-            return UNFINISHED
-        case result:
-            return _code(result.value)
+    with _WorkerErrors(tell=tell):
+        return _code(task(write, tell))
+    return UNFINISHED
 
 
 def _flushed(text: str, *, stream: IO[str]) -> int:
