@@ -202,7 +202,7 @@ def connected[K](
 def _extended[K](
     frontier: OrderedMapping[K, FrozenList[K]],
     layer: _Layer[K],
-) -> FrozenOrderedDict[K, FrozenList[K]]:
+) -> OrderedMapping[K, FrozenList[K]]:
     return FrozenOrderedDict(
         (target, FrozenList((*route, target)))
         for node, route in reversed(frontier.items())
