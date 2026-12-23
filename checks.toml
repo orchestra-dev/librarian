@@ -28,3 +28,48 @@ path = "tests/test_key_determinism.py"
 
 [[e2e]]
 path = "tests/test_own_key_determinism.py"
+
+[[e2e]]
+path = "tests/test_check_execution.py"
+
+[[e2e]]
+path = "tests/test_checkout_state.py"
+
+[[e2e]]
+path = "tests/test_dependencies.py"
+
+[[e2e]]
+path = "tests/test_history_storage.py"
+
+[[e2e]]
+path = "tests/test_index_storage.py"
+
+[[e2e]]
+path = "tests/test_notes.py"
+
+[[e2e]]
+path = "tests/test_outcome_publication.py"
+
+[[e2e]]
+path = "tests/test_outcome_snapshots.py"
+
+[[e2e]]
+path = "tests/test_outcome_transport.py"
+
+[[e2e]]
+path = "tests/test_resolution.py"
+
+[[e2e]]
+path = "tests/test_scip_position_keys.py"
+
+[[e2e]]
+path = "tests/test_settings_keys.py"
+
+[[e2e]]
+path = "tests/test_shared_recordings.py"
+
+[[e2e]]
+path = "tests/test_tree_runs.py"
+
+[[e2e]]
+path = "tests/test_workspace_keys.py"

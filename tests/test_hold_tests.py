@@ -97,11 +97,10 @@ def _snapshot() -> Snapshot:
         )
         for src, dst in CALLS
     )
+    imports = import_graph(FrozenList(), tree=tree)
     return Snapshot(
         tree=tree,
-        graph=Graph.of(
-            import_graph(FrozenList(), tree=tree), symbols=found, edges=edges
-        ),
+        graph=Graph.of(imports, symbols=found, edges=edges),
         files=FrozenOrderedDict(
             (path, regular(_digest(source))) for path, source in parsed.items()
         ),
@@ -122,12 +121,13 @@ def _named(
     *recorded: RecordedTest,
     collection: CollectionSettings = DEFAULT_COLLECTION,
 ) -> FrozenList[str]:
+    snapshot = replace(
+        _snapshot(), collection=PytestDiscovery.at_root(collection)
+    )
     found = hold_tests(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
-        snapshot=replace(
-            _snapshot(), collection=PytestDiscovery.at_root(collection)
-        ),
+        snapshot=snapshot,
     )
     return FrozenList(map(str, found))
 
@@ -135,12 +135,11 @@ def _named(
 def test_a_hold_names_the_static_tests_the_collection_settings_collect() -> (
     None
 ):
-    collection = read_collection(
-        read_config(
-            repo_path("pyproject.toml"),
-            text='[tool.pytest]\npython_files = ["check_*.py"]\n',
-        )
+    config = read_config(
+        repo_path("pyproject.toml"),
+        text='[tool.pytest]\npython_files = ["check_*.py"]\n',
     )
+    collection = read_collection(config)
     assert isinstance(collection, CollectionSettings)
     assert _named(
         symbol("calc.py::triple"), collection=collection

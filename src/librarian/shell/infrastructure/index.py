@@ -1,21 +1,8 @@
-from asyncio import to_thread
 from contextlib import contextmanager
 from dataclasses import field, replace
 from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
-from os import (
-    O_APPEND,
-    O_CREAT,
-    O_RDONLY,
-    O_WRONLY,
-    POSIX_SPAWN_DUP2,
-    POSIX_SPAWN_OPEN,
-    devnull,
-    environ,
-    posix_spawn,
-    waitpid,
-)
 from pathlib import Path, PurePosixPath
 from re import fullmatch
 from shlex import quote, split
@@ -29,6 +16,7 @@ lazy from sqlite3 import Connection
 
 from pygit2 import Commit, Diff, GitError, init_repository
 from pygit2.enums import ApplyLocation, ResetMode
+from std import blocking
 from std.codec import Json, Utf8
 from std.collections import (
     FrozenList,
@@ -37,6 +25,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.command import CommandFailed, detached
 from std.effect import effect
 from std.files import (
     FileKind,
@@ -61,7 +50,7 @@ from std.result import (
 )
 from std.schema import Malformed, camel, keyed
 
-from librarian.core.dependencies import Dependency, IndexedDependencies
+from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
     Digest,
     chunks_digest,
@@ -80,9 +69,11 @@ from librarian.core.incremental import (
     revision,
     updated_meta,
 )
+from librarian.core.index_view import IndexState, ordered_files
 from librarian.core.indexers import (
     CHECKOUT_LINK,
     ENVIRONMENT_FILE,
+    NO_ENVIRONMENT,
     PYRIGHT_CONFIG,
     RUST_ANALYZER,
     RUST_ANALYZER_VERSION,
@@ -94,6 +85,8 @@ from librarian.core.indexers import (
     UNNAMED,
     FailedBuild,
     JavaScript,
+    Package,
+    PythonEnvironment,
     PythonSearchPath,
     compatible_index,
     dependency_identity,
@@ -102,8 +95,6 @@ from librarian.core.indexers import (
     pyright_config,
     typescript_config,
 )
-from librarian.core.lockfiles import DistributionFile
-from librarian.core.packages import PackageName
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
@@ -136,7 +127,6 @@ from librarian.shell.index_inputs import (
     Documents,
     IndexDocuments,
     IndexInput,
-    resolved_contents,
 )
 from librarian.shell.index_wire import (
     ANALYSIS,
@@ -182,8 +172,6 @@ lazy from librarian.core.indexers import (
     InferredTsconfig,
 )
 lazy from librarian.core.keys import Version
-lazy from librarian.core.scip import IndexInfo
-lazy from librarian.core.tree import RepoPath
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
@@ -194,8 +182,11 @@ TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v4 (digest BLOB PRIMAR
 
 def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
     cached = _validated_document(db, digest=digest)
-    if isinstance(cached, Ok):
-        return cached.value
+    match cached:
+        case Ok():
+            return cached.value
+        case _:
+            pass
     getLogger(__name__).warning(
         "Rebuilding invalid cached SCIP document: %s",
         cached.error.message,
@@ -234,27 +225,15 @@ def _read_document(
     if cached := _cached_document(db, digest=digest):
         return Ok(cached)
     found = decode(data)
-    if isinstance(found, Ok):
-        _ = db.execute(
-            "INSERT OR REPLACE INTO scip_documents_v4 VALUES (?, ?)",
-            (digest, raised(DOCUMENT.render(found.value)).encode()),
-        )
+    match found:
+        case Ok():
+            _ = db.execute(
+                "INSERT OR REPLACE INTO scip_documents_v4 VALUES (?, ?)",
+                (digest, raised(DOCUMENT.render(found.value)).encode()),
+            )
+        case _:
+            pass
     return found
-
-
-@final
-@record
-class Package:
-    name: str
-    version: str
-    files: FrozenList[DistributionFile]
-
-
-@final
-@record
-class PythonEnvironment:
-    paths: FrozenList[PythonSearchPath]
-    packages: FrozenList[Package]
 
 
 @final
@@ -280,9 +259,6 @@ class TsconfigFile(TypedDict, closed=True):
 
 
 type Packages = FrozenList[Package]
-NO_ENVIRONMENT: Final = PythonEnvironment(
-    paths=FrozenList(), packages=FrozenList()
-)
 CONFIG: Final = Json(PyrightFile, preserve_type=False)
 TSCONFIG_FILE: Final = Json(TsconfigFile, preserve_type=False)
 ENVIRONMENT: Final = Json(PythonEnvironment, preserve_type=False)
@@ -323,11 +299,6 @@ SCIP_PYTHON_BUNDLE: Final = FrozenList(("index.js", "dist"))
 SCIP_PYTHON_PACKAGE: Final = PurePosixPath("node_modules/scip-python")
 SCIP_PYTHON_ENTRY: Final = NPM_BIN / "scip-python"
 EXECUTABLE: Final = 0o755
-LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
-LOG_MODE: Final = 0o644
-LAUNCH: Final = (
-    "import os, sys; os.posix_spawn(sys.argv[1], sys.argv[1:], os.environ)"
-)
 
 
 @final
@@ -340,26 +311,14 @@ class Detached:
 type Launch = Callable[[Detached], None]
 
 
-def launch_detached(detached: Detached) -> None:
-    value(_launch(detached) > run)
-
-
-@effect
-async def _launch(detached: Detached) -> Ok[None]:
-    launcher = await to_thread(
-        posix_spawn,
-        executable,
-        (executable, "-I", "-S", "-c", LAUNCH, *detached.arguments),
-        environ,
-        file_actions=(
-            (POSIX_SPAWN_OPEN, 0, devnull, O_RDONLY, 0),
-            (POSIX_SPAWN_OPEN, 1, str(detached.log), LOG_FLAGS, LOG_MODE),
-            (POSIX_SPAWN_DUP2, 1, 2),
-        ),
-        setpgroup=0,
-    )
-    _ = await to_thread(waitpid, launcher, 0)
-    return Ok(None)
+def launch_detached(request: Detached) -> None:
+    match detached(request.arguments, log=request.log) > run:
+        case Err(error=OSError() as error):
+            raise error
+        case Err(error=CommandFailed() as failure):
+            raise SubprocessError(failure.stderr)
+        case _:
+            pass
 
 
 def unwrapped[T](decoded: Decoded[T]) -> T:
@@ -405,8 +364,11 @@ class _IndexReader:
     def read(self, nodes: OrderedSequence[Object]) -> Documents:
         if self.database is not None:
             loaded = self._cached(nodes, database=self.database)
-            if isinstance(loaded, Ok):
-                return loaded.value
+            match loaded:
+                case Ok():
+                    return loaded.value
+                case _:
+                    pass
             getLogger(__name__).warning(
                 "Unable to use SCIP document cache %s: %s",
                 self.database,
@@ -435,6 +397,7 @@ class _IndexReader:
             _ = db.execute(
                 "DELETE FROM scip_documents_v4 WHERE digest NOT IN (SELECT digest FROM used)"
             )
+            documents = ((node, bytes.fromhex(node.id)) for node in nodes)
             return FrozenOrderedDict(
                 (
                     node.id,
@@ -443,11 +406,11 @@ class _IndexReader:
                             node.data,
                             db=db,
                             decode=self.decode,
-                            digest=bytes.fromhex(node.id),
+                            digest=digest,
                         )
                     ),
                 )
-                for node in nodes
+                for node, digest in documents
             )
 
 
@@ -555,9 +518,8 @@ class UpstreamError(OSError):
 
 
 def scip_python_patch() -> bytes:
-    return (
-        Path(__file__).with_name(PATCHES).joinpath(SCIP_PYTHON_PATCH_FILE)
-    ).read_bytes()
+    patch = Path(__file__).with_name(PATCHES) / SCIP_PYTHON_PATCH_FILE
+    return raised(patch >> read(bytes) > run)
 
 
 def _checked(commit: Commit) -> Commit:
@@ -567,33 +529,37 @@ def _checked(commit: Commit) -> Commit:
 
 
 def _patched_source(source: Path) -> None:
-    patched = _patch_source(source)
-    if isinstance(patched, Err):
-        raise UpstreamError from patched.error
+    match _patch_source(source):
+        case Err(error):
+            raise UpstreamError from error
+        case _:
+            pass
 
 
 @catching(GitError)
 def _patch_source(source: Path) -> None:
     repository = init_repository(str(source))
-    _ = repository.remotes.create_anonymous(SCIP_PYTHON_UPSTREAM).fetch(
-        [f"+{SCIP_PYTHON_REF}:{SCIP_PYTHON_REF}"], depth=1
+    remote = repository.remotes.create(
+        "origin", SCIP_PYTHON_UPSTREAM, f"+{SCIP_PYTHON_REF}:{SCIP_PYTHON_REF}"
     )
+    _ = remote.fetch(depth=1)
     commit = _checked(repository.revparse_single(SCIP_PYTHON_REF).peel(Commit))
     repository.reset(commit.id, ResetMode.HARD)
-    repository.apply(
-        Diff.parse_diff(scip_python_patch()), ApplyLocation.WORKDIR
-    )
+    parse_diff = Diff.parse_diff(scip_python_patch())
+    repository.apply(parse_diff, ApplyLocation.WORKDIR)
 
 
-def _bundled(built: Path, *, into: Path) -> None:
+@effect
+async def _bundled(built: Path, *, into: Path) -> Ok[None]:
     package = into / SCIP_PYTHON_PACKAGE
-    package.mkdir(parents=True)
+    _ = await blocking.call(partial(package.mkdir, parents=True))
     for part in SCIP_PYTHON_BUNDLE:
         _ = (built / part).rename(package / part)
     (package / "index.js").chmod(EXECUTABLE)
     entry = into / SCIP_PYTHON_ENTRY
-    entry.parent.mkdir(parents=True)
-    entry.symlink_to(Path("..", SCIP_PYTHON_PACKAGE.name, "index.js"))
+    _ = await blocking.call(partial(entry.parent.mkdir, parents=True))
+    entry.symlink_to(Path("..") / SCIP_PYTHON_PACKAGE.name / "index.js")
+    return Ok(None)
 
 
 def build_scip_python(_spec: IndexerPin, into: Path) -> None:
@@ -603,7 +569,7 @@ def build_scip_python(_spec: IndexerPin, into: Path) -> None:
     for part in SCIP_PYTHON_WORKSPACES:
         _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
     _npm(split(WEBPACK), cwd=source / SCIP_PYTHON_BUILT, downloads=downloads)
-    _bundled(source / SCIP_PYTHON_BUILT, into=into)
+    value(_bundled(source / SCIP_PYTHON_BUILT, into=into) > run)
     remove_tree(source, mode=Removal.REQUIRED)
     remove_tree(downloads, mode=Removal.BEST_EFFORT)
 
@@ -738,7 +704,8 @@ class ProcessIndexer:
         root: Path,
         output: ProcessOutput,
     ) -> str:
-        arguments = self._resolved(FrozenList(split(command)))
+        items_split = FrozenList(split(command))
+        arguments = self._resolved(items_split)
         program, *_ = arguments
         return self.start(
             Process(
@@ -766,13 +733,16 @@ class ProcessIndexer:
             ).strip()
             if version != f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}":
                 raise RustAnalyzerVersionError(version)
+        text_resolve = str(self.workdir.resolve())
+        output = quote(str(part))
+        formatted = command.format(
+            project=quote(target.project),
+            version=quote(target.version),
+            output=output,
+            workdir=quote(text_resolve),
+        )
         _ = self._started(
-            command.format(
-                project=quote(target.project),
-                version=quote(target.version),
-                output=quote(str(part)),
-                workdir=quote(str(self.workdir.resolve())),
-            ),
+            formatted,
             root=root,
             output=ProcessOutput.DIAGNOSTIC,
         )
@@ -840,9 +810,8 @@ class ProcessIndexer:
         )
 
     def _tsconfig(self, inferred: InferredTsconfig, *, root: Path) -> None:
-        config = typescript_config(
-            PurePosixPath(resolved(root)), inferred=inferred
-        )
+        pure_posix_path = PurePosixPath(resolved(root))
+        config = typescript_config(pure_posix_path, inferred=inferred)
         _ = (self.workdir / TSCONFIG).write_bytes(
             raised(
                 TSCONFIG_FILE.render(
@@ -977,7 +946,8 @@ class InvalidAnalysisError(OSError):
 
 @lru_cache(maxsize=1024)
 def _snapshot_data(path: Path, _stamp: str) -> Object:
-    node = Object.of(raised(FILE_BYTES(path)))
+    result = raised(FILE_BYTES(path))
+    node = Object.of(result)
     if node.id != path.name:
         raise InvalidAnalysisError(path)
     return node
@@ -1104,7 +1074,8 @@ class AnalysisStore:
 
     def failure(self, failed: FailedBuild) -> FailedBuild:
         ensure_directory(self.directory)
-        self._save(replace(self.catalog(), failed=failed))
+        revised_catalog = replace(self.catalog(), failed=failed)
+        self._save(revised_catalog)
         return failed
 
     def _save(self, catalog: Catalog) -> None:
@@ -1211,10 +1182,6 @@ def indexer_cache(environment: EnvironmentVariables) -> Path:
     return cache_home(environment) / INDEXER_CACHE
 
 
-def _ordered_files(dependency: Dependency) -> Dependency:
-    return replace(dependency, files=FrozenList(sorted(dependency.files)))
-
-
 def _mounted_sources(
     dependency: Dependency,
     *,
@@ -1263,6 +1230,14 @@ class _Mount:
     dependency: Dependency
     stamp: str
     part: IndexPart | None
+
+
+def _publish_dependency(entry: Path, *, work: Path, meta: IndexUpdate) -> None:
+    written = work / META_FILE
+    payload = dependency_bytes(_publish_snapshots(entry, meta))
+    raised(payload >> write(bytes) >> written > run)
+    raised(renamed(work / STAGING, to=entry / INDEX) > run)
+    raised(renamed(written, to=entry / META_FILE) > run)
 
 
 @final
@@ -1328,8 +1303,13 @@ class DependencyIndexes:
                 output=staging,
             )
             data = None if isinstance(built, Err) else read_optional(staging)
-            if data is None or isinstance(decoded := decode_index(data), Err):
+            if data is None:
                 return False
+            match decode_index(data):
+                case Ok(documents):
+                    pass
+                case _:
+                    return False
             meta = index_meta(
                 None,
                 commands=dependency_identity(dependency),
@@ -1337,14 +1317,10 @@ class DependencyIndexes:
                 data=data,
             )
             valid = known_columns(
-                decoded.value, meta=meta, prefix=dependency.mounted("")
+                documents, meta=meta, prefix=dependency.mounted("")
             )
             if valid:
-                written = work / META_FILE
-                payload = dependency_bytes(_publish_snapshots(entry, meta))
-                raised(payload >> write(bytes) >> written > run)
-                raised(renamed(staging, to=entry / INDEX) > run)
-                raised(renamed(written, to=entry / META_FILE) > run)
+                _publish_dependency(entry, work=work, meta=meta)
             return valid
 
     def build(
@@ -1355,7 +1331,7 @@ class DependencyIndexes:
         indexer: Indexer,
         environment: PythonEnvironment,
     ) -> DependencyIndex | None:
-        installed = _ordered_files(dependency)
+        installed = ordered_files(dependency)
         sources = read_all(Path(installed.location), installed.files)
         if len(sources) != len(installed.files):
             return None
@@ -1409,7 +1385,7 @@ async def _stage_sources(
     *,
     sources: OrderedMapping[str, bytes],
 ) -> Ok[None]:
-    await to_thread(root.mkdir)
+    _ = await blocking.call(root.mkdir)
     for path, data in sources.items():
         staged = root / path
         raised(await (staged.parent >> ensured_directory))
@@ -1490,10 +1466,13 @@ class _Job:
             files=plan.python_files,
             taken=self.taken,
         )
-        if data is None or isinstance(
-            (data >> write(bytes) >> staging > run), Err
-        ):
+        if data is None:
             return None
+        match data >> write(bytes) >> staging > run:
+            case Err():
+                return None
+            case _:
+                pass
         return updated_meta(
             recorded, taken=self.taken, data=data, files=plan.python_files
         )
@@ -1501,8 +1480,13 @@ class _Job:
     def complete(self, staging: Path) -> IndexMeta | None:
         plan = self.plan
         data = self._output(plan, staging=staging)
-        if data is None or isinstance(decoded := decode_index(data), Err):
+        if data is None:
             return None
+        match decoded := decode_index(data):
+            case Err():
+                return None
+            case _:
+                pass
         indexed = FrozenOrderedSet(indexable(decoded.value))
         meta = index_meta(
             self.taken.commit,
@@ -1516,9 +1500,10 @@ class _Job:
         )
         if not known_columns(decoded.value, meta=meta):
             return None
+        new_syntax_errors = FrozenList(syntax_errors(decoded.value))
         return replace(
             meta,
-            syntax_errors=FrozenList(syntax_errors(decoded.value)),
+            syntax_errors=new_syntax_errors,
             indexers=indexer_pins(plan.commands),
             revision=revision(
                 taken=self.taken, plan=plan, context=self.identity.context
@@ -1528,209 +1513,8 @@ class _Job:
 
 @final
 @stateful
-class IndexView:
-    stamp: str
-    dependencies: FrozenList[Dependency]
-    load: Callable[[], IndexInput]
-    built: IndexInfo | None
-    last: Build | None
-    indexed: IndexedDependencies = FrozenOrderedDict()
-
-    def mounted(self) -> Iterator[RepoPath]:
-        for dependency in self.dependencies:
-            yield from dependency.mounts()
-
-    def dependency_indexes(
-        self,
-        wanted: Iterable[Dependency],
-    ) -> OrderedMapping[PackageName, IndexManifest]:
-        selected = FrozenOrderedSet(map(_ordered_files, wanted))
-        return FrozenOrderedDict(
-            (each.name, meta)
-            for each in self.dependencies
-            if each in selected
-            and (meta := self.indexed.get(each.name)) is not None
-        )
-
-    def contents(self) -> IndexContents:
-        return resolved_contents(self.load())
-
-
-@final
-@stateful
-class IndexFiles:
-    store: AnalysisStore
-    cache: DependencyIndexes
-    launch: Launch = launch_detached
-    documents_db: Path | None = None
-    supplied: Path | None = None
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, IndexFiles)
-            and self.store.path == other.store.path
-            and self.cache == other.cache
-            and self.launch == other.launch
-            and self.documents_db == other.documents_db
-            and self.supplied == other.supplied
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash((
-            self.store.path,
-            self.cache,
-            self.launch,
-            self.documents_db,
-            self.supplied,
-        ))
-
-    @classmethod
-    def beside(
-        cls,
-        database: Path,
-        *,
-        override: str | None,
-        cache: Path,
-    ) -> IndexFiles:
-        path = Path(override) if override else database.with_name("index.scip")
-        if override:
-            ensure_parents(path.parent)
-        documents = database.with_suffix(".scip-documents.db")
-        return cls(
-            store=AnalysisStore(path=path),
-            supplied=path if override else None,
-            cache=DependencyIndexes(path=cache),
-            documents_db=None
-            if resolved(path) == resolved(documents)
-            else documents,
-        )
-
-    def mounted_dependencies(self) -> Iterator[Dependency]:
-        found = self.store.current()
-        if found is not None:
-            yield from (each.dependency for each in found.dependencies)
-
-    def view(self, *, decode: DocumentReader = document) -> IndexView:
-        catalog = self.store.catalog()
-        found = self.store.selected(catalog)
-        if found is None:
-            data = (
-                read_optional(self.supplied)
-                if self.supplied is not None
-                and stat_optional(self.store.catalog_path) is None
-                else None
-            )
-            return IndexView(
-                stamp=f"supplied/{content_digest(data)}"
-                if data is not None
-                else NO_INDEX,
-                dependencies=FrozenList(),
-                load=partial(self._supplied, data, decode=decode),
-                built=None,
-                last=catalog.failed,
-            )
-        mounts = FrozenList(self.cache.mounts(found.dependencies))
-        return IndexView(
-            stamp=STAMP_SEPARATOR.join((
-                found.entry.generation,
-                *(mount.stamp for mount in mounts),
-            )),
-            dependencies=FrozenList(mount.dependency for mount in mounts),
-            load=partial(self._read_index, found, mounts=mounts, decode=decode),
-            built=found.stored.meta,
-            last=catalog.failed or found.stored.meta,
-            indexed=FrozenOrderedDict(
-                (mount.dependency.name, mount.part.stored.meta)
-                for mount in mounts
-                if mount.part is not None
-            ),
-        )
-
-    def built(self) -> IndexManifest | None:
-        found = self.store.current()
-        return found.stored.meta if found is not None else None
-
-    def last_build(self) -> Build | None:
-        return self.store.last_build()
-
-    def busy(self) -> bool:
-        with available(self.store.lock_path) as free:
-            return not free
-
-    def start(self, spawn: Callable[[], None]) -> bool:
-        if self.busy():
-            return False
-        spawn()
-        return True
-
-    def rebuild(self, root: Path) -> bool:
-        return self.start(
-            partial(
-                self.launch,
-                Detached(
-                    arguments=FrozenList((
-                        executable,
-                        "-m",
-                        REBUILD,
-                        str(root),
-                    )),
-                    log=self.store.log_path,
-                ),
-            )
-        )
-
-    def _supplied(
-        self,
-        data: bytes | None,
-        *,
-        decode: DocumentReader,
-    ) -> IndexInput:
-        if data is None:
-            return NO_CONTENTS
-        return index_documents(
-            IndexPart(
-                data=data,
-                stored=StoredMeta(
-                    meta=NO_CONTENTS.meta.with_files(FrozenList()),
-                    snapshots=FrozenList(),
-                ),
-            ),
-            database=self.documents_db,
-            decode=decode,
-        )
-
-    def _read_index(
-        self,
-        analysis: Analysis,
-        *,
-        mounts: OrderedSequence[_Mount],
-        decode: DocumentReader,
-    ) -> IndexDocuments:
-        return index_documents(
-            IndexPart(data=analysis.data, stored=analysis.stored),
-            mounted=FrozenList(
-                mount.part for mount in mounts if mount.part is not None
-            ),
-            database=self.documents_db,
-            decode=decode,
-        )
-
-    def build(
-        self,
-        root: Path,
-        *,
-        plan: IndexPlan,
-        indexer: Indexer,
-        snapshot: Callable[[], BuildSources],
-    ) -> Build | None:
-        with available(self.store.lock_path) as free:
-            return (
-                self._built(root, plan=plan, indexer=indexer, taken=snapshot())
-                if free
-                else None
-            )
+class _IndexBuild:
+    owner: IndexFiles
 
     def _mounted(
         self,
@@ -1744,7 +1528,7 @@ class IndexFiles:
             indexed
             for dependency in taken.dependencies
             if (
-                indexed := self.cache.build(
+                indexed := self.owner.cache.build(
                     root,
                     dependency=dependency,
                     indexer=indexer,
@@ -1802,7 +1586,7 @@ class IndexFiles:
             else None
         )
 
-    def _built(
+    def build(
         self,
         root: Path,
         *,
@@ -1813,21 +1597,21 @@ class IndexFiles:
         failed = FailedBuild(commit=taken.commit, commands=plan.commands)
         inputs = taken.sources | taken.settings
         if read_all(root, inputs) != inputs:
-            return self.store.failure(failed)
+            return self.owner.store.failure(failed)
         match self._prepared(root, plan=plan, indexer=indexer, taken=taken):
             case Ok(_Job() as job):
                 pass
             case _:
-                return self.store.failure(failed)
-        if retained := job.retained(self.store):
-            self.store.select(retained.entry, commit=taken.commit)
+                return self.owner.store.failure(failed)
+        if retained := job.retained(self.owner.store):
+            self.owner.store.select(retained.entry, commit=taken.commit)
             return retained.stored.meta
-        return self._indexed(job) or self.store.failure(failed)
+        return self._indexed(job) or self.owner.store.failure(failed)
 
     def _indexed(self, job: _Job) -> IndexManifest | None:
-        with _staging(self.store.path) as work:
+        with _staging(self.owner.store.path) as work:
             staging = work / STAGING
-            previous = self.store.current()
+            previous = self.owner.store.current()
             updated = (
                 job.incremental(previous, staging=staging)
                 if previous is not None
@@ -1836,10 +1620,215 @@ class IndexFiles:
             meta = updated or job.complete(staging)
             if meta is None:
                 return None
-            published = catching(OSError)(self.store.publish)(
+            published = catching(OSError)(self.owner.store.publish)(
                 staging,
                 identity=job.identity.exact,
                 meta=meta,
                 dependencies=job.mounted,
             )
             return published.value if isinstance(published, Ok) else None
+
+
+@final
+@stateful
+class IndexView:
+    state: IndexState
+    load: Callable[[], IndexInput]
+
+    def contents(self) -> IndexContents:
+        match self.load():
+            case IndexContents() as contents:
+                return contents
+            case documents:
+                return documents.contents()
+
+
+@final
+@stateful
+class IndexFiles:
+    store: AnalysisStore
+    cache: DependencyIndexes
+    launch: Launch = launch_detached
+    documents_db: Path | None = None
+    supplied: Path | None = None
+
+    @property
+    def _builder(self) -> _IndexBuild:
+        return _IndexBuild(owner=self)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, IndexFiles)
+            and self.store.path == other.store.path
+            and self.cache == other.cache
+            and self.launch == other.launch
+            and self.documents_db == other.documents_db
+            and self.supplied == other.supplied
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash((
+            self.store.path,
+            self.cache,
+            self.launch,
+            self.documents_db,
+            self.supplied,
+        ))
+
+    @classmethod
+    def beside(
+        cls,
+        database: Path,
+        *,
+        override: str | None,
+        cache: Path,
+    ) -> IndexFiles:
+        path = Path(override) if override else database.with_name("index.scip")
+        if override:
+            ensure_parents(path.parent)
+        documents = database.with_suffix(".scip-documents.db")
+        return cls(
+            store=AnalysisStore(path=path),
+            supplied=path if override else None,
+            cache=DependencyIndexes(path=cache),
+            documents_db=None
+            if resolved(path) == resolved(documents)
+            else documents,
+        )
+
+    def mounted_dependencies(self) -> Iterator[Dependency]:
+        found = self.store.current()
+        if found is not None:
+            yield from (each.dependency for each in found.dependencies)
+
+    def view(
+        self,
+        *,
+        decode: DocumentReader = document,
+    ) -> IndexView:
+        catalog = self.store.catalog()
+        found = self.store.selected(catalog)
+        if found is None:
+            data = (
+                read_optional(self.supplied)
+                if self.supplied is not None
+                and stat_optional(self.store.catalog_path) is None
+                else None
+            )
+            return IndexView(
+                load=partial(self._supplied, data, decode=decode),
+                state=IndexState(
+                    stamp=f"supplied/{content_digest(data)}"
+                    if data is not None
+                    else NO_INDEX,
+                    dependencies=FrozenList(),
+                    built=None,
+                    last=catalog.failed,
+                ),
+            )
+        mounts = FrozenList(self.cache.mounts(found.dependencies))
+        return IndexView(
+            load=partial(self._read_index, found, mounts=mounts, decode=decode),
+            state=IndexState(
+                stamp=STAMP_SEPARATOR.join((
+                    found.entry.generation,
+                    *(mount.stamp for mount in mounts),
+                )),
+                dependencies=FrozenList(mount.dependency for mount in mounts),
+                built=found.stored.meta,
+                last=catalog.failed or found.stored.meta,
+                indexed=FrozenOrderedDict(
+                    (mount.dependency.name, mount.part.stored.meta)
+                    for mount in mounts
+                    if mount.part is not None
+                ),
+            ),
+        )
+
+    def built(self) -> IndexManifest | None:
+        found = self.store.current()
+        return found.stored.meta if found is not None else None
+
+    def last_build(self) -> Build | None:
+        return self.store.last_build()
+
+    def busy(self) -> bool:
+        with available(self.store.lock_path) as free:
+            return not free
+
+    def start(self, spawn: Callable[[], None]) -> bool:
+        if self.busy():
+            return False
+        spawn()
+        return True
+
+    def rebuild(self, root: Path) -> bool:
+        operation = partial(
+            self.launch,
+            Detached(
+                arguments=FrozenList((
+                    executable,
+                    "-m",
+                    REBUILD,
+                    str(root),
+                )),
+                log=self.store.log_path,
+            ),
+        )
+        return self.start(operation)
+
+    def _supplied(
+        self,
+        data: bytes | None,
+        *,
+        decode: DocumentReader,
+    ) -> IndexInput:
+        if data is None:
+            return NO_CONTENTS
+        meta: IndexManifest = NO_CONTENTS.meta.with_files(FrozenList())
+        return index_documents(
+            IndexPart(
+                data=data,
+                stored=StoredMeta(
+                    meta=meta,
+                    snapshots=FrozenList(),
+                ),
+            ),
+            database=self.documents_db,
+            decode=decode,
+        )
+
+    def _read_index(
+        self,
+        analysis: Analysis,
+        *,
+        mounts: OrderedSequence[_Mount],
+        decode: DocumentReader,
+    ) -> IndexDocuments:
+        return index_documents(
+            IndexPart(data=analysis.data, stored=analysis.stored),
+            mounted=FrozenList(
+                mount.part for mount in mounts if mount.part is not None
+            ),
+            database=self.documents_db,
+            decode=decode,
+        )
+
+    def build(
+        self,
+        root: Path,
+        *,
+        plan: IndexPlan,
+        indexer: Indexer,
+        snapshot: Callable[[], BuildSources],
+    ) -> Build | None:
+        with available(self.store.lock_path) as free:
+            return (
+                self._builder.build(
+                    root, plan=plan, indexer=indexer, taken=snapshot()
+                )
+                if free
+                else None
+            )

@@ -7,10 +7,10 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 lazy from std.collections import OrderedSequence
 
-from librarian.shell.application import CaseRun, ModuleRun
+from librarian.core.session_runs import CaseRun, ModuleRun
 from librarian.shell.interfaces.recorder import start_recording
 lazy from librarian.core.recordings import Unrecorded
-lazy from librarian.shell.application import Code, SessionRuns
+lazy from librarian.core.session_runs import Code, SessionRuns
 
 SOURCE: Final = """RATE = 2
 

@@ -64,18 +64,16 @@ def _owned(
     *,
     found: Callable[[Node], str | None],
 ) -> Owned:
-    symbols = declarations(FrozenList(parsed.symbols.values()))
+    items_values = FrozenList(parsed.symbols.values())
+    symbols = declarations(items_values)
     toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
-    return FrozenOrderedDict.of(
-        group(
-            FrozenList(
-                (owner.id if owner else toplevel, value)
-                for node in preorder(parsed.root)
-                if (value := found(node))
-                for owner in (innermost(symbols, position=start_of(node)),)
-            )
-        )
+    pairs = FrozenList(
+        (owner.id if owner else toplevel, value)
+        for node in preorder(parsed.root)
+        if (value := found(node))
+        for owner in (innermost(symbols, position=start_of(node)),)
     )
+    return FrozenOrderedDict.of(group(pairs))
 
 
 def _called(node: Node, *, spec: LanguageSpec) -> str | None:

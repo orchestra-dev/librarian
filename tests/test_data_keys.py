@@ -33,13 +33,9 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.core.units import (
-    Check,
     Composed,
     EveryMutation,
     Mutant,
-    Recorded,
-    RuleId,
-    RuleTool,
     Tool,
     ToolName,
     Unit,
@@ -47,6 +43,7 @@ from librarian.core.units import (
 from librarian.shell.manifests import read_config, read_declarations
 from tests.support import (
     PINS,
+    PYTEST,
     entry,
     repo_path,
     source_of,
@@ -140,7 +137,8 @@ def _snapshot(
     declarations: Declarations = DECLARED,
 ) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
-    tree = file_tree(FrozenList(map(repo_path, texts)))
+    items = FrozenList(map(repo_path, texts))
+    tree = file_tree(items)
     code = FrozenOrderedDict(
         (path, text.encode())
         for path, text in texts.items()
@@ -151,10 +149,11 @@ def _snapshot(
         for path, text in code.items()
         for each in extract(repo_path(path), source=text).values()
     )
+    imports = import_graph(FrozenList(), tree=tree)
     return Snapshot(
         tree=tree,
         graph=Graph.of(
-            import_graph(FrozenList(), tree=tree),
+            imports,
             symbols=found,
             edges=FrozenList(EDGES),
         ),
@@ -171,12 +170,6 @@ def _snapshot(
     )
 
 
-PYTEST: Final = Check(
-    tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
-    rule=RuleTool(id=RuleId("pytest")),
-    config=FrozenList(),
-    reach=Recorded(),
-)
 MUTMUT: Final = replace(
     PYTEST,
     tool=Tool(name=ToolName("mutmut"), version=Version("1.0.0")),
@@ -191,7 +184,8 @@ def _test(snapshot: Snapshot, name: str) -> Unit:
 
 def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
-    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    items_values = FrozenList(wanted.values())
+    found = unit_keys(items_values, snapshot=snapshot)
     return FrozenOrderedDict(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
@@ -360,24 +354,24 @@ def test_a_declared_read_rekeys_the_tests_reaching_its_reader() -> None:
 def test_a_declared_read_makes_its_readers_tests_mutant_candidates() -> None:
     snapshot = _snapshot()
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
-    found = candidates(work, keying=keying(Reach(snapshot)))
+    new_keying = keying(Reach(snapshot))
+    found = candidates(work, keying=new_keying)
     assert found == (_test(snapshot, "test_spawn").subject,)
 
 
 def test_a_test_declared_to_always_run_has_no_key() -> None:
     plain = symbol(f"{TESTS}::test_plain")
-    snapshot = _snapshot(
-        declarations=replace(DECLARED, always=FrozenOrderedSet((plain,)))
-    )
+    declarations = replace(DECLARED, always=FrozenOrderedSet((plain,)))
+    snapshot = _snapshot(declarations=declarations)
     assert entry(_keys(snapshot), "test_plain") == AlwaysRuns(test=plain)
-    assert isinstance(entry(_keys(snapshot), "test_rates"), str)
+    item_keys = entry(_keys(snapshot), "test_rates")
+    assert isinstance(item_keys, str)
 
 
 def test_a_mutant_whose_candidate_always_runs_has_no_key() -> None:
     spawn = symbol(f"{TESTS}::test_spawn")
-    snapshot = _snapshot(
-        declarations=replace(DECLARED, always=FrozenOrderedSet((spawn,)))
-    )
+    declarations = replace(DECLARED, always=FrozenOrderedSet((spawn,)))
+    snapshot = _snapshot(declarations=declarations)
     work = entry(snapshot.graph.by_id, symbol(f"{WORKER}::work"))
     unit = Unit(
         check=MUTMUT, subject=Mutant(symbol=work, mutation=EveryMutation())

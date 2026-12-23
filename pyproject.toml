@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
     "std[protobuf,shell]",
+    "standards-cli",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
@@ -38,6 +39,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
+standards-cli = { git = "https://github.com/orchestra-dev/standards.git", rev = "c8b51c4476ff0b3c42366c2439fc55d16701c1bf", subdirectory = "packages/cli" }
 std = { git = "https://github.com/orchestra-dev/std.git", rev = "ec27747999def928ce8abb192e983940399e2825" }
 
 [tool.importlinter]
@@ -116,6 +118,7 @@ ignore_imports = [
 unmatched_ignore_imports_alerting = "none"
 
 [tool.standards]
+test_tools = ["UV", "NODE"]
 pure = [
     "google.protobuf.descriptor_pb2",
     "google.protobuf.descriptor_pool",
@@ -153,6 +156,7 @@ data = ["tests/data"]
 "src/librarian/shell/interfaces/map/render.py::page" = ["src/librarian/shell/interfaces/map/page.html", "src/librarian/shell/interfaces/map/page.css", "src/librarian/shell/interfaces/map/viewer.js.gz"]
 "tests/test_key_determinism.py::_record" = ["src/librarian/shell/interfaces/recorder.py"]
 "tests/test_key_determinism.py::_audit_shop" = ["src/librarian/shell/interfaces/pytest_reads.py"]
+"tests/test_own_key_determinism.py::_copied" = [".python-version", "pyproject.toml", "uv.lock", "README.md", "src/librarian/__init__.py", "src/librarian/core/__init__.py", "src/librarian/core/indexers.py", "tests/__init__.py", "tests/test_graph_core.py"]
 "tests/test_own_key_determinism.py::_sample" = ["src/librarian/core/indexers.py::command_for", "tests/test_graph_core.py::test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"]
 "tests/test_own_key_determinism.py::_widened" = ["src/librarian/core/indexers.py::command_for"]
 "src/librarian/shell/interfaces/mcp.py::build_server" = ["src/librarian/shell/interfaces/mcp.py::Tools"]

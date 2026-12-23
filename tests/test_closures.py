@@ -30,9 +30,8 @@ CLOSURES: Final = closures(ORDER, links=_links)
 
 
 def _reached(*seeds: str) -> FrozenList[SymbolId]:
-    return members(
-        closure(symbols(*seeds), closures=CLOSURES), closures=CLOSURES
-    )
+    input_closure = closure(symbols(*seeds), closures=CLOSURES)
+    return members(input_closure, closures=CLOSURES)
 
 
 def test_a_closure_follows_links_through_a_cycle_in_the_given_order() -> None:
@@ -74,9 +73,10 @@ def test_a_changed_edge_changes_reach_for_the_same_symbol_order() -> None:
         return links.get(each, FrozenList())
 
     changed = closures(ORDER, links=changed_links)
-    assert members(
-        closure(symbols("b.py::h"), closures=changed), closures=changed
-    ) == symbols("b.py::h", "b.py::k")
+    input_closure = closure(symbols("b.py::h"), closures=changed)
+    assert members(input_closure, closures=changed) == symbols(
+        "b.py::h", "b.py::k"
+    )
     assert _reached("b.py::h") == ORDER
 
 

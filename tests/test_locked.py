@@ -51,9 +51,9 @@ from librarian.core.symbols import extract
 from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
 from librarian.shell.manifests import read_config
+from tests.manifests import manifest_of
 from tests.support import (
     PINS,
-    manifest_of,
     regular,
     repo_path,
     sample,
@@ -122,7 +122,8 @@ LOCKFILES: Final = FrozenOrderedDict[str, str]((
     ("crate/Cargo.lock", CARGO_LOCK),
     ("web/package-lock.json", NPM_LOCK),
 ))
-TREE: Final = file_tree(FrozenList(map(repo_path, (*SOURCES, *LOCKFILES))))
+_ITEMS: Final = FrozenList(map(repo_path, (*SOURCES, *LOCKFILES)))
+TREE: Final = file_tree(_ITEMS)
 DISTRIBUTIONS: Final = FrozenList((
     Distribution(
         name="Pydantic", top_level=FrozenList(("pydantic",)), files=FrozenList()
@@ -207,26 +208,32 @@ def _snapshot(
     *,
     environment: Environment = INSTALLED,
 ) -> Snapshot:
+    imports = third_party_paths(_third_party())
+    values = (
+        (path, read_config(repo_path(path), text=text))
+        for path, text in locks.items()
+    )
+    configs = Configs.of(
+        FrozenOrderedDict(
+            (
+                repo_path(path),
+                config_settings(
+                    value,
+                    content=Digest(path),
+                ),
+            )
+            for path, value in values
+        ),
+        imports=imports,
+        environment=environment,
+    )
     return Snapshot(
         tree=TREE,
         graph=Graph.of(
             import_graph(LOCAL, tree=TREE),
             symbols=FrozenList(),
             edges=FrozenList(),
-            configs=Configs.of(
-                FrozenOrderedDict(
-                    (
-                        repo_path(path),
-                        config_settings(
-                            read_config(repo_path(path), text=text),
-                            content=Digest(path),
-                        ),
-                    )
-                    for path, text in locks.items()
-                ),
-                imports=third_party_paths(_third_party()),
-                environment=environment,
-            ),
+            configs=configs,
         ),
         files=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in locks.items()
@@ -235,8 +242,8 @@ def _snapshot(
     )
 
 
-def _locked(path: str) -> Locked:
-    return Locked(of=Exactly(file=tracked_file(TREE, path)))
+def _locked(path_text: str) -> Locked:
+    return Locked(of=Exactly(file=tracked_file(TREE, path_text)))
 
 
 def _symbol_locked(text: str) -> Locked:
@@ -248,12 +255,12 @@ def _symbol_locked(text: str) -> Locked:
 
 
 def _selected(
-    path: str,
+    path_text: str,
     *,
     environment: Environment = INSTALLED,
 ) -> OrderedSet[str]:
     snapshot = _snapshot(LOCKFILES, environment=environment)
-    found = select(_locked(path), tree=snapshot.tree, graph=snapshot.graph)
+    found = select(_locked(path_text), tree=snapshot.tree, graph=snapshot.graph)
     return FrozenOrderedSet(
         f"{setting.file.path}:{setting.path}"
         for setting in found
@@ -262,12 +269,12 @@ def _selected(
 
 
 def _key(
-    path: str,
+    path_text: str,
     *,
     locks: OrderedMapping[str, str],
     environment: Environment = INSTALLED,
 ) -> Key:
-    return _keyed(_locked(path), locks=locks, environment=environment)
+    return _keyed(_locked(path_text), locks=locks, environment=environment)
 
 
 def _keyed(
@@ -388,10 +395,10 @@ def test_bumping_a_package_changes_only_keys_of_symbols_using_it() -> None:
     ))
 
 
-def _closure(path: str) -> Closure:
+def _closure(path_text: str) -> Closure:
     return Closure(
         step=Imports(
-            of=Exactly(file=tracked_file(TREE, path)),
+            of=Exactly(file=tracked_file(TREE, path_text)),
             within=Under(directory=TREE.root),
         )
     )

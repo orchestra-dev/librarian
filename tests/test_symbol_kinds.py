@@ -11,7 +11,7 @@ from librarian.core.python_bindings import ModuleName, ModuleSource, SymbolFact
 from librarian.core.symbol_kinds import SymbolKinds
 from librarian.core.symbols import SymbolKind
 from librarian.shell.python_symbols import package_imports, symbol_kinds
-from tests.fakes import CallLog, call
+from tests.calls import CallLog, call
 
 
 def _expressions(tree: Module) -> OrderedSequence[expr]:
@@ -39,23 +39,22 @@ from typing import Final, Literal, NotRequired
 os.environ
 """)
     facts = symbol_kinds(tree, file=path, root=tmp_path)
-    assert FrozenList(
+    mapped_kind = map(
+        _kind,
         map(
-            _kind,
-            map(
-                facts.bound,
-                (
-                    "Queue",
-                    "Future",
-                    "datetime",
-                    "Result",
-                    "Final",
-                    "Literal",
-                    "NotRequired",
-                ),
+            facts.bound,
+            (
+                "Queue",
+                "Future",
+                "datetime",
+                "Result",
+                "Final",
+                "Literal",
+                "NotRequired",
             ),
-        )
-    ) == (
+        ),
+    )
+    assert FrozenList(mapped_kind) == (
         SymbolKind.CLASS,
         SymbolKind.CLASS,
         SymbolKind.CLASS,

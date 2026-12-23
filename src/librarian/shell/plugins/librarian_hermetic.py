@@ -26,14 +26,18 @@ def _hermetic(parent: settings) -> settings:
 
 def hermetic(parent: settings) -> settings:
     built = _hermetic(parent)
-    if isinstance(built, Err):
-        raise HermeticProfileError(reason=str(built.error)) from built.error
+    match built:
+        case Err():
+            raise HermeticProfileError(reason=str(built.error)) from built.error
+        case _:
+            pass
     return built.value
 
 
 @catching(InvalidArgument)
 def _configure() -> None:
-    settings.register_profile(HERMETIC, hermetic(settings()))
+    input_hermetic = hermetic(settings())
+    settings.register_profile(HERMETIC, input_hermetic)
     settings.load_profile(HERMETIC)
 
 

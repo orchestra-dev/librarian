@@ -11,7 +11,8 @@ from librarian.shell.interfaces.rebuild.command import (
     USAGE,
     main,
 )
-from tests.fakes import FakeApplication, FakeOpener, call
+from tests.calls import call
+from tests.fakes import FakeApplication, FakeOpener
 
 ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
 

@@ -153,10 +153,13 @@ class SnapshotRemote:
         listed = self._git("ls-remote", "--refs", "--", self.remote, *refs)
         _require(listed, "read note refs")
         advertised = _parsed_refs(listed.stdout.decode())
-        if isinstance(advertised, Err):
-            raise SnapshotTransportError(
-                action="parse advertised note refs"
-            ) from advertised.error
+        match advertised:
+            case Err():
+                raise SnapshotTransportError(
+                    action="parse advertised note refs"
+                ) from advertised.error
+            case _:
+                pass
         return advertised.value
 
     def publication_state(self) -> tuple[bool, Oid | None]:
@@ -213,12 +216,15 @@ class SnapshotRemote:
                 at=at,
                 watching=watching,
             )
-            if isinstance(sources, FrozenList):
-                return (
-                    FrozenList()
-                    if _without_baseline(self, main=main)
-                    else sources
-                )
+            match sources:
+                case FrozenList():
+                    return (
+                        FrozenList()
+                        if _without_baseline(self, main=main)
+                        else sources
+                    )
+                case _:
+                    pass
         raise SnapshotTransportError(
             action="fetch while outcome refs keep changing"
         )
@@ -336,10 +342,13 @@ def _find_snapshot(repository: Repository, oid: Oid) -> Commit | None:
 
 def _snapshot_commit(repository: Repository, oid: Oid) -> Commit:
     found = _find_snapshot(repository, oid)
-    if isinstance(found, Err):
-        raise SnapshotTransportError(
-            action=f"read outcome snapshot {oid}"
-        ) from found.error
+    match found:
+        case Err():
+            raise SnapshotTransportError(
+                action=f"read outcome snapshot {oid}"
+            ) from found.error
+        case _:
+            pass
     match found.value:
         case None:
             raise SnapshotTransportError(action=f"find outcome snapshot {oid}")
@@ -444,11 +453,12 @@ def _finish_main(
     accepted: Callable[[], bool],
     updates: OrderedMapping[str, Oid | None],
 ) -> bool | None:
+    new_updates = FrozenOrderedDict[str, Oid | None](
+        attempt.provisional().items()
+    )
     if not remote.replace_refs(
         at=attempt.at,
-        updates=FrozenOrderedDict[str, Oid | None](
-            attempt.provisional().items()
-        ),
+        updates=new_updates,
     ):
         return None
     finalized = _finalize_main(
@@ -598,9 +608,12 @@ def _confirm_pr(
         published=publication.candidate,
     )
     checked = _pr_state_after_push(current=current, merged=merged)
-    if isinstance(checked, Err):
-        restore(restore=publication.prior)
-        raise checked.error
+    match checked:
+        case Err():
+            restore(restore=publication.prior)
+            raise checked.error
+        case _:
+            pass
     after, closed = checked.value
     if after != publication.revision:
         restore(restore=None if closed else publication.prior)

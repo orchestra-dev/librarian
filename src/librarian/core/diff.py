@@ -104,12 +104,11 @@ def diff_symbols[O: Symbol, N: Symbol](
         _change(sid, before=old.get(sid), after=new.get(sid))
         for sid in FrozenOrderedSet((*new, *old))
     )
-    return FrozenList(
-        sorted(
-            (change for change in changes if change is not None),
-            key=attrgetter("symbol_id"),
-        )
+    ordered = sorted(
+        (change for change in changes if change is not None),
+        key=attrgetter("symbol_id"),
     )
+    return FrozenList(ordered)
 
 
 def source_symbols(

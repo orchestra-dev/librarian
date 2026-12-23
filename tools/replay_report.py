@@ -50,20 +50,6 @@ DURATION: Final = re.compile(
 SLOWEST: Final = 5
 
 
-HEADER: Final = FrozenList((
-    "commit",
-    "ran",
-    "selectors",
-    "keyed s",
-    "full s",
-    "rebuild s",
-    "refresh s",
-    "keying s",
-    "fresh failures",
-    "comparison",
-))
-
-
 @final
 @record
 class Options:
@@ -456,34 +442,18 @@ def _slow_line(slow: Slow) -> str:
     )
 
 
-def _cell(value: str | float | FrozenOrderedSet[str]) -> str:
-    match value:
-        case float():
-            return f"{value:.1f}"
-        case FrozenOrderedSet():
-            return ", ".join(value) or "-"
-        case _:
-            return str(value)
-
-
-def row(step: Step) -> str:
+def progress(step: Step) -> str:
     match step:
         case Replayed():
-            cells = (
-                step.commit[:7],
-                len(step.ran),
-                step.tests,
-                step.keyed_seconds,
-                step.full_seconds,
-                step.timings.rebuild,
-                step.timings.refresh,
-                step.timings.keying,
-                step.failed,
-                "; ".join(findings(step.comparison)) or "agree",
+            comparison = ", ".join(findings(step.comparison)) or "results agree"
+            failures = ", ".join(step.failed) or "none"
+            return (
+                f"{step.commit[:7]} ran {len(step.ran)} of {step.tests} selectors, {comparison}. "
+                f"Fresh failures {failures}. Keyed {step.keyed_seconds:.1f}s, full {step.full_seconds:.1f}s, "
+                f"rebuild {step.timings.rebuild:.1f}s, refresh {step.timings.refresh:.1f}s, keying {step.timings.keying:.1f}s"
             )
-            return " | ".join(_cell(each) for each in cells)
         case Skipped():
-            return f"{step.commit[:7]} | skipped: {step.reason}"
+            return f"Skipped {step.commit[:7]} because {step.reason}"
         case _:
             assert_never(step)
 
@@ -519,6 +489,7 @@ def summary(replay: Replay) -> str:
         for node, reason in step.uncertain.items()
     )
     stopped = replay.stopped.reason if replay.stopped else "ran to the end"
+    mapped_slow_line = map(_slow_line, slowest(replayed))
     return (
         f"replayed {len(replayed)} commits, skipped {skipped}, {stopped}\n"
         f"selectors run by keys: {sum(ran)} of {sum(tests)},"
@@ -530,5 +501,5 @@ def summary(replay: Replay) -> str:
         f"execution due to uncertainty: {'; '.join(uncertain) or 'none'}\n"
         f"case comparison: {'; '.join(differences) or 'agree'}\n"
         "slowest keyed files:\n"
-        f"{''.join(map(_slow_line, slowest(replayed)))}"
+        f"{''.join(mapped_slow_line)}"
     )

@@ -13,7 +13,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.record import record, stateful
-from std.result import Ok, Result, Steps, catching, collected, do, raised
+from std.result import Ok, Result, Steps, catching, collected, do, raised, value
 from typeshed_client import (
     InvalidStub,
     SearchContext,
@@ -30,7 +30,8 @@ from librarian.core.python_bindings import (
     Point,
     point,
 )
-from librarian.shell.file_reads import FILE_BYTES, FILE_STAT
+from librarian.shell.file_reads import FILE_BYTES, FILE_STAT, glob_paths
+from librarian.shell.runtime import run
 
 
 @cache
@@ -45,8 +46,9 @@ def _search_context() -> SearchContext:
 
 def _project_sites(root: Path) -> FrozenOrderedSet[Path]:
     environment = root / ".venv"
+    sites = value(glob_paths(environment, "lib/python*/site-packages") > run)
     return FrozenOrderedSet((
-        *sorted(environment.glob("lib/python*/site-packages")),
+        *sorted(sites),
         environment / "Lib" / "site-packages",
     ))
 
@@ -93,8 +95,11 @@ def _parents(roots: Iterable[Path], name: str) -> OrderedSequence[Path]:
         for folder in roots
     )
     for package in packages:
-        if isinstance(package, _Package):
-            return package.paths
+        match package:
+            case _Package():
+                return package.paths
+            case _:
+                pass
     return FrozenList(folder for folder in packages if isinstance(folder, Path))
 
 

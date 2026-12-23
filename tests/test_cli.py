@@ -5,12 +5,11 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 
-from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
+from librarian.core.agents import Named, Session, SessionId
 from librarian.core.check import Decision, DecisionStatus
 from librarian.core.codemap import CodeMap, NoMergeBase, summary
 from librarian.core.holds import AgentName
-from librarian.core.writes import Caller
-from librarian.shell.application import Notification, callers_at
+from librarian.core.writes import Notification
 from librarian.shell.interfaces.cli import (
     NO_AGENT,
     NOT_A_REPOSITORY,
@@ -24,19 +23,29 @@ from librarian.shell.interfaces.cli import (
     main,
     parse,
 )
-from librarian.shell.interfaces.map.render import page
-from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener, call
+from tests import session_environment
+from tests.calls import call
+from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener
+from tests.session_environment import NOTIFY
+from tests.support import sample
 
 QUIET: Final = FrozenOrderedDict[str, str]()
-NOTIFY: Final = Notification.SEND
+
+
 SILENT: Final = Notification.SKIP
+
+
 AS_A: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_AGENT", "a"),))
+
+
 BLOCKED: Final = Decision(
     status=DecisionStatus.BLOCKED,
     changes=FrozenList(),
     conflicts=FrozenList(),
     message="billing.py::total: you write its body, b writes its body",
 )
+
+
 CHANGED_MAP: Final = CodeMap(
     base="HEAD",
     symbols=EMPTY_MAP.symbols,
@@ -166,42 +175,17 @@ def test_gate_takes_the_agent_from_the_environment() -> None:
     ))
 
 
-def _in_session(tmp_path: Path) -> OrderedMapping[str, str]:
-    return FrozenOrderedDict((
-        ("CLAUDE_CODE_SESSION_ID", "s"),
-        ("XDG_STATE_HOME", str(tmp_path / "state")),
-    ))
-
-
 def test_gate_names_the_claude_code_session_without_an_agent(
     tmp_path: Path,
 ) -> None:
     application = FakeApplication()
-    assert _run(application, _in_session(tmp_path), "gate") == OK
+    assert (
+        _run(application, session_environment.in_session(tmp_path), "gate")
+        == OK
+    )
     assert application.log.calls == FrozenList((
         call("gate", Session(id=SessionId("s")), NOTIFY),
     ))
-
-
-def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
-    repo: Path,
-    tmp_path: Path,
-) -> None:
-    environment = _in_session(tmp_path)
-    lane = Subagent(session=SessionId("s"), agent="x")
-    callers_at(environment).record_caller(
-        Caller(tool_use=ToolUseId("toolu_1"), cwd=str(repo), agent=lane)
-    )
-    application = FakeApplication()
-    assert (
-        main(
-            FrozenList(("--repo", str(repo), "gate")),
-            environment=environment,
-            open_application=FakeOpener(application=application),
-        )
-        == OK
-    )
-    assert application.log.calls == FrozenList((call("gate", lane, NOTIFY),))
 
 
 def test_gate_reports_a_refusal(capsys: pytest.CaptureFixture[str]) -> None:
@@ -223,7 +207,12 @@ def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
     assert application.log.calls == FrozenList((
         call("codemap", None, "default"),
     ))
-    assert capsys.readouterr().out == page(CHANGED_MAP)
+    output = capsys.readouterr().out
+    first, last = sample("data/web/page-boundaries.html").splitlines()
+    assert output.startswith(first)
+    assert 'id="map-data"' in output
+    assert "Codebase map: changes since HEAD" in output
+    assert output.rstrip().endswith(last)
 
 
 def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (

@@ -9,7 +9,6 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 from librarian.core import units
 from librarian.core.declarations import AlwaysRuns, Limit
 from librarian.core.declared_reads import Reach
-from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.explanations import ChangedKey, UnavailableKey, UnitPair
 from librarian.core.fixtures import fixture_edges, fixture_sites
@@ -45,7 +44,7 @@ from librarian.core.selection import (
     Unparsed,
     import_graph,
 )
-from librarian.core.settings import ROOT_KEY, config_settings
+from librarian.core.settings import ROOT_KEY
 from librarian.core.symbols import extract
 from librarian.core.tree import FileTree, file_tree
 from librarian.core.units import (
@@ -68,7 +67,6 @@ from librarian.core.units import (
     Unsupported,
 )
 from librarian.shell.interfaces.library import Keys, MapRun, verification_map
-from librarian.shell.manifests import read_config
 from tests.fakes import FakeApplication
 from tests.support import (
     PINS,
@@ -76,6 +74,7 @@ from tests.support import (
     repo_path,
     source_of,
     symbol,
+    toml_settings,
     tracked_file,
     unit_keys,
     written,
@@ -304,11 +303,12 @@ def _fixture_uses(
     *,
     tree: FileTree,
 ) -> OrderedSequence[Edge]:
-    sites = FrozenList(
-        fixture_sites(source_of(path, source=text.encode()))
+    sources = (
+        source_of(path, source=text.encode())
         for path, text in texts.items()
         if path.endswith(".py")
     )
+    sites = FrozenList(map(fixture_sites, sources))
     return fixture_edges(
         FrozenList(request for site in sites for request in site.requests),
         fixtures=FrozenList(
@@ -323,51 +323,50 @@ def _snapshot(
     imports: OrderedSequence[FileImport] = IMPORTS,
 ) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), *edits))
-    tree = file_tree(FrozenList(map(repo_path, texts)))
+    items = FrozenList(map(repo_path, texts))
+    tree = file_tree(items)
     found = FrozenList(
         each
         for path, text in texts.items()
         if path.endswith(".py")
         for each in extract(repo_path(path), source=text.encode()).values()
     )
+    configs = Configs.of(
+        FrozenOrderedDict(
+            (
+                repo_path(path),
+                toml_settings(entry(texts, path)),
+            )
+            for path in (PYPROJECT, UV_LOCK)
+        ),
+        imports=FrozenOrderedDict((
+            (
+                repo_path(CALC),
+                FrozenOrderedDict((
+                    (
+                        ThirdParty(ecosystem=Ecosystem.PYTHON, name="yaml"),
+                        UsedBy(
+                            symbols=FrozenOrderedSet((
+                                symbol(f"{CALC}::double"),
+                            ))
+                        ),
+                    ),
+                )),
+            ),
+        )),
+        environment=Environment(
+            listing=FrozenList(("site-packages",)),
+            modules=FrozenOrderedDict((
+                ("yaml", FrozenOrderedSet((PackageName("pyyaml"),))),
+            )),
+            plugins=FrozenOrderedSet((PackageName("hypothesis"),)),
+        ),
+    )
     graph = Graph.of(
         import_graph(imports, tree=tree),
         symbols=found,
         edges=FrozenList((*EDGES, *_fixture_uses(texts, tree=tree))),
-        configs=Configs.of(
-            FrozenOrderedDict(
-                (
-                    repo_path(path),
-                    config_settings(
-                        read_config(repo_path(path), text=entry(texts, path)),
-                        content=Digest(entry(texts, path)),
-                    ),
-                )
-                for path in (PYPROJECT, UV_LOCK)
-            ),
-            imports=FrozenOrderedDict((
-                (
-                    repo_path(CALC),
-                    FrozenOrderedDict((
-                        (
-                            ThirdParty(ecosystem=Ecosystem.PYTHON, name="yaml"),
-                            UsedBy(
-                                symbols=FrozenOrderedSet((
-                                    symbol(f"{CALC}::double"),
-                                ))
-                            ),
-                        ),
-                    )),
-                ),
-            )),
-            environment=Environment(
-                listing=FrozenList(("site-packages",)),
-                modules=FrozenOrderedDict((
-                    ("yaml", FrozenOrderedSet((PackageName("pyyaml"),))),
-                )),
-                plugins=FrozenOrderedSet((PackageName("hypothesis"),)),
-            ),
-        ),
+        configs=configs,
     )
     return Snapshot(
         tree=tree,
@@ -399,7 +398,8 @@ def _test(snapshot: Snapshot, name: str) -> Unit:
 
 def _test_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
     wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
-    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    items_values = FrozenList(wanted.values())
+    found = unit_keys(items_values, snapshot=snapshot)
     return FrozenOrderedDict(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
@@ -449,9 +449,10 @@ def test_parameter_cases_share_the_function_key() -> None:
     ))
 
 
-def _broken(path: str) -> OrderedMapping[str, UnitKey]:
-    errors = FrozenOrderedSet((repo_path(path),))
-    return _test_keys(replace(_snapshot(), syntax_errors=errors))
+def _broken(path_text: str) -> OrderedMapping[str, UnitKey]:
+    errors = FrozenOrderedSet((repo_path(path_text),))
+    revised_snapshot = replace(_snapshot(), syntax_errors=errors)
+    return _test_keys(revised_snapshot)
 
 
 def test_a_syntax_error_in_a_tests_closure_leaves_it_unparsed() -> None:
@@ -506,9 +507,8 @@ def _imported(
     edits: Iterable[tuple[str, str]] = (),
 ) -> OrderedSequence[str]:
     before = _test_keys(_snapshot(*edits))
-    after = _test_keys(
-        _snapshot(*edits, imports=FrozenList((*IMPORTS, *added)))
-    )
+    snapshot = _snapshot(*edits, imports=FrozenList((*IMPORTS, *added)))
+    after = _test_keys(snapshot)
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
@@ -627,19 +627,20 @@ def _side_effect_keys(
     edited: tuple[str, str],
 ) -> OrderedMapping[str, UnitKey]:
     path, _ = edited
+    parsed_source = source_of(TESTS, source=source.encode())
+    items_imported_paths = FrozenList(imported_paths(parsed_source))
     imports = import_rows(
-        FrozenList(imported_paths(source_of(TESTS, source=source.encode()))),
+        items_imported_paths,
         names=FrozenList(),
         files=FrozenList((*TEXTS, path)),
         packages=NO_PACKAGES,
     )
-    return _test_keys(
-        _snapshot(
-            (TESTS, source),
-            edited,
-            imports=FrozenList((*IMPORTS, *imports.files)),
-        )
+    snapshot = _snapshot(
+        (TESTS, source),
+        edited,
+        imports=FrozenList((*IMPORTS, *imports.files)),
     )
+    return _test_keys(snapshot)
 
 
 def _affected_by_import(source: str) -> OrderedSequence[str]:
@@ -810,17 +811,18 @@ def _setup_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
         )
         for name in SETUP_TESTED
     )
-    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    items_values = FrozenList(wanted.values())
+    found = unit_keys(items_values, snapshot=snapshot)
     return FrozenOrderedDict(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
 
 
-def _setup_rekeyed(path: str, old: str, new: str) -> OrderedSequence[str]:
-    text = entry(TEXTS, path)
+def _setup_rekeyed(path_text: str, old: str, new: str) -> OrderedSequence[str]:
+    text = entry(TEXTS, path_text)
     assert old in text
     before = _setup_keys(_snapshot())
-    after = _setup_keys(_snapshot((path, text.replace(old, new))))
+    after = _setup_keys(_snapshot((path_text, text.replace(old, new))))
     return FrozenList(
         name
         for name in SETUP_TESTED
@@ -859,12 +861,12 @@ def test_a_conftest_hook_rekeys_every_test_under_it() -> None:
 def _setup_changed(
     source: str,
     *extra: tuple[str, str],
-    path: str,
+    path_text: str,
 ) -> OrderedSequence[str]:
-    before = _setup_keys(_snapshot(*extra, (path, source)))
+    before = _setup_keys(_snapshot(*extra, (path_text, source)))
     after = _setup_keys(
         _snapshot(
-            *extra, (path, source.replace("return 42", "raise ValueError"))
+            *extra, (path_text, source.replace("return 42", "raise ValueError"))
         )
     )
     return FrozenList(
@@ -879,19 +881,19 @@ def test_a_test_module_hook_only_rekeys_tests_in_its_module() -> None:
         SETUP_MODULE_TEXT
         + "\n\ndef pytest_generate_tests(metafunc):\n    return 42\n"
     )
-    assert _setup_changed(source, path=SETUP_MODULE) == (LOCAL,)
+    assert _setup_changed(source, path_text=SETUP_MODULE) == (LOCAL,)
 
 
 def test_a_registered_plugin_hook_rekeys_the_tests_below_its_conftest() -> None:
     source = "def pytest_collection_modifyitems(items):\n    return 42\n"
     registered = SETUP_CONFTEST_TEXT + '\npytest_plugins = ("support.hooks",)\n'
     plugin = "src/support/hooks.py"
-    assert _setup_changed(source, path=plugin) == ()
+    assert _setup_changed(source, path_text=plugin) == ()
     assert (
         _setup_changed(
             source,
             (SETUP_CONFTEST, registered),
-            path=plugin,
+            path_text=plugin,
         )
         == UNDER_SETUP
     )
@@ -910,11 +912,11 @@ class Middle(Base):
 
 class TestGrouped(Middle):"""
     source = SETUP_TESTS_TEXT.replace("class TestGrouped:", grouped)
-    assert _setup_changed(source, path=SETUP_TESTS) == (MEMBER,)
+    assert _setup_changed(source, path_text=SETUP_TESTS) == (MEMBER,)
     static = source.replace(
         "def test_member(self)", "@staticmethod\n    def test_member()"
     )
-    assert _setup_changed(static, path=SETUP_TESTS) == (MEMBER,)
+    assert _setup_changed(static, path_text=SETUP_TESTS) == (MEMBER,)
 
 
 def test_a_mark_on_a_base_class_requests_a_fixture_for_its_subclass() -> None:
@@ -930,7 +932,7 @@ class Base:
 
 class TestGrouped(Base):"""
     source = SETUP_TESTS_TEXT.replace("class TestGrouped:", grouped)
-    assert _setup_changed(source, path=SETUP_TESTS) == (MEMBER,)
+    assert _setup_changed(source, path_text=SETUP_TESTS) == (MEMBER,)
 
 
 def test_a_class_fixture_does_not_shadow_a_module_fixture_outside_the_class() -> (
@@ -952,17 +954,17 @@ class TestGrouped:
         .replace("test_ledger(ledger)", "test_ledger(ledger, selected)")
         .replace("test_member(self)", "test_member(self, selected)")
     )
-    assert _setup_changed(source, path=SETUP_TESTS) == (LEDGER,)
+    assert _setup_changed(source, path_text=SETUP_TESTS) == (LEDGER,)
     flipped = source.replace("return 42", "return 0").replace(
         "return 1", "return 42"
     )
-    assert _setup_changed(flipped, path=SETUP_TESTS) == (MEMBER,)
+    assert _setup_changed(flipped, path_text=SETUP_TESTS) == (MEMBER,)
 
 
-def _setup_added(path: str) -> OrderedSequence[str]:
-    assert path not in TEXTS
+def _setup_added(path_text: str) -> OrderedSequence[str]:
+    assert path_text not in TEXTS
     before = _setup_keys(_snapshot())
-    after = _setup_keys(_snapshot((path, "")))
+    after = _setup_keys(_snapshot((path_text, "")))
     return FrozenList(
         name
         for name in SETUP_TESTED
@@ -1080,14 +1082,16 @@ def _mutant_key(*edits: tuple[str, str], occurrence: int = 0) -> UnitKey:
 def test_a_mutants_candidates_are_the_tests_whose_closure_reaches_it() -> None:
     snapshot = _snapshot()
     double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
-    found = candidates(double, keying=keying(Reach(snapshot)))
+    new_keying = keying(Reach(snapshot))
+    found = candidates(double, keying=new_keying)
     assert found == (_test(snapshot, "test_double").subject,)
 
 
 def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     snapshot = _snapshot()
     triple = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
-    found = candidates(triple, keying=keying(Reach(snapshot)))
+    new_keying = keying(Reach(snapshot))
+    found = candidates(triple, keying=new_keying)
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
@@ -1096,7 +1100,8 @@ def test_importers_are_candidates_for_a_function_that_initializes_a_constant() -
 ):
     snapshot = _snapshot()
     ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
-    found = candidates(ready, keying=keying(Reach(snapshot)))
+    new_keying = keying(Reach(snapshot))
+    found = candidates(ready, keying=new_keying)
     assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
 
 
@@ -1146,9 +1151,8 @@ def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
         under=ROOT_KEY,
     )
     unit = _mutant(snapshot)
-    configured = replace(
-        unit, check=replace(unit.check, config=FrozenList((config,)))
-    )
+    check = replace(unit.check, config=FrozenList((config,)))
+    configured = replace(unit, check=check)
     return _static_mutant(configured, snapshot=snapshot)
 
 
@@ -1217,9 +1221,11 @@ def _kept(
         FrozenOrderedDict(((_tripled(before), fate(before)),)),
         commit=Commit("c1"),
     )
+    tripled = _tripled(_snapshot(*edits))
+    new_noted = FrozenOrderedDict[Key, Noted | None](noted.items())
     return kept(
-        _tripled(_snapshot(*edits)),
-        noted=FrozenOrderedDict[Key, Noted | None](noted.items()),
+        tripled,
+        noted=new_noted,
     )
 
 
@@ -1374,11 +1380,12 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
 ):
     initial = _snapshot()
     excluded = symbol(f"{TESTS}::test_box")
+    declarations = replace(
+        initial.declarations, always=FrozenOrderedSet((excluded,))
+    )
     snapshot = replace(
         initial,
-        declarations=replace(
-            initial.declarations, always=FrozenOrderedSet((excluded,))
-        ),
+        declarations=declarations,
     )
     keys = _opened(snapshot)
     profile = RunnerProfile(
@@ -1393,14 +1400,15 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
         execution=profile,
     )
     base = _triple_unit(snapshot)
+    new_check = replace(
+        base.check,
+        reach=Composed(by=check),
+        execution=profile,
+        invocation=Invocation(arguments=FrozenList(("mutmut",))),
+    )
     unit = replace(
         base,
-        check=replace(
-            base.check,
-            reach=Composed(by=check),
-            execution=profile,
-            invocation=Invocation(arguments=FrozenList(("mutmut",))),
-        ),
+        check=new_check,
     )
     details = entry(keys.analysis.explain((unit,), enforced=(profile,)), unit)
     assert details.key == AlwaysRuns(test=excluded)

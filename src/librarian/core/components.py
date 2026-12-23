@@ -248,28 +248,24 @@ def _merkle[K](
             if (own := owns.get(node)) is not None
         ),
     )
-    steps = (
-        len(graph.starts) + len(ids) + sum(map(len, graph.successors.values()))
-    )
-    state = reduce(
-        partial(_step, graph=graph),
-        range(steps),
-        _State(
-            entered=0,
-            started=0,
-            frames=None,
-            stack=FrozenList(),
-            opened=FrozenOrderedDict(),
-            closed=_put(
-                FrozenOrderedDict[int, FrozenOrderedDict[int, Key]](),
-                (
-                    (at, digest)
-                    for node, at in ids.items()
-                    if (digest := boundary.get(node)) is not None
-                ),
+    mapped_len = map(len, graph.successors.values())
+    steps = len(graph.starts) + len(ids) + sum(mapped_len)
+    initial = _State(
+        entered=0,
+        started=0,
+        frames=None,
+        stack=FrozenList(),
+        opened=FrozenOrderedDict(),
+        closed=_put(
+            FrozenOrderedDict[int, FrozenOrderedDict[int, Key]](),
+            (
+                (at, digest)
+                for node, at in ids.items()
+                if (digest := boundary.get(node)) is not None
             ),
         ),
     )
+    state = reduce(partial(_step, graph=graph), range(steps), initial)
     return FrozenOrderedDict(
         (node, digest)
         for node, at in ids.items()
@@ -323,13 +319,12 @@ def versions[K](
     )
     edges = FrozenOrderedDict.of(links) | leaves
     if previous is None:
+        input_merkle = merkle(FrozenList(edges), edges=edges, owns=owns)
         return Versions(
             edges=edges,
             callers=callers_of(edges),
             owns=FrozenOrderedDict.of(owns),
-            digests=FrozenOrderedDict.of(
-                merkle(FrozenList(edges), edges=edges, owns=owns)
-            ),
+            digests=FrozenOrderedDict.of(input_merkle),
         )
     changed = FrozenOrderedSet(
         node

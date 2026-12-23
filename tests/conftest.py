@@ -1,6 +1,7 @@
 from collections.abc import Iterable
 from os import environ
 from pathlib import Path
+from shlex import split
 from sys import addaudithook
 from typing import Final
 
@@ -9,11 +10,21 @@ from hypothesis import settings
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 
 from librarian.core.hermetic import NO_CACHE, PYTEST
-from librarian.core.indexers import UV_RUN, UV_SYNC
+from librarian.core.indexers import (
+    SCIP_PYTHON,
+    UV_RUN,
+    UV_SYNC,
+)
 from librarian.core.keys import INTERPRETER_PROBE
 from librarian.shell.infrastructure.callers import CallerStore
-from librarian.shell.infrastructure.index import indexer_cache
+from librarian.shell.infrastructure.index import (
+    NPM_CI,
+    WEBPACK,
+    indexer_cache,
+)
 from tests import support
+from tests.fakes import FakeCallers
+from tests.note_repositories import Clones, repositories
 from tests.support import BILLING, FakeClock, commit, init, stage
 
 SPAWNS: Final = FrozenOrderedSet((
@@ -35,6 +46,7 @@ QUOTE_RUN: Final = FrozenList((
     "tests/test_billing.py::test_quote",
 ))
 INDEXER_COMMANDS: Final = (UV_SYNC, UV_RUN)
+PYTHON_BUILD: Final = (FrozenList(split(NPM_CI)), FrozenList(split(WEBPACK)))
 
 
 def _records(arguments: OrderedSequence[object]) -> bool:
@@ -61,7 +73,8 @@ def _records(arguments: OrderedSequence[object]) -> bool:
 
 def _launches(command: Iterable[object]) -> bool:
     words = FrozenList(map(str, command))
-    program = Path(next(iter(words), "")).resolve()
+    first = next(iter(words), "")
+    program = Path(first).resolve()
     pinned = program.is_relative_to(indexer_cache(environ).resolve())
     return (
         pinned
@@ -70,9 +83,24 @@ def _launches(command: Iterable[object]) -> bool:
     )
 
 
+def _installs(command: Iterable[object], *, cwd: Path) -> bool:
+    words = FrozenList(map(str, command))
+    cache = indexer_cache(environ).resolve()
+    folder = cwd.resolve()
+    return words in PYTHON_BUILD and folder.is_relative_to(
+        cache / SCIP_PYTHON.name
+    )
+
+
 def _indexes(arguments: OrderedSequence[object]) -> bool:
     current = environ.get(CURRENT, "")
     match arguments:
+        case (_, command, (str() | Path()) as cwd, *_) if isinstance(
+            command, Iterable
+        ):
+            return current.startswith(INDEXING) and (
+                _launches(command) or _installs(command, cwd=Path(cwd))
+            )
         case (_, command, *_) if isinstance(command, Iterable):
             return current.startswith(INDEXING) and _launches(command)
         case _:
@@ -82,7 +110,10 @@ def _indexes(arguments: OrderedSequence[object]) -> bool:
 def _allows_remote(current: str, words: OrderedSequence[str]) -> bool:
     return (
         (
-            current.startswith("tests/test_notes.py::")
+            current.startswith((
+                "tests/test_notes.py::",
+                "tests/test_note_store.py::",
+            ))
             and any(name in words for name in ("origin", "nowhere"))
         )
         or (
@@ -96,6 +127,7 @@ def _allows_remote(current: str, words: OrderedSequence[str]) -> bool:
         or current.startswith((
             "tests/test_outcome_transport.py::",
             "tests/test_outcome_snapshots.py::",
+            "tests/test_staged_outcomes.py::",
             "tests/test_outcome_publication.py::test_publication_keeps_only_staged_keys_in_the_attested_plan",
             PR_AUTHORIZATION,
         ))
@@ -177,3 +209,13 @@ def repo(tmp_path: Path) -> Path:
 @pytest.fixture
 def callers(tmp_path: Path, clock: FakeClock) -> CallerStore:
     return CallerStore(path=tmp_path / "state" / "callers.db", clock=clock)
+
+
+@pytest.fixture
+def mcp_callers() -> FakeCallers:
+    return FakeCallers()
+
+
+@pytest.fixture
+def clones(tmp_path: Path) -> Clones:
+    return repositories(tmp_path)

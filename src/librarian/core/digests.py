@@ -60,8 +60,8 @@ def chunks_digest(chunks: Iterable[bytes]) -> Digest:
     return Digest(digest.hexdigest())
 
 
-def source_chunks(path: str, *, data: bytes | None) -> FrozenList[bytes]:
-    name = path.encode()
+def source_chunks(file_name: str, *, data: bytes | None) -> FrozenList[bytes]:
+    name = file_name.encode()
     size = len(data) if data is not None else -1
     return FrozenList((pack(">Qq", len(name), size), name, data or b""))
 
@@ -157,18 +157,18 @@ def tree_ids(
         for path in (*entries, ROOT)
         for depth in range(len(path.parts) + 1)
     )
+    grouped = group(
+        FrozenList(
+            (directory.parent, directory)
+            for directory in directories
+            if directory.parts
+        )
+    )
+    new_directories = FrozenOrderedDict.of(grouped)
     return _trees(
         ROOT,
         listing=_Listing(
             files=FrozenOrderedDict.of(entries),
-            directories=FrozenOrderedDict.of(
-                group(
-                    FrozenList(
-                        (directory.parent, directory)
-                        for directory in directories
-                        if directory.parts
-                    )
-                )
-            ),
+            directories=new_directories,
         ),
     )

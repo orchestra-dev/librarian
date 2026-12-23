@@ -91,16 +91,18 @@ EDGES: Final = (
 
 def _snapshot(where: str) -> Snapshot:
     texts = FrozenOrderedDict((*TEXTS.items(), (WHERE, where)))
-    tree = file_tree(FrozenList(map(repo_path, texts)))
+    items = FrozenList(map(repo_path, texts))
+    tree = file_tree(items)
     code = FrozenOrderedDict(
         (path, text.encode())
         for path, text in texts.items()
         if path.endswith(".py")
     )
+    imports = import_graph(FrozenList(), tree=tree)
     return Snapshot(
         tree=tree,
         graph=Graph.of(
-            import_graph(FrozenList(), tree=tree),
+            imports,
             symbols=FrozenList(
                 each
                 for path, text in code.items()
@@ -136,7 +138,8 @@ def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
         )
         for name in TESTED
     )
-    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    items_values = FrozenList(wanted.values())
+    found = unit_keys(items_values, snapshot=snapshot)
     return FrozenOrderedDict(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
@@ -145,14 +148,16 @@ def _keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
 def _rekeyed_by_blank_line_before(declared: str) -> OrderedSequence[str]:
     assert declared in WHERE_TEXT
     before = _keys(_snapshot(WHERE_TEXT))
-    after = _keys(_snapshot(WHERE_TEXT.replace(declared, f"\n{declared}")))
+    snapshot = _snapshot(WHERE_TEXT.replace(declared, f"\n{declared}"))
+    after = _keys(snapshot)
     return FrozenList(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
 
 def test_symbols_that_name_a_position_source_read_positions() -> None:
-    found = position_readers(source_of(WHERE, source=WHERE_TEXT.encode()))
+    source = source_of(WHERE, source=WHERE_TEXT.encode())
+    found = position_readers(source)
     assert found == FrozenOrderedSet((
         symbol(f"{WHERE}::LOG"),
         symbol(f"{WHERE}::here"),

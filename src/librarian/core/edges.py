@@ -72,9 +72,8 @@ def of_kinds(
     kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     wanted = FrozenOrderedSet(kinds) if kinds is not None else None
-    return FrozenList(
-        sorted(
-            (edge for edge in edges if wanted is None or edge.kind in wanted),
-            key=attrgetter("src", "dst", "kind"),
-        )
+    ordered = sorted(
+        (edge for edge in edges if wanted is None or edge.kind in wanted),
+        key=attrgetter("src", "dst", "kind"),
     )
+    return FrozenList(ordered)

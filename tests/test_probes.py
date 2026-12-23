@@ -122,15 +122,16 @@ def _snapshot(
         for path, text in texts.items()
     )
     test, run = symbol(f"{TESTS}::test_run"), symbol(f"{APP}::run")
-    graph = Graph.of(
-        import_graph(
-            FrozenList(
-                (FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=APP),)
-                if APP in texts
-                else ()
-            ),
-            tree=tree,
+    imports = import_graph(
+        FrozenList(
+            (FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=APP),)
+            if APP in texts
+            else ()
         ),
+        tree=tree,
+    )
+    graph = Graph.of(
+        imports,
         symbols=FrozenList(
             each
             for path, text in texts.items()
@@ -159,7 +160,8 @@ def _lint_keys(
         for path in LINTED
         if repo_path(path) in snapshot.files
     )
-    found = unit_keys(FrozenList(wanted.values()), snapshot=snapshot)
+    items_values = FrozenList(wanted.values())
+    found = unit_keys(items_values, snapshot=snapshot)
     return FrozenOrderedDict(
         (path, entry(found, unit)) for path, unit in wanted.items()
     )

@@ -86,15 +86,15 @@ def _selected(
     tree: FileTree = TREE,
     graph: ImportGraph = GRAPH,
 ) -> FrozenList[File]:
-    return FrozenList(
-        files_of(
-            select(
-                selection,
-                tree=tree,
-                graph=Graph.of(graph, symbols=FrozenList(), edges=FrozenList()),
-            )
+    new_graph = Graph.of(graph, symbols=FrozenList(), edges=FrozenList())
+    input_files_of = files_of(
+        select(
+            selection,
+            tree=tree,
+            graph=new_graph,
         )
     )
+    return FrozenList(input_files_of)
 
 
 def test_under_selects_every_file_below_the_directory() -> None:
@@ -247,33 +247,42 @@ def _nodes(
 
 def _leaves() -> strategies.SearchStrategy[Selection]:
     directories, files = _nodes(TREE)
+    under_directory = strategies.builds(
+        Under, directory=strategies.sampled_from(directories)
+    )
+    exact_file = strategies.builds(Exactly, file=strategies.sampled_from(files))
     return strategies.one_of(
-        strategies.builds(
-            Under, directory=strategies.sampled_from(directories)
-        ),
-        strategies.builds(Exactly, file=strategies.sampled_from(files)),
+        under_directory,
+        exact_file,
     )
 
 
 def _branches(
     parts: strategies.SearchStrategy[Selection],
 ) -> strategies.SearchStrategy[Selection]:
+    by_language = strategies.builds(
+        OfLanguage, of=parts, language=strategies.sampled_from(Language)
+    )
+    by_role = strategies.builds(
+        OfRole, of=parts, role=strategies.sampled_from(Role)
+    )
+    dependencies = strategies.builds(
+        Closure, step=strategies.builds(Imports, of=parts, within=parts)
+    )
+    dependents = strategies.builds(
+        Closure, step=strategies.builds(ImportedBy, of=parts, within=parts)
+    )
+    unions = strategies.builds(
+        Union, parts=strategies.lists(parts, max_size=3).map(FrozenList)
+    )
     return strategies.one_of(
-        strategies.builds(
-            OfLanguage, of=parts, language=strategies.sampled_from(Language)
-        ),
-        strategies.builds(OfRole, of=parts, role=strategies.sampled_from(Role)),
+        by_language,
+        by_role,
         strategies.builds(Imports, of=parts, within=parts),
         strategies.builds(ImportedBy, of=parts, within=parts),
-        strategies.builds(
-            Closure, step=strategies.builds(Imports, of=parts, within=parts)
-        ),
-        strategies.builds(
-            Closure, step=strategies.builds(ImportedBy, of=parts, within=parts)
-        ),
-        strategies.builds(
-            Union, parts=strategies.lists(parts, max_size=3).map(FrozenList)
-        ),
+        dependencies,
+        dependents,
+        unions,
         strategies.builds(Minus, base=parts, without=parts),
     )
 
@@ -301,15 +310,13 @@ def _generated_imports(imports: Iterable[FileImport]) -> ImportGraph:
 
 
 IMPORTABLE: Final = FrozenList(text for text in TRACKED if text.endswith(".py"))
-RANDOM_IMPORTS: Final = strategies.lists(
-    strategies.builds(
-        FileImport,
-        owner=strategies.sampled_from(
-            FrozenList(symbol(f"{path}::<toplevel>") for path in IMPORTABLE)
-        ),
-        target=strategies.sampled_from(IMPORTABLE),
-    )
-).map(_generated_imports)
+OWNERS: Final = FrozenList(symbol(f"{path}::<toplevel>") for path in IMPORTABLE)
+RANDOM_IMPORT: Final = strategies.builds(
+    FileImport,
+    owner=strategies.sampled_from(OWNERS),
+    target=strategies.sampled_from(IMPORTABLE),
+)
+RANDOM_IMPORTS: Final = strategies.lists(RANDOM_IMPORT).map(_generated_imports)
 type FileStep = Imports | ImportedBy
 STEPS: Final[OrderedSequence[type[FileStep]]] = FrozenList((
     Imports,
@@ -343,9 +350,14 @@ def _repeated(
     return _repeated(grown, step, graph)
 
 
+_SEQUENCES: Final = strategies.lists(
+    strategies.sampled_from(IMPORTABLE), min_size=1
+)
+
+
 @given(
     RANDOM_IMPORTS,
-    strategies.lists(strategies.sampled_from(IMPORTABLE), min_size=1),
+    _SEQUENCES,
     strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
@@ -353,9 +365,8 @@ def test_a_closure_repeats_its_step_to_a_fixed_point(
     seeds: Iterable[str],
     step: type[FileStep],
 ) -> None:
-    once = step(
-        of=_of_files(_files(*seeds)), within=Under(directory=ROOT_DIRECTORY)
-    )
+    of = _of_files(_files(*seeds))
+    once = step(of=of, within=Under(directory=ROOT_DIRECTORY))
     assert _selected(Closure(step=once), graph=graph) == _repeated(
         _selected(once, graph=graph), step, graph
     )
@@ -479,6 +490,7 @@ OWN_PACKAGE_TREE: Final = file_tree(
 
 
 def _own_packages(text: str) -> OrderedSequence[str]:
+    graph = import_graph(FrozenList(), tree=OWN_PACKAGE_TREE)
     return FrozenList(
         str(file.path)
         for file in _selected(
@@ -487,7 +499,7 @@ def _own_packages(text: str) -> OrderedSequence[str]:
                 within=Under(directory=OWN_PACKAGE_TREE.root),
             ),
             tree=OWN_PACKAGE_TREE,
-            graph=import_graph(FrozenList(), tree=OWN_PACKAGE_TREE),
+            graph=graph,
         )
     )
 

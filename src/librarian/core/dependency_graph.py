@@ -211,8 +211,9 @@ class DependencyGraph:
             seen=FrozenOrderedSet((start,)),
             edges=FrozenOrderedSet(index.get(start, ())),
         )
+        input_repeat = repeat(index, len(index))
         steps = accumulate(
-            repeat(index, len(index)),
+            input_repeat,
             partial(_advance, direction=direction),
             initial=initial,
         )
@@ -254,8 +255,11 @@ def _advance(
 
 
 def _read_kind(target: RepoPath | SymbolId | Setting) -> DependencyKind:
-    if isinstance(target, Setting) and target.file.path.name in LOCKFILES:
-        return DependencyKind.LOCK
+    match target:
+        case Setting() if target.file.path.name in LOCKFILES:
+            return DependencyKind.LOCK
+        case _:
+            pass
     return DependencyKind.READ
 
 
@@ -306,15 +310,19 @@ def _key_inputs(
                     return
                 case presence:
                     pass
-            if isinstance(lookup, Listing):
-                yield Dependency(
-                    consumer=unit,
-                    input=lookup.directory,
-                    relationship=_aspect(
-                        kind=DependencyKind.LOOKUP_SCOPE, aspect=Aspect.PRESENCE
-                    ),
-                    evidence=Source.KEY_PLAN,
-                )
+            match lookup:
+                case Listing():
+                    yield Dependency(
+                        consumer=unit,
+                        input=lookup.directory,
+                        relationship=_aspect(
+                            kind=DependencyKind.LOOKUP_SCOPE,
+                            aspect=Aspect.PRESENCE,
+                        ),
+                        evidence=Source.KEY_PLAN,
+                    )
+                case _:
+                    pass
             yield from (
                 Dependency(
                     consumer=unit,
@@ -376,6 +384,7 @@ def _blocked(keys: OrderedMapping[Unit, UnitKey]) -> Iterator[Dependency]:
 
 def _symbols(snapshot: Snapshot) -> Iterator[Dependency]:
     graph = snapshot.graph
+    edges = chain.from_iterable(graph.uses.values())
     yield from (
         Dependency(
             consumer=edge.src,
@@ -393,9 +402,7 @@ def _symbols(snapshot: Snapshot) -> Iterator[Dependency]:
             or edge.dst not in graph.by_id
             else Resolution.RESOLVED,
         )
-        for edge in chain(
-            chain.from_iterable(graph.uses.values()), snapshot.name_edges
-        )
+        for edge in chain(edges, snapshot.name_edges)
     )
     yield from (
         Dependency(
@@ -595,18 +602,17 @@ def _relationships(
         for product in build
         for edge in _product_edges(product, snapshot=snapshot)
     )
-    return FrozenOrderedSet(
-        chain(
-            check_edges(plan),
-            _symbols(snapshot),
-            _declarations(snapshot),
-            produced,
-            observed,
-            _held(annotations.holds, snapshot=snapshot)
-            if annotations.holds
-            else (),
-        )
+    combined_check_edges = chain(
+        check_edges(plan),
+        _symbols(snapshot),
+        _declarations(snapshot),
+        produced,
+        observed,
+        _held(annotations.holds, snapshot=snapshot)
+        if annotations.holds
+        else (),
     )
+    return FrozenOrderedSet(combined_check_edges)
 
 
 def _consumer(edge: Dependency) -> Node:

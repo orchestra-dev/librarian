@@ -19,14 +19,16 @@ def embedded(data: MapData) -> str:
 
 
 def _asset(name: str) -> bytes:
-    with as_file(files().joinpath(name)) as path:
+    with as_file(files() / name) as path:
         return raised(path >> read(bytes) > run)
 
 
 def page(codemap: CodeMap) -> str:
+    new_title = escape(title(codemap.base))
+    data = embedded(map_data(codemap))
     return Template(_asset("page.html").decode()).substitute(
-        title=escape(title(codemap.base)),
+        title=new_title,
         style=_asset("page.css").decode(),
-        data=embedded(map_data(codemap)),
+        data=data,
         viewer=decompress(_asset("viewer.js.gz")).decode(),
     )

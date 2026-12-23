@@ -581,11 +581,10 @@ def _decorators(definition: Node) -> OrderedSequence[str]:
 
 def _binds_instance(function: Node) -> bool:
     name = function.child_by_field_name("name")
-    return (
-        name is not None
-        and text(name) not in CLASS_BOUND_METHODS
-        and UNBOUND_DECORATORS.isdisjoint(_decorators(_definition(function)))
-    )
+    if name is None or text(name) in CLASS_BOUND_METHODS:
+        return False
+    decorators = _decorators(_definition(function))
+    return UNBOUND_DECORATORS.isdisjoint(decorators)
 
 
 def _class_name(function: Node) -> Node | None:
@@ -636,8 +635,9 @@ def _typed(name: Span | None, *, declared: DeclaredType) -> Declared | None:
 def _property(function: Node) -> Declared | None:
     if PROPERTY_DECORATOR not in _decorators(_definition(function)):
         return None
+    file_name = _name(function.child_by_field_name("name"))
     return _declared_at(
-        _name(function.child_by_field_name("name")),
+        file_name,
         annotation=function.child_by_field_name("return_type"),
     )
 
@@ -667,8 +667,9 @@ def _declares_no_type(annotation: Node | None) -> bool:
 
 def _assigned(assignment: Node) -> Declared | None:
     annotation = assignment.child_by_field_name("type")
+    file_name = _name(assignment.child_by_field_name("left"))
     return _typed(
-        _name(assignment.child_by_field_name("left")),
+        file_name,
         declared=_result(assignment.child_by_field_name("right"))
         if _declares_no_type(annotation)
         else _declared_type(annotation),
@@ -678,8 +679,9 @@ def _assigned(assignment: Node) -> Declared | None:
 def _returned(node: Node) -> Declared | None:
     if node.type != "function_definition":
         return None
+    file_name = _name(node.child_by_field_name("name"))
     return _declared_at(
-        _name(node.child_by_field_name("name")),
+        file_name,
         annotation=node.child_by_field_name("return_type"),
     )
 
@@ -779,7 +781,8 @@ NO_DISPATCH: Final = Dispatch(
 def dispatch(path: RepoPath, *, source: bytes) -> Dispatch:
     if spec_for(str(path)) is not PYTHON:
         return NO_DISPATCH
-    nodes = FrozenList(preorder(parse(PYTHON, source=source).root_node))
+    input_preorder = preorder(parse(PYTHON, source=source).root_node)
+    nodes = FrozenList(input_preorder)
     return Dispatch(
         declared=FrozenList(
             found

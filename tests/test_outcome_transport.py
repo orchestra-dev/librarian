@@ -6,10 +6,9 @@ lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
 import pytest
-from pygit2 import Commit, Oid, init_repository
+from pygit2 import Commit, Oid, Repository, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import stateful
-lazy from pygit2 import Repository
 
 from librarian.core import holds
 from librarian.core.keys import Key
@@ -245,9 +244,10 @@ def _backup(server: Repository, path: Path) -> NotesBackup:
     )
     _ = _git_at(path, "repack", "-ad")
     (pack,) = (path / "objects" / "pack").glob("*.pack")
+    commits = int(_git_at(path, "rev-list", "--count", "--all"))
     return NotesBackup(
         repository=mirror,
-        commits=int(_git_at(path, "rev-list", "--count", "--all")),
+        commits=commits,
         packed_bytes=pack.stat().st_size,
     )
 
@@ -424,9 +424,9 @@ def test_main_advance_inside_the_push_window_restores_evidence(
     def live_head() -> Oid:
         return server.lookup_reference("refs/heads/main").peel(Commit).id
 
-    def advance_then_report_stale_head() -> Oid:
-        live = server.lookup_reference("refs/heads/main").peel(Commit)
-        _ = server.create_commit(
+    def advance_then_report_stale_head(repo: Repository = server) -> Oid:
+        live = repo.lookup_reference("refs/heads/main").peel(Commit)
+        _ = repo.create_commit(
             "refs/heads/main",
             RECORDER,
             RECORDER,
@@ -515,7 +515,9 @@ class CloseReason(Enum):
     MERGED = auto()
 
 
-@pytest.mark.parametrize("reason", [CloseReason.ABANDONED, CloseReason.MERGED])
+@pytest.mark.parametrize(
+    "reason", FrozenList((CloseReason.ABANDONED, CloseReason.MERGED))
+)
 def test_pr_close_inside_push_window_respects_merge_evidence(
     repos: Repositories,
     *,

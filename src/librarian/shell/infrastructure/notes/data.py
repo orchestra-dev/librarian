@@ -44,8 +44,11 @@ def _oid(revision: str) -> Oid:
 
 def outcome_oid(revision: str) -> Oid:
     found = _oid(revision)
-    if isinstance(found, Err):
-        raise OutcomeRevisionError(revision) from found.error
+    match found:
+        case Err():
+            raise OutcomeRevisionError(revision) from found.error
+        case _:
+            pass
     return found.value
 
 
@@ -101,7 +104,8 @@ def found_notes(
 
 
 def _branched(tree: Tree) -> bool:
-    return isinstance(next(iter(tree), None), Tree)
+    first = next(iter(tree), None)
+    return isinstance(first, Tree)
 
 
 def notes_tree(

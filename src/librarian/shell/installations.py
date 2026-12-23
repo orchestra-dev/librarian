@@ -89,5 +89,6 @@ async def _installations(
 
 
 async def _location(found: metadata.PathDistribution) -> Path:
-    path = Path(str(found.locate_file("")))
+    text_locate_file = str(found.locate_file(""))
+    path = Path(text_locate_file)
     return raised(await (path >> resolved_path))

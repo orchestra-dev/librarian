@@ -83,26 +83,30 @@ def test_embedded_data_escapes_the_start_of_a_tag() -> None:
     assert "a\\u003c.py::new" in embedded(map_data(codemap))
 
 
+_TEXT: Final = strategies.text(
+    strategies.characters(exclude_characters="."),
+    min_size=1,
+    max_size=6,
+)
+_SEQUENCES: Final = strategies.lists(
+    _TEXT,
+    min_size=2,
+    max_size=3,
+)
+
+
 @given(
     strategies.from_regex(r"[a-z]{1,4}(/[a-z]{1,4})?\.py", fullmatch=True),
-    strategies.lists(
-        strategies.text(
-            strategies.characters(exclude_characters="."),
-            min_size=1,
-            max_size=6,
-        ),
-        min_size=2,
-        max_size=3,
-    ),
+    _SEQUENCES,
 )
 def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
-    path: str,
+    path_text: str,
     names: OrderedSequence[str],
 ) -> None:
     qualname = QualName(parts=FrozenList(Name(name) for name in names))
     model = class_named("a.py::Model")
     found = Class(
-        id=SymbolId(path=repo_path(path), qualname=qualname),
+        id=SymbolId(path=repo_path(path_text), qualname=qualname),
         parent=None,
         span=model.span,
         name_at=model.name_at,
@@ -121,7 +125,7 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
             MapSymbol(
                 id=MapSymbolId(str(found.id)),
                 name=".".join(names),
-                file=MapFile(path),
+                file=MapFile(path_text),
                 kind="class",
                 role=MapRole.CODE,
             ),
@@ -132,13 +136,12 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
 
 
 def test_the_summary_names_each_kind_of_change() -> None:
-    assert summary(
-        _changed(
-            BodyChanged(symbol_id=symbol("a/b.py::`odd`"), parent=MODULE),
-            SymbolAdded(symbol_id=symbol("a/b.py::new"), parent=MODULE),
-            SymbolRemoved(symbol_id=symbol("a/b.py::old"), parent=MODULE),
-        )
-    ) == (
+    change = _changed(
+        BodyChanged(symbol_id=symbol("a/b.py::`odd`"), parent=MODULE),
+        SymbolAdded(symbol_id=symbol("a/b.py::new"), parent=MODULE),
+        SymbolRemoved(symbol_id=symbol("a/b.py::old"), parent=MODULE),
+    )
+    assert summary(change) == (
         "## Codebase map: changes since main\n\nDefinitions 1 · Source files 1 · Relationships 0.\n"
         "\nPytest collection missing.\n"
         f"\n{COLLECT_AGAIN}\n"

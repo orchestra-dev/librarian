@@ -33,6 +33,7 @@ def regrouped[K, V](
     gone = group(pair for pair in before if pair not in after)
     fresh = group(pair for pair in after if pair not in before)
     changed = FrozenOrderedSet(chain(gone, fresh))
+    additions = ((key, fresh.get(key, ())) for key in changed)
     rebuilt = (
         (
             key,
@@ -43,11 +44,11 @@ def regrouped[K, V](
                         for value in groups.get(key, ())
                         if value not in gone.get(key, ())
                     ),
-                    fresh.get(key, ()),
+                    added_values,
                 )
             ),
         )
-        for key in changed
+        for key, added_values in additions
     )
     return FrozenOrderedDict(
         chain(

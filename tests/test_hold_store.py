@@ -1,4 +1,6 @@
+from contextlib import closing
 from functools import partial
+from sqlite3 import connect
 from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -34,7 +36,6 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
-from librarian.shell.infrastructure.shared.database import connect
 from tests.support import (
     BILLING,
     PINS,
@@ -61,10 +62,11 @@ STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::
 def _snapshot() -> Snapshot:
     tree = file_tree(FrozenList((BILLING_PY,)))
     found = FrozenList(extract(BILLING_PY, source=BILLING.encode()).values())
+    imports = import_graph(FrozenList(), tree=tree)
     return Snapshot(
         tree=tree,
         graph=Graph.of(
-            import_graph(FrozenList(), tree=tree),
+            imports,
             symbols=found,
             edges=FrozenList(),
         ),
@@ -151,7 +153,7 @@ def _notify(store: HoldStore, text: str) -> int:
 
 
 def _stored_notices(path: Path) -> FrozenList[tuple[int]]:
-    with connect(path) as db:
+    with closing(connect(path, isolation_level=None)) as db:
         return FrozenList[tuple[int]](
             db.execute("SELECT id FROM notices").fetchall()
         )
@@ -297,7 +299,7 @@ def test_release_counts_holds_not_their_writes_and_reads(
 def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
     module = symbol("billing.py::")
     assert _claim(store, "a", Aspect.BODY, TOTAL, reads=(module,)).ok
-    with connect(store.path) as db:
+    with closing(connect(store.path, isolation_level=None)) as db:
         stored = db.execute("SELECT terms FROM holds").fetchall()
     (held,) = store.active()
     assert stored == [(STORED_TERMS,)]
@@ -315,14 +317,14 @@ def test_a_hold_reads_back_its_intent(store: HoldStore, intent: Intent) -> None:
 
 def test_rebuilding_holds_leaves_unrelated_tables_alone(tmp_path: Path) -> None:
     path = tmp_path / "holds.db"
-    with connect(path) as db:
+    with closing(connect(path, isolation_level=None)) as db:
         _ = db.executescript(
             "CREATE TABLE callers (id INTEGER); INSERT INTO callers VALUES (7); CREATE TABLE notices (symbol_id TEXT);"
         )
     store = HoldStore(path=path)
     assert _claim(store, "a", Aspect.BODY, TOTAL).ok
     assert not store.notices(A)
-    with connect(path) as db:
+    with closing(connect(path, isolation_level=None)) as db:
         assert db.execute("SELECT id FROM callers").fetchall() == [(7,)]
 
 

@@ -4,6 +4,7 @@ lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.codemap import code_symbols
@@ -19,7 +20,6 @@ from librarian.core.scip import (
 )
 from librarian.core.symbols import Position, SymbolId
 from librarian.shell.infrastructure.graph import GraphStore
-from librarian.shell.infrastructure.index import unwrapped
 from tests.recorded import stored
 from tests.scip_fixtures import (
     CALLER,
@@ -50,9 +50,8 @@ def contents(data: bytes, sources: OrderedMapping[str, str]) -> IndexContents:
             (path, source.encode()) for path, source in sources.items()
         ),
     )
-    return IndexContents(
-        edges=scip_edges(unwrapped(decode_index(data)), meta=meta), meta=meta
-    )
+    decoded = raised(decode_index(data))
+    return IndexContents(edges=scip_edges(decoded, meta=meta), meta=meta)
 
 
 def edges(data: bytes, sources: OrderedMapping[str, str]) -> FrozenList[Edge]:
@@ -82,18 +81,20 @@ def named_graph(
 
 def indexed_graph(tmp_path: Path) -> GraphStore:
     graph = GraphStore.open(tmp_path / "graph.db")
-    assert graph.load_index(
-        "fixture", contents=partial(contents, billing_index(), ORIGINAL)
-    )
+    new_contents = partial(contents, billing_index(), ORIGINAL)
+    assert graph.load_index("fixture", contents=new_contents)
     _ = stored(graph, encoded(ORIGINAL))
     return graph
 
 
-def edited_graph(tmp_path: Path, path: str, source: str) -> GraphStore:
+def edited_graph(tmp_path: Path, path_text: str, source: str) -> GraphStore:
     graph = indexed_graph(tmp_path)
+    input_encoded = encoded(
+        FrozenOrderedDict((*ORIGINAL.items(), (path_text, source)))
+    )
     _ = stored(
         graph,
-        encoded(FrozenOrderedDict((*ORIGINAL.items(), (path, source)))),
+        input_encoded,
         mtime_ns=1,
     )
     return graph
@@ -110,11 +111,11 @@ def dependencies(
     return FrozenOrderedSet(edge.dst for edge in graph.edges_from(symbol_id))
 
 
-def named(graph: GraphStore, *paths: str) -> OrderedSet[str]:
+def named(graph: GraphStore, *path_names: str) -> OrderedSet[str]:
     found = code_symbols(graph.stored_symbols())
     return FrozenOrderedSet(
         path
-        for path in paths
+        for path in path_names
         for symbol in found
         if str(symbol.id.path) == path and not graph.is_exact(symbol.id)
     )
@@ -129,7 +130,8 @@ def users(
 
 @pytest.mark.parametrize("encoding", FrozenList(RangeEncoding))
 def test_decoder_reads_both_range_encodings(encoding: RangeEncoding) -> None:
-    documents = unwrapped(decode_index(billing_index(encoding=encoding)))
+    decoded = decode_index(billing_index(encoding=encoding))
+    documents = raised(decoded)
     assert [d.relative_path for d in documents] == ["billing.py", "caller.py"]
     first, *rest = next(iter(documents)).occurrences
     assert (first.symbol, first.is_definition, first.start, first.end) == (
@@ -309,21 +311,25 @@ def test_no_index_means_names(tmp_path: Path) -> None:
 
 
 def test_a_reference_to_a_module_links_nothing() -> None:
-    data = index(
-        doc(
-            "mod.py",
-            occ(
-                "py . mod/",
-                Range(line=0, start=0, end=0),
-                role=OccurrenceRole.DEFINITION,
-            ),
-            occ(
-                "py . mod/total().",
-                Range(line=0, start=4, end=9),
-                role=OccurrenceRole.DEFINITION,
-            ),
+    document = doc(
+        "mod.py",
+        occ(
+            "py . mod/",
+            Range(line=0, start=0, end=0),
+            role=OccurrenceRole.DEFINITION,
         ),
-        doc("caller.py", occ("py . mod/", Range(line=0, start=5, end=12))),
+        occ(
+            "py . mod/total().",
+            Range(line=0, start=4, end=9),
+            role=OccurrenceRole.DEFINITION,
+        ),
+    )
+    parsed_document = doc(
+        "caller.py", occ("py . mod/", Range(line=0, start=5, end=12))
+    )
+    data = index(
+        document,
+        parsed_document,
     )
     found = edges(
         data,
@@ -362,8 +368,9 @@ def test_is_implementation_relationship_links_impl_to_contract() -> None:
         + b"".join(field_bytes(2, o) for o in occurrences)
         + field_bytes(3, symbol_info(override, base))
     )
+    encoded_index = index(field_bytes(2, document))
     found = edges(
-        index(field_bytes(2, document)),
+        encoded_index,
         FrozenOrderedDict((("impl.py", IMPL_SRC),)),
     )
     assert symbol("impl.py::Book.price") in users(
@@ -374,26 +381,25 @@ def test_is_implementation_relationship_links_impl_to_contract() -> None:
 def test_rust_trait_impl_derived_from_symbol_names() -> None:
     source = "pub trait Priced {\n    fn price(&self) -> f64;\n}\n\nimpl Priced for Item {\n    fn price(&self) -> f64 {\n        1.0\n    }\n}\n"
     analyzer = "rust-analyzer cargo shop 0.1.0 "
-    data = index(
-        doc(
-            "lib.rs",
-            occ(
-                analyzer + "Priced#",
-                Range(line=0, start=10, end=16),
-                role=OccurrenceRole.DEFINITION,
-            ),
-            occ(
-                analyzer + "Priced#price().",
-                Range(line=1, start=7, end=12),
-                role=OccurrenceRole.DEFINITION,
-            ),
-            occ(
-                analyzer + "impl#[Item][Priced]price().",
-                Range(line=5, start=7, end=12),
-                role=OccurrenceRole.DEFINITION,
-            ),
-        )
+    document = doc(
+        "lib.rs",
+        occ(
+            analyzer + "Priced#",
+            Range(line=0, start=10, end=16),
+            role=OccurrenceRole.DEFINITION,
+        ),
+        occ(
+            analyzer + "Priced#price().",
+            Range(line=1, start=7, end=12),
+            role=OccurrenceRole.DEFINITION,
+        ),
+        occ(
+            analyzer + "impl#[Item][Priced]price().",
+            Range(line=5, start=7, end=12),
+            role=OccurrenceRole.DEFINITION,
+        ),
     )
+    data = index(document)
     found = edges(data, FrozenOrderedDict((("lib.rs", source),)))
     assert users(found, symbol("lib.rs::Priced.price")) == FrozenOrderedSet((
         symbol("lib.rs::Item as Priced.price"),

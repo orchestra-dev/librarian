@@ -78,7 +78,7 @@ type Neighbors = (id: string) => Graph["relationships"];
 type Destination = (id: string) => boolean;
 
 interface Path {
-  readonly id: string;
+  readonly id: Graph["symbols"][number]["id"];
   readonly last?: { readonly edge: Relationship; readonly from: Path };
 }
 

@@ -1,15 +1,13 @@
 from pathlib import Path
-from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.command import PARENT_STDERR
 
 from librarian.shell.infrastructure.shared.processes import (
     Inherit,
     Process,
     ProcessOutput,
 )
-
-STDERR: Final = 2
 
 
 def test_uncaptured_indexer_output_goes_to_stderr() -> None:
@@ -19,7 +17,7 @@ def test_uncaptured_indexer_output_goes_to_stderr() -> None:
         environment=FrozenOrderedDict[str, str](),
         output=ProcessOutput.DIAGNOSTIC,
     )
-    assert process.stdout == STDERR
+    assert process.stdout is PARENT_STDERR
 
 
 def test_tool_setup_ignores_caller_overrides_and_keeps_its_own_project() -> (

@@ -106,7 +106,8 @@ def f():
 
 def _bound_body(source: str) -> Digest:
     found = extract(PY_PATH, source=source.encode())
-    return body_of(entry(found, symbol("a.py::f")))
+    item_found = entry(found, symbol("a.py::f"))
+    return body_of(item_found)
 
 
 def test_a_body_digest_follows_the_imports_it_uses_and_no_others() -> None:
@@ -166,9 +167,8 @@ def test_unknown_language_is_one_whole_file_symbol() -> None:
     assert FrozenList(found.values()) == FrozenList((
         File(path=repo_path("notes.yaml"), content=digest(source)),
     ))
-    assert scope_of(entry(found, symbol("notes.yaml::*"))) == symbol(
-        "notes.yaml::"
-    )
+    item_found = entry(found, symbol("notes.yaml::*"))
+    assert scope_of(item_found) == symbol("notes.yaml::")
 
 
 def test_a_declaration_contains_both_ends() -> None:
@@ -241,7 +241,8 @@ def test_import_lines_cover_each_import_line() -> None:
 
 
 def test_python_references_skip_computed_callees() -> None:
-    found = references(source_of(str(PY_PATH), source=PY.encode()))
+    source = source_of(str(PY_PATH), source=PY.encode())
+    found = references(source)
     assert FrozenOrderedSet(found) == FrozenOrderedSet((
         symbol("a.py::A.m"),
         symbol("a.py::<toplevel>"),
@@ -283,9 +284,8 @@ def test_a_name_may_hold_the_id_separator() -> None:
 
 
 def test_trailing_attribute_is_toplevel_body() -> None:
-    toplevel = entry(
-        extract(RS_PATH, source=RS.encode()), symbol("lib.rs::<toplevel>")
-    )
+    extracted = extract(RS_PATH, source=RS.encode())
+    toplevel = entry(extracted, symbol("lib.rs::<toplevel>"))
     assert toplevel == TopLevel(
         path=RS_PATH,
         span=Span(
@@ -296,7 +296,8 @@ def test_trailing_attribute_is_toplevel_body() -> None:
 
 
 def test_rust_reference_through_generic_method_call() -> None:
-    found = references(source_of(str(RS_PATH), source=RS.encode()))
+    source = source_of(str(RS_PATH), source=RS.encode())
+    found = references(source)
     assert FrozenOrderedSet(found) == FrozenOrderedSet((
         symbol("lib.rs::Wrap.g"),
     ))

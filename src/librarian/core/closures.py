@@ -69,7 +69,8 @@ def fixed_point[T](rounds: Iterable[T]) -> T:
 @lru_cache(maxsize=DIRECTIONS)
 def _masks(successors: OrderedMapping[int, FrozenList[int]]) -> Masks:
     start = FrozenOrderedDict((bit, 1 << bit) for bit in successors)
-    return fixed_point(accumulate(repeat(successors), _round, initial=start))
+    sums = accumulate(repeat(successors), _round, initial=start)
+    return fixed_point(sums)
 
 
 def closures(order: OrderedSequence[SymbolId], *, links: Links) -> Closures:

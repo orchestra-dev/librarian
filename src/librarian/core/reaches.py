@@ -667,12 +667,13 @@ type UnitKey = Key | Unkeyable
 def _profile_file(path: RepoPath, *, snapshot: Snapshot) -> File | None:
     found = snapshot.tree.file(path)
     digest = snapshot.files.get(path)
-    if (
-        isinstance(found, File)
-        and digest is not None
-        and digest.mode is not Mode.SYMLINK
-    ):
-        return found
+    match found:
+        case File() if (digest is not None) and (
+            digest.mode is not Mode.SYMLINK
+        ):
+            return found
+        case _:
+            pass
     return None
 
 
@@ -776,14 +777,20 @@ def _missing_input(
     snapshot: Snapshot,
 ) -> Untracked | Unparsed | AlwaysRuns | None:
     path = target.path if isinstance(target, SymbolId) else target
-    if path not in snapshot.files or not isinstance(
-        snapshot.tree.file(path), File
-    ):
-        return Untracked(path=path)
-    if isinstance(target, SymbolId) and target not in snapshot.graph.by_id:
-        if path in snapshot.syntax_errors:
-            return Unparsed(path=path)
-        return AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
+    match snapshot.tree.file(path):
+        case File() if path in snapshot.files:
+            pass
+        case _:
+            return Untracked(path=path)
+    match target:
+        case SymbolId() if target not in snapshot.graph.by_id:
+            if path in snapshot.syntax_errors:
+                return Unparsed(path=path)
+            return AlwaysRuns(
+                limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,))
+            )
+        case _:
+            pass
     return None
 
 
@@ -861,8 +868,11 @@ def _checked_reads(
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
     profile = _profile_reads(unit.check, snapshot=snapshot)
-    if isinstance(profile, AlwaysRuns):
-        return profile
+    match profile:
+        case AlwaysRuns():
+            return profile
+        case _:
+            pass
     match unit_reads(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
@@ -1065,7 +1075,8 @@ def keyed_units(
     ))
     key_for = unit_keyer(snapshot.pins)
     inputs = _KeyInputs(digests=digests, scopes=plan.scopes)
-    tests = FrozenOrderedSet(chain.from_iterable(plan.covered.values()))
+    flattened_values = chain.from_iterable(plan.covered.values())
+    tests = FrozenOrderedSet(flattened_values)
     tested = FrozenOrderedDict(
         (
             test,
@@ -1117,13 +1128,16 @@ def execution_required(
         return AlwaysRuns(execution=MissingProfile())
     if blocked := uncontrolled(check.execution):
         return AlwaysRuns(execution=blocked)
-    if (
-        isinstance(check.execution, RunnerProfile)
-        and check.execution not in enforced
-    ):
-        return AlwaysRuns(
-            execution=ProfileUnavailable(recipe=check.execution.recipe)
-        )
-    if isinstance(check.reach, Composed):
-        return execution_required(check.reach.by, enforced=enforced)
+    match check.execution:
+        case RunnerProfile() if check.execution not in enforced:
+            return AlwaysRuns(
+                execution=ProfileUnavailable(recipe=check.execution.recipe)
+            )
+        case _:
+            pass
+    match check.reach:
+        case Composed():
+            return execution_required(check.reach.by, enforced=enforced)
+        case _:
+            pass
     return None

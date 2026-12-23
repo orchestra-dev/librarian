@@ -96,6 +96,7 @@ class FileRows:
     @classmethod
     def of(cls, path: RepoPath, *, data: bytes) -> FileRows:
         contents = parsed(path, data=data, parsers=parser_for)
+        readers = FrozenList(map(str, contents.position_readers))
         return cls(
             path=SyncedFilePath(str(path)),
             symbols=FrozenList(
@@ -109,7 +110,7 @@ class FileRows:
                 for src, literals in contents.literals.items()
                 for literal in literals
             ),
-            readers=FrozenList(map(str, contents.position_readers)),
+            readers=readers,
             imports=FrozenList(
                 _Import(
                     owner=str(row.owner),
@@ -341,24 +342,26 @@ def index_for(
         (path, Object.encoded(file, codec=INDEXED))
         for path, file in files.items()
     )
-    updated = FrozenOrderedDict(
-        chain(
-            _kept(store, source, previous=prior),
-            ((path, node.id) for path, node in nodes.items()),
-        )
+    combined_kept = chain(
+        _kept(store, source, previous=prior),
+        ((path, node.id) for path, node in nodes.items()),
     )
+    updated = FrozenOrderedDict(combined_kept)
+    ordered_indexed_grammars = sorted(indexed_grammars(source.meta))
+    ordered_items = sorted(updated.items())
     index = Index(
-        grammars=" ".join(sorted(indexed_grammars(source.meta))),
-        files=FrozenOrderedDict(sorted(updated.items())),
+        grammars=" ".join(ordered_indexed_grammars),
+        files=FrozenOrderedDict(ordered_items),
     )
     root = Object.encoded(index, codec=INDEX)
     roots = FrozenOrderedDict(selection.roots(stamp, index=root))
+    objects = chain(selection.objects, nodes.values(), roots.values())
     store.publish(
         (
             Update(name=key, expected=None, target=node.id)
             for key, node in roots.items()
         ),
-        objects=chain(selection.objects, nodes.values(), roots.values()),
+        objects=objects,
     )
     return Resolved(
         id=root.id, index=index, loaded=files, recomputed=selection.recomputed

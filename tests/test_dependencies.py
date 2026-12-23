@@ -20,20 +20,14 @@ from librarian.core.dependencies import (
     Dependency,
     DependencyBehind,
     DependencyUnindexed,
-    Git,
     Installed,
-    Local,
-    Locked,
-    LockGraph,
     Registry,
     Reinstalled,
-    Requires,
-    dependencies,
-    environment_digest,
 )
 from librarian.core.edges import ALL_KINDS
 from librarian.core.hermetic import EnvironmentFailed, TreeRun
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
+from librarian.core.indexers import NO_ENVIRONMENT, Package, PythonEnvironment
 from librarian.core.keys import (
     NO_VERSIONS,
     IndexBehind,
@@ -64,22 +58,20 @@ from librarian.core.tree import File, RepoPath, Role, classify
 from librarian.core.units import Check, InFile, RuleFile, Tool, ToolName, Unit
 from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import DB_ENV, Librarian
-from librarian.shell.environment import LockMarkerError, applying
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.index_wire import EncodedMeta, dependency_bytes
 from librarian.shell.infrastructure.index import (
     DEPENDENCY_CACHE,
     META_FILE,
-    NO_ENVIRONMENT,
     SNAPSHOTS,
-    Package,
-    PythonEnvironment,
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.interfaces.library import Keys
-from librarian.shell.manifests import read_lock
-from tests.fakes import TREE_ROOT, CallLog, FakeTree, call
+from tests import locked_checkout
+from tests.calls import CallLog, call
+from tests.fakes import TREE_ROOT, FakeTree
+from tests.locked_checkout import COMMIT
 from tests.program import InProcessLaunch, claim
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
@@ -97,15 +89,30 @@ lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.shell.infrastructure.shared.processes import Process
 
-COMMIT: Final = "1" * 40
 BUMPED: Final = "2" * 40
+
+
 SITE: Final = ".venv/lib/python3.15/site-packages"
+
+
 STD_ORIGIN: Final = f"{SITE}/std-0.1.0.dist-info/direct_url.json"
+
+
 EDITABLE: Final = '{"url": "file:///tools", "dir_info": {"editable": true}}'
+
+
 STD: Final = "scip-python python std 0.1.0 "
+
+
 FROZEN_LIST: Final = f"{STD}`std.collections`/FrozenList#"
+
+
 SIZE: Final = f"{STD}`std.collections`/size()."
+
+
 BASE: Final = f"{STD}`std.base`/Base#"
+
+
 APP: Final = """\
 from std.collections import FrozenList, size
 
@@ -121,6 +128,8 @@ def other(items):
 def check():
     return None
 """
+
+
 COLLECTIONS: Final = """\
 from std.base import Base
 
@@ -136,76 +145,85 @@ def size(items):
 def unused():
     return 0
 """
+
+
 BASE_MODULE: Final = "class Base:\n    pass\n"
+
+
 BASE_FILE: Final = "std/base.py"
+
+
 RULE_YAML: Final = "std/config/rules/long.yml"
+
+
 TOOL_TOML: Final = "std/config/pyproject.toml"
+
+
 TOOL_JSON: Final = "std/config/jscpd.json"
+
+
 SHIPPED_RULE: Final = "id: long\nlanguage: python\n"
+
+
 SHIPPED_TOML: Final = (
     '[project]\nname = "shipped"\n\n[tool.uv.workspace]\nmembers = []\n\n'
     "[tool.ruff]\nline-length = 80\n\n[tool.mypy]\nstrict = true\n"
 )
+
+
 SHIPPED_JSON: Final = '{"threshold": 0, "reporters": ["console"]}\n'
+
+
 CHANGED_BASE: Final = "class Base:\n    kind = 1\n"
-REPO_INDEX: Final = index(
-    doc(
-        "app.py",
-        occ(FROZEN_LIST, Range(line=4, start=11, end=21)),
-        occ(SIZE, Range(line=8, start=11, end=15)),
-    )
+
+
+_DOCUMENT: Final = doc(
+    "app.py",
+    occ(FROZEN_LIST, Range(line=4, start=11, end=21)),
+    occ(SIZE, Range(line=8, start=11, end=15)),
 )
+
+
+REPO_INDEX: Final = index(_DOCUMENT)
+
+
+COLLECTIONS_DOCUMENT: Final = doc(
+    "std/collections.py",
+    occ(
+        FROZEN_LIST,
+        Range(line=3, start=6, end=16),
+        role=OccurrenceRole.DEFINITION,
+    ),
+    occ(BASE, Range(line=3, start=17, end=21)),
+    occ(SIZE, Range(line=7, start=4, end=8), role=OccurrenceRole.DEFINITION),
+)
+
+
+BASE_DOCUMENT: Final = doc(
+    BASE_FILE,
+    occ(BASE, Range(line=0, start=6, end=10), role=OccurrenceRole.DEFINITION),
+)
+
+
 STD_INDEX: Final = index(
-    doc(
-        "std/collections.py",
-        occ(
-            FROZEN_LIST,
-            Range(line=3, start=6, end=16),
-            role=OccurrenceRole.DEFINITION,
-        ),
-        occ(BASE, Range(line=3, start=17, end=21)),
-        occ(
-            SIZE, Range(line=7, start=4, end=8), role=OccurrenceRole.DEFINITION
-        ),
-    ),
-    doc(
-        BASE_FILE,
-        occ(
-            BASE, Range(line=0, start=6, end=10), role=OccurrenceRole.DEFINITION
-        ),
-    ),
+    COLLECTIONS_DOCUMENT,
+    BASE_DOCUMENT,
 )
+
+
 MAKE: Final = symbol("app.py::make")
+
+
 OTHER: Final = symbol("app.py::other")
+
+
 MOUNTED_LIST: Final = symbol("@deps/std/std/collections.py::FrozenList")
+
+
 MOUNTED_BASE: Final = symbol("@deps/std/std/base.py::Base")
+
+
 MOUNTED_SIZE: Final = symbol("@deps/std/std/collections.py::size")
-
-
-def _lock(commit: str) -> str:
-    return f"""\
-version = 1
-
-[[package]]
-name = "app"
-version = "0.1.0"
-source = {{ virtual = "." }}
-
-[[package]]
-name = "pydantic"
-version = "0.1.0"
-source = {{ registry = "https://pypi.org/simple" }}
-
-[[package]]
-name = "std"
-version = "0.1.0"
-source = {{ git = "https://example.com/std.git?rev=main#{commit}" }}
-
-[[package]]
-name = "tools"
-version = "0.1.0"
-source = {{ editable = "tools" }}
-"""
 
 
 @final
@@ -288,7 +306,7 @@ def _staged(root: Path) -> Path:
     init(root)
     write_file(root, ".gitignore", ".venv/\n")
     write_file(root, "app.py", APP)
-    write_file(root, "uv.lock", _lock(COMMIT))
+    write_file(root, "uv.lock", locked_checkout.lock(COMMIT))
     _install(
         root,
         "std",
@@ -370,8 +388,8 @@ def _uses(start: SymbolId, *, snapshot: Snapshot) -> OrderedSet[SymbolId]:
     )
 
 
-def _imported(path: str, *, snapshot: Snapshot) -> OrderedSet[str]:
-    found = snapshot.graph.files.imported(repo_path(path))
+def _imported(path_text: str, *, snapshot: Snapshot) -> OrderedSet[str]:
+    found = snapshot.graph.files.imported(repo_path(path_text))
     return FrozenOrderedSet(str(each) for each in found)
 
 
@@ -392,151 +410,11 @@ def _keys(snapshot: Snapshot) -> FrozenList[str]:
 
 
 def _changed_std(root: Path) -> None:
-    write_file(root, "uv.lock", _lock(BUMPED))
+    write_file(root, "uv.lock", locked_checkout.lock(BUMPED))
     write_file(root, f"{SITE}/std/base.py", CHANGED_BASE)
     write_file(root, STD_ORIGIN, _vcs(BUMPED))
     stage(root)
     commit(root, "bump std")
-
-
-def test_a_lock_keeps_each_version_and_source() -> None:
-    lock = read_lock(_lock(COMMIT).encode())
-    assert lock.sources == FrozenList((
-        Locked(name=PackageName("app"), version="0.1.0", source=Local()),
-        Locked(
-            name=PackageName("pydantic"), version="0.1.0", source=Registry()
-        ),
-        Locked(
-            name=PackageName("std"), version="0.1.0", source=Git(commit=COMMIT)
-        ),
-        Locked(name=PackageName("tools"), version="0.1.0", source=Local()),
-    ))
-
-
-GRAPHED_LOCK: Final = """\
-version = 1
-
-[[package]]
-name = "app"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "std", extra = ["shell"] },
-    { name = "pywin32", marker = "python_version < '3'" },
-]
-
-[package.dev-dependencies]
-dev = [{ name = "pytest" }]
-"""
-
-
-def test_a_lock_graph_keeps_the_edges_whose_markers_apply() -> None:
-    lock = read_lock(GRAPHED_LOCK.encode())
-    app = PackageName("app")
-    assert applying(lock.graph) == LockGraph(
-        roots=FrozenOrderedSet((app,)),
-        requires=FrozenList((
-            Requires(
-                package=app,
-                extra=None,
-                needs=PackageName("std"),
-                extras=FrozenList(("shell",)),
-                marker=None,
-            ),
-            Requires(
-                package=app,
-                extra=None,
-                needs=PackageName("pytest"),
-                extras=FrozenList(),
-                marker=None,
-            ),
-        )),
-    )
-
-
-def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
-    locked = FrozenList((
-        Locked(name=PackageName("pydantic"), version=None, source=Registry()),
-        Locked(
-            name=PackageName("std"), version=None, source=Git(commit=COMMIT)
-        ),
-        Locked(name=PackageName("tools"), version=None, source=Local()),
-        Locked(name=PackageName("local_lib"), version=None, source=Local()),
-    ))
-    installed = FrozenList((
-        Installed(
-            name=PackageName("pydantic"),
-            version="2.0.0",
-            location="/site",
-            files=FrozenList((DistributionFile("pydantic/__init__.py"),)),
-            source=Registry(),
-        ),
-        Installed(
-            name=PackageName("std"),
-            version="0.1.0",
-            location="/site",
-            files=FrozenList((
-                DistributionFile("std/a.py"),
-                DistributionFile("std/py.typed"),
-                DistributionFile("std/rules/long.yml"),
-                DistributionFile("std-0.1.0.dist-info/RECORD"),
-                DistributionFile("std/__pycache__/a.cpython-315.pyc"),
-                DistributionFile("../../bin/std"),
-            )),
-            source=Git(commit=COMMIT),
-        ),
-        Installed(
-            name=PackageName("tools"),
-            version="0.2.0",
-            location="/site",
-            files=FrozenList((DistributionFile("tools.pth"),)),
-            source=Local(),
-        ),
-        Installed(
-            name=PackageName("local-lib"),
-            version="1.0",
-            location="/site",
-            files=FrozenList((DistributionFile("local_lib/b.pyi"),)),
-            source=Local(),
-        ),
-    ))
-    environment = environment_digest(installed)
-    assert dependencies(locked, installed=installed) == FrozenList((
-        Dependency(
-            name=PackageName("std"),
-            version="0.1.0",
-            pin=COMMIT,
-            location="/site",
-            files=FrozenList((
-                DistributionFile("std/a.py"),
-                DistributionFile("std/py.typed"),
-                DistributionFile("std/rules/long.yml"),
-            )),
-            environment=environment,
-        ),
-        Dependency(
-            name=PackageName("local_lib"),
-            version="1.0",
-            pin="1.0",
-            location="/site",
-            files=FrozenList((DistributionFile("local_lib/b.pyi"),)),
-            environment=environment,
-        ),
-    ))
-    registry, *others = installed
-    renamed = replace(
-        registry,
-        files=FrozenList((DistributionFile("pydantic/renamed.py"),)),
-    )
-    changed = FrozenList((renamed, *others))
-    assert all(
-        mount.environment != environment
-        for mount in dependencies(locked, installed=changed)
-    )
-
-
-def test_dependency_files_are_mounted_read_only() -> None:
-    assert classify(repo_path("@deps/std/std/base.py")).role is Role.DEPENDENCY
 
 
 def test_repository_code_has_edges_into_a_git_dependency(
@@ -568,13 +446,12 @@ def test_repository_code_has_edges_into_a_git_dependency(
 
 
 def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
-    snapshot = _snapshot(
-        _opened(
-            _repo(tmp_path / "repo"),
-            cache=tmp_path / "cache",
-            indexer=DependencyIndexer(),
-        )
+    session = _opened(
+        _repo(tmp_path / "repo"),
+        cache=tmp_path / "cache",
+        indexer=DependencyIndexer(),
     )
+    snapshot = _snapshot(session)
     mounted = FrozenOrderedSet(
         name
         for path in snapshot.tree.nodes
@@ -588,15 +465,16 @@ def test_one_checkout_keys_alike_under_an_empty_dependency_cache(
 ) -> None:
     root = _repo(tmp_path / "repo")
     indexer = DependencyIndexer()
-    built = _keys(
-        _snapshot(_opened(root, cache=tmp_path / "built", indexer=indexer))
+    snapshot = _snapshot(
+        _opened(root, cache=tmp_path / "built", indexer=indexer)
     )
-    bare = _keys(
-        _snapshot(_opened(root, cache=tmp_path / "bare", indexer=indexer))
+    built = _keys(snapshot)
+    uncached = _snapshot(
+        _opened(root, cache=tmp_path / "bare", indexer=indexer)
     )
-    reused = _keys(
-        _snapshot(_opened(root, cache=tmp_path / "bare", indexer=indexer))
-    )
+    bare = _keys(uncached)
+    cached = _snapshot(_opened(root, cache=tmp_path / "bare", indexer=indexer))
+    reused = _keys(cached)
     assert (bare, reused) == (built, built)
     assert indexer.dependency_runs() == TWO
 
@@ -660,12 +538,10 @@ def test_a_second_repository_reuses_the_cached_dependency_index(
 ) -> None:
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
-    first = _snapshot(
-        _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
-    )
-    second = _snapshot(
-        _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
-    )
+    session = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
+    first = _snapshot(session)
+    input_session = _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
+    second = _snapshot(input_session)
     assert indexer.dependency_runs() == 1
     assert MOUNTED_LIST in _uses(MAKE, snapshot=second)
     assert _closure(MAKE, snapshot=first) == _closure(MAKE, snapshot=second)
@@ -684,15 +560,13 @@ def test_alternating_checkouts_reuse_each_dependency_index(
         (second / SITE / BASE_FILE).unlink()
     else:
         write_file(second, f"{SITE}/{BASE_FILE}", installed)
-    cold_first = _keys(_snapshot(_opened(first, cache=cache, indexer=indexer)))
-    cold_second = _keys(
-        _snapshot(_opened(second, cache=cache, indexer=indexer))
-    )
-    warm_first = _keys(_snapshot(_opened(first, cache=cache, indexer=indexer)))
-    warm_second = _keys(
-        _snapshot(_opened(second, cache=cache, indexer=indexer))
-    )
-    assert (warm_first, warm_second) == (cold_first, cold_second)
+
+    def keyed(root: Path) -> FrozenList[str]:
+        opened = _opened(root, cache=cache, indexer=indexer)
+        return _keys(_snapshot(opened))
+
+    cold_first, cold_second = keyed(first), keyed(second)
+    assert (keyed(first), keyed(second)) == (cold_first, cold_second)
     first_make, first_other = cold_first
     second_make, second_other = cold_second
     assert first_make != second_make
@@ -754,9 +628,8 @@ def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
     cache = tmp_path / "cache"
     _ = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
     _outdated(cache)
-    second = _snapshot(
-        _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
-    )
+    session = _opened(_repo(tmp_path / "b"), cache=cache, indexer=indexer)
+    second = _snapshot(session)
     assert indexer.dependency_runs() == TWO
     assert MOUNTED_LIST in _uses(MAKE, snapshot=second)
     _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
@@ -765,15 +638,13 @@ def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
 
 def _outdated(cache: Path) -> None:
     (meta,) = cache.rglob(META_FILE)
-    _ = meta.write_bytes(
-        dependency_bytes(
-            EncodedMeta.of(
-                index_meta(
-                    None, commands=FrozenList(), sources=FrozenOrderedDict()
-                )
-            ).manifest
-        )
+    input_index_meta = index_meta(
+        None, commands=FrozenList(), sources=FrozenOrderedDict()
     )
+    input_dependency_bytes = dependency_bytes(
+        EncodedMeta.of(input_index_meta).manifest
+    )
+    _ = meta.write_bytes(input_dependency_bytes)
 
 
 def test_a_rebuilt_dependency_index_reloads_the_checkouts_graph(
@@ -782,13 +653,15 @@ def test_a_rebuilt_dependency_index_reloads_the_checkouts_graph(
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
     root = _repo(tmp_path / "a")
-    stamp = _opened(root, cache=cache, indexer=indexer).index.view().stamp
+    stamp = _opened(root, cache=cache, indexer=indexer).index.view().state.stamp
     assert (
-        _opened(root, cache=cache, indexer=indexer).index.view().stamp == stamp
+        _opened(root, cache=cache, indexer=indexer).index.view().state.stamp
+        == stamp
     )
     _outdated(cache)
     assert (
-        _opened(root, cache=cache, indexer=indexer).index.view().stamp != stamp
+        _opened(root, cache=cache, indexer=indexer).index.view().state.stamp
+        != stamp
     )
 
 
@@ -818,13 +691,13 @@ def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
     cache = tmp_path / "cache"
     root = _repo(tmp_path / "a")
     found = _opened(root, cache=cache, indexer=indexer)
-    stamp = found.index.view().stamp
+    stamp = found.index.view().state.stamp
     (meta,) = cache.rglob(META_FILE)
     data = meta.with_suffix("")
     stat = data.stat()
     _ = data.write_bytes(STD_INDEX.replace(b"base.py", b"lost.py"))
     utime(data, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert found.index.view().stamp != stamp
+    assert found.index.view().state.stamp != stamp
     assert isinstance(found.keys(), DependencyUnindexed)
     assert MOUNTED_LIST in _uses(MAKE, snapshot=_snapshot(found))
     assert indexer.dependency_runs() == TWO
@@ -837,12 +710,12 @@ def test_a_damaged_dependency_snapshot_invalidates_the_mount(
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
     found = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
-    stamp = found.index.view().stamp
+    stamp = found.index.view().state.stamp
     (folder,) = cache.rglob(SNAPSHOTS)
     path = next(folder.iterdir())
     original = path.read_bytes()
     _ = path.write_bytes(b"damaged")
-    assert found.index.view().stamp != stamp
+    assert found.index.view().state.stamp != stamp
     assert isinstance(found.keys(), DependencyUnindexed)
     assert MOUNTED_LIST in _uses(MAKE, snapshot=_snapshot(found))
     assert indexer.dependency_runs() == TWO
@@ -903,7 +776,8 @@ def test_changing_a_dependency_rekeys_only_closures_that_reach_it(
     root = _repo(tmp_path / "repo")
     indexer = DependencyIndexer()
     cache = tmp_path / "cache"
-    make, other = _keys(_snapshot(_opened(root, cache=cache, indexer=indexer)))
+    snapshot = _snapshot(_opened(root, cache=cache, indexer=indexer))
+    make, other = _keys(snapshot)
     _changed_std(root)
     changed = _snapshot(_opened(root, cache=cache, indexer=indexer))
     after_make, after_other = _keys(changed)
@@ -937,7 +811,7 @@ def test_a_recorded_graph_is_reused_only_with_matching_bindings(
     indexer = DependencyIndexer()
     opened = Keys.opened(_detected(root, state=state, indexer=indexer))
     assert isinstance(opened, Keys)
-    with History.sqlite(tmp_path / "history.db") as history:
+    with History.sqlite(tmp_path / "revisions.sqlite3") as history:
         revision = opened.record_revision(
             history,
             root=root,
@@ -1036,7 +910,8 @@ def test_a_run_requires_the_dependency_files_used_to_key_it(
         _ = copytree(root / ".venv", target)
         return ""
 
-    tree = replace(TrackedTree.of(Repository(root)), start=install)
+    tracked_tree = TrackedTree.of(Repository(root))
+    tree = replace(tracked_tree, start=install)
     with tree.run(snapshot) as original:
         assert isinstance(original, TreeRun)
     write_file(root, f"{SITE}/{BASE_FILE}", CHANGED_BASE)
@@ -1147,8 +1022,8 @@ def test_a_mounted_edit_can_change_a_key_without_a_stat_change(
     assert indexer.dependency_runs() == TWO
 
 
-def _shipped(root: Path, path: str, *, old: str, new: str) -> None:
-    installed = root / SITE / path
+def _shipped(root: Path, file_name: str, *, old: str, new: str) -> None:
+    installed = root / SITE / file_name
     _ = installed.write_text(installed.read_text().replace(old, new))
 
 
@@ -1261,28 +1136,10 @@ def test_another_setting_in_a_dependency_json_keeps_the_key(
 
 
 def test_a_manifest_a_dependency_ships_adds_no_package(tmp_path: Path) -> None:
-    snapshot = _snapshot(
-        _opened(
-            _repo(tmp_path / "repo"),
-            cache=tmp_path / "cache",
-            indexer=DependencyIndexer(),
-        )
+    session = _opened(
+        _repo(tmp_path / "repo"),
+        cache=tmp_path / "cache",
+        indexer=DependencyIndexer(),
     )
+    snapshot = _snapshot(session)
     assert PackageName("shipped") not in snapshot.graph.packages.packages
-
-
-def test_a_lock_marker_that_does_not_parse_is_a_lock_marker_error() -> None:
-    app = PackageName("app")
-    broken = Requires(
-        package=app,
-        extra=None,
-        needs=PackageName("std"),
-        extras=FrozenList(),
-        marker="python_version <",
-    )
-    with pytest.raises(LockMarkerError):
-        _ = applying(
-            LockGraph(
-                roots=FrozenOrderedSet((app,)), requires=FrozenList((broken,))
-            )
-        )

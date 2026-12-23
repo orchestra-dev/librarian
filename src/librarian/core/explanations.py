@@ -247,10 +247,11 @@ def _mutation(
     noted: OrderedMapping[Key, Noted | None],
     rejected: OrderedSet[Key],
 ) -> MutationEvidence | None:
-    if not isinstance(unit.check.reach, Composed) or not isinstance(
-        unit.subject, Mutant
-    ):
-        return None
+    match unit.check.reach, unit.subject:
+        case Composed(), Mutant():
+            pass
+        case _:
+            return None
     keys = plan.mutants.get(unit)
     kills = keys.kills if keys is not None else FrozenOrderedDict[Unit, Key]()
     return MutationEvidence(
@@ -516,15 +517,14 @@ def support_changes(
 ) -> SupportChanges | None:
     match _supports(before), _supports(after):
         case FrozenList() as left, FrozenList() as right:
+            changed_reads = _changes(_facts(left), _facts(right))
+            changed_settings = _changes(_settings(left), _settings(right))
+            changed_lookups = _changes(_paths(left), _paths(right))
             return SupportChanges(
-                reads=FrozenOrderedDict(_changes(_facts(left), _facts(right))),
+                reads=FrozenOrderedDict(changed_reads),
                 references=FrozenOrderedDict(_references(left, right)),
-                analyzer_settings=FrozenOrderedDict(
-                    _changes(_settings(left), _settings(right))
-                ),
-                lookups=FrozenOrderedDict(
-                    _changes(_paths(left), _paths(right))
-                ),
+                analyzer_settings=FrozenOrderedDict(changed_settings),
+                lookups=FrozenOrderedDict(changed_lookups),
             )
         case _:
             return None

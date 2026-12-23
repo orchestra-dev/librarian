@@ -2,14 +2,18 @@ from enum import Enum, auto
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    grouped,
+)
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.collection import collected_name
 from librarian.core.digests import Digest
 from librarian.core.edges import ALL_KINDS, EdgeKind, of_kinds
-from librarian.core.grouping import group
 from librarian.core.holds import Aspect, Read
 from librarian.core.selection import (
     Closure,
@@ -207,12 +211,14 @@ def _module(
 type Declared = FrozenOrderedDict[RepoPath, FrozenList[Declaration]]
 
 
+def _symbol_path(symbol: Symbol) -> RepoPath:
+    return symbol.id.path
+
+
 def declared(symbols: Iterable[Symbol]) -> Declared:
     return FrozenOrderedDict(
-        (path, FrozenList(declarations(FrozenList(found))))
-        for path, found in group(
-            FrozenList((each.id.path, each) for each in symbols)
-        ).items()
+        (path, FrozenList(declarations(found)))
+        for path, found in grouped(symbols, by=_symbol_path).items()
     )
 
 
@@ -339,12 +345,15 @@ def collected_definition(
 
 
 def _inherits(symbol: Symbol, *, graph: Graph) -> bool:
-    return isinstance(symbol, Class) and bool(
-        of_kinds(
-            FrozenList(graph.uses.get(symbol.id, ())),
-            kinds=FrozenList((EdgeKind.IMPLEMENTS,)),
-        )
-    )
+    match symbol:
+        case Class():
+            edges = FrozenList(graph.uses.get(symbol.id, ()))
+            implementations = of_kinds(
+                edges, kinds=FrozenList((EdgeKind.IMPLEMENTS,))
+            )
+            return bool(implementations)
+        case _:
+            return False
 
 
 def file_cases(

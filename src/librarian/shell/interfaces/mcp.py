@@ -64,7 +64,7 @@ lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.inventory import InventoryReport
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.shell.application import Notification
+lazy from librarian.core.writes import Notification
 
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
@@ -80,17 +80,13 @@ MY_HOLDS: Final = "Everything you currently hold."
 NOTICES: Final = (
     "Changes by other agents to code your holds read. Check before finishing."
 )
-SYMBOLS: Final = (
-    "List the symbols in a file with their ids, kinds and line ranges."
-)
+SYMBOLS: Final = "List the symbols in a file with their ids, kinds and line ranges. Pass a repository-relative or absolute file name."
 DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. The exact flag marks SCIP edges. Other edges include name matches and fixture links."
 DEPENDENCIES: Final = (
     "List the symbols this symbol uses directly and the kind of each reference."
 )
 IMPACT: Final = "Follow symbol references back to dependents, confirmed tests and test candidates. The collection report describes the saved pytest invocation. Check keys also account for inputs such as data and configuration."
-PREVIEW: Final = (
-    "Symbol-level diff of a file against HEAD: what you would need to hold."
-)
+PREVIEW: Final = "Show which symbols changed against HEAD and need a hold. Pass a repository-relative or absolute file name."
 
 
 type ToolItems[T] = Annotated[OrderedSequence[T], FrozenList[T]]
@@ -257,17 +253,7 @@ class Paths(Protocol):
     def relative(self, path: PurePath) -> str | None: ...
 
 
-class Application(Protocol):
-    def build_index(self) -> IndexPlan: ...
-
-    @property
-    def checkout(self) -> Paths: ...
-
-    def resolve(
-        self,
-        symbols: Iterable[SymbolId],
-    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
-
+class Coordination(Protocol):
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
 
     def renew(self, agent: AgentName) -> int: ...
@@ -285,7 +271,19 @@ class Application(Protocol):
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
-    def symbols(self, path: str) -> FrozenList[Symbol]: ...
+
+class Application(Coordination, Protocol):
+    def build_index(self) -> IndexPlan: ...
+
+    @property
+    def checkout(self) -> Paths: ...
+
+    def resolve(
+        self,
+        symbols: Iterable[SymbolId],
+    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
+
+    def symbols(self, path_text: str) -> FrozenList[Symbol]: ...
 
     def dependents(
         self,
@@ -309,7 +307,7 @@ class Application(Protocol):
         inventory: str,
     ) -> Impact: ...
 
-    def diff(self, path: str) -> FrozenList[Change]: ...
+    def diff(self, path_text: str) -> FrozenList[Change]: ...
 
     def gate(
         self,
@@ -397,8 +395,7 @@ def _outside(folder: Path) -> OutsideRepository:
     )
 
 
-def _path(librarian: Application, *, path: str) -> str:
-    requested = PurePath(path)
+def _path(librarian: Application, *, requested: PurePath) -> str:
     return librarian.checkout.relative(requested) or str(requested)
 
 
@@ -407,26 +404,23 @@ _NO_ITEMS: Final = FrozenList[Never]()
 
 @final
 @stateful
-class Tools:
-    callers: Callers
-    fallback: Committer | None
-    start: Path
-    worktree: Callable[[Path], Application | None]
+class _RequestContext:
+    owner: Tools
 
     def _caller(self, context: Context | None) -> Caller | None:
         match _tool_use(context):
             case None:
                 return None
             case tool_use:
-                return self.callers.caller(tool_use)
+                return self.owner.callers.caller(tool_use)
 
     def _repository(
         self,
         caller: Caller | None,
     ) -> Application | OutsideRepository:
-        folder = Path(caller.cwd) if caller is not None else self.start
-        folders = FrozenOrderedSet((folder, self.start))
-        repositories = map(self.worktree, folders)
+        folder = Path(caller.cwd) if caller is not None else self.owner.start
+        folders = FrozenOrderedSet((folder, self.owner.start))
+        repositories = map(self.owner.worktree, folders)
         match next(filter(None, repositories), None):
             case None:
                 return _outside(folder)
@@ -434,7 +428,7 @@ class Tools:
                 return found
 
     def _session(self, caller: Caller | None) -> SessionId | None:
-        found = caller.agent if caller is not None else self.fallback
+        found = caller.agent if caller is not None else self.owner.fallback
         return session_of(found) if found is not None else None
 
     def _agent(self, agent: str | None, *, caller: Caller | None) -> Identity:
@@ -443,12 +437,12 @@ class Tools:
         match caller:
             case Caller(agent=found):
                 return found
-            case _ if self.fallback is not None:
-                return self.fallback
+            case _ if self.owner.fallback is not None:
+                return self.owner.fallback
             case _:
                 raise MissingAgentError
 
-    def _answer[T](
+    def answer[T](
         self,
         context: Context | None,
         *,
@@ -460,7 +454,7 @@ class Tools:
             case librarian:
                 return answer(librarian)
 
-    def _act[T](
+    def act[T](
         self,
         agent: str | None,
         *,
@@ -479,6 +473,19 @@ class Tools:
                     )
                 )
 
+
+@final
+@stateful
+class Tools:
+    callers: Callers
+    fallback: Committer | None
+    start: Path
+    worktree: Callable[[Path], Application | None]
+
+    @property
+    def _context(self) -> _RequestContext:
+        return _RequestContext(owner=self)
+
     def claim(
         self,
         writes: ToolItems[AspectItem] = _NO_ITEMS,
@@ -488,7 +495,7 @@ class Tools:
         agent: str | None = None,
         context: Context | None = None,
     ) -> ClaimView | OutsideRepository:
-        return self._act(
+        return self._context.act(
             agent,
             context=context,
             act=partial(_claim, writes=writes, reads=reads, intent=intent),
@@ -504,7 +511,7 @@ class Tools:
             renewed = acting.librarian.renew(acting.name)
             return Renewed(renewed=renewed)
 
-        return self._act(
+        return self._context.act(
             agent,
             context=context,
             act=renew_for,
@@ -523,7 +530,7 @@ class Tools:
             )
             return Released(released=released)
 
-        return self._act(
+        return self._context.act(
             agent,
             context=context,
             act=release_for,
@@ -535,7 +542,9 @@ class Tools:
         *,
         context: Context | None = None,
     ) -> ToolItems[HoldView] | Refused | OutsideRepository:
-        return self._answer(context, answer=partial(_who_owns, target=target))
+        return self._context.answer(
+            context, answer=partial(_who_owns, target=target)
+        )
 
     def my_holds(
         self,
@@ -546,7 +555,7 @@ class Tools:
         def held_for(acting: Acting) -> ToolItems[HoldView]:
             return hold_views(acting.librarian.held(acting.name))
 
-        return self._act(
+        return self._context.act(
             agent,
             context=context,
             act=held_for,
@@ -564,7 +573,7 @@ class Tools:
                 for notice in acting.librarian.notices(acting.name)
             )
 
-        return self._act(
+        return self._context.act(
             agent,
             context=context,
             act=messages_for,
@@ -572,15 +581,15 @@ class Tools:
 
     def symbols(
         self,
-        path: str,
+        path: Path,
         *,
         context: Context | None = None,
     ) -> ToolItems[SymbolView] | OutsideRepository:
         def symbols_for(librarian: Application) -> ToolItems[SymbolView]:
-            requested = _path(librarian, path=path)
+            requested = _path(librarian, requested=path)
             return symbol_views(librarian.symbols(requested))
 
-        return self._answer(
+        return self._context.answer(
             context,
             answer=symbols_for,
         )
@@ -596,7 +605,7 @@ class Tools:
             edges = librarian.dependents(read_symbol_id(symbol), kinds=kinds)
             return edge_views(edges)
 
-        return self._answer(
+        return self._context.answer(
             context,
             answer=dependents_for,
         )
@@ -612,7 +621,7 @@ class Tools:
             edges = librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
             return edge_views(edges)
 
-        return self._answer(
+        return self._context.answer(
             context,
             answer=dependencies_for,
         )
@@ -632,24 +641,24 @@ class Tools:
             )
             return impact_view(impact, view=tests_only)
 
-        return self._answer(
+        return self._context.answer(
             context,
             answer=impact_for,
         )
 
     def preview(
         self,
-        path: str,
+        path: Path,
         *,
         context: Context | None = None,
     ) -> ToolItems[str] | OutsideRepository:
         def preview_for(librarian: Application) -> ToolItems[str]:
             return FrozenList(
                 change_line(change)
-                for change in librarian.diff(_path(librarian, path=path))
+                for change in librarian.diff(_path(librarian, requested=path))
             )
 
-        return self._answer(
+        return self._context.answer(
             context,
             answer=preview_for,
         )
@@ -695,8 +704,11 @@ def _who_owns(
     *,
     target: str,
 ) -> ToolItems[HoldView] | Refused:
-    path, separator, qualname = target.partition(ID_SEPARATOR)
-    match parse_owned(f"{_path(librarian, path=path)}{separator}{qualname}"):
+    file_name, separator, qualname = target.partition(ID_SEPARATOR)
+    path = PurePath(file_name)
+    match parse_owned(
+        f"{_path(librarian, requested=path)}{separator}{qualname}"
+    ):
         case InvalidSymbolId() | InvalidPath() as refused:
             return Refused(error=f"{refused}; {OWNED_FORM}")
         case owned:

@@ -1,20 +1,11 @@
-from asyncio import to_thread
-from hashlib import file_digest
-from pathlib import Path
+lazy from pathlib import Path
 
-from std.effect import catching
 from std.result import raised
 
 from librarian.core.digests import Digest
+from librarian.shell.file_reads import sha256
 from librarian.shell.runtime import run
 
 
 def file_content_digest(path: Path) -> Digest:
-    return raised(_file_content_digest(path) > run)
-
-
-@catching(OSError)
-async def _file_content_digest(path: Path) -> Digest:
-    with path.open("rb") as file:
-        hashed = await to_thread(file_digest, file, "sha256")
-        return Digest(hashed.hexdigest())
+    return Digest(raised(sha256(path) > run))

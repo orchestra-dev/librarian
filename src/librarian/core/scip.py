@@ -215,11 +215,11 @@ class Document:
                 else None
             )
 
+        matching = filter(None, map(aligned, self.occurrences))
+        occurrences = FrozenList(matching)
         return replace(
             self,
-            occurrences=FrozenList(
-                filter(None, map(aligned, self.occurrences))
-            ),
+            occurrences=occurrences,
             encoding=PositionEncoding.UTF8,
         )
 
@@ -453,8 +453,11 @@ def _implementations(found: scip_schema.Document) -> Iterator[Implementation]:
 
 def document(buf: bytes) -> Decoded[Document]:
     parsed = DOCUMENT.parse(buf)
-    if isinstance(parsed, Err):
-        return Err(parsed.error)
+    match parsed:
+        case Err():
+            return Err(parsed.error)
+        case _:
+            pass
     found = parsed.value
     if found.position_encoding not in PositionEncoding:
         return Err(
@@ -462,23 +465,28 @@ def document(buf: bytes) -> Decoded[Document]:
                 message=f"Unknown SCIP position encoding {found.position_encoding}"
             )
         )
+    occurrences = FrozenList(map(_occurrence, found.occurrences))
+    implementations = FrozenList(_implementations(found))
     return Ok(
         Document(
             relative_path=ScipPath(found.relative_path),
             encoding=PositionEncoding(found.position_encoding),
-            occurrences=FrozenList(map(_occurrence, found.occurrences)),
-            implementations=FrozenList(_implementations(found)),
+            occurrences=occurrences,
+            implementations=implementations,
         )
     )
 
 
 def _index_fields(data: bytes) -> Decoded[FrozenList[Field]]:
     found = fields(data)
-    if isinstance(found, Ok) and any(
-        item.number == INDEX_DOCUMENTS and item.wire != LENGTH_DELIMITED
-        for item in found.value
-    ):
-        return Err(Malformed(message="Invalid SCIP document field"))
+    match found:
+        case Ok() if any(
+            item.number == INDEX_DOCUMENTS and item.wire != LENGTH_DELIMITED
+            for item in found.value
+        ):
+            return Err(Malformed(message="Invalid SCIP document field"))
+        case _:
+            pass
     return found
 
 
@@ -509,8 +517,11 @@ def _index_field(item: Field, *, data: bytes) -> Decoded[IndexField]:
         return Ok(encoded)
     payload = data[item.payload : item.end]
     parsed = DOCUMENT_PATH.parse(payload)
-    if isinstance(parsed, Err):
-        return Err(parsed.error)
+    match parsed:
+        case Err():
+            return Err(parsed.error)
+        case _:
+            pass
     if not parsed.value.relative_path:
         return Err(Malformed(message="Missing SCIP document path"))
     return Ok(
@@ -525,15 +536,17 @@ def _index_field(item: Field, *, data: bytes) -> Decoded[IndexField]:
 @do
 def index_fields(data: bytes) -> Steps[FrozenList[IndexField], Malformed]:
     items = yield from _index_fields(data)
-    return (
-        yield from collected(_index_field(item, data=data) for item in items)
+    fields = yield from collected(
+        _index_field(item, data=data) for item in items
     )
+    return fields
 
 
 @do
 def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
     blobs = yield from document_blobs(data)
-    return (yield from collected(map(document, blobs)))
+    documents = yield from collected(map(document, blobs))
+    return documents
 
 
 def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
@@ -615,9 +628,8 @@ def symbol_hashes(
 
 
 def indexed_hashes(meta: IndexMeta) -> OrderedSequence[SymbolHashes]:
-    return symbol_hashes(
-        FrozenList(chain.from_iterable(snap.symbols for snap in meta.files))
-    )
+    items = FrozenList(chain.from_iterable(snap.symbols for snap in meta.files))
+    return symbol_hashes(items)
 
 
 def indexed_grammars(meta: IndexInfo) -> OrderedSet[Grammar]:
@@ -688,7 +700,8 @@ def _as_toplevel(symbol: Symbol) -> TopLevel | None:
 
 
 def _toplevel(symbols: OrderedSequence[Symbol]) -> TopLevel | None:
-    return next(filter(None, map(_as_toplevel, symbols)), None)
+    matching = filter(None, map(_as_toplevel, symbols))
+    return next(matching, None)
 
 
 def _definition_target(container: Container, *, found: Occurrence) -> Target:
@@ -828,29 +841,32 @@ class Referable:
         relationships = FrozenList(
             pair for doc in documents for pair in doc.implementations
         )
+        bases = FrozenOrderedDict.of(
+            group(
+                (pair.implementer, pair.implemented) for pair in relationships
+            )
+        )
+        input_rust_implementations = rust_implementations(FrozenList(defined))
+        combined_relationships = chain(
+            relationships, input_rust_implementations
+        )
+        implementations = FrozenList(
+            _implementation_edges(
+                combined_relationships,
+                defined=defined,
+            )
+        )
         return cls(
             classes=Classes(
                 defined=defined,
-                bases=FrozenOrderedDict.of(
-                    group(
-                        (pair.implementer, pair.implemented)
-                        for pair in relationships
-                    )
-                ),
+                bases=bases,
             ),
             aliases=FrozenOrderedDict(
                 ((alias.symbol, alias.target.id.name), alias.target)
                 for doc in documents
                 for alias in doc.aliases
             ),
-            implementations=FrozenList(
-                _implementation_edges(
-                    chain(
-                        relationships, rust_implementations(FrozenList(defined))
-                    ),
-                    defined=defined,
-                )
-            ),
+            implementations=implementations,
         )
 
     def target(self, ref: Reference) -> Target | None:
@@ -998,9 +1014,9 @@ class Classes:
         return symbol
 
 
-def scoped(found: Occurrence, *, path: str) -> str:
+def scoped(found: Occurrence, *, file_name: str) -> str:
     if found.symbol.startswith(LOCAL):
-        return f"{found.symbol} {path}"
+        return f"{found.symbol} {file_name}"
     return found.symbol
 
 
@@ -1013,7 +1029,7 @@ def _spans(doc: Document, *, role: OccurrenceRole) -> OrderedMapping[Span, str]:
     return FrozenOrderedDict(
         (
             Span(start=found.start, end=found.end),
-            scoped(found, path=doc.relative_path),
+            scoped(found, file_name=doc.relative_path),
         )
         for found in doc.occurrences
         if found.is_definition == (role is OccurrenceRole.DEFINITION)
@@ -1302,12 +1318,13 @@ class Resolver:
                 return FrozenList()
 
     def resolved(self, declared: DeclaredType) -> Resolved:
+        members = _type_keys(
+            declared.members, names=self.names, classes=self.classes
+        )
         return Resolved(
             members=FrozenList(
                 chain(
-                    _type_keys(
-                        declared.members, names=self.names, classes=self.classes
-                    ),
+                    members,
                     (
                         ref
                         for source in declared.sources
@@ -1510,10 +1527,11 @@ class Search:
         searches: Iterable[Search],
     ) -> Search:
         found = FrozenList(searches)
+        new_reads = FrozenOrderedSet(
+            chain(reads, (key for search in found for key in search.reads))
+        )
         return cls(
-            reads=FrozenOrderedSet(
-                chain(reads, (key for search in found for key in search.reads))
-            ),
+            reads=new_reads,
             targets=FrozenList(
                 target for search in found for target in search.targets
             ),
@@ -1698,15 +1716,14 @@ def scip_edges(
         (use for each in found for use in each.queries.direct),
         (use for each in found for use in each.queries.typed),
     )
-    return FrozenList(
-        resolved_edges(
-            chain(
-                symbols.implementations,
-                (
-                    edge
-                    for use in uses
-                    for edge in use.edges(scope.lookup(use.query).targets)
-                ),
-            )
+    input_resolved_edges = resolved_edges(
+        chain(
+            symbols.implementations,
+            (
+                edge
+                for use in uses
+                for edge in use.edges(scope.lookup(use.query).targets)
+            ),
         )
     )
+    return FrozenList(input_resolved_edges)

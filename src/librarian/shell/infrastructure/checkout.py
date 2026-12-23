@@ -1,6 +1,7 @@
+from abc import ABC, abstractmethod
 from os import fspath
 from pathlib import Path
-from typing import Final, final
+from typing import Final, final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import PurePath
 
@@ -89,9 +90,8 @@ def _existing(start: Path) -> Path:
 
 @catching(GitError)
 def _repository(start: Path, *, ceilings: str) -> Repository | None:
-    found = discover_repository(
-        str(_existing(start)), ACROSS_FILESYSTEMS, ceilings
-    )
+    text_existing = str(_existing(start))
+    found = discover_repository(text_existing, ACROSS_FILESYSTEMS, ceilings)
     return Repository(found) if found is not None else None
 
 
@@ -110,60 +110,19 @@ def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
     return repository.merge_base(base, repository.head.target)
 
 
-@final
-@stateful
-class Checkout:
+class _WorkingFiles(ABC):
     repository: Repository
     root: Path
-
-    @classmethod
-    def at(
-        cls,
-        start: Path,
-        *,
-        environment: EnvironmentVariables,
-    ) -> Checkout | None:
-        match _repository(start, ceilings=environment.get(CEILING_ENV) or ""):
-            case Err(error):
-                raise UnreadableRepositoryError(start) from error
-            case Ok(Repository() as repository):
-                return cls(
-                    repository=repository,
-                    root=resolved(Path(repository.workdir)),
-                )
-            case _:
-                return None
-
-    def _shared_dir(self) -> Path:
-        return common_git_dir(Path(self.repository.path))
-
-    def is_root(self, start: Path) -> bool:
-        return self.root == resolved(start)
-
-    def _database(self, git_dir: Path, *, override: str | None) -> Path:
-        if override:
-            path = Path(override)
-            ensure_parents(path.parent)
-            return path
-        state = git_dir / STATE_DIR
-        worktree_state(self.root, git_dir=git_dir, path=state)
-        return state / DATABASE
-
-    def holds_database(self, override: str | None) -> Path:
-        return self._database(self._shared_dir(), override=override)
-
-    def graph_database(self, override: str | None) -> Path:
-        return self._database(Path(self.repository.path), override=override)
 
     def relative(self, path: PurePath) -> str | None:
         found = _relative(self.root, path)
         return found.value if isinstance(found, Ok) else None
 
-    def read(self, path: str) -> bytes | None:
-        return read_optional(self.root / path)
+    def read(self, path_text: str) -> bytes | None:
+        return read_optional(self.root / path_text)
 
-    def contents(self, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
-        return read_all(self.root, paths)
+    def contents(self, path_names: Iterable[str]) -> OrderedMapping[str, bytes]:
+        return read_all(self.root, path_names)
 
     def status(self) -> WorktreeStatus:
         found = self.repository.status()
@@ -204,44 +163,35 @@ class Checkout:
             indexed=status.unchanged,
         )
 
-    def digest(self, path: str) -> Digest | None:
-        data = self.read(path)
+    def digest(self, path_text: str) -> Digest | None:
+        data = self.read(path_text)
         return blob_id(data) if data is not None else None
 
-    def stats(self, paths: Iterable[str]) -> OrderedMapping[str, FileStat]:
+    def stats(self, path_names: Iterable[str]) -> OrderedMapping[str, FileStat]:
         return FrozenOrderedDict(
             (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
-            for path, found in stat_all(self.root, paths).items()
+            for path, found in stat_all(self.root, path_names).items()
         )
 
     def read_revision(
         self,
-        path: str,
+        path_text: str,
         *,
         revision: str = "HEAD",
     ) -> bytes | None:
-        found = _revision_blob(self.repository, f"{revision}:{path}")
+        found = _revision_blob(self.repository, f"{revision}:{path_text}")
         return found.value if isinstance(found, Ok) else None
 
-    def _index(self) -> Index:
-        index = self.repository.index
-        index.read(force=False)
-        return index
-
-    def _entries(self) -> OrderedMapping[str, Oid]:
-        return _blob_ids(self._index())
-
-    def read_staged(self, path: str) -> bytes | None:
-        match self._entries().get(path):
+    def read_staged(self, path_text: str) -> bytes | None:
+        match self._entries().get(path_text):
             case None:
                 return None
             case blob_id:
                 found = self.repository.get(blob_id)
                 return found.data if isinstance(found, Blob) else None
 
-    def _head_tree(self) -> Tree | None:
-        repository = self.repository
-        return None if repository.head_is_unborn else repository.head.peel(Tree)
+    def _entries(self) -> OrderedMapping[str, Oid]:
+        return _blob_ids(self._index())
 
     def _indexed(self) -> FrozenList[str]:
         return FrozenList(self._entries())
@@ -252,6 +202,76 @@ class Checkout:
         mounted: Iterable[RepoPath] = (),
     ) -> FileTree | InvalidPath:
         return mounted_tree(self._indexed(), mounted=mounted)
+
+    def tracked_files(
+        self,
+        *,
+        status: WorktreeStatus | None = None,
+    ) -> FrozenList[str]:
+        if status is None:
+            ordered_indexed = sorted(self._indexed())
+            return FrozenList(ordered_indexed)
+        return FrozenList(sorted(status.tracked | status.untracked))
+
+    @abstractmethod
+    def _index(self) -> Index: ...
+
+
+@final
+@stateful
+class Checkout(_WorkingFiles):
+    repository: Repository
+    root: Path
+
+    @classmethod
+    def at(
+        cls,
+        start: Path,
+        *,
+        environment: EnvironmentVariables,
+    ) -> Checkout | None:
+        match _repository(start, ceilings=environment.get(CEILING_ENV) or ""):
+            case Err(error):
+                raise UnreadableRepositoryError(start) from error
+            case Ok(Repository() as repository):
+                root = resolved(Path(repository.workdir))
+                return cls(
+                    repository=repository,
+                    root=root,
+                )
+            case _:
+                return None
+
+    def _shared_dir(self) -> Path:
+        return common_git_dir(Path(self.repository.path))
+
+    def is_root(self, start: Path) -> bool:
+        return self.root == resolved(start)
+
+    def _database(self, git_dir: Path, *, override: str | None) -> Path:
+        if override:
+            path = Path(override)
+            ensure_parents(path.parent)
+            return path
+        state = git_dir / STATE_DIR
+        worktree_state(self.root, git_dir=git_dir, path=state)
+        return state / DATABASE
+
+    def holds_database(self, override: str | None) -> Path:
+        return self._database(self._shared_dir(), override=override)
+
+    def graph_database(self, override: str | None) -> Path:
+        return self._database(Path(self.repository.path), override=override)
+
+    @override
+    def _index(self) -> Index:
+        index = self.repository.index
+        index.read(force=False)
+        return index
+
+    def _head_tree(self) -> Tree | None:
+        repository = self.repository
+        return None if repository.head_is_unborn else repository.head.peel(Tree)
 
     def staged_paths(self) -> FrozenList[str]:
         index = self._index()
@@ -264,15 +284,6 @@ class Checkout:
                     for delta in index.diff_to_tree(tree).deltas
                 )
         return FrozenList(sorted(paths))
-
-    def tracked_files(
-        self,
-        *,
-        status: WorktreeStatus | None = None,
-    ) -> FrozenList[str]:
-        if status is None:
-            return FrozenList(sorted(self._indexed()))
-        return FrozenList(sorted(status.tracked | status.untracked))
 
     def merge_base(self, revision: str) -> str | NoMergeBase:
         repository = self.repository
@@ -292,15 +303,14 @@ class Checkout:
             .diff_to_tree(repository.head.peel(Tree))
             .deltas
         )
-        return FrozenList(
-            sorted(
-                FrozenOrderedSet(
-                    path
-                    for delta in deltas
-                    for path in (delta.old_file.path, delta.new_file.path)
-                )
+        ordered = sorted(
+            FrozenOrderedSet(
+                path
+                for delta in deltas
+                for path in (delta.old_file.path, delta.new_file.path)
             )
         )
+        return FrozenList(ordered)
 
     def changed_since(self, commit: str | None) -> FrozenList[str] | None:
         if commit is None:

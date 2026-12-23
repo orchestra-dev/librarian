@@ -324,9 +324,10 @@ class ImportGraph:
         return FrozenOrderedSet((site.owner,))
 
     def imported(self, path: RepoPath) -> FrozenOrderedSet[RepoPath]:
-        return FrozenOrderedSet(
-            chain.from_iterable(self.imports.get(path, NO_IMPORTS).values())
+        flattened_values = chain.from_iterable(
+            self.imports.get(path, NO_IMPORTS).values()
         )
+        return FrozenOrderedSet(flattened_values)
 
     def owners(self) -> Iterator[SymbolId]:
         return chain.from_iterable(self.imports.values())
@@ -361,6 +362,14 @@ class ImportGraph:
             for owner, targets in old_owners
             for target in targets
         )
+        combined = chain(
+            (
+                (path, owned)
+                for path, owned in self.imports.items()
+                if path not in paths
+            ),
+            imports_by_path(edges),
+        )
         return ImportGraph(
             reexports=_reexports(
                 chain(
@@ -373,16 +382,7 @@ class ImportGraph:
                 ),
                 tree=tree,
             ),
-            imports=FrozenOrderedDict(
-                chain(
-                    (
-                        (path, owned)
-                        for path, owned in self.imports.items()
-                        if path not in paths
-                    ),
-                    imports_by_path(edges),
-                )
-            ),
+            imports=FrozenOrderedDict(combined),
             importers=regrouped(
                 self.importers,
                 removed=old,
@@ -421,23 +421,23 @@ class Graph:
         packages: PackageGraph = NO_PACKAGES,
         configs: Configs = NO_CONFIGS,
     ) -> Graph:
+        by_file = group(
+            FrozenList((symbol.id.path, symbol) for symbol in symbols)
+        )
+        defines = FrozenOrderedDict.of(by_file)
+        by_source = group(FrozenList((edge.src, edge) for edge in edges))
+        uses = FrozenOrderedDict.of(by_source)
+        by_target = group(FrozenList((edge.dst, edge) for edge in edges))
+        users = FrozenOrderedDict.of(by_target)
         return cls(
             files=files,
             packages=packages,
             configs=configs,
             symbols=FrozenOrderedSet(symbols),
             by_id=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
-            defines=FrozenOrderedDict.of(
-                group(
-                    FrozenList((symbol.id.path, symbol) for symbol in symbols)
-                )
-            ),
-            uses=FrozenOrderedDict.of(
-                group(FrozenList((edge.src, edge) for edge in edges))
-            ),
-            users=FrozenOrderedDict.of(
-                group(FrozenList((edge.dst, edge) for edge in edges))
-            ),
+            defines=defines,
+            uses=uses,
+            users=users,
         )
 
 
@@ -452,7 +452,8 @@ def _inits(target: RepoPath) -> FrozenList[RepoPath]:
                 accumulate(directories, RepoPath.child, initial=ROOT), 1, None
             )
             inits = (directory.child(PACKAGE_INIT) for directory in enclosing)
-            return FrozenList(reversed(FrozenList(inits)))
+            backwards = reversed(FrozenList(inits))
+            return FrozenList(backwards)
         case _:
             return FrozenList()
 
@@ -461,7 +462,8 @@ def package_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
     def tracked(path: RepoPath) -> bool:
         return _tracked(tree, path=path)
 
-    return FrozenList(takewhile(tracked, _inits(target)))
+    input_takewhile = takewhile(tracked, _inits(target))
+    return FrozenList(input_takewhile)
 
 
 def probed_inits(target: RepoPath, *, tree: FileTree) -> FrozenList[RepoPath]:
@@ -588,8 +590,9 @@ def _reexports(imports: Iterable[FileImport], *, tree: FileTree) -> _Reexports:
         return delayed.get((row.target, row.member), ())
 
     def followed(row: FileImport) -> Iterator[tuple[SymbolId, FileImport]]:
+        unique_reads = FrozenOrderedSet(reads(row))
         accesses = _closure(
-            FrozenOrderedSet(reads(row)),
+            unique_reads,
             links=reads,
             allowed=bool,
         )
@@ -625,7 +628,10 @@ def import_graph(
     *,
     tree: FileTree,
 ) -> ImportGraph:
-    edges = FrozenList(import_edges(imports, tree=tree, files=tree_files(tree)))
+    input_import_edges = import_edges(
+        imports, tree=tree, files=tree_files(tree)
+    )
+    edges = FrozenList(input_import_edges)
     return resolved_imports(edges, bindings=imports, tree=tree)
 
 
@@ -708,9 +714,8 @@ def _by_path(
     tree: FileTree,
     graph: Graph,
 ) -> OrderedSet[Node]:
-    files = FrozenList(
-        files_of(_select(selection.files, tree=tree, graph=graph))
-    )
+    input_files_of = files_of(_select(selection.files, tree=tree, graph=graph))
+    files = FrozenList(input_files_of)
     return FrozenOrderedSet(
         setting
         for setting in settings_of(
@@ -768,7 +773,8 @@ def _step[K](
     allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[K]:
-    return FrozenOrderedSet(filter(allowed, _linked(frontier, links=links)))
+    matching_allowed = filter(allowed, _linked(frontier, links=links))
+    return FrozenOrderedSet(matching_allowed)
 
 
 def _closure[K](
@@ -778,7 +784,8 @@ def _closure[K](
     links: Callable[[K], Iterable[K]],
 ) -> OrderedSet[K]:
     def following(node: K) -> FrozenOrderedSet[K]:
-        return FrozenOrderedSet(filter(allowed, links(node)))
+        matching_allowed = filter(allowed, links(node))
+        return FrozenOrderedSet(matching_allowed)
 
     return FrozenOrderedSet(
         node for node, _ in reachable(starts, links=following)
@@ -905,8 +912,10 @@ def _files_within(
         case Under(directory=directory) if _own(directory, tree=tree):
             return _files_under(directory, tree=tree)
         case _:
+            input_files_of = files_of(_select(within, tree=tree, graph=graph))
+            items_files_of = FrozenList(input_files_of)
             return _listed(
-                FrozenList(files_of(_select(within, tree=tree, graph=graph))),
+                items_files_of,
                 key=_path,
             )
 
@@ -923,8 +932,12 @@ def _symbols_within(
         ):
             return _defined_under(directory, tree=tree, graph=graph)
         case _:
+            input_symbols_of = symbols_of(
+                _select(within, tree=tree, graph=graph)
+            )
+            items_symbols_of = FrozenList(input_symbols_of)
             return _listed(
-                FrozenList(symbols_of(_select(within, tree=tree, graph=graph))),
+                items_symbols_of,
                 key=_id,
             )
 
@@ -1139,8 +1152,11 @@ def _attached(
                 _select(of, tree=tree, graph=graph), tree=tree, graph=graph
             )
         case _:
+            input_symbols_of = symbols_of(
+                _select(selection.of, tree=tree, graph=graph)
+            )
             return _defined_in(
-                symbols_of(_select(selection.of, tree=tree, graph=graph)),
+                input_symbols_of,
                 tree=tree,
             )
 
@@ -1225,23 +1241,21 @@ def _traced(
     seeds = _select(step.of, tree=tree, graph=graph)
     match step:
         case Imports() | ImportedBy():
-            return FrozenOrderedSet(
-                _reach(
-                    walk,
-                    seeds=FrozenList(file.path for file in files_of(seeds)),
-                    within=_files_within(step.within, tree=tree, graph=graph),
-                    links=_file_links(step, graph=graph.files),
-                )
+            reach = _reach(
+                walk,
+                seeds=FrozenList(file.path for file in files_of(seeds)),
+                within=_files_within(step.within, tree=tree, graph=graph),
+                links=_file_links(step, graph=graph.files),
             )
+            return FrozenOrderedSet(reach)
         case _:
-            return FrozenOrderedSet(
-                _reach(
-                    walk,
-                    seeds=FrozenList(symbol.id for symbol in symbols_of(seeds)),
-                    within=_symbols_within(step.within, tree=tree, graph=graph),
-                    links=_symbol_links(step, graph=graph),
-                )
+            input_reach = _reach(
+                walk,
+                seeds=FrozenList(symbol.id for symbol in symbols_of(seeds)),
+                within=_symbols_within(step.within, tree=tree, graph=graph),
+                links=_symbol_links(step, graph=graph),
             )
+            return FrozenOrderedSet(input_reach)
 
 
 def _members_of(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
@@ -1291,9 +1305,10 @@ def _in_module(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
 
 
 def _follows(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
+    toplevels = _toplevels(graph.files.targets(symbol))
     return chain(
         _in_module(symbol, graph=graph),
-        _toplevels(graph.files.targets(symbol)),
+        toplevels,
     )
 
 
@@ -1501,8 +1516,9 @@ def _gathered(
                 for node in _select(part, tree=tree, graph=graph)
             )
         case Reached(of=of):
+            input_symbols_of = symbols_of(_select(of, tree=tree, graph=graph))
             return _reached_from(
-                symbols_of(_select(of, tree=tree, graph=graph)),
+                input_symbols_of,
                 tree=tree,
                 graph=graph,
             )
@@ -1583,9 +1599,9 @@ def select(
 ) -> FrozenOrderedSet[Node]:
     found = _select(selection, tree=tree, graph=graph)
     if len(found) == 1:
-        return FrozenOrderedSet(
-            _stored(next(iter(found)), tree=tree, graph=graph)
-        )
+        first = next(iter(found))
+        stored = _stored(first, tree=tree, graph=graph)
+        return FrozenOrderedSet(stored)
     tracked = files_of(found)
     files = (
         node
@@ -1594,4 +1610,5 @@ def select(
     )
     ids = FrozenOrderedSet(symbol.id for symbol in symbols_of(found))
     symbols = _stored_symbols(ids, graph=graph)
-    return FrozenOrderedSet(chain(files, symbols, settings_of(found)))
+    combined_files = chain(files, symbols, settings_of(found))
+    return FrozenOrderedSet(combined_files)

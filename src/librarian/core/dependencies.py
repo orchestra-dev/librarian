@@ -99,14 +99,16 @@ class Dependency:
     files: FrozenList[DistributionFile]
     environment: str
 
-    def mounted(self, path: str) -> str:
-        return SEPARATOR.join((DEPENDENCIES, self.name, path))
+    def mounted(self, path_text: str) -> str:
+        return SEPARATOR.join((DEPENDENCIES, self.name, path_text))
 
     def mounts(self) -> OrderedMapping[RepoPath, str]:
         return FrozenOrderedDict(
             (found, path)
-            for path in self.files
-            if isinstance(found := parse_path(self.mounted(path)), RepoPath)
+            for path, mounted in (
+                (path, self.mounted(path)) for path in self.files
+            )
+            if isinstance(found := parse_path(mounted), RepoPath)
         )
 
 
@@ -120,11 +122,11 @@ def _pin(source: Source, *, version: str) -> str | None:
             return None
 
 
-def _shipped(path: str) -> bool:
+def _shipped(file_name: str) -> bool:
     return not any(
         PurePosixPath(part).suffix in INSTALLER_WRITTEN
         or part in INSTALLER_WRITTEN
-        for part in PurePosixPath(path).parts
+        for part in PurePosixPath(file_name).parts
     )
 
 

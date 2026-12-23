@@ -2,6 +2,7 @@ from enum import Enum, StrEnum, auto
 from pathlib import PurePosixPath
 from typing import Final, final, override
 lazy from collections.abc import Iterator
+lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -150,8 +151,11 @@ def pytest_limitation(
 
 
 def uncontrolled(profile: ExecutionProfile) -> RequiresExecution | None:
-    if isinstance(profile, PytestProfile):
-        return pytest_limitation(profile, isolation=profile.isolation)
+    match profile:
+        case PytestProfile():
+            return pytest_limitation(profile, isolation=profile.isolation)
+        case _:
+            pass
     inputs = FrozenOrderedSet(
         name
         for name in InputEffect
@@ -258,3 +262,11 @@ def tree_run(
         isolation=Isolation.TRACKED_TREE,
         limitation=pytest_limitation(profile, isolation=Isolation.TRACKED_TREE),
     )
+
+
+@final
+@record
+class TreeSync:
+    root: Path
+    copied: int
+    removed: int

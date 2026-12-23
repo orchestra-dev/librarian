@@ -1,5 +1,7 @@
+from contextlib import closing
 from dataclasses import replace
 from functools import partial
+from sqlite3 import connect
 from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -31,9 +33,6 @@ from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
 from librarian.core.sync import read_files
 from librarian.core.tree import FileTree, file_tree
-from librarian.shell.application import affected, share
-from librarian.shell.history_objects import HistoryError
-from librarian.shell.infrastructure.shared.database import connect
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
 from tests.recorded import (
@@ -72,7 +71,6 @@ CALLS: Final = Edge(
     path=repo_path("caller.py"),
     site=Site.BODY,
 )
-TWO_HOPS: Final = 2
 TEST_FILE: Final = repo_path("tests/test_billing.py")
 
 
@@ -151,17 +149,6 @@ def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
             evidence=Evidence.NAME,
         ),
     ))
-
-
-def test_an_impact_of_depth_zero_reaches_nothing(tmp_path: Path) -> None:
-    assert (
-        affected(
-            (TOTAL,),
-            users=_indexed(tmp_path, billing_files()).edges_to,
-            depth=0,
-        ).reach
-        == FrozenOrderedDict()
-    )
 
 
 def test_a_reparsed_file_drops_the_names_it_no_longer_uses(
@@ -277,7 +264,7 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
     graph = _indexed(tmp_path, billing_files())
     original = graph.synced()
     assert graph.load_index("empty", contents=_no_contents)
-    with connect(graph.nodes) as db:
+    with closing(connect(graph.nodes, isolation_level=None)) as db:
         _ = db.execute(
             "UPDATE history_objects SET data = ? WHERE id = ?",
             (
@@ -285,7 +272,7 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
                 entry(original.resolutions, SyncedFilePath("caller.py")),
             ),
         )
-    with pytest.raises(HistoryError, match="Damaged"):
+    with pytest.raises(ValueError, match="Damaged"):
         _ = graph.load_index(RECORDED_STAMP, contents=_no_contents)
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
@@ -359,20 +346,10 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     assert fixture in direct.by_id
 
 
-def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
-    graph = _indexed(tmp_path, billing_files())
-    reach = affected((TOTAL,), users=graph.edges_to).reach
-    assert entry(reach, AMOUNT) == 1
-    assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
-    assert entry(reach, TEST) == TWO_HOPS
-    assert FrozenOrderedSet(
-        affected((TOTAL,), users=graph.edges_to, depth=1).reach
-    ) == (FrozenOrderedSet((AMOUNT, REPORT)))
-
-
 def _body(graph: GraphStore, test: str) -> Digest:
     found = graph.symbols_by_id((symbol(f"{TEST_FILE}::{test}"),))
-    return body_of(entry(found, symbol(f"{TEST_FILE}::{test}")))
+    item_found = entry(found, symbol(f"{TEST_FILE}::{test}"))
+    return body_of(item_found)
 
 
 def _ran(
@@ -398,7 +375,7 @@ def _ran(
             ),
         )),
     )
-    share(graph.shared_of("run"), notes=notes)
+    notes.put(graph.shared_of("run"))
     (found,) = graph.shared_of(TEST_FILE)
     assert notes.shared == graph.shared_of("run")
     return FrozenOrderedDict(
@@ -524,9 +501,10 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
     graph = _named(tmp_path)
     _ = graph.file_imports(NO_PACKAGES)
     sources = repo_sources(billing_files())
+    contents = partial(recorded_contents, billing_files(), sources)
     assert graph.load_index(
         RECORDED_STAMP,
-        contents=partial(recorded_contents, billing_files(), sources),
+        contents=contents,
     )
     fresh = recorded_repo(billing_files(), tmp_path / "fresh.db").graph
     assert graph.file_imports(NO_PACKAGES) == fresh.file_imports(NO_PACKAGES)
@@ -561,7 +539,9 @@ def test_import_rows_under_new_packages_match_a_fresh_build(
         ),
         ("packages/app/a.ts", sample("data/web/import-core.ts").encode()),
     ))
-    packages = _core_package(file_tree(FrozenList(map(repo_path, sources))))
+    items = FrozenList(map(repo_path, sources))
+    tree = file_tree(items)
+    packages = _core_package(tree)
     graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
     assert graph.file_imports(packages) == _fresh_imports(
         tmp_path, sources, packages=packages

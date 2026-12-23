@@ -93,10 +93,13 @@ def _about_names(*names: str | None) -> Digest:
 
 
 def about_run(name: CaseName | ModuleName) -> Digest:
-    if isinstance(name, CaseName):
-        return _about_names(
-            "case", str(name.test), name.case, name.body, name.module
-        )
+    match name:
+        case CaseName():
+            return _about_names(
+                "case", str(name.test), name.case, name.body, name.module
+            )
+        case _:
+            pass
     return _about_names("module", str(name.path), name.body)
 
 
@@ -136,32 +139,33 @@ def _run(
     yield from files
     yield closure, symbols
     yield opened, paths
-    if isinstance(name, CaseName):
-        data = raised(
-            CASE.render(
-                WireCaseRun(
-                    test=name.test,
-                    case=name.case,
-                    body=name.body,
-                    module=name.module,
-                    closure=closure,
-                    opened=opened,
-                    noted_at=noted_at,
+    match name:
+        case CaseName():
+            data = raised(
+                CASE.render(
+                    WireCaseRun(
+                        test=name.test,
+                        case=name.case,
+                        body=name.body,
+                        module=name.module,
+                        closure=closure,
+                        opened=opened,
+                        noted_at=noted_at,
+                    )
                 )
             )
-        )
-    else:
-        data = raised(
-            MODULE.render(
-                WireModuleRun(
-                    path=name.path,
-                    body=name.body,
-                    closure=closure,
-                    opened=opened,
-                    noted_at=noted_at,
+        case _:
+            data = raised(
+                MODULE.render(
+                    WireModuleRun(
+                        path=name.path,
+                        body=name.body,
+                        closure=closure,
+                        opened=opened,
+                        noted_at=noted_at,
+                    )
                 )
             )
-        )
     yield about_run(name), data
 
 
@@ -192,7 +196,8 @@ def fresh_lines(text: str, *, new: OrderedSet[str]) -> Iterator[str]:
     if not text or not added:
         yield from added
         return
-    seen = FrozenOrderedSet(map(_identity, text.splitlines()))
+    mapped_identity = map(_identity, text.splitlines())
+    seen = FrozenOrderedSet(mapped_identity)
     for line in added:
         if _identity(line) not in seen:
             yield line

@@ -1,0 +1,261 @@
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+from typing import Final
+
+import pytest
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core import units
+from librarian.core.declarations import AlwaysRuns
+from librarian.core.digests import blob_id
+from librarian.core.keys import GraphChanged, Snapshot
+from librarian.core.resync import Since, resync_paths
+from librarian.core.selection import tree_files
+from librarian.core.units import Unit
+from librarian.shell.application import affected
+from librarian.shell.history import Advance, History, RevisionInfo
+from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.interfaces.library import Keys
+from tests import billing_workspace
+from tests.billing_workspace import (
+    AMOUNT,
+    BODY_EDIT,
+    FILES,
+    PYPROJECT,
+    REPORT,
+    ROOT,
+    TEST_AMOUNT,
+    TOTAL,
+)
+from tests.examples import billing_files
+from tests.recorded import recorded_repo
+from tests.stores import FakeIndex, FakeWorktree
+from tests.support import (
+    PYTEST,
+    entry,
+    repo_path,
+    symbol,
+    unit_keys,
+    write_file,
+)
+
+MANDATORY: Final = f'[tool.librarian]\nalways = ["{TEST_AMOUNT}"]\n'
+
+
+OPTIONAL: Final = "[tool.librarian]\nalways = []\n"
+
+
+def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
+    tmp_path: Path,
+) -> None:
+    _, application = billing_workspace.billing()
+    original = replace(
+        application, graph=GraphStore.open(tmp_path / "graph.db")
+    )
+    before = Keys.opened(original)
+    assert isinstance(before, Keys)
+    contents = billing_workspace.billing_contents()
+    redirected = replace(
+        contents,
+        edges=FrozenList(
+            replace(edge, dst=AMOUNT)
+            if edge.src == REPORT and edge.dst == TOTAL
+            else edge
+            for edge in contents.edges
+        ),
+    )
+    edited = replace(
+        original, index=FakeIndex(stored=redirected, stamped="edited")
+    )
+    with edited.verification() as current:
+        changed = resync_paths(before.synced, after=current.synced)
+        assert changed == FrozenOrderedSet((REPORT.path,))
+        assert isinstance(changed, FrozenOrderedSet)
+        _ = original.refresh()
+        assert original.graph.synced() == before.synced
+        full = current.snapshot(None)
+        incremental = current.snapshot(
+            Since(session=before.session, changed=changed)
+        )
+    assert isinstance(full, Snapshot)
+    assert full == incremental
+    assert full.graph.uses.get(REPORT) != before.session.graph.uses.get(REPORT)
+    assert original.keys() == before.session
+    assert edited.keys() == GraphChanged()
+
+
+def test_an_edit_between_graph_refresh_and_keying_cannot_mix_file_versions(
+    tmp_path: Path,
+) -> None:
+    worktree, application = billing_workspace.billing()
+    found = replace(application, graph=GraphStore.open(tmp_path / "graph.db"))
+    with found.verification() as current:
+        billing_workspace.staged(worktree, BODY_EDIT)
+        assert current.snapshot(None) == GraphChanged()
+    refreshed = Keys.opened(found)
+    assert isinstance(refreshed, Keys)
+    assert refreshed.synced == found.graph.synced()
+
+
+def _project_keys(text: str) -> Keys:
+    fake_worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, text)))
+    )
+    librarian = billing_workspace.librarian(fake_worktree)
+    clean = Keys.opened(librarian)
+    assert isinstance(clean, Keys)
+    return clean
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    FrozenList(((MANDATORY, OPTIONAL), (OPTIONAL, MANDATORY))),
+)
+def test_verification_keeps_the_declared_reuse_of_the_digested_project(
+    before: str,
+    after: str,
+) -> None:
+    worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, before)))
+    )
+    found = billing_workspace.librarian(worktree)
+    baseline = Keys.opened(found)
+    assert isinstance(baseline, Keys)
+    worktree.after_digests = partial(worktree.write, PYPROJECT, after.encode())
+    with found.verification() as current:
+        snapshot = current.snapshot(None)
+    assert isinstance(snapshot, Snapshot)
+    assert snapshot.content(repo_path(PYPROJECT)) == blob_id(before.encode())
+    unit = Unit(
+        check=PYTEST,
+        subject=units.TestCase(
+            test=entry(snapshot.graph.by_id, TEST_AMOUNT), case=None
+        ),
+    )
+    item_unit_keys = entry(unit_keys((unit,), snapshot=snapshot), unit)
+    assert isinstance(item_unit_keys, AlwaysRuns) == (before == MANDATORY)
+    held = replace(baseline, session=snapshot)
+    assert held.analysis.explain((unit,)) == baseline.analysis.explain((unit,))
+    clean = _project_keys(after)
+    worktree.after_digests = None
+    refreshed = baseline.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session == clean.session
+
+
+def test_refresh_drops_the_settings_and_manifest_of_a_missing_project() -> None:
+    worktree = FakeWorktree(
+        ROOT,
+        FrozenOrderedDict((
+            *FILES.items(),
+            (PYPROJECT, '[project]\nname = "billing"\n'),
+        )),
+    )
+    baseline = Keys.opened(billing_workspace.librarian(worktree))
+    assert isinstance(baseline, Keys)
+    worktree.write(PYPROJECT, None)
+    refreshed = baseline.refreshed()
+    clean_tree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+    )
+    clean_tree.write(PYPROJECT, None)
+    clean = Keys.opened(billing_workspace.librarian(clean_tree))
+    assert isinstance(refreshed, Keys)
+    assert isinstance(clean, Keys)
+    assert refreshed.session == clean.session
+
+
+def test_an_untracked_pytest_config_cannot_change_verification_discovery() -> (
+    None
+):
+    worktree, found = billing_workspace.billing()
+    clean = Keys.opened(found)
+    assert isinstance(clean, Keys)
+    worktree.write("pytest.ini", b"[pytest]\npython_files = different_*.py\n")
+    refreshed = clean.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session == clean.session
+
+
+def test_verification_uses_the_pytest_settings_of_the_digested_config() -> None:
+    config = "pytest.ini"
+    before = "[pytest]\npython_files = other_*.py\n"
+    worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict((*FILES.items(), (config, before)))
+    )
+    found = billing_workspace.librarian(worktree)
+    worktree.after_digests = partial(worktree.write, config, b"[pytest]\n")
+    with found.verification() as current:
+        snapshot = current.snapshot(None)
+    assert isinstance(snapshot, Snapshot)
+    assert snapshot.content(repo_path(config)) == blob_id(before.encode())
+    test = next(
+        file
+        for file in tree_files(snapshot.tree)
+        if file.path == TEST_AMOUNT.path
+    )
+    assert not snapshot.collection.includes(test)
+    worktree.after_digests = None
+    assert found.keys() == GraphChanged()
+    refreshed = Keys.opened(found)
+    assert isinstance(refreshed, Keys)
+    assert refreshed.session.collection.includes(test)
+
+
+def test_revision_records_the_declarations_of_its_source(
+    tmp_path: Path,
+) -> None:
+    sources = FrozenOrderedDict((*FILES.items(), (PYPROJECT, MANDATORY)))
+    for path, source in sources.items():
+        write_file(tmp_path, path, source)
+    checkout = FakeWorktree(tmp_path, sources)
+    application = billing_workspace.librarian(checkout)
+    with application.verification() as current:
+        checkout.after_digests = partial(
+            checkout.write, PYPROJECT, OPTIONAL.encode()
+        )
+        snapshot = current.snapshot(None)
+    assert isinstance(snapshot, Snapshot)
+    opened = Keys(
+        session=snapshot,
+        synced=current.synced,
+        application=application,
+    )
+    with History.sqlite(tmp_path / "revisions.sqlite3") as history:
+        recorded = opened.record_revision(
+            history,
+            root=tmp_path,
+            advance=Advance(branch="main", expected=None),
+            info=RevisionInfo(author="Ada", message="first"),
+            context="python",
+        )
+        view = history.view(recorded, context="python")
+    assert view is not None
+    assert view.session.declarations.always == FrozenOrderedSet((TEST_AMOUNT,))
+
+
+TWO_HOPS: Final = 2
+
+
+def test_an_impact_of_depth_zero_reaches_nothing(tmp_path: Path) -> None:
+    indexed = recorded_repo(billing_files(), tmp_path / "graph.db").graph
+    assert (
+        affected(
+            (TOTAL,),
+            users=indexed.edges_to,
+            depth=0,
+        ).reach
+        == FrozenOrderedDict()
+    )
+
+
+def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
+    graph = recorded_repo(billing_files(), tmp_path / "graph.db").graph
+    reach = affected((TOTAL,), users=graph.edges_to).reach
+    assert entry(reach, AMOUNT) == 1
+    assert entry(reach, symbol("billing.py::Invoice.vat")) == TWO_HOPS
+    assert entry(reach, TEST_AMOUNT) == TWO_HOPS
+    assert FrozenOrderedSet(
+        affected((TOTAL,), users=graph.edges_to, depth=1).reach
+    ) == (FrozenOrderedSet((AMOUNT, REPORT)))

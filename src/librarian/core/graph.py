@@ -104,11 +104,12 @@ def edges_to(
         for use in names
         if use.src != symbol_id
     )
+    candidates = FrozenList(chain(scip, by_name))
     first = FrozenOrderedDict(
-        ((edge.src, edge.kind), edge)
-        for edge in reversed(FrozenList(chain(scip, by_name)))
+        ((edge.src, edge.kind), edge) for edge in reversed(candidates)
     )
-    return of_kinds(FrozenList(first.values()), kinds=kinds)
+    preferred = FrozenList(first.values())
+    return of_kinds(preferred, kinds=kinds)
 
 
 def name_edges(links: OrderedSequence[NameLink]) -> OrderedSequence[Edge]:
@@ -131,12 +132,11 @@ def edges_from_names(
     targets: OrderedSequence[Symbol],
     kinds: OrderedSequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
+    input_name_edges = name_edges(
+        FrozenList(NameLink(src=symbol_id, target=target) for target in targets)
+    )
     return of_kinds(
-        name_edges(
-            FrozenList(
-                NameLink(src=symbol_id, target=target) for target in targets
-            )
-        ),
+        input_name_edges,
         kinds=kinds,
     )
 
@@ -229,7 +229,8 @@ def _distance_first(hop: tuple[SymbolId, int]) -> tuple[int, SymbolId]:
 def nearest_first(
     reach: OrderedMapping[SymbolId, int],
 ) -> FrozenList[tuple[SymbolId, int]]:
-    return FrozenList(sorted(reach.items(), key=_distance_first))
+    ordered_items = sorted(reach.items(), key=_distance_first)
+    return FrozenList(ordered_items)
 
 
 def import_rows(
@@ -260,9 +261,8 @@ def file_imports(
         if use.target.path == use.path
     )
     external = (use for use in imports if use.target != str(use.owner.path))
-    return FrozenList(
-        sorted(
-            FrozenOrderedSet((*imported, *external)),
-            key=attrgetter("owner", "target", "deferred", "member"),
-        )
+    ordered = sorted(
+        FrozenOrderedSet((*imported, *external)),
+        key=attrgetter("owner", "target", "deferred", "member"),
     )
+    return FrozenList(ordered)

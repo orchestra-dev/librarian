@@ -302,14 +302,17 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
     if not guesses:
         return snapshot
+    uses = FrozenOrderedDict(_resolved(graph.uses))
+    users = FrozenOrderedDict(_resolved(graph.users))
+    new_graph = replace(
+        graph,
+        uses=uses,
+        users=users,
+    )
     return replace(
         snapshot,
         name_edges=snapshot.name_edges | guesses,
-        graph=replace(
-            graph,
-            uses=FrozenOrderedDict(_resolved(graph.uses)),
-            users=FrozenOrderedDict(_resolved(graph.users)),
-        ),
+        graph=new_graph,
     )
 
 

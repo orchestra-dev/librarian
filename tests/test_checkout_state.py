@@ -1,0 +1,88 @@
+from enum import Enum, auto
+from pathlib import Path, PurePosixPath
+from shutil import rmtree
+
+import pytest
+from pygit2 import Repository
+from std.collections import FrozenList
+
+from librarian.core.hermetic import Scratch, tree_run
+from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.trees import TrackedTree
+from tests import checkout_fixture
+from tests.support import add_worktree
+
+
+class Removal(Enum):
+    CHECKOUT = auto()
+    PRUNED = auto()
+
+
+def _remove_worktree(
+    repo: Path,
+    *,
+    checkout: Checkout,
+    removal: Removal,
+) -> None:
+    state = checkout.graph_database(None).parent
+    rmtree(checkout.root)
+    if removal is Removal.PRUNED:
+        Repository(repo).lookup_worktree("linked").prune()
+    else:
+        rmtree(state)
+    assert state.parent.exists() == (removal is Removal.CHECKOUT)
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("removal", FrozenList(Removal))
+def test_delayed_writers_cannot_restore_a_removed_worktree(
+    repo: Path,
+    removal: Removal,
+) -> None:
+    linked = repo / "linked"
+    add_worktree(repo, "linked", linked)
+    checkout = checkout_fixture.checkout(linked)
+    tree = TrackedTree.of(checkout.repository)
+    database = checkout.graph_database(None)
+    index = IndexFiles.beside(database, override=None, cache=repo / "cache")
+    _ = tree.synced()
+    assert not index.busy()
+    _remove_worktree(repo, checkout=checkout, removal=removal)
+    with pytest.raises(FileNotFoundError):
+        _ = checkout.graph_database(None)
+    with pytest.raises(FileNotFoundError):
+        _ = tree.synced()
+    with pytest.raises(FileNotFoundError):
+        _ = index.busy()
+    assert not database.parent.exists()
+    assert database.parent.parent.exists() == (removal is Removal.CHECKOUT)
+    assert not linked.exists()
+
+
+def test_explicit_state_paths_can_create_their_parents(repo: Path) -> None:
+    custom = repo / "elsewhere" / "db" / "graph.db"
+    override = repo / "other" / "nested" / "index.scip"
+    assert checkout_fixture.checkout(repo).graph_database(str(custom)) == custom
+    assert custom.parent.is_dir()
+    index = IndexFiles.beside(
+        custom, override=str(override), cache=repo / "cache"
+    )
+    assert not index.busy()
+    assert override.parent.is_dir()
+
+
+def test_a_tree_run_inside_the_git_dir_discovers_no_repository(
+    repo: Path,
+) -> None:
+    tree = TrackedTree.of(Repository(repo))
+    tree.root.mkdir(parents=True)
+    scratch = Scratch.within(PurePosixPath(tree.path / "runs/run"))
+    found = tree_run(
+        PurePosixPath(tree.root),
+        venv=PurePosixPath(tree.venv),
+        scratch=scratch,
+        plugins=None,
+    )
+    assert Checkout.at(tree.root, environment=found.environment) is None
+    assert Checkout.at(repo, environment=found.environment) is not None

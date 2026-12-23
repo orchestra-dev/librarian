@@ -186,8 +186,8 @@ RUST: Final = LanguageSpec(
 REGISTRY: Final = FrozenList((PYTHON, TYPESCRIPT, TSX, RUST))
 
 
-def spec_for(path: str) -> LanguageSpec | None:
-    suffix = PurePosixPath(path).suffix
+def spec_for(file_name: str) -> LanguageSpec | None:
+    suffix = PurePosixPath(file_name).suffix
     return next((spec for spec in REGISTRY if suffix in spec.extensions), None)
 
 

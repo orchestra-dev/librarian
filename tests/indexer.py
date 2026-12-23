@@ -1,0 +1,46 @@
+from pathlib import Path
+from typing import Final, final
+
+from std.record import record
+
+from librarian.core.indexers import NO_ENVIRONMENT, IndexPlan, PythonEnvironment
+
+
+def fixture_environment(
+    _root: Path,
+    /,
+    *,
+    plan: IndexPlan,
+) -> PythonEnvironment:
+    _ = plan
+    return NO_ENVIRONMENT
+
+
+@final
+@record
+class RecordedIndex:
+    data: bytes
+    prepare = staticmethod(fixture_environment)
+
+    def index(
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
+    ) -> None:
+        _ = output.write_bytes(self.data)
+
+    def index_dependency(
+        self,
+        _root: Path,
+        /,
+        *,
+        output: Path,
+        **_options: object,
+    ) -> None:
+        _ = output.write_bytes(self.data)
+
+
+EMPTY_INDEX: Final = RecordedIndex(data=b"")

@@ -1,4 +1,3 @@
-from asyncio import to_thread
 from enum import StrEnum, auto
 from pathlib import Path, PurePosixPath
 from typing import Final, final
@@ -6,8 +5,9 @@ from typing import Final, final
 from pygit2 import Signature, init_repository
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
+from std.files import ensured_directory, read, write
 from std.record import record
-from std.result import Ok, value
+from std.result import Ok, raised, value
 lazy from pygit2 import Repository
 lazy from std.collections import OrderedMapping
 
@@ -95,8 +95,8 @@ def baseline(
 
 @effect
 async def _write(path: Path, *, content: bytes) -> Ok[None]:
-    await to_thread(path.parent.mkdir, parents=True, exist_ok=True)
-    _ = await to_thread(path.write_bytes, content)
+    raised(await (path.parent >> ensured_directory))
+    raised(await (content >> write(bytes) >> path))
     return Ok(None)
 
 
@@ -104,18 +104,15 @@ def _commit(repository: Repository, *, scenario: Scenario) -> Commit:
     index = repository.index
     index.write()
     author = Signature("measurement", "measurement@example.invalid", 1, 0)
-    return Commit(
-        str(
-            repository.create_commit(
-                "HEAD",
-                author,
-                author,
-                str(scenario),
-                index.write_tree(),
-                [] if repository.head_is_unborn else [repository.head.target],
-            )
-        )
+    create_commit = repository.create_commit(
+        "HEAD",
+        author,
+        author,
+        str(scenario),
+        index.write_tree(),
+        [] if repository.head_is_unborn else [repository.head.target],
     )
+    return Commit(str(create_commit))
 
 
 def prepare(root: Path, *, sources: OrderedMapping[str, bytes]) -> Repository:
@@ -139,15 +136,17 @@ def _replacements(
     sources: OrderedMapping[str, bytes],
 ) -> OrderedMapping[str, bytes]:
     if scenario is Scenario.REVERT:
-        reverted = FrozenOrderedSet(map(_path, EDITS.values()))
+        mapped_path = map(_path, EDITS.values())
+        reverted = FrozenOrderedSet(mapped_path)
         return FrozenOrderedDict(
             (path, content)
             for path, content in sources.items()
             if path in reverted
         )
     if edit := EDITS.get(scenario):
+        original = raised((root / edit.path) >> read(bytes) > run)
         return FrozenOrderedDict((
-            (_path(edit), _changed((root / edit.path).read_bytes(), edit=edit)),
+            (_path(edit), _changed(original, edit=edit)),
         ))
     return FrozenOrderedDict()
 

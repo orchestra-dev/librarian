@@ -118,8 +118,11 @@ def _applies(edge: Requires) -> bool:
 
 def _evaluated(marker: str) -> bool:
     evaluated = _evaluate_marker(marker)
-    if isinstance(evaluated, Err):
-        raise LockMarkerError(marker) from evaluated.error
+    match evaluated:
+        case Err():
+            raise LockMarkerError(marker) from evaluated.error
+        case _:
+            pass
     return evaluated.value
 
 

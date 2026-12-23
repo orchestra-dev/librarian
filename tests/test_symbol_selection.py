@@ -96,8 +96,9 @@ def _edge(src: Symbol, dst: Symbol, kind: EdgeKind) -> Edge:
     return Edge(src=src.id, dst=dst.id, kind=kind, path=src.id.path)
 
 
+_IMPORTS: Final = import_graph(FrozenList(), tree=TREE)
 GRAPH: Final = Graph.of(
-    import_graph(FrozenList(), tree=TREE),
+    _IMPORTS,
     symbols=FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN)),
     edges=FrozenList((
         _edge(RUN, HELPER, EdgeKind.CALL),
@@ -145,8 +146,9 @@ def test_named_finds_a_method_in_a_package_module() -> None:
         )
     )
     method = _symbol("src/pkg/mod/__init__.py::Class.method")
+    imports = import_graph(FrozenList(), tree=tree)
     graph = Graph.of(
-        import_graph(FrozenList(), tree=tree),
+        imports,
         symbols=FrozenList((method,)),
         edges=FrozenList(),
     )
@@ -255,8 +257,9 @@ def test_a_closure_of_used_by_follows_edges_backwards() -> None:
 
 
 def _generated_graph(edges: Iterable[Edge]) -> Graph:
+    imports = import_graph(FrozenList(), tree=TREE)
     return Graph.of(
-        import_graph(FrozenList(), tree=TREE),
+        imports,
         symbols=SYMBOLS,
         edges=FrozenList(edges),
     )
@@ -265,14 +268,13 @@ def _generated_graph(edges: Iterable[Edge]) -> Graph:
 SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN))
 type SymbolStep = Uses | UsedBy
 STEPS: Final[OrderedSequence[type[SymbolStep]]] = FrozenList((Uses, UsedBy))
-RANDOM_GRAPHS: Final = strategies.lists(
-    strategies.builds(
-        _edge,
-        strategies.sampled_from(SYMBOLS),
-        strategies.sampled_from(SYMBOLS),
-        strategies.sampled_from(EdgeKind),
-    )
-).map(_generated_graph)
+RANDOM_EDGE: Final = strategies.builds(
+    _edge,
+    strategies.sampled_from(SYMBOLS),
+    strategies.sampled_from(SYMBOLS),
+    strategies.sampled_from(EdgeKind),
+)
+RANDOM_GRAPHS: Final = strategies.lists(RANDOM_EDGE).map(_generated_graph)
 
 
 def _of_symbols(symbols: OrderedSet[Node]) -> Selection:
@@ -305,9 +307,14 @@ def _repeated(
     return _repeated(grown, step, graph)
 
 
+_SEQUENCES: Final = strategies.lists(
+    strategies.sampled_from(SYMBOLS), min_size=1
+)
+
+
 @given(
     RANDOM_GRAPHS,
-    strategies.lists(strategies.sampled_from(SYMBOLS), min_size=1),
+    _SEQUENCES,
     strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
@@ -328,8 +335,9 @@ def test_a_closure_repeats_its_step_to_a_fixed_point(
 FILES: Final = FrozenList(
     node for node in TREE.nodes.values() if isinstance(node, File)
 )
+SECOND_IMPORTS: Final = import_graph(FrozenList(), tree=TREE)
 DEFINED: Final = Graph.of(
-    import_graph(FrozenList(), tree=TREE),
+    SECOND_IMPORTS,
     symbols=FrozenList(
         found
         for file in FILES
@@ -339,7 +347,10 @@ DEFINED: Final = Graph.of(
 )
 
 
-@given(strategies.lists(strategies.sampled_from(FILES)))
+SECOND_SEQUENCES: Final = strategies.lists(strategies.sampled_from(FILES))
+
+
+@given(SECOND_SEQUENCES)
 def test_defined_in_defines_gives_back_the_files(
     chosen: Iterable[File],
 ) -> None:
@@ -372,9 +383,10 @@ def test_a_refreshed_repo_selects_what_its_functions_call(
 
 
 def _unparsed(selection: Selection, *errors: str) -> Unparsed | None:
+    new_errors = FrozenOrderedSet(map(repo_path, errors))
     return unparsed_in(
         selection,
-        errors=FrozenOrderedSet(map(repo_path, errors)),
+        errors=new_errors,
         tree=TREE,
         graph=GRAPH,
     )

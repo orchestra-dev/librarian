@@ -21,9 +21,9 @@ from librarian.core.agents import (
 )
 from librarian.core.holds import AgentName
 from librarian.core.writes import Caller
-from librarian.shell.infrastructure.callers import CallerStore
 from librarian.shell.interfaces.mcp import TOOL_USE, AspectView, build_server
-from tests.fakes import FakeApplication, FakeWorktrees, call
+from tests.calls import call
+from tests.fakes import FakeApplication, FakeCallers, FakeWorktrees
 from tests.support import Answer, answer, call_tool
 
 TOTAL: Final = "billing.py::total"
@@ -75,13 +75,13 @@ REACHED: Final = FrozenList((
 
 
 def _server(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
     worktrees: FakeWorktrees,
     *,
     fallback: Committer | None = NAMED_A,
 ) -> MCPServer:
     return build_server(
-        callers, fallback=fallback, start=START, worktree=worktrees
+        mcp_callers, fallback=fallback, start=START, worktree=worktrees
     )
 
 
@@ -94,10 +94,10 @@ async def _call(server: MCPServer, name: str, **arguments: object) -> None:
 
 
 def test_every_tool_reaches_the_application_through_the_server(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     application = FakeApplication()
-    server = _server(callers, _at((START, application)))
+    server = _server(mcp_callers, _at((START, application)))
 
     async def scenario() -> None:
         for name, arguments in CALLS:
@@ -110,10 +110,10 @@ def test_every_tool_reaches_the_application_through_the_server(
 
 
 def test_a_read_without_an_aspect_is_refused_before_claiming(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     application = FakeApplication()
-    server = _server(callers, _at((START, application)))
+    server = _server(mcp_callers, _at((START, application)))
     reads = raised(Json.parse(f'[{{"symbol": "{TOTAL}"}}]'))
     with pytest.raises(ToolError, match="aspect"):
         run(_call(server, "claim", reads=reads))
@@ -125,9 +125,9 @@ def _meta(tool_use: str) -> RequestParamsMeta:
 
 
 def test_a_tool_acts_for_the_caller_its_hook_recorded(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
-    callers.record_caller(
+    mcp_callers.record_caller(
         Caller(
             tool_use=ToolUseId("toolu_1"),
             cwd=str(START),
@@ -136,7 +136,9 @@ def test_a_tool_acts_for_the_caller_its_hook_recorded(
     )
     application = FakeApplication()
     server = _server(
-        callers, _at((START, application)), fallback=Session(id=SessionId("s"))
+        mcp_callers,
+        _at((START, application)),
+        fallback=Session(id=SessionId("s")),
     )
 
     async def scenario() -> None:
@@ -152,18 +154,18 @@ def test_a_tool_acts_for_the_caller_its_hook_recorded(
 
 
 def test_a_recorded_caller_acts_in_the_worktree_holding_its_folder(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     lane = Caller(
         tool_use=ToolUseId("toolu_1"),
         cwd="/repo/wb/src",
         agent=Subagent(session=SessionId("s"), agent="x"),
     )
-    callers.record_caller(lane)
+    mcp_callers.record_caller(lane)
     application = FakeApplication()
     wb = FakeApplication()
     worktrees = _at((START, application), (Path(lane.cwd), wb))
-    server = _server(callers, worktrees, fallback=None)
+    server = _server(mcp_callers, worktrees, fallback=None)
 
     async def scenario() -> None:
         async with Client(server) as client:
@@ -198,9 +200,9 @@ def _outside(cwd: str) -> OutsideView:
 
 
 def test_outside_any_repository_every_tool_says_so(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
-    server = _server(callers, _at())
+    server = _server(mcp_callers, _at())
 
     async def scenario() -> None:
         async with Client(server) as client:
@@ -216,12 +218,12 @@ def test_outside_any_repository_every_tool_says_so(
 
 
 def test_a_caller_outside_any_repository_hears_its_own_folder(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
-    callers.record_caller(
+    mcp_callers.record_caller(
         Caller(tool_use=ToolUseId("toolu_1"), cwd="/elsewhere", agent=NAMED_A)
     )
-    server = _server(callers, _at())
+    server = _server(mcp_callers, _at())
 
     async def scenario() -> OutsideView:
         async with Client(server) as client:

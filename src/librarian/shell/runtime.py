@@ -1,5 +1,6 @@
 from asyncio import AbstractEventLoop, get_running_loop
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from typing import Final, Never, final, overload
 
 from std import runtime
@@ -41,7 +42,7 @@ class _Run:
                 with ThreadPoolExecutor(max_workers=1) as worker:
                     return worker.submit(_execute, found).result()
             case _:
-                return found > _terminal
+                return Context().run(_execute, found)
 
     __lt__ = _run
 

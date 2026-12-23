@@ -10,6 +10,7 @@ lazy from std.collections import OrderedSequence
 from librarian.core import units
 from librarian.core.keys import Version
 from librarian.core.observations import Synced
+from librarian.core.session_runs import CaseRun, Code, ModuleRun, SessionRuns
 from librarian.core.units import (
     Check,
     Composed,
@@ -20,18 +21,12 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
-from librarian.shell.application import (
-    CaseRun,
-    ModuleRun,
-    SessionRuns,
-    record_run,
-    recorded,
-)
+from librarian.shell.application import record_run, recorded
 from librarian.shell.infrastructure.notes.store import KINDS, sync
 from librarian.shell.interfaces.library import Keys
 from tests.program import RepoIndex, librarian_at, make_repo, write_index
 from tests.scip_fixtures import billing_index
-from tests.support import FakeCode, commit, entry, symbol
+from tests.support import commit, entry, symbol
 lazy from librarian.core.reaches import UnitKey
 
 RUNS: Final = "refs/notes/librarian-runs"
@@ -50,13 +45,13 @@ MUTMUT: Final = Check(
     reach=Composed(by=PYTEST),
 )
 IMPORTED: Final = FrozenList((
-    FakeCode(co_filename="billing.py", co_name="<module>", co_firstlineno=1),
-    FakeCode(co_filename=TEST_FILE, co_name="<module>", co_firstlineno=1),
+    Code(co_filename="billing.py", co_name="<module>", co_firstlineno=1),
+    Code(co_filename=TEST_FILE, co_name="<module>", co_firstlineno=1),
 ))
 RAN: Final = FrozenList((
-    FakeCode(co_filename="billing.py", co_name="total", co_firstlineno=6),
-    FakeCode(co_filename="billing.py", co_name="amount", co_firstlineno=15),
-    FakeCode(co_filename=TEST_FILE, co_name="test_amount", co_firstlineno=4),
+    Code(co_filename="billing.py", co_name="total", co_firstlineno=6),
+    Code(co_filename="billing.py", co_name="amount", co_firstlineno=15),
+    Code(co_filename=TEST_FILE, co_name="test_amount", co_firstlineno=4),
 ))
 
 SHARED_REMOTE: Final = "shared"
@@ -64,14 +59,14 @@ SHARED_REMOTE: Final = "shared"
 
 def _codes(
     repo: Path,
-    ran: OrderedSequence[FakeCode],
-) -> OrderedSequence[FakeCode]:
+    ran: OrderedSequence[Code],
+) -> OrderedSequence[Code]:
     return FrozenList(
         replace(code, co_filename=str(repo / code.co_filename)) for code in ran
     )
 
 
-def _record(repo: Path, ran: OrderedSequence[FakeCode] = RAN) -> None:
+def _record(repo: Path, ran: OrderedSequence[Code] = RAN) -> None:
     librarian = librarian_at(repo)
     found = recorded(
         librarian,

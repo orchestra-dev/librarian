@@ -55,12 +55,16 @@ class _Rules:
     def capture(cls, snapshot: Snapshot) -> _Rules:
         declared = snapshot.declarations
         collection = snapshot.collection
+        ordered_reads = sorted(declared.reads.items())
+        reads = FrozenList(ordered_reads)
+        ordered_settings = sorted(collection.settings.items())
+        settings = FrozenList(ordered_settings)
         return cls(
             data=declared.data,
-            reads=FrozenList(sorted(declared.reads.items())),
+            reads=reads,
             always=declared.always,
             products=declared.products,
-            settings=FrozenList(sorted(collection.settings.items())),
+            settings=settings,
             ignored=collection.ignored,
             ignored_globs=collection.ignored_globs,
         )
@@ -151,19 +155,23 @@ class Analysis:
         packages = package_graph(
             self.manifests, tree=tree, python_roots=collection.python_roots
         )
-        if isinstance(packages, DuplicatePackage):
-            raise HistoryError(reason=str(packages))
+        match packages:
+            case DuplicatePackage():
+                raise HistoryError(reason=str(packages))
+            case _:
+                pass
+        symbols = FrozenList(
+            chain.from_iterable(term.declarations for term in items)
+        )
+        combined = chain(
+            self.unbound,
+            chain.from_iterable(term.references for term in items),
+        )
+        edges = FrozenList(combined)
         graph = Graph.of(
             resolved_imports(self.imports, bindings=self.reexports, tree=tree),
-            symbols=FrozenList(
-                chain.from_iterable(term.declarations for term in items)
-            ),
-            edges=FrozenList(
-                chain(
-                    self.unbound,
-                    chain.from_iterable(term.references for term in items),
-                )
-            ),
+            symbols=symbols,
+            edges=edges,
             packages=packages,
             configs=self.configs.restore(),
         )
@@ -211,6 +219,10 @@ def project(
     terms = FrozenList(
         Object.encoded(term, codec=DEFINITION) for term in definitions(graph)
     )
+    ordered_files = sorted(session.files.items())
+    ordered_literals = sorted(session.literals.items())
+    ordered_uncertain_imports = sorted(session.uncertain_imports.items())
+    binding_order = attrgetter("owner", "target", "deferred", "member")
     analysis = Analysis(
         source=source,
         context=context,
@@ -218,13 +230,13 @@ def project(
         definitions=FrozenList(term.id for term in terms),
         plan=plan,
         paths=FrozenList(sorted(f.path for f in tree_files(session.tree))),
-        files=FrozenList(sorted(session.files.items())),
+        files=FrozenList(ordered_files),
         pins=session.pins,
         lock=session.lock,
         manifests=FrozenList(m for _, m in sorted(session.manifests.items())),
         syntax_errors=FrozenOrderedSet(sorted(session.syntax_errors)),
         indexed_sources=FrozenOrderedSet(sorted(session.indexed_sources)),
-        literals=FrozenList(sorted(session.literals.items())),
+        literals=FrozenList(ordered_literals),
         position_readers=FrozenOrderedSet(sorted(session.position_readers)),
         rules=_Rules.capture(session),
         configs=_Configuration.capture(graph.configs),
@@ -235,11 +247,11 @@ def project(
                 for owner in owners
             )
         ),
-        uncertain_imports=FrozenList(sorted(session.uncertain_imports.items())),
+        uncertain_imports=FrozenList(ordered_uncertain_imports),
         reexports=FrozenOrderedSet(
             sorted(
                 graph.files.reexports.bindings,
-                key=attrgetter("owner", "target", "deferred", "member"),
+                key=binding_order,
             )
         ),
         guesses=ordered_edges(session.name_edges),

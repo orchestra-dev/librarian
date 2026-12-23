@@ -1,4 +1,4 @@
-from asyncio import to_thread
+from functools import partial
 from pathlib import Path
 from shutil import copytree, ignore_patterns
 from sys import executable, stdout
@@ -8,6 +8,7 @@ lazy from collections.abc import Iterator
 
 from pygit2 import Oid, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -311,12 +312,13 @@ def _restore(repository: Repository, baseline: Oid) -> None:
 @effect
 async def _fixture(project: Path, root: Path) -> Ok[Scratch]:
     scratch = value(await scratch_at(root))
-    _ = await to_thread(
+    operation_copytree = partial(
         copytree,
         project / FIXTURE,
         scratch.tree,
         ignore=ignore_patterns("__pycache__", ".pytest_cache"),
     )
+    _ = await blocking.call(operation_copytree)
     return Ok(scratch)
 
 
@@ -553,9 +555,8 @@ def main(project: Path) -> int:
         )
         vat, mixed = _unsafe(_context(project, root / "unsafe"))
         audited = _audited(_context(project, root / "audited"))
-        steps = FrozenOrderedDict(
-            _protected(_context(project, root / "protected"))
-        )
+        protected = _protected(_context(project, root / "protected"))
+        steps = FrozenOrderedDict(protected)
     valid = _unsafe_detected(vat, mixed) and audited and _expected(steps)
     _ = stdout.write(f"Correctness checks {'passed' if valid else 'failed'}\n")
     return 0 if valid else 1

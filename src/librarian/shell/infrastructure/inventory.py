@@ -22,12 +22,15 @@ DOCUMENT: Final = Json(InventoryDocument, preserve_type=False)
 
 def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:
     found = path >> read(DOCUMENT) > run
-    if isinstance(found, Err):
-        return (
-            InventoryStatus.MISSING
-            if isinstance(found.error, FileNotFoundError)
-            else InventoryStatus.UNREADABLE
-        )
+    match found:
+        case Err():
+            return (
+                InventoryStatus.MISSING
+                if isinstance(found.error, FileNotFoundError)
+                else InventoryStatus.UNREADABLE
+            )
+        case _:
+            pass
     return found.value.inventory
 
 

@@ -63,10 +63,9 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 lazy from librarian.core.units import Check, Subject, Unit
 
-SCRIPT_LANGUAGES: Final = FrozenOrderedSet((
-    Language.TYPESCRIPT,
-    Language.JAVASCRIPT,
-))
+SCRIPT_LANGUAGES: Final = FrozenOrderedSet(
+    language for language in Language if language.script
+)
 
 
 class ReuseScope(StrEnum):
@@ -139,10 +138,13 @@ def index_evidence(
         refused := unindexed(index, planned=commands, last=built)
     ):
         return refused
-    if isinstance(built, IndexMeta) and (
-        problem := _built_index_problem(built, snapshot=snapshot)
-    ):
-        return problem
+    match built:
+        case IndexMeta() if problem := _built_index_problem(
+            built, snapshot=snapshot
+        ):
+            return problem
+        case _:
+            pass
     match index:
         case Indexed(commands=commands) if commands:
             return index
@@ -203,6 +205,7 @@ def _source(
         for edge in snapshot.graph.uses.get(definition.id, ())
     )
     covered = _covered(file.path, snapshot=snapshot, analysis=analysis)
+    name = str(file.path)
     return SourceEvidence(
         file=file,
         definitions=definitions,
@@ -210,7 +213,7 @@ def _source(
         imports=snapshot.graph.files.imported(file.path) if covered else None,
         search_roots=FrozenOrderedSet(
             search_roots(
-                str(file.path),
+                name,
                 layout=snapshot.graph.files.modules,
                 python_roots=snapshot.graph.packages.python_roots,
             )
@@ -228,6 +231,7 @@ def _sources(
     analysis: Analysis,
 ) -> Iterator[tuple[RepoPath, SourceEvidence]]:
     guesses = group((edge.src.path, edge) for edge in snapshot.name_edges)
+    empty = FrozenOrderedSet[Edge]()
     yield from (
         (
             path,
@@ -235,7 +239,7 @@ def _sources(
                 file,
                 snapshot=snapshot,
                 analysis=analysis,
-                guesses=guesses.get(path, FrozenOrderedSet()),
+                guesses=guesses.get(path, empty),
             ),
         )
         for path in paths
@@ -286,11 +290,8 @@ def _reads(plan: ReadPlan) -> FrozenList[Read | Lookup] | Unkeyable:
         ),
         None,
     )
-    return (
-        refused
-        or next(iter(plan.declared.values()), None)
-        or FrozenList(plan.reads())
-    )
+    declared = iter(plan.declared.values())
+    return refused or next(declared, None) or FrozenList(plan.reads())
 
 
 def _scope(subject: Subject) -> ReuseScope:
@@ -543,12 +544,15 @@ def restrictions(
         if unit not in blocked
         and isinstance(keyed.plan.found.get(unit), FrozenList)
     )
+    support = (
+        (unit, _support_paths(unit, plan=keyed.plan)) for unit in candidates
+    )
     return (
         keyed.plan.declared
         | blocked
         | FrozenOrderedDict(
             (unit, AlwaysRuns(limits=limits))
-            for unit in candidates
+            for unit, paths in support
             if (
                 limits := _limits(
                     unit,
@@ -556,7 +560,7 @@ def restrictions(
                     enforced=enforced,
                     cargo=None,
                     coverage=_coverage(
-                        _support_paths(unit, plan=keyed.plan),
+                        paths,
                         snapshot=snapshot,
                         analysis=analysis,
                     ),

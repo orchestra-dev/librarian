@@ -1,5 +1,4 @@
 import sys
-from asyncio import to_thread
 from os import environ
 from pathlib import Path
 from typing import Final, final
@@ -9,6 +8,7 @@ from pygit2 import Signature, init_repository
 from std.codec.protobuf import fields
 from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
+from std.files import ensured_directory, read, write
 from std.result import Ok, raised, value
 
 from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
@@ -80,8 +80,9 @@ def _committed(root: Path) -> None:
 @effect
 async def _copy(root: Path, sources: OrderedMapping[str, bytes]) -> Ok[None]:
     for name, content in sources.items():
-        await to_thread((root / name).parent.mkdir, parents=True, exist_ok=True)
-        _ = await to_thread((root / name).write_bytes, content)
+        path = root / name
+        raised(await (path.parent >> ensured_directory))
+        raised(await (content >> write(bytes) >> path))
     return Ok(None)
 
 
@@ -97,7 +98,7 @@ def _record(repo: Path, *, scratch: Path) -> None:
         installs=indexer_cache(environ),
         venv=scratch / "venv",
     ).index(root, plan=chosen, output=output)
-    index = output.read_bytes()
+    index = raised(output >> read(bytes) > run)
     indexers = FrozenList(_tools(index))
     if not chosen.commands or len(chosen.commands) != len(indexers):
         raise IncompleteRecordingError(repo.name)

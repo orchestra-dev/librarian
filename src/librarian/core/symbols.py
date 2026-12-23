@@ -510,8 +510,10 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
     *earlier, last = definitions
     if not earlier:
         return last
-    signature = _joined(FrozenList(map(signature_of, definitions)))
-    body = _joined(FrozenList(map(body_of, definitions)))
+    items = FrozenList(map(signature_of, definitions))
+    signature = _joined(items)
+    selected_items = FrozenList(map(body_of, definitions))
+    body = _joined(selected_items)
     match last:
         case Function() | Class() | Constant():
             return replace(
@@ -576,18 +578,17 @@ def parsed_source(
         initializers=FrozenList(_initializers(found, root=root, spec=spec)),
     )
     symbols = keyed((*found.symbols, toplevel))
+    bound = _bound(
+        symbols,
+        binds=_bindings_of(
+            root, symbols=symbols, toplevel=toplevel.id, spec=spec
+        ),
+    )
     return ParsedSource(
         path=path,
         spec=spec,
         root=root,
-        symbols=FrozenOrderedDict.of(
-            _bound(
-                symbols,
-                binds=_bindings_of(
-                    root, symbols=symbols, toplevel=toplevel.id, spec=spec
-                ),
-            )
-        ),
+        symbols=FrozenOrderedDict.of(bound),
     )
 
 
@@ -694,7 +695,8 @@ def _bindings_of(
 ) -> OrderedMapping[SymbolId, Digest]:
     imports = _imports(root, spec=spec)
     names = _imported_names(imports, spec=spec)
-    declared = declarations(FrozenList(symbols.values()))
+    items_values = FrozenList(symbols.values())
+    declared = declarations(items_values)
     used = group(
         FrozenList(
             (_owner(node, declared=declared, toplevel=toplevel), binding)

@@ -37,9 +37,8 @@ def test_extracts_functions_classes_and_methods() -> None:
             "billing.py::<toplevel>",
         )
     )
-    assert scope_of(
-        entry(found, symbol("billing.py::Invoice.amount"))
-    ) == symbol("billing.py::Invoice")
+    item_found = entry(found, symbol("billing.py::Invoice.amount"))
+    assert scope_of(item_found) == symbol("billing.py::Invoice")
     total = entry(found, symbol("billing.py::total"))
     assert isinstance(total, Function)
     assert total.parent is None
@@ -179,8 +178,10 @@ impl Foo {
 JOIN: Final = 'def join(sep: str = " ") -> str:\n    return sep\n'
 
 
-def changed(path: str, *, old: str, new: str) -> FrozenList[Change]:
-    return proposed(repo_path(path), old=old.encode(), new=new.encode()).changes
+def changed(path_text: str, *, old: str, new: str) -> FrozenList[Change]:
+    return proposed(
+        repo_path(path_text), old=old.encode(), new=new.encode()
+    ).changes
 
 
 def test_a_getter_edit_with_a_setter_is_a_body_change() -> None:
@@ -200,8 +201,9 @@ def test_an_overload_stub_edit_is_a_signature_change() -> None:
 
 
 def test_same_named_definitions_span_all_of_them() -> None:
+    extracted = extract(repo_path("p.py"), source=SAME_NAMED.encode())
     found = entry(
-        extract(repo_path("p.py"), source=SAME_NAMED.encode()),
+        extracted,
         symbol("p.py::C.x"),
     )
     assert isinstance(found, Function)

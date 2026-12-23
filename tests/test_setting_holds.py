@@ -61,19 +61,20 @@ INTENT: Final = Stated(text="tidy")
 
 
 def _settings(text: str) -> SettingDigests:
-    return config_settings(
-        read_config(repo_path(PYPROJECT), text=text), content=Digest("whole")
-    )
+    config = read_config(repo_path(PYPROJECT), text=text)
+    return config_settings(config, content=Digest("whole"))
 
 
 def _graph(text: str) -> Graph:
+    imports = import_graph(FrozenList(), tree=TREE)
+    configs = Configs.of(
+        FrozenOrderedDict(((repo_path(PYPROJECT), _settings(text)),))
+    )
     return Graph.of(
-        import_graph(FrozenList(), tree=TREE),
+        imports,
         symbols=FrozenList(),
         edges=FrozenList(),
-        configs=Configs.of(
-            FrozenOrderedDict(((repo_path(PYPROJECT), _settings(text)),))
-        ),
+        configs=configs,
     )
 
 
@@ -139,18 +140,18 @@ def _conflicts(mine: Claim, theirs: Claim) -> FrozenList[str]:
     hold = Hold(
         id=HoldId(1), claim=theirs, fingerprint=Key("held"), base=Commit("b")
     )
-    return FrozenList(
-        map(
-            describe,
-            conflicts(
-                mine,
-                subjects=claim_subjects(mine, tree=TREE, graph=GRAPH),
-                holds=FrozenOrderedDict((
-                    (hold, claim_subjects(theirs, tree=TREE, graph=GRAPH)),
-                )),
-            ),
-        )
+    input_conflicts = conflicts(
+        mine,
+        subjects=claim_subjects(mine, tree=TREE, graph=GRAPH),
+        holds=FrozenOrderedDict((
+            (hold, claim_subjects(theirs, tree=TREE, graph=GRAPH)),
+        )),
     )
+    mapped_describe = map(
+        describe,
+        input_conflicts,
+    )
+    return FrozenList(mapped_describe)
 
 
 def test_a_config_symbol_id_names_a_setting_by_its_key_path() -> None:

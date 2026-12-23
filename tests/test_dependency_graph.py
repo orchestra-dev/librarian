@@ -21,6 +21,12 @@ from librarian.core.dependency_graph import (
     dependency_graph,
 )
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
+from librarian.core.explanations import (
+    CheckExplanation,
+    explained,
+    explaining,
+    support_changes,
+)
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -52,9 +58,7 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
-from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config, read_declarations
-from tests.fakes import FakeApplication
 from tests.support import PINS, entry, repo_path, symbol, written
 lazy from librarian.core.explanations import ReferenceChanges
 
@@ -86,22 +90,29 @@ def _snapshot(
     files = FrozenOrderedDict(
         (repo_path(path), written(text)) for path, text in sources.items()
     )
+    settings = (
+        (path, digest, entry(sources, str(path)))
+        for path, digest in files.items()
+        if str(path) in {PROJECT, CHECKS, LOCK}
+    )
+    values = (
+        (path, digest, read_config(path, text=text))
+        for path, digest, text in settings
+    )
     configs = Configs.of(
         FrozenOrderedDict(
             (
                 path,
                 config_settings(
-                    read_config(path, text=entry(sources, str(path))),
+                    value,
                     content=digest.content,
                 ),
             )
-            for path, digest in files.items()
-            if str(path) in {PROJECT, CHECKS, LOCK}
+            for path, digest, value in values
         )
     )
-    declarations = read_declarations(
-        read_config(repo_path(PROJECT), text=entry(sources, PROJECT))
-    )
+    config = read_config(repo_path(PROJECT), text=entry(sources, PROJECT))
+    declarations = read_declarations(config)
     assert isinstance(declarations, Declarations)
     return Snapshot(
         tree=tree,
@@ -169,14 +180,16 @@ def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() ->
     text = entry(TEST_SOURCES, PROJECT) + "[project]\nname = 'shop'\n"
     sources = TEST_SOURCES | FrozenOrderedDict(((PROJECT, text),))
     plan = detected(FrozenList(sources), project="shop")
+    pins = replace(
+        PINS,
+        index=Indexed.by(plan.commands),
+        indexers=indexer_pins(plan.commands),
+    )
+    indexed_sources = FrozenOrderedSet(map(repo_path, (TESTS, SOURCE)))
     snapshot = replace(
         _snapshot(sources),
-        pins=replace(
-            PINS,
-            index=Indexed.by(plan.commands),
-            indexers=indexer_pins(plan.commands),
-        ),
-        indexed_sources=FrozenOrderedSet(map(repo_path, (TESTS, SOURCE))),
+        pins=pins,
+        indexed_sources=indexed_sources,
     )
     unit = _case(snapshot)
     graph = dependency_graph((unit,), snapshot=snapshot)
@@ -483,14 +496,20 @@ def _redirect(
     before: Snapshot,
     after: Snapshot,
 ) -> ReferenceChanges:
-    old = Keys.opened(FakeApplication(snapshot=before))
-    new = Keys.opened(FakeApplication(snapshot=after))
-    assert isinstance(old, Keys)
-    assert isinstance(new, Keys)
-    (comparison,) = old.analysis.compare(new, units=(unit,))
-    assert comparison.changes is not None
-    assert not comparison.changes.reads
-    (redirect,) = comparison.changes.references.values()
+    def explanation(snapshot: Snapshot) -> CheckExplanation:
+        plan = explaining((unit,), snapshot=snapshot)
+        results = explained(
+            plan,
+            noted=FrozenOrderedDict(),
+            rejected=FrozenOrderedSet(),
+            blocked=FrozenOrderedDict(),
+        )
+        return entry(results, unit)
+
+    changes = support_changes(explanation(before), explanation(after))
+    assert changes is not None
+    assert not changes.reads
+    (redirect,) = changes.references.values()
     return redirect
 
 

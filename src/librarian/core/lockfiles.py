@@ -96,9 +96,8 @@ class FileLocks:
 
     @property
     def whole(self) -> FrozenOrderedSet[LockedKey]:
-        return self.module | FrozenOrderedSet(
-            chain.from_iterable(self.used.values())
-        )
+        flattened_values = chain.from_iterable(self.used.values())
+        return self.module | FrozenOrderedSet(flattened_values)
 
     def of(self, symbol: SymbolId) -> FrozenOrderedSet[LockedKey]:
         return self.module | self.used.get(symbol, NO_KEYS)
@@ -185,8 +184,8 @@ def distribution_name(text: str) -> PackageName:
     return PackageName(SEPARATORS.sub("-", text).lower())
 
 
-def _recorded(path: str) -> str | None:
-    match PurePosixPath(path).parts:
+def _recorded(file_name: str) -> str | None:
+    match PurePosixPath(file_name).parts:
         case [name] if PurePosixPath(name).suffix in MODULE_SUFFIXES:
             module, _, _ = name.partition(".")
             return module
@@ -220,15 +219,14 @@ def pytest_plugins(
 
 
 def module_distributions(distributions: Iterable[Distribution]) -> Modules:
-    return FrozenOrderedDict.of(
-        group(
-            FrozenList(
-                (module, distribution_name(distribution.name))
-                for distribution in distributions
-                for module in _provided(distribution)
-            )
+    grouped = group(
+        FrozenList(
+            (module, distribution_name(distribution.name))
+            for distribution in distributions
+            for module in _provided(distribution)
         )
     )
+    return FrozenOrderedDict.of(grouped)
 
 
 def _entry(parent: Named, *, name: str) -> KeyPath:
@@ -316,12 +314,11 @@ class _Lock:
             KeyPath(parts=FrozenList(under.parts[:depth]))
             for depth in range(len(under.parts))
         )
-        return FrozenList(
-            chain(
-                (key for key in above if key in self.keys),
-                self.below.get(under, ()),
-            )
+        combined = chain(
+            (key for key in above if key in self.keys),
+            self.below.get(under, ()),
         )
+        return FrozenList(combined)
 
 
 def _under(path: RepoPath, *, lock: RepoPath) -> bool:
@@ -357,15 +354,10 @@ def _package(item: Item) -> KeyPath:
 def _requires(
     keys: SettingDigests,
 ) -> FrozenOrderedDict[KeyPath, FrozenOrderedSet[KeyPath]]:
-    return FrozenOrderedDict.of(
-        group(
-            FrozenList(
-                found
-                for key in keys
-                if (found := _required_by(key)) is not None
-            )
-        )
+    pairs = FrozenList(
+        found for key in keys if (found := _required_by(key)) is not None
     )
+    return FrozenOrderedDict.of(group(pairs))
 
 
 def _reach(
@@ -400,20 +392,20 @@ def _lock(
     ecosystem: Ecosystem,
     keys: SettingDigests,
 ) -> _Lock:
+    transitive = _transitive(_requires(keys))
+    grouped = group(
+        FrozenList(
+            (KeyPath(parts=FrozenList(key.parts[:depth])), key)
+            for key in keys
+            for depth in range(min(len(key.parts), ENTRY_DEPTH) + 1)
+        )
+    )
     return _Lock(
         path=path,
         ecosystem=ecosystem,
         keys=keys,
-        requires=FrozenOrderedDict(_transitive(_requires(keys))),
-        below=FrozenOrderedDict.of(
-            group(
-                FrozenList(
-                    (KeyPath(parts=FrozenList(key.parts[:depth])), key)
-                    for key in keys
-                    for depth in range(min(len(key.parts), ENTRY_DEPTH) + 1)
-                )
-            )
-        ),
+        requires=FrozenOrderedDict(transitive),
+        below=FrozenOrderedDict.of(grouped),
     )
 
 
@@ -471,10 +463,7 @@ def _used(
     by_symbol = FrozenList(
         (symbol, keys) for users, keys in keyed for symbol in _symbols(users)
     )
-    return FrozenOrderedDict.of(
-        group(
-            FrozenList(
-                (symbol, key) for symbol, keys in by_symbol for key in keys
-            )
-        )
+    grouped = group(
+        FrozenList((symbol, key) for symbol, keys in by_symbol for key in keys)
     )
+    return FrozenOrderedDict.of(grouped)

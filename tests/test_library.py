@@ -52,7 +52,7 @@ from librarian.core.selection import (
     Uses,
     import_graph,
 )
-from librarian.core.settings import KeyPath, config_settings, key_path
+from librarian.core.settings import KeyPath, key_path
 from librarian.core.symbols import extract
 from librarian.core.tree import (
     Directory,
@@ -89,8 +89,8 @@ from librarian.shell.interfaces.library import (
     mutations,
     verification_map,
 )
-from librarian.shell.manifests import read_config
-from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
+from tests.calls import call
+from tests.fakes import UNTRACKED, FakeApplication, FakeOpener
 from tests.support import (
     PINS,
     entry,
@@ -100,6 +100,7 @@ from tests.support import (
     regular,
     repo_path,
     symbol,
+    toml_settings,
     tracked_file,
 )
 lazy from librarian.core.selection import Selection
@@ -289,6 +290,18 @@ def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
     assert application.log.calls == OPENING
 
 
+def test_an_unspecified_environment_uses_the_same_default_as_an_omitted_one() -> (
+    None
+):
+    opener = FakeOpener(application=None)
+    _ = Keys.at(ROOT, open_application=opener)
+    _ = Keys.at(ROOT, environment=None, open_application=opener)
+    default, unspecified = opener.opened
+    _, inherited = default.arguments
+    assert inherited is not None
+    assert unspecified == default
+
+
 def test_keys_at_uses_an_explicit_empty_environment() -> None:
     opener = FakeOpener(application=None)
     _ = Keys.at(
@@ -427,24 +440,24 @@ def _configured(ignored: str) -> Keys:
         ),
         ("uv.lock", '[[package]]\nname = "b"\nversion = "1"\n'),
     ))
-    tree = file_tree(FrozenList(map(repo_path, (*texts, "a.py", "b.py"))))
+    items = FrozenList(map(repo_path, (*texts, "a.py", "b.py")))
+    tree = file_tree(items)
     snapshot = _defined()
+    imports = import_graph(FrozenList(), tree=tree)
+    configs = Configs.of(
+        FrozenOrderedDict(
+            (
+                repo_path(path),
+                toml_settings(text),
+            )
+            for path, text in texts.items()
+        )
+    )
     graph = Graph.of(
-        import_graph(FrozenList(), tree=tree),
+        imports,
         symbols=FrozenList(snapshot.graph.symbols),
         edges=FrozenList(),
-        configs=Configs.of(
-            FrozenOrderedDict(
-                (
-                    repo_path(path),
-                    config_settings(
-                        read_config(repo_path(path), text=text),
-                        content=Digest(text),
-                    ),
-                )
-                for path, text in texts.items()
-            )
-        ),
+        configs=configs,
     )
     digests = FrozenOrderedDict((
         *snapshot.files.items(),

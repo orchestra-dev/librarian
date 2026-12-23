@@ -21,7 +21,7 @@ from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import RepoPath, parse_path
-from librarian.shell.file_reads import paths_absent
+from librarian.shell.file_reads import absolute, paths_absent
 from librarian.shell.interfaces.recording import collected_symbol
 from librarian.shell.pytest_audit_trail import (
     AUDIT_INPUTS,
@@ -112,7 +112,7 @@ def _framework(frame: FrameType) -> bool:
 
 @catching(OSError, ValueError, RuntimeError)
 def _path(target: str, *, root: Path) -> RepoPath | None:
-    path = Path(target).absolute()
+    path = absolute(Path(target))
     if not path.is_relative_to(root):
         return None
     relative = path.relative_to(root)
@@ -153,7 +153,9 @@ class _Audit:
         self.scope = ContextVar[SymbolId | None]("librarian_test", default=None)
         self.active = True
         self.probed = False
-        outer, _ = next(reversed(FrozenList(walk_stack(None))))
+        items_walk_stack = FrozenList(walk_stack(None))
+        backwards = reversed(items_walk_stack)
+        outer, _ = next(backwards)
         self.owner = id(outer)
         self.foreign_reads = False
         self.inputs = _inputs(trail, session=session)
@@ -312,7 +314,8 @@ def pytest_load_initial_conftests(
     session = environ.get(SESSION)
     if trail and session:
         root = early_config.invocation_params.dir
-        audit = _Audit(root, trail=Path(trail).absolute(), session=session)
+        new_trail = absolute(Path(trail))
+        audit = _Audit(root, trail=new_trail, session=session)
         _ = early_config.stash.setdefault(AUDIT, audit)
         if early_config.rootpath != root:
             audit.gap(AuditGap.UNSUPPORTED_RUN)

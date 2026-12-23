@@ -174,12 +174,12 @@ class Report:
             (done.scope, done.outcome) for done in self.completed
         )
         for item in self.pending:
-            if (
-                item.key is None
-                or after.get(item.scope) != item
-                or isinstance(item.unit.subject, TestCase | NamedTest | Mutant)
-            ):
-                continue
+            match item.unit.subject:
+                case TestCase() | NamedTest() | Mutant():
+                    continue
+                case _:
+                    if item.key is None or after.get(item.scope) != item:
+                        continue
             if result := outcomes.get(item.scope):
                 yield item.key, Observed(outcome=result, commit=commit)
 

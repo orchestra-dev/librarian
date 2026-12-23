@@ -32,13 +32,14 @@ SEGMENTS: Final = strategies.text(
     ),
     min_size=1,
 ).filter(_is_segment)
-NAMES: Final = strategies.text(
-    strategies.one_of(
-        strategies.just(":"),
-        strategies.characters(
-            exclude_characters=".", exclude_categories=SURROGATES
-        ),
+_ONE_OF: Final = strategies.one_of(
+    strategies.just(":"),
+    strategies.characters(
+        exclude_characters=".", exclude_categories=SURROGATES
     ),
+)
+NAMES: Final = strategies.text(
+    _ONE_OF,
     min_size=1,
 )
 IDS: Final = Json(WireId, preserve_type=False)

@@ -1,6 +1,6 @@
-from asyncio import to_thread
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from importlib.resources import as_file, files
 from os import fspath
 from pathlib import Path, PurePosixPath
@@ -8,12 +8,12 @@ from shlex import split
 from shutil import copyfile
 from stat import S_ISLNK, S_ISREG, S_IXUSR
 from subprocess import CalledProcessError, SubprocessError
-from typing import Final, assert_never, final
+from typing import Final, Never, assert_never, final
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from os import stat_result
 
 from pygit2 import IndexEntry, Repository
-from std import effect
+from std import blocking, effect
 from std.codec import Json
 from std.collections import (
     FrozenList,
@@ -25,7 +25,7 @@ from std.collections import (
 from std.effect import collected
 from std.files import read, unlinked, write
 from std.record import record, stateful
-from std.result import Err, Ok, catching, raised, value
+from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedSequence
 
 from librarian.core.dependencies import dependencies
@@ -39,6 +39,7 @@ from librarian.core.hermetic import (
     PytestResult,
     Scratch,
     TreeRun,
+    TreeSync,
     Unrunnable,
     pytest_limitation,
     tree_run,
@@ -117,14 +118,6 @@ class Placed:
     stamp: str
 
 
-@final
-@record
-class TreeSync:
-    root: Path
-    copied: int
-    removed: int
-
-
 type Manifest = FrozenList[Placed]
 MANIFEST: Final = Json(Manifest, preserve_type=False)
 
@@ -161,20 +154,22 @@ def _tracked(repository: Repository) -> OrderedSet[str]:
 
 @effect.catching(FileNotFoundError)
 async def _written(source: Path, *, staging: Path, found: stat_result) -> None:
-    _ = await to_thread(copyfile, source, staging, follow_symlinks=False)
+    _ = await blocking.call(
+        partial(copyfile, source, staging, follow_symlinks=False)
+    )
     if S_ISLNK(found.st_mode):
         return
     mode = EXECUTABLE if found.st_mode & S_IXUSR else REGULAR
-    await to_thread(staging.chmod, mode)
+    _ = await blocking.call(partial(staging.chmod, mode))
 
 
 @effect.effect
 async def _discard(path: Path) -> Ok[None]:
-    result = await (path >> unlinked)
-    if isinstance(result, Err) and not isinstance(
-        result.error, FileNotFoundError
-    ):
-        raise result.error
+    match await (path >> unlinked):
+        case Err(error) if not isinstance(error, FileNotFoundError):
+            raise error
+        case _:
+            pass
     return Ok(None)
 
 
@@ -185,28 +180,33 @@ async def _placed(
     target: Path,
     staging: Path,
     found: stat_result,
-) -> Ok[Path | None]:
+) -> Result[Path | None, Never]:
     value(await _discard(staging))
-    written = await _written(source, staging=staging, found=found)
-    if isinstance(written, Err):
-        value(await _discard(target))
-        return Ok(None)
+    match await _written(source, staging=staging, found=found):
+        case Err():
+            value(await _discard(target))
+            return Ok(None)
+        case _:
+            pass
     value(await directories_below(staging.parent, target.parent))
-    return Ok(await to_thread(staging.replace, target))
+    return await blocking.call(partial(staging.replace, target))
 
 
 @effect.catching(OSError)
 async def _empty(folder: Path) -> None:
-    await to_thread(folder.rmdir)
+    _ = await blocking.call(folder.rmdir)
 
 
 @effect.effect
-async def _removed(root: Path, *, paths: Iterable[str]) -> Ok[None]:
-    for path in paths:
+async def _removed(root: Path, *, path_names: Iterable[str]) -> Ok[None]:
+    for path in path_names:
         value(await _discard(root / path))
         for parent in PurePosixPath(path).parents[:-1]:
-            if isinstance(await _empty(root / parent), Err):
-                break
+            match await _empty(root / parent):
+                case Err():
+                    break
+                case _:
+                    pass
     return Ok(None)
 
 
@@ -219,7 +219,7 @@ def _scratch(folder: Path) -> Scratch:
 
 
 @effect.effect
-async def _projected(root: Path) -> Ok[OrderedSequence[str]]:
+async def _projected(root: Path) -> Result[OrderedSequence[str], Never]:
     walk = root.walk
 
     def listing() -> OrderedSequence[str]:
@@ -229,14 +229,17 @@ async def _projected(root: Path) -> Ok[OrderedSequence[str]]:
             for name in names
         )
 
-    return Ok(await to_thread(listing))
+    return await blocking.call(listing)
 
 
 def _matches(root: Path, *, snapshot: Snapshot) -> bool:
     listed = value(_projected(root) > run)
     paths = parse_paths(listed)
-    if isinstance(paths, InvalidPath):
-        return False
+    match paths:
+        case InvalidPath():
+            return False
+        case _:
+            pass
     expected = snapshot.project_files
     return (
         len(listed) == len(expected)
@@ -246,13 +249,16 @@ def _matches(root: Path, *, snapshot: Snapshot) -> bool:
 
 @effect.catching(OSError)
 async def _link(python: Path) -> Path:
-    return await to_thread(python.readlink)
+    return value(await blocking.call(python.readlink))
 
 
 def _python_homes(python: Path) -> Iterator[str]:
     yield str(resolved(python).parent.parent)
-    if isinstance(linked := (_link(python) > run), Ok):
-        yield str((python.parent / linked.value).parent.parent)
+    match linked := (_link(python) > run):
+        case Ok():
+            yield str((python.parent / linked.value).parent.parent)
+        case _:
+            pass
 
 
 def _runtime_mounts(found: TreeRun, *, python: Path) -> Iterator[str]:
@@ -289,7 +295,7 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
         str(found.root),
         "--",
     ))
-    probe = catching(OSError, SubprocessError)(start)(
+    match catching(OSError, SubprocessError)(start)(
         Process(
             arguments=FrozenList((
                 *prefix,
@@ -304,9 +310,11 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
             output=ProcessOutput.SILENT,
             inherit=Inherit.NONE,
         )
-    )
-    if isinstance(probe, Err):
-        return found
+    ):
+        case Err():
+            return found
+        case _:
+            pass
     return replace(
         found,
         command=FrozenList((*prefix, *found.command)),
@@ -341,10 +349,193 @@ def _executed(
 
 @final
 @stateful
+class _Projection:
+    owner: TrackedTree
+
+    @property
+    def _manifest(self) -> Path:
+        return self.owner.path / "tree.json"
+
+    def known(self) -> OrderedMapping[str, str]:
+        match self._manifest >> read(MANIFEST) > run:
+            case Ok(placed):
+                return FrozenOrderedDict(
+                    (str(each.path), each.stamp) for each in placed
+                )
+            case _:
+                return FrozenOrderedDict()
+
+    def _recorded(self, placed: OrderedMapping[str, str]) -> None:
+        entries = FrozenList(
+            Placed(path=PurePosixPath(path), stamp=stamp)
+            for path, stamp in placed.items()
+        )
+        raised(
+            Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
+            > run
+        )
+
+    def _current(self) -> OrderedMapping[str, stat_result]:
+        workdir = Path(self.owner.repository.workdir)
+        return FrozenOrderedDict(
+            (path, found)
+            for path, found in lstat_all(
+                workdir, _tracked(self.owner.repository)
+            ).items()
+            if _copyable(found)
+        )
+
+    @effect.effect
+    async def _copied(
+        self,
+        path_text: str,
+        *,
+        workdir: Path,
+        found: stat_result,
+    ) -> Ok[Placed | None]:
+        placed = await _placed(
+            workdir / path_text,
+            target=self.owner.root / path_text,
+            staging=self.owner.path / "staging",
+            found=found,
+        )
+        return Ok(
+            Placed(path=PurePosixPath(path_text), stamp=file_stamp(found))
+            if value(placed) is not None
+            else None
+        )
+
+    def synced(
+        self,
+        snapshot: Snapshot | None,
+        *,
+        known: OrderedMapping[str, str],
+    ) -> TreeSync | EnvironmentFailed:
+        if not known:
+            remove_tree(self.owner.root, mode=Removal.BEST_EFFORT)
+        ensure_directory(self.owner.root)
+        current = self._current()
+        gone = FrozenList(path for path in known if path not in current)
+        if gone:
+            value(_removed(self.owner.root, path_names=gone) > run)
+        workdir = Path(self.owner.repository.workdir)
+        copied = value(
+            collected(
+                (
+                    self._copied(path, workdir=workdir, found=found)
+                    for path, found in current.items()
+                    if known.get(path) != file_stamp(found)
+                ),
+                at_once=1,
+            )
+            > run
+        )
+        changed = FrozenList(each for each in copied if each is not None)
+        kept = FrozenOrderedDict(
+            (path, stamp) for path, stamp in known.items() if path in current
+        )
+        placed = kept | FrozenOrderedDict(
+            (str(each.path), each.stamp) for each in changed
+        )
+        if snapshot is None and (gone or changed or not known):
+            self._recorded(placed)
+        if failed := self._prepare(
+            _environment_inputs(placed), snapshot=snapshot
+        ):
+            return failed
+        return TreeSync(
+            root=self.owner.root, copied=len(changed), removed=len(gone)
+        )
+
+    def _prepare(
+        self,
+        inputs: bytes | None,
+        *,
+        snapshot: Snapshot | None,
+    ) -> EnvironmentFailed | None:
+        marker = self.owner.venv / ".librarian-inputs"
+        if snapshot is None and (
+            inputs is None or read_optional(marker) == inputs
+        ):
+            return None
+        value(_discard(marker) > run)
+        if snapshot is not None and not _matches(
+            self.owner.root, snapshot=snapshot
+        ):
+            return EnvironmentFailed(
+                command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
+            )
+        match catching(OSError, SubprocessError)(self.owner.start)(
+            Process(
+                arguments=SYNC_COMMAND,
+                cwd=self.owner.root,
+                environment=uv_environment(self.owner.venv),
+                output=ProcessOutput.CAPTURE,
+                inherit=Inherit.TOOLCHAIN,
+            )
+        ):
+            case Err():
+                return EnvironmentFailed(command=SYNC_COMMAND)
+            case _:
+                pass
+        if snapshot is not None:
+            return self._validated(snapshot)
+        if inputs is not None:
+            raised(inputs >> write(bytes, mode="replace") >> marker > run)
+        return None
+
+    def _validated(self, snapshot: Snapshot) -> EnvironmentFailed | None:
+        if not _matches(self.owner.root, snapshot=snapshot):
+            return EnvironmentFailed(
+                command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
+            )
+        interpreter = snapshot.pins.interpreter
+        if interpreter is not None and self.owner.interpreter() != interpreter:
+            return EnvironmentFailed(
+                command=SYNC_COMMAND,
+                reason=PreparationFailure.INTERPRETER_CHANGED,
+            )
+        if LOCKFILE in snapshot.files and not self._dependencies_match(
+            snapshot
+        ):
+            return EnvironmentFailed(
+                command=SYNC_COMMAND,
+                reason=PreparationFailure.DEPENDENCIES_CHANGED,
+            )
+        return None
+
+    def _dependencies_match(self, snapshot: Snapshot) -> bool:
+        config = read_lock(read_optional(self.owner.root / UV_LOCK))
+        lock = ProjectLock.of(config, versions=snapshot.lock)
+        packages = self.owner.installed()
+        if lock.refused(packages) is not None:
+            return False
+        expected = FrozenOrderedDict(
+            (path, digest.content)
+            for path, digest in snapshot.files.items()
+            if DEPENDENCIES in path.parts[:1]
+        )
+        shipped = dependencies(lock.sources, installed=packages)
+        return (
+            FrozenOrderedDict(
+                item
+                for dependency in shipped
+                for item in mounted_digests(dependency)
+            )
+            == expected
+        )
+
+
+@final
+@stateful
 class TrackedTree:
     repository: Repository
     path: Path
     start: Start = start_process
+
+    @property
+    def _projection(self) -> _Projection:
+        return _Projection(owner=self)
 
     @classmethod
     def of(cls, repository: Repository) -> TrackedTree:
@@ -387,190 +578,24 @@ class TrackedTree:
             interpreter_of(printed.value) if isinstance(printed, Ok) else None
         )
 
-    @property
-    def _manifest(self) -> Path:
-        return self.path / "tree.json"
-
-    def _known(self) -> OrderedMapping[str, str]:
-        match self._manifest >> read(MANIFEST) > run:
-            case Ok(placed):
-                return FrozenOrderedDict(
-                    (str(each.path), each.stamp) for each in placed
-                )
-            case _:
-                return FrozenOrderedDict()
-
-    def _recorded(self, placed: OrderedMapping[str, str]) -> None:
-        entries = FrozenList(
-            Placed(path=PurePosixPath(path), stamp=stamp)
-            for path, stamp in placed.items()
-        )
-        raised(
-            Ok(entries) >> write(MANIFEST, mode="replace") >> self._manifest
-            > run
-        )
-
-    def _current(self) -> OrderedMapping[str, stat_result]:
-        workdir = Path(self.repository.workdir)
-        return FrozenOrderedDict(
-            (path, found)
-            for path, found in lstat_all(
-                workdir, _tracked(self.repository)
-            ).items()
-            if _copyable(found)
-        )
-
-    @effect.effect
-    async def _copied(
-        self,
-        path: str,
-        *,
-        workdir: Path,
-        found: stat_result,
-    ) -> Ok[Placed | None]:
-        placed = await _placed(
-            workdir / path,
-            target=self.root / path,
-            staging=self.path / "staging",
-            found=found,
-        )
-        return Ok(
-            Placed(path=PurePosixPath(path), stamp=file_stamp(found))
-            if value(placed) is not None
-            else None
-        )
-
-    def _synced(
-        self,
-        snapshot: Snapshot | None,
-        *,
-        known: OrderedMapping[str, str],
-    ) -> TreeSync | EnvironmentFailed:
-        if not known:
-            remove_tree(self.root, mode=Removal.BEST_EFFORT)
-        ensure_directory(self.root)
-        current = self._current()
-        gone = FrozenList(path for path in known if path not in current)
-        if gone:
-            value(_removed(self.root, paths=gone) > run)
-        workdir = Path(self.repository.workdir)
-        copied = value(
-            collected(
-                (
-                    self._copied(path, workdir=workdir, found=found)
-                    for path, found in current.items()
-                    if known.get(path) != file_stamp(found)
-                ),
-                at_once=1,
-            )
-            > run
-        )
-        changed = FrozenList(each for each in copied if each is not None)
-        kept = FrozenOrderedDict(
-            (path, stamp) for path, stamp in known.items() if path in current
-        )
-        placed = kept | FrozenOrderedDict(
-            (str(each.path), each.stamp) for each in changed
-        )
-        if snapshot is None and (gone or changed or not known):
-            self._recorded(placed)
-        if failed := self._prepare(
-            _environment_inputs(placed), snapshot=snapshot
-        ):
-            return failed
-        return TreeSync(root=self.root, copied=len(changed), removed=len(gone))
-
     def _ensure_state(self) -> None:
+        git_dir = resolved(Path(self.repository.path))
         worktree_state(
             Path(self.repository.workdir),
-            git_dir=resolved(Path(self.repository.path)),
+            git_dir=git_dir,
             path=self.path,
         )
 
     def synced(self) -> TreeSync | EnvironmentFailed:
         self._ensure_state()
         with waiting(self.path / "tree.lock"):
-            return self._synced(None, known=self._known())
+            return self._projection.synced(None, known=self._projection.known())
 
     @contextmanager
     def indexing(self) -> Generator[TreeSync | EnvironmentFailed]:
         self._ensure_state()
         with waiting(self.path / "tree.lock"):
-            yield self._synced(None, known=FrozenOrderedDict())
-
-    def _prepare(
-        self,
-        inputs: bytes | None,
-        *,
-        snapshot: Snapshot | None,
-    ) -> EnvironmentFailed | None:
-        marker = self.venv / ".librarian-inputs"
-        if snapshot is None and (
-            inputs is None or read_optional(marker) == inputs
-        ):
-            return None
-        value(_discard(marker) > run)
-        if snapshot is not None and not _matches(self.root, snapshot=snapshot):
-            return EnvironmentFailed(
-                command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
-            )
-        synced = catching(OSError, SubprocessError)(self.start)(
-            Process(
-                arguments=SYNC_COMMAND,
-                cwd=self.root,
-                environment=uv_environment(self.venv),
-                output=ProcessOutput.CAPTURE,
-                inherit=Inherit.TOOLCHAIN,
-            )
-        )
-        if isinstance(synced, Err):
-            return EnvironmentFailed(command=SYNC_COMMAND)
-        if snapshot is not None:
-            return self._validated(snapshot)
-        if inputs is not None:
-            raised(inputs >> write(bytes, mode="replace") >> marker > run)
-        return None
-
-    def _validated(self, snapshot: Snapshot) -> EnvironmentFailed | None:
-        if not _matches(self.root, snapshot=snapshot):
-            return EnvironmentFailed(
-                command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
-            )
-        interpreter = snapshot.pins.interpreter
-        if interpreter is not None and self.interpreter() != interpreter:
-            return EnvironmentFailed(
-                command=SYNC_COMMAND,
-                reason=PreparationFailure.INTERPRETER_CHANGED,
-            )
-        if LOCKFILE in snapshot.files and not self._dependencies_match(
-            snapshot
-        ):
-            return EnvironmentFailed(
-                command=SYNC_COMMAND,
-                reason=PreparationFailure.DEPENDENCIES_CHANGED,
-            )
-        return None
-
-    def _dependencies_match(self, snapshot: Snapshot) -> bool:
-        config = read_lock(read_optional(self.root / UV_LOCK))
-        lock = ProjectLock.of(config, versions=snapshot.lock)
-        packages = self.installed()
-        if lock.refused(packages) is not None:
-            return False
-        expected = FrozenOrderedDict(
-            (path, digest.content)
-            for path, digest in snapshot.files.items()
-            if DEPENDENCIES in path.parts[:1]
-        )
-        shipped = dependencies(lock.sources, installed=packages)
-        return (
-            FrozenOrderedDict(
-                item
-                for dependency in shipped
-                for item in mounted_digests(dependency)
-            )
-            == expected
-        )
+            yield self._projection.synced(None, known=FrozenOrderedDict())
 
     @contextmanager
     def _private(self) -> Generator[TrackedTree]:
@@ -598,7 +623,9 @@ class TrackedTree:
         plugins: Path,
         profile: PytestProfile,
     ) -> TreeRun | Unrunnable:
-        match ready := self._synced(snapshot, known=FrozenOrderedDict()):
+        match ready := self._projection.synced(
+            snapshot, known=FrozenOrderedDict()
+        ):
             case TreeSync():
                 pass
             case EnvironmentFailed() as failed:
@@ -627,6 +654,9 @@ class TrackedTree:
         profile: PytestProfile,
     ) -> PytestResult | Unrunnable:
         with self.run(snapshot, profile=profile) as found:
-            if isinstance(found, EnvironmentFailed):
-                return found
+            match found:
+                case EnvironmentFailed():
+                    return found
+                case _:
+                    pass
             return _executed(found, arguments=arguments, start=self.start)

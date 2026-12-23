@@ -130,12 +130,14 @@ def recorded(files: RecordingFiles) -> Recorded:
     loaded = files.metadata >> read(RECORDING) > run
     sources = sources_of(files.repo)
     name = files.repo.name
-    if (
-        isinstance(loaded, Err)
-        or loaded.value.repo != repo_digest(sources)
-        or loaded.value.plan != recording_plan(sources, project=name)
-    ):
-        raise StaleRecordingError(name)
+    match loaded:
+        case Err():
+            raise StaleRecordingError(name)
+        case _:
+            if loaded.value.repo != repo_digest(
+                sources
+            ) or loaded.value.plan != recording_plan(sources, project=name):
+                raise StaleRecordingError(name)
     return Recorded(
         index=files.index.read_bytes(),
         commands=loaded.value.plan.commands,

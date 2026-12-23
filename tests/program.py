@@ -21,7 +21,9 @@ from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles, unwrapped
 from librarian.shell.interfaces.rebuild.command import main
-from tests.fakes import EMPTY_INDEX, CallLog, configured
+from tests.calls import CallLog
+from tests.fakes import configured
+from tests.indexer import EMPTY_INDEX
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import TESTS, stage
 lazy from librarian.core.symbols import SymbolId
@@ -109,18 +111,19 @@ def write_index(repo: Path, data: bytes) -> None:
     assert isinstance(index, IndexFiles)
     staging = index.store.path.with_suffix(".tmp")
     _ = staging.write_bytes(data)
+    decoded = unwrapped(decode_index(data))
+    input_indexable = indexable(decoded)
+    meta = index_meta(
+        None,
+        commands=FrozenList(),
+        sources=found.checkout.contents(input_indexable),
+        data=data,
+    )
     _ = index.store.publish(
         staging,
         identity=content_digest(data),
         dependencies=FrozenList(),
-        meta=index_meta(
-            None,
-            commands=FrozenList(),
-            sources=found.checkout.contents(
-                indexable(unwrapped(decode_index(data)))
-            ),
-            data=data,
-        ),
+        meta=meta,
     )
 
 

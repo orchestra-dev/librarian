@@ -12,7 +12,6 @@ from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated
 from librarian.core.notices import Notice
-from librarian.shell.infrastructure.callers import CallerStore
 from librarian.shell.interfaces.mcp import (
     CLAIM,
     DEPENDENCIES,
@@ -35,7 +34,8 @@ from librarian.shell.interfaces.mcp import (
     build_server,
     impact_view,
 )
-from tests.fakes import FakeApplication, FakeWorktrees, call
+from tests.calls import call
+from tests.fakes import FakeApplication, FakeCallers, FakeWorktrees
 from tests.support import repo_path, symbol
 lazy from librarian.core.agents import Committer
 
@@ -66,12 +66,12 @@ NO_TERMS: Final = Terms(
 
 def _tools(
     application: FakeApplication,
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
     *,
     fallback: Committer | None,
 ) -> Tools:
     return Tools(
-        callers=callers,
+        callers=mcp_callers,
         fallback=fallback,
         start=START,
         worktree=FakeWorktrees(
@@ -86,10 +86,10 @@ def _answered[T](found: T | OutsideRepository) -> T:
 
 
 def test_server_names_itself_and_describes_every_tool(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     server = build_server(
-        callers, fallback=NAMED_A, start=START, worktree=FakeWorktrees()
+        mcp_callers, fallback=NAMED_A, start=START, worktree=FakeWorktrees()
     )
     listed = run(server.list_tools())
     assert server.name == "librarian"
@@ -99,29 +99,28 @@ def test_server_names_itself_and_describes_every_tool(
     )
 
 
-def test_tools_without_an_agent_refuse(callers: CallerStore) -> None:
+def test_tools_without_an_agent_refuse(mcp_callers: FakeCallers) -> None:
     application = FakeApplication()
     with pytest.raises(MissingAgentError, match=NO_AGENT):
-        _ = _tools(application, callers, fallback=None).renew()
+        _ = _tools(application, mcp_callers, fallback=None).renew()
     assert not application.log.calls
 
 
 def test_a_claim_resolves_its_writes_and_reads_then_claims(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     billing, caller = Module(path=TOTAL.path), Module(path=REPORT.path)
     application = FakeApplication(
         targets=FrozenOrderedDict(((TOTAL, billing), (REPORT, caller)))
     )
-    view = _answered(
-        _tools(application, callers, fallback=NAMED_A).claim(
-            FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),)),
-            reads=FrozenList((
-                AspectItem(symbol=str(REPORT), aspect=Aspect.SIGNATURE),
-            )),
-            intent="fsum",
-        )
+    claim = _tools(application, mcp_callers, fallback=NAMED_A).claim(
+        FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),)),
+        reads=FrozenList((
+            AspectItem(symbol=str(REPORT), aspect=Aspect.SIGNATURE),
+        )),
+        intent="fsum",
     )
+    view = _answered(claim)
     assert view.get("ok")
     assert application.log.calls == FrozenList((
         call("resolve", FrozenList((TOTAL, REPORT))),
@@ -142,23 +141,20 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims(
 
 
 def test_an_unresolved_claim_is_refused_without_claiming(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     application = FakeApplication(targets=UnknownSymbol(symbol=TOTAL))
-    view = _answered(
-        _tools(application, callers, fallback=NAMED_A).claim(
-            reads=FrozenList((
-                AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),
-            ))
-        )
+    claim = _tools(application, mcp_callers, fallback=NAMED_A).claim(
+        reads=FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),))
     )
+    view = _answered(claim)
     assert view.get("error") == str(UnknownSymbol(symbol=TOTAL))
     assert [found.method for found in application.log.calls] == ["resolve"]
 
 
-def test_explicit_agent_overrides_the_default(callers: CallerStore) -> None:
+def test_explicit_agent_overrides_the_default(mcp_callers: FakeCallers) -> None:
     application = FakeApplication(count=1)
-    tools = _tools(application, callers, fallback=NAMED_A)
+    tools = _tools(application, mcp_callers, fallback=NAMED_A)
     assert _answered(tools.claim(intent="fsum", agent="b")).get("ok")
     assert tools.renew(agent="b") == FrozenOrderedDict((("renewed", 1),))
     assert tools.release(
@@ -176,20 +172,22 @@ def test_explicit_agent_overrides_the_default(callers: CallerStore) -> None:
 
 
 def test_a_named_claim_records_the_callers_session(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     application = FakeApplication()
-    tools = _tools(application, callers, fallback=Session(id=SessionId("s")))
+    tools = _tools(
+        application, mcp_callers, fallback=Session(id=SessionId("s"))
+    )
     assert _answered(tools.claim(intent="fsum", agent="b")).get("ok")
     assert call("claim", Named(name=B, session=SessionId("s")), NO_TERMS) in (
         application.log.calls
     )
 
 
-def test_who_owns_asks_for_the_symbol(callers: CallerStore) -> None:
+def test_who_owns_asks_for_the_symbol(mcp_callers: FakeCallers) -> None:
     application = FakeApplication()
     assert (
-        _tools(application, callers, fallback=NAMED_A).who_owns(str(TOTAL))
+        _tools(application, mcp_callers, fallback=NAMED_A).who_owns(str(TOTAL))
         == FrozenList()
     )
     assert application.log.calls == FrozenList((
@@ -198,10 +196,10 @@ def test_who_owns_asks_for_the_symbol(callers: CallerStore) -> None:
     ))
 
 
-def test_who_owns_takes_a_file_path(callers: CallerStore) -> None:
+def test_who_owns_takes_a_file_path(mcp_callers: FakeCallers) -> None:
     application = FakeApplication()
     assert (
-        _tools(application, callers, fallback=NAMED_A).who_owns(
+        _tools(application, mcp_callers, fallback=NAMED_A).who_owns(
             "/repo/billing.py"
         )
         == FrozenList()
@@ -213,10 +211,10 @@ def test_who_owns_takes_a_file_path(callers: CallerStore) -> None:
 
 
 def test_who_owns_refuses_a_bad_argument_with_the_expected_form(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     application = FakeApplication()
-    found = _tools(application, callers, fallback=NAMED_A).who_owns(
+    found = _tools(application, mcp_callers, fallback=NAMED_A).who_owns(
         "billing.py::a..b"
     )
     assert found == FrozenOrderedDict((
@@ -228,22 +226,24 @@ def test_who_owns_refuses_a_bad_argument_with_the_expected_form(
     assert [logged.method for logged in application.log.calls] == ["relative"]
 
 
-def test_notices_are_read_for_the_named_agent(callers: CallerStore) -> None:
+def test_notices_are_read_for_the_named_agent(mcp_callers: FakeCallers) -> None:
     posted = FrozenList((
         Notice(id=1, hold=HoldId(2), agent=B, message="HEAD moved to abc."),
     ))
     application = FakeApplication(posted=posted)
-    assert _tools(application, callers, fallback=NAMED_A).notices(
+    assert _tools(application, mcp_callers, fallback=NAMED_A).notices(
         agent="b"
     ) == FrozenList(("HEAD moved to abc.",))
     assert application.log.calls == FrozenList((call("notices", B),))
 
 
-def test_symbols_are_listed_for_the_relative_path(callers: CallerStore) -> None:
+def test_symbols_are_listed_for_the_relative_path(
+    mcp_callers: FakeCallers,
+) -> None:
     application = FakeApplication()
     assert (
-        _tools(application, callers, fallback=NAMED_A).symbols(
-            "/repo/billing.py"
+        _tools(application, mcp_callers, fallback=NAMED_A).symbols(
+            Path("/repo/billing.py")
         )
         == FrozenList()
     )
@@ -253,9 +253,9 @@ def test_symbols_are_listed_for_the_relative_path(callers: CallerStore) -> None:
     ))
 
 
-def test_edge_kinds_pass_to_the_graph(callers: CallerStore) -> None:
+def test_edge_kinds_pass_to_the_graph(mcp_callers: FakeCallers) -> None:
     application = FakeApplication()
-    tools = _tools(application, callers, fallback=NAMED_A)
+    tools = _tools(application, mcp_callers, fallback=NAMED_A)
     _ = tools.dependencies(str(REPORT), kinds=FrozenList((EdgeKind.CALL,)))
     _ = tools.dependents(str(TOTAL))
     assert application.log.calls == FrozenList((
@@ -265,15 +265,14 @@ def test_edge_kinds_pass_to_the_graph(callers: CallerStore) -> None:
 
 
 def test_impact_honours_depth_and_lists_the_affected(
-    callers: CallerStore,
+    mcp_callers: FakeCallers,
 ) -> None:
     reached = Impact(reach=FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))))
     application = FakeApplication(reached=reached)
-    impact = _answered(
-        _tools(application, callers, fallback=NAMED_A).impact(
-            FrozenList((str(TOTAL),)), depth=1
-        )
+    input_impact = _tools(application, mcp_callers, fallback=NAMED_A).impact(
+        FrozenList((str(TOTAL),)), depth=1
     )
+    impact = _answered(input_impact)
     assert impact == impact_view(reached, view=ImpactDetail.ALL)
     assert FrozenList(impact.get("affected", ())) == FrozenList((
         FrozenOrderedDict((("symbol", str(AMOUNT)), ("hops", 1))),
@@ -284,11 +283,11 @@ def test_impact_honours_depth_and_lists_the_affected(
     ))
 
 
-def test_preview_lists_the_changed_symbols(callers: CallerStore) -> None:
+def test_preview_lists_the_changed_symbols(mcp_callers: FakeCallers) -> None:
     changes = FrozenList((BodyChanged(symbol_id=TOTAL, parent=TOTAL),))
     application = FakeApplication(changes=changes)
-    assert _tools(application, callers, fallback=NAMED_A).preview(
-        "/repo/billing.py"
+    assert _tools(application, mcp_callers, fallback=NAMED_A).preview(
+        Path("/repo/billing.py")
     ) == FrozenList((f"body      {TOTAL}",))
     *_, last = application.log.calls
     assert last == call("diff", "billing.py")
