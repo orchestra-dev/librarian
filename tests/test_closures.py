@@ -8,6 +8,7 @@ from librarian.core.closures import (
     closures,
     members,
     own,
+    routes,
 )
 from librarian.core.symbols import SymbolId
 from tests.support import repo_path, symbol, symbols
@@ -36,6 +37,20 @@ def _reached(*seeds: str) -> FrozenList[SymbolId]:
 
 def test_a_closure_follows_links_through_a_cycle_in_the_given_order() -> None:
     assert _reached("b.py::h") == ORDER
+
+
+def test_routes_keep_the_first_shortest_path_through_a_cycle() -> None:
+    edges = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
+        ("a", FrozenOrderedSet(("b", "c"))),
+        ("b", FrozenOrderedSet(("c", "d"))),
+        ("c", FrozenOrderedSet(("a", "d"))),
+    ))
+    assert FrozenList(routes("a", edges=edges)) == (
+        ("a", ("a",)),
+        ("b", ("a", "b")),
+        ("c", ("a", "c")),
+        ("d", ("a", "b", "d")),
+    )
 
 
 def test_a_closure_inside_a_cycle_reaches_the_whole_cycle_and_beyond() -> None:

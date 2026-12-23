@@ -199,6 +199,18 @@ def connected[K](
     )
 
 
+def _extended[K](
+    frontier: OrderedMapping[K, FrozenList[K]],
+    layer: _Layer[K],
+) -> FrozenOrderedDict[K, FrozenList[K]]:
+    return FrozenOrderedDict(
+        (target, FrozenList((*route, target)))
+        for node, route in reversed(frontier.items())
+        for target in layer.outgoing.get(node, ())
+        if target not in layer.seen
+    )
+
+
 def routes[K](
     start: K,
     *,
@@ -207,12 +219,7 @@ def routes[K](
     def following(node: K) -> FrozenOrderedSet[K]:
         return edges.get(node, FrozenOrderedSet[K]())
 
-    frontier = FrozenOrderedDict(((start, FrozenList((start,))),))
-    for layer in _layers(FrozenOrderedSet((start,)), links=following):
+    root = FrozenOrderedDict(((start, FrozenList((start,))),))
+    layers = _layers(FrozenOrderedSet((start,)), links=following)
+    for frontier in accumulate(layers, _extended, initial=root):
         yield from frontier.items()
-        frontier = FrozenOrderedDict(
-            (target, FrozenList((*route, target)))
-            for node, route in reversed(frontier.items())
-            for target in layer.outgoing.get(node, ())
-            if target not in layer.seen
-        )
