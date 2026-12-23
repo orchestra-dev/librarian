@@ -1,7 +1,8 @@
 import sys
 from ast import If, Module, parse, walk
 from dataclasses import replace
-from functools import cache, partial
+from enum import Enum, auto
+from functools import cache, partial, reduce
 from os import listdir
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
@@ -15,7 +16,6 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.record import stateful
 from std.result import Err, Ok, Result, Steps, catching, collected, do, raised
 from typeshed_client import (
     InvalidStub,
@@ -138,108 +138,110 @@ def _stat(path: Path) -> Result[stat_result | None, OSError]:
 
 @final
 class _Search:
-    def __init__(self, controlled: OrderedSet[Path]) -> None:
+    def __init__(
+        self,
+        controlled: OrderedSet[Path],
+        *,
+        inputs: SourceInputs,
+    ) -> None:
+        self.inputs = inputs
         self.controlled = controlled
         self.evidence = ModuleSearch()
+        self.incomplete: UnknownModule | None = None
 
-    def _probe(self, path: Path) -> Result[stat_result | None, UnknownModule]:
+    def _probe(self, path: Path) -> stat_result | None:
         evidence = self.evidence
         self.evidence = replace(
             evidence, candidates=FrozenList((*evidence.candidates, path))
         )
-        match checked := _stat(path):
+        match checked := self.inputs.stat(path):
             case Ok(info):
-                return Ok(info)
+                return info
             case Err():
-                return Err(self.unknown(path, LookupFailure.SEARCH))
+                self.failed(path, LookupFailure.SEARCH)
+                return None
             case _:
                 assert_never(checked)
 
-    def unknown(self, path: Path, reason: LookupFailure) -> UnknownModule:
-        return UnknownModule(search=self.evidence, path=path, reason=reason)
+    def failed(self, path: Path, reason: LookupFailure) -> None:
+        if self.incomplete is not None:
+            return
+        self.incomplete = UnknownModule(
+            search=self.evidence, path=path, reason=reason
+        )
 
-    def _read(self, file: Path) -> Result[Module, UnknownModule]:
-        match parsed := _parsed_file(file):
+    def _read(self, file: Path) -> Module | None:
+        match parsed := self.inputs.parse(file):
             case Err(error):
                 reason = (
                     LookupFailure.READ
                     if isinstance(error, OSError)
                     else LookupFailure.PARSE
                 )
-                return Err(self.unknown(file, reason))
+                self.failed(file, reason)
+                return None
             case Ok((tree, provider)):
                 evidence = self.evidence
                 self.evidence = replace(
                     evidence,
                     providers=FrozenList((*evidence.providers, provider)),
                 )
-                return Ok(tree)
+                return tree
             case _:
                 assert_never(parsed)
 
-    @do
-    def _provider(
-        self,
-        root: Path,
-        name: str,
-    ) -> Steps[Path | None, UnknownModule]:
+    def _provider(self, root: Path, name: str) -> Path | None:
         evidence = self.evidence
         self.evidence = replace(
             evidence, roots=FrozenList((*evidence.roots, root))
         )
         for candidate in _candidates(root, name):
-            info = yield from self._probe(candidate)
+            info = self._probe(candidate)
             if info is not None and S_ISREG(info.st_mode):
                 return candidate
         return None
 
-    @do
-    def _namespace(self, folder: Path) -> Steps[Path | None, UnknownModule]:
-        info = yield from self._probe(folder)
-        return folder if info is not None and S_ISDIR(info.st_mode) else None
+    def _namespace(self, folder: Path) -> bool:
+        info = self._probe(folder)
+        return info is not None and S_ISDIR(info.st_mode)
 
-    @do
-    def parents(
+    def _parents(
         self,
         roots: OrderedSequence[Path],
         name: str,
-    ) -> Steps[FrozenList[Path], UnknownModule]:
+    ) -> Iterator[Path]:
         for root in roots:
-            file = yield from self._provider(root, name)
+            file = self._provider(root, name)
             if file is not None:
-                _ = yield from self._read(file)
-                return (
-                    FrozenList((file.parent,))
-                    if file in _initializers(file.parent)
-                    else FrozenList()
-                )
-        namespaces = yield from self._namespaces(roots, name)
-        return namespaces
+                _ = self._read(file)
+                if file in _initializers(file.parent):
+                    yield file.parent
+                return
+        for namespace in roots:
+            folder = namespace / name
+            if self._namespace(folder):
+                yield folder
 
-    @do
-    def _namespaces(
+    def lookup(
         self,
-        roots: OrderedSequence[Path],
-        name: str,
-    ) -> Steps[FrozenList[Path], UnknownModule]:
-        folders = FrozenList(root / name for root in roots)
-        checked = yield from collected(
-            self._namespace(folder) for folder in folders
-        )
-        return FrozenList(folder for folder in checked if folder is not None)
-
-    @do
-    def leaf(
-        self,
-        roots: OrderedSequence[Path],
-        name: str,
-        *,
         module: str,
-    ) -> Steps[ModuleLookup, UnknownModule]:
-        for root in roots:
-            file = yield from self._provider(root, name)
+        *,
+        roots: OrderedSequence[Path],
+    ) -> ModuleLookup:
+        *parents, leaf = module.split(".")
+
+        def descend(
+            current: OrderedSequence[Path],
+            name: str,
+        ) -> FrozenList[Path]:
+            return FrozenList(self._parents(current, name))
+
+        for root in reduce(descend, parents, roots):
+            file = self._provider(root, leaf)
             if file is not None:
-                tree = yield from self._read(file)
+                tree = self._read(file)
+                if tree is None:
+                    break
                 return self._selected(module, file=file, tree=tree)
         return self._outcome(source=None)
 
@@ -256,6 +258,8 @@ class _Search:
         return self._outcome(source=source)
 
     def _outcome(self, *, source: ModuleSource | None) -> ModuleLookup:
+        if self.incomplete is not None:
+            return replace(self.incomplete, search=self.evidence, source=source)
         for provider in self.evidence.providers:
             if not _controlled(Path(provider.path), roots=self.controlled):
                 return UnknownModule(
@@ -284,8 +288,10 @@ def _controlled(file: Path, *, roots: OrderedSet[Path]) -> bool:
 @do
 def _parsed_file(
     file: Path,
+    *,
+    read: Callable[[Path], Result[bytes, OSError]] = FILE_BYTES,
 ) -> Steps[tuple[Module, Provider], OSError | SyntaxError | ValueError]:
-    data = yield from FILE_BYTES(file)
+    data = yield from read(file)
     tree = yield from _parse_source(data, file=file)
     return tree, Provider(path=file, digest=content_digest(data))
 
@@ -318,51 +324,62 @@ def _branches(tree: Module, *, file: Path) -> Iterator[tuple[Point, bool]]:
     )
 
 
-@do
-def _lookup(
-    parts: OrderedSequence[str],
-    *,
-    module: str,
-    roots: OrderedSequence[Path],
-    search: _Search,
-) -> Steps[ModuleLookup, UnknownModule]:
-    head, *tail = parts
-    if not tail:
-        found = yield from search.leaf(roots, head, module=module)
-        return found
-    narrowed = yield from search.parents(roots, head)
-    nested = yield from _lookup(
-        FrozenList(tail), module=module, roots=narrowed, search=search
-    )
-    return nested
+def _source_paths(root: Path) -> FrozenOrderedSet[Path] | None:
+    sites = _project_sites(root)
+    return _paths(root, sites=sites.value) if isinstance(sites, Ok) else None
+
+
+class SourceReadMode(Enum):
+    CACHED = auto()
+    LIVE = auto()
 
 
 @final
-@stateful
-class _Sources:
-    root: Path
-    controlled: FrozenOrderedSet[Path]
+class SourceInputs:
+    def __init__(self, root: Path, *, mode: SourceReadMode) -> None:
+        self.root = root
+        cached = mode is SourceReadMode.CACHED
+        self.mode = mode
+        self.paths = _source_paths(root) if cached else None
+        self.stat = cache(_stat) if cached else _stat
+        self._read_bytes = cache(FILE_BYTES) if cached else FILE_BYTES
+        parsed = partial(_parsed_file, read=self.read)
+        self.parse = cache(parsed) if cached else parsed
 
-    def module(self, name: str) -> ModuleLookup:
-        match discovered := _project_sites(self.root):
-            case Err():
-                return UnknownModule(
-                    search=ModuleSearch(),
-                    path=self.root / ".venv" / "lib",
-                    reason=LookupFailure.SEARCH,
-                )
-            case Ok(sites):
-                paths = _paths(self.root, sites=sites)
-                parts = FrozenList(name.split("."))
-                found = _lookup(
-                    parts,
-                    module=name,
-                    roots=FrozenList(paths),
-                    search=_Search(controlled=self.controlled),
-                )
-                return found.value if isinstance(found, Ok) else found.error
-            case _:
-                assert_never(discovered)
+    def read(self, path: Path) -> Result[bytes, OSError]:
+        return self._read_bytes(path)
+
+    def module(
+        self,
+        name: str,
+        *,
+        controlled: OrderedSet[Path],
+    ) -> ModuleLookup:
+        paths = (
+            self.paths
+            if self.mode is SourceReadMode.CACHED
+            else _source_paths(self.root)
+        )
+        search = _Search(controlled, inputs=self)
+        if paths is not None:
+            return search.lookup(name, roots=FrozenList(paths))
+        environment = self.root / ".venv"
+        search.failed(environment / "lib", LookupFailure.SEARCH)
+        fallback = _paths(
+            self.root,
+            sites=FrozenList((environment / "Lib" / "site-packages",)),
+        )
+        return search.lookup(name, roots=FrozenList(fallback))
+
+
+def controlled_paths(paths: Iterable[Path]) -> OrderedSet[Path]:
+    return FrozenOrderedSet(
+        found.value for path in paths if isinstance(found := _RESOLVE(path), Ok)
+    )
+
+
+def typeshed_root() -> Path:
+    return _stubs().typeshed
 
 
 def source_at(tree: Module, *, file: Path, root: Path) -> ModuleSource:
@@ -378,12 +395,11 @@ def source_reader(
     controlled_roots: Iterable[Path] = (),
 ) -> Callable[[str], ModuleLookup]:
     _ = _stubs()
-    controlled = FrozenOrderedSet(
-        found.value
-        for path in (root, *controlled_roots)
-        if isinstance(found := _RESOLVE(path), Ok)
+    controlled = controlled_paths((root, *controlled_roots))
+    return partial(
+        SourceInputs(root, mode=SourceReadMode.LIVE).module,
+        controlled=controlled,
     )
-    return _Sources(root=root, controlled=controlled).module
 
 
 def package_sources(

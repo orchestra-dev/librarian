@@ -350,7 +350,9 @@ def test_transitive_symbol_evidence_tracks_edits_and_stub_precedence(
     assert restored.module_evidence == edited.module_evidence
 
 
-def test_inaccessible_candidate_interrupts_search(tmp_path: Path) -> None:
+def test_inaccessible_candidate_preserves_fresh_provider(
+    tmp_path: Path,
+) -> None:
     candidate = tmp_path / "src" / "widgets.pyi"
     candidate.parent.mkdir()
     candidate.symlink_to(candidate)
@@ -358,7 +360,44 @@ def test_inaccessible_candidate_interrupts_search(tmp_path: Path) -> None:
     found = source_reader(tmp_path)("widgets")
     assert isinstance(found, UnknownModule)
     assert (found.path, found.reason) == (candidate, LookupFailure.SEARCH)
-    assert found.source is None
+    assert found.source is not None
+    assert found.source.file == tmp_path / "widgets.py"
+
+
+def test_malformed_package_preserves_child_without_proving_it(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "widgets"
+    package.mkdir()
+    parent = package / "__init__.py"
+    _ = parent.write_text("def broken(\n")
+    provider = package / "items.py"
+    _ = provider.write_text("type Item = bool\n")
+    reader = source_reader(tmp_path)
+    child = reader("widgets.items")
+    assert isinstance(child, UnknownModule)
+    assert (child.path, child.reason) == (parent, LookupFailure.PARSE)
+    assert child.source is not None
+    assert child.source.file == provider
+    missing = reader("widgets.other")
+    assert isinstance(missing, UnknownModule)
+    assert (missing.path, missing.reason) == (parent, LookupFailure.PARSE)
+    assert missing.source is None
+
+
+def test_inaccessible_environment_preserves_the_project_provider(
+    tmp_path: Path,
+) -> None:
+    library = tmp_path / ".venv" / "lib"
+    library.parent.mkdir()
+    library.symlink_to(library)
+    provider = tmp_path / "widgets.py"
+    _ = provider.write_text("type Item = bool\n")
+    found = source_reader(tmp_path)("widgets")
+    assert isinstance(found, UnknownModule)
+    assert (found.path, found.reason) == (library, LookupFailure.SEARCH)
+    assert found.source is not None
+    assert found.source.file == provider
 
 
 def test_uncontrolled_provider_preserves_fresh_symbol(tmp_path: Path) -> None:

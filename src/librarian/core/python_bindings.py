@@ -159,6 +159,10 @@ class FoundModule:
 class MissingModule:
     search: ModuleSearch
 
+    @property
+    def source(self) -> None:
+        return None
+
 
 @final
 @stateful

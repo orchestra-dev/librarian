@@ -3,6 +3,7 @@ from functools import partial, reduce
 from time import monotonic
 from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
+lazy from pathlib import Path, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import stateful
@@ -10,8 +11,23 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, verification
 from librarian.core.outcomes import Failed, NonDeterministic, Observed, Passed
+from librarian.core.python_clean import (
+    PythonCleanEvidence as PythonCleanEvidence,
+)
 from librarian.shell import pytest_audit
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.python_clean import (
+    PythonCleanDecision as PythonCleanDecision,
+)
+from librarian.shell.python_clean import (
+    PythonCleanEnforcement as PythonCleanEnforcement,
+)
+from librarian.shell.python_clean import (
+    PythonCleanPlan as PythonCleanPlan,
+)
+from librarian.shell.python_clean import (
+    PythonScanCompletion as PythonScanCompletion,
+)
 lazy from librarian.core.hermetic import RunnerProfile
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.keys import Key, Part
@@ -427,3 +443,20 @@ class Checks:
             plan=program.plan,
         )
         return replace(result, refresh_seconds=seconds)
+
+
+def python_clean_plan(
+    root: Path,
+    *,
+    files: OrderedMapping[PurePosixPath, str],
+    policy: str,
+    implementations: OrderedSequence[Path],
+    enforced: PythonCleanEnforcement,
+) -> PythonCleanPlan:
+    return PythonCleanPlan(
+        root,
+        files=files,
+        policy=policy,
+        implementations=implementations,
+        enforced=enforced,
+    )
