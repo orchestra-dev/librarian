@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/notes/transport.py","names":["<toplevel>","LEASES","LEASE_SLOTS","MAIN_BACKUP","MAIN_BRANCH","MAIN_REF","NO_PREVIOUS_MAIN","PULLS","SnapshotRemote._git","SnapshotRemote.apply_ref_updates","SnapshotRemote.fetch_tips","SnapshotRemote.refs","SnapshotRemote.replace_refs","_environment","_parsed_refs","_require"]}

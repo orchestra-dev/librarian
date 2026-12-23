@@ -1,0 +1,1 @@
+{"path":"tests/test_snapshot.py","names":["<toplevel>","APP","CPYTHON","INDEXED","LOCK","NOTHING_REQUIRED","PINNED","SOURCES","STD","STD_FILES","STD_LOCK","test_an_index_built_by_other_indexers_refuses_to_key"]}

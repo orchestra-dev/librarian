@@ -1,0 +1,2 @@
+{"test":"tests/test_outcome_snapshots.py::test_worktree_outcome_scope_tracks_remote_evidence","case":null,"body":"73beb13a931c7e51","module":"664dbfcf0fada717","closure":"4b9bee974db54495c25df1bf609d6f7e4e1d58a7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_outcome_snapshots.py::test_worktree_outcome_scope_tracks_remote_evidence","case":null,"body":"73beb13a931c7e51","module":"664dbfcf0fada717","closure":"c4f632abd079f4940ef587e66fd6355b074ab7dc","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015965}

@@ -1,0 +1,1 @@
+{"test":"tests/test_locked.py::test_a_closure_reads_the_lock_entries_of_the_packages_it_reaches","case":null,"body":"c9c968b2e51f33a2","module":"5c0233d4bd478c0d","closure":"82251bad5f3b963c8867a507c8f52dc5e052ec7d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

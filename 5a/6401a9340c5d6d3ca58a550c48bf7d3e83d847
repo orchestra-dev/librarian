@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_a_sessions_commit_is_blocked_only_by_holds_outside_its_worktree","case":null,"body":"7c63d8827aa5f9cc","module":"08f62ed565d8ba7e","closure":"953aa0fe4470035306bb948b7fe7f86ef6f4c91c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

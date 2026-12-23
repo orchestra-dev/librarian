@@ -1,0 +1,2 @@
+{"test":"tests/test_application.py::test_edge_kinds_filter_the_graph","case":null,"body":"9066960693de819b","module":"5bf605ee52f8fde8","closure":"86a53ec8086fe145ce8828af771454d27acd4f25","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}
+{"test":"tests/test_application.py::test_edge_kinds_filter_the_graph","case":null,"body":"9066960693de819b","module":"5bf605ee52f8fde8","closure":"a3127688905c9664a95e16d5bd9385f2eab1bb61","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797880137}

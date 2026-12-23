@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_failed_profile_input_cannot_receive_a_fresh_receipt","case":null,"body":"c7bccbb0a3318b21","module":"c826dd3f4142b1c4","closure":"3afa2a9ceba0586cd31ca74be53975f4561aa4a9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_units.py::test_a_failed_profile_input_cannot_receive_a_fresh_receipt","case":null,"body":"c7bccbb0a3318b21","module":"c826dd3f4142b1c4","closure":"9d2b6f11fd84013030a1b79c1e3927e4b11a1e0e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798045597}

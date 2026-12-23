@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/capabilities.py","names":["<toplevel>","ANALYZER_COMMANDS","BuildContext","CARGO_SETTINGS","LanguageCapability","Limit","NoTestDiscovery","ReuseScope","SCRIPT_LANGUAGES","SourceEvidence"]}

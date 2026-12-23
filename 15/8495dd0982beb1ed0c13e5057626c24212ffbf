@@ -1,0 +1,2 @@
+{"test":"tests/test_resolution.py::test_reordered_competing_providers_rebind_the_caller","case":null,"body":"40944b242ee7fb79","module":"9b12c47e755d1c47","closure":"2a07a6f2806a5d85b0320ad8a5aa9d8e793bb6ca","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797859431}
+{"test":"tests/test_resolution.py::test_reordered_competing_providers_rebind_the_caller","case":null,"body":"40944b242ee7fb79","module":"9b12c47e755d1c47","closure":"3b93cfd9be865f895b71409944b3ae59691fe2b6","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797884406}

@@ -1,0 +1,1 @@
+{"path":"tests/test_hold_store.py","names":["<toplevel>","A","BILLING_PY","INVOICE","LANE","SNAPSHOT","STATED","STORED_TERMS","TOTAL","VAT","WHOLE","_claim","test_rebuilding_holds_leaves_unrelated_tables_alone"]}

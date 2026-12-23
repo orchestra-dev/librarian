@@ -1,0 +1,1 @@
+{"path":"tests/test_data_keys.py","names":["<toplevel>","DECLARED","EDGES","LOAD","LOAD_TEXT","MUTMUT","OTHER","PYTEST","RATES","TESTED","TESTS","TESTS_TEXT","TEXTS","WORKER","_declarations","test_the_project_declares_its_data_reads_and_tests_in_its_config"]}

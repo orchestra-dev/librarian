@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_an_annotation_of_no_type_declares_nothing","case":"A & B","body":"62f9497497ed601a","module":"f6facc1f7fb613b1","closure":"7b635fb2c08363e7facc7a0c92fa180d1caa7ecf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}
+{"test":"tests/test_core_implicit.py::test_an_annotation_of_no_type_declares_nothing","case":"A & B","body":"62f9497497ed601a","module":"f6facc1f7fb613b1","closure":"f15dae576ff05fead12b4397575486e25746c28c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

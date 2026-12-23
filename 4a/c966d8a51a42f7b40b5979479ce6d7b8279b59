@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_an_attribute_is_declared_at_its_name","case":null,"body":"01818d5671c164b1","module":"f6facc1f7fb613b1","closure":"3aeb38d06b1d9a682091c67756bdd7380b0c8b4d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}
+{"test":"tests/test_core_implicit.py::test_an_attribute_is_declared_at_its_name","case":null,"body":"01818d5671c164b1","module":"f6facc1f7fb613b1","closure":"80df34baca24d77bc9c89d0b495170a885bfcc5d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

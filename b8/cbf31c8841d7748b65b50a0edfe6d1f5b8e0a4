@@ -1,0 +1,1 @@
+{"path":"tests/test_application.py","names":["<toplevel>","AGENT_A","AGENT_B","CALC","INDEX","INVOICE","LANE_X","LANE_Y","MODULE","MODULE_CODE","RS","SESSION_S","SIG_EDIT","SRC","TEST_CALC","TEST_FILE","TOPLEVEL","UNCALLED","VAT","_claim","_identity","_notified_after","_read","test_a_signature_read_is_notified_by_a_signature_change_only"]}

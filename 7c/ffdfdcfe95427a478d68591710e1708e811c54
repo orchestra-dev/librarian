@@ -1,0 +1,1 @@
+{"path":"tests/test_notes_creation.py","names":["<toplevel>","CREATING_ROUNDS","PASSED","START_DELAY_SECONDS","WRITERS","test_processes_creating_the_notes_ref_at_once_keep_every_outcome"]}

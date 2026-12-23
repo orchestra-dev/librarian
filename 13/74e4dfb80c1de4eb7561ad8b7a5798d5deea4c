@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_a_malformed_key_path_is_refused","case":"a[","body":"6070a3294c4e28f0","module":"aba81c8a272bbefb","closure":"f9ce36162ac2d457bad522f64a0de1f70a65a1bb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

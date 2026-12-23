@@ -1,0 +1,2 @@
+{"test":"tests/test_integration.py::test_a_subagents_commit_holds_nothing","case":null,"body":"7debbba8b0e23cfe","module":"5ffe40970b12d870","closure":"24068559c487599954c6cb70bfa02a49fdf9b1f3","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012433}
+{"test":"tests/test_integration.py::test_a_subagents_commit_holds_nothing","case":null,"body":"7debbba8b0e23cfe","module":"5ffe40970b12d870","closure":"b3af448ce009fb5727db8b8d53dc3e92fb1461c3","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015984}

@@ -1,0 +1,1 @@
+{"test":"tests/test_measure_verification.py::test_a_function_pass_only_covers_its_recorded_cases","case":null,"body":"dd43aa9c0f732aba","module":"08c9a84f0498247f","closure":"ebd0f0c929ffe7cac72e8343a99df0b1412ce892","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

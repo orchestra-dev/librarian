@@ -1,0 +1,1 @@
+{"test":"tests/test_data_keys.py::test_a_mutant_whose_candidate_always_runs_has_no_key","case":null,"body":"ec1f93bd8fc3f795","module":"e9dd3453ad382ac2","closure":"52480a9e27586fd5af82810029a3cefda9cecb7a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

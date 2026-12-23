@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution","case":null,"body":"05c30a0ab7485f63","module":"16da8e70954ebff2","closure":"3185cf86b583171d892fef9afcc100b8d7eea72a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797750913}

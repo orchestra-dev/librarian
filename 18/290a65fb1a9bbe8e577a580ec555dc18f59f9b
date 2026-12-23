@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_transport.py","names":["<toplevel>","DROPPED","MERGED","NotesBackup.__init__","OBSERVATION","OLD","ONLY_PR","Repositories.current_main","_backup","_backup_size","_closed","_git_at","_observe_current_main","_open_pr","_refresh_pr_backup","repos","test_fresh_backups_keep_only_current_outcomes"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_replay.py::test_summary_explains_why_history_stopped_without_a_comparison","case":null,"body":"91bcc3d45382ff97","module":"e3b0c44298fc1c14","closure":"b898f51b101b85f4d5cb41a923dcdbde6cfdac32","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}
+{"test":"tests/test_replay.py::test_summary_explains_why_history_stopped_without_a_comparison","case":null,"body":"91bcc3d45382ff97","module":"e3b0c44298fc1c14","closure":"da41858998daccf4718355d7987700470c9091c0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

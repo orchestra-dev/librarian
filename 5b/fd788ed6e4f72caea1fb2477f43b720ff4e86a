@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_union_does_not_depend_on_the_order_of_its_parts","case":null,"body":"b4fa757789496eaf","module":"81043ef6cb8f379c","closure":"93b30305d4797a1e106536ee162068c24377f5f4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

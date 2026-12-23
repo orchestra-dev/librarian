@@ -1,0 +1,1 @@
+{"path":"tests/fakes.py","names":["<toplevel>","ALLOWED","EMPTY_MAP","FakeNotes.__init__","FakeOutcomes.__init__","FakeTree.synced","GRANTED","NOTHING_SYNCED","NO_IMPACT","NO_PLAN","TREE_ROOT","UNSYNCED","UNTRACKED"]}

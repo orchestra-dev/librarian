@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/packages.py","names":["<toplevel>","NO_ENTRIES","NO_MANIFESTS","NO_NAMES","NO_PACKAGES","NO_ROOTS","PackageName","RelativePackagePath","_declares","_depends","_joined","_owners","_package","_resolve","owners","package_graph"]}

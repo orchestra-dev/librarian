@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/selection.py","names":["<toplevel>","CONFTESTS","Graph.of","ImportGraph.imported_by","ImportGraph.owners","ImportGraph.targets","NO_FILE_IMPORTS","NO_IMPORTS","NO_LINKS","NO_REEXPORTS","PACKAGE_INIT","_class_of","_follows","_in_module","_linked","_module_of","_preceded","_step","_stored_symbols","_toplevels","preceding","relation_links","stored_ids"]}

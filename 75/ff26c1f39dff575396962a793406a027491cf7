@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/receipts.py","names":["<toplevel>","CONTRIBUTION","Ledger._current","Ledger._lock","Ledger._receipt","Ledger.start","RECEIPT"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_cli.py::test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout","case":null,"body":"af3ce4f15dc2b0da","module":"4f437659b114ee02","closure":"0d3a0cbf1e76acf2a0ee67a37584567cc2410f50","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797734360}
+{"test":"tests/test_cli.py::test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout","case":null,"body":"af3ce4f15dc2b0da","module":"4f437659b114ee02","closure":"89513e937aac261a3f342707112816701a564729","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797746186}

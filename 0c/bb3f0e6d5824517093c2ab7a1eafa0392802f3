@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/resolution.py","names":["<toplevel>","ResolutionGraph._same_order","ResolutionGraph.affected","ResolutionGraph.of","ResolutionGraph.resolve","_aliases","_dependencies","_members","_names","_prefixes","_providers"]}

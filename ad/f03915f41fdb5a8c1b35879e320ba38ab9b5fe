@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_kinds.py","names":["<toplevel>","_kind","test_lookup_reads_each_referenced_module_once"]}

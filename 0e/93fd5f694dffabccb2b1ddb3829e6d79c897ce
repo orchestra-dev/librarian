@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_extraction.py::test_rust_reference_through_generic_method_call","case":null,"body":"39b05a75cfaccf2a","module":"01a36869b08e6351","closure":"8c667c5fb64a72e7b6393185509984ce70291d5a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

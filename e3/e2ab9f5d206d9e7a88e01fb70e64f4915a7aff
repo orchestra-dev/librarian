@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_checkout.py::test_keying_refuses_an_installed_package_the_lock_doesnt_list","case":null,"body":"fc0ada7c54c21208","module":"e3b0c44298fc1c14","closure":"edca7ec41bbd71c26786bcf00a6e6e1573ef0b74","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

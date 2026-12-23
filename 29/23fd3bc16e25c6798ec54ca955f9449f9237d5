@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_opening_a_map_with_no_index_keeps_the_symbols_without_running_a_build","case":null,"body":"7afdff482b2129ba","module":"08f62ed565d8ba7e","closure":"1e8a055e139bcfe5b77adb63d47b9825c6604a40","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

@@ -1,0 +1,1 @@
+{"test":"tests/test_check_hook_gate.py::test_hook_blocks_an_edit_without_an_agent_or_a_session","case":null,"body":"73d1f4bdd1eb3012","module":"d240138f3c23b2e3","closure":"3bb3a92c642e3b56f2c89accb3bad9c36805aed9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

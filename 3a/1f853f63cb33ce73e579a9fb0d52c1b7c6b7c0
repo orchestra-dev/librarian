@@ -1,0 +1,1 @@
+{"path":"tests/test_processes.py","names":["<toplevel>","STDERR","test_a_command_can_extend_the_callers_environment","test_tool_setup_ignores_caller_overrides_and_keeps_its_own_project","test_uncaptured_indexer_output_goes_to_stderr"]}

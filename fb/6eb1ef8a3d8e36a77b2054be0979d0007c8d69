@@ -1,0 +1,1 @@
+{"path":"tests/test_settings_keys.py","names":["<toplevel>","BILLING_IMPORT","BILLING_TESTS","COLLECTED_CHECK","INI_CHECKS","TEST_IMPORT","TEST_NAMES","TEST_OTHER","WORKSPACE","_keys","_refreshed","test_new_and_removed_plugins_match_a_fresh_open"]}

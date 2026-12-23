@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_facts"]}

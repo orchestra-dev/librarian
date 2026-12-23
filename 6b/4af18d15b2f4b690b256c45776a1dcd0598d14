@@ -1,0 +1,2 @@
+{"test":"tests/test_scip.py::test_rust_trait_impl_derived_from_symbol_names","case":null,"body":"3570cb63c15d9baf","module":"3c97f822b26e0cc5","closure":"396c9650da43ec381ebecdc70a84bd55657d341d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015969}
+{"test":"tests/test_scip.py::test_rust_trait_impl_derived_from_symbol_names","case":null,"body":"3570cb63c15d9baf","module":"3c97f822b26e0cc5","closure":"ae532cddca5deaa4bbd6591409faa34dbb85af27","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

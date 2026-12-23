@@ -1,0 +1,1 @@
+{"path":"tests/test_graph_store.py","names":["<toplevel>","AMOUNT","CALLS","REPORT","TEST","TEST_FILE","TOTAL","_store","test_a_move_rebinds_symbols_and_a_return_reuses_the_old_path"]}

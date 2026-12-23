@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_snapshots.py","names":["<toplevel>","CONFLICT","EDITED","FAILED","FANOUT_PREFIX_LENGTH","NEW","PASSED","REF","REMOVED","UNCHANGED","UNPROVEN","_revision","test_merge_scope_reads_only_included_remote_outcomes"]}

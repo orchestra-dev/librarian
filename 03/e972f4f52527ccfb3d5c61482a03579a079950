@@ -1,0 +1,2 @@
+{"test":"tests/test_key_determinism.py::test_declaring_the_shop_read_restores_selective_reuse","case":null,"body":"cef9cf44deb2c800","module":"abeeed5943f43dab","closure":"24c53a10ad504cb1c64f8465c31970b8eacd2a90","opened":"738b8399c5ab90c75c22c8f679d1dec3809e6226","noted_at":1798012453}
+{"test":"tests/test_key_determinism.py::test_declaring_the_shop_read_restores_selective_reuse","case":null,"body":"cef9cf44deb2c800","module":"abeeed5943f43dab","closure":"da0e39ebc1faafc59f0b282457a31942383b8df5","opened":"738b8399c5ab90c75c22c8f679d1dec3809e6226","noted_at":1798065975}

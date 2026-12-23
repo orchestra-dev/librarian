@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_raising_a_name_constructs_it_and_its_cause","case":null,"body":"151c930b79e465d4","module":"f6facc1f7fb613b1","closure":"13877ccbd7d776ae83ecc75c7c1d80266522b449","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}
+{"test":"tests/test_core_implicit.py::test_raising_a_name_constructs_it_and_its_cause","case":null,"body":"151c930b79e465d4","module":"f6facc1f7fb613b1","closure":"98be65519574804a29c1e9886930d86119f60e1d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012433}

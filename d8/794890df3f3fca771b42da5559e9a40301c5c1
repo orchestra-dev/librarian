@@ -1,0 +1,1 @@
+{"path":"tests/test_hold_store.py","names":["<toplevel>","A","BILLING_PY","INVOICE","LANE","SNAPSHOT","STATED","STORED_TERMS","TOTAL","VAT","WHOLE","_claim","_described","store","test_a_file_members_write_clashes_only_with_the_module"]}

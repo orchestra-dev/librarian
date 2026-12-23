@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_a_function_declares_its_return_annotation","case":null,"body":"b08c6b8f40f2fa9c","module":"f6facc1f7fb613b1","closure":"19aa7be0b00b4e0ca3017455e29299a53e44a878","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_core_implicit.py::test_a_function_declares_its_return_annotation","case":null,"body":"b08c6b8f40f2fa9c","module":"f6facc1f7fb613b1","closure":"6358e323f12e40d9d59bf071ff547a3efdd66eef","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

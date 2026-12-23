@@ -1,0 +1,1 @@
+{"path":"tests/test_resync.py","names":["<toplevel>","BILLING_EDIT","NO_FIXTURES","ROOT_FIXTURE","SYNCED","_resyncs_like_a_fresh_graph","test_resync_follows_a_lazy_chain_only_for_the_function_reading_it"]}

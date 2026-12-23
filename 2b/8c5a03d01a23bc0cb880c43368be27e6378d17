@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/resolution.py","names":["<toplevel>","EMPTY","SharedScope.of","SharedScope.required","SharedScope.resolve","_bases","_changed","_changes","_held","_relations","_shared","in_path_order","scope_for"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_declared_profile_cannot_authorize_its_own_results","case":null,"body":"811edce7963f0939","module":"c826dd3f4142b1c4","closure":"c952fc8f4f8a7d1e5540a27a0467e24e21b32e1e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798057998}
+{"test":"tests/test_units.py::test_a_declared_profile_cannot_authorize_its_own_results","case":null,"body":"811edce7963f0939","module":"c826dd3f4142b1c4","closure":"d742053e66ad59af72f20518725eefe1e9f4a8ca","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012406}

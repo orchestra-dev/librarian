@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_a_negated_entry_applies_to_every_file","case":"tests/a/b.py","body":"13240616ea76d1f4","module":"09804f8f217a4f2c","closure":"6e83ab6f9746c15865c880419363854853397a2c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

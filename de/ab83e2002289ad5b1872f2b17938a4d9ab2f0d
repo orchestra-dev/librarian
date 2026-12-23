@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan","case":"def price(x: int) -> int:\\n    return x - 1\\n\\nTAX = 1\\n","body":"ad5a452f0b6a7d77","module":"72759ff44e025684","closure":"567f12c98e412cd98852b2de27c45e19557b2f1b","opened":"fef3e965f4f822d7d993f2d3a1a92c5255100766","noted_at":1797721799}

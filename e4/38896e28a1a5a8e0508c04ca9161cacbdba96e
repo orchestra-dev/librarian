@@ -1,0 +1,1 @@
+{"test":"tests/test_receipts.py::test_the_same_steps_from_a_previous_run_cannot_supply_a_new_receipt","case":null,"body":"79e8fc4a50edd686","module":"bc6ae1c5a9bf1166","closure":"72a7be5f0e7ea4a6a8e809fd3b635633d9cd840e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

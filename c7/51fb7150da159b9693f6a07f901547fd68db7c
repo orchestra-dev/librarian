@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/dependencies.py","names":["<toplevel>","Dependency.mounted","Dependency.mounts","INSTALLER_WRITTEN","_dependency","_package","_pin","_shipped","_sources","dependencies","dependency_refused","environment_digest","merged","mounted","reinstalled"]}

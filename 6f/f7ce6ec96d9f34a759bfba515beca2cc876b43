@@ -1,0 +1,1 @@
+{"test":"tests/test_workers.py::test_a_failed_open_returns_every_slot_it_already_took","case":null,"body":"f9138abecef7915c","module":"6dc581a0353c1b60","closure":"c3c6189610ddef8dfeb9baf29f68e323d480c048","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

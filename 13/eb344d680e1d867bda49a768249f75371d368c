@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/languages.py","names":["<toplevel>","IDENTIFIERS","NO_FIELDS","NO_TYPES","PYTHON","REGISTRY","RUST","TSX","TYPESCRIPT","parse","parser_for","preorder","spec_for","text"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_the_map_reports_a_data_change_even_when_no_symbol_changed","case":null,"body":"e8e96960ced9290c","module":"08f62ed565d8ba7e","closure":"c0286510add2bb218ba86af672eac3d5eaadc170","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

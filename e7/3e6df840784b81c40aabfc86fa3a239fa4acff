@@ -1,0 +1,2 @@
+{"test":"tests/test_packages.py::test_closure_of_dependencies_gives_every_package_it_reaches","case":null,"body":"54cf8ee8018c84d0","module":"24049e72706a7c5a","closure":"0e05f53f3968b3a4863b83970d3b039e5b85192a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012456}
+{"test":"tests/test_packages.py::test_closure_of_dependencies_gives_every_package_it_reaches","case":null,"body":"54cf8ee8018c84d0","module":"24049e72706a7c5a","closure":"75e79fa8d089d953b06e600ce7d92087500acca9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798045601}

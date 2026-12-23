@@ -1,0 +1,1 @@
+{"path":"tests/test_integration.py","names":["<toplevel>","AMOUNT","AS_A","CALLER","CLAIMED","HOLDS","LINE","ONLY_IN_WT","PLAIN","PRICE","PRICING","REPORT","SCIP_PRICE","SESSION","SHOP_INDEX","SIG_EDIT","SYMBOLS","TOTAL","test_a_claim_reads_a_call_added_since_the_last_index"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_a_function_inside_a_method_binds_no_instance","case":null,"body":"21ae5f6e781b7199","module":"f6facc1f7fb613b1","closure":"74f7ac6a923fce0d54e83afdcd98fd86a1e9c19c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_core_implicit.py::test_a_function_inside_a_method_binds_no_instance","case":null,"body":"21ae5f6e781b7199","module":"f6facc1f7fb613b1","closure":"a1e51ec470b92698b78a36d8379f1e59053b8e3d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

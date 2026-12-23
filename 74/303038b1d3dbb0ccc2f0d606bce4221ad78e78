@@ -1,0 +1,1 @@
+{"test":"tests/test_own_key_determinism.py::test_the_static_key_follows_a_method_returned_through_a_declared_root","case":"part/pyproject.toml-part/test_billing.py-../lib","body":"ceedcd354bab2ec4","module":"71d1889dffbd0bb3","closure":"6f9535479ad9f944dc9647529dbb3c5140157fca","opened":"828ac985ffc4527faefb11aefaa31005d57f56a0","noted_at":1798012456}

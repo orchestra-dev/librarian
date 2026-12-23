@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_a_passed_commit_leaves_no_hold_on_what_it_changed","case":null,"body":"ddd74c3654a2b0bb","module":"08f62ed565d8ba7e","closure":"a7f0ddfc89c438b4ce0f11b6135e85f116616c39","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012406}

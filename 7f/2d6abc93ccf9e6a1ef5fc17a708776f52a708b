@@ -1,0 +1,1 @@
+{"test":"tests/test_dependency_graph.py::test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest","case":null,"body":"c32bbb228f00893a","module":"50660ad3b146e080","closure":"7e02a492b29b4ef4ad33aa1b3105801c7911951e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}

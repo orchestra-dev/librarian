@@ -1,0 +1,2 @@
+{"test":"tests/test_scip_edges.py::test_rust_impl_methods_implement_the_same_named_trait_method","case":null,"body":"8aa448f3d9001b9c","module":"e3b0c44298fc1c14","closure":"4dc8a216420dc37e3f85b764c22302ae2cc2fd53","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015973}
+{"test":"tests/test_scip_edges.py::test_rust_impl_methods_implement_the_same_named_trait_method","case":null,"body":"8aa448f3d9001b9c","module":"e3b0c44298fc1c14","closure":"6f1cd6f61141193062b6714977d726dd476832dd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

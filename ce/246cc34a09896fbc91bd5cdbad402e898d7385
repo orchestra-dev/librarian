@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/collection.py","names":["<toplevel>","CollectionGlob","DEFAULT_COLLECTION","DEFAULT_DISCOVERY","GLOB_MARKS","PYTEST_CONFIGS","PYTHON_SUFFIX","PytestDiscovery.for_path","PytestDiscovery.includes","_ignored","_matches","_skipped","_start","_within","collected_file","collected_name"]}

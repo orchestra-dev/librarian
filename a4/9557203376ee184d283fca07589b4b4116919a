@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_an_alias_expands_to_the_classes_it_names","case":null,"body":"5a6c932bb96ec2e3","module":"f6facc1f7fb613b1","closure":"6633d2bd58d678b67ca03603a538e7e761aae987","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797812448}
+{"test":"tests/test_core_implicit.py::test_an_alias_expands_to_the_classes_it_names","case":null,"body":"5a6c932bb96ec2e3","module":"f6facc1f7fb613b1","closure":"d2d55bf65cad1da60e984e95cad665030de6cde5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797884406}

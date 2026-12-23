@@ -1,0 +1,1 @@
+{"path":"tests/test_settings_keys.py","names":["<toplevel>","BILLING_IMPORT","BILLING_TESTS","COLLECTED_CHECK","INI_CHECKS","TEST_IMPORT","TEST_NAMES","TEST_OTHER","WORKSPACE","_refreshed","_test_key","test_a_provider_outside_the_tests_search_path_does_not_justify_reuse"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_settings.py","names":["<toplevel>","EXCEPTIONS","EXCEPTIONS_FILE","EXCEPTION_EDITED","EXCEPTION_INSERTED","EXCEPTION_TREE","FILES","IGNORED_TREE","IGNORES","LOCK","NESTED","REFORMATTED","RUN","SECOND_ITEMS","TESTS_EDITED","TWICE","WIDE","WIDE_EDITED","_ITEMS","_by_path","_entries","_ignores_session","_path","test_a_negated_entry_applies_to_every_file"]}

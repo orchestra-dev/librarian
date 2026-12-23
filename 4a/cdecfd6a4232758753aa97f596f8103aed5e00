@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/outcome_notes/plans.py","names":["<toplevel>","PLAN","_fingerprint","_receipt","_validate_keys","_write_receipt","attest_plan","plan_is_attested","plan_json","read_plan"]}

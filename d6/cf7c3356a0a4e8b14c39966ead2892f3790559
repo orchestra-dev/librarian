@@ -1,0 +1,2 @@
+{"test":"tests/test_integration.py::test_a_hold_reads_no_same_named_symbol_of_another_file","case":null,"body":"95f73e59248cd725","module":"5ffe40970b12d870","closure":"7c4b0fb9b366700356bda6c408a86313af177717","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012433}
+{"test":"tests/test_integration.py::test_a_hold_reads_no_same_named_symbol_of_another_file","case":null,"body":"95f73e59248cd725","module":"5ffe40970b12d870","closure":"fa266c135e536163b885f4bb14e991b4badbb2f8","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015984}

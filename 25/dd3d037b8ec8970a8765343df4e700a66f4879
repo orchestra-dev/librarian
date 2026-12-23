@@ -1,0 +1,2 @@
+{"test":"tests/test_typescript_rust.py::test_rust_references_are_attributed_by_column","case":null,"body":"c8613dea37fb79c9","module":"2dd45c9d9d60b1e7","closure":"869f4a832638653f47090ee4a0ad093e69fc5179","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798065943}
+{"test":"tests/test_typescript_rust.py::test_rust_references_are_attributed_by_column","case":null,"body":"c8613dea37fb79c9","module":"2dd45c9d9d60b1e7","closure":"c66123bb6e3c2fd5d808ea4825be5d710d0a6b19","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

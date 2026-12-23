@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_selection.py::test_a_closure_of_used_by_follows_edges_backwards","case":null,"body":"610b1d9aa211a565","module":"3a4ed716e9e907b9","closure":"b6ea552e55da1f93e58552db9c35230f9a4c8b3a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

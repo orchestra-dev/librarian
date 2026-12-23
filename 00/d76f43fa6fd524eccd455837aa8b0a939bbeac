@@ -1,0 +1,1 @@
+{"test":"tests/test_units.py::test_a_fresh_execution_cannot_cover_an_edited_always_run_test","case":null,"body":"e49eb3e8008c9a88","module":"c826dd3f4142b1c4","closure":"bca265b4276d2073e6693f4f36d6cc34e873a2f8","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012406}

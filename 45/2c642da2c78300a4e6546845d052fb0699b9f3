@@ -1,0 +1,2 @@
+{"test":"tests/test_trees.py::test_a_sync_copies_only_the_tracked_files","case":null,"body":"71c31cc774622224","module":"e3b0c44298fc1c14","closure":"15cc100b55c910f375d1e92a2a44b79e1eb2c11d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015965}
+{"test":"tests/test_trees.py::test_a_sync_copies_only_the_tracked_files","case":null,"body":"71c31cc774622224","module":"e3b0c44298fc1c14","closure":"e04bbe51f56b8a501e5aafa353330039e974e323","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}

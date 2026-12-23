@@ -1,0 +1,2 @@
+{"test":"tests/test_dependencies.py::test_claiming_dependency_code_is_refused","case":null,"body":"472c1234d099216e","module":"f7406af829011ce5","closure":"f7ce66ec14d5a1e3881a0b16ae7365d318cdb5fd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_dependencies.py::test_claiming_dependency_code_is_refused","case":null,"body":"472c1234d099216e","module":"f7406af829011ce5","closure":"6a336286163037f52f18e1f9afeddda239160873","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012471}

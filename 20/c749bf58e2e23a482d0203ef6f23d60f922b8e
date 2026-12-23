@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_an_iteration_pairs_its_variable_with_its_iterable","case":null,"body":"5a51080ac29c33aa","module":"f6facc1f7fb613b1","closure":"172b02ca47c2ce571acb27e4af33c839f5bc56ce","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}
+{"test":"tests/test_core_implicit.py::test_an_iteration_pairs_its_variable_with_its_iterable","case":null,"body":"5a51080ac29c33aa","module":"f6facc1f7fb613b1","closure":"b6be30072cd680713837f180781b3594136c4c46","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

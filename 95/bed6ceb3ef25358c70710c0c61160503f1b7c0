@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_extraction.py::test_python_references_skip_computed_callees","case":null,"body":"f3f30a6fd90e6ea7","module":"01a36869b08e6351","closure":"ae4830b37da7b846fc592340d79670e2443cb36a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

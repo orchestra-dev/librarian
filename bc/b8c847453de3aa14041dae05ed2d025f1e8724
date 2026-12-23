@@ -1,0 +1,1 @@
+{"test":"tests/test_record_indexes.py::test_a_changed_plan_is_stale_before_the_index_is_read","case":null,"body":"2b8f1f8de3b8e1cf","module":"e3b0c44298fc1c14","closure":"5da20f8cf4e5d67fb09bc91dfc84fbf95da189e6","opened":"b8f8542c96f1da5c32fc30404731964b1fe95005","noted_at":1798012426}

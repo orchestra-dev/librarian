@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_a_package_init_does_not_import_itself","case":null,"body":"864fd03fb23abd2e","module":"81043ef6cb8f379c","closure":"436241943a73349ad58afada1050ac807328c819","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

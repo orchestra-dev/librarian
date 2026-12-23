@@ -1,0 +1,1 @@
+{"path":"tests/test_selection.py","names":["<toplevel>","CONFTEST_TREE","GRAPH","IMPORTABLE","IMPORTS","OWNERS","OWN_PACKAGE_TREE","PACKAGE_TREE","RANDOM_IMPORT","RANDOM_IMPORTS","ROOT_DIRECTORY","SELECTIONS","SOURCE","STEPS","TRACKED","TREE","_SEQUENCES","_inits","test_the_package_inits_stop_at_the_first_directory_without_one"]}

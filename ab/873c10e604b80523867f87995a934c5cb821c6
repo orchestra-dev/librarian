@@ -1,0 +1,1 @@
+{"path":"tests/test_holds.py","names":["<toplevel>","ALICE","BOB","CLASHING","DIGESTS","EDGES","GRAPH","HELPER","INTENT","LEAF","MODEL","PATHS","RUN","SNAPSHOT","SYMBOLS","TREE","USES_OF_RUN","_claim","_conflicts","_hold","_subjects","test_writes_to_one_symbol_conflict_when_their_aspects_clash"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh","case":null,"body":"32d2eb1f80ca3822","module":"16da8e70954ebff2","closure":"b50c644afbf23c51b6e396d9b8e20ed2e104246c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797750913}

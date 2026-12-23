@@ -1,0 +1,1 @@
+{"test":"tests/test_collection_settings.py::test_a_skipped_directory_holds_no_collected_file","case":null,"body":"3b22c1e1677e639b","module":"c5ff6f2367afea90","closure":"7959f80f6eacbd659b559237b389e2be0dcc2acf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

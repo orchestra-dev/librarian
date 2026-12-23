@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_ids.py","names":["<toplevel>","IDS","NAMES","SEGMENTS","SURROGATES","test_a_malformed_id_names_its_fault","test_a_module_id_has_no_qualname","test_a_symbol_id_prints_and_parses_back","test_a_symbol_id_prints_as_path_and_dotted_qualname","test_an_id_encloses_its_members_only","test_an_id_with_a_bad_path_names_the_path"]}

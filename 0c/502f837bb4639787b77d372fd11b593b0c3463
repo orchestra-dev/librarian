@@ -1,0 +1,2 @@
+{"test":"tests/test_receipts.py::test_only_the_current_run_can_install_or_reuse_a_receipt","case":null,"body":"fb54b84d5cb391ef","module":"bc6ae1c5a9bf1166","closure":"0d57ae653c3c489c84db6b35dee95c0d54dc6780","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797897005}
+{"test":"tests/test_receipts.py::test_only_the_current_run_can_install_or_reuse_a_receipt","case":null,"body":"fb54b84d5cb391ef","module":"bc6ae1c5a9bf1166","closure":"5c81401b21a4a61d38625610801d54a39aa9b9d8","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

@@ -1,0 +1,1 @@
+{"path":"tests/test_closures.py","names":["<toplevel>","CLOSURES","LINKS","ORDER","_reached","test_a_closure_follows_links_through_a_cycle_in_the_given_order"]}

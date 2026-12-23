@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_bodies_of_a_caller_and_its_callee_do_not_conflict","case":null,"body":"fbfa9feb131dbab4","module":"08f62ed565d8ba7e","closure":"be7ce092b2114f3ea6fc81dd937b9c67506f51f0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

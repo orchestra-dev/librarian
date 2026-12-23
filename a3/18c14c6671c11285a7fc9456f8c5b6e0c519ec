@@ -1,0 +1,1 @@
+{"path":"tests/test_receipts.py","names":["<toplevel>","BOTH","CHECKOUT","FIRST","LAST","_fresh","test_duplicate_steps_or_executions_never_supply_a_complete_run"]}

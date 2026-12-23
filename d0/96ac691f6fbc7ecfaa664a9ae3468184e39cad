@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_path_keyed_entries_apply_to_the_files_their_globs_match","case":"tests/test_a.py-packages/demo/pyproject.toml-entries6","body":"7bd142d5c201e993","module":"09804f8f217a4f2c","closure":"a2b9bf33fce52b8996d7ff7e5832a1278438378b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

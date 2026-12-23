@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/manifests.py","names":["<toplevel>","COMMIT","CONDITIONS","CURRENT","CargoTables","CargoToml","DEDICATED_INI","DEFAULT_GROUP","EMPTY","IGNORE","IGNORE_GLOB","LOCKFILE","LockPackage","Named","PackageJson","Pyproject","REQUIREMENT","_collection","_settings","_table","_value","_words","read_collection","read_config"]}

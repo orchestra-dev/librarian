@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/history.py","names":["<toplevel>","Advance.ancestry","BLOB","HistoricalView.dependencies","HistoricalView.version","History._publish","History.current","History.record","History.revision","History.sqlite","History.tip","History.view","Observation.projection","REVISION","SOURCE","_head","_manifest","_view"]}

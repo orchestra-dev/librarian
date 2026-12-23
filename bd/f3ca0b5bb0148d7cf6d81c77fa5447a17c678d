@@ -1,0 +1,1 @@
+{"path":"tests/test_index_metadata.py","names":["<toplevel>","META_SOURCE","test_a_dependency_cannot_reuse_a_fingerprint_for_a_different_snapshot","test_meta_is_written_in_its_stored_format"]}

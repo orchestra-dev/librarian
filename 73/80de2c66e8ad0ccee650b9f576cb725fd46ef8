@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_checkout.py::test_invalid_collection_sources_refuse_keying","case":"pytest.toml-python_files = [\"check_*.py\"]\\npython_functions = [\"verify_*\"]\\n","body":"7386b55db8f8bf2a","module":"e3b0c44298fc1c14","closure":"465fd494fae188e84b85f50b407b09f2803080d5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

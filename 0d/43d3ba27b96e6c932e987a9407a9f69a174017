@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_str_and_repr_convert_their_one_argument","case":null,"body":"388a57771b8bac22","module":"f6facc1f7fb613b1","closure":"19c9eea7b40706a74019cebb50ad4e66d2fb8c38","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}
+{"test":"tests/test_core_implicit.py::test_str_and_repr_convert_their_one_argument","case":null,"body":"388a57771b8bac22","module":"f6facc1f7fb613b1","closure":"214c711cafe251a1bd6f986002d3b66d79edf818","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012433}

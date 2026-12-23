@@ -1,0 +1,2 @@
+{"test":"tests/test_packages.py::test_a_malformed_manifest_declares_nothing","case":null,"body":"fddfbb5b0648d568","module":"24049e72706a7c5a","closure":"5fabe4495bc030afc0abacd382f2071d68136df1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012456}
+{"test":"tests/test_packages.py::test_a_malformed_manifest_declares_nothing","case":null,"body":"fddfbb5b0648d568","module":"24049e72706a7c5a","closure":"f349ca13f9eb5b7b026e2325b2ada5fb0a01340a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798043133}

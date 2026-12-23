@@ -1,0 +1,1 @@
+{"test":"tests/test_workers.py::test_a_child_exception_signal_or_invalid_exit_cannot_pass","case":null,"body":"ca9530d01bf771d0","module":"6dc581a0353c1b60","closure":"8886fc51d09fa71362a8bc2c78a5adf7449c079d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

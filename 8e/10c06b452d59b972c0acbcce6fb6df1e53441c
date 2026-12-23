@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/resync.py","names":["<toplevel>","SyncedFilePath","_carried","carried","resync_paths","stale_configs"]}

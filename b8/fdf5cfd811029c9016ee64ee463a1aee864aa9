@@ -1,0 +1,1 @@
+{"test":"tests/test_workers.py::test_a_task_cannot_exit_the_coordinator_with_success","case":null,"body":"257ded828fb02029","module":"6dc581a0353c1b60","closure":"eec2ae54cd6ef1b65aa10cd027884c8ee9436522","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

@@ -1,0 +1,1 @@
+{"path":"tests/test_settings_keys.py","names":["<toplevel>","BILLING_IMPORT","BILLING_TESTS","COLLECTED_CHECK","INI_CHECKS","TEST_IMPORT","TEST_NAMES","TEST_OTHER","WORKSPACE","_keys","test_pytest_plugins_are_the_packages_registering_pytest11"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp_tools.py::test_who_owns_refuses_a_bad_argument_with_the_expected_form","case":null,"body":"f1cd79ec57653dba","module":"e3f9adeac3aacb91","closure":"0aa45fde69be9fa426900e04c3089558323eb309","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}
+{"test":"tests/test_mcp_tools.py::test_who_owns_refuses_a_bad_argument_with_the_expected_form","case":null,"body":"f1cd79ec57653dba","module":"e3f9adeac3aacb91","closure":"df569baebd51385c8fdbdb83c3bc672cff337707","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

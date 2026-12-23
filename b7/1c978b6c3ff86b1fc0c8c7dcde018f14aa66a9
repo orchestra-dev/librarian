@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","FakeStarter.__call__","IN_VENV","META_SOURCE","NO_SOURCES","ONE","OUTPUT","REBUILT","TWO","TYPESCRIPT","VENV","VERSION","_all_started","_built","_files","_indexer","_installed","_no_sources","_output","_part","_process","_project","_starter","_tool","test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir"]}

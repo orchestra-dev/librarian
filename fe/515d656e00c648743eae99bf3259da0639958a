@@ -1,0 +1,1 @@
+{"test":"tests/test_fixtures.py::test_a_conftest_override_uses_the_conftest_above_it","case":null,"body":"672b1b4b03bf3c19","module":"e3b0c44298fc1c14","closure":"5d390fe0be9afeff3fe91edda791331b5a229dca","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012456}

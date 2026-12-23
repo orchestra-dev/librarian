@@ -1,0 +1,2 @@
+{"test":"tests/test_workers.py::test_one_failed_task_keeps_its_cause_and_the_last_group","case":null,"body":"a45f066131ad971a","module":"6dc581a0353c1b60","closure":"30f83203c2fc7beb9f69afd8d57d4b60102131c9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797894713}
+{"test":"tests/test_workers.py::test_one_failed_task_keeps_its_cause_and_the_last_group","case":null,"body":"a45f066131ad971a","module":"6dc581a0353c1b60","closure":"4b4d0c26d859f3789968fa90ab191ad1f10af921","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

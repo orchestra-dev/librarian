@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_observed","_part","_refresh","_stored","test_an_identical_document_keeps_each_mount_distinct"]}

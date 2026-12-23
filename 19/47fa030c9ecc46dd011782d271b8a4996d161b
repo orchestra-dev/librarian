@@ -1,0 +1,1 @@
+{"path":"tests/test_core_plans.py","names":["<toplevel>","F","G","GONE","NEW","OLD","U","test_changes_carry_the_parent_of_their_symbol","test_given_commands_make_a_plan_with_nothing_else","test_name_uses_point_at_the_symbol_from_their_path"]}

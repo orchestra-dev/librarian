@@ -1,0 +1,1 @@
+{"path":"tests/test_fixtures.py","names":["<toplevel>","CYCLE","FIXTURE","MODULE_OVERRIDE","OVERRIDE","REQUESTING","SAME_MODULE","TEST","_edges","test_a_parameter_without_a_fixture_uses_nothing"]}

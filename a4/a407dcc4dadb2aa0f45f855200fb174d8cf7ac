@@ -1,0 +1,1 @@
+{"test":"tests/test_measure_verification.py::test_the_runner_supplies_the_function_name_even_when_a_path_has_brackets","case":null,"body":"bb71f7b18b30da60","module":"08c9a84f0498247f","closure":"e55d4c8c99e3fbce1deabcca7bfaf279b4e931e5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

@@ -1,0 +1,1 @@
+{"test":"tests/test_units.py::test_a_new_class_member_changes_the_interface_keys_of_its_users","case":null,"body":"2c83177cd23c2dc5","module":"8b680e0e22457f14","closure":"91eb4f525a599a227460ae675dfdcd3120473015","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797884406}

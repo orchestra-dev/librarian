@@ -1,0 +1,1 @@
+{"test":"tests/test_dependencies.py::test_registry_and_editable_packages_are_not_indexed","case":null,"body":"3dc7beb0c8eb0419","module":"f7406af829011ce5","closure":"36d0b8e534b84e934d89261b50505fe9a7e50bd0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

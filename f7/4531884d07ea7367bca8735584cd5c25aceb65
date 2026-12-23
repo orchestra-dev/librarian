@@ -1,0 +1,1 @@
+{"path":"tests/test_language_capabilities.py","names":["<toplevel>","APP","CARGO_TEST","DISCOUNT_INDEX","ISOLATED","LIB","PLAN","PROFILE","RUST","SOURCE","TEST","VALUE","_cargo","_discount_build","_discount_index","_imports","_interface","_opened","_snapshot","test_matching_cargo_build_evidence_keeps_build_inputs_unbounded"]}

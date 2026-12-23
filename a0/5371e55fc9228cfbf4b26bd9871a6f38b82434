@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","_DOCUMENT","_FIELD","_fingerprints","test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build"]}

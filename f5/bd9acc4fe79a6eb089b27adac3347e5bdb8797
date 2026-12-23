@@ -1,0 +1,1 @@
+{"path":"tests/test_locked.py","names":["<toplevel>","BUMPED","CARGO_LOCK","DISTRIBUTIONS","INSTALLED","LOCAL","LOCKFILES","NPM_LOCK","RUN","SOURCES","TREE","UV_LOCK","_closure","_keyed","_packages","_snapshot","_third_party","test_a_closure_reaching_no_registry_package_reads_only_code"]}

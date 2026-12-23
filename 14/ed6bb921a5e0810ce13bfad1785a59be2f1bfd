@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/codemap.py","names":["<toplevel>","MapFile","MapGroupId","MapSymbolId","_by_distance","_changed","_code","_counts","_impact","_section","drawn_edges","summary","title"]}

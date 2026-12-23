@@ -1,0 +1,2 @@
+{"test":"tests/test_application.py::test_the_index_names_the_project_from_its_pyproject","case":null,"body":"5c2d2fd281d6e22d","module":"5bf605ee52f8fde8","closure":"0ab652470f793ffdba801bacc744727a82520867","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797859431}
+{"test":"tests/test_application.py::test_the_index_names_the_project_from_its_pyproject","case":null,"body":"5c2d2fd281d6e22d","module":"5bf605ee52f8fde8","closure":"c268a2fd97de862bd7f0d70ca0fb9fb2b6917da7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}

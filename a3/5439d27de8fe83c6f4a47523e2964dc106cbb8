@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_a_nested_module_imports_every_enclosing_package_init","case":null,"body":"b030fe9ad2a1f1a3","module":"81043ef6cb8f379c","closure":"f63cd77ad2a0bcab41d6fcc95c07d049dd90f370","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

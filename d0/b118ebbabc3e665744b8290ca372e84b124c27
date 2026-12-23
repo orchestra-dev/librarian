@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/workers.py","names":["<toplevel>","MAX_EXIT_CODE","Process.join","RETRY","Slots._reserve","Slots.worker","UNFINISHED","_claim","_code","_file","_wait","started"]}

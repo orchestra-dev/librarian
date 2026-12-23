@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_a_long_product_chain_with_a_cycle_keeps_its_source_analyzer","case":null,"body":"7f3fbf72821fac08","module":"f31fc10ba2bd5538","closure":"79f1c2118c8ce7a1726e9318ddb61be911e5e47c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

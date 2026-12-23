@@ -1,0 +1,1 @@
+{"path":"tests/test_workers.py","names":["<toplevel>","STAGES","_collected","test_forked_parts_retain_their_slot_while_another_run_owns_the_rest"]}

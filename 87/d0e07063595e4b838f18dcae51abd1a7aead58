@@ -1,0 +1,1 @@
+{"test":"tests/test_dependencies.py::test_another_setting_in_a_dependency_toml_keeps_the_key","case":null,"body":"de86f7a643ba3c8e","module":"f7406af829011ce5","closure":"9777ed537e4a4f1d28f9259363c19c6499d062d0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}

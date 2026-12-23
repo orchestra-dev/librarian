@@ -1,0 +1,2 @@
+{"test":"tests/test_reindex.py::test_rust_index_requires_its_analyzer_pin","case":null,"body":"198c9bd23e55134a","module":"a07f77484ac6a191","closure":"64b4be66c8a2f459e68020bebeb682892e2bd440","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}
+{"test":"tests/test_reindex.py::test_rust_index_requires_its_analyzer_pin","case":null,"body":"198c9bd23e55134a","module":"a07f77484ac6a191","closure":"ee48ad7701cdf73c4b6e621cac37922f7ccc93fb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797836261}

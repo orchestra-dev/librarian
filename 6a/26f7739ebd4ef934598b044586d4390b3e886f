@@ -1,0 +1,1 @@
+{"path":"tests/test_language_capabilities.py","names":["<toplevel>","APP","ISOLATED","LIB","PLAN","RUST","SOURCE","TEST","VALUE","_imports","_interface","_snapshot","test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution"]}

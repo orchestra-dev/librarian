@@ -1,0 +1,1 @@
+{"path":"tests/test_views.py","names":["<toplevel>","BOB","CALL","CONFLICT","FUNCTION","HELD","IMPACT","NAMED","REACH","REFUSED","SPAN","TESTS","test_a_claim_view_carries_the_result","test_a_hold_view_names_every_field","test_impact_lists_hops_nearest_first_and_its_tests","test_symbol_views_list_declarations_only"]}

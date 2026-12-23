@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/closures.py","names":["<toplevel>","Closures.__init__","DIRECTIONS","_advance","_gathered","_masks","_more","_reached","_round","closure","closures","fixed_point","members","reachable"]}

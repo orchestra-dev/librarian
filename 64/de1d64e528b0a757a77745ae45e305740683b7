@@ -1,0 +1,2 @@
+{"test":"tests/test_reindex.py::test_empty_index_without_indexed_changes_is_fresh","case":null,"body":"f889563efdf479f2","module":"a07f77484ac6a191","closure":"3b29725f4adb5aa67a9687d09ffbe3c74db737fa","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}
+{"test":"tests/test_reindex.py::test_empty_index_without_indexed_changes_is_fresh","case":null,"body":"f889563efdf479f2","module":"a07f77484ac6a191","closure":"70768842728d35d307e55947e9b90df9116cdb07","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797836261}

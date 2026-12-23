@@ -1,0 +1,1 @@
+{"test":"tests/test_core_sync.py::test_stored_files_missing_from_disk_are_removed","case":null,"body":"3635ee16119a2c82","module":"a6531b8d126ae63b","closure":"d5bbc9c0e70805619914740a76cd46afe74ae27e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797721799}

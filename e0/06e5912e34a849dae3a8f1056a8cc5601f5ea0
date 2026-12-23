@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_duplicate_import_names_refuse_a_potentially_shadowed_call","case":"basket.py","body":"330cd157846c61a6","module":"aba81c8a272bbefb","closure":"783ebe933638ca501a936335931edb0997eb539c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}

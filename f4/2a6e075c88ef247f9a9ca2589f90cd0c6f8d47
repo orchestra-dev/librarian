@@ -1,0 +1,1 @@
+{"test":"tests/test_snapshot.py::test_a_locked_dependency_without_an_index_is_named","case":null,"body":"a433357f639fc067","module":"1893fc9651d1dd71","closure":"17514fd9490aed3ba5c7158a535fc3081ddf2fed","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

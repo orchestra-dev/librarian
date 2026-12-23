@@ -1,0 +1,2 @@
+{"test":"tests/test_outcome_snapshots.py::test_a_read_rejection_hides_a_published_pass","case":null,"body":"5a8cb310af0d3387","module":"664dbfcf0fada717","closure":"0434e603640c2a1e881ce643a8e1977ce104797a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_outcome_snapshots.py::test_a_read_rejection_hides_a_published_pass","case":null,"body":"5a8cb310af0d3387","module":"664dbfcf0fada717","closure":"b0690b4fc43d885455f266c3fbe3ee60e4775c6e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798016135}

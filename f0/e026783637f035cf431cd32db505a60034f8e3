@@ -1,0 +1,1 @@
+{"path":"tests/test_holds.py","names":["<toplevel>","ALICE","BOB","CHAIN_LENGTH","CLASHING","DIGESTS","EDGES","GRAPH","HELPER","INTENT","LEAF","MODEL","PATHS","RUN","SNAPSHOT","SYMBOLS","TREE","USES_OF_RUN","_claim","test_an_agent_claim_reads_what_its_writes_use"]}

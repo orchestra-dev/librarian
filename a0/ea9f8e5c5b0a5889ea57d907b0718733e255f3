@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_selected_files_with_no_rules_cannot_pass_an_empty_scan","case":null,"body":"f864926eff5e2085","module":"c826dd3f4142b1c4","closure":"7db15144021404d27bd8e19d98620e3450bf24c9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_units.py::test_selected_files_with_no_rules_cannot_pass_an_empty_scan","case":null,"body":"f864926eff5e2085","module":"c826dd3f4142b1c4","closure":"97a7e4e0e48aad45fd7497290672b45e2bf6ab78","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798043129}

@@ -1,0 +1,2 @@
+{"test":"tests/test_scip_decode.py::test_roles_mark_a_definition_apart_from_an_import","case":null,"body":"6fa0177540ea5eea","module":"e3b0c44298fc1c14","closure":"1c0f85fe33941644a2e619c6d1963af8d4c4c166","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797870412}
+{"test":"tests/test_scip_decode.py::test_roles_mark_a_definition_apart_from_an_import","case":null,"body":"6fa0177540ea5eea","module":"e3b0c44298fc1c14","closure":"cf50f7dc062ada345c57af3c897df0a5a858c3ab","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

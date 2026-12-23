@@ -1,0 +1,1 @@
+{"test":"tests/test_check_execution.py::test_an_audit_cannot_publish_the_passing_half_of_a_contradiction","case":null,"body":"61068dc4fe219a1b","module":"e3b0c44298fc1c14","closure":"8ad6451ef21024dbfbbeb4470b44ce7aa03390e1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

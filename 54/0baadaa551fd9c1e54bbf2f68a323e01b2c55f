@@ -1,0 +1,1 @@
+{"test":"tests/test_scip_decode.py::test_a_typed_range_defaults_missing_fields_to_zero","case":null,"body":"8c68768edd5c27fd","module":"e3b0c44298fc1c14","closure":"51dd4a9f4afb80661633811267b97efc2e799428","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

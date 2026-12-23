@@ -1,0 +1,1 @@
+{"test":"tests/test_scip.py::test_decoder_reads_both_range_encodings","case":"RangeEncoding.NUMERIC","body":"cd95871916bf71bb","module":"3c97f822b26e0cc5","closure":"c7c28f1b69ea77d8d124e01f02c82b221fc4dad4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

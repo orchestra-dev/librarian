@@ -1,0 +1,1 @@
+{"path":"tests/test_notes.py","names":["<toplevel>","CHANGED","CUTOFF","MOVED","OLD","ORIGINAL","RECENT","_case_id","_from_source","_old_run","_prune","_revision","test_pruning_keeps_live_remote_and_local_branches_and_shared_content"]}

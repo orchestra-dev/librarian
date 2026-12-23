@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_an_enforced_scan_can_reuse_one_rule_on_one_file","case":null,"body":"b70116ef159cda0b","module":"c826dd3f4142b1c4","closure":"2b8b86d22a8463b49c9c89f22390a687924291fd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}
+{"test":"tests/test_units.py::test_an_enforced_scan_can_reuse_one_rule_on_one_file","case":null,"body":"b70116ef159cda0b","module":"c826dd3f4142b1c4","closure":"7214f93acbd41705c1d3584d8aa0e0d9f0a82620","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015962}

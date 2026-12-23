@@ -1,0 +1,2 @@
+{"test":"tests/test_staged_outcomes.py::test_staged_outcomes_stay_in_their_scope_and_revision","case":null,"body":"76a9f062e23850d6","module":"e3b0c44298fc1c14","closure":"2951a0b11d9200d794299e7b24cb7bb791d688f5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}
+{"test":"tests/test_staged_outcomes.py::test_staged_outcomes_stay_in_their_scope_and_revision","case":null,"body":"76a9f062e23850d6","module":"e3b0c44298fc1c14","closure":"86c2b334cbfd09ad6ed62742aff7844d23e76c5b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

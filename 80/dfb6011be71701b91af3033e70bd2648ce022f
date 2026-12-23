@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/notes.py","names":["<toplevel>","ACCESS_USER","BACKOFF_SECONDS","BRANCHES","CONTENDED_ATTEMPTS","CONTENDED_SECONDS","KEEP_REFS","KINDS","MERGED","OBSERVED_WIRE","OUTCOMES","OUTCOME_REVISION","OUTCOME_SCOPE","RUNS","SQUASHED","SSH_USER","UNSIGNED_HTTPS","WORKTREE_OUTCOMES","outcome_scope","outcomes_at"]}

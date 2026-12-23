@@ -1,0 +1,1 @@
+{"path":"tests/test_dependency_graph.py","names":["<toplevel>","CHECKS","FIXTURE","GUESSED","LOCK","NO_EDGES","PROJECT","RATES","SOURCE","TEST","TESTS","TEST_SOURCES","_case","_snapshot","test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest"]}

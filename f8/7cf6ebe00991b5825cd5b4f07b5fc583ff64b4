@@ -1,0 +1,1 @@
+{"path":"tests/test_staged_outcomes.py","names":["<toplevel>","test_a_scope_cannot_stage_outcomes_before_the_first_commit","test_published_staging_keeps_unpublished_and_newer_observations","test_staged_outcomes_stay_in_the_linked_worktree","test_staged_outcomes_stay_in_their_scope_and_revision"]}

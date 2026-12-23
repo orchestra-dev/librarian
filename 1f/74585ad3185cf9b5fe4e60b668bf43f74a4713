@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_keys.py::test_collection_reads_the_pytest_config_files","case":"pytest.ini-[pytest]\\npython_files = check_*.py\\npython_functions = verify_*\\n","body":"12b7b2d46e857882","module":"4379404abdf20159","closure":"d94574485129b447594c769f3eabfc26e403b33c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

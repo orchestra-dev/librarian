@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_rust_analyzer_rekeys_only_python_interfaces_with_transitive_rust_support","case":null,"body":"ef67df79871fc631","module":"16da8e70954ebff2","closure":"dafb45316299b2d95175776598e47d9149a0e6ba","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797750913}

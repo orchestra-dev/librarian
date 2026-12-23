@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_only_python_records_implicit_calls","case":null,"body":"b5c8b216b829fc00","module":"f6facc1f7fb613b1","closure":"9fe7facaff080a79a9768f2edc1b940f1ea783ba","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}
+{"test":"tests/test_core_implicit.py::test_only_python_records_implicit_calls","case":null,"body":"b5c8b216b829fc00","module":"f6facc1f7fb613b1","closure":"f09298d5db64b9634747a799c692c46a5e29dd48","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012433}

@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_snapshots.py","names":["<toplevel>","CONFLICT","EDITED","FAILED","FANOUT_PREFIX_LENGTH","NEW","PASSED","REMOVED","UNCHANGED","UNPROVEN","_published","test_sync_reads_main_and_never_publishes_unscoped_results"]}

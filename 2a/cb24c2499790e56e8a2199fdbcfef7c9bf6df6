@@ -1,0 +1,1 @@
+{"path":"tests/test_hold_store.py","names":["<toplevel>","A","BILLING_PY","INVOICE","LANE","SNAPSHOT","STATED","STORED_TERMS","TOTAL","VAT","WHOLE","_claim","_owners","store","test_a_claim_is_all_or_nothing"]}

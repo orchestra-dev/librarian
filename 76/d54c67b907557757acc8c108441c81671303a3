@@ -1,0 +1,1 @@
+{"path":"tests/test_data_keys.py","names":["<toplevel>","DECLARED","EDGES","LOAD","LOAD_TEXT","MUTMUT","OTHER","RATES","TESTED","TESTS","TESTS_TEXT","TEXTS","WORKER","_keys","_snapshot","_spawn_reads_rates","_test","test_a_custom_constructor_can_read_a_data_file_on_import"]}

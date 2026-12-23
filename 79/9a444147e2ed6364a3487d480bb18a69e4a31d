@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/shared/files.py","names":["<toplevel>","CACHE_ENV","HOME_CACHE","STATE_DIR","_observed","_paths","cache_home","common_git_dir","directories_below","lstat_all","read_all","read_optional","resolved","stat_all","stat_optional","stat_paths","worktree_state"]}

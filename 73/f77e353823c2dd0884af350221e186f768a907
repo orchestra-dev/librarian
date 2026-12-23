@@ -1,0 +1,1 @@
+{"test":"tests/test_key_determinism.py::test_a_pytest_read_prevents_reusing_a_stale_shop_pass","case":null,"body":"a541493eb35ca6ed","module":"a18c1a8517536b07","closure":"8588d02cf47e64d89d2e7927b61603579c5f1c89","opened":"738b8399c5ab90c75c22c8f679d1dec3809e6226","noted_at":1797725263}

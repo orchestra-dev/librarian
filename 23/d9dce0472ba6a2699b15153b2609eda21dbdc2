@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_rebinding_one_of_two_functions_only_resolves_its_own_caller","case":null,"body":"828822d7d843a987","module":"9b12c47e755d1c47","closure":"52eac38dbf0052bf47a595c1b1749254370e1796","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797812448}

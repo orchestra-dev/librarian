@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_an_edit_changes_only_keys_that_read_the_changed_setting","case":null,"body":"c68d657862b4a4a8","module":"09804f8f217a4f2c","closure":"5f57927dc8bb80b7b354aed2929c35ae93885fb7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

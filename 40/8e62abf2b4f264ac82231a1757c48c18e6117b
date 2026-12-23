@@ -1,0 +1,1 @@
+{"test":"tests/test_shell_runtime.py::test_a_blocking_caller_can_enter_a_synchronous_librarian_operation","case":null,"body":"212a1879275f688b","module":"e3b0c44298fc1c14","closure":"ae0ec911ce22464a0a01e0001281e1aea6f421bf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

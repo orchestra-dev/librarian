@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/environment.py","names":["<toplevel>","DISTRIBUTION_METADATA","NO_EXTRA","PYTEST_PLUGINS","ProjectLock.of","ProjectLock.refused","VENV","_installed","applying","dist_infos","environment","environment_digest"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_locked.py::test_only_imports_resolving_to_no_tracked_file_are_third_party","case":null,"body":"c7134adf09d20a8c","module":"5c0233d4bd478c0d","closure":"ab22fbc11b43e6caac112625557309ef7d5bccd3","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798043307}
+{"test":"tests/test_locked.py::test_only_imports_resolving_to_no_tracked_file_are_third_party","case":null,"body":"c7134adf09d20a8c","module":"5c0233d4bd478c0d","closure":"fff5fccfa82268299b9ae2913d2b2644fa200ec1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_selection.py::test_a_closure_of_uses_stays_inside_within","case":null,"body":"a40efcc934959da6","module":"3a4ed716e9e907b9","closure":"b7887ee4c8ef64ae1248b00af9e814954b8fc248","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

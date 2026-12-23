@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_checkout.py::test_invalid_collection_sources_refuse_keying","case":"pytest.ini-[pytest]\\naddopts = -o pythonpath=vendor\\n","body":"7386b55db8f8bf2a","module":"e3b0c44298fc1c14","closure":"3daa93e7097584ab5e9c21beb130f7e85e0af83c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

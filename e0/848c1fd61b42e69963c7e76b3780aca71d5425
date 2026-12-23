@@ -1,0 +1,1 @@
+{"path":"tests/test_receipts.py","names":["<toplevel>","BOTH","CHECKOUT","FIRST","LAST","_fresh","_runs","test_read_only_import_requires_an_exact_checkout_and_no_local_run"]}

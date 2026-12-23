@@ -1,0 +1,2 @@
+{"test":"tests/test_outcome_transport.py::test_pr_reopened_during_retirement_keeps_its_evidence","case":null,"body":"6d7d59f5b339efc7","module":"c07d49278223e666","closure":"3e88b8e3a1439888078f4d2c5811d6c6bedf9f44","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798058303}
+{"test":"tests/test_outcome_transport.py::test_pr_reopened_during_retirement_keeps_its_evidence","case":null,"body":"6d7d59f5b339efc7","module":"c07d49278223e666","closure":"c33a1e6529321d5155db22bb9eb2e27fa030bbe6","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

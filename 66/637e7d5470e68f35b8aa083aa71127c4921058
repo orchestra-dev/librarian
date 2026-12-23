@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_a_cargo_check_cannot_reuse_local_source_inputs_alone","case":null,"body":"f12e158480a8b253","module":"f30a4a68b63802dc","closure":"9d09e5cd920bfb9cf0f2f0e6136780a25b850134","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797731129}

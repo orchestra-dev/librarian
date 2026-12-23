@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_checkout.py::test_invalid_collection_sources_refuse_keying","case":"pyproject.toml-[tool.pytest]\\npythonpath = [\"untracked\"]\\n","body":"7386b55db8f8bf2a","module":"e3b0c44298fc1c14","closure":"c8d0cec37ea28626245d75c01d154d5b52acf845","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

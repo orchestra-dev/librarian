@@ -1,0 +1,1 @@
+{"path":"tests/test_checkout.py","names":["<toplevel>","_checkout","test_symlink_digests_match_the_git_blob_before_and_after_staging"]}

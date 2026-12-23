@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_a_call_is_a_construction_at_its_callee_name","case":null,"body":"9aea781bb03d817f","module":"f6facc1f7fb613b1","closure":"1c32b38691406a0400765c1eaa11fa82ab610eb5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012433}
+{"test":"tests/test_core_implicit.py::test_a_call_is_a_construction_at_its_callee_name","case":null,"body":"9aea781bb03d817f","module":"f6facc1f7fb613b1","closure":"563f4f80fedb24a03b7b354aff2c5ee6608ef31d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

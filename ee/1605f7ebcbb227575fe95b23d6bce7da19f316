@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","_stored","test_a_changed_definition_owner_redirects_a_caller_with_the_same_scip_bytes"]}

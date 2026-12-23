@@ -1,0 +1,2 @@
+{"test":"tests/test_scip_decode.py::test_an_empty_occurrence_has_no_symbol_roles_or_range","case":null,"body":"152f5f5efa70f69f","module":"e3b0c44298fc1c14","closure":"51aeec8322b7a648571b650234f4a6b3c2a9209f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797870412}
+{"test":"tests/test_scip_decode.py::test_an_empty_occurrence_has_no_symbol_roles_or_range","case":null,"body":"152f5f5efa70f69f","module":"e3b0c44298fc1c14","closure":"996e006e119b354c3b9bf9f1e8c5e293594e6c76","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

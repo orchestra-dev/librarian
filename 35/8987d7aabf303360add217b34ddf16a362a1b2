@@ -1,0 +1,1 @@
+{"test":"tests/test_workers.py::test_a_single_job_runs_here_once_per_stage","case":null,"body":"e2cbf7bec5efff0f","module":"6dc581a0353c1b60","closure":"66896d1ae4622ce1106d2421e665008552f21597","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

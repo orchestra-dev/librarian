@@ -1,0 +1,1 @@
+{"path":"tests/test_worker_launch.py","names":["<toplevel>","test_a_failed_fork_releases_its_slot_before_stack_cleanup"]}

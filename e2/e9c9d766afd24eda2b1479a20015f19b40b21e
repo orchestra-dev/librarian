@@ -1,0 +1,1 @@
+{"test":"tests/test_lock_markers.py::test_a_lock_graph_keeps_the_edges_whose_markers_apply","case":null,"body":"c18a7eb839b57baf","module":"e3b0c44298fc1c14","closure":"b36bfb995b6bf8ad9acf434a0604cb551e9c976a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

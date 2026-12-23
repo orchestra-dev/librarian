@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_selection.py::test_a_selection_reaching_a_file_with_a_syntax_error_is_unparsed","case":null,"body":"e0fbf4f590c1e0e1","module":"3a4ed716e9e907b9","closure":"5c8e0028d1bad60636c2e6dd24889746574e104b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

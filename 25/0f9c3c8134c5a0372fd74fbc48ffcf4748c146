@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","_stored","test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited"]}

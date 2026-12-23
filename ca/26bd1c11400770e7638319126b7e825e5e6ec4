@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/wire.py","names":["<toplevel>","READ_CACHE","WireClass.symbol","WireConstant.symbol","WireFunction.symbol","WireId","WirePath","WireSymbol","WireTopLevel.symbol","_wire_declaration","wire_symbol"]}

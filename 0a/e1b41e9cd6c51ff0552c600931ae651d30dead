@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/reaches.py","names":["<toplevel>","PYTEST_SECTION","SIGNATURES","WHOLE_FILE","_check_reads","_declared","_directory","_interface","_keyed","_reached","_rule_reads","_setup_paths","_stepped","_stepped_paths","_test_file","_unindexed","_unknown","_unparsed","_unparsed_in","checked_reads","covering_units","keyed_units","keying","unit_keys","unit_reads"]}

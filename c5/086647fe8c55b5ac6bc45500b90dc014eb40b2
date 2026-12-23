@@ -1,0 +1,1 @@
+{"path":"tests/test_observations.py","names":["<toplevel>","ACCUMULATE","REPLACE","test_a_replace_conflict_takes_theirs","test_a_side_deleted_against_a_change_keeps_the_change","test_a_side_left_as_the_base_takes_the_other_side","test_an_accumulate_conflict_keeps_every_line_once_in_order"]}

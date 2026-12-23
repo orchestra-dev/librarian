@@ -1,0 +1,2 @@
+{"test":"tests/test_typescript_rust.py::test_rust_symbols","case":null,"body":"2873b20053daaf62","module":"2dd45c9d9d60b1e7","closure":"62420266e0dd96e5f6120163deecc5e1968b8fad","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}
+{"test":"tests/test_typescript_rust.py::test_rust_symbols","case":null,"body":"2873b20053daaf62","module":"2dd45c9d9d60b1e7","closure":"e43ff68b90186ac8832b8635a124be89c7620aee","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015965}

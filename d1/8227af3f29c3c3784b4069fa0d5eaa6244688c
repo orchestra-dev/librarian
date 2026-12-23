@@ -1,0 +1,1 @@
+{"path":"tests/test_scip_decode.py","names":["<toplevel>","multi_line","single_line","test_a_typed_multi_line_range_wins_over_single_and_legacy"]}

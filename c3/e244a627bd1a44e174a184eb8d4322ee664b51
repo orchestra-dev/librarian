@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_ids.py::test_a_malformed_id_names_its_fault","case":"billing.py::Invoice.-name","body":"956c2f4c6220684f","module":"e7db4fabe07925e7","closure":"d039ae0334ab7048b6303de4628daa078131cd1e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

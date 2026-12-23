@@ -1,0 +1,2 @@
+{"test":"tests/test_checkout_state.py::test_explicit_state_paths_can_create_their_parents","case":null,"body":"e81bb12a9d6a41ca","module":"e3b0c44298fc1c14","closure":"497637fea642ea70a89511153780020b1a3514a4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}
+{"test":"tests/test_checkout_state.py::test_explicit_state_paths_can_create_their_parents","case":null,"body":"e81bb12a9d6a41ca","module":"e3b0c44298fc1c14","closure":"ad446bb7305d5c2944248751b95f454118b58477","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

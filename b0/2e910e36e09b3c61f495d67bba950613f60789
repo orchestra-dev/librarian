@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","_DOCUMENT","_FIELD","_failing","_failing_indexer","test_an_interrupted_build_discards_parts_and_keeps_the_published_index"]}

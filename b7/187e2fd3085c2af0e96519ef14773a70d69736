@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_cargo_build_evidence_is_specific_to_the_check_and_graph","case":null,"body":"72b23d360fbab4ba","module":"f31fc10ba2bd5538","closure":"406a965d2d5ff01f6a86b6e6efb9d7b83cfb2c5b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}

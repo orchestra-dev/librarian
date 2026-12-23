@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/cli.py","names":["<toplevel>","Arguments.parsed","DAY_SECONDS","MapCommand.run","NOT_A_REPOSITORY","NO_AGENT","OK","REFUSED","_committing","_fallback","_in_repository","_notes_parser","build_parser","main","parse"]}

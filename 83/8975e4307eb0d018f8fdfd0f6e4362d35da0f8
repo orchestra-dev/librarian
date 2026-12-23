@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/outcome_publication.py","names":["<toplevel>","PULL","PULL_FIELDS","PullRequest","_checked_out","_main_head","_merged","_project","_promotion","_publish","_pull","_verified_plan","publish"]}

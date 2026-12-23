@@ -1,0 +1,1 @@
+{"path":"tests/test_settings_keys.py","names":["<toplevel>","BILLING_IMPORT","BILLING_TESTS","COLLECTED_CHECK","INI_CHECKS","TEST_IMPORT","TEST_NAMES","TEST_OTHER","WORKSPACE","_keys","_refreshed","test_verification_reads_the_project_once_and_carries_other_configs"]}

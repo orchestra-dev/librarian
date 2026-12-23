@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_selection.py::test_a_closure_of_uses_follows_edges_of_the_kinds_transitively","case":null,"body":"757526db954ba464","module":"3a4ed716e9e907b9","closure":"5f4300e84c20cfb107b7daed126ba8f7749fc16e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_a_closure_of_imports_follows_imports_transitively","case":null,"body":"1eaa07c9be174333","module":"81043ef6cb8f379c","closure":"b85b9151b0ecc34f721a8ba693ccaedd52d52529","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

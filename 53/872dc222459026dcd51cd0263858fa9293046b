@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_keys.py::test_a_package_can_import_from_a_tracked_sibling","case":"part/pyproject.toml-[tool.pytest.ini_options]\\npythonpath = \"../shared\"\\n","body":"2f374f3d5542bd69","module":"4379404abdf20159","closure":"3263ef1d79d0d8f0560e438ec71652bd71f5f7f5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

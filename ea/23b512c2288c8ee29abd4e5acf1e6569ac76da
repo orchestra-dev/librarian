@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_kinds.py::test_lookup_reads_each_referenced_module_once","case":null,"body":"d95b67d84a99d343","module":"e3b0c44298fc1c14","closure":"0c91264dfc5af6c38ac54a3cd4e3221b6c4e4ff6","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798043129}

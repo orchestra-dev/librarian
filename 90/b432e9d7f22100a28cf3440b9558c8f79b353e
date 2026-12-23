@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_import_redirection_changes_the_key_with_identical_local_signature","case":null,"body":"f1d28f78ea77d291","module":"408e963741884b4b","closure":"0cf64cca5c08577a4ac8164c1a4ac12f4dcd962a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797735532}

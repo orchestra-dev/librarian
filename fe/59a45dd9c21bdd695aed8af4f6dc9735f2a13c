@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_changing_a_member_of_a_cycle_reaches_its_callers_once","case":null,"body":"f62797d7142b1996","module":"9b12c47e755d1c47","closure":"a2a530985ff6fbc861f527ecae40d02ab7e2d8d9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797804375}

@@ -1,0 +1,1 @@
+{"test":"tests/test_dependencies.py::test_a_shared_cache_uses_the_environment_passed_to_the_indexer","case":null,"body":"1bcb2c4f7f74e98f","module":"f7406af829011ce5","closure":"691a287935b14c61c159e2fcdc8793c86af3cd49","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012471}

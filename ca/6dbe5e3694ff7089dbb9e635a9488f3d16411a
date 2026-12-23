@@ -1,0 +1,1 @@
+{"path":"tests/test_shell_runtime.py","names":["<toplevel>","test_a_blocking_caller_can_enter_a_synchronous_librarian_operation"]}

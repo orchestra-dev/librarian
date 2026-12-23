@@ -1,0 +1,1 @@
+{"path":"tests/test_callers.py","names":["<toplevel>","test_a_caller_read_within_the_hour_is_found","test_a_caller_unread_for_an_hour_goes_stale","test_a_recorded_caller_is_read_once","test_the_store_lives_in_the_users_state_folder","test_without_a_state_folder_the_store_lives_under_home"]}

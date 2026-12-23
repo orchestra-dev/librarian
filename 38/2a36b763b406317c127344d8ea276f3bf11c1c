@@ -1,0 +1,2 @@
+{"test":"tests/test_dependencies.py::test_index_freshness_is_independent_of_the_working_graph","case":null,"body":"76442710fd0e4373","module":"f7406af829011ce5","closure":"f5c1cf06a780dee35c858629f71f2511be0ad7a1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_dependencies.py::test_index_freshness_is_independent_of_the_working_graph","case":null,"body":"76442710fd0e4373","module":"f7406af829011ce5","closure":"749ced6cdb0002582e7f5cfdadf6455a063a3593","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012471}

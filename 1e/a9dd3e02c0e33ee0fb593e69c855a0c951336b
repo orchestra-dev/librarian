@@ -1,0 +1,1 @@
+{"path":"tests/test_record_indexes.py","names":["<toplevel>","test_a_changed_plan_is_stale_before_the_index_is_read","test_a_changed_repo_fails_with_the_rerecord_command","test_a_renamed_file_changes_the_digest","test_an_untracked_source_file_changes_the_digest","test_every_recording_matches_its_repo","test_files_the_checkout_ignores_leave_the_digest_alone"]}

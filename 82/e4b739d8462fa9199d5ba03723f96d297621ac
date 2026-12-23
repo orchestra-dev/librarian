@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/declared_reads.py","names":["<toplevel>","Reach.__init__","_anchors","_covered","_data_paths","_declared_targets","_node_read","_paths","_probed","_reached","_resolved","_seeds","_under","always_runs","closed","closure_paths","test_reads"]}

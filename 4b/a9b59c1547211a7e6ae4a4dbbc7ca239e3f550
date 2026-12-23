@@ -1,0 +1,1 @@
+{"test":"tests/test_worker_launch.py::test_a_failed_fork_releases_its_slot_before_stack_cleanup","case":null,"body":"e6c80880fca3bb0f","module":"e3b0c44298fc1c14","closure":"ee9ac97885b5258a930563aca64a01b90f5d8ff0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

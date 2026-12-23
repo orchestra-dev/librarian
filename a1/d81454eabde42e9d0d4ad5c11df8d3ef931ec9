@@ -1,0 +1,1 @@
+{"test":"tests/test_reindex.py::test_no_index_is_stale_when_an_indexer_can_build_one","case":null,"body":"665213d2b302a5dc","module":"36d590bc4bdb5191","closure":"01fe66414e7f4a1104e601443b3b65900a189c46","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797783847}

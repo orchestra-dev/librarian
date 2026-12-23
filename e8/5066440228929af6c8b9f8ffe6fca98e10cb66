@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/holds.py","names":["<toplevel>","HeldRow.held","HoldStore.__post_init__","HoldStore.claim","HoldStore.holds_for","IDENTITY","SCHEMA","TERMS","WireNamed.identity","WireTerms.terms","_holder","_holds","_purge","_target","_terms","_wire_target","_wire_terms","wire_identity"]}

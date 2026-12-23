@@ -1,0 +1,1 @@
+{"test":"tests/test_workers.py::test_a_waiter_can_take_the_first_slot_after_another_run_finishes","case":null,"body":"4de193015318000a","module":"6dc581a0353c1b60","closure":"71021a625d20951c2b14e40e16a137eeb4c64cfe","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

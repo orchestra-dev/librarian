@@ -1,0 +1,1 @@
+{"test":"tests/test_locked.py::test_bumping_a_package_changes_only_keys_of_files_importing_it","case":null,"body":"dd33918f552fde0a","module":"5c0233d4bd478c0d","closure":"4f56a731a25f0a89e06f9524f4a8bdac311d0867","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

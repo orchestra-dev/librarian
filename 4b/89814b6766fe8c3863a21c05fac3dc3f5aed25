@@ -1,0 +1,1 @@
+{"path":"tests/test_units.py","names":["<toplevel>","APP","CODE","DOUBLED","EDGES","HELPER_TESTS","INTERFACED","LIB","LIB_TEXT","LOCAL","LONG","MID","MID_TEXT","NO_EDGES","PRINTS","PYPROJECT","ROOT","RULE","RULES","SUBJECTS","TEST_HELPER","TEST_OTHER","TEXTS","VERSION","_check","_graph","_keys","_mutant","_pytest","_ruff","_snapshot","test_mutations_of_one_symbol_key_apart"]}

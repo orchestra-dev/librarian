@@ -1,0 +1,1 @@
+{"path":"tests/test_holds.py","names":["<toplevel>","ALICE","BOB","CLASHING","DIGESTS","EDGES","GRAPH","HELPER","INTENT","LEAF","MODEL","PATHS","RUN","SNAPSHOT","SYMBOLS","TREE","USES_OF_RUN","_claim","_conflicts","_hold","_read","_subjects","test_reads_widened_to_the_closure_conflict_two_steps_down"]}

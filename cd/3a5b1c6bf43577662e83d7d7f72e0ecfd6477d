@@ -1,0 +1,1 @@
+{"path":"tests/test_application.py","names":["<toplevel>","AGENT_A","AGENT_B","CALC","INDEX","INVOICE","LANE_X","LANE_Y","MODULE","MODULE_CODE","RS","SESSION_S","SIG_EDIT","SRC","TEST_CALC","TEST_FILE","TOPLEVEL","UNCALLED","VAT","_claim","_edit","_identity","test_a_held_file_blocks_another_agents_edit_of_its_function"]}

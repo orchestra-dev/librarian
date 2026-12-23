@@ -1,0 +1,1 @@
+{"path":"tests/fakes.py","names":["<toplevel>","ALLOWED","Call.__eq__","CallLog.__init__","CallLog.add","CallLog.calls","EMPTY_INDEX","EMPTY_MAP","FakeApplication._called","FakeApplication.notices","FakeNotes.__init__","FakeOutcomes.__init__","FakeWorktrees.__call__","GRANTED","HEAD","INDEX_STAMP","NOTHING_SYNCED","NO_IMPACT","NO_PLAN","TREE_ROOT","UNSYNCED","UNTRACKED","call"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_core_implicit.py::test_a_receiver_takes_the_classes_its_declared_type_names","case":"f().(x)-classes0","body":"8567bbe6816d111c","module":"f6facc1f7fb613b1","closure":"fc1653bdf566f6e6b1a735a76aeb7aa70a60b959","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

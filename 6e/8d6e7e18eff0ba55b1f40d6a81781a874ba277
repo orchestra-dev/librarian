@@ -1,0 +1,1 @@
+{"test":"tests/test_tree.py::test_normalizing_drops_current_and_climbs_parent_segments","case":"a/./b//c-a/b/c","body":"beea09ccac7ecded","module":"17ffbffbde581e84","closure":"80a73bffa70dcf5ae9e87c6a65b6194d0a4d7e66","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

@@ -1,0 +1,1 @@
+{"test":"tests/test_imports.py::test_relative_script_imports_resolve_with_or_without_an_extension","case":null,"body":"1c30d3cdbbeebf13","module":"67c0f78b58f83aad","closure":"4822dc677fe58ff327815b441f5db210f7fd9dc7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

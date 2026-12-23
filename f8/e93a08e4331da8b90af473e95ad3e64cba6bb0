@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_publication.py","names":["<toplevel>","LIVE","NO_ENVIRONMENT","OTHER","REMOVED","_plan","_publish","checkout","pending_pull","test_github_state_authorizes_only_the_reported_merge_commit"]}

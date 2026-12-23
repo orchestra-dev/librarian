@@ -1,0 +1,2 @@
+{"test":"tests/test_replay.py::test_the_cost_is_the_median_of_each_side_over_whole_pairs","case":null,"body":"3e2652076319b955","module":"e3b0c44298fc1c14","closure":"578de3d56ca68f1cdc51e1b1f21235e8429fa568","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797777769}
+{"test":"tests/test_replay.py::test_the_cost_is_the_median_of_each_side_over_whole_pairs","case":null,"body":"3e2652076319b955","module":"e3b0c44298fc1c14","closure":"bc776c6b97df3f3f04ca306ba68078efc137b015","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

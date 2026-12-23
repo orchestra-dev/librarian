@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_keys.py::test_a_conflict_in_shared_setup_only_affects_tests_below_it","case":"import basket\\n","body":"48d6ec34ad019f23","module":"4379404abdf20159","closure":"6cfac737edeb572851671249f6d084838c8fc6cb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

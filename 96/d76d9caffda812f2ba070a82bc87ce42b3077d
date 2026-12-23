@@ -1,0 +1,1 @@
+{"path":"tests/test_workspace_keys.py","names":["<toplevel>","MANDATORY","OPTIONAL","TWO_HOPS","test_refresh_drops_the_settings_and_manifest_of_a_missing_project"]}

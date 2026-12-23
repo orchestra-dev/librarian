@@ -1,0 +1,1 @@
+{"path":"tests/test_lock_reading.py","names":["<toplevel>","test_a_lock_graph_keeps_each_marker_and_extra","test_a_lock_keeps_each_version_and_source","test_dependency_files_are_mounted_read_only","test_every_file_a_git_or_local_package_ships_is_mounted"]}

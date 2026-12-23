@@ -1,0 +1,1 @@
+{"test":"tests/test_trees.py::test_the_analyzer_never_inherits_writes_to_a_previous_copy","case":null,"body":"f88c69a0c9180cd6","module":"e3b0c44298fc1c14","closure":"81f2b9927376d953b8f6cbd0ffd8679d38dd98f1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}

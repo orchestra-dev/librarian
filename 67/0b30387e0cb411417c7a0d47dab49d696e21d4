@@ -1,0 +1,1 @@
+{"test":"tests/test_processes.py::test_uncaptured_indexer_output_goes_to_stderr","case":null,"body":"40f750a0c5c51fd5","module":"e3b0c44298fc1c14","closure":"f6a9f1515844744a165b76d73eb597dc379cbc77","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

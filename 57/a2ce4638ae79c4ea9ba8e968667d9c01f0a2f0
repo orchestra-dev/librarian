@@ -1,0 +1,1 @@
+{"path":"tests/test_staged_outcomes.py","names":["<toplevel>","test_a_scope_cannot_stage_outcomes_before_the_first_commit"]}

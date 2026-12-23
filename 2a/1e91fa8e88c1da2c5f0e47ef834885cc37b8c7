@@ -1,0 +1,2 @@
+{"test":"tests/test_workers.py::test_a_failed_output_sink_still_reaps_every_child","case":null,"body":"5a93efdc6e774cd5","module":"6dc581a0353c1b60","closure":"b5e08bb58e82452dcb1fc7979a1bf492fe09e756","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797894713}
+{"test":"tests/test_workers.py::test_a_failed_output_sink_still_reaps_every_child","case":null,"body":"5a93efdc6e774cd5","module":"6dc581a0353c1b60","closure":"d7f90a65a265f8804e37ab069da00e806408efdb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

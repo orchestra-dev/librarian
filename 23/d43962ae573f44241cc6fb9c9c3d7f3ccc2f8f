@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/history_git.py","names":["<toplevel>","GitHistory._latest","GitHistory._tree","GitHistory._write","GitHistory.open","GitHistory.publish","GitHistory.read","GitHistory.roots","LOG","ROOTS","WRITER","_publish_commit","_repository","_roots"]}

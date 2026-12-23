@@ -1,0 +1,2 @@
+{"test":"tests/test_dependencies.py::test_writing_an_installed_dependency_file_is_refused","case":null,"body":"86a8529b099ca9d2","module":"f7406af829011ce5","closure":"a8083df096968f2869a3fd582458f4c1c112a2b2","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_dependencies.py::test_writing_an_installed_dependency_file_is_refused","case":null,"body":"86a8529b099ca9d2","module":"f7406af829011ce5","closure":"7cf2ba546fbcadb8bb7f0913ee5883e861da9544","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012471}

@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_snapshots.py","names":["<toplevel>","CONFLICT","EDITED","FAILED","FANOUT_PREFIX_LENGTH","NEW","PASSED","REMOVED","UNCHANGED","UNPROVEN","_revision","test_staged_outcomes_stay_in_the_linked_worktree"]}

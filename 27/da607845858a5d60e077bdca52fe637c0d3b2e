@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/explanations.py","names":["<toplevel>","Explaining.observation_keys","Explaining.test_keys","ReadEvidence.facts","_changes","_explanation","_facts","_mutation","_paths","_references","_rejection","_settings","_support","_supports","_walks","explained","explaining","key_change","support_changes"]}

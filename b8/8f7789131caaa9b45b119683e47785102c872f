@@ -1,0 +1,1 @@
+{"test":"tests/test_workers.py::test_an_error_finishes_the_stage_before_stopping_later_work","case":null,"body":"6bc1ac6c3cc45a44","module":"6dc581a0353c1b60","closure":"e33398562b088a1b513cb98a83a38b0b8f81b457","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

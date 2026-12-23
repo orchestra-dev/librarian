@@ -1,0 +1,1 @@
+{"path":"tests/test_integration.py","names":["<toplevel>","AMOUNT","AS_A","CALLER","CLAIMED","HOLDS","LINE","ONLY_IN_WT","PLAIN","PRICE","PRICING","REPORT","SCIP_PRICE","SESSION","SHOP_INDEX","SIG_EDIT","SYMBOLS","TOTAL","test_worktrees_keep_their_own_graph_and_hear_no_unread_change"]}

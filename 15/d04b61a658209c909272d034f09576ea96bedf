@@ -1,0 +1,1 @@
+{"test":"tests/test_outcome_publication.py::test_github_state_authorizes_only_the_reported_merge_commit","case":null,"body":"302240d03d9f3aad","module":"3495080901f2caeb","closure":"78b5b41c72a574adf8c3073db26b60a65e2673f1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp_tools.py::test_preview_lists_the_changed_symbols","case":null,"body":"fec28334ab3daf48","module":"e3f9adeac3aacb91","closure":"2c84d325e17301757e84b97145bbd3118d47f9f5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}
+{"test":"tests/test_mcp_tools.py::test_preview_lists_the_changed_symbols","case":null,"body":"fec28334ab3daf48","module":"e3f9adeac3aacb91","closure":"b4f9791f9cf73d94111a24801d9ba29d0f27a863","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

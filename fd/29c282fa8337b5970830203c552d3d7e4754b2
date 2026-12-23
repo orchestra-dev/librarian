@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_transport.py","names":["<toplevel>","DROPPED","MERGED","OBSERVATION","OLD","ONLY_PR","Repositories.current_main","Repositories.current_merged","Repositories.current_pr","_closed","_initial_main","_initial_pr","repos","test_protected_pr_ref_leaves_prior_main_snapshot_intact"]}

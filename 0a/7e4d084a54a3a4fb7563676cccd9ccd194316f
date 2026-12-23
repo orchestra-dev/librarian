@@ -1,0 +1,1 @@
+{"test":"tests/test_selection.py::test_the_package_init_walk_probes_up_to_the_first_missing_init","case":null,"body":"b60e87a4ba54450e","module":"81043ef6cb8f379c","closure":"622f4783d7018b65c255db58e20d01020cd3097c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

@@ -1,0 +1,1 @@
+{"test":"tests/test_test_keys.py::test_a_mutants_candidates_are_the_tests_whose_closure_reaches_it","case":null,"body":"f5c126db6cce850f","module":"cc46cb6ab2839d7c","closure":"2dfbb755c924bbd991587d9130f2a753a398b6fb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

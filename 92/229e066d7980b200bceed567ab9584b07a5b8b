@@ -1,0 +1,1 @@
+{"path":"tests/test_check_hook_gate.py","names":["<toplevel>","AS_A","NEW","OLD","REFUSED","_nowhere","test_hook_blocks_an_edit_without_an_agent_or_a_session"]}

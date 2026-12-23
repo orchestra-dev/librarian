@@ -1,0 +1,1 @@
+{"test":"tests/test_imports.py::test_rust_uses_resolve_against_the_crate_and_its_modules","case":null,"body":"30a7dc3fdb8bd4b0","module":"67c0f78b58f83aad","closure":"38126e43692329ac15be88bc3841a5aed183f8d8","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

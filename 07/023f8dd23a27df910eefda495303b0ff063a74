@@ -1,0 +1,1 @@
+{"test":"tests/test_units.py::test_a_mutant_key_follows_a_test_whose_closure_reaches_its_symbol","case":null,"body":"4f2ff706d35428cc","module":"c826dd3f4142b1c4","closure":"89dccf69fe865b99298b3963b71d00f4ca93d784","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

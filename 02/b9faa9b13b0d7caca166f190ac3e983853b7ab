@@ -1,0 +1,1 @@
+{"test":"tests/test_data_keys.py::test_a_declared_read_makes_its_readers_tests_mutant_candidates","case":null,"body":"60c30193becbb809","module":"e9dd3453ad382ac2","closure":"95265d337158bdfb2e010d0470ffe635d322bc33","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

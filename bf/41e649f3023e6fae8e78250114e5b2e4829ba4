@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_only_fixture_users_reach_its_import_even_if_another_test_names_the_file","case":null,"body":"0d7bc36fbb00ad21","module":"aba81c8a272bbefb","closure":"1b9ce96d2c0fc236f55b9c2cf588e6f22b21f332","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797886382}

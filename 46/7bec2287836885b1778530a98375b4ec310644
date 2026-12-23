@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_extraction.py","names":["<toplevel>","BOUND","OWNED","PY","PY_PATH","RS","RS_PATH","RUST_SLICE_IMPL","TS","TS_PATH","function","test_a_declaration_contains_both_ends"]}

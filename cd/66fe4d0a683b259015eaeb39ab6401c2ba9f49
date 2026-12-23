@@ -1,0 +1,1 @@
+{"path":"tests/test_integration.py","names":["<toplevel>","AMOUNT","AS_A","CALLER","CLAIMED","HOLDS","LINE","ONLY_IN_WT","PLAIN","PRICE","PRICING","REPORT","SCIP_PRICE","SESSION","SHOP_INDEX","SIG_EDIT","SYMBOLS","TOTAL","_hook","_shop","_state","_subagent_claims","test_subagents_hold_and_edit_in_the_worktrees_of_their_files"]}

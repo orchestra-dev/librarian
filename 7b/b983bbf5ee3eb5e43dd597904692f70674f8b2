@@ -1,0 +1,2 @@
+{"test":"tests/test_application.py::test_unknown_symbols_are_refused","case":null,"body":"968758eacaf89191","module":"5bf605ee52f8fde8","closure":"24c53a7d4012e706b85e71e4586d59f227ac089d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}
+{"test":"tests/test_application.py::test_unknown_symbols_are_refused","case":null,"body":"968758eacaf89191","module":"5bf605ee52f8fde8","closure":"f3176637ad0fccfe7eb11a66770fc08098a65835","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797880137}

@@ -1,0 +1,2 @@
+{"test":"tests/test_application.py::test_a_config_edit_claims_only_the_settings_it_changes","case":null,"body":"b94a138e56d9e653","module":"08f62ed565d8ba7e","closure":"d82c2ce1afab968cd8fffa50d5aadc7b904eb64a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}
+{"test":"tests/test_application.py::test_a_config_edit_claims_only_the_settings_it_changes","case":null,"body":"b94a138e56d9e653","module":"08f62ed565d8ba7e","closure":"db29b4cec8f7ed695352018e212b85d5f479f61f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798056463}

@@ -1,0 +1,1 @@
+{"test":"tests/test_history_storage.py::test_a_checkout_keeps_the_link_itself_and_the_executable_bit","case":null,"body":"ea3f50a3a46bc3ef","module":"e3b0c44298fc1c14","closure":"5be5ba8bfaa067d486f8c9020b583cb187d7f7ca","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012416}

@@ -1,0 +1,2 @@
+{"test":"tests/test_trees.py::test_a_sync_prunes_what_left_the_index_and_its_empty_folders","case":null,"body":"fe819892ca706700","module":"e3b0c44298fc1c14","closure":"0a1948236a3ee2907eafd3e5c3179291f4a33cd1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_trees.py::test_a_sync_prunes_what_left_the_index_and_its_empty_folders","case":null,"body":"fe819892ca706700","module":"e3b0c44298fc1c14","closure":"5cb2b67597616182a4ab0eb715237b8528e5377c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015965}

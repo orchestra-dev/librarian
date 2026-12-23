@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_checkout.py::test_a_package_cannot_name_an_outside_or_untracked_python_root","case":"missing/../../shared","body":"8564dfd411aa6ec1","module":"e3b0c44298fc1c14","closure":"7f5e12ed6f1e77e05622220a661fbc58a8e0591c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012426}

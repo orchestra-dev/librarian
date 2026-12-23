@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_an_annotated_assignment_declares_its_annotation","case":null,"body":"d8d371d70cbc2b83","module":"f6facc1f7fb613b1","closure":"e73898823f90a08df7b87ec9f2576a1bc31e3d45","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012410}
+{"test":"tests/test_core_implicit.py::test_an_annotated_assignment_declares_its_annotation","case":null,"body":"d8d371d70cbc2b83","module":"f6facc1f7fb613b1","closure":"f29a912f4db63822bb8314c0b32d400465a8f747","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

@@ -1,0 +1,1 @@
+{"path":"tests/test_collection_settings.py","names":["<toplevel>","CALC","CALLERS","CHECKS","CHECKS_TEXT","COLLECTED","IGNORED","NAMED_TEST","OUTSIDE","PYPROJECT","PYPROJECT_TEXT","REACHING","TEXTS","_call","_candidates","_collection","_snapshot","test_native_pytest_settings_collect_like_ini_options"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_shell_runtime.py::test_sync_entry_point_inside_running_event_loop_runs_effect_once","case":null,"body":"48af074864228c97","module":"e3b0c44298fc1c14","closure":"c7133705e475a73f0f1d97966f2d5e6b0bee2766","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

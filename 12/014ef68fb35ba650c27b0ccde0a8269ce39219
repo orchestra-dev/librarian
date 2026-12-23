@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/verification.py","names":["<toplevel>","Plan.audited_keys","Plan.keys","Planned.key","Resolution._item","Resolution._planned","Resolution.plan","ScopeName","_decide","_fingerprint","_invalid","_reason","_required","decisions","required","targets"]}

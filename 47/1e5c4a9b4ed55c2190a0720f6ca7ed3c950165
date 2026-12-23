@@ -1,0 +1,1 @@
+{"path":"tests/test_language_capabilities.py","names":["<toplevel>","APP","CARGO_TEST","DISCOUNT_INDEX","LIB","PLAN","RUST","SOURCE","TEST","VALUE","_cargo","_imports","_interface","_snapshot","test_a_cargo_check_cannot_reuse_local_source_inputs_alone"]}

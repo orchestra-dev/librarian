@@ -1,0 +1,2 @@
+{"test":"tests/test_dependencies.py::test_a_lock_graph_keeps_the_edges_whose_markers_apply","case":null,"body":"e2f8face326c5498","module":"ec4e7d705497581c","closure":"30e7b24d446791af31788196cf15b8afe56f3993","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797783847}
+{"test":"tests/test_dependencies.py::test_a_lock_graph_keeps_the_edges_whose_markers_apply","case":null,"body":"e2f8face326c5498","module":"ec4e7d705497581c","closure":"d4d4a46d345381f9047ba2ee9b8edf35c86aa243","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}

@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp_tools.py::test_a_claim_resolves_its_writes_and_reads_then_claims","case":null,"body":"cfd140443f91cf6f","module":"e3f9adeac3aacb91","closure":"3151367484f572185e6b4eedec63e741bf20e63a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}
+{"test":"tests/test_mcp_tools.py::test_a_claim_resolves_its_writes_and_reads_then_claims","case":null,"body":"cfd140443f91cf6f","module":"e3f9adeac3aacb91","closure":"c8c2c19cbd1674d15ecb1c2ef5d739c6c9cfde71","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

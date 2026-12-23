@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_only_tests_reaching_a_shadowed_import_require_execution","case":"other/basket.pyi","body":"b6c7d6a17c8529d7","module":"aba81c8a272bbefb","closure":"fc6f9fe32f372fb6362a0d3aaae05032a907cedb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797880137}

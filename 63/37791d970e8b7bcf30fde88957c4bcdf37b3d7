@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp.py::test_outside_any_repository_every_tool_says_so","case":null,"body":"f41257e472011263","module":"b0adbe2087473a53","closure":"ef9d213f41f0ef7670b2a024964fd865b5df2bef","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}
+{"test":"tests/test_mcp.py::test_outside_any_repository_every_tool_says_so","case":null,"body":"f41257e472011263","module":"b0adbe2087473a53","closure":"f515f034149075934597b98f541a214a55c52c16","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}

@@ -1,0 +1,1 @@
+{"path":"tests/fakes.py","names":["<toplevel>","ALLOWED","EMPTY_MAP","FakeApplication.build_index","FakeNotes.__init__","FakeOpener.__call__","FakeOutcomes.__init__","GRANTED","NOTHING_SYNCED","NO_IMPACT","NO_PLAN","TREE_ROOT","UNSYNCED","UNTRACKED","_FakeCommands._called","_FakeCommands.codemap"]}

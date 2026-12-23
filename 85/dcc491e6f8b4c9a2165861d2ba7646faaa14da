@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp_tools.py::test_impact_honours_depth_and_lists_the_affected","case":null,"body":"61b9d7176672ee87","module":"e3f9adeac3aacb91","closure":"02cd3a8893e10ad945423279e0d5e34f1324ffc1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}
+{"test":"tests/test_mcp_tools.py::test_impact_honours_depth_and_lists_the_affected","case":null,"body":"61b9d7176672ee87","module":"e3f9adeac3aacb91","closure":"5397a689bbb5dc97b040b4921cd49ba24c12e530","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

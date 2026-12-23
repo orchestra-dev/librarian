@@ -1,0 +1,2 @@
+{"test":"tests/test_resolution.py::test_a_new_inherited_constructor_reaches_an_unchanged_call","case":null,"body":"82be4859a9d8fb9f","module":"9b12c47e755d1c47","closure":"afac77313727cf65eee334c19fb65bd50e202888","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}
+{"test":"tests/test_resolution.py::test_a_new_inherited_constructor_reaches_an_unchanged_call","case":null,"body":"82be4859a9d8fb9f","module":"9b12c47e755d1c47","closure":"e2464da3a4d25db794a93cb56faa2875d67092d6","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798063341}

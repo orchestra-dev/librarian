@@ -1,0 +1,1 @@
+{"test":"tests/test_measure_verification.py::test_the_measurement_rejects_duplicate_ids_and_unreported_results","case":null,"body":"e31d3ebd81abc37a","module":"08c9a84f0498247f","closure":"271006fac41225db75d9a381bb9a20542e07ecc9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

@@ -1,0 +1,1 @@
+{"path":"tests/stores.py","names":["<toplevel>","DeferredIndex","FakeGraph","FakeHolds","FakeIndex","FakeView","FakeWorktree","HEAD","INDEX_STAMP","IndexPresence","_GraphRead","_GraphState","_WorkingCopy"]}

@@ -1,0 +1,1 @@
+{"path":"tests/calls.py","names":["<toplevel>","Call.__eq__","CallLog.__init__","CallLog.add","CallLog.calls","call"]}

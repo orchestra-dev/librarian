@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_verification_refuses_pin_bytes_that_disagree_with_the_snapshot","case":".python-version-3.15\\n-3.14\\n","body":"99e9b7b33e67cc6c","module":"08f62ed565d8ba7e","closure":"4dd2af230af123be47dc57e209d0442329527035","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012406}
