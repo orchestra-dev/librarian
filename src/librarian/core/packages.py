@@ -287,8 +287,8 @@ class PackageLinks:
             )
         )
 
-    def dependencies(self, names: OrderedSet[str]) -> FrozenOrderedSet[str]:
+    def dependencies(self, names: OrderedSet[str]) -> OrderedSet[str]:
         return connected(names, edges=self.requires)
 
-    def dependents(self, names: OrderedSet[str]) -> FrozenOrderedSet[str]:
+    def dependents(self, names: OrderedSet[str]) -> OrderedSet[str]:
         return connected(names, edges=consumers(self.requires))

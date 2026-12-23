@@ -190,7 +190,7 @@ def connected[K](
     starts: OrderedSet[K],
     *,
     edges: OrderedMapping[K, FrozenOrderedSet[K]],
-) -> FrozenOrderedSet[K]:
+) -> OrderedSet[K]:
     def following(node: K) -> FrozenOrderedSet[K]:
         return edges.get(node, FrozenOrderedSet[K]())
 
