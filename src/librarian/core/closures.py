@@ -161,19 +161,27 @@ def _more[K](layer: _Layer[K]) -> bool:
     return bool(layer.outgoing)
 
 
-def reachable[K](
+def _layers[K](
     starts: OrderedSet[K],
     *,
     links: Neighbors[K],
-) -> Iterator[tuple[K, FrozenOrderedSet[K]]]:
+) -> Iterator[_Layer[K]]:
     first = _Layer(
         seen=FrozenOrderedSet(starts),
         outgoing=FrozenOrderedDict((node, links(node)) for node in starts),
     )
     layers = accumulate(repeat(links), _advance, initial=first)
+    return takewhile(_more, layers)
+
+
+def reachable[K](
+    starts: OrderedSet[K],
+    *,
+    links: Neighbors[K],
+) -> Iterator[tuple[K, FrozenOrderedSet[K]]]:
     yield from (
         pair
-        for layer in takewhile(_more, layers)
+        for layer in _layers(starts, links=links)
         for pair in layer.outgoing.items()
     )
 
@@ -182,10 +190,29 @@ def connected[K](
     starts: OrderedSet[K],
     *,
     edges: OrderedMapping[K, FrozenOrderedSet[K]],
-) -> OrderedSet[K]:
+) -> FrozenOrderedSet[K]:
     def following(node: K) -> FrozenOrderedSet[K]:
         return edges.get(node, FrozenOrderedSet[K]())
 
     return FrozenOrderedSet(
         node for node, _ in reachable(starts, links=following)
     )
+
+
+def routes[K](
+    start: K,
+    *,
+    edges: OrderedMapping[K, FrozenOrderedSet[K]],
+) -> Iterator[tuple[K, FrozenList[K]]]:
+    def following(node: K) -> FrozenOrderedSet[K]:
+        return edges.get(node, FrozenOrderedSet[K]())
+
+    frontier = FrozenOrderedDict(((start, FrozenList((start,))),))
+    for layer in _layers(FrozenOrderedSet((start,)), links=following):
+        yield from frontier.items()
+        frontier = FrozenOrderedDict(
+            (target, FrozenList((*route, target)))
+            for node, route in reversed(frontier.items())
+            for target in layer.outgoing.get(node, ())
+            if target not in layer.seen
+        )

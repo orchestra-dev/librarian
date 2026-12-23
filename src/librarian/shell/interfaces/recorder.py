@@ -13,8 +13,8 @@ lazy from librarian.core.recordings import Unrecorded
 lazy from librarian.shell.application import (
     Librarian,
     SessionRuns,
+    record_run,
     recorded,
-    share_run,
 )
 
 WORKER_ENV: Final = "PYTEST_XDIST_WORKER"
@@ -39,9 +39,9 @@ def _store_and_share_runs(
     librarian: Librarian,
     run: str,
 ) -> FrozenList[Unrecorded]:
-    unrecorded = _store_runs(runs, librarian=librarian, run=run)
-    share_run(librarian, run=run)
-    return unrecorded
+    found = recorded(librarian, runs=runs)
+    record_run(librarian, run=run, recordings=found.recordings)
+    return found.unrecorded
 
 
 def _session_run(librarian: Librarian) -> str:

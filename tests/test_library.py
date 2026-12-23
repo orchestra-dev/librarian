@@ -6,11 +6,12 @@ lazy from collections.abc import Iterable
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
-from librarian.core import symbols
+from librarian.core import symbols, units
+from librarian.core.codebase import CoverageEvidence
 from librarian.core.codemap import summary
 from librarian.core.dependency_graph import DependencyKind
 from librarian.core.digests import Digest
-from librarian.core.edges import ALL_KINDS
+from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.explanations import UnchangedKey, UnitPair
 from librarian.core.holds import (
     Agent,
@@ -23,7 +24,7 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.imports import FileImport
-from librarian.core.keys import KEY_FORMAT, Key, Snapshot, Version
+from librarian.core.keys import KEY_FORMAT, Key, Part, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.mutants import Killed, MutantKeys
 from librarian.core.outcomes import (
@@ -33,6 +34,7 @@ from librarian.core.outcomes import (
     Observed,
     Passed,
 )
+from librarian.core.recordings import Recording
 from librarian.core.resync import Since, Synced, SyncedFilePath
 from librarian.core.selection import (
     ByPath,
@@ -92,6 +94,9 @@ from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import (
     PINS,
     entry,
+    function_named,
+    module_ran,
+    ran_case,
     regular,
     repo_path,
     symbol,
@@ -470,7 +475,7 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
             "signatures",
             Read(
                 selection=Uses(
-                    kinds=ALL_KINDS, of=own, within=keys.all_symbols
+                    kinds=ALL_KINDS, of=own, within=keys.codebase.all_symbols
                 ),
                 aspect=Aspect.SIGNATURE,
             ),
@@ -739,3 +744,113 @@ def test_review_reports_a_missing_index_even_without_a_runner_profile() -> None:
     missing = "no index is built for this checkout"
     assert any(missing in reason for reason in found.limitations)
     assert missing in summary(found)
+
+
+def test_codebase_queries_share_the_pinned_files_and_transitive_imports() -> (
+    None
+):
+    keys = _keys()
+    code = keys.codebase
+    tests = Part(path=repo_path("tests"))
+    (test,) = code.files_in(tests)
+    assert test.path == repo_path("tests/test_a.py")
+    assert FrozenList(code.tests_in(test)) == (
+        units.NamedTest(file=test, name=""),
+    )
+    assert FrozenOrderedSet(
+        str(each.path) for each in code.dependencies_of(test)
+    ) == FrozenOrderedSet(("a.py", "b.py"))
+    assert entry(
+        code.consumers((test,)), repo_path("b.py")
+    ) == FrozenOrderedSet((test,))
+    assert code.symbol("a", qualname="bad..name") is None
+    defined = _opened(FakeApplication(snapshot=_defined())).codebase
+    found = defined.symbol("a", qualname="f")
+    assert found is not None
+    assert found.id == symbol("a.py::f")
+    assert not code.changed(defined)
+    assert code.body_digest(test) == defined.body_digest(test)
+
+
+def _tested_snapshot() -> Snapshot:
+    snapshot = _snapshot()
+    target = function_named("b.py::cost")
+    test = repo_path("tests/test_a.py")
+    definitions = extract(
+        test, source=b"def test_a(): pass\ndef test_b(): pass\n"
+    )
+    graph = Graph.of(
+        snapshot.graph.files,
+        symbols=FrozenList((target, *definitions.values())),
+        edges=FrozenList(
+            Edge(
+                src=symbol(f"{test}::{name}"),
+                dst=target.id,
+                kind=kind,
+                path=test,
+            )
+            for name, kind in (
+                ("test_a", EdgeKind.CALL),
+                ("test_b", EdgeKind.REF),
+            )
+        ),
+    )
+    return replace(snapshot, graph=graph)
+
+
+def _recorded_tests(snapshot: Snapshot) -> FakeApplication:
+    test = "tests/test_a.py"
+    path = repo_path(test)
+    target = entry(snapshot.graph.by_id, symbol("b.py::cost"))
+    recording = Recording(
+        test=path,
+        content=Digest("3c"),
+        commit=Commit("first"),
+        module=module_ran(test),
+        cases=ran_case(f"{test}::test_b", ran=(target.id,)),
+    )
+    return FakeApplication(
+        snapshot=snapshot, recordings=FrozenOrderedDict(((path, recording),))
+    )
+
+
+def test_coverage_distinguishes_calls_from_a_current_case_recording() -> None:
+    snapshot = _tested_snapshot()
+    app = _recorded_tests(snapshot)
+    keys = _opened(app)
+    test = "tests/test_a.py"
+    path = repo_path(test)
+    target = entry(snapshot.graph.by_id, symbol("b.py::cost"))
+    part = Part(path=repo_path("tests"))
+    tests = keys.codebase.tests_in(tracked_file(keys.tree, test))
+    coverage = keys.analysis.test_coverage((target, target), part=part)
+    hits = entry(coverage, target)
+    assert FrozenList(hit.subject for hit in hits) == FrozenList(tests)
+    assert FrozenList(hit.evidence for hit in hits) == (
+        FrozenOrderedSet((CoverageEvidence.DIRECT_CALL,)),
+        FrozenOrderedSet((CoverageEvidence.RECORDED,)),
+    )
+    assert app.log.calls.count(call("recording", path)) == 1
+    outside = keys.analysis.test_coverage(
+        (target,), part=Part(path=repo_path("other"))
+    )
+    assert not entry(outside, target)
+
+
+def test_an_edit_to_the_test_file_invalidates_its_recording() -> None:
+    snapshot = _tested_snapshot()
+    app = _recorded_tests(snapshot)
+    keys = _opened(app)
+    path = repo_path("tests/test_a.py")
+    target = entry(snapshot.graph.by_id, symbol("b.py::cost"))
+    part = Part(path=repo_path("tests"))
+    edited = replace(
+        snapshot,
+        files=snapshot.files | FrozenOrderedDict(((path, regular("changed")),)),
+    )
+    fresh = _opened(replace(app, snapshot=edited))
+    assert keys.codebase.changed(fresh.codebase, paths=(path,))
+    assert not keys.codebase.changed(fresh.codebase, paths=(target.id.path,))
+    after = fresh.analysis.test_coverage((target,), part=part)
+    hits = entry(after, target)
+    assert not any(CoverageEvidence.RECORDED in hit.evidence for hit in hits)

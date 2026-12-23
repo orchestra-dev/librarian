@@ -208,9 +208,10 @@ class FakeRecordings:
     found: FrozenOrderedDict[RepoPath, Recording]
     stored: Synced
 
-    def recording(self, test: RepoPath) -> Recording | None:
+    def shared_of(self, test: RepoPath, /) -> FrozenList[Recording]:
         self.log.add("recording", test)
-        return self.found.get(test)
+        found = self.found.get(test)
+        return FrozenList((found,)) if found is not None else FrozenList()
 
     def recorded_tests(
         self,

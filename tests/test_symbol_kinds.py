@@ -4,13 +4,13 @@ from pathlib import Path
 
 from std import blocking, runtime
 from std.collections import FrozenList, FrozenOrderedSet
-from std.result import value
+from std.result import raised, value
 lazy from std.collections import OrderedSequence
 
 from librarian.core.python_bindings import ModuleName, ModuleSource, SymbolFact
 from librarian.core.symbol_kinds import SymbolKinds
 from librarian.core.symbols import SymbolKind
-from librarian.shell.python_symbols import symbol_kinds
+from librarian.shell.python_symbols import package_imports, symbol_kinds
 from tests.fakes import CallLog, call
 
 
@@ -250,3 +250,27 @@ def test_resolving_an_alias_target_preserves_its_type_parameter_scope(
     assert isinstance(definition.node, TypeAlias)
     parameter = kinds.resolve_annotation(definition.node.value, owner=alias)
     assert _kind(parameter) is SymbolKind.TYPE_PARAMETER
+
+
+def test_package_imports_resolve_modules_and_keep_isolated_files(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "app"
+    package.mkdir()
+    _ = (package / "__init__.py").write_text("from .service import run\n")
+    _ = (package / "service.py").write_text(
+        "import os\nfrom . import db\ndef run():\n    import app.db as db\n"
+    )
+    _ = (package / "db.py").write_text("raise RuntimeError\n")
+    _ = (package / "unused.py").write_text("")
+    graph = raised(package_imports(tmp_path, package="app") > runtime.run)
+    assert FrozenList(graph.modules) == (
+        "app",
+        "app.db",
+        "app.service",
+        "app.unused",
+    )
+    assert FrozenList(graph.links) == (
+        ("app", "app.service"),
+        ("app.service", "app.db"),
+    )

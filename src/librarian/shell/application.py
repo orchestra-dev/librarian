@@ -2341,5 +2341,11 @@ def recorded(librarian: Librarian, *, runs: SessionRuns) -> RunRecordings:
     )
 
 
-def share_run(librarian: Librarian, *, run: str) -> None:
+def record_run(
+    librarian: Librarian,
+    *,
+    run: str,
+    recordings: Iterable[Recording],
+) -> None:
+    librarian.graph.record(run, recordings=recordings)
     share(librarian.graph.shared_of(run), notes=librarian.notes)

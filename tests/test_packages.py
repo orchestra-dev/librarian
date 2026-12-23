@@ -1,12 +1,13 @@
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core.packages import (
     NO_PACKAGES,
     DuplicatePackage,
     PackageGraph,
+    PackageLinks,
     PackageName,
     package_graph,
 )
@@ -238,3 +239,20 @@ def test_package_json_entries_prefer_types_then_import_then_default() -> None:
         ("./sub", FrozenList(("./t.d.ts", "./d.js"))),
         (".", FrozenList(("./i.js", "./m.js"))),
     ))
+
+
+def test_package_links_keep_unknown_seeds_and_cross_cycles_once() -> None:
+    links = PackageLinks.of((("a", ("b",)), ("b", ("a", "c")), ("c", ())))
+    dependencies = links.dependencies(FrozenOrderedSet(("a", "d")))
+    assert FrozenList(dependencies) == (
+        "a",
+        "d",
+        "b",
+        "c",
+    )
+    dependents = links.dependents(FrozenOrderedSet(("c",)))
+    assert FrozenList(dependents) == (
+        "c",
+        "b",
+        "a",
+    )

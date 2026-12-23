@@ -1032,7 +1032,7 @@ def search_roots(
     ))
 
 
-def _resolutions(
+def resolutions(
     imports: OrderedSequence[ImportedPath],
     *,
     files: Iterable[str],
@@ -1167,12 +1167,10 @@ def resolved(
     files: Iterable[str],
     packages: PackageGraph,
 ) -> Resolved:
-    resolutions = _resolutions(
-        FrozenList(imports), files=files, packages=packages
-    )
+    matches = resolutions(FrozenList(imports), files=files, packages=packages)
     candidates = FrozenList(
         ((str(found.owner.path), party), _party_users(found), bool(targets))
-        for found, targets in resolutions
+        for found, targets in matches
         if (party := _third_party(found, packages=packages)) is not None
     )
     local = FrozenOrderedSet(key for key, _, hit in candidates if hit)
@@ -1184,7 +1182,7 @@ def resolved(
                 deferred=found.deferred,
                 member=found.member,
             )
-            for found, targets in resolutions
+            for found, targets in matches
             for target in targets
         ),
         third_party=FrozenOrderedDict(

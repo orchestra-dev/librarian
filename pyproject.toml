@@ -126,6 +126,9 @@ pure = [
 ]
 interfaces = [
     "librarian.core.capabilities",
+    "librarian.core.codebase",
+    "librarian.core.packages",
+    "librarian.core.python_tests",
     "librarian.core.dependency_graph",
     "librarian.core.digests",
     "librarian.core.holds",

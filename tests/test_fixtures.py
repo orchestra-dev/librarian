@@ -15,7 +15,8 @@ from librarian.core.fixtures import (
     fixture_edges,
     fixture_sites,
 )
-from librarian.core.tree import file_tree
+from librarian.core.python_tests import suite_reach
+from librarian.core.tree import RepoPath, file_tree
 from tests.support import repo_path, source_of, symbol
 
 FIXTURE: Final = b"""\
@@ -206,3 +207,41 @@ def test_fixtures_that_request_each_other_link_once_each_way() -> None:
         _use("tests/conftest.py::first", "tests/conftest.py::second"),
         _use("tests/conftest.py::second", "tests/conftest.py::first"),
     ))
+
+
+def test_suite_routes_follow_only_requested_helpers_and_stop_at_cycles() -> (
+    None
+):
+    suite = repo_path("tests/test_shop.py")
+    excluded = repo_path("tests/test_live.py")
+    store = repo_path("src/shop/store.py")
+    mail = repo_path("src/shop/mail.py")
+    sources = FrozenOrderedDict[RepoPath, str]((
+        (suite, "def test_shop(shop): pass\n"),
+        (excluded, "from shop import mail\n"),
+        (
+            repo_path("tests/conftest.py"),
+            (
+                "import pytest\nlazy from shop import store, mail\n"
+                "@pytest.fixture\ndef shop(): return connect()\n"
+                "def connect(): return shop() or store.open()\n"
+                "@pytest.fixture\ndef unused(): return mail.send()\n"
+            ),
+        ),
+        (store, ""),
+        (mail, ""),
+    ))
+    (reach,) = suite_reach(
+        sources,
+        targets=FrozenOrderedSet((store, mail)),
+        excluded=FrozenOrderedSet((excluded,)),
+    )
+    assert reach.suite == suite
+    (route,) = reach.routes
+    assert FrozenList(map(str, route)) == (
+        "tests/test_shop.py::<toplevel>",
+        "tests/test_shop.py::test_shop",
+        "tests/conftest.py::shop",
+        "tests/conftest.py::connect",
+        "src/shop/store.py::<toplevel>",
+    )

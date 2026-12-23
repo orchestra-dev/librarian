@@ -40,6 +40,7 @@ from ast import (
     pattern,
     stmt,
     type_param,
+    walk,
 )
 from enum import Enum, auto
 from itertools import chain
@@ -644,5 +645,46 @@ def indexed(source: ModuleSource) -> ModuleBindings:
         directives=grouped(
             (entry for entry in entries if isinstance(entry, Directive)),
             by=_frame,
+        ),
+    )
+
+
+@final
+@record
+class ModuleImports:
+    modules: FrozenOrderedSet[ModuleName]
+    links: FrozenOrderedSet[tuple[ModuleName, ModuleName]]
+
+
+def _imported_modules(
+    source: ModuleSource,
+    *,
+    modules: OrderedSet[ModuleName],
+) -> Iterator[ModuleName]:
+    for node in walk(source.tree):
+        match node:
+            case Import():
+                yield from (ModuleName(alias.name) for alias in node.names)
+            case ImportFrom():
+                base = _relative(node.level, node.module or "", source=source)
+                if base is None:
+                    continue
+                for alias in node.names:
+                    child = ModuleName(f"{base}.{alias.name}")
+                    yield child if child in modules else ModuleName(base)
+            case _:
+                pass
+
+
+def module_imports(sources: Iterable[ModuleSource]) -> ModuleImports:
+    files = FrozenList(sources)
+    modules = FrozenOrderedSet(source.module for source in files)
+    return ModuleImports(
+        modules=modules,
+        links=FrozenOrderedSet(
+            (source.module, target)
+            for source in files
+            for target in _imported_modules(source, modules=modules)
+            if target in modules and target != source.module
         ),
     )

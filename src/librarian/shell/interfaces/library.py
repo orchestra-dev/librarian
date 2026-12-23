@@ -14,13 +14,15 @@ from std.collections import (
 )
 from std.record import record, stateful
 
-from librarian.core import keys, mutants, selection, symbols, verification
+from librarian.core import keys, mutants, symbols, verification
+from librarian.core.analyzers import subject_path
 from librarian.core.capabilities import (
     BuildEvidence,
     index_evidence,
     language_capability,
     restrictions,
 )
+from librarian.core.codebase import Codebase, TestCoverage
 from librarian.core.codemap import (
     CodeMap,
     MapFile,
@@ -29,6 +31,7 @@ from librarian.core.codemap import (
     removed_check,
     review_relationships,
 )
+from librarian.core.declared_reads import Reach
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
@@ -85,10 +88,17 @@ lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
+lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.symbols import SymbolId
-lazy from librarian.core.tree import File, Untracked
-lazy from librarian.core.units import Change, Mutation, Unit
+lazy from librarian.core.tree import File, RepoPath, Untracked
+lazy from librarian.core.units import (
+    Change,
+    Mutation,
+    NamedTest,
+    TestCase,
+    Unit,
+)
 lazy from librarian.shell.application import KeyView, Tree
 lazy from librarian.shell.history import (
     Advance,
@@ -116,7 +126,14 @@ def _eligible[V](
     )
 
 
+class Recordings(Protocol):
+    def shared_of(self, test: RepoPath, /) -> FrozenList[Recording]: ...
+
+
 class Application(Protocol):
+    @property
+    def graph(self) -> Recordings: ...
+
     @property
     def outcomes(self) -> OutcomeStore: ...
 
@@ -303,6 +320,10 @@ class Keys:
         return self.application.tree.run(self.session, profile=profile)
 
     @property
+    def codebase(self) -> Codebase:
+        return Codebase(snapshot=self.session)
+
+    @property
     def analysis(self) -> CheckAnalysis:
         return CheckAnalysis(keys=self)
 
@@ -317,10 +338,6 @@ class Keys:
     @property
     def tree(self) -> FileTree:
         return self.session.tree
-
-    @property
-    def all_symbols(self) -> selection.Defines:
-        return selection.all_symbols(self.tree)
 
     def symbols_in(self, file: File) -> FrozenList[symbols.Symbol] | Untracked:
         return self.session.symbols_in(file)
@@ -425,6 +442,47 @@ class Keys:
 @stateful
 class CheckAnalysis:
     keys: Keys
+
+    def warm_reachability(self) -> None:
+        _ = Reach(self.keys.session)
+
+    def test_coverage(
+        self,
+        targets: Iterable[symbols.Symbol],
+        *,
+        part: keys.Part,
+    ) -> OrderedMapping[symbols.Symbol, FrozenList[TestCoverage]]:
+        codebase = self.keys.codebase
+        covering = codebase.covering_tests(targets, part=part)
+        paths = FrozenOrderedSet(
+            subject_path(test) for tests in covering.values() for test in tests
+        )
+
+        def latest(path: RepoPath) -> Recording | None:
+            shared = self.keys.application.graph.shared_of(path)
+            return next(iter(shared), None)
+
+        recordings = FrozenOrderedDict((path, latest(path)) for path in paths)
+
+        def coverage(
+            test: NamedTest | TestCase,
+            *,
+            symbol: SymbolId,
+        ) -> TestCoverage:
+            evidence = codebase.evidence(
+                test, symbol=symbol, recordings=recordings
+            )
+            return TestCoverage(
+                subject=test, evidence=FrozenOrderedSet(evidence)
+            )
+
+        return FrozenOrderedDict(
+            (
+                symbol,
+                FrozenList(coverage(test, symbol=symbol.id) for test in tests),
+            )
+            for symbol, tests in covering.items()
+        )
 
     def restrictions(
         self,

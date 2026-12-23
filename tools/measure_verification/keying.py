@@ -5,7 +5,12 @@ lazy from collections.abc import Generator
 
 from librarian.core.sync import IndexRefresh
 from librarian.shell.application import IndexPolicy
-lazy from librarian.shell.application import KeyView, Librarian, Tree
+lazy from librarian.shell.application import (
+    KeyView,
+    Librarian,
+    SymbolGraph,
+    Tree,
+)
 lazy from librarian.shell.results import OutcomeStore
 
 
@@ -17,6 +22,10 @@ class MeasuredApplication:
         self.refresh_seconds = 0.0
         self.snapshot_seconds = 0.0
         self.index_refresh = IndexRefresh.UNCHANGED
+
+    @property
+    def graph(self) -> SymbolGraph:
+        return self.application.graph
 
     @property
     def outcomes(self) -> OutcomeStore:

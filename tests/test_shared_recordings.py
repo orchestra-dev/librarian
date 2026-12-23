@@ -24,8 +24,8 @@ from librarian.shell.application import (
     CaseRun,
     ModuleRun,
     SessionRuns,
+    record_run,
     recorded,
-    share_run,
 )
 from librarian.shell.infrastructure.notes.store import KINDS, sync
 from librarian.shell.interfaces.library import Keys
@@ -95,8 +95,7 @@ def _record(repo: Path, ran: OrderedSequence[FakeCode] = RAN) -> None:
         ),
     )
     assert found.unrecorded == FrozenList()
-    librarian.graph.record("recorded", recordings=found.recordings)
-    share_run(librarian, run="recorded")
+    record_run(librarian, run="recorded", recordings=found.recordings)
 
 
 def _clone(repo: Path, into: Path, *refspecs: str) -> Path:

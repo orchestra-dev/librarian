@@ -1,6 +1,6 @@
 from itertools import accumulate
 from typing import Final, NewType, final, override
-lazy from collections.abc import Iterator
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -8,8 +8,10 @@ lazy from std.collections import (
     OrderedCollection,
     OrderedMapping,
     OrderedSequence,
+    OrderedSet,
 )
 
+from librarian.core.closures import connected
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
 from librarian.core.tree import (
@@ -260,3 +262,33 @@ def owners(
         for node in tree.nodes.values()
         if isinstance(node, File)
     )
+
+
+def consumers[K](
+    requires: OrderedMapping[K, FrozenOrderedSet[K]],
+) -> OrderedMapping[K, FrozenOrderedSet[K]]:
+    return group(
+        (target, name)
+        for name, targets in requires.items()
+        for target in targets
+    )
+
+
+@final
+@record
+class PackageLinks:
+    requires: FrozenOrderedDict[str, FrozenOrderedSet[str]]
+
+    @classmethod
+    def of(cls, packages: Iterable[tuple[str, Iterable[str]]]) -> PackageLinks:
+        return cls(
+            requires=FrozenOrderedDict(
+                (name, FrozenOrderedSet(targets)) for name, targets in packages
+            )
+        )
+
+    def dependencies(self, names: OrderedSet[str]) -> FrozenOrderedSet[str]:
+        return connected(names, edges=self.requires)
+
+    def dependents(self, names: OrderedSet[str]) -> FrozenOrderedSet[str]:
+        return connected(names, edges=consumers(self.requires))

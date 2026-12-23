@@ -105,6 +105,14 @@ class FixtureSites:
     fixtures: FrozenList[Fixture]
     requests: FrozenList[FixtureRequest]
 
+    def module_lookups(self) -> Iterator[FixtureRequest]:
+        sites = grouped(self.requests, by=_kind)
+        return (
+            request
+            for request in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
+            if request.requester.qualname == TOPLEVEL
+        )
+
 
 @final
 class FunctionSyntax:

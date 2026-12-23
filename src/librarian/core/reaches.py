@@ -512,19 +512,51 @@ class Keying:
     toplevels: int
 
 
-def _test_file(file: File, *, reach: Reach) -> _TestFile:
-    snapshot = reach.snapshot
-    graph = snapshot.graph
+def _case_ids(file: File, *, snapshot: Snapshot) -> FrozenList[SymbolId] | None:
     names = file_cases(
         file.path,
-        graph=graph,
+        graph=snapshot.graph,
         collection=snapshot.collection.for_path(file.path),
     )
+    return (
+        FrozenList(name.test for name in names) if names is not None else None
+    )
+
+
+def _subjects(
+    file: File,
+    *,
+    ids: Iterable[SymbolId] | None,
+    snapshot: Snapshot,
+) -> Iterator[NamedTest | TestCase]:
+    if ids is None:
+        yield NamedTest(file=file, name=WHOLE_FILE)
+        return
+    yield from (
+        TestCase(test=found, case=None)
+        for hit in ids
+        if (found := snapshot.graph.by_id.get(hit)) is not None
+    )
+
+
+def test_subjects(
+    file: File,
+    *,
+    snapshot: Snapshot,
+) -> Iterator[NamedTest | TestCase]:
+    return _subjects(
+        file, ids=_case_ids(file, snapshot=snapshot), snapshot=snapshot
+    )
+
+
+def _test_file(file: File, *, reach: Reach) -> _TestFile:
+    graph = reach.snapshot.graph
+    names = _case_ids(file, snapshot=reach.snapshot)
     return _TestFile(
         file=file,
-        setup=_setup_paths(file, tree=snapshot.tree),
+        setup=_setup_paths(file, tree=reach.snapshot.tree),
         cases=FrozenOrderedDict(
-            (name.test, own(FrozenList((name.test,)), closures=reach.forward))
+            (name, own(FrozenList((name,)), closures=reach.forward))
             for name in names
         )
         if names is not None
@@ -574,24 +606,16 @@ def _reached_tests(
 ) -> OrderedSequence[TestCase | NamedTest]:
     match test.cases:
         case None:
-            hit = include is TestScope.WHOLE_FILE or bool(
-                test.defined & reached
-            )
-            return FrozenList(
-                (NamedTest(file=test.file, name=WHOLE_FILE),) if hit else ()
-            )
+            if include is TestScope.REACHED_ONLY and not test.defined & reached:
+                return FrozenList()
+            hits = None
         case cases:
-            by_id = reach.snapshot.graph.by_id
             hits = (
                 each
                 for each, bit in cases.items()
                 if include is TestScope.WHOLE_FILE or bit & reached
             )
-            return FrozenList(
-                TestCase(test=found, case=None)
-                for hit in hits
-                if (found := by_id.get(hit)) is not None
-            )
+    return FrozenList(_subjects(test.file, ids=hits, snapshot=reach.snapshot))
 
 
 def candidates(

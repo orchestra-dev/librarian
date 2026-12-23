@@ -28,6 +28,7 @@ from librarian.core.packages import (
     NO_PACKAGES,
     PackageGraph,
     PackageName,
+    consumers,
     owners,
 )
 from librarian.core.settings import Entry, Setting
@@ -1067,7 +1068,7 @@ def _file_links(
             return graph.importer_paths
 
 
-def _used(
+def used_symbols(
     *,
     kinds: OrderedSet[EdgeKind],
     sites: OrderedSet[Site],
@@ -1091,7 +1092,7 @@ def _symbol_links(
     kinds = selection.kinds
     match selection:
         case Uses(sites=sites):
-            return _used(kinds=kinds, sites=sites, graph=graph)
+            return used_symbols(kinds=kinds, sites=sites, graph=graph)
         case _:
 
             def following(symbol: SymbolId) -> Iterator[SymbolId]:
@@ -1161,13 +1162,7 @@ def _package_links(
         case Dependencies():
             links = packages.depends
         case _:
-            links = group(
-                FrozenList(
-                    (target, name)
-                    for name, targets in packages.depends.items()
-                    for target in targets
-                )
-            )
+            links = consumers(packages.depends)
 
     def following(name: PackageName) -> FrozenOrderedSet[PackageName]:
         return links.get(name, NO_NAMES)
@@ -1412,7 +1407,7 @@ def relation_links(
                 return _step(
                     (symbol,),
                     allowed=allowed,
-                    links=_used(kinds=kinds, sites=sites, graph=graph),
+                    links=used_symbols(kinds=kinds, sites=sites, graph=graph),
                 )
 
             return following
