@@ -58,6 +58,7 @@ from std.record import record, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core.symbols import SymbolKind
+lazy from librarian.core.digests import Digest
 
 ModuleName = NewType("ModuleName", str)
 
@@ -122,6 +123,70 @@ class ModuleSource:
     tree: Module
     standard: ModuleOrigin = ModuleOrigin.PROJECT
     branches: FrozenOrderedDict[Point, bool] = FrozenOrderedDict()
+
+
+class LookupFailure(Enum):
+    SEARCH = auto()
+    READ = auto()
+    PARSE = auto()
+    UNCONTROLLED = auto()
+
+
+@final
+@record
+class Provider:
+    path: PurePath
+    digest: Digest
+
+
+@final
+@record
+class ModuleSearch:
+    roots: FrozenList[PurePath] = FrozenList()
+    candidates: FrozenList[PurePath] = FrozenList()
+    providers: FrozenList[Provider] = FrozenList()
+
+
+@final
+@stateful
+class FoundModule:
+    source: ModuleSource
+    search: ModuleSearch
+
+
+@final
+@record
+class MissingModule:
+    search: ModuleSearch
+
+
+@final
+@stateful
+class UnknownModule:
+    search: ModuleSearch
+    path: PurePath
+    reason: LookupFailure
+    source: ModuleSource | None = None
+
+
+type ModuleLookup = FoundModule | MissingModule | UnknownModule
+
+
+@final
+@record
+class ModuleEvidence:
+    search: ModuleSearch
+    selected: PurePath | None = None
+    failed_at: PurePath | None = None
+    failure: LookupFailure | None = None
+
+    @override
+    def __str__(self) -> str:
+        if self.failure is not None:
+            return f"Python import lookup failed at {self.failed_at} ({self.failure.name.lower()})"
+        if self.selected is not None:
+            return f"Python import resolved to {self.selected}"
+        return "Python import absent"
 
 
 @final

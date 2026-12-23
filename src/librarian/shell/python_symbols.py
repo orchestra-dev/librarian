@@ -1,6 +1,7 @@
 from functools import partial
 from typing import final, override
 lazy from ast import Module
+lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std import blocking
@@ -21,8 +22,14 @@ class MissingTypeStubsError(RuntimeError):
         return "Cannot locate Python's bundled type stubs"
 
 
-def source_reader(root: Path) -> ReadModule:
-    match python_sources.source_reader(root.absolute()):
+def source_reader(
+    root: Path,
+    *,
+    controlled_roots: Iterable[Path] = (),
+) -> ReadModule:
+    match python_sources.source_reader(
+        root.absolute(), controlled_roots=controlled_roots
+    ):
         case Err(error):
             raise MissingTypeStubsError from error
         case found:

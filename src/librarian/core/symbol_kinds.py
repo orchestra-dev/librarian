@@ -13,13 +13,13 @@ from ast import (
 )
 from dataclasses import replace
 from enum import Enum, auto
-from functools import cache, partial
 from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
-from std.collections import FrozenOrderedSet, OrderedSet
+from std.collections import FrozenOrderedDict, FrozenOrderedSet, OrderedSet
 from std.record import record, stateful
+lazy from std.collections import OrderedMapping
 
 from librarian.core.python_bindings import (
     Binding,
@@ -27,20 +27,24 @@ from librarian.core.python_bindings import (
     Declaration,
     Defined,
     EnumMembers,
+    FoundModule,
     Frame,
     Imported,
+    MissingModule,
     ModuleBindings,
+    ModuleEvidence,
     ModuleName,
     ModuleOrigin,
     ModuleSource,
     Point,
     SymbolFact,
+    UnknownModule,
     indexed,
     point,
     site,
 )
 from librarian.core.symbols import SymbolKind
-lazy from librarian.core.python_bindings import Directive, Located
+lazy from librarian.core.python_bindings import Directive, Located, ModuleLookup
 
 TYPE_FACTORIES: Final = FrozenOrderedSet((
     "TypeVar",
@@ -50,7 +54,7 @@ TYPE_FACTORIES: Final = FrozenOrderedSet((
 TYPE_ALIAS_FORMS: Final = FrozenOrderedSet(("TypeAlias", "_SpecialForm"))
 TYPE_MODULES: Final = FrozenOrderedSet(("typing", "typing_extensions"))
 DEFERRED: Final = (FunctionDef, AsyncFunctionDef, Lambda)
-type ReadModule = Callable[[str], ModuleSource | None]
+type ReadModule = Callable[[str], ModuleLookup]
 type Visited = FrozenOrderedSet[Imported | SymbolFact]
 type Resolved = SymbolFact | Imported
 
@@ -77,9 +81,36 @@ def _available(
     )
 
 
-def _resolved_module(name: str, *, read: ReadModule) -> ModuleBindings | None:
-    source = read(name)
-    return indexed(source) if source is not None else None
+@final
+@stateful
+class _Lookup:
+    evidence: ModuleEvidence
+    index: ModuleBindings | None = None
+
+
+def _resolved_module(found: ModuleLookup) -> _Lookup:
+    match found:
+        case FoundModule(source=source, search=search):
+            return _Lookup(
+                evidence=ModuleEvidence(search=search, selected=source.file),
+                index=indexed(source),
+            )
+        case MissingModule(search=search):
+            return _Lookup(evidence=ModuleEvidence(search=search))
+        case UnknownModule(
+            search=search, path=path, reason=reason, source=source
+        ):
+            return _Lookup(
+                evidence=ModuleEvidence(
+                    search=search,
+                    selected=source.file if source is not None else None,
+                    failed_at=path,
+                    failure=reason,
+                ),
+                index=indexed(source) if source is not None else None,
+            )
+        case _:
+            assert_never(found)
 
 
 def _member_name(name: str) -> bool:
@@ -303,12 +334,23 @@ class SymbolKinds:
 
     def __init__(self, source: ModuleSource, *, read: ReadModule) -> None:
         self._index = indexed(source)
-        self._external = cache(partial(_resolved_module, read=read))
+        self._read = read
+        self._external = FrozenOrderedDict[str, _Lookup]()
+
+    @property
+    def module_evidence(self) -> OrderedMapping[str, ModuleEvidence]:
+        return FrozenOrderedDict(
+            (name, lookup.evidence) for name, lookup in self._external.items()
+        )
 
     def module(self, name: str) -> ModuleBindings | None:
         if name == self._index.source.module:
             return self._index
-        return self._external(name)
+        if (lookup := self._external.get(name)) is not None:
+            return lookup.index
+        resolved = _resolved_module(self._read(name))
+        self._external |= FrozenOrderedDict(((name, resolved),))
+        return resolved.index
 
     def _lexical(
         self,

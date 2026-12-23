@@ -7,10 +7,24 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.result import raised, value
 lazy from std.collections import OrderedSequence
 
-from librarian.core.python_bindings import ModuleName, ModuleSource, SymbolFact
+from librarian.core.python_bindings import (
+    FoundModule,
+    LookupFailure,
+    MissingModule,
+    ModuleEvidence,
+    ModuleName,
+    ModuleSearch,
+    ModuleSource,
+    SymbolFact,
+    UnknownModule,
+)
 from librarian.core.symbol_kinds import SymbolKinds
 from librarian.core.symbols import SymbolKind
-from librarian.shell.python_symbols import package_imports, symbol_kinds
+from librarian.shell.python_symbols import (
+    package_imports,
+    source_reader,
+    symbol_kinds,
+)
 from tests.calls import CallLog, call
 
 
@@ -182,12 +196,15 @@ def test_namespace_imports_resolve_in_a_blocking_worker(tmp_path: Path) -> None:
 def test_lookup_reads_each_referenced_module_once(tmp_path: Path) -> None:
     reads = CallLog()
 
-    def read(name: str) -> ModuleSource:
+    def read(name: str) -> FoundModule:
         reads.add("read", name)
-        return ModuleSource(
-            module=ModuleName(name),
-            file=tmp_path / "widgets.py",
-            tree=parse("class lower: pass\ntype item = int\n"),
+        return FoundModule(
+            source=ModuleSource(
+                module=ModuleName(name),
+                file=tmp_path / "widgets.py",
+                tree=parse("class lower: pass\ntype item = int\n"),
+            ),
+            search=ModuleSearch(),
         )
 
     tree = parse("from widgets import lower as first, lower as second, item\n")
@@ -272,4 +289,92 @@ def test_package_imports_resolve_modules_and_keep_isolated_files(
     assert FrozenList(graph.links) == (
         ("app", "app.service"),
         ("app.service", "app.db"),
+    )
+
+
+def test_missing_module_evidence_changes_when_provider_appears(
+    tmp_path: Path,
+) -> None:
+    reader = source_reader(tmp_path)
+    missing = reader("lookup350")
+    assert isinstance(missing, MissingModule)
+    provider = tmp_path / "lookup350.py"
+    assert provider in missing.search.candidates
+    _ = provider.write_text("type Item = bool\n")
+    found = reader("lookup350")
+    assert isinstance(found, FoundModule)
+    assert found.source.file == provider
+
+
+def test_malformed_stub_keeps_lower_priority_source_from_winning(
+    tmp_path: Path,
+) -> None:
+    _ = (tmp_path / "widgets.py").write_text("type Item = bool\n")
+    stub = tmp_path / "widgets.pyi"
+    _ = stub.write_bytes(b"\xff")
+    found = source_reader(tmp_path)("widgets")
+    assert isinstance(found, UnknownModule)
+    assert (found.path, found.reason) == (stub, LookupFailure.PARSE)
+
+
+def _evidence(kinds: SymbolKinds, module: str) -> ModuleEvidence:
+    found = kinds.module_evidence.get(module)
+    assert found is not None
+    return found
+
+
+def test_transitive_symbol_evidence_tracks_edits_and_stub_precedence(
+    tmp_path: Path,
+) -> None:
+    provider = tmp_path / "provider.py"
+    export = tmp_path / "facade.py"
+    stub = tmp_path / "provider.pyi"
+    _ = provider.write_text("type Item = int\n")
+    _ = export.write_text("from provider import Item as Public\n")
+    tree = parse("from provider import Item\nfrom facade import Public\n")
+    first = symbol_kinds(tree, file=Path("client.py"), root=tmp_path)
+    assert first.bound("Item") == first.bound("Public")
+
+    _ = provider.write_text("type Item = bool\n")
+    edited = symbol_kinds(tree, file=Path("client.py"), root=tmp_path)
+    _ = edited.bound("Public")
+    assert _evidence(edited, "provider") != _evidence(first, "provider")
+
+    _ = stub.write_text("class Item: ...\n")
+    stubbed = symbol_kinds(tree, file=Path("client.py"), root=tmp_path)
+    _ = stubbed.bound("Public")
+    assert _evidence(stubbed, "provider").selected == stub
+    stub.unlink()
+    restored = symbol_kinds(tree, file=Path("client.py"), root=tmp_path)
+    _ = restored.bound("Public")
+    assert restored.module_evidence == edited.module_evidence
+
+
+def test_inaccessible_candidate_interrupts_search(tmp_path: Path) -> None:
+    candidate = tmp_path / "src" / "widgets.pyi"
+    candidate.parent.mkdir()
+    candidate.symlink_to(candidate)
+    _ = (tmp_path / "widgets.py").write_text("type Item = bool\n")
+    found = source_reader(tmp_path)("widgets")
+    assert isinstance(found, UnknownModule)
+    assert (found.path, found.reason) == (candidate, LookupFailure.SEARCH)
+    assert found.source is None
+
+
+def test_uncontrolled_provider_preserves_fresh_symbol(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    provider = tmp_path / "widgets.py"
+    _ = provider.write_text("type Item = bool\n")
+    linked = root / provider.name
+    linked.symlink_to(provider)
+    kinds = symbol_kinds(
+        parse("from widgets import Item\n"), file=Path("client.py"), root=root
+    )
+    assert _kind(kinds.bound("Item")) == SymbolKind.ALIAS
+    evidence = _evidence(kinds, "widgets")
+    assert (evidence.selected, evidence.failed_at, evidence.failure) == (
+        linked,
+        linked,
+        LookupFailure.UNCONTROLLED,
     )
