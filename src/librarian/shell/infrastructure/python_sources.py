@@ -1,6 +1,7 @@
 import sys
 from ast import If, Module, parse, walk
 from dataclasses import replace
+from enum import Enum, auto
 from functools import cache, partial
 from os import listdir
 from pathlib import Path
@@ -15,7 +16,6 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.record import stateful
 from std.result import Err, Ok, Result, Steps, catching, collected, do, raised
 from typeshed_client import (
     InvalidStub,
@@ -138,7 +138,13 @@ def _stat(path: Path) -> Result[stat_result | None, OSError]:
 
 @final
 class _Search:
-    def __init__(self, controlled: OrderedSet[Path]) -> None:
+    def __init__(
+        self,
+        controlled: OrderedSet[Path],
+        *,
+        inputs: SourceInputs,
+    ) -> None:
+        self.inputs = inputs
         self.controlled = controlled
         self.evidence = ModuleSearch()
 
@@ -147,7 +153,7 @@ class _Search:
         self.evidence = replace(
             evidence, candidates=FrozenList((*evidence.candidates, path))
         )
-        match checked := _stat(path):
+        match checked := self.inputs.stat(path):
             case Ok(info):
                 return Ok(info)
             case Err():
@@ -159,7 +165,7 @@ class _Search:
         return UnknownModule(search=self.evidence, path=path, reason=reason)
 
     def _read(self, file: Path) -> Result[Module, UnknownModule]:
-        match parsed := _parsed_file(file):
+        match parsed := self.inputs.parse(file):
             case Err(error):
                 reason = (
                     LookupFailure.READ
@@ -284,8 +290,10 @@ def _controlled(file: Path, *, roots: OrderedSet[Path]) -> bool:
 @do
 def _parsed_file(
     file: Path,
+    *,
+    read: Callable[[Path], Result[bytes, OSError]] = FILE_BYTES,
 ) -> Steps[tuple[Module, Provider], OSError | SyntaxError | ValueError]:
-    data = yield from FILE_BYTES(file)
+    data = yield from read(file)
     tree = yield from _parse_source(data, file=file)
     return tree, Provider(path=file, digest=content_digest(data))
 
@@ -337,32 +345,67 @@ def _lookup(
     return nested
 
 
-@final
-@stateful
-class _Sources:
-    root: Path
-    controlled: FrozenOrderedSet[Path]
+def _source_paths(root: Path) -> FrozenOrderedSet[Path] | None:
+    sites = _project_sites(root)
+    return _paths(root, sites=sites.value) if isinstance(sites, Ok) else None
 
-    def module(self, name: str) -> ModuleLookup:
-        match discovered := _project_sites(self.root):
-            case Err():
-                return UnknownModule(
-                    search=ModuleSearch(),
-                    path=self.root / ".venv" / "lib",
-                    reason=LookupFailure.SEARCH,
-                )
-            case Ok(sites):
-                paths = _paths(self.root, sites=sites)
-                parts = FrozenList(name.split("."))
-                found = _lookup(
-                    parts,
-                    module=name,
-                    roots=FrozenList(paths),
-                    search=_Search(controlled=self.controlled),
-                )
-                return found.value if isinstance(found, Ok) else found.error
-            case _:
-                assert_never(discovered)
+
+class SourceReadMode(Enum):
+    CACHED = auto()
+    LIVE = auto()
+
+
+@final
+class SourceInputs:
+    def __init__(self, root: Path, *, mode: SourceReadMode) -> None:
+        self.root = root
+        cached = mode is SourceReadMode.CACHED
+        self.mode = mode
+        self.paths = _source_paths(root) if cached else None
+        self.stat = cache(_stat) if cached else _stat
+        self._read_bytes = cache(FILE_BYTES) if cached else FILE_BYTES
+        parsed = partial(_parsed_file, read=self.read)
+        self.parse = cache(parsed) if cached else parsed
+
+    def read(self, path: Path) -> Result[bytes, OSError]:
+        return self._read_bytes(path)
+
+    def module(
+        self,
+        name: str,
+        *,
+        controlled: OrderedSet[Path],
+    ) -> ModuleLookup:
+        paths = (
+            self.paths
+            if self.mode is SourceReadMode.CACHED
+            else _source_paths(self.root)
+        )
+        if paths is None:
+            return UnknownModule(
+                search=ModuleSearch(),
+                path=self.root / ".venv" / "lib",
+                reason=LookupFailure.SEARCH,
+            )
+        names = name.split(".")
+        parts = FrozenList(names)
+        found = _lookup(
+            parts,
+            module=name,
+            roots=FrozenList(paths),
+            search=_Search(controlled, inputs=self),
+        )
+        return found.value if isinstance(found, Ok) else found.error
+
+
+def controlled_paths(paths: Iterable[Path]) -> OrderedSet[Path]:
+    return FrozenOrderedSet(
+        found.value for path in paths if isinstance(found := _RESOLVE(path), Ok)
+    )
+
+
+def typeshed_root() -> Path:
+    return _stubs().typeshed
 
 
 def source_at(tree: Module, *, file: Path, root: Path) -> ModuleSource:
@@ -378,12 +421,11 @@ def source_reader(
     controlled_roots: Iterable[Path] = (),
 ) -> Callable[[str], ModuleLookup]:
     _ = _stubs()
-    controlled = FrozenOrderedSet(
-        found.value
-        for path in (root, *controlled_roots)
-        if isinstance(found := _RESOLVE(path), Ok)
+    controlled = controlled_paths((root, *controlled_roots))
+    return partial(
+        SourceInputs(root, mode=SourceReadMode.LIVE).module,
+        controlled=controlled,
     )
-    return _Sources(root=root, controlled=controlled).module
 
 
 def package_sources(
