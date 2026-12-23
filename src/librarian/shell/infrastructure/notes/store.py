@@ -127,19 +127,22 @@ class Log[T]:
         values: OrderedMapping[Digest, T],
         known: Callable[[OrderedSequence[T], T], bool],
     ) -> OrderedMapping[str, bytes]:
+        records = (
+            (about, value, noted.get(about, b""))
+            for about, value in values.items()
+        )
         return FrozenOrderedDict(
             (about, encoded(self.wire, values=(*prior, value)))
-            for about, value in values.items()
-            if not known(
-                prior := lines(self.wire, data=noted.get(about, b"")), value
-            )
+            for about, value, data in records
+            if not known(prior := lines(self.wire, data=data), value)
         )
 
     def get(self, about: Digest) -> OrderedSequence[T]:
         tree = _noted_tree(
             self.repository, tip=_tip(self.repository, ref=self.ref)
         )
-        found = _contents(found_notes(tree, abouts=FrozenList((about,))))
+        input_found_notes = found_notes(tree, abouts=FrozenList((about,)))
+        found = _contents(input_found_notes)
         return lines(self.wire, data=found.get(about, b""))
 
 
@@ -385,7 +388,8 @@ def _noted_once(
         moving.lock_ref(ref)
         tip = _tip(repository, ref=ref)
         noted = _noted_tree(repository, tip=tip)
-        changed = notes(_contents(found_notes(noted, abouts=abouts)))
+        contents = _contents(found_notes(noted, abouts=abouts))
+        changed = notes(contents)
         if not changed:
             return
         blobs = FrozenOrderedDict(
@@ -626,7 +630,8 @@ def _prune_merged(
             return True
         case tip:
             local = _local_heads(repository)
-            protected = FrozenOrderedSet(chain(local, _remote_heads(at)))
+            combined_local = chain(local, _remote_heads(at))
+            protected = FrozenOrderedSet(combined_local)
             pruned = _pruned(
                 repository, tip=tip, heads=protected, before=before
             )
@@ -663,8 +668,11 @@ def _prune(remote: SnapshotRemote, *, before: int) -> bool:
 
 def prune_runs(remote: SnapshotRemote, *, before: int) -> Synced | Refused:
     result = _prune(remote, before=before)
-    if isinstance(result, Err):
-        return Refused(kind=RUNS, reason=str(result.error))
+    match result:
+        case Err():
+            return Refused(kind=RUNS, reason=str(result.error))
+        case _:
+            pass
     if not result.value:
         return Refused(kind=RUNS, reason="branches or run notes kept changing")
     return Synced(kinds=FrozenList((RUNS,)))
@@ -752,8 +760,11 @@ def _communicated(
 ) -> Synced | Refused:
     for kind in kinds:
         result = _exchange(remote, kind=kind, exchange=exchange)
-        if isinstance(result, Err):
-            return Refused(kind=kind, reason=str(result.error))
+        match result:
+            case Err():
+                return Refused(kind=kind, reason=str(result.error))
+            case _:
+                pass
         if not result.value:
             return Refused(
                 kind=kind, reason=f"the remote {kind.name} ref kept changing"

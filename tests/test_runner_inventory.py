@@ -22,7 +22,6 @@ from librarian.core.inventory import (
     assess_inventory,
 )
 from librarian.shell.application import Librarian
-from librarian.shell.interfaces.mcp import ImpactDetail, impact_view
 from tests.support import function_named, init, stage, symbol, write_file
 
 QUOTE: Final = function_named("tests/test_billing.py::test_quote")
@@ -187,20 +186,16 @@ def test_pytest_plugin_saves_the_cases_selected_by_the_invocation(
     impact = view_librarian.impact(
         (symbol(quote), symbol(total)), inventory="billing"
     )
-    view = impact_view(impact, view=ImpactDetail.TESTS)
-    assert view.get("tests") == (
-        FrozenOrderedDict((
-            ("symbol", quote),
-            (
-                "cases",
-                FrozenList((
-                    "specs/checks_total.py::SuiteBilling::verifies_quote[1]",
-                    "specs/checks_total.py::SuiteBilling::verifies_quote[2]",
-                )),
-            ),
-        )),
-    )
-    assert view.get("candidates") == (total,)
+    assert impact.tests == FrozenOrderedDict((
+        (
+            symbol(quote),
+            FrozenList((
+                "specs/checks_total.py::SuiteBilling::verifies_quote[1]",
+                "specs/checks_total.py::SuiteBilling::verifies_quote[2]",
+            )),
+        ),
+    ))
+    assert impact.candidates == (symbol(total),)
 
 
 @pytest.mark.parametrize(

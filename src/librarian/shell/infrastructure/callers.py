@@ -20,8 +20,8 @@ lazy from librarian.core.agents import Identity, SessionId, ToolUseId
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 STATE_ENV: Final = "XDG_STATE_HOME"
-STATE_DEFAULT: Final = Path(".local", "state")
-CALLERS_DATABASE: Final = Path("librarian", "callers.db")
+STATE_DEFAULT: Final = Path(".local") / "state"
+CALLERS_DATABASE: Final = Path("librarian") / "callers.db"
 CALLER_TTL: Final = 3600.0
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS callers (

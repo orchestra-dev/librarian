@@ -10,6 +10,7 @@ from std.collections import (
     OrderedMapping,
 )
 from std.record import record
+from std.result import raised
 
 from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.packages import NO_PACKAGES
@@ -25,7 +26,6 @@ from librarian.core.settings import NO_SETTINGS
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
-from librarian.shell.infrastructure.index import unwrapped
 from tools.recordings import RecordingFiles, recorded, sources_of
 lazy from librarian.core.selection import Selection
 
@@ -41,7 +41,7 @@ def recorded_contents(
     sources: OrderedMapping[str, bytes],
 ) -> IndexContents:
     recording = recorded(files)
-    documents = unwrapped(decode_index(recording.index))
+    documents = raised(decode_index(recording.index))
     meta = index_meta(
         None,
         commands=recording.commands,
@@ -58,7 +58,8 @@ def present(
     sources: OrderedMapping[str, bytes],
     mtime_ns: int = 0,
 ) -> OrderedMapping[str, FileStat]:
-    kept = FrozenOrderedSet(graphed(FrozenList(sources)))
+    input_graphed = graphed(FrozenList(sources))
+    kept = FrozenOrderedSet(input_graphed)
     return FrozenOrderedDict(
         (path, FileStat(mtime_ns=mtime_ns, size=len(data)))
         for path, data in sources.items()
@@ -72,9 +73,8 @@ def stored(
     mtime_ns: int = 0,
 ) -> SyncReport:
     found = present(sources, mtime_ns)
-    return graph.store(
-        found, read=read_files(graph.stale(found), contents=sources)
-    )
+    read = read_files(graph.stale(found), contents=sources)
+    return graph.store(found, read=read)
 
 
 @final
@@ -85,19 +85,20 @@ class RecordedRepo:
 
     def graph_of(self) -> Graph:
         rows = self.graph.file_imports(NO_PACKAGES)
+        configs = Configs.of(
+            NO_SETTINGS, imports=third_party_paths(rows.third_party)
+        )
         return Graph.of(
             import_graph(rows.files, tree=self.tree),
             symbols=self.graph.stored_symbols(),
             edges=self.graph.symbol_edges(),
-            configs=Configs.of(
-                NO_SETTINGS, imports=third_party_paths(rows.third_party)
-            ),
+            configs=configs,
         )
 
     def selected(self, selection: Selection) -> FrozenList[File]:
-        return FrozenList(
-            files_of(select(selection, tree=self.tree, graph=self.graph_of()))
-        )
+        input_select = select(selection, tree=self.tree, graph=self.graph_of())
+        input_files_of = files_of(input_select)
+        return FrozenList(input_files_of)
 
 
 class RecordedIndexState(Enum):

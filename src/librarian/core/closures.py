@@ -69,7 +69,8 @@ def fixed_point[T](rounds: Iterable[T]) -> T:
 @lru_cache(maxsize=DIRECTIONS)
 def _masks(successors: OrderedMapping[int, FrozenList[int]]) -> Masks:
     start = FrozenOrderedDict((bit, 1 << bit) for bit in successors)
-    return fixed_point(accumulate(repeat(successors), _round, initial=start))
+    sums = accumulate(repeat(successors), _round, initial=start)
+    return fixed_point(sums)
 
 
 def closures(order: OrderedSequence[SymbolId], *, links: Links) -> Closures:
@@ -161,19 +162,27 @@ def _more[K](layer: _Layer[K]) -> bool:
     return bool(layer.outgoing)
 
 
-def reachable[K](
+def _layers[K](
     starts: OrderedSet[K],
     *,
     links: Neighbors[K],
-) -> Iterator[tuple[K, FrozenOrderedSet[K]]]:
+) -> Iterator[_Layer[K]]:
     first = _Layer(
         seen=FrozenOrderedSet(starts),
         outgoing=FrozenOrderedDict((node, links(node)) for node in starts),
     )
     layers = accumulate(repeat(links), _advance, initial=first)
+    return takewhile(_more, layers)
+
+
+def reachable[K](
+    starts: OrderedSet[K],
+    *,
+    links: Neighbors[K],
+) -> Iterator[tuple[K, FrozenOrderedSet[K]]]:
     yield from (
         pair
-        for layer in takewhile(_more, layers)
+        for layer in _layers(starts, links=links)
         for pair in layer.outgoing.items()
     )
 
@@ -189,3 +198,29 @@ def connected[K](
     return FrozenOrderedSet(
         node for node, _ in reachable(starts, links=following)
     )
+
+
+def _extended[K](
+    frontier: OrderedMapping[K, FrozenList[K]],
+    layer: _Layer[K],
+) -> OrderedMapping[K, FrozenList[K]]:
+    return FrozenOrderedDict(
+        (target, FrozenList((*route, target)))
+        for node, route in reversed(frontier.items())
+        for target in layer.outgoing.get(node, ())
+        if target not in layer.seen
+    )
+
+
+def routes[K](
+    start: K,
+    *,
+    edges: OrderedMapping[K, FrozenOrderedSet[K]],
+) -> Iterator[tuple[K, FrozenList[K]]]:
+    def following(node: K) -> FrozenOrderedSet[K]:
+        return edges.get(node, FrozenOrderedSet[K]())
+
+    root = FrozenOrderedDict(((start, FrozenList((start,))),))
+    layers = _layers(FrozenOrderedSet((start,)), links=following)
+    for frontier in accumulate(layers, _extended, initial=root):
+        yield from frontier.items()

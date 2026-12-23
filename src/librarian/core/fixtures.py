@@ -18,7 +18,6 @@ from tree_sitter import Node
 
 from librarian.core.collection import (
     DEFAULT_DISCOVERY,
-    UNCOLLECTED,
     CollectionGlob,
     PytestDiscovery,
     collected_name,
@@ -104,6 +103,14 @@ class FixtureRequest:
 class FixtureSites:
     fixtures: FrozenList[Fixture]
     requests: FrozenList[FixtureRequest]
+
+    def module_lookups(self) -> Iterator[FixtureRequest]:
+        sites = grouped(self.requests, by=_kind)
+        return (
+            request
+            for request in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
+            if request.requester.qualname == TOPLEVEL
+        )
 
 
 @final
@@ -316,14 +323,16 @@ class CollectIgnore:
 
 def collect_ignore(source: bytes, *, directory: RepoPath) -> CollectIgnore:
     root = parser_for(PYTHON.grammar).parse(source).root_node
+    ignored = (
+        normalized(f"{directory}/{found}")
+        for node in _assigned(root, name="collect_ignore")
+        for found in _strings(node)
+    )
     return CollectIgnore(
         paths=FrozenList(
             path
-            for node in _assigned(root, name="collect_ignore")
-            for found in _strings(node)
-            if isinstance(
-                path := parse_path(normalized(f"{directory}/{found}")), RepoPath
-            )
+            for name in ignored
+            if isinstance(path := parse_path(name), RepoPath)
         ),
         patterns=FrozenList(
             CollectionGlob(normalized(f"{directory}/{found}"))
@@ -362,9 +371,8 @@ def _class_requests(
                 yield FixtureRequest(
                     requester=scope, name=text(base), kind=RequestKind.BASE
                 )
-    for name in _applied(
-        declared, scope=scope, marks=_marked(_decorations(node))
-    ):
+    marks = _marked(_decorations(node))
+    for name in _applied(declared, scope=scope, marks=marks):
         yield FixtureRequest(
             requester=scope, name=name, kind=RequestKind.APPLIED
         )
@@ -410,7 +418,7 @@ def fixture_sites(parsed: ParsedSource) -> FixtureSites:
         if (decorator := _fixture_decorator(function.node)) is not None
     )
     defined = FrozenOrderedSet(each.fixture.id for each in declared)
-    collectable = classify(parsed.path).role not in UNCOLLECTED
+    collectable = classify(parsed.path).role.collectable
     hooks = (
         hook
         for hook in (
@@ -573,9 +581,8 @@ class _Scopes:
         *,
         names: OrderedSet[str],
     ) -> Iterator[Edge]:
-        classes = FrozenOrderedSet(
-            _classes(_parent(source), parents=self.parents)
-        )
+        input_classes = _classes(_parent(source), parents=self.parents)
+        classes = FrozenOrderedSet(input_classes)
         scopes = FrozenList((*classes, *self.modules.get(source.path, ())))
         requested = names | FrozenOrderedSet(
             name for scope in classes for name in self.applied.get(scope, ())
@@ -595,17 +602,18 @@ def _hook_edges(
     plugins: Plugins,
     collection: PytestDiscovery,
 ) -> Iterator[Edge]:
-    registered = FrozenOrderedSet(chain.from_iterable(plugins.values()))
+    flattened_values = chain.from_iterable(plugins.values())
+    registered = FrozenOrderedSet(flattened_values)
     for request in requests:
         source = request.requester
         path = source.path
         file = tree.file(path)
-        if (
-            path not in registered
-            and path.name not in CONFTESTS
-            and not (isinstance(file, File) and collection.includes(file))
-        ):
-            continue
+        if path not in registered and path.name not in CONFTESTS:
+            match file:
+                case File() if collection.includes(file):
+                    pass
+                case _:
+                    continue
         yield _use(
             source,
             SymbolId(
@@ -682,18 +690,17 @@ def fixture_edges(
         if _requester(source, defined=defined, collection=collection)
     )
     bases = of_kinds(inherited, kinds=FrozenList((EdgeKind.IMPLEMENTS,)))
+    parents_by_class = group(
+        chain(
+            ((edge.src, edge.dst) for edge in bases),
+            (
+                (req.requester, _local_base(req))
+                for req in sites.get(RequestKind.BASE, NO_REQUESTS)
+            ),
+        )
+    )
     scopes = _Scopes(
-        parents=FrozenOrderedDict.of(
-            group(
-                chain(
-                    ((edge.src, edge.dst) for edge in bases),
-                    (
-                        (req.requester, _local_base(req))
-                        for req in sites.get(RequestKind.BASE, NO_REQUESTS)
-                    ),
-                )
-            )
-        ),
+        parents=FrozenOrderedDict.of(parents_by_class),
         applied=FrozenOrderedDict.of(
             group(
                 (req.requester, req.name)

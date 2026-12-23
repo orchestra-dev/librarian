@@ -1,12 +1,13 @@
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core.packages import (
     NO_PACKAGES,
     DuplicatePackage,
     PackageGraph,
+    PackageLinks,
     PackageName,
     package_graph,
 )
@@ -22,7 +23,8 @@ from librarian.core.selection import (
     select,
 )
 from librarian.core.tree import file_tree
-from tests.support import manifest_of, repo_path, tracked_file
+from tests.manifests import manifest_of
+from tests.support import repo_path, tracked_file
 
 SOURCES: Final = FrozenOrderedDict[str, str]((
     (
@@ -116,16 +118,19 @@ EXPORTS: Final = """{
     },
     "main": "./m.js"
 }"""
-TREE: Final = file_tree(FrozenList(map(repo_path, SOURCES)))
+_ITEMS: Final = FrozenList(map(repo_path, SOURCES))
+TREE: Final = file_tree(_ITEMS)
 
 
 def _packages(
     sources: OrderedMapping[str, str],
 ) -> PackageGraph | DuplicatePackage:
     found = (manifest_of(path, text=text) for path, text in sources.items())
+    items = FrozenList(map(repo_path, sources))
+    tree = file_tree(items)
     return package_graph(
         FrozenList(manifest for manifest in found if manifest is not None),
-        tree=file_tree(FrozenList(map(repo_path, sources))),
+        tree=tree,
     )
 
 
@@ -138,8 +143,9 @@ def _graph() -> PackageGraph:
 
 
 def _selected(selection: Selection) -> FrozenList[str]:
+    imports = import_graph(FrozenList(), tree=TREE)
     graph = Graph.of(
-        import_graph(FrozenList(), tree=TREE),
+        imports,
         symbols=FrozenList(),
         edges=FrozenList(),
         packages=_graph(),
@@ -148,8 +154,8 @@ def _selected(selection: Selection) -> FrozenList[str]:
     return FrozenList(sorted(str(file.path) for file in found))
 
 
-def _of(path: str) -> Exactly:
-    return Exactly(file=tracked_file(TREE, path))
+def _of(path_text: str) -> Exactly:
+    return Exactly(file=tracked_file(TREE, path_text))
 
 
 def test_members_depend_on_the_members_their_manifests_reach() -> None:
@@ -238,3 +244,20 @@ def test_package_json_entries_prefer_types_then_import_then_default() -> None:
         ("./sub", FrozenList(("./t.d.ts", "./d.js"))),
         (".", FrozenList(("./i.js", "./m.js"))),
     ))
+
+
+def test_package_links_keep_unknown_seeds_and_cross_cycles_once() -> None:
+    links = PackageLinks.of((("a", ("b",)), ("b", ("a", "c")), ("c", ())))
+    dependencies = links.dependencies(FrozenOrderedSet(("a", "d")))
+    assert FrozenList(dependencies) == (
+        "a",
+        "d",
+        "b",
+        "c",
+    )
+    dependents = links.dependents(FrozenOrderedSet(("c",)))
+    assert FrozenList(dependents) == (
+        "c",
+        "b",
+        "a",
+    )

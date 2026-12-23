@@ -1,25 +1,26 @@
-from os import environ, fspath
+from os import environ
 from pathlib import Path
 from sys import prefix
-from typing import Final
-lazy from collections.abc import Iterable
+from typing import Final, final
 
 import pytest
 from pygit2 import (
-    IndexEntry,
     Repository,
     Signature,
     discover_repository,
     init_repository,
 )
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from std.collections import OrderedMapping, OrderedSequence
+from std.record import record
+lazy from std.collections import OrderedMapping
 
 from librarian.core import units
+from librarian.core.indexers import SCIP_PYTHON
 from librarian.core.units import EveryMutation, InFile, Mutant, Unit
 from librarian.shell.application import Librarian
 from librarian.shell.environment import VENV
-from librarian.shell.infrastructure.index import indexer_cache
+from librarian.shell.infrastructure.index import SharedInstalls, indexer_cache
+from librarian.shell.infrastructure.shared.files import waiting
 from librarian.shell.interfaces.library import Keys
 from tests.support import (
     commit,
@@ -39,6 +40,17 @@ README: Final = "README.md"
 INDEXERS: Final = "src/librarian/core/indexers.py"
 COMMAND_FOR: Final = symbol(f"{INDEXERS}::command_for")
 GRAPH_CORE: Final = "tests/test_graph_core.py"
+SOURCES: Final = FrozenList((
+    ".python-version",
+    "pyproject.toml",
+    "uv.lock",
+    README,
+    "src/librarian/__init__.py",
+    "src/librarian/core/__init__.py",
+    INDEXERS,
+    "tests/__init__.py",
+    GRAPH_CORE,
+))
 IN_UV: Final = "test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"
 CALLER: Final = symbol(f"{GRAPH_CORE}::{IN_UV}")
 SIGNATURE: Final = "has_uv_lock: UvLockPresence,\n) -> str:"
@@ -54,37 +66,24 @@ type Keyed = FrozenOrderedDict[str, UnitKey]
 
 
 def _under_test() -> Repository:
-    found = discover_repository(str(Path(__file__).parent))
+    text = str(Path(__file__).parent)
+    found = discover_repository(text)
     assert found is not None
     return Repository(found)
 
 
-def _present(
-    source: Path,
-    *,
-    entries: Iterable[object],
-) -> OrderedSequence[str]:
-    return FrozenList(
-        path
-        for each in entries
-        if isinstance(each, IndexEntry)
-        and (source / (path := fspath(each.path))).is_file()
-    )
-
-
-def _copied(clone: Path, *, repository: Repository) -> OrderedSequence[str]:
+def _copied(clone: Path, *, repository: Repository) -> None:
     source = Path(repository.workdir)
-    paths = _present(source, entries=repository.index)
-    for path in paths:
+    for path in SOURCES:
+        assert path in repository.index
         target = clone / path
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = target.write_bytes((source / path).read_bytes())
-    return paths
 
 
-def _committed(clone: Path, *, paths: Iterable[str]) -> Path:
+def _committed(clone: Path) -> Path:
     repository = init_repository(clone, initial_head=BRANCH)
-    for path in paths:
+    for path in SOURCES:
         repository.index.add(path)
     repository.index.write()
     _ = repository.create_commit(
@@ -95,14 +94,18 @@ def _committed(clone: Path, *, paths: Iterable[str]) -> Path:
 
 
 def _kept(clone: Path) -> Path:
-    return _committed(clone, paths=_copied(clone, repository=_under_test()))
+    _copied(clone, repository=_under_test())
+    manifest = clone / "pyproject.toml"
+    package, _, _ = manifest.read_text().partition("[tool.librarian]")
+    _ = manifest.write_text(package)
+    return _committed(clone)
 
 
 def _moved(clone: Path, *, source: Path) -> Path:
-    paths = _copied(clone, repository=Repository(source))
+    _copied(clone, repository=Repository(source))
     readme = clone / README
     _ = readme.write_text(f"{readme.read_text()}\nMoved.\n")
-    _ = _committed(clone, paths=paths)
+    _ = _committed(clone)
     write_file(clone, "scratch/untracked.py", "UNTRACKED = 1\n")
     return clone
 
@@ -176,31 +179,60 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
     )
 
 
+def _ensure_python_indexer() -> None:
+    cache = indexer_cache(environ)
+    cache.mkdir(parents=True, exist_ok=True)
+    with waiting(cache / "python.lock"):
+        _ = SharedInstalls(path=cache).tool(SCIP_PYTHON)
+
+
+@final
+@record
+class Checkout:
+    clone: Path
+    environment: FrozenOrderedDict[str, str]
+    keys: Keyed
+
+
+@pytest.fixture(scope="module")
+def checkout(tmp_path_factory: pytest.TempPathFactory) -> Checkout:
+    _ensure_python_indexer()
+    base = tmp_path_factory.mktemp("librarian")
+    clone = _kept(base / "kept" / "librarian")
+    built = _environment(base, "kept", extra=KEPT)
+    return Checkout(clone=clone, environment=built, keys=_keyed(clone, built))
+
+
+@pytest.mark.slow
+def test_librarian_keys_survive_an_empty_dependency_cache(
+    tmp_path: Path,
+    checkout: Checkout,
+) -> None:
+    reused = _keyed(checkout.clone, checkout.environment)
+    bare = _keyed(checkout.clone, _environment(tmp_path, "bare", extra=KEPT))
+    assert reused == checkout.keys
+    assert bare == checkout.keys
+
+
 @pytest.mark.slow
 def test_librarian_keys_change_only_inside_their_supports(
     tmp_path: Path,
+    checkout: Checkout,
 ) -> None:
-    clone = _kept(tmp_path / "kept" / "librarian")
-    moved = _moved(tmp_path / "moved" / "renamed", source=clone)
-    built = _environment(tmp_path, "kept", extra=KEPT)
-    kept = _keyed(clone, built)
-    reused = _keyed(clone, built)
-    bare = _keyed(clone, _environment(tmp_path, "bare", extra=KEPT))
+    moved = _moved(tmp_path / "moved" / "renamed", source=checkout.clone)
     environment = _environment(tmp_path, "moved", extra=MOVED)
     before = _keyed(moved, environment)
     _widened(moved)
     after = _keyed(moved, environment)
     unchanged = FrozenOrderedSet(
-        label for label, key in after.items() if kept.get(label) == key
+        label for label, key in after.items() if checkout.keys.get(label) == key
     )
-    assert reused == kept
-    assert bare == kept
-    assert before == kept
-    assert all(isinstance(key, str) for key in kept.values())
+    assert before == checkout.keys
+    assert all(isinstance(key, str) for key in checkout.keys.values())
     assert not unchanged
 
 
-def _billing_key(root: Path, *, test_path: str) -> str:
+def _billing_key(root: Path, *, test_name: str) -> str:
     application = Librarian.at(root, environment=FrozenOrderedDict[str, str]())
     assert application is not None
     keys = Keys.opened(application)
@@ -209,7 +241,7 @@ def _billing_key(root: Path, *, test_path: str) -> str:
     assert symbol("rates.py::Rate.cents") in FrozenOrderedSet(
         edge.dst for edge in graph.uses.get(symbol("billing.py::bill"), ())
     )
-    test = entry(graph.by_id, symbol(f"{test_path}::test_bill"))
+    test = entry(graph.by_id, symbol(f"{test_name}::test_bill"))
     unit = Unit(check=PYTEST, subject=units.TestCase(test=test, case=None))
     key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
@@ -218,7 +250,7 @@ def _billing_key(root: Path, *, test_path: str) -> str:
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    ("manifest", "test_path", "library"),
+    ("manifest", "test_name", "library"),
     FrozenList((
         ("pyproject.toml", "test_billing.py", "lib"),
         ("part/pyproject.toml", "part/test_billing.py", "../lib"),
@@ -227,7 +259,7 @@ def _billing_key(root: Path, *, test_path: str) -> str:
 def test_the_static_key_follows_a_method_returned_through_a_declared_root(
     tmp_path: Path,
     manifest: str,
-    test_path: str,
+    test_name: str,
     library: str,
 ) -> None:
     write_file(
@@ -245,7 +277,7 @@ def test_the_static_key_follows_a_method_returned_through_a_declared_root(
     )
     write_file(
         tmp_path,
-        test_path,
+        test_name,
         "from billing import bill\n\ndef test_bill() -> None:\n    assert bill() == 4\n",
     )
     method = "class Rate:\n    def cents(self) -> int:\n        return 4\n"
@@ -254,8 +286,9 @@ def test_the_static_key_follows_a_method_returned_through_a_declared_root(
     init(tmp_path)
     stage(tmp_path)
     commit(tmp_path, "billing")
-    initial = _billing_key(tmp_path, test_path=test_path)
+    _ensure_python_indexer()
+    initial = _billing_key(tmp_path, test_name=test_name)
     _ = rates.write_text(method.replace("return 4", "return 9"))
-    assert _billing_key(tmp_path, test_path=test_path) != initial
+    assert _billing_key(tmp_path, test_name=test_name) != initial
     _ = rates.write_text(method)
-    assert _billing_key(tmp_path, test_path=test_path) == initial
+    assert _billing_key(tmp_path, test_name=test_name) == initial

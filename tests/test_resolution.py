@@ -14,7 +14,7 @@ from librarian.shell.infrastructure.graph import SQLiteHistory
 from librarian.shell.infrastructure.index import IndexPart, index_documents
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.resolution_nodes import GRAPH
-from tests.fakes import CallLog, call
+from tests.calls import CallLog, call
 from tests.scip_fixtures import field_bytes, index, symbol_info
 from tests.support import entry, symbol
 from tests.test_scip_edges import (
@@ -195,9 +195,8 @@ def test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_us
 ) -> None:
     sibling = document("c.py", occurrence(BASE, 4, 11, 13))
     sources = (*SOURCES, ("c.py", SOURCE))
-    before = _source(
-        index(document("a.py"), PROVIDER, sibling, OTHER), *sources
-    )
+    encoded_index = index(document("a.py"), PROVIDER, sibling, OTHER)
+    before = _source(encoded_index, *sources)
     after = _source(index(CALLER, PROVIDER, sibling, OTHER), *sources)
     log = CallLog()
     updated = _refresh(tmp_path, before, after=after, log=log)
@@ -234,9 +233,8 @@ def test_a_new_inherited_constructor_reaches_an_unchanged_call(
 ) -> None:
     base = "py base/Base#"
     child = "py child/Child#"
-    relationship = document(
-        "relation.py", infos=field_bytes(3, symbol_info(child, base))
-    )
+    infos = field_bytes(3, symbol_info(child, base))
+    relationship = document("relation.py", infos=infos)
     defined = document("child.py", occurrence(child, 0, 6, 11, DEFINITION))
     construction = document("main.py", occurrence(child, 0, 0, 5))
     top = occurrence(base, 0, 6, 10, DEFINITION)
@@ -248,8 +246,10 @@ def test_a_new_inherited_constructor_reaches_an_unchanged_call(
         UNRELATED,
     )
     same = (defined, relationship, construction, OTHER)
-    before = _source(index(document("base.py", top), *same), *sources)
-    after = _source(index(document("base.py", top, method), *same), *sources)
+    encoded_index = index(document("base.py", top), *same)
+    before = _source(encoded_index, *sources)
+    input_encoded_index = index(document("base.py", top, method), *same)
+    after = _source(input_encoded_index, *sources)
     updated = _refresh(tmp_path, before, after=after)
     assert symbol("base.py::Base.__init__") in FrozenList(
         edge.dst for edge in after.contents().edges
@@ -266,6 +266,7 @@ def test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_f
     factory = "py factory/make()."
     child = "py child/Child#"
     base = "py base/Base#"
+    infos = field_bytes(3, symbol_info(child, base))
     providers = (
         document(
             "factory.py",
@@ -273,7 +274,7 @@ def test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_f
             occurrence(child, 0, 14, 19),
         ),
         document("child.py", occurrence(child, 0, 6, 11, DEFINITION)),
-        document("relation.py", infos=field_bytes(3, symbol_info(child, base))),
+        document("relation.py", infos=infos),
         document(
             "base.py",
             occurrence(base, 0, 6, 10, DEFINITION),
@@ -288,7 +289,8 @@ def test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_f
         ("main.py", b"str(make())\n"),
         ("b.py", BASE_SOURCE),
     )
-    before = _source(index(document("main.py"), *providers), *sources)
+    encoded_index = index(document("main.py"), *providers)
+    before = _source(encoded_index, *sources)
     call = document("main.py", occurrence(factory, 0, 4, 8))
     after = _source(index(call, *providers), *sources)
     refreshed = _refresh(tmp_path, before, after=after, unread="b.py")
@@ -311,9 +313,8 @@ def test_a_rust_trait_method_reaches_its_implementation_in_another_file(
         occurrence(CRATE + "impl#[Item][Priced]price().", 6, 7, 12, DEFINITION),
     )
     sources = (("trait.rs", RUST), ("lib.rs", RUST), UNRELATED)
-    before = _source(
-        index(document("trait.rs"), implementation, OTHER), *sources
-    )
+    encoded_index = index(document("trait.rs"), implementation, OTHER)
+    before = _source(encoded_index, *sources)
     after = _source(index(trait, implementation, OTHER), *sources)
     updated = _refresh(tmp_path, before, after=after)
     assert after.contents().edges
@@ -343,13 +344,15 @@ def test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited(
     tmp_path: Path,
 ) -> None:
     last = document("c.py", occurrence(BASE, 0, 4, 8, DEFINITION))
+    source_document = document("a.py", occurrence(F, 3, 4, 5, DEFINITION))
+    encoded_index = index(
+        PROVIDER,
+        source_document,
+        last,
+        OTHER,
+    )
     before = _source(
-        index(
-            PROVIDER,
-            document("a.py", occurrence(F, 3, 4, 5, DEFINITION)),
-            last,
-            OTHER,
-        ),
+        encoded_index,
         *SOURCES,
         ("c.py", BASE_SOURCE),
     )
@@ -383,7 +386,8 @@ def test_an_identical_document_keeps_each_mount_distinct(
 
 def test_duplicate_documents_resolve_together(tmp_path: Path) -> None:
     before = _source(index(CALLER, PROVIDER, OTHER), *SOURCES)
-    after = _source(index(CALLER, document("a.py"), PROVIDER, OTHER), *SOURCES)
+    encoded_index = index(CALLER, document("a.py"), PROVIDER, OTHER)
+    after = _source(encoded_index, *SOURCES)
     assert FrozenOrderedSet(
         _refresh(tmp_path, before, after=after).loaded
     ) == FrozenOrderedSet(("a.py", "b.py", "other.py"))
@@ -393,10 +397,11 @@ def test_an_unnamed_base_still_tracks_the_constructor_lookup(
     tmp_path: Path,
 ) -> None:
     child = "py child/Child#"
+    infos = field_bytes(3, symbol_info(child, ""))
     relationship = document(
         "child.py",
         occurrence(child, 0, 6, 11, DEFINITION),
-        infos=field_bytes(3, symbol_info(child, "")),
+        infos=infos,
     )
     construction = document("main.py", occurrence(child, 0, 0, 5))
     method = occurrence("__init__().", 0, 4, 12, DEFINITION)
@@ -405,12 +410,12 @@ def test_an_unnamed_base_still_tracks_the_constructor_lookup(
         ("child.py", b"class Child: pass\n"),
         ("main.py", b"Child()\n"),
     )
-    before = _source(
-        index(document("base.py"), relationship, construction), *sources
+    encoded_index = index(document("base.py"), relationship, construction)
+    before = _source(encoded_index, *sources)
+    input_encoded_index = index(
+        document("base.py", method), relationship, construction
     )
-    after = _source(
-        index(document("base.py", method), relationship, construction), *sources
-    )
+    after = _source(input_encoded_index, *sources)
     updated = _refresh(tmp_path, before, after=after)
     assert "main.py" in updated.loaded
     assert symbol("base.py::__init__") in FrozenList(
@@ -446,7 +451,8 @@ def test_a_type_alias_reaches_implicit_dispatch_by_qualified_module_name(
         UNRELATED,
     )
     same = (provider, reader, OTHER)
-    before = _source(index(document("types.py", definition), *same), *sources)
+    encoded_index = index(document("types.py", definition), *same)
+    before = _source(encoded_index, *sources)
     alias = document("types.py", definition, occurrence(label, 0, 10, 15))
     after = _source(index(alias, *same), *sources)
     updated = _refresh(tmp_path, before, after=after)
@@ -493,18 +499,22 @@ def test_rebinding_one_of_two_functions_only_resolves_its_own_caller(
 def test_a_new_call_reuses_its_sibling_even_when_the_lines_shift(
     tmp_path: Path,
 ) -> None:
+    source_document = document("a.py", occurrence(BASE, 8, 11, 12))
+    encoded_index = index(source_document, PROVIDER)
     before = _source(
-        index(document("a.py", occurrence(BASE, 8, 11, 12)), PROVIDER),
+        encoded_index,
         ("a.py", SOURCE),
         ("b.py", BASE_SOURCE),
     )
+    input_source_document = document(
+        "a.py", occurrence(BASE, 9, 11, 12), occurrence(BASE, 5, 11, 13)
+    )
+    input_encoded_index = index(
+        input_source_document,
+        PROVIDER,
+    )
     after = _source(
-        index(
-            document(
-                "a.py", occurrence(BASE, 9, 11, 12), occurrence(BASE, 5, 11, 13)
-            ),
-            PROVIDER,
-        ),
+        input_encoded_index,
         ("a.py", b"\n" + SOURCE),
         ("b.py", BASE_SOURCE),
     )

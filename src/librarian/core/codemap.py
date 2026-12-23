@@ -355,6 +355,13 @@ def map_check(
     previous: CheckExplanation | None,
     changes: SupportChanges | None,
 ) -> MapCheck:
+    if changes is None:
+        inputs = None
+    else:
+        changed = chain(
+            _context_changes(previous, current), _changed_inputs(changes)
+        )
+        inputs = FrozenOrderedSet(changed)
     return MapCheck(
         id=_unit_id(current.unit),
         name=_check_name(current.unit),
@@ -365,16 +372,7 @@ def map_check(
         if previous is not None and isinstance(previous.key, str)
         else "",
         previous_result=_previous_result(previous),
-        changed_inputs=FrozenList(
-            FrozenOrderedSet(
-                chain(
-                    _context_changes(previous, current),
-                    _changed_inputs(changes),
-                )
-            )
-        )
-        if changes is not None
-        else None,
+        changed_inputs=FrozenList(inputs) if inputs is not None else None,
     )
 
 
@@ -411,10 +409,11 @@ def _evidence(edge: Dependency) -> str:
         case Edge(evidence=evidence, kind=kind):
             return f"{evidence.value} · {kind.value}"
         case KeyInput(digest=digest):
-            if isinstance(edge.relationship, LookupLink):
-                return (
-                    f"{edge.relationship.presence.value} · Key input {digest}"
-                )
+            match edge.relationship:
+                case LookupLink():
+                    return f"{edge.relationship.presence.value} · Key input {digest}"
+                case _:
+                    pass
             return f"Key input {digest}"
         case Execution(commit=commit, case=case):
             return f"Observed at {commit} {case or ''}"
@@ -591,7 +590,9 @@ def groups(files: OrderedSet[RepoPath]) -> FrozenList[MapGroup]:
             accumulate(file.parent.parts, RepoPath.child, initial=ROOT), 1, None
         )
     )
-    return FrozenList(map(_group, chain(sorted(directories, key=str), files)))
+    combined = chain(sorted(directories, key=str), files)
+    mapped_group = map(_group, combined)
+    return FrozenList(mapped_group)
 
 
 def _file_order(symbol: Symbol) -> tuple[str, str]:
@@ -694,12 +695,13 @@ def _counts(codemap: CodeMap) -> str:
     )
 
 
-def _unmapped(paths: OrderedSequence[str]) -> str:
-    if not paths:
+def _unmapped(path_names: OrderedSequence[str]) -> str:
+    if not path_names:
         return ""
+    entries = FrozenList(map(_code, path_names))
     files = _section(
         "Changed files outside the symbol graph",
-        entries=FrozenList(map(_code, paths)),
+        entries=entries,
     )
     return (
         files
@@ -710,10 +712,11 @@ def _unmapped(paths: OrderedSequence[str]) -> str:
 def _impact(codemap: CodeMap) -> str:
     impact = codemap.impact
     reach = nearest_first(impact.reach)
+    entries = FrozenList(map(_changed, codemap.changes))
     return "".join((
         _section(
             "Changed symbols",
-            entries=FrozenList(map(_changed, codemap.changes)),
+            entries=entries,
         ),
         _section(
             "Dependents",

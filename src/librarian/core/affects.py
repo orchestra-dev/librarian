@@ -95,4 +95,5 @@ def hold_tests(
             node, recorded=current, writes=writes, snapshot=snapshot
         )
     )
-    return FrozenList(sorted(FrozenOrderedSet((*ran, *static))))
+    ordered = sorted(FrozenOrderedSet((*ran, *static)))
+    return FrozenList(ordered)

@@ -15,7 +15,7 @@ lazy from librarian.core.dependencies import Dependency
 class InstalledFiles:
     def __init__(self, dependencies: Iterable[Dependency]) -> None:
         self.files: Final = FrozenOrderedDict(
-            (str(path), Path(dependency.location, file))
+            (str(path), Path(dependency.location) / file)
             for dependency in dependencies
             for path, file in dependency.mounts().items()
         )
@@ -29,10 +29,13 @@ class InstalledFiles:
             for path, found in stat_paths(self.files).items()
         )
 
-    def contents(self, paths: Iterable[str]) -> FrozenOrderedDict[str, bytes]:
+    def contents(
+        self,
+        path_names: Iterable[str],
+    ) -> FrozenOrderedDict[str, bytes]:
         wanted = FrozenOrderedDict(
             (path, installed)
-            for path in paths
+            for path in path_names
             if (installed := self.files.get(path)) is not None
         )
         return FrozenOrderedDict.of(read_paths(wanted))

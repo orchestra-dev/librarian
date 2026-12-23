@@ -105,9 +105,10 @@ def _path_selection(
     def paths(selection: Selection) -> FrozenOrderedSet[RepoPath]:
         match selection:
             case Reached(of=of):
-                return FrozenOrderedSet(
-                    closure_paths(closed(of, reach=reach), reach=reach)
+                input_closure_paths = closure_paths(
+                    closed(of, reach=reach), reach=reach
                 )
+                return FrozenOrderedSet(input_closure_paths)
             case _:
                 found = FrozenOrderedSet(
                     node_path(node)
@@ -157,9 +158,12 @@ def _python_project(
 ) -> Iterator[AnalyzerSetting]:
     settings = snapshot.graph.configs.settings.get(path)
     file = snapshot.tree.file(path)
-    if not settings or not isinstance(file, File):
-        yield AnalyzerSetting(target=path, digest=content)
-        return
+    match file:
+        case File() if settings:
+            pass
+        case _:
+            yield AnalyzerSetting(target=path, digest=content)
+            return
     chosen = (
         AnalyzerSetting(target=Setting(file=file, path=section), digest=digest)
         for section, digest in settings.items()
@@ -285,8 +289,11 @@ def _product_sources(
     snapshot: Snapshot,
 ) -> OrderedMapping[RepoPath, FrozenOrderedSet[RepoPath]]:
     products = snapshot.declarations.products
-    if isinstance(products, Misdeclared):
-        return FrozenOrderedDict()
+    match products:
+        case Misdeclared():
+            return FrozenOrderedDict()
+        case _:
+            pass
     return group(
         pair
         for product in products

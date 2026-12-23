@@ -512,19 +512,51 @@ class Keying:
     toplevels: int
 
 
-def _test_file(file: File, *, reach: Reach) -> _TestFile:
-    snapshot = reach.snapshot
-    graph = snapshot.graph
+def _case_ids(file: File, *, snapshot: Snapshot) -> FrozenList[SymbolId] | None:
     names = file_cases(
         file.path,
-        graph=graph,
+        graph=snapshot.graph,
         collection=snapshot.collection.for_path(file.path),
     )
+    return (
+        FrozenList(name.test for name in names) if names is not None else None
+    )
+
+
+def _subjects(
+    file: File,
+    *,
+    ids: Iterable[SymbolId] | None,
+    snapshot: Snapshot,
+) -> Iterator[NamedTest | TestCase]:
+    if ids is None:
+        yield NamedTest(file=file, name=WHOLE_FILE)
+        return
+    yield from (
+        TestCase(test=found, case=None)
+        for hit in ids
+        if (found := snapshot.graph.by_id.get(hit)) is not None
+    )
+
+
+def test_subjects(
+    file: File,
+    *,
+    snapshot: Snapshot,
+) -> Iterator[NamedTest | TestCase]:
+    return _subjects(
+        file, ids=_case_ids(file, snapshot=snapshot), snapshot=snapshot
+    )
+
+
+def _test_file(file: File, *, reach: Reach) -> _TestFile:
+    graph = reach.snapshot.graph
+    names = _case_ids(file, snapshot=reach.snapshot)
     return _TestFile(
         file=file,
-        setup=_setup_paths(file, tree=snapshot.tree),
+        setup=_setup_paths(file, tree=reach.snapshot.tree),
         cases=FrozenOrderedDict(
-            (name.test, own(FrozenList((name.test,)), closures=reach.forward))
+            (name, own(FrozenList((name,)), closures=reach.forward))
             for name in names
         )
         if names is not None
@@ -574,24 +606,16 @@ def _reached_tests(
 ) -> OrderedSequence[TestCase | NamedTest]:
     match test.cases:
         case None:
-            hit = include is TestScope.WHOLE_FILE or bool(
-                test.defined & reached
-            )
-            return FrozenList(
-                (NamedTest(file=test.file, name=WHOLE_FILE),) if hit else ()
-            )
+            if include is TestScope.REACHED_ONLY and not test.defined & reached:
+                return FrozenList()
+            hits = None
         case cases:
-            by_id = reach.snapshot.graph.by_id
             hits = (
                 each
                 for each, bit in cases.items()
                 if include is TestScope.WHOLE_FILE or bit & reached
             )
-            return FrozenList(
-                TestCase(test=found, case=None)
-                for hit in hits
-                if (found := by_id.get(hit)) is not None
-            )
+    return FrozenList(_subjects(test.file, ids=hits, snapshot=reach.snapshot))
 
 
 def candidates(
@@ -643,12 +667,13 @@ type UnitKey = Key | Unkeyable
 def _profile_file(path: RepoPath, *, snapshot: Snapshot) -> File | None:
     found = snapshot.tree.file(path)
     digest = snapshot.files.get(path)
-    if (
-        isinstance(found, File)
-        and digest is not None
-        and digest.mode is not Mode.SYMLINK
-    ):
-        return found
+    match found:
+        case File() if (digest is not None) and (
+            digest.mode is not Mode.SYMLINK
+        ):
+            return found
+        case _:
+            pass
     return None
 
 
@@ -752,14 +777,20 @@ def _missing_input(
     snapshot: Snapshot,
 ) -> Untracked | Unparsed | AlwaysRuns | None:
     path = target.path if isinstance(target, SymbolId) else target
-    if path not in snapshot.files or not isinstance(
-        snapshot.tree.file(path), File
-    ):
-        return Untracked(path=path)
-    if isinstance(target, SymbolId) and target not in snapshot.graph.by_id:
-        if path in snapshot.syntax_errors:
-            return Unparsed(path=path)
-        return AlwaysRuns(limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,)))
+    match snapshot.tree.file(path):
+        case File() if path in snapshot.files:
+            pass
+        case _:
+            return Untracked(path=path)
+    match target:
+        case SymbolId() if target not in snapshot.graph.by_id:
+            if path in snapshot.syntax_errors:
+                return Unparsed(path=path)
+            return AlwaysRuns(
+                limits=FrozenOrderedSet((Limit.MISSING_DEFINITION,))
+            )
+        case _:
+            pass
     return None
 
 
@@ -837,8 +868,11 @@ def _checked_reads(
 ) -> FrozenList[Read | Lookup] | Unkeyable:
     snapshot = reach.snapshot
     profile = _profile_reads(unit.check, snapshot=snapshot)
-    if isinstance(profile, AlwaysRuns):
-        return profile
+    match profile:
+        case AlwaysRuns():
+            return profile
+        case _:
+            pass
     match unit_reads(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached
@@ -1041,7 +1075,8 @@ def keyed_units(
     ))
     key_for = unit_keyer(snapshot.pins)
     inputs = _KeyInputs(digests=digests, scopes=plan.scopes)
-    tests = FrozenOrderedSet(chain.from_iterable(plan.covered.values()))
+    flattened_values = chain.from_iterable(plan.covered.values())
+    tests = FrozenOrderedSet(flattened_values)
     tested = FrozenOrderedDict(
         (
             test,
@@ -1093,13 +1128,16 @@ def execution_required(
         return AlwaysRuns(execution=MissingProfile())
     if blocked := uncontrolled(check.execution):
         return AlwaysRuns(execution=blocked)
-    if (
-        isinstance(check.execution, RunnerProfile)
-        and check.execution not in enforced
-    ):
-        return AlwaysRuns(
-            execution=ProfileUnavailable(recipe=check.execution.recipe)
-        )
-    if isinstance(check.reach, Composed):
-        return execution_required(check.reach.by, enforced=enforced)
+    match check.execution:
+        case RunnerProfile() if check.execution not in enforced:
+            return AlwaysRuns(
+                execution=ProfileUnavailable(recipe=check.execution.recipe)
+            )
+        case _:
+            pass
+    match check.reach:
+        case Composed():
+            return execution_required(check.reach.by, enforced=enforced)
+        case _:
+            pass
     return None

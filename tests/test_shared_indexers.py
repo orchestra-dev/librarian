@@ -21,7 +21,7 @@ from librarian.shell.infrastructure.index import (
     indexer_cache,
     scip_python_patch,
 )
-from librarian.shell.infrastructure.shared.processes import Process
+from tests.commands import Command
 
 PATCHED: Final = f"{SCIP_PYTHON_TAG}-{SCIP_PYTHON_PATCH}"
 OTHER_PATCH: Final = "0" * 64
@@ -61,7 +61,7 @@ class Interrupted:
 class Recorder:
     journal: Path
 
-    def __call__(self, process: Process) -> str:
+    def __call__(self, process: Command) -> str:
         with self.journal.open("a", encoding="utf-8") as journal:
             _ = journal.write(" ".join(process.arguments) + "\n")
         *_, output = process.arguments

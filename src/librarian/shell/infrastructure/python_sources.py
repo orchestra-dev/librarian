@@ -13,7 +13,7 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.record import record, stateful
-from std.result import Err, Ok, catching, raised
+from std.result import Ok, Result, Steps, catching, collected, do, raised, value
 from typeshed_client import (
     InvalidStub,
     SearchContext,
@@ -30,7 +30,8 @@ from librarian.core.python_bindings import (
     Point,
     point,
 )
-from librarian.shell.file_reads import FILE_BYTES, FILE_STAT
+from librarian.shell.file_reads import FILE_BYTES, FILE_STAT, glob_paths
+from librarian.shell.runtime import run
 
 
 @cache
@@ -45,8 +46,9 @@ def _search_context() -> SearchContext:
 
 def _project_sites(root: Path) -> FrozenOrderedSet[Path]:
     environment = root / ".venv"
+    sites = value(glob_paths(environment, "lib/python*/site-packages") > run)
     return FrozenOrderedSet((
-        *sorted(environment.glob("lib/python*/site-packages")),
+        *sorted(sites),
         environment / "Lib" / "site-packages",
     ))
 
@@ -93,8 +95,11 @@ def _parents(roots: Iterable[Path], name: str) -> OrderedSequence[Path]:
         for folder in roots
     )
     for package in packages:
-        if isinstance(package, _Package):
-            return package.paths
+        match package:
+            case _Package():
+                return package.paths
+            case _:
+                pass
     return FrozenList(folder for folder in packages if isinstance(folder, Path))
 
 
@@ -130,11 +135,17 @@ def _location(name: str, *, paths: Iterable[Path]) -> Path | None:
 
 
 def _parse(file: Path) -> Module | None:
-    data = FILE_BYTES(file)
-    if isinstance(data, Err):
-        return None
-    parsed = _parse_source(data.value, file=file)
+    parsed = _parsed_file(file)
     return parsed.value if isinstance(parsed, Ok) else None
+
+
+@do
+def _parsed_file(
+    file: Path,
+) -> Steps[Module, OSError | SyntaxError | ValueError]:
+    data = yield from FILE_BYTES(file)
+    tree = yield from _parse_source(data, file=file)
+    return tree
 
 
 @catching(SyntaxError, ValueError)
@@ -197,3 +208,18 @@ def source_at(tree: Module, *, file: Path, root: Path) -> ModuleSource:
 @catching(OSError, AssertionError, TypeError)
 def source_reader(root: Path) -> Callable[[str], ModuleSource | None]:
     return _Sources(paths=_paths(root), read=cache(_parse)).module
+
+
+def package_sources(
+    files: Iterable[Path],
+    *,
+    root: Path,
+) -> Result[FrozenList[ModuleSource], OSError | SyntaxError | ValueError]:
+    @do
+    def read(
+        file: Path,
+    ) -> Steps[ModuleSource, OSError | SyntaxError | ValueError]:
+        tree = yield from _parsed_file(file)
+        return source_at(tree, file=file, root=root)
+
+    return collected(read(file) for file in sorted(files))

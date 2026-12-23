@@ -44,7 +44,6 @@ from librarian.shell.runtime import run
 from tools.measure.calls import CALL, CALLS, LINES, OPTION, PLUGIN, Call
 
 PARAMETERS: Final = "["
-WIDTH: Final = 10
 NO_IDS: Final = FrozenOrderedSet[SymbolId]()
 NO_CALLERS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]()
 USAGE: Final = (
@@ -52,14 +51,6 @@ USAGE: Final = (
     "       uv run python -m tools.measure compare <a.json> <b.json>\n"
 )
 DEFAULT_REPORT: Final = Path(".librarian/measure.json")
-HEADER: Final = FrozenList((
-    "level",
-    "rows",
-    "reached",
-    "executed",
-    "never run",
-    "misses",
-))
 
 
 @final
@@ -188,17 +179,6 @@ def file_row(path: RepoPath, *, runs: OrderedCollection[Run]) -> Row:
     )
 
 
-def _total(level: str, *, rows: OrderedSequence[Row]) -> FrozenList[str]:
-    return FrozenList((
-        level,
-        str(len(rows)),
-        str(sum(found.reached for found in rows)),
-        str(sum(found.executed for found in rows)),
-        str(sum(found.never_run for found in rows)),
-        str(sum(len(found.misses) for found in rows)),
-    ))
-
-
 def _levels(report: Report) -> Iterator[tuple[str, Row]]:
     return (
         (level, found)
@@ -229,17 +209,6 @@ def _misses(report: Report) -> Iterator[Missed]:
         for level, found in _levels(report)
         for miss in found.misses
     )
-
-
-def table(report: Report) -> str:
-    lines = FrozenList((
-        HEADER,
-        _total("test", rows=report.tests),
-        _total("test file", rows=report.files),
-    ))
-    summary = (" | ".join(cell.rjust(WIDTH) for cell in line) for line in lines)
-    misses = (missed.line for missed in _misses(report))
-    return "\n".join((*summary, "", *misses))
 
 
 def new_misses(before: Report, *, after: Report) -> OrderedSequence[str]:
@@ -509,8 +478,9 @@ def main(arguments: Iterable[str] | None = None) -> int:
             report = measure(Path.cwd())
             value(_write_report(target, report=report) > run)
             elapsed = monotonic() - started
+            never_run = sum(row.never_run for row in report.tests)
             _ = stdout.write(
-                f"{table(report)}\n\nwrote {target} in {elapsed:.0f}s\n"
+                f"Wrote {len(report.tests)} tests across {len(report.files)} files to {target} in {elapsed:.0f}s. {never_run} predicted calls did not run.\n"
             )
             return 0
         case ["compare", before, after]:

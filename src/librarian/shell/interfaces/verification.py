@@ -91,14 +91,15 @@ def _finished[S, T](
         for selection in selections
         for choice in selection.settled
     )
+    empty = FrozenOrderedSet[Key]()
     errors = (
         FrozenList(
             _unconfirmed(
                 plan,
                 source=source,
                 store=source,
-                required=FrozenOrderedSet(),
-                written=FrozenOrderedSet(),
+                required=empty,
+                written=empty,
             )
         )
         if passed

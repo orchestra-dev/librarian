@@ -70,9 +70,16 @@ from librarian.shell.pytest_audit import AuditStatus, PytestRun
 from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap
 from librarian.shell.runtime import run
 from tests.examples import shop_files
-from tests.fakes import RecordedIndex
+from tests.indexer import RecordedIndex
 from tests.scip_fixtures import doc
-from tests.support import PYTEST_READS, PYTHON, RECORDER, entry, repo_path
+from tests.support import (
+    PYTEST_READS,
+    PYTHON,
+    RECORDER,
+    entry,
+    push_head,
+    repo_path,
+)
 from tools.recordings import recorded
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.scip import IndexerPin
@@ -197,15 +204,15 @@ def _origin(base: Path) -> Path:
     _committed(repository, "fixture")
     origin = base / "origin.git"
     _ = init_repository(origin, bare=True, initial_head=BRANCH)
-    repository.remotes.create(REMOTE, str(origin)).push([
-        f"refs/heads/{BRANCH}"
-    ])
+    _ = repository.remotes.create(REMOTE, str(origin))
+    push_head(repository)
     return origin
 
 
 def _cloned(origin: Path, clone: Path) -> Path:
     repository = init_repository(clone, initial_head=BRANCH)
-    _ = repository.remotes.create(REMOTE, str(origin)).fetch([FETCHED])
+    remote = repository.remotes.create(REMOTE, str(origin), FETCHED)
+    _ = remote.fetch()
     tip = repository.lookup_reference(f"refs/remotes/{REMOTE}/{BRANCH}").target
     _ = repository.references.create(f"refs/heads/{BRANCH}", tip)
     repository.reset(tip, ResetMode.HARD)
@@ -269,21 +276,14 @@ ENFORCED: Final = FrozenOrderedSet((SHOP_PROFILE,))
 
 
 def _function_units(keys: Keys) -> OrderedSequence[Unit]:
+    invocation = Invocation(
+        arguments=FrozenList((PYTHON, "-m", "pytest", "-p", PYTEST_READS))
+    )
     return FrozenList(
         replace(
             unit,
             check=replace(
-                unit.check,
-                execution=SHOP_PROFILE,
-                invocation=Invocation(
-                    arguments=FrozenList((
-                        PYTHON,
-                        "-m",
-                        "pytest",
-                        "-p",
-                        PYTEST_READS,
-                    ))
-                ),
+                unit.check, execution=SHOP_PROFILE, invocation=invocation
             ),
         )
         for unit in _units(keys)
@@ -325,8 +325,7 @@ def _audit_shops(tmp_path: Path) -> _AuditShops:
     _ = (baseline / config).write_text(without_data)
     repository = Repository(baseline)
     _committed(repository, "Omit the data declaration")
-    (origin_remote,) = repository.remotes
-    origin_remote.push([f"refs/heads/{BRANCH}"])
+    push_head(repository)
     reader = _cloned(origin, tmp_path / "reader")
     return _AuditShops(
         baseline=baseline,
@@ -519,11 +518,10 @@ def test_declaring_the_shop_read_restores_selective_reuse(
     )
     assert map_data(report).checks == report.checks
     assert summary(report).count("Reuse recorded pass") == 2
+    unenforced = replace(run, enforced=FrozenList())
+    report_only = verification_map(fixed, changed, run=unenforced)
     assert not any(
-        check.reason.startswith("Reuse")
-        for check in verification_map(
-            fixed, changed, run=replace(run, enforced=FrozenList())
-        ).checks
+        check.reason.startswith("Reuse") for check in report_only.checks
     )
     failure = _audit_shop(
         changed,
@@ -861,16 +859,18 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
 
     def start(process: Process) -> str:
         if process.inherit is Inherit.NONE:
+            revised_process = replace(
+                process,
+                arguments=FrozenList((PYTHON, *process.arguments[1:])),
+            )
             return start_process(
-                replace(
-                    process,
-                    arguments=FrozenList((PYTHON, *process.arguments[1:])),
-                ),
+                revised_process,
                 inherited=environment,
             )
         return ""
 
-    tree = replace(TrackedTree.of(Repository(clone)), start=start)
+    tracked_tree = TrackedTree.of(Repository(clone))
+    tree = replace(tracked_tree, start=start)
     keys = Keys.opened(replace(librarian, indexer=INDEXED, tree=tree))
     assert isinstance(keys, Keys)
     return keys
@@ -895,9 +895,8 @@ def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
     assert ordinary.analysis.static_unit_keys((
         profiled,
     )) == fast.analysis.static_unit_keys((profiled,))
-    assert isinstance(
-        entry(ordinary.unit_keys((profiled,)), profiled), AlwaysRuns
-    )
+    item_unit_keys = entry(ordinary.unit_keys((profiled,)), profiled)
+    assert isinstance(item_unit_keys, AlwaysRuns)
     failed = ordinary.pytest.run(selected, profile=profile)
     assert isinstance(failed, PytestResult)
     assert failed.exit_code == 1
@@ -927,13 +926,15 @@ def _file_units(keys: Keys, file: File) -> Iterator[Unit]:
         yield Unit(check=PYTEST, subject=NamedTest(file=file, name=EVERY_CASE))
         for case in _cases(keys, file):
             yield Unit(check=PYTEST, subject=case)
-    symbols = keys.symbols_in(file)
-    if file.role is Role.SOURCE and isinstance(symbols, FrozenList):
-        for symbol in symbols:
-            yield Unit(
-                check=MUTMUT,
-                subject=Mutant(symbol=symbol, mutation=EveryMutation()),
-            )
+    match keys.symbols_in(file):
+        case FrozenList() as symbols if file.role is Role.SOURCE:
+            for symbol in symbols:
+                yield Unit(
+                    check=MUTMUT,
+                    subject=Mutant(symbol=symbol, mutation=EveryMutation()),
+                )
+        case _:
+            pass
 
 
 def _units(keys: Keys) -> FrozenList[Unit]:
@@ -954,9 +955,10 @@ def _repinned(keys: Keys, pin: IndexerPin) -> Keys:
         *(each for each in snapshot.pins.indexers if each.name != pin.name),
         pin,
     ))
+    session = replace(snapshot, pins=replace(snapshot.pins, indexers=pins))
     return replace(
         keys,
-        session=replace(snapshot, pins=replace(snapshot.pins, indexers=pins)),
+        session=session,
     )
 
 
@@ -1183,6 +1185,19 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
     fresh_environment = _environment(base, "fresh")
     fresh = _noted(origin, fresh_clone, fresh_environment)
     rerun = _rerun(origin, base)
+    environment = _environment(
+        base,
+        "elsewhere",
+        FrozenOrderedDict((
+            ("SHOP_MODE", "fast"),
+            ("TZ", "Asia/Tokyo"),
+        )),
+    )
+    input_environment = _environment(
+        base,
+        "edited-elsewhere",
+        FrozenOrderedDict((("TZ", "Asia/Tokyo"),)),
+    )
     return Checkouts(
         origin=origin,
         base=base,
@@ -1191,14 +1206,7 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
         elsewhere=_noted(
             origin,
             base / "elsewhere" / SHOP,
-            _environment(
-                base,
-                "elsewhere",
-                FrozenOrderedDict((
-                    ("SHOP_MODE", "fast"),
-                    ("TZ", "Asia/Tokyo"),
-                )),
-            ),
+            environment,
         ),
         renamed=_noted(
             origin, base / "renamed" / "store", _environment(base, "renamed")
@@ -1214,11 +1222,7 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
         edited_elsewhere=_edited(
             origin,
             base / "edited-elsewhere" / "store",
-            _environment(
-                base,
-                "edited-elsewhere",
-                FrozenOrderedDict((("TZ", "Asia/Tokyo"),)),
-            ),
+            input_environment,
         ),
         rerun=rerun.keyed,
         outcomes=_outcomes(fresh_clone, fresh_environment),
@@ -1380,9 +1384,8 @@ def test_same_size_edits_and_reverts_rekey_even_with_the_original_timestamp(
     utime(path, ns=times)
     edited = original.refreshed()
     assert isinstance(edited, Keys)
-    assert (
-        _tests(_changed(_labels(original), _labels(edited))) == REACHING_SCALE
-    )
+    change = _changed(_labels(original), _labels(edited))
+    assert _tests(change) == REACHING_SCALE
     _ = path.write_text(source)
     utime(path, ns=times)
     _committed(Repository(clone), "restore scale")

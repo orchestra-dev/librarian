@@ -1,6 +1,4 @@
 from argparse import ArgumentParser
-from asyncio import create_subprocess_exec, to_thread
-from asyncio.subprocess import PIPE, STDOUT
 from dataclasses import replace
 from importlib import metadata
 from os import environ
@@ -13,8 +11,9 @@ lazy from collections.abc import Iterator
 
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
+from std.command import INHERIT, MERGED, executed
 from std.effect import effect
-from std.files import read
+from std.files import read, unlinked
 from std.record import record
 from std.result import Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -163,27 +162,28 @@ class Runner:
         *,
         arguments: OrderedSequence[str],
     ) -> Ok[Suite]:
-        await to_thread(destination.unlink, missing_ok=True)
-        process = await create_subprocess_exec(
+        cleared = (destination >> unlinked).on(FileNotFoundError) | Ok(None)
+        raised(await cleared)
+        invocation = FrozenList((
             executable,
             "-m",
             PYTEST,
             *OPTIONS,
             *arguments,
+        ))
+        launch = executed(
+            invocation,
             cwd=self.root,
             env=self.environment
             | FrozenOrderedDict(((RESULT_ENV, str(destination)),)),
-            stdout=PIPE,
-            stderr=STDOUT,
+            stdin=INHERIT,
+            stderr=MERGED,
         )
-        try:
-            output, _ = await process.communicate()
-        finally:
-            if process.returncode is None:
-                process.kill()
-                _ = await process.wait()
-        if process.returncode not in {0, 1, 5}:
-            raise SuiteError(process.returncode, root=self.root, output=output)
+        process = raised(await launch)
+        if process.status not in {0, 1, 5}:
+            raise SuiteError(
+                process.status, root=self.root, output=process.stdout
+            )
         suite = raised(await (destination >> read(RESULTS)))
         return Ok(suite)
 

@@ -137,8 +137,8 @@ class Refresh:
         return self.index is IndexRefresh.PERFORMED
 
 
-def graphed(paths: OrderedSequence[str]) -> OrderedSequence[str]:
-    return FrozenList(path for path in paths if spec_for(path) is not None)
+def graphed(path_names: OrderedSequence[str]) -> OrderedSequence[str]:
+    return FrozenList(path for path in path_names if spec_for(path) is not None)
 
 
 def read_files(

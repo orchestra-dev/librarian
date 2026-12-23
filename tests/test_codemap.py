@@ -89,7 +89,8 @@ def test_files_are_grouped_under_each_of_their_directories() -> None:
 
 def test_file_groups_keep_the_first_appearance_of_each_file() -> None:
     other = function_named("tests/t.py::test_quote")
-    data = map_data(replace(CHANGED, symbols=FrozenList((TEST, TOTAL, other))))
+    revised_changed = replace(CHANGED, symbols=FrozenList((TEST, TOTAL, other)))
+    data = map_data(revised_changed)
     assert FrozenList(group.id for group in data.groups) == (
         "a",
         "tests",

@@ -1,13 +1,11 @@
-from asyncio import TaskGroup, create_subprocess_exec, to_thread, wait
-from asyncio.subprocess import STDOUT
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import replace
+from functools import partial
 from itertools import islice
-from os import environ, killpg
+from os import environ
 from pathlib import Path
 from shutil import which
-from signal import SIGKILL
 from sys import stdout
 from time import monotonic
 from typing import Final, assert_never, final
@@ -15,6 +13,7 @@ from typing import Final, assert_never, final
 import std.record
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -22,9 +21,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.effect import effect
-from std.files import read
-from std.result import Ok, value
+from std.command import INHERIT, MERGED, ToFile, executed
+from std.effect import TimedOut, effect
+from std.files import read, write
+from std.result import Err, Ok, raised, value
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Invocation, Key, Version
@@ -44,6 +44,7 @@ from librarian.core.units import (
 from librarian.shell import pytest_audit
 from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.infrastructure.shared.files import (
+    common_git_dir,
     ensure_parents,
     scratch_directory,
 )
@@ -51,7 +52,6 @@ from librarian.shell.interfaces.library import Keys
 from librarian.shell.runtime import run
 from tools.measure_verification.keying import MeasuredApplication
 from tools.replay_report import (
-    HEADER,
     Options,
     Replay,
     Replayed,
@@ -66,7 +66,7 @@ from tools.replay_report import (
     node_id,
     options,
     passed_cases,
-    row,
+    progress,
     suite_files,
     summary,
 )
@@ -117,9 +117,6 @@ RESULT_PLUGIN: Final = ("-p", "replay_results", "-p", "xdist", "-n", "0")
 
 
 RECORDER: Final = FrozenList(("-p", "librarian.shell.interfaces.recorder"))
-
-
-COMMONDIR: Final = "commondir"
 
 
 ALTERNATES: Final = Path("objects/info/alternates")
@@ -271,29 +268,25 @@ async def _run_process(
 ) -> Ok[Finished | OutOfTime]:
     started = monotonic()
     program, *arguments = launch.command
-    with launch.log.open("w", encoding="utf-8") as output:
-        process = await create_subprocess_exec(
-            _executable(program),
-            *arguments,
-            cwd=launch.cwd,
-            env=launch.environment,
-            stdout=output,
-            stderr=STDOUT,
-            start_new_session=True,
-        )
-        async with TaskGroup() as group:
-            finished = group.create_task(process.wait())
-            _, pending = await wait(
-                (finished,), timeout=max(deadline - started, 0)
-            )
-            if pending:
-                killpg(process.pid, SIGKILL)
-                return Ok(OutOfTime())
+    command = FrozenList((_executable(program), *arguments))
+    execution = executed(
+        command,
+        cwd=launch.cwd,
+        env=launch.environment,
+        stdin=INHERIT,
+        stdout=ToFile(path=launch.log),
+        stderr=MERGED,
+        group=True,
+    )
+    match await execution.limited(seconds=max(deadline - started, 0)):
+        case Err(error=TimedOut()):
+            return Ok(OutOfTime())
+        case result:
+            finished = raised(result)
+    output = raised(await (launch.log >> read(str)))
     return Ok(
         Finished(
-            status=finished.result(),
-            output=launch.log.read_text(encoding="utf-8"),
-            seconds=monotonic() - started,
+            status=finished.status, output=output, seconds=monotonic() - started
         )
     )
 
@@ -600,10 +593,13 @@ def _pytest_version(
         log=f"{label}-version.log",
         extra=NO_EXTRA,
     )
-    if isinstance(result, OutOfTime):
-        return Stopped(
-            reason=f"{label}: out of budget checking the pytest version"
-        )
+    match result:
+        case OutOfTime():
+            return Stopped(
+                reason=f"{label}: out of budget checking the pytest version"
+            )
+        case _:
+            pass
     if result.status != 0:
         return Stopped(
             reason=f"{label}: pytest --version exited {result.status}"
@@ -658,8 +654,11 @@ def audit_baseline(
             ("PYTHONDONTWRITEBYTECODE", "1"),
         )),
     )
-    if isinstance(finished, OutOfTime):
-        raise SystemExit(AUDIT_TIMEOUT)
+    match finished:
+        case OutOfTime():
+            raise SystemExit(AUDIT_TIMEOUT)
+        case _:
+            pass
     return keys.pytest.audit(
         pytest_audit.PytestRun(request=request, status=finished.status),
         commit=Commit(step.commit),
@@ -713,16 +712,14 @@ def _checkout(repository: Repository, *, commit: str) -> None:
 
 def _objects(project: Repository) -> Path:
     git = Path(project.path)
-    common = git / COMMONDIR
-    shared = (git / common.read_text().strip()) if common.exists() else git
-    return (shared / "objects").resolve()
+    return common_git_dir(git) / "objects"
 
 
 def _clone(project: Repository, *, into: Path, at: str) -> Repository:
     clone = init_repository(into)
     alternates = Path(clone.path) / ALTERNATES
-    alternates.parent.mkdir(parents=True, exist_ok=True)
-    _ = alternates.write_text(f"{_objects(project)}\n", encoding="utf-8")
+    ensure_parents(alternates.parent)
+    raised(f"{_objects(project)}\n" >> write(str) >> alternates > run)
     repository = Repository(into)
     _checkout(repository, commit=at)
     return repository
@@ -762,7 +759,7 @@ async def scratch_at(root: Path) -> Ok[Scratch]:
         logs=root / "logs",
     )
     for directory in (scratch.database.parent, scratch.logs):
-        await to_thread(directory.mkdir, parents=True)
+        _ = await blocking.call(partial(directory.mkdir, parents=True))
     return Ok(scratch)
 
 
@@ -783,7 +780,7 @@ def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
     if stepped.stopped is not None:
         return stepped
     *_, last = stepped.steps
-    _ = stdout.write(f"{row(last)} | {seconds:.0f}s\n")
+    _ = stdout.write(f"{progress(last)} in {seconds:.0f}s\n")
     _ = stdout.flush()
     timed = replace(stepped, longest=max(replay.longest, seconds))
     if seconds > context.limits.per_commit:
@@ -863,7 +860,6 @@ def _measure(context: Context, *, chosen: Options) -> int:
     _ = stdout.write(
         "Experimental reuse of static keys. Every plan is compared with fresh runs.\n"
     )
-    _ = stdout.write(" | ".join(HEADER) + " | wall\n")
     _ = stdout.flush()
     commits = _commits(context.repository, count=chosen.commits)
     replay = _replay(Replay(), context=context, commits=commits)
@@ -881,13 +877,14 @@ def _experiment(project: Path, *, chosen: Options) -> int:
             into=scratch.tree,
             at=str(project_repository.head.target),
         )
+        variables = FrozenOrderedDict.of(replay_environment())
         context = Context(
             scratch=scratch,
             repository=repository,
             librarian=replay_librarian(scratch),
             environment=ReplayEnvironment(
                 project=project,
-                variables=FrozenOrderedDict.of(replay_environment()),
+                variables=variables,
             ),
             limits=TimeLimits(
                 deadline=started + chosen.budget,

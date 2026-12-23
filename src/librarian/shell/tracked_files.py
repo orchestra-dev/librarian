@@ -1,16 +1,16 @@
-from asyncio import to_thread
-from functools import lru_cache
+from functools import lru_cache, partial
 from os import fsencode, readlink
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
-from typing import Final
+from typing import Final, Never
 lazy from collections.abc import Iterable, Iterator
 lazy from os import stat_result
 
 from pygit2 import GitError, hashfile
+from std import blocking
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
-from std.result import Ok, Steps, catching, do, value
+from std.result import Ok, Result, Steps, catching, do, value
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest, FileDigest, Mode, SourceFile, blob_id
@@ -39,7 +39,8 @@ def file_stamp(found: stat_result) -> str:
 @catching(GitError, OSError)
 @lru_cache(maxsize=RECENT_FILES)
 def _verified(path: Path, _stamp: str) -> Digest:
-    return Digest(str(hashfile(str(path))))
+    digest = hashfile(str(path))
+    return Digest(str(digest))
 
 
 def _matching(
@@ -57,10 +58,8 @@ def _matching(
 
 
 def _matches(path: Path, found: stat_result, *, expected: Digest) -> bool:
-    return (
-        S_ISREG(found.st_mode)
-        and isinstance(actual := _verified(path, file_stamp(found)), Ok)
-        and actual.value == expected
+    return S_ISREG(found.st_mode) and _verified(path, file_stamp(found)) == Ok(
+        expected
     )
 
 
@@ -70,8 +69,10 @@ async def _verified_files(
     *,
     indexed: OrderedMapping[str, Digest],
     stats: OrderedMapping[str, stat_result],
-) -> Ok[OrderedMapping[str, Digest]]:
-    return Ok(await to_thread(_matching, root, indexed=indexed, stats=stats))
+) -> Result[OrderedMapping[str, Digest], Never]:
+    return await blocking.call(
+        partial(_matching, root, indexed=indexed, stats=stats)
+    )
 
 
 def unchanged(
@@ -131,10 +132,11 @@ def _unindexed(
     root: Path,
     modes: OrderedMapping[str, Mode],
 ) -> OrderedMapping[str, Digest]:
+    input_read_values = read_values(root, _regular(modes), reader=_file)
     return FrozenOrderedDict(
         (name, blob_id(target))
         for name, target in _targets(root, modes).items()
-    ) | FrozenOrderedDict.of(read_values(root, _regular(modes), reader=_file))
+    ) | FrozenOrderedDict.of(input_read_values)
 
 
 def _modes(root: Path, names: Iterable[str]) -> OrderedMapping[str, Mode]:
@@ -160,9 +162,10 @@ def source_files(root: Path, paths: Iterable[RepoPath]) -> Iterator[SourceFile]:
     ):
         raise HistoryError(reason="Missing or redirected source directory")
     modes = _modes(root, names)
-    data = FrozenOrderedDict.of(
-        read_all(root, _regular(modes))
-    ) | FrozenOrderedDict.of(_targets(root, modes))
+    input_read_all = read_all(root, _regular(modes))
+    data = FrozenOrderedDict.of(input_read_all) | FrozenOrderedDict.of(
+        _targets(root, modes)
+    )
     if len(data) != len(names):
         raise HistoryError(reason="Missing or unreadable source")
     return (

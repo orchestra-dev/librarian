@@ -40,8 +40,11 @@ def _decision(
     noted: OrderedMapping[Key, Noted | None],
     previous: OrderedMapping[Key, FrozenList[CaseResult]],
 ) -> Decision:
-    if isinstance(unit.key, Unkeyable):
-        return Decision.UNKEYABLE
+    match unit.key:
+        case Unkeyable():
+            return Decision.UNKEYABLE
+        case _:
+            pass
     match noted.get(unit.key):
         case Observed(outcome=Passed()):
             prior = previous.get(unit.key, FrozenList())

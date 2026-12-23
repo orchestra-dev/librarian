@@ -15,12 +15,13 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
 from librarian.core.holds import AgentName, Aspect
 from librarian.core.symbols import SymbolId
-from librarian.core.writes import ALLOWED, BLOCKED, Caller
-from librarian.shell.application import Notification, callers_at, worktrees
+from librarian.core.writes import ALLOWED, BLOCKED, Caller, Notification
+from librarian.shell.application import callers_at, committed_by, worktrees
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.interfaces import hook
+from librarian.shell.interfaces.cli import OK, main
 from librarian.shell.interfaces.mcp import (
     TOOL_USE,
     AspectView,
@@ -29,7 +30,12 @@ from librarian.shell.interfaces.mcp import (
     SymbolView,
     build_server,
 )
-from tests.fakes import EMPTY_INDEX, RecordedIndex
+from tests import caller_identities
+from tests.caller_identities import LANE
+from tests.calls import call
+from tests.fakes import FakeApplication, FakeOpener
+from tests.hook_paths import nowhere
+from tests.indexer import EMPTY_INDEX, RecordedIndex
 from tests.program import (
     InProcessLaunch,
     claim,
@@ -40,9 +46,11 @@ from tests.program import (
     write_index,
 )
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
+from tests.session_environment import NOTIFY, in_session
 from tests.support import (
     BILLING,
     Answer,
+    FakeClock,
     add_worktree,
     answer,
     call_tool,
@@ -64,26 +72,28 @@ PRICING: Final = (
 )
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
 SCIP_PRICE: Final = "py . shop shop.pricing/price()."
+_DOCUMENT: Final = doc(
+    "shop/pricing.py",
+    occ(
+        SCIP_PRICE,
+        Range(line=0, start=4, end=9),
+        role=OccurrenceRole.DEFINITION,
+    ),
+)
+SECOND_DOCUMENT: Final = doc(
+    "shop/report.py",
+    occ(SCIP_PRICE, Range(line=0, start=25, end=30)),
+    occ(
+        "py . shop shop.report/line().",
+        Range(line=3, start=4, end=8),
+        role=OccurrenceRole.DEFINITION,
+    ),
+    occ(SCIP_PRICE, Range(line=4, start=15, end=20)),
+)
 SHOP_INDEX: Final = index(
     doc("billing.py"),
-    doc(
-        "shop/pricing.py",
-        occ(
-            SCIP_PRICE,
-            Range(line=0, start=4, end=9),
-            role=OccurrenceRole.DEFINITION,
-        ),
-    ),
-    doc(
-        "shop/report.py",
-        occ(SCIP_PRICE, Range(line=0, start=25, end=30)),
-        occ(
-            "py . shop shop.report/line().",
-            Range(line=3, start=4, end=8),
-            role=OccurrenceRole.DEFINITION,
-        ),
-        occ(SCIP_PRICE, Range(line=4, start=15, end=20)),
-    ),
+    _DOCUMENT,
+    SECOND_DOCUMENT,
 )
 PLAIN: Final = FrozenOrderedDict[str, str]()
 SESSION: Final = Session(id=SessionId("s"))
@@ -321,8 +331,9 @@ def _hook(
     env: OrderedMapping[str, str],
 ) -> Outcome:
     err = StringIO()
+    stdin = StringIO(dumps(payload, default=dict))
     code = hook.run(
-        stdin=StringIO(dumps(payload, default=dict)),
+        stdin=stdin,
         stderr=err,
         env=env,
         cwd=Path.cwd,
@@ -353,13 +364,14 @@ def _subagent_claims(
         env=env,
     )
     assert recorded.code == ALLOWED
+    worktree = worktrees(
+        partial(launch.opened, environment=PLAIN), environment=PLAIN
+    )
     server = build_server(
         callers_at(env),
         fallback=SESSION,
         start=session,
-        worktree=worktrees(
-            partial(launch.opened, environment=PLAIN), environment=PLAIN
-        ),
+        worktree=worktree,
     )
 
     async def scenario() -> None:
@@ -417,13 +429,14 @@ def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
 def _served(tmp_path: Path) -> tuple[CallerStore, MCPServer]:
     callers = callers_at(_state(tmp_path))
     launch = InProcessLaunch(indexer=EMPTY_INDEX)
+    worktree = worktrees(
+        partial(launch.opened, environment=PLAIN), environment=PLAIN
+    )
     return callers, build_server(
         callers,
         fallback=None,
         start=tmp_path,
-        worktree=worktrees(
-            partial(launch.opened, environment=PLAIN), environment=PLAIN
-        ),
+        worktree=worktree,
     )
 
 
@@ -465,13 +478,12 @@ class Lane:
         )
 
     async def claim(self, symbol: SymbolId) -> ClaimView:
+        call = self.call(
+            "claim",
+            writes=FrozenList((AspectView(symbol=str(symbol), aspect="body"),)),
+        )
         return answer(
-            await self.call(
-                "claim",
-                writes=FrozenList((
-                    AspectView(symbol=str(symbol), aspect="body"),
-                )),
-            ),
+            await call,
             schema=Claimed,
         )
 
@@ -479,8 +491,10 @@ class Lane:
         found = answer(await self.call("my_holds"), schema=Holds)
         return FrozenList(held.get("agent") for held in found)
 
-    async def symbols(self, path: str) -> OrderedSequence[str]:
-        found = answer(await self.call("symbols", path=path), schema=Symbols)
+    async def symbols(self, path_text: str) -> OrderedSequence[str]:
+        found = answer(
+            await self.call("symbols", path=path_text), schema=Symbols
+        )
         return FrozenList(listed.get("id") for listed in found)
 
 
@@ -521,3 +535,139 @@ def test_two_repositories_from_one_server_answer_for_themselves(
             assert not await here.symbols("ledger.py")
 
     run(scenario())
+
+
+def test_a_session_commits_as_its_subagent_last_seen_in_the_worktree(
+    callers: CallerStore,
+    clock: FakeClock,
+    repo: Path,
+    tmp_path: Path,
+) -> None:
+    lane, other = tmp_path / "lane", tmp_path / "other"
+    add_worktree(repo, "lane", lane)
+    add_worktree(repo, "other", other)
+    (lane / "sub").mkdir()
+    session = Session(id=SessionId("s"))
+    main = Subagent(session=SessionId("s"), agent="y")
+    callers.record_caller(
+        Caller(tool_use=caller_identities.TOOL_USE, cwd=str(repo), agent=main)
+    )
+    later = CallerStore(path=callers.path, clock=FakeClock(now=clock.now + 1))
+    later.record_caller(
+        Caller(tool_use=ToolUseId("toolu_2"), cwd=str(lane / "sub"), agent=LANE)
+    )
+    assert (
+        committed_by(
+            session,
+            callers=later,
+            start=lane,
+            environment=FrozenOrderedDict[str, str](),
+        )
+        == LANE
+    )
+    assert (
+        committed_by(
+            session,
+            callers=later,
+            start=repo,
+            environment=FrozenOrderedDict[str, str](),
+        )
+        == main
+    )
+    assert (
+        committed_by(
+            session,
+            callers=later,
+            start=other,
+            environment=FrozenOrderedDict[str, str](),
+        )
+        == session
+    )
+    stranger = Session(id=SessionId("t"))
+    assert (
+        committed_by(
+            stranger,
+            callers=later,
+            start=lane,
+            environment=FrozenOrderedDict[str, str](),
+        )
+        == stranger
+    )
+
+
+def test_the_latest_caller_in_the_worktree_commits(
+    callers: CallerStore,
+    clock: FakeClock,
+    repo: Path,
+) -> None:
+    session = Session(id=SessionId("s"))
+    callers.record_caller(
+        Caller(tool_use=caller_identities.TOOL_USE, cwd=str(repo), agent=LANE)
+    )
+    later = CallerStore(path=callers.path, clock=FakeClock(now=clock.now + 1))
+    later.record_caller(
+        Caller(tool_use=ToolUseId("toolu_2"), cwd=str(repo), agent=session)
+    )
+    assert (
+        committed_by(
+            session,
+            callers=later,
+            start=repo,
+            environment=FrozenOrderedDict[str, str](),
+        )
+        == session
+    )
+
+
+def test_gate_names_the_subagent_the_hook_saw_in_the_worktree(
+    repo: Path,
+    tmp_path: Path,
+) -> None:
+    environment = in_session(tmp_path)
+    lane = Subagent(session=SessionId("s"), agent="x")
+    callers_at(environment).record_caller(
+        Caller(tool_use=ToolUseId("toolu_1"), cwd=str(repo), agent=lane)
+    )
+    application = FakeApplication()
+    assert (
+        main(
+            FrozenList(("--repo", str(repo), "gate")),
+            environment=environment,
+            open_application=FakeOpener(application=application),
+        )
+        == OK
+    )
+    assert application.log.calls == FrozenList((call("gate", lane, NOTIFY),))
+
+
+def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
+    state = FrozenOrderedDict[str, str]((
+        ("XDG_STATE_HOME", str(tmp_path / "state")),
+    ))
+    opener = FakeOpener(application=FakeApplication())
+    encoded = dumps(
+        FrozenOrderedDict((
+            ("session_id", "s"),
+            ("cwd", str(tmp_path)),
+            ("tool_name", "mcp__librarian__claim"),
+            ("tool_use_id", "toolu_1"),
+        )),
+        default=dict,
+    )
+    payload = StringIO(encoded)
+    assert (
+        hook.run(
+            stdin=payload,
+            stderr=StringIO(),
+            env=state,
+            cwd=nowhere,
+            open_application=opener,
+        )
+        == ALLOWED
+    )
+    assert callers_at(state).caller(ToolUseId("toolu_1")) == Caller(
+        tool_use=ToolUseId("toolu_1"),
+        cwd=str(tmp_path),
+        agent=Session(id=SessionId("s")),
+    )
+    assert not opener.opened

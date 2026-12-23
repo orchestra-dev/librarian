@@ -415,14 +415,13 @@ class HoldStore:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now)
-            found = plan(
-                FrozenList(
-                    _holds(
-                        db,
-                        sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
-                    )
+            items_holds = FrozenList(
+                _holds(
+                    db,
+                    sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
                 )
             )
+            found = plan(items_holds)
             _ = db.executemany(
                 "INSERT INTO notices(hold, agent, message, created_at) VALUES (?, ?, ?, ?)",
                 (

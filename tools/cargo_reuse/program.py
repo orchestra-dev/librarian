@@ -236,8 +236,11 @@ class _Fixture:
         result = await executed(
             arguments, cwd=self.crate, env=environment
         ).limited(seconds=45)
-        if isinstance(result, Ok):
-            return result.value
+        match result:
+            case Ok():
+                return result.value
+            case _:
+                pass
         detail = f"{join(arguments)}: {result.error}"
         raise ProbeError(detail=detail)
 
@@ -257,10 +260,13 @@ class _Fixture:
         return completed.stdout.decode().strip()
 
 
-def _path(path: str) -> RepoPath:
-    found = parse_path(path)
-    if isinstance(found, RepoPath):
-        return found
+def _path(file_name: str) -> RepoPath:
+    found = parse_path(file_name)
+    match found:
+        case RepoPath():
+            return found
+        case _:
+            pass
     raise ProbeError(detail=str(found))
 
 
@@ -363,8 +369,9 @@ async def _sources(fixture: _Fixture) -> Ok[FrozenOrderedDict[str, bytes]]:
 
 
 def _package_tree(files: OrderedMapping[RepoPath, FileDigest]) -> TreeId:
+    found_path = tree_ids(FrozenOrderedDict.of(files)).get(_path("crate"))
     return _required(
-        tree_ids(FrozenOrderedDict.of(files)).get(_path("crate")),
+        found_path,
         detail="the fixture has no crate tree",
     )
 
@@ -402,8 +409,11 @@ async def _index(
         })
     })
     encoded = Json.render(config)
-    if isinstance(encoded, Err):
-        raise SystemExit(encoded.error.message)
+    match encoded:
+        case Err():
+            raise SystemExit(encoded.error.message)
+        case _:
+            pass
     _ = (fixture.root / "analysis.json").write_text(encoded.value)
     _ = await fixture.checked(build.analyzer.arguments, output="probe")
     return Ok((fixture.root / "index.scip").read_bytes())
@@ -502,8 +512,16 @@ def _verify(outcome: Exited, *, case: _Case) -> None:
     _expect(
         "test standard_total ... FAILED" in output, expected=True, check=detail
     )
-    printed = f"  left: {case.result}\n right: {STANDARD_TOTAL}\n"
+    printed = "\n".join((
+        _operand("left", case.result),
+        _operand("right", STANDARD_TOTAL),
+        "",
+    ))
     _expect(printed in output, expected=True, check=detail)
+
+
+def _operand(label: str, result: int) -> str:
+    return f"{label:>6}: {result}"
 
 
 @effect
@@ -531,7 +549,8 @@ async def _evaluate(
         expected=FrozenList((f"crate/src/{case.adjustment}::adjustment",)),
         check=case.name,
     )
-    _verify(value(await _fresh(fixture, build=build)), case=case)
+    result = value(await _fresh(fixture, build=build))
+    _verify(result, case=case)
     predicted = (
         "matching package inputs" if matching else "changed package inputs"
     )
@@ -582,11 +601,12 @@ async def _try_cases(fixture: _Fixture) -> Ok[None]:
         (path, data) for path, data in original.items() if path in EDITED
     )
     default = next(iter(CASES))
+    package_tree = _package_tree(_files(original))
     baseline = await _build(
         fixture,
         case=default,
         tools=tools,
-        package_tree=_package_tree(_files(original)),
+        package_tree=package_tree,
     )
     _ = stdout.write(_report_baseline(baseline))
     for case in CASES:
@@ -596,11 +616,12 @@ async def _try_cases(fixture: _Fixture) -> Ok[None]:
                 edit.encode() if edit is not None else data
             )
         sources = value(await _sources(fixture))
+        new_package_tree = _package_tree(_files(sources))
         build = await _build(
             fixture,
             case=case,
             tools=tools,
-            package_tree=_package_tree(_files(sources)),
+            package_tree=new_package_tree,
         )
         _ = await _evaluate(
             fixture, case=case, build=build, baseline=baseline, sources=sources

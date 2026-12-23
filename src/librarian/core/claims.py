@@ -442,15 +442,14 @@ def _against(
     snapshot: ReadScope,
     holds: OrderedMapping[Hold, ClaimSubjects],
 ) -> FrozenList[Conflict]:
-    return FrozenList(
-        conflicts(
-            claim,
-            subjects=claim_subjects(
-                claim, tree=snapshot.tree, graph=snapshot.graph
-            ),
-            holds=holds,
-        )
+    input_conflicts = conflicts(
+        claim,
+        subjects=claim_subjects(
+            claim, tree=snapshot.tree, graph=snapshot.graph
+        ),
+        holds=holds,
     )
+    return FrozenList(input_conflicts)
 
 
 def check_commit(
@@ -461,7 +460,8 @@ def check_commit(
     snapshot: Snapshot,
     live: OrderedSequence[Held],
 ) -> ClaimResult:
-    refused = next(filter(None, map(_refused, terms.edits)), None)
+    matching = filter(None, map(_refused, terms.edits))
+    refused = next(matching, None)
     if refused is not None:
         return ClaimResult(
             granted=FrozenList(), conflicts=FrozenList(), error=str(refused)
@@ -484,7 +484,8 @@ def _granted(
     snapshot: ReadScope,
     live: OrderedSequence[Held],
 ) -> ClaimPlan:
-    refused = next(filter(None, map(_refused, terms.edits)), None)
+    matching = filter(None, map(_refused, terms.edits))
+    refused = next(matching, None)
     if refused is not None:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(refused))
     holds = _subjects(live, snapshot=snapshot)

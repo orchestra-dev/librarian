@@ -104,9 +104,10 @@ def _scale(outcome: Outcome | None) -> CaseResult:
 
 def test_a_missing_inventory_entry_invalidates_even_matching_runs() -> None:
     fresh = _suite(_billing(Outcome.PASSED), _scale(Outcome.PASSED))
+    inventory = _suite(_scale(None))
     observed = compare(
         fresh,
-        inventory=_suite(_scale(None)),
+        inventory=inventory,
         ran=fresh,
         reused=FrozenList(),
     )
@@ -118,9 +119,11 @@ def test_a_reused_parameter_failure_invalidates_savings_during_a_selected_failur
     None
 ):
     failed_scale = _scale(Outcome.FAILED)
+    suite = _suite(_billing(Outcome.FAILED), failed_scale)
+    inventory = _suite(_billing(None), _scale(None))
     comparison = compare(
-        _suite(_billing(Outcome.FAILED), failed_scale),
-        inventory=_suite(_billing(None), _scale(None)),
+        suite,
+        inventory=inventory,
         reused=FrozenList((_billing(Outcome.PASSED),)),
         ran=_suite(failed_scale),
     )
@@ -131,11 +134,14 @@ def test_a_reused_parameter_failure_invalidates_savings_during_a_selected_failur
 def test_a_missing_case_and_an_outcome_disagreement_invalidate_savings() -> (
     None
 ):
+    suite = _suite(_scale(Outcome.PASSED))
+    inventory = _suite(_billing(None), _scale(None))
+    ran = _suite(_scale(Outcome.FAILED))
     comparison = compare(
-        _suite(_scale(Outcome.PASSED)),
-        inventory=_suite(_billing(None), _scale(None)),
+        suite,
+        inventory=inventory,
         reused=FrozenList(),
-        ran=_suite(_scale(Outcome.FAILED)),
+        ran=ran,
     )
     assert comparison == Comparison(
         incomparable=FrozenList((BILLING_CASE,)),
@@ -150,11 +156,13 @@ def test_the_measurement_rejects_duplicate_ids_and_unreported_results() -> None:
         fresh, inventory=_suite(scale, scale), reused=FrozenList(), ran=fresh
     )
     assert not duplicated.agrees
+    inventory = _suite(_scale(None))
+    ran = _suite(_scale(None))
     incomplete = compare(
         fresh,
-        inventory=_suite(_scale(None)),
+        inventory=inventory,
         reused=FrozenList(),
-        ran=_suite(_scale(None)),
+        ran=ran,
     )
     assert incomplete.incomparable == (SCALE,)
     assert not incomplete.agrees
@@ -167,9 +175,8 @@ def test_the_runner_supplies_the_function_name_even_when_a_path_has_brackets() -
     case = CaseResult(
         node=f"{function}[items::0]", function=function, reports=FrozenList()
     )
-    assert FrozenList(grouped_cases(FrozenList((case,)))) == (
-        (function, (case,)),
-    )
+    input_grouped_cases = grouped_cases(FrozenList((case,)))
+    assert FrozenList(input_grouped_cases) == ((function, (case,)),)
 
 
 def test_the_slow_tail_requires_twenty_observations() -> None:

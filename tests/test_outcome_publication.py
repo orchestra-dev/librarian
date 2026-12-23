@@ -20,6 +20,7 @@ from librarian.shell.outcome_plan import (
 )
 from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.results import Results, outcomes_at
+from tests.support import push_head
 
 LIVE: Final = "1" * 64
 REMOVED: Final = "2" * 64
@@ -71,12 +72,14 @@ def test_publication_refuses_an_edited_plan(
     plan = _plan(checkout)
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
-    _ = manifest.write_text(plan_json(replace(plan, keys=FrozenList((LIVE,)))))
+    revised_plan = replace(plan, keys=FrozenList((LIVE,)))
+    revised_json = plan_json(revised_plan)
+    _ = manifest.write_text(revised_json)
     assert _publish(checkout, manifest) == cli.REFUSED
     assert "run checks outcome-plan" in capsys.readouterr().err
-    _ = manifest.write_text(
-        plan_json(replace(plan, keys=FrozenList((LIVE, LIVE))))
-    )
+    duplicate_plan = replace(plan, keys=FrozenList((LIVE, LIVE)))
+    duplicate_json = plan_json(duplicate_plan)
+    _ = manifest.write_text(duplicate_json)
     assert _publish(checkout, manifest) == cli.REFUSED
     assert "cannot repeat keys" in capsys.readouterr().err
 
@@ -88,8 +91,8 @@ def test_publication_keeps_only_staged_keys_in_the_attested_plan(
     server = init_repository(
         tmp_path / "remote", bare=True, initial_head="main"
     )
-    origin = checkout.remotes.create("origin", server.path)
-    origin.push(["refs/heads/main:refs/heads/main"])
+    _ = checkout.remotes.create("origin", server.path)
+    push_head(checkout)
     plan = replace(_plan(checkout), keys=FrozenList((LIVE,)))
     attest_plan(checkout, plan)
     manifest = tmp_path / "plan.json"
@@ -131,8 +134,8 @@ def pending_pull(
     server = init_repository(
         tmp_path / "remote", bare=True, initial_head="main"
     )
-    origin = checkout.remotes.create("origin", server.path)
-    origin.push(["refs/heads/main:refs/heads/main"])
+    _ = checkout.remotes.create("origin", server.path)
+    push_head(checkout)
     url = "https://github.com/example/repo.git"
     checkout.remotes.set_url("origin", url)
     gh = tmp_path / "gh"

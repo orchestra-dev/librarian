@@ -12,7 +12,7 @@ from std.collections import (
 from std.record import record
 
 from librarian.core.digests import Digest, content_digest
-from librarian.core.tree import ROOT, SEPARATOR, File, RepoPath, Role, Segment
+from librarian.core.tree import ROOT, SEPARATOR, File, RepoPath, Segment
 
 CollectionGlob = NewType("CollectionGlob", str)
 
@@ -27,7 +27,6 @@ PYTEST_CONFIGS: Final = FrozenOrderedSet((
 ))
 PYTHON_SUFFIX: Final = ".py"
 GLOB_MARKS: Final = FrozenOrderedSet(("*", "?", "["))
-UNCOLLECTED: Final = FrozenOrderedSet((Role.DATA, Role.DEPENDENCY))
 
 
 @final
@@ -91,13 +90,12 @@ class PytestDiscovery:
 
     @property
     def python_roots(self) -> FrozenList[RepoPath]:
-        return FrozenList(
-            FrozenOrderedSet(
-                root
-                for _, settings in sorted(self.settings.items())
-                for root in settings.pythonpath
-            )
+        roots = FrozenOrderedSet(
+            root
+            for _, settings in sorted(self.settings.items())
+            for root in settings.pythonpath
         )
+        return FrozenList(roots)
 
     def for_path(self, path: RepoPath) -> CollectionSettings:
         return next(
@@ -111,7 +109,7 @@ class PytestDiscovery:
 
     def includes(self, file: File) -> bool:
         return (
-            file.role not in UNCOLLECTED
+            file.role.collectable
             and str(file.path).endswith(PYTHON_SUFFIX)
             and collected_file(file, collection=self.for_path(file.path))
             and not _ignored(file.path, collection=self)
@@ -146,9 +144,10 @@ def fixture_config(collection: PytestDiscovery) -> Digest:
 
 
 def _within(path: RepoPath) -> FrozenList[RepoPath]:
-    return FrozenList(
-        islice(accumulate(path.parts, RepoPath.child, initial=ROOT), 1, None)
+    portion = islice(
+        accumulate(path.parts, RepoPath.child, initial=ROOT), 1, None
     )
+    return FrozenList(portion)
 
 
 def _matches(pattern: str, *, path: RepoPath) -> bool:
@@ -211,7 +210,7 @@ def collected_file(file: File, *, collection: CollectionSettings) -> bool:
         parts=FrozenList(file.path.parts[len(collection.root.parts) :])
     )
     return (
-        file.role not in UNCOLLECTED
+        file.role.collectable
         and str(path).endswith(PYTHON_SUFFIX)
         and any(_matches(pattern, path=path) for pattern in collection.files)
         and (start := _start(path, collection=collection)) is not None

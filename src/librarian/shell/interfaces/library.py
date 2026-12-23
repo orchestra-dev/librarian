@@ -1,7 +1,8 @@
 import os
+from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
 from dataclasses import field
-from typing import Protocol, final
+from typing import Protocol, final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
@@ -14,13 +15,15 @@ from std.collections import (
 )
 from std.record import record, stateful
 
-from librarian.core import keys, mutants, selection, symbols, verification
+from librarian.core import keys, mutants, symbols, verification
+from librarian.core.analyzers import subject_path
 from librarian.core.capabilities import (
     BuildEvidence,
     index_evidence,
     language_capability,
     restrictions,
 )
+from librarian.core.codebase import Codebase, TestCoverage
 from librarian.core.codemap import (
     CodeMap,
     MapFile,
@@ -29,6 +32,7 @@ from librarian.core.codemap import (
     removed_check,
     review_relationships,
 )
+from librarian.core.declared_reads import Reach
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
@@ -52,15 +56,10 @@ from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Observed
 from librarian.core.reaches import keyed_units
-from librarian.core.resync import Since, resync_paths
+from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
-from librarian.shell.application import (
-    IndexPolicy,
-    Librarian,
-    affected,
-    saved_inventory,
-)
+from librarian.shell.application import Librarian, affected, saved_inventory
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
@@ -85,11 +84,18 @@ lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
+lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.symbols import SymbolId
-lazy from librarian.core.tree import File, Untracked
-lazy from librarian.core.units import Change, Mutation, Unit
-lazy from librarian.shell.application import KeyView, Tree
+lazy from librarian.core.tree import File, RepoPath, Untracked
+lazy from librarian.core.units import (
+    Change,
+    Mutation,
+    NamedTest,
+    TestCase,
+    Unit,
+)
+lazy from librarian.shell.application import Tree
 lazy from librarian.shell.history import (
     Advance,
     HistoricalView,
@@ -116,7 +122,28 @@ def _eligible[V](
     )
 
 
+def _environment(provided: EnvironmentVariables | None) -> EnvironmentVariables:
+    return provided if provided is not None else os.environ
+
+
+class Recordings(Protocol):
+    def shared_of(self, test: RepoPath, /) -> FrozenList[Recording]: ...
+
+
+class KeyView(Protocol):
+    @property
+    def synced(self) -> Synced: ...
+
+    @property
+    def plan(self) -> IndexPlan: ...
+
+    def snapshot(self, since: Since | None, /) -> Snapshot | KeyingRefused: ...
+
+
 class Application(Protocol):
+    @property
+    def graph(self) -> Recordings: ...
+
     @property
     def outcomes(self) -> OutcomeStore: ...
 
@@ -196,16 +223,126 @@ def _since(
         and view.plan == plan
     ):
         return Since(session=view.session, changed=FrozenOrderedSet())
-    if previous is not None and isinstance(
-        changed := resync_paths(previous.synced, after=synced), FrozenOrderedSet
-    ):
-        return Since(session=previous.session, changed=changed)
+    if previous is not None:
+        match resync_paths(previous.synced, after=synced):
+            case FrozenOrderedSet() as changed:
+                return Since(session=previous.session, changed=changed)
+            case _:
+                pass
     return None
+
+
+class VerificationPlans(ABC):
+    session: Snapshot
+    synced: Synced
+    application: Application
+    index_plan: IndexPlan | None
+    keying: _Keying
+
+    def outcomes(
+        self,
+        wanted: Iterable[keys.Key],
+    ) -> OrderedMapping[keys.Key, Noted | None]:
+        return self.application.outcomes.noted(wanted)
+
+    def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
+        self.application.outcomes.put(observed)
+
+    def plan(
+        self,
+        requests: OrderedMapping[str, verification.Request],
+        *,
+        part: keys.Part,
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> verification.Plan:
+        profiles = FrozenOrderedSet(enforced)
+        work = verification.targets(requests, part=part, enforced=profiles)
+        keyed = self.keying.key(
+            verification.required(work), snapshot=self.session
+        )
+        resolved = verification.Resolution(
+            part=part,
+            pins=self.session.pins,
+            tree=self.session.tree,
+            fingerprints=keyed.fingerprints,
+            blocked=FrozenOrderedDict.of(
+                self.analysis.restrictions(keyed, enforced=profiles)
+            ),
+        )
+        return resolved.plan(work, requests=requests)
+
+    def decisions(
+        self,
+        plan: verification.Plan,
+        *,
+        purpose: verification.Purpose,
+    ) -> OrderedMapping[str, FrozenList[verification.Decision]]:
+        wanted = FrozenOrderedSet(plan.keys())
+        return verification.decisions(
+            plan,
+            purpose=purpose,
+            noted=self.outcomes(wanted) if wanted else FrozenOrderedDict(),
+        )
+
+    def unit_keys(
+        self,
+        units: Iterable[Unit],
+        *,
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> OrderedMapping[Unit, UnitKey]:
+        keyed = self.keying.key(units, snapshot=self.session)
+        return _eligible(
+            keyed.keys,
+            blocked=self.analysis.restrictions(keyed, enforced=enforced),
+        )
+
+    def mutant_keys(
+        self,
+        units: Iterable[Unit],
+        *,
+        enforced: Iterable[RunnerProfile] = (),
+    ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
+        keyed = self.keying.key(units, snapshot=self.session)
+        return _eligible(
+            keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
+            blocked=self.analysis.restrictions(keyed, enforced=enforced),
+        )
+
+    def kept(
+        self,
+        keyed: OrderedMapping[Unit, MutantKeys],
+    ) -> OrderedMapping[Unit, Kept | None]:
+        noted = self.outcomes(
+            key for keys in keyed.values() for key in keys.noted
+        )
+        rejected = self.application.outcomes.rejected_reads(
+            key for keys in keyed.values() for key in keys.tests.values()
+        )
+        return FrozenOrderedDict(
+            (unit, kept(keys, noted=noted, rejected=rejected))
+            for unit, keys in keyed.items()
+        )
+
+    def observe_fates(
+        self,
+        fates: OrderedMapping[MutantKeys, Fate],
+        *,
+        commit: Commit,
+    ) -> None:
+        self.observe_all(noting(fates, commit=commit))
+
+    @property
+    def key_format(self) -> str:
+        return self.session.pins.key_format
+
+    @property
+    @abstractmethod
+    def analysis(self) -> CheckAnalysis: ...
 
 
 @final
 @stateful
-class Keys:
+class Keys(VerificationPlans):
     session: Snapshot
     synced: Synced
     application: Application
@@ -221,8 +358,7 @@ class Keys:
         open_application: Opener = Librarian.at,
         view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused | None:
-        supplied = environment if environment is not None else os.environ
-        match open_application(repo, environment=supplied):
+        match open_application(repo, environment=_environment(environment)):
             case None:
                 return None
             case application:
@@ -303,24 +439,8 @@ class Keys:
         return self.application.tree.run(self.session, profile=profile)
 
     @property
-    def analysis(self) -> CheckAnalysis:
-        return CheckAnalysis(keys=self)
-
-    @property
-    def pytest(self) -> PytestRunner:
-        return PytestRunner(keys=self)
-
-    @property
-    def key_format(self) -> str:
-        return self.session.pins.key_format
-
-    @property
     def tree(self) -> FileTree:
         return self.session.tree
-
-    @property
-    def all_symbols(self) -> selection.Defines:
-        return selection.all_symbols(self.tree)
 
     def symbols_in(self, file: File) -> FrozenList[symbols.Symbol] | Untracked:
         return self.session.symbols_in(file)
@@ -328,103 +448,65 @@ class Keys:
     def owner(self, file: File, *, line: int) -> symbols.Symbol | Untracked:
         return self.session.owner(file, line=line)
 
-    def outcomes(
-        self,
-        wanted: Iterable[keys.Key],
-    ) -> OrderedMapping[keys.Key, Noted | None]:
-        return self.application.outcomes.noted(wanted)
+    @property
+    def codebase(self) -> Codebase:
+        return Codebase(snapshot=self.session)
 
-    def observe_all(self, observed: OrderedMapping[keys.Key, Observed]) -> None:
-        self.application.outcomes.put(observed)
+    @property
+    @override
+    def analysis(self) -> CheckAnalysis:
+        return CheckAnalysis(keys=self)
 
-    def plan(
-        self,
-        requests: OrderedMapping[str, verification.Request],
-        *,
-        part: keys.Part,
-        enforced: Iterable[RunnerProfile] = (),
-    ) -> verification.Plan:
-        profiles = FrozenOrderedSet(enforced)
-        work = verification.targets(requests, part=part, enforced=profiles)
-        keyed = self.keying.key(
-            verification.required(work), snapshot=self.session
-        )
-        resolved = verification.Resolution(
-            part=part,
-            pins=self.session.pins,
-            tree=self.tree,
-            fingerprints=keyed.fingerprints,
-            blocked=FrozenOrderedDict.of(
-                self.analysis.restrictions(keyed, enforced=profiles)
-            ),
-        )
-        return resolved.plan(work, requests=requests)
-
-    def decisions(
-        self,
-        plan: verification.Plan,
-        *,
-        purpose: verification.Purpose,
-    ) -> OrderedMapping[str, FrozenList[verification.Decision]]:
-        wanted = FrozenOrderedSet(plan.keys())
-        return verification.decisions(
-            plan,
-            purpose=purpose,
-            noted=self.outcomes(wanted) if wanted else FrozenOrderedDict(),
-        )
-
-    def unit_keys(
-        self,
-        units: Iterable[Unit],
-        *,
-        enforced: Iterable[RunnerProfile] = (),
-    ) -> OrderedMapping[Unit, UnitKey]:
-        keyed = self.keying.key(units, snapshot=self.session)
-        return _eligible(
-            keyed.keys,
-            blocked=self.analysis.restrictions(keyed, enforced=enforced),
-        )
-
-    def mutant_keys(
-        self,
-        units: Iterable[Unit],
-        *,
-        enforced: Iterable[RunnerProfile] = (),
-    ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-        keyed = self.keying.key(units, snapshot=self.session)
-        return _eligible(
-            keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
-            blocked=self.analysis.restrictions(keyed, enforced=enforced),
-        )
-
-    def kept(
-        self,
-        keyed: OrderedMapping[Unit, MutantKeys],
-    ) -> OrderedMapping[Unit, Kept | None]:
-        noted = self.outcomes(
-            key for keys in keyed.values() for key in keys.noted
-        )
-        rejected = self.application.outcomes.rejected_reads(
-            key for keys in keyed.values() for key in keys.tests.values()
-        )
-        return FrozenOrderedDict(
-            (unit, kept(keys, noted=noted, rejected=rejected))
-            for unit, keys in keyed.items()
-        )
-
-    def observe_fates(
-        self,
-        fates: OrderedMapping[MutantKeys, Fate],
-        *,
-        commit: Commit,
-    ) -> None:
-        self.observe_all(noting(fates, commit=commit))
+    @property
+    def pytest(self) -> PytestRunner:
+        return PytestRunner(keys=self)
 
 
 @final
 @stateful
 class CheckAnalysis:
     keys: Keys
+
+    def warm_reachability(self) -> None:
+        _ = Reach(self.keys.session)
+
+    def test_coverage(
+        self,
+        targets: Iterable[symbols.Symbol],
+        *,
+        part: keys.Part,
+    ) -> OrderedMapping[symbols.Symbol, FrozenList[TestCoverage]]:
+        codebase = self.keys.codebase
+        covering = codebase.covering_tests(targets, part=part)
+        paths = FrozenOrderedSet(
+            subject_path(test) for tests in covering.values() for test in tests
+        )
+
+        def latest(path: RepoPath) -> Recording | None:
+            shared = self.keys.application.graph.shared_of(path)
+            return next(iter(shared), None)
+
+        recordings = FrozenOrderedDict((path, latest(path)) for path in paths)
+
+        def coverage(
+            test: NamedTest | TestCase,
+            *,
+            symbol: SymbolId,
+        ) -> TestCoverage:
+            evidence = codebase.evidence(
+                test, symbol=symbol, recordings=recordings
+            )
+            return TestCoverage(
+                subject=test, evidence=FrozenOrderedSet(evidence)
+            )
+
+        return FrozenOrderedDict(
+            (
+                symbol,
+                FrozenList(coverage(test, symbol=symbol.id) for test in tests),
+            )
+            for symbol, tests in covering.items()
+        )
 
     def restrictions(
         self,
@@ -499,10 +581,11 @@ def _results(
         if wanted
         else FrozenOrderedDict[keys.Key, Noted | None]()
     )
+    rejected = session.application.outcomes.rejected_reads(plan.test_keys())
     return explained(
         plan,
         noted=noted,
-        rejected=session.application.outcomes.rejected_reads(plan.test_keys()),
+        rejected=rejected,
         blocked=session.analysis.restrictions(plan.keyed, enforced=enforced),
     )
 
@@ -696,6 +779,18 @@ def verification_map(
     def users(symbol: SymbolId) -> Iterable[Edge]:
         return current.graph.users.get(symbol, ())
 
+    input_review_relationships = review_relationships(
+        graph,
+        before=compared.before,
+        paired=FrozenOrderedDict(
+            (
+                each.before.unit,
+                each.after.unit if each.after is not None else None,
+            )
+            for each in comparisons
+            if each.before is not None
+        ),
+    )
     return CodeMap(
         base=run.base,
         symbols=code_symbols(current.graph.symbols),
@@ -714,20 +809,7 @@ def verification_map(
             if error is not None
         ),
         unmapped=FrozenList(path for path in paths if path not in mapped),
-        relationships=FrozenList(
-            review_relationships(
-                graph,
-                before=compared.before,
-                paired=FrozenOrderedDict(
-                    (
-                        each.before.unit,
-                        each.after.unit if each.after is not None else None,
-                    )
-                    for each in comparisons
-                    if each.before is not None
-                ),
-            )
-        ),
+        relationships=FrozenList(input_review_relationships),
         changed_files=FrozenList(map(MapFile, paths)),
         verification=FrozenList()
         if checked

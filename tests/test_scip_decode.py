@@ -26,7 +26,8 @@ from tests.scip_fixtures import (
 
 
 def _occurrence(data: bytes) -> Occurrence:
-    (found,) = unwrapped(document(field_bytes(2, data))).occurrences
+    source_document = document(field_bytes(2, data))
+    (found,) = unwrapped(source_document).occurrences
     return found
 
 
@@ -155,7 +156,8 @@ def test_a_typed_single_line_range_reads_fields_by_number() -> None:
 
 
 def test_a_typed_range_defaults_missing_fields_to_zero() -> None:
-    found = _occurrence(field_bytes(8, field_int(3, 9)))
+    field = field_bytes(8, field_int(3, 9))
+    found = _occurrence(field)
     assert (found.start, found.end) == (
         Position(line=1, column=0),
         Position(line=1, column=9),
@@ -220,6 +222,15 @@ def info(symbol: bytes, *relationships: bytes) -> bytes:
 
 
 def test_a_document_reads_path_occurrences_and_implementations() -> None:
+    details = info(
+        b"impl",
+        relationship(b"base", 1),
+        relationship(b"ref", 0),
+        relationship(b"loose", None),
+        relationship(None, 1),
+        relationship(b"other", 1),
+    )
+    input_details = info(b"second", relationship(b"third", 1))
     data = (
         field_bytes(1, b"old.py")
         + field_bytes(1, b"a.py")
@@ -227,16 +238,9 @@ def test_a_document_reads_path_occurrences_and_implementations() -> None:
         + field_bytes(2, field_bytes(2, b"y"))
         + field_bytes(
             3,
-            info(
-                b"impl",
-                relationship(b"base", 1),
-                relationship(b"ref", 0),
-                relationship(b"loose", None),
-                relationship(None, 1),
-                relationship(b"other", 1),
-            ),
+            details,
         )
-        + field_bytes(3, info(b"second", relationship(b"third", 1)))
+        + field_bytes(3, input_details)
     )
     empty = Position(line=1, column=0)
     assert unwrapped(document(data)) == Document(
@@ -254,7 +258,8 @@ def test_a_document_reads_path_occurrences_and_implementations() -> None:
 
 
 def test_an_implementation_of_an_empty_symbol_is_kept() -> None:
-    data = field_bytes(3, info(b"impl", relationship(b"", 1)))
+    details = info(b"impl", relationship(b"", 1))
+    data = field_bytes(3, details)
     assert unwrapped(document(data)).implementations == FrozenList((
         Implementation(implementer="impl", implemented=""),
     ))
@@ -287,15 +292,17 @@ def test_an_occurrence_with_an_error_diagnostic_reports_an_error() -> None:
 
 
 def test_syntax_errors_name_the_documents_that_report_an_error() -> None:
-    documents = unwrapped(
-        decode_index(
-            index(
-                doc("clean.py", field_bytes(2, b"x")),
-                doc("broken.py", field_bytes(2, b"x"), _diagnosed(1)),
-                doc("warned.py", _diagnosed(2)),
-            )
+    clean = doc("clean.py", field_bytes(2, b"x"))
+    broken = doc("broken.py", field_bytes(2, b"x"), _diagnosed(1))
+    warned = doc("warned.py", _diagnosed(2))
+    decoded = decode_index(
+        index(
+            clean,
+            broken,
+            warned,
         )
     )
+    documents = unwrapped(decoded)
     assert [str(path) for path in syntax_errors(documents)] == ["broken.py"]
 
 

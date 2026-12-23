@@ -59,12 +59,11 @@ def _local(
 
 
 def ordered_edges(edges: Iterable[Edge]) -> FrozenList[Edge]:
-    return FrozenList(
-        sorted(
-            edges,
-            key=attrgetter("src", "dst", "kind", "site", "evidence", "path"),
-        )
+    ordered_edges = sorted(
+        edges,
+        key=attrgetter("src", "dst", "kind", "site", "evidence", "path"),
     )
+    return FrozenList(ordered_edges)
 
 
 def definitions(graph: Graph) -> Iterator[Definition]:
@@ -91,10 +90,11 @@ def definitions(graph: Graph) -> Iterator[Definition]:
                 _local(
                     name,
                     declarations=symbols,
-                    references=references.get(name, FrozenList()),
+                    references=edges,
                 ),
             )
             for name, symbols in declared.items()
+            if (edges := references.get(name)) is not None
         ),
     )
     return (

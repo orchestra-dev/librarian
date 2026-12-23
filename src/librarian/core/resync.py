@@ -1,4 +1,5 @@
 from dataclasses import replace
+from enum import Enum
 from itertools import chain
 from typing import NewType, final
 lazy from collections.abc import Iterable, Iterator
@@ -222,16 +223,26 @@ def resynced(
         ),
         added=FrozenList((symbol.id.path, symbol) for symbol in rows.symbols),
     )
-    symbols = FrozenOrderedSet(chain.from_iterable(defines.values()))
-    imports = FrozenOrderedDict(
-        chain(
-            (
-                (path, parties)
-                for path, parties in graph.configs.imports.items()
-                if path not in rows.paths
-            ),
-            third_party_paths(rows.imports.third_party).items(),
-        )
+    flattened_values = chain.from_iterable(defines.values())
+    symbols = FrozenOrderedSet(flattened_values)
+    combined = chain(
+        (
+            (path, parties)
+            for path, parties in graph.configs.imports.items()
+            if path not in rows.paths
+        ),
+        third_party_paths(rows.imports.third_party).items(),
+    )
+    imports = FrozenOrderedDict(combined)
+    uses = regrouped(
+        graph.uses,
+        removed=FrozenList((edge.src, edge) for edge in stale),
+        added=FrozenList((edge.src, edge) for edge in edges),
+    )
+    users = regrouped(
+        graph.users,
+        removed=FrozenList((edge.dst, edge) for edge in stale),
+        added=FrozenList((edge.dst, edge) for edge in edges),
     )
     return Snapshot(
         tree=tree,
@@ -246,16 +257,8 @@ def resynced(
             symbols=symbols,
             by_id=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
             defines=defines,
-            uses=regrouped(
-                graph.uses,
-                removed=FrozenList((edge.src, edge) for edge in stale),
-                added=FrozenList((edge.src, edge) for edge in edges),
-            ),
-            users=regrouped(
-                graph.users,
-                removed=FrozenList((edge.dst, edge) for edge in stale),
-                added=FrozenList((edge.dst, edge) for edge in edges),
-            ),
+            uses=uses,
+            users=users,
         ),
         files=current.files,
         lock=current.lock,
@@ -281,3 +284,8 @@ def resynced(
             *rows.mentions.position_readers,
         )),
     )
+
+
+class IndexPolicy(Enum):
+    EXISTING = "existing"
+    BUILD_IF_NEEDED = "build_if_needed"

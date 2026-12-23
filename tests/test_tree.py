@@ -97,7 +97,7 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
 
 
 @pytest.mark.parametrize(
-    ("text", "path"),
+    ("text", "path_text"),
     FrozenList((
         ("a/./b//c", "a/b/c"),
         ("a/b/../c", "a/c"),
@@ -107,9 +107,9 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
 )
 def test_normalizing_drops_current_and_climbs_parent_segments(
     text: str,
-    path: str,
+    path_text: str,
 ) -> None:
-    assert normalized(text) == path
+    assert normalized(text) == path_text
 
 
 def test_a_path_is_named_by_its_last_segment() -> None:

@@ -10,12 +10,8 @@ from std.collections import FrozenList
 from librarian.shell.interfaces import recording
 from librarian.shell.interfaces.recording import NAME, RECORDER, Recorder, Save
 lazy from librarian.core.recordings import Unrecorded
-lazy from librarian.shell.application import (
-    Librarian,
-    SessionRuns,
-    recorded,
-    share_run,
-)
+lazy from librarian.core.session_runs import SessionRuns
+lazy from librarian.shell.application import Librarian, record_run, recorded
 
 WORKER_ENV: Final = "PYTEST_XDIST_WORKER"
 RUN_ENV: Final = "LIBRARIAN_RECORDED_RUN"
@@ -39,9 +35,9 @@ def _store_and_share_runs(
     librarian: Librarian,
     run: str,
 ) -> FrozenList[Unrecorded]:
-    unrecorded = _store_runs(runs, librarian=librarian, run=run)
-    share_run(librarian, run=run)
-    return unrecorded
+    found = recorded(librarian, runs=runs)
+    record_run(librarian, run=run, recordings=found.recordings)
+    return found.unrecorded
 
 
 def _session_run(librarian: Librarian) -> str:

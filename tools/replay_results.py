@@ -39,21 +39,21 @@ class CaseResult:
             return None
         if len(self.reports) == 1:
             return next(iter(self.reports))
-        return next(
-            (
-                outcome
-                for outcome in self.reports
-                if outcome in {Outcome.FAILED, Outcome.ERROR}
-            ),
-            next(
-                (
+        failures = (
+            outcome
+            for outcome in self.reports
+            if outcome in {Outcome.FAILED, Outcome.ERROR}
+        )
+        match next(failures, None):
+            case None:
+                other = (
                     outcome
                     for outcome in self.reports
                     if outcome is not Outcome.PASSED
-                ),
-                None,
-            ),
-        )
+                )
+                return next(other, None)
+            case failure:
+                return failure
 
 
 @final
@@ -132,8 +132,11 @@ OUTCOMES: Final = FrozenOrderedDict(
 
 
 def _item_function(item: pytest.Item) -> str:
-    if isinstance(item, pytest.Function):
-        return item.nodeid.removesuffix(item.name) + item.originalname
+    match item:
+        case pytest.Function():
+            return item.nodeid.removesuffix(item.name) + item.originalname
+        case _:
+            pass
     return item.nodeid
 
 
@@ -179,5 +182,7 @@ class Results:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    if target := environ.get(RESULT_ENV):
-        _ = config.pluginmanager.register(Results(Path(target), config=config))
+    if not (target := environ.get(RESULT_ENV)):
+        return
+    results = Results(Path(target), config=config)
+    _ = config.pluginmanager.register(results)

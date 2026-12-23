@@ -105,9 +105,8 @@ DIGESTS: Final = FrozenOrderedDict[RepoPath, FileDigest](
 
 
 def _graph(symbols: OrderedSequence[Symbol]) -> Graph:
-    return Graph.of(
-        import_graph(FrozenList(), tree=TREE), symbols=symbols, edges=EDGES
-    )
+    imports = import_graph(FrozenList(), tree=TREE)
+    return Graph.of(imports, symbols=symbols, edges=EDGES)
 
 
 def _snapshot(
@@ -370,23 +369,21 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
     digest: str,
 ) -> None:
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
-    hold = _hold(
-        widened(
-            _claim(ALICE, RUN, Aspect.BODY),
-            wider=FrozenList((_read(One(symbol=target)),)),
-        )
+    input_widened = widened(
+        _claim(ALICE, RUN, Aspect.BODY),
+        wider=FrozenList((_read(One(symbol=target)),)),
     )
+    hold = _hold(input_widened)
     assert not drifted(hold, snapshot=_changed(target, changed))
 
 
 def test_a_hold_drifts_when_a_read_file_changes() -> None:
     file = tracked_file(TREE, "src/b.py")
-    hold = _hold(
-        widened(
-            _claim(ALICE, RUN, Aspect.BODY),
-            wider=FrozenList((_read(Exactly(file=file)),)),
-        )
+    input_widened = widened(
+        _claim(ALICE, RUN, Aspect.BODY),
+        wider=FrozenList((_read(Exactly(file=file)),)),
     )
+    hold = _hold(input_widened)
     edited = FrozenOrderedDict[RepoPath, FileDigest]((
         *DIGESTS.items(),
         (file.path, regular("edited")),
@@ -488,9 +485,8 @@ def test_overlapping_walks_preserve_each_callers_position_evidence() -> None:
         for read in (leaf, tail, whole)
         for pair in read_facts((read,), snapshot=snapshot).items()
     )
-    assert FrozenOrderedSet(
-        evidence.get(tail, FrozenOrderedDict())
-    ) == FrozenOrderedSet((
+    found_tail = evidence.get(tail, FrozenOrderedDict())
+    assert FrozenOrderedSet(found_tail) == FrozenOrderedSet((
         ReadFact(target=HELPER.id, aspect=Aspect.BODY),
         ReadFact(target=LEAF.id, aspect=Aspect.BODY),
         PositionFact(symbol=HELPER.id),
@@ -560,31 +556,32 @@ def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
 
 
 def _recursive(target: Function) -> Snapshot:
+    graph = Graph.of(
+        symbols=SYMBOLS,
+        edges=FrozenList((
+            Edge(
+                src=RUN.id,
+                dst=target.id,
+                path=RUN.id.path,
+                kind=EdgeKind.CALL,
+            ),
+            Edge(
+                src=HELPER.id,
+                dst=LEAF.id,
+                path=HELPER.id.path,
+                kind=EdgeKind.CALL,
+            ),
+            Edge(
+                src=LEAF.id,
+                dst=HELPER.id,
+                path=LEAF.id.path,
+                kind=EdgeKind.CALL,
+            ),
+        )),
+    )
     return replace(
         SNAPSHOT,
-        graph=Graph.of(
-            symbols=SYMBOLS,
-            edges=FrozenList((
-                Edge(
-                    src=RUN.id,
-                    dst=target.id,
-                    path=RUN.id.path,
-                    kind=EdgeKind.CALL,
-                ),
-                Edge(
-                    src=HELPER.id,
-                    dst=LEAF.id,
-                    path=HELPER.id.path,
-                    kind=EdgeKind.CALL,
-                ),
-                Edge(
-                    src=LEAF.id,
-                    dst=HELPER.id,
-                    path=LEAF.id.path,
-                    kind=EdgeKind.CALL,
-                ),
-            )),
-        ),
+        graph=graph,
     )
 
 

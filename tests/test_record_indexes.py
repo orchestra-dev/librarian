@@ -27,11 +27,12 @@ def test_every_recording_matches_its_repo() -> None:
 def test_a_changed_repo_fails_with_the_rerecord_command(tmp_path: Path) -> None:
     repo = copytree(narrowed_files().repo, tmp_path / "narrowed")
     _ = (repo / "src" / "pkg" / "added.py").write_text("x = 1\n")
+    revised_narrowed_files = replace(narrowed_files(), repo=repo)
     with pytest.raises(
         StaleRecordingError,
         match=r"uv run python -m tools\.record_indexes narrowed",
     ):
-        _ = recorded(replace(narrowed_files(), repo=repo))
+        _ = recorded(revised_narrowed_files)
 
 
 def test_a_renamed_file_changes_the_digest(tmp_path: Path) -> None:
@@ -73,17 +74,15 @@ def test_a_changed_plan_is_stale_before_the_index_is_read(
     path = billing_files().metadata
     contents = path.read_text()
     recording = raised(RECORDING.parse(contents))
-    smaller = replace(
-        recording, plan=replace(recording.plan, commands=FrozenList())
-    )
+    plan = replace(recording.plan, commands=FrozenList())
+    smaller = replace(recording, plan=plan)
     _ = (tmp_path / path.name).write_bytes(
         raised(RECORDING.render(smaller)).encode()
     )
+    revised_billing_files = replace(
+        billing_files(),
+        metadata=tmp_path / path.name,
+        index=tmp_path / "missing.scip",
+    )
     with pytest.raises(StaleRecordingError, match=billing_files().repo.name):
-        _ = recorded(
-            replace(
-                billing_files(),
-                metadata=tmp_path / path.name,
-                index=tmp_path / "missing.scip",
-            )
-        )
+        _ = recorded(revised_billing_files)

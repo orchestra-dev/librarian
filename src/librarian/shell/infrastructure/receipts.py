@@ -89,8 +89,11 @@ class Ledger:
         with waiting(self._lock()):
             if self._current() != started.run:
                 return Refused.SUPERSEDED
-            if isinstance(coverage, Refused):
-                return coverage
+            match coverage:
+                case Refused():
+                    return coverage
+                case _:
+                    pass
             if started.checkout != checkout():
                 return Refused.CHANGED
             proof = Receipt(

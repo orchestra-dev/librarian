@@ -107,9 +107,8 @@ def _resyncs_like_a_fresh_graph(
         ),
         environment=NO_ENVIRONMENT,
     )
-    assert after.graph == (
-        without_names(replace(snapshot, graph=repo.graph_of())).graph
-    )
+    revised_snapshot = replace(snapshot, graph=repo.graph_of())
+    assert after.graph == (without_names(revised_snapshot).graph)
     fresh = graph.mentions()
     assert after.literals == fresh.literals
     assert sorted(after.position_readers) == sorted(fresh.position_readers)

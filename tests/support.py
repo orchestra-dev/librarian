@@ -5,7 +5,7 @@ lazy from collections.abc import Iterable
 
 from mcp.client import Client
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
-from std.codec import validated
+from std.codec import Toml, validated
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -22,6 +22,7 @@ from librarian.core.languages import parser_for
 from librarian.core.reaches import keyed_units
 from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.scip import IndexerPin
+from librarian.core.settings import SettingDigests, config_settings
 from librarian.core.symbols import (
     Class,
     Function,
@@ -33,9 +34,15 @@ from librarian.core.symbols import (
     parsed_source,
 )
 from librarian.core.tree import Directory, File, RepoPath, parse_path
-from librarian.shell.manifests import read_config, read_manifest
+from librarian.core.units import (
+    Check,
+    Recorded,
+    RuleId,
+    RuleTool,
+    Tool,
+    ToolName,
+)
 lazy from librarian.core.keys import Snapshot
-lazy from librarian.core.packages import Manifest
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.units import Unit
@@ -84,22 +91,14 @@ def unit_keys(
     return keyed_units(units, snapshot=snapshot).keys
 
 
-def sample(path: str) -> str:
-    return (Path(__file__).parent / path).read_text(encoding="utf-8")
+def sample(file_name: str) -> str:
+    return (Path(__file__).parent / file_name).read_text(encoding="utf-8")
 
 
-def write_file(root: Path, path: str, text: str) -> None:
-    target = root / path
+def write_file(root: Path, file_name: str, text: str) -> None:
+    target = root / file_name
     target.parent.mkdir(parents=True, exist_ok=True)
     _ = target.write_text(text)
-
-
-@final
-@record
-class FakeCode:
-    co_filename: str
-    co_name: str
-    co_firstlineno: int
 
 
 @final
@@ -115,11 +114,11 @@ def init(root: Path) -> None:
     _ = init_repository(root)
 
 
-def stage(root: Path, *paths: str) -> None:
+def stage(root: Path, *file_names: str) -> None:
     index = Repository(root).index
-    for path in paths:
+    for path in file_names:
         index.add(path)
-    if not paths:
+    if not file_names:
         index.add_all()
     index.write()
 
@@ -203,14 +202,14 @@ def ran_case(
 
 
 def module_ran(
-    path: str,
+    path_text: str,
     *,
     ran: Iterable[SymbolId] = (),
     opened: Iterable[RepoPath] = (),
     body: Digest = UNRECORDED_BODY,
 ) -> ModuleRecording:
     return ModuleRecording(
-        path=repo_path(path),
+        path=repo_path(path_text),
         body=body,
         symbols=FrozenOrderedSet(ran),
         opened=FrozenOrderedSet(opened),
@@ -262,15 +261,12 @@ def repo_path(text: str) -> RepoPath:
     return parsed
 
 
-def source_of(path: str, *, source: bytes) -> ParsedSource:
-    parsed = parsed_source(repo_path(path), source=source, parsers=parser_for)
+def source_of(file_name: str, *, source: bytes) -> ParsedSource:
+    parsed = parsed_source(
+        repo_path(file_name), source=source, parsers=parser_for
+    )
     assert parsed is not None
     return parsed
-
-
-def manifest_of(path: str, *, text: str) -> Manifest | None:
-    found = repo_path(path)
-    return read_manifest(found, value=read_config(found, text=text))
 
 
 def tracked_file(tree: FileTree, text: str) -> File:
@@ -309,3 +305,23 @@ class Structured(Protocol):
 
 def answer[T](found: Structured, *, schema: TypeForm[Answer[T]]) -> T:
     return raised(validated(found.structured_content, schema)).result
+
+
+PYTEST: Final = Check(
+    tool=Tool(name=ToolName("pytest"), version=Version("1.0.0")),
+    rule=RuleTool(id=RuleId("pytest")),
+    config=FrozenList(),
+    reach=Recorded(),
+)
+
+
+def toml_settings(text: str) -> SettingDigests:
+    parsed = raised(Toml.parse(text))
+    return config_settings(parsed, content=Digest(text))
+
+
+def push_head(repository: Repository) -> None:
+    branch = repository.head.name
+    repository.remotes.add_push("origin", f"{branch}:{branch}")
+    (origin,) = repository.remotes
+    origin.push(origin.push_refspecs)

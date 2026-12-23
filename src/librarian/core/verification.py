@@ -303,8 +303,12 @@ def _fingerprint(unit: Unit, *, key: Key) -> Key:
 
 
 def _invalid(target: Target) -> str | None:
-    if target.tests and not isinstance(target.unit.subject, Mutant):
-        return "only a mutation can declare additional covering tests"
+    match target.unit.subject:
+        case Mutant():
+            pass
+        case _:
+            if target.tests:
+                return "only a mutation can declare additional covering tests"
     if any(
         not isinstance(test.subject, TestCase | NamedTest)
         for test in target.tests
@@ -377,26 +381,28 @@ class Resolution:
         planned = FrozenList(
             item for item in group if isinstance(item, Planned)
         )
-        if (
-            isinstance(request, FileScan)
-            and request.check.reach == Local()
-            and len(planned) > 1
-            and all(item.required is not None for item in planned)
-        ):
-            target = _grouped(request, part=self.part)
-            fingerprint = unit_key(
-                target.unit,
-                reads=FrozenList(item.fingerprint for item in planned),
-                pins=self.pins,
-            )
-            return FrozenList((
-                Planned(
-                    unit=target.unit,
-                    scope=target.scope,
-                    fingerprint=fingerprint,
-                    required=Requirement.FRESH_SCAN,
-                ),
-            ))
+        match request:
+            case FileScan() if (
+                (request.check.reach == Local())
+                and (len(planned) > 1)
+                and (all(item.required is not None for item in planned))
+            ):
+                target = _grouped(request, part=self.part)
+                fingerprint = unit_key(
+                    target.unit,
+                    reads=FrozenList(item.fingerprint for item in planned),
+                    pins=self.pins,
+                )
+                return FrozenList((
+                    Planned(
+                        unit=target.unit,
+                        scope=target.scope,
+                        fingerprint=fingerprint,
+                        required=Requirement.FRESH_SCAN,
+                    ),
+                ))
+            case _:
+                pass
         return planned
 
     def plan(
@@ -489,19 +495,23 @@ def _decide(
     noted: OrderedMapping[Key, Noted | None],
     stamp: str | None,
 ) -> Decision:
-    if (
-        item.required is not None
-        and isinstance(purpose, Verify)
-        and stamp in purpose.executions
-    ):
-        return Decision(item=item, result=Passed())
+    match purpose:
+        case Verify() if (
+            item.required is not None and stamp in purpose.executions
+        ):
+            return Decision(item=item, result=Passed())
+        case _:
+            pass
     found = noted.get(item.fingerprint) if item.key is not None else None
-    if isinstance(found, Observed) and (
-        not isinstance(item.unit.subject, TestCase)
-        or not isinstance(found.outcome, Passed)
-        or audited(found) is not None
-    ):
-        return Decision(item=item, result=found.outcome, evidence=found)
+    match found:
+        case Observed() if (
+            not isinstance(item.unit.subject, TestCase)
+            or not isinstance(found.outcome, Passed)
+            or audited(found) is not None
+        ):
+            return Decision(item=item, result=found.outcome, evidence=found)
+        case _:
+            pass
     match purpose:
         case Execute():
             return Decision(item=item, result=purpose, evidence=found)

@@ -40,7 +40,6 @@ from librarian.shell.interfaces.mcp import (
     impact_view,
     symbol_views,
 )
-from librarian.shell.wire import WireStated
 from tests.support import repo_path, symbol, symbols
 
 REACH: Final = FrozenOrderedDict[SymbolId, int]((
@@ -90,7 +89,12 @@ def test_a_claim_view_carries_the_result() -> None:
 
 
 def test_a_hold_view_names_every_field() -> None:
-    assert hold_views((HELD,)) == FrozenList((
+    views = hold_views((HELD,))
+    (view,) = views
+    intent = view.get("intent")
+    assert intent.kind == "stated"
+    assert intent.text == "fix"
+    assert views == FrozenList((
         HoldView(
             id=7,
             agent="ann",
@@ -101,7 +105,7 @@ def test_a_hold_view_names_every_field() -> None:
             reads=FrozenList((
                 AspectView(symbol="b.py::", aspect="signature"),
             )),
-            intent=WireStated(kind="stated", text="fix"),
+            intent=intent,
             base="abc",
             expires_at=5.0,
         ),

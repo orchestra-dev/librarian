@@ -40,6 +40,14 @@ class Language(StrEnum):
     TOML = auto()
     OTHER = auto()
 
+    @property
+    def script(self) -> bool:
+        return self in {Language.JAVASCRIPT, Language.TYPESCRIPT}
+
+    @property
+    def code(self) -> bool:
+        return self.script or self in {Language.PYTHON, Language.RUST}
+
 
 class Role(StrEnum):
     SOURCE = auto()
@@ -48,6 +56,10 @@ class Role(StrEnum):
     DOC = auto()
     CONFIG = auto()
     DEPENDENCY = auto()
+
+    @property
+    def collectable(self) -> bool:
+        return self not in {Role.DATA, Role.DEPENDENCY}
 
 
 FAULTS: Final = FrozenOrderedDict[str, Fault]((
@@ -70,12 +82,9 @@ LANGUAGES: Final = FrozenOrderedDict[str, Language]((
     (".md", Language.MARKDOWN),
     (".toml", Language.TOML),
 ))
-CODE: Final = FrozenOrderedSet((
-    Language.PYTHON,
-    Language.RUST,
-    Language.TYPESCRIPT,
-    Language.JAVASCRIPT,
-))
+CODE: Final = FrozenOrderedSet(
+    language for language in Language if language.code
+)
 TEST_NAMES: Final = FrozenList((
     "test_*.py",
     "*_test.py",
@@ -176,10 +185,9 @@ def _step(parts: OrderedSequence[str], part: str) -> FrozenList[str]:
             return FrozenList((*parts, part))
 
 
-def normalized(path: str) -> str:
-    return SEPARATOR.join(
-        reduce(_step, path.split(SEPARATOR), FrozenList[str]())
-    )
+def normalized(path_text: str) -> str:
+    reduced = reduce(_step, path_text.split(SEPARATOR), FrozenList[str]())
+    return SEPARATOR.join(reduced)
 
 
 @final

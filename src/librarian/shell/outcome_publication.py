@@ -136,10 +136,13 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
             reason=f"GitHub could not confirm the state of PR {number}"
         )
     decoded = Utf8.parse(result.stdout) >> PULL.parse > run
-    if isinstance(decoded, Err):
-        raise InvalidPlanError(
-            reason="GitHub returned an invalid pull request"
-        ) from None
+    match decoded:
+        case Err():
+            raise InvalidPlanError(
+                reason="GitHub returned an invalid pull request"
+            ) from None
+        case _:
+            pass
     pull = decoded.value
     if pull.base != "main":
         raise InvalidPlanError(reason=f"PR {number} must target main")
@@ -225,16 +228,19 @@ def _publish(
     request: Publication,
     plan: SnapshotPlan,
 ) -> bool:
-    if isinstance(request, PullPublication):
-        return publish_pr(
-            remote,
-            number=request.number,
-            plan=plan,
-            current=partial(_open_head, remote, number=request.number),
-            merged=partial(
-                _closed, remote, number=request.number, state=MergedPull
-            ),
-        )
+    match request:
+        case PullPublication():
+            return publish_pr(
+                remote,
+                number=request.number,
+                plan=plan,
+                current=partial(_open_head, remote, number=request.number),
+                merged=partial(
+                    _closed, remote, number=request.number, state=MergedPull
+                ),
+            )
+        case _:
+            pass
 
     def current() -> Oid | None:
         return (

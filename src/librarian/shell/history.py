@@ -223,7 +223,8 @@ class History:
         ancestry = advance.ancestry()
         for parent in ancestry:
             _ = self.revision(parent)
-        ordered = FrozenList(sorted(files, key=attrgetter("path")))
+        ordered_files = sorted(files, key=attrgetter("path"))
+        ordered = FrozenList(ordered_files)
         blobs = FrozenOrderedDict(
             (file.path, (file.mode, Object.of(BLOB + file.data)))
             for file in ordered
@@ -269,9 +270,8 @@ class History:
 
     def analyze(self, key: Digest, observation: Observation) -> Digest:
         source = self.revision(key).source
-        graph = observation.project(
-            source, files=map(self._file, self._source(source).entries)
-        )
+        files = map(self._file, self._source(source).entries)
+        graph = observation.project(source, files=files)
         self._publish(graph, name=_view(source, observation.context))
         return graph.analysis.id
 

@@ -8,6 +8,7 @@ from librarian.core.closures import (
     closures,
     members,
     own,
+    routes,
 )
 from librarian.core.symbols import SymbolId
 from tests.support import repo_path, symbol, symbols
@@ -29,13 +30,26 @@ CLOSURES: Final = closures(ORDER, links=_links)
 
 
 def _reached(*seeds: str) -> FrozenList[SymbolId]:
-    return members(
-        closure(symbols(*seeds), closures=CLOSURES), closures=CLOSURES
-    )
+    input_closure = closure(symbols(*seeds), closures=CLOSURES)
+    return members(input_closure, closures=CLOSURES)
 
 
 def test_a_closure_follows_links_through_a_cycle_in_the_given_order() -> None:
     assert _reached("b.py::h") == ORDER
+
+
+def test_routes_keep_the_first_shortest_path_through_a_cycle() -> None:
+    edges = FrozenOrderedDict[str, FrozenOrderedSet[str]]((
+        ("a", FrozenOrderedSet(("b", "c"))),
+        ("b", FrozenOrderedSet(("c", "d"))),
+        ("c", FrozenOrderedSet(("a", "d"))),
+    ))
+    assert FrozenList(routes("a", edges=edges)) == (
+        ("a", ("a",)),
+        ("b", ("a", "b")),
+        ("c", ("a", "c")),
+        ("d", ("a", "b", "d")),
+    )
 
 
 def test_a_closure_inside_a_cycle_reaches_the_whole_cycle_and_beyond() -> None:
@@ -59,9 +73,10 @@ def test_a_changed_edge_changes_reach_for_the_same_symbol_order() -> None:
         return links.get(each, FrozenList())
 
     changed = closures(ORDER, links=changed_links)
-    assert members(
-        closure(symbols("b.py::h"), closures=changed), closures=changed
-    ) == symbols("b.py::h", "b.py::k")
+    input_closure = closure(symbols("b.py::h"), closures=changed)
+    assert members(input_closure, closures=changed) == symbols(
+        "b.py::h", "b.py::k"
+    )
     assert _reached("b.py::h") == ORDER
 
 

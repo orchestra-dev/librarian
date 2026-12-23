@@ -69,9 +69,8 @@ class IndexDocuments:
         )
         if not needed:
             return FrozenOrderedDict.of(known)
-        return FrozenOrderedDict.of(known) | self.read(
-            FrozenList(needed.values())
-        )
+        items_values = FrozenList(needed.values())
+        return FrozenOrderedDict.of(known) | self.read(items_values)
 
     def contents(
         self,
@@ -89,7 +88,3 @@ class IndexDocuments:
 
 
 type IndexInput = IndexDocuments | IndexContents
-
-
-def resolved_contents(source: IndexInput) -> IndexContents:
-    return source.contents() if isinstance(source, IndexDocuments) else source

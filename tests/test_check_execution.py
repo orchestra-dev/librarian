@@ -1,0 +1,570 @@
+from dataclasses import replace
+from pathlib import Path
+lazy from collections.abc import Callable
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
+lazy from std.collections import OrderedMapping, OrderedSequence
+
+from librarian.core import execution, verification
+from librarian.core.holds import Commit
+from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.verification import Checks, Driver, Reply
+from librarian.shell.pytest_audit import PytestAudit, PytestRun
+from librarian.shell.pytest_audit_trail import (
+    READ_TRAIL,
+    Case,
+    CaseResult,
+    ReadTrail,
+)
+from tests import unit_plans
+from tests.fakes import FakeApplication, FakeOutcomes
+from tests.support import entry, symbol
+from tests.unit_plans import (
+    CHECK_NAME,
+    CHECK_PART,
+    TEST_HELPER,
+)
+
+
+def _running() -> Keys:
+    keys = unit_plans.profile_keys()
+    assert keys.index_plan is not None
+    application = FakeApplication(snapshot=keys.session, plan=keys.index_plan)
+    return replace(keys, application=application)
+
+
+def _definitions(
+    requests: OrderedMapping[str, verification.Request],
+) -> OrderedMapping[str, execution.Definition[str]]:
+    return FrozenOrderedDict(
+        (name, execution.Definition(check=f"invoke {name}", request=request))
+        for name, request in requests.items()
+    )
+
+
+type _Events = FrozenList[str]
+
+
+def _driver(
+    *,
+    requests: OrderedMapping[str, verification.Request] | None,
+    reply: OrderedSequence[execution.Completion] | None = None,
+    audit: PytestRun | None = None,
+    on_present: Callable[[], None] | None = None,
+) -> Driver[str, _Events]:
+    def present(
+        state: _Events,
+        selection: execution.Selection[str],
+        /,
+    ) -> _Events:
+        if on_present is not None:
+            on_present()
+        return state + FrozenList(
+            f"read {entry.item.scope}" for entry in selection.settled
+        )
+
+    def execute(
+        state: _Events,
+        selection: execution.Selection[str],
+        /,
+    ) -> Reply[_Events]:
+        completed = (
+            FrozenList(reply)
+            if reply is not None
+            else FrozenList(
+                execution.Completion(scope=item.scope, outcome=Passed())
+                for item in selection.pending
+            )
+        )
+        return Reply(
+            state=state
+            + FrozenList((
+                selection.check,
+                *(str(item.scope) for item in selection.pending),
+            )),
+            completed=completed,
+            audit=audit,
+        )
+
+    def recheck(
+        state: _Events,
+        keys: Keys,
+        /,
+    ) -> execution.Rechecked[_Events]:
+        assert keys.index_plan is not None
+        return execution.Rechecked(
+            state=state + FrozenList(("refresh",)),
+            requests=FrozenOrderedDict.of(requests)
+            if requests is not None
+            else None,
+            commit=Commit("after"),
+        )
+
+    return Driver(present=present, execute=execute, recheck=recheck)
+
+
+def _fresh_requests(keys: Keys) -> FrozenOrderedDict[str, verification.Request]:
+    return FrozenOrderedDict(((CHECK_NAME, unit_plans.file_scan(keys)),))
+
+
+def test_execution_requests_one_scan_and_verification_has_no_executor() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    driver = _driver(requests=requests)
+    for _ in range(2):
+        done = session.execute(
+            program, initial=FrozenList[str](), driver=driver
+        )
+        assert done.state == ("invoke scan", ".", "refresh")
+        assert done.refresh_seconds is not None
+        assert not done.refusals
+        assert not done.written
+        assert done.coverage == program.plan.coverage()
+        assert done.coverage is not None
+        proof = verification.Verify(
+            executions=FrozenOrderedSet(done.coverage.executions)
+        )
+        (checked,) = session.verify(program, proof=proof).selections
+        assert not checked.pending
+        (passed,) = checked.settled
+        assert passed.result == Passed()
+    (unverified,) = session.verify(
+        program, proof=verification.Verify()
+    ).selections
+    (missing,) = unverified.settled
+    assert missing.result == verification.Unproven()
+
+
+def test_only_requested_unchanged_outcomes_reach_the_selected_store() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    first, second, third, fourth = program.plan.keys()
+    passed = Observed(outcome=Passed(), commit=Commit("before"))
+    keys.observe_all(
+        FrozenOrderedDict(((first, passed), (second, unit_plans.failed())))
+    )
+    store = FakeOutcomes()
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        driver=_driver(requests=requests),
+        store=store,
+    )
+    assert done.state == (
+        "read left a.py",
+        "read left b.py",
+        "invoke scan",
+        "right a.py",
+        "right b.py",
+        "refresh",
+    )
+    assert done.coverage is None
+    assert done.written == FrozenOrderedSet((third, fourth))
+    assert not any(keys.outcomes(done.written).values())
+    assert all(store.noted(done.written).values())
+
+
+def test_a_reply_must_cover_exactly_the_scheduled_scopes_once() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    ok = execution.Completion(
+        scope=verification.ScopeName("."), outcome=Passed()
+    )
+    other = replace(ok, scope=verification.ScopeName("not-planned"))
+    for items in ((), (ok, ok), (ok, other)):
+        driver = _driver(requests=requests, reply=FrozenList(items))
+        done = session.execute(
+            program, initial=FrozenList[str](), driver=driver
+        )
+        assert done.refusals
+        assert not done.written
+        assert done.coverage is None
+
+
+def test_changing_the_plan_or_failing_to_recheck_prevents_completion() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    changed = unit_plans.controlled_requests(keys, unit_plans.runner_profile())
+    for after in (
+        None,
+        FrozenOrderedDict[str, verification.Request](),
+        changed,
+    ):
+        done = session.execute(
+            program, initial=FrozenList[str](), driver=_driver(requests=after)
+        )
+        assert not done.written
+        assert done.coverage is None
+        assert done.refusals
+
+
+def test_missing_or_stale_check_bindings_call_no_driver() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    missing = replace(program, checks=FrozenOrderedDict())
+    for current, bound in (
+        (session, missing),
+        (Checks(keys=_running()), program),
+    ):
+        done = current.execute(
+            bound, initial=FrozenList[str](), driver=_driver(requests=requests)
+        )
+        assert done.refusals
+        assert not done.state
+        assert done.coverage is None
+        assert current.verify(bound, proof=verification.Verify()).refusals
+
+
+def test_the_generic_executor_cannot_certify_a_pytest_audit() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    done = session.execute(
+        program, initial=FrozenList[str](), driver=_driver(requests=requests)
+    )
+    assert not done.written
+    assert done.coverage is None
+    assert any("passing audit" in issue.reason for issue in done.refusals)
+    (checked,) = session.verify(program, proof=verification.Verify()).selections
+    (decision,) = checked.settled
+    assert decision.result == verification.Unproven()
+
+
+def _trail(
+    request: PytestAudit,
+    *,
+    result: CaseResult = CaseResult.PASSED,
+) -> bytes:
+    trail = ReadTrail(
+        version=1,
+        root=str(request.root),
+        session=request.session,
+        status=int(result is CaseResult.FAILED),
+        cases=FrozenList((
+            Case(
+                test=symbol(f"{TEST_HELPER}::test_plain"),
+                result=result,
+            ),
+        )),
+        reads=FrozenList(),
+        gaps=FrozenList(),
+    )
+    return raised(READ_TRAIL.render(trail)).encode()
+
+
+def test_only_a_matching_audit_can_complete_a_reusable_test(
+    tmp_path: Path,
+) -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    (key,) = program.plan.keys()
+    audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
+    request = keys.pytest.prepare_audit(
+        audit_units,
+        root=tmp_path,
+        directory=tmp_path,
+    )
+    store = FakeOutcomes()
+    driver = _driver(
+        requests=requests, audit=PytestRun(request=request, status=0)
+    )
+    _ = request.trail.write_bytes(_trail(request))
+    done = session.execute(
+        program, initial=FrozenList[str](), driver=driver, store=store
+    )
+    assert done.coverage == program.plan.coverage()
+    assert done.written == FrozenOrderedSet((key,))
+    assert not any(keys.outcomes(done.written).values())
+    item_noted = entry(store.noted(done.written), key)
+    assert verification.audited(item_noted) is not None
+    store.reject_reads((key,))
+    rejected = session.execute(
+        program, initial=FrozenList[str](), driver=driver, store=store
+    )
+    assert rejected.coverage is None
+
+
+def test_conflicting_observations_cannot_count_as_a_completed_run() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    first, *_ = program.plan.keys()
+    passed = Observed(outcome=Passed(), commit=Commit("before"))
+    keys.observe_all(FrozenOrderedDict(((first, passed),)))
+    keys.observe_all(FrozenOrderedDict(((first, unit_plans.failed()),)))
+    done = session.execute(
+        program, initial=FrozenList[str](), driver=_driver(requests=requests)
+    )
+    assert done.coverage is None
+    assert first in done.written
+    (choice, *_) = unit_plans.decisions(
+        keys, program.plan, verification.Verify()
+    )
+    assert choice.result == verification.Unproven()
+
+
+def test_a_cached_part_never_opens_a_second_snapshot_or_calls_execute() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    passed = Observed(outcome=Passed(), commit=Commit("before"))
+    planned = FrozenList(program.plan.keys())
+    keys.observe_all(FrozenOrderedDict((key, passed) for key in planned))
+    done = session.execute(
+        program, initial=FrozenList[str](), driver=_driver(requests=None)
+    )
+    assert done.coverage == program.plan.coverage()
+    assert done.refresh_seconds is None
+    assert not done.written
+    assert done.state == (
+        "read left a.py",
+        "read left b.py",
+        "read right a.py",
+        "read right b.py",
+    )
+
+
+def test_a_private_destination_cannot_hide_a_shared_conflict() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    first, *_ = program.plan.keys()
+    passed = Observed(outcome=Passed(), commit=Commit("before"))
+    keys.observe_all(FrozenOrderedDict(((first, passed),)))
+    keys.observe_all(FrozenOrderedDict(((first, unit_plans.failed()),)))
+    store = FakeOutcomes()
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        driver=_driver(requests=requests),
+        store=store,
+    )
+    assert done.coverage is None
+    assert done.refusals
+    assert any("contradictory" in issue.reason for issue in done.refusals)
+    assert first not in done.written
+    assert store.noted((first,)).get(first) is None
+
+
+def test_a_settled_pass_must_still_agree_after_the_other_checks() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    first, *_ = program.plan.keys()
+    passed = Observed(outcome=Passed(), commit=Commit("before"))
+    keys.observe_all(FrozenOrderedDict(((first, passed),)))
+
+    def changed() -> None:
+        keys.observe_all(FrozenOrderedDict(((first, unit_plans.failed()),)))
+
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        driver=_driver(requests=requests, on_present=changed),
+    )
+    assert done.coverage is None
+    assert done.refusals
+
+
+def test_a_declined_result_names_the_scope_and_the_reason() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    declined = execution.Completion(
+        scope=verification.ScopeName("."), outcome=None
+    )
+    driver = _driver(requests=requests, reply=FrozenList((declined,)))
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        driver=driver,
+    )
+    assert done.coverage is None
+    (refusal,) = done.refusals
+    assert refusal.check == CHECK_NAME
+    assert refusal.scope == declined.scope
+    assert "outcome" in refusal.reason
+
+
+def test_an_audit_cannot_publish_the_passing_half_of_a_contradiction(
+    tmp_path: Path,
+) -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    original = unit_plans.pytest_requests(keys, profile)
+    match entry(original, CHECK_NAME):
+        case [target]:
+            other = replace(target, scope=verification.ScopeName("alias"))
+        case _:
+            raise AssertionError
+    requests = FrozenOrderedDict[str, verification.Request]((
+        (CHECK_NAME, FrozenList((target, other))),
+    ))
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
+    request = keys.pytest.prepare_audit(
+        audit_units,
+        root=tmp_path,
+        directory=tmp_path,
+    )
+    _ = request.trail.write_bytes(_trail(request))
+    driver = _driver(
+        requests=requests,
+        audit=PytestRun(request=request, status=0),
+        reply=FrozenList((
+            execution.Completion(scope=target.scope, outcome=Passed()),
+            execution.Completion(
+                scope=other.scope, outcome=unit_plans.failed().outcome
+            ),
+        )),
+    )
+    done = session.execute(program, initial=FrozenList[str](), driver=driver)
+    assert done.coverage is None
+    assert not done.written
+    assert not any(keys.outcomes(program.plan.keys()).values())
+
+
+def _prepared_audit(
+    keys: Keys,
+    program: execution.Program[str],
+    *,
+    folder: Path,
+    result: CaseResult,
+) -> PytestRun:
+    audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
+    request = keys.pytest.prepare_audit(
+        audit_units,
+        root=folder,
+        directory=folder,
+    )
+    _ = request.trail.write_bytes(_trail(request, result=result))
+    return PytestRun(request=request, status=int(result is CaseResult.FAILED))
+
+
+def test_a_declined_case_still_rejects_a_concurrent_pass(
+    tmp_path: Path,
+) -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    (key,) = program.plan.keys()
+
+    def passed_elsewhere() -> None:
+        passed = Observed(
+            outcome=Passed(),
+            commit=Commit("other"),
+            evidence=Evidence.PYTEST_READS,
+        )
+        keys.observe_all(FrozenOrderedDict(((key, passed),)))
+
+    declined = execution.Completion(
+        scope=verification.ScopeName("plain"), outcome=None
+    )
+    driver = _driver(
+        requests=requests,
+        audit=_prepared_audit(
+            keys, program, folder=tmp_path, result=CaseResult.FAILED
+        ),
+        reply=FrozenList((declined,)),
+        on_present=passed_elsewhere,
+    )
+    done = session.execute(program, initial=FrozenList[str](), driver=driver)
+    assert done.coverage is None
+    assert key in keys.application.outcomes.rejected_reads((key,))
+    (decision,) = unit_plans.decisions(
+        keys, program.plan, verification.Verify()
+    )
+    assert decision.result == verification.Unproven()
+
+
+def test_an_unfinished_scan_keeps_an_independent_audited_pass(
+    tmp_path: Path,
+) -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile) | FrozenOrderedDict[
+        str, verification.Request
+    ]((("another", unit_plans.file_scan(keys)),))
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    (key,) = program.plan.keys()
+    driver = _driver(
+        requests=requests,
+        audit=_prepared_audit(
+            keys, program, folder=tmp_path, result=CaseResult.PASSED
+        ),
+    )
+
+    def incomplete(
+        state: _Events,
+        selection: execution.Selection[str],
+        /,
+    ) -> Reply[_Events]:
+        if selection.name == "another":
+            declined = execution.Completion(
+                scope=verification.ScopeName("."), outcome=None
+            )
+            return Reply(state=state, completed=FrozenList((declined,)))
+        return driver.execute(state, selection)
+
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        driver=replace(driver, execute=incomplete),
+    )
+    assert done.coverage is None
+    assert key in done.written
+    (decision,) = unit_plans.decisions(
+        keys, program.plan, verification.Verify()
+    )
+    assert decision.result == Passed()

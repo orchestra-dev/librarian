@@ -1,8 +1,9 @@
 from enum import Enum, auto
+from itertools import pairwise
 from typing import final
 lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, FrozenOrderedSet, duplicates
+from std.collections import FrozenList, duplicates
 from std.record import record
 
 from librarian.core.digests import content_digest
@@ -25,7 +26,7 @@ class Coverage:
     def valid(self) -> bool:
         return all(
             all(values)
-            and values == FrozenList(sorted(FrozenOrderedSet(values)))
+            and all(left < right for left, right in pairwise(values))
             for values in (self.executions, self.bindings)
         )
 

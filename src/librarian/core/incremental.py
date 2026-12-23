@@ -167,8 +167,11 @@ def analysis_identity(
     environment: AnalysisEnvironment,
 ) -> AnalysisIdentity | None:
     encoded = PLAN.render(plan)
-    if isinstance(encoded, Err):
-        return None
+    match encoded:
+        case Err():
+            return None
+        case _:
+            pass
     included = FrozenOrderedSet[str](plan.python_files)
     context = chunks_digest(
         part
@@ -198,16 +201,16 @@ def analysis_identity(
         )
         for part in source_chunks(name, data=data)
     )
-    exact = chunks_digest(
-        chain(
-            source_chunks("context", data=context.encode()),
-            (
-                part
-                for path in plan.python_files
-                for part in source_chunks(path, data=taken.sources.get(path))
-            ),
-        )
+    context_chunks = source_chunks("context", data=context.encode())
+    combined_source_chunks = chain(
+        context_chunks,
+        (
+            part
+            for path in plan.python_files
+            for part in source_chunks(path, data=taken.sources.get(path))
+        ),
     )
+    exact = chunks_digest(combined_source_chunks)
     return AnalysisIdentity(context=context, exact=exact)
 
 
@@ -279,13 +282,13 @@ def revision(
 
 
 def _changed(
-    path: str,
+    path_text: str,
     *,
     taken: BuildSources,
     known: OrderedMapping[str, SnapshotRef],
 ) -> bool:
-    before = known.get(path)
-    source = taken.sources.get(path)
+    before = known.get(path_text)
+    source = taken.sources.get(path_text)
     return (
         before is not None
         and source is not None
@@ -410,15 +413,14 @@ def updated_meta(
     files: OrderedSequence[PythonSourcePath],
 ) -> IndexMeta[IndexFile]:
     changed = FrozenOrderedDict(_sources(files, taken=taken))
+    updated = FrozenList(
+        snapshot(each.path, source=source)
+        if (source := changed.get(str(each.path))) is not None
+        else each
+        for each in recorded.files
+    )
     return replace(
-        recorded.with_files(
-            FrozenList(
-                snapshot(each.path, source=source)
-                if (source := changed.get(str(each.path))) is not None
-                else each
-                for each in recorded.files
-            )
-        ),
+        recorded.with_files(updated),
         commit=taken.commit,
         data=content_digest(data),
     )

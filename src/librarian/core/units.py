@@ -116,10 +116,16 @@ class Check:
     execution: ExecutionProfile | None = None
 
     def profile_files(self) -> Iterator[RepoPath]:
-        if isinstance(self.execution, RunnerProfile):
-            yield from self.execution.files()
-        if isinstance(self.reach, Composed):
-            yield from self.reach.by.profile_files()
+        match self.execution:
+            case RunnerProfile():
+                yield from self.execution.files()
+            case _:
+                pass
+        match self.reach:
+            case Composed():
+                yield from self.reach.by.profile_files()
+            case _:
+                pass
 
 
 @final

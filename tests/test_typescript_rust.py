@@ -50,14 +50,14 @@ pub fn total(items: &[Item]) -> f64 {
 
 
 def kinds(
-    path: str,
+    path_text: str,
     old: str,
     new: str,
 ) -> OrderedMapping[SymbolId, type[Change]]:
     return FrozenOrderedDict(
         (c.symbol_id, type(c))
         for c in proposed(
-            repo_path(path), old=old.encode(), new=new.encode()
+            repo_path(path_text), old=old.encode(), new=new.encode()
         ).changes
     )
 
@@ -74,22 +74,23 @@ def test_ts_symbols() -> None:
         symbol("app.ts::Item"),
         symbol("app.ts::Id"),
     )) <= FrozenOrderedSet(syms)
-    assert isinstance(entry(syms, symbol("app.ts::Item")), Contract)
-    assert scope_of(entry(syms, symbol("app.ts::Invoice.amount"))) == symbol(
-        "app.ts::Invoice"
-    )
+    item_syms = entry(syms, symbol("app.ts::Item"))
+    assert isinstance(item_syms, Contract)
+    input_item_syms = entry(syms, symbol("app.ts::Invoice.amount"))
+    assert scope_of(input_item_syms) == symbol("app.ts::Invoice")
 
 
 @pytest.mark.parametrize(
-    "path", FrozenList(("app.tsx", "app.js", "app.jsx", "app.mts"))
+    "path_text", FrozenList(("app.tsx", "app.js", "app.jsx", "app.mts"))
 )
-def test_ts_family_extensions(path: str) -> None:
-    assert spec_for(path) is not None
+def test_ts_family_extensions(path_text: str) -> None:
+    assert spec_for(path_text) is not None
     src = sample("data/web/family.ts")
+    extracted = extract(repo_path(path_text), source=src.encode())
     assert FrozenOrderedSet((
-        symbol(f"{path}::f"),
-        symbol(f"{path}::g"),
-    )) <= FrozenOrderedSet(extract(repo_path(path), source=src.encode()))
+        symbol(f"{path_text}::f"),
+        symbol(f"{path_text}::g"),
+    )) <= FrozenOrderedSet(extracted)
 
 
 def test_ts_arrow_function_body_vs_signature() -> None:
@@ -133,7 +134,8 @@ def test_ts_interface_edit_is_a_contract_change() -> None:
 
 
 def test_ts_references() -> None:
-    refs = references(source_of("app.ts", source=TS.encode()))
+    source = source_of("app.ts", source=TS.encode())
+    refs = references(source)
     assert "total" in entry(refs, symbol("app.ts::Invoice.amount"))
     assert "Invoice" in entry(refs, symbol("app.ts::Invoice.of"))
     assert "save" in entry(refs, symbol("app.ts::Invoice.onClick"))
@@ -154,10 +156,10 @@ def test_rust_symbols() -> None:
         symbol("lib.rs::Priced.twice"),
         symbol("lib.rs::total"),
     )) <= FrozenOrderedSet(syms)
-    assert isinstance(entry(syms, symbol("lib.rs::Invoice")), Contract)
-    assert scope_of(entry(syms, symbol("lib.rs::Invoice.amount"))) == symbol(
-        "lib.rs::impl Invoice"
-    )
+    item_syms = entry(syms, symbol("lib.rs::Invoice"))
+    assert isinstance(item_syms, Contract)
+    input_item_syms = entry(syms, symbol("lib.rs::Invoice.amount"))
+    assert scope_of(input_item_syms) == symbol("lib.rs::impl Invoice")
 
 
 def test_rust_struct_field_is_a_contract_change() -> None:
@@ -207,7 +209,8 @@ def test_rust_trait_impl_method() -> None:
 
 
 def test_rust_references_are_attributed_by_column() -> None:
-    refs = references(source_of("lib.rs", source=RS.encode()))
+    source = source_of("lib.rs", source=RS.encode())
+    refs = references(source)
     assert entry(refs, symbol("lib.rs::Priced.twice")) == FrozenOrderedSet((
         "price",
     ))

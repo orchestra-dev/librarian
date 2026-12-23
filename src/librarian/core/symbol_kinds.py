@@ -19,7 +19,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import FrozenOrderedSet, OrderedSet
-from std.record import record
+from std.record import record, stateful
 
 from librarian.core.python_bindings import (
     Binding,
@@ -118,17 +118,11 @@ class Evaluation(Enum):
 
 
 @final
-class SymbolKinds:
-    def __init__(self, source: ModuleSource, *, read: ReadModule) -> None:
-        self._index = indexed(source)
-        self._external = cache(partial(_resolved_module, read=read))
+@stateful
+class _Bindings:
+    owner: SymbolKinds
 
-    def _module(self, name: str) -> ModuleBindings | None:
-        if name == self._index.source.module:
-            return self._index
-        return self._external(name)
-
-    def _binding(
+    def binding(
         self,
         name: str,
         frame: Frame,
@@ -140,8 +134,9 @@ class SymbolKinds:
         names = index.names(frame)
         named = names.get(name, ())
         starred = names.get("*", ())
+        available = _available(chain(named, starred), at=at)
         for declaration in sorted(
-            _available(chain(named, starred), at=at),
+            available,
             key=_position,
             reverse=True,
         ):
@@ -155,8 +150,12 @@ class SymbolKinds:
                 declaration.binding, name, seen=seen
             ):
                 return _Found(value=resolved)
-        if named and not isinstance(frame.owner, (ClassDef, Module)):
-            return _Found(value=None)
+        match frame.owner:
+            case ClassDef() | Module():
+                pass
+            case _:
+                if named:
+                    return _Found(value=None)
         return None
 
     def _from_star(
@@ -168,23 +167,23 @@ class SymbolKinds:
     ) -> Resolved | None:
         match binding:
             case Imported(module=module):
-                index = self._module(module)
+                index = self.owner.module(module)
                 if index is not None and index.exports(name):
-                    return self._imported(
+                    return self.imported(
                         Imported(module=module, name=name), seen=seen
                     )
             case _:
                 return None
         return None
 
-    def _imported(self, target: Imported, *, seen: Visited) -> Resolved | None:
+    def imported(self, target: Imported, *, seen: Visited) -> Resolved | None:
         if not target.name:
             return target
         if target in seen:
             return None
         visited = seen | FrozenOrderedSet((target,))
-        if (index := self._module(target.module)) and (
-            found := self._binding(
+        if (index := self.owner.module(target.module)) and (
+            found := self.binding(
                 target.name, index.root, index=index, at=None, seen=visited
             )
         ):
@@ -192,7 +191,7 @@ class SymbolKinds:
         child = f"{target.module}.{target.name}"
         return (
             Imported(module=ModuleName(child))
-            if self._module(child) is not None
+            if self.owner.module(child) is not None
             else None
         )
 
@@ -206,7 +205,7 @@ class SymbolKinds:
     ) -> Resolved | None:
         match binding:
             case Imported():
-                return self._imported(binding, seen=seen)
+                return self.imported(binding, seen=seen)
             case Defined(node=ClassDef() as node):
                 return self._class(binding.fact, node, index=index, seen=seen)
             case Defined():
@@ -226,14 +225,17 @@ class SymbolKinds:
         if fact in seen:
             return fact
         visited = seen | FrozenOrderedSet((fact,))
-        if isinstance(binding.value, Call):
-            maker = self._expression(
-                binding.value.func, frame, index=index, seen=visited
-            )
-            if _contains(maker, TYPE_FACTORIES):
-                return replace(fact, kind=SymbolKind.TYPE_PARAMETER)
+        match binding.value:
+            case Call():
+                maker = self.owner.expression(
+                    binding.value.func, frame, index=index, seen=visited
+                )
+                if _contains(maker, TYPE_FACTORIES):
+                    return replace(fact, kind=SymbolKind.TYPE_PARAMETER)
+            case _:
+                pass
         if binding.annotation is not None:
-            annotation = self._expression(
+            annotation = self.owner.expression(
                 binding.annotation, frame, index=index, seen=visited
             )
             if _contains(annotation, TYPE_ALIAS_FORMS):
@@ -254,11 +256,10 @@ class SymbolKinds:
             case ClassBody() as body if self._inherits_enum(
                 fact, body, index=index, seen=seen
             ):
+                names = FrozenOrderedSet(_enum_names(index, body))
                 return replace(
                     fact,
-                    enumeration=EnumMembers(
-                        names=FrozenOrderedSet(_enum_names(index, body))
-                    ),
+                    enumeration=EnumMembers(names=names),
                 )
             case _:
                 return fact
@@ -290,8 +291,24 @@ class SymbolKinds:
         index: ModuleBindings,
         seen: Visited,
     ) -> bool:
-        base = self._expression(node, frame, index=index, seen=seen)
+        base = self.owner.expression(node, frame, index=index, seen=seen)
         return isinstance(base, SymbolFact) and base.enum_members is not None
+
+
+@final
+class SymbolKinds:
+    @property
+    def _bindings(self) -> _Bindings:
+        return _Bindings(owner=self)
+
+    def __init__(self, source: ModuleSource, *, read: ReadModule) -> None:
+        self._index = indexed(source)
+        self._external = cache(partial(_resolved_module, read=read))
+
+    def module(self, name: str) -> ModuleBindings | None:
+        if name == self._index.source.module:
+            return self._index
+        return self._external(name)
 
     def _lexical(
         self,
@@ -302,7 +319,9 @@ class SymbolKinds:
         at: Point | None,
         seen: Visited,
     ) -> _Found | None:
-        if found := self._binding(name, frame, index=index, at=at, seen=seen):
+        if found := self._bindings.binding(
+            name, frame, index=index, at=at, seen=seen
+        ):
             return found
         if frame.parent is None:
             return None
@@ -334,7 +353,7 @@ class SymbolKinds:
             node.id, frame, index=index, at=at, seen=seen
         ):
             return found.value
-        return self._imported(
+        return self._bindings.imported(
             Imported(module=ModuleName("builtins"), name=node.id), seen=seen
         )
 
@@ -347,7 +366,7 @@ class SymbolKinds:
         seen: Visited,
         at: Point | None,
     ) -> Resolved | None:
-        here = self._binding(
+        here = self._bindings.binding(
             node.id, directive.frame, index=index, at=at, seen=seen
         )
         if here is not None and here.value is not None:
@@ -372,10 +391,10 @@ class SymbolKinds:
         *,
         seen: Visited,
     ) -> Resolved | None:
-        if index := self._module(owner.module):
+        if index := self.module(owner.module):
             body = index.classes.get((owner.line, owner.column))
             if body is not None and (
-                found := self._binding(
+                found := self._bindings.binding(
                     name, body.frame, index=index, at=None, seen=seen
                 )
             ):
@@ -391,7 +410,7 @@ class SymbolKinds:
     ) -> Resolved | None:
         match owner:
             case Imported(module=parent):
-                return self._imported(
+                return self._bindings.imported(
                     Imported(module=parent, name=name), seen=seen
                 )
             case SymbolFact():
@@ -401,7 +420,7 @@ class SymbolKinds:
             case _:
                 assert_never(owner)
 
-    def _expression(
+    def expression(
         self,
         node: expr,
         frame: Frame,
@@ -416,7 +435,7 @@ class SymbolKinds:
                     node, frame, index=index, seen=seen, deferred=deferred
                 )
             case Attribute(value=value, attr=name):
-                owner = self._expression(
+                owner = self.expression(
                     value, frame, index=index, seen=seen, deferred=deferred
                 )
                 return self._attribute(owner, name, seen=seen)
@@ -429,27 +448,31 @@ class SymbolKinds:
         *,
         module: str | None = None,
     ) -> SymbolFact | None:
-        index = self._module(module) if module is not None else self._index
+        index = self.module(module) if module is not None else self._index
         if index is not None and (use := index.uses.get(site(node))):
-            resolved = self._expression(
+            resolved = self.expression(
                 use.node, use.frame, index=index, seen=FrozenOrderedSet()
             )
             return resolved if isinstance(resolved, SymbolFact) else None
         return None
 
     def declared(self, node: Located) -> SymbolFact | None:
-        declaration = self._index.definitions.get(point(node))
-        if declaration is not None and isinstance(declaration.binding, Defined):
-            return declaration.binding.fact
+        match self._index.definitions.get(point(node)):
+            case Declaration(binding=Defined(fact=fact)):
+                return fact
+            case _:
+                pass
         return None
 
     def definition(self, fact: SymbolFact) -> Defined | None:
-        index = self._module(fact.module)
+        index = self.module(fact.module)
         if index is None or index.source.file != fact.file:
             return None
-        declaration = index.definitions.get((fact.line, fact.column))
-        if declaration is not None and isinstance(declaration.binding, Defined):
-            return declaration.binding
+        match index.definitions.get((fact.line, fact.column)):
+            case Declaration(binding=Defined() as binding):
+                return binding
+            case _:
+                pass
         return None
 
     def resolve_annotation(
@@ -458,19 +481,21 @@ class SymbolKinds:
         *,
         owner: SymbolFact,
     ) -> SymbolFact | None:
-        index = self._module(owner.module)
+        index = self.module(owner.module)
         if index is None or index.source.file != owner.file:
             return None
         declaration = index.definitions.get((owner.line, owner.column))
-        if declaration is None or not isinstance(declaration.binding, Defined):
-            return None
-        defining = declaration.binding.node
+        match declaration:
+            case Declaration(binding=Defined(node=defining)):
+                pass
+            case _:
+                return None
         frame = (
             declaration.frame.child(defining, name=declaration.name)
             if isinstance(defining, ClassDef | TypeAlias)
             else declaration.frame
         )
-        resolved = self._expression(
+        resolved = self.expression(
             node,
             frame,
             index=index,
@@ -480,7 +505,7 @@ class SymbolKinds:
         return resolved if isinstance(resolved, SymbolFact) else None
 
     def bound(self, name: str) -> SymbolFact | None:
-        found = self._binding(
+        found = self._bindings.binding(
             name,
             self._index.root,
             index=self._index,

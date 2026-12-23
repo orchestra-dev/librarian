@@ -64,10 +64,10 @@ def occ(
     return span + field_bytes(2, symbol.encode()) + roles
 
 
-def doc(path: str, *occurrences: bytes) -> bytes:
+def doc(file_name: str, *occurrences: bytes) -> bytes:
     return field_bytes(
         2,
-        field_bytes(1, path.encode())
+        field_bytes(1, file_name.encode())
         + b"".join(field_bytes(2, o) for o in occurrences),
     )
 
@@ -95,42 +95,44 @@ def total(x):
 
 
 def billing_index(*, encoding: RangeEncoding = RangeEncoding.NUMERIC) -> bytes:
+    document = doc(
+        "billing.py",
+        occ(
+            TOTAL,
+            Range(line=5, start=4, end=9),
+            role=OccurrenceRole.DEFINITION,
+            encoding=encoding,
+        ),
+        occ(
+            INVOICE,
+            Range(line=9, start=6, end=13),
+            role=OccurrenceRole.DEFINITION,
+            encoding=encoding,
+        ),
+        occ(
+            AMOUNT,
+            Range(line=14, start=8, end=14),
+            role=OccurrenceRole.DEFINITION,
+            encoding=encoding,
+        ),
+        occ(TOTAL, Range(line=15, start=15, end=20), encoding=encoding),
+        occ(AMOUNT, Range(line=19, start=20, end=26), encoding=encoding),
+        occ("local 0", Range(line=6, start=15, end=16), encoding=encoding),
+    )
+    parsed_document = doc(
+        "caller.py",
+        occ(TOTAL, Range(line=0, start=21, end=26), encoding=encoding),
+        occ(TOTAL, Range(line=4, start=11, end=12), encoding=encoding),
+        occ(
+            "py . shop caller/total().",
+            Range(line=7, start=4, end=9),
+            role=OccurrenceRole.DEFINITION,
+            encoding=encoding,
+        ),
+    )
     return index(
-        doc(
-            "billing.py",
-            occ(
-                TOTAL,
-                Range(line=5, start=4, end=9),
-                role=OccurrenceRole.DEFINITION,
-                encoding=encoding,
-            ),
-            occ(
-                INVOICE,
-                Range(line=9, start=6, end=13),
-                role=OccurrenceRole.DEFINITION,
-                encoding=encoding,
-            ),
-            occ(
-                AMOUNT,
-                Range(line=14, start=8, end=14),
-                role=OccurrenceRole.DEFINITION,
-                encoding=encoding,
-            ),
-            occ(TOTAL, Range(line=15, start=15, end=20), encoding=encoding),
-            occ(AMOUNT, Range(line=19, start=20, end=26), encoding=encoding),
-            occ("local 0", Range(line=6, start=15, end=16), encoding=encoding),
-        ),
-        doc(
-            "caller.py",
-            occ(TOTAL, Range(line=0, start=21, end=26), encoding=encoding),
-            occ(TOTAL, Range(line=4, start=11, end=12), encoding=encoding),
-            occ(
-                "py . shop caller/total().",
-                Range(line=7, start=4, end=9),
-                role=OccurrenceRole.DEFINITION,
-                encoding=encoding,
-            ),
-        ),
+        document,
+        parsed_document,
     )
 
 

@@ -28,7 +28,8 @@ from librarian.shell.infrastructure.index import (
     DependencyIndexes,
     IndexFiles,
 )
-from tests.fakes import EMPTY_INDEX, CallLog, call
+from tests.calls import CallLog, call
+from tests.indexer import EMPTY_INDEX
 from tests.support import repo_path
 
 BUILT: Final[IndexMeta] = IndexMeta(
@@ -56,11 +57,13 @@ def test_a_missing_planned_source_does_not_match_an_empty_module() -> None:
 def test_import_order_changes_the_analysis_context_and_retained_index() -> None:
     taken = BuildSources(commit=None, sources=FrozenOrderedDict())
     roots = FrozenList((repo_path("app"), repo_path("vendor")))
+    input_detected = detected(FrozenList(("test_app.py",)), project="app")
     plan = replace(
-        detected(FrozenList(("test_app.py",)), project="app"),
+        input_detected,
         python_roots=roots,
     )
-    reordered = replace(plan, python_roots=FrozenList(reversed(roots)))
+    python_roots = FrozenList(reversed(roots))
+    reordered = replace(plan, python_roots=python_roots)
     first = analysis_identity(plan, taken=taken, environment=ENVIRONMENT)
     second = analysis_identity(reordered, taken=taken, environment=ENVIRONMENT)
     assert first is not None

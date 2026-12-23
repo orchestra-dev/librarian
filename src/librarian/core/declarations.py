@@ -40,12 +40,15 @@ def product_inputs(
     files: Iterable[RepoPath],
 ) -> Iterator[RepoPath]:
     yield path
-    if isinstance(tree.nodes.get(path), Directory):
-        yield from (
-            file
-            for file in files
-            if file.parts[: len(path.parts)] == path.parts
-        )
+    match tree.nodes.get(path):
+        case Directory():
+            yield from (
+                file
+                for file in files
+                if file.parts[: len(path.parts)] == path.parts
+            )
+        case _:
+            pass
 
 
 class Limit(StrEnum):

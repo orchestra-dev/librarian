@@ -24,7 +24,6 @@ from std.schema import Malformed
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
     PYTEST_CONFIGS,
-    UNCOLLECTED,
     CollectionGlob,
     CollectionSettings,
     Miscollected,
@@ -467,11 +466,15 @@ def _requires(
 def _package_requires(package: LockPackage) -> Iterator[Requires]:
     name = distribution_name(package.get("name", ""))
     groups = package.get("dev-dependencies", EMPTY)
+    requires = _requires(
+        name, extra=None, dependencies=package.get("dependencies", ())
+    )
+    input_requires = _requires(
+        name, extra=None, dependencies=groups.get(DEFAULT_GROUP, ())
+    )
     return chain(
-        _requires(
-            name, extra=None, dependencies=package.get("dependencies", ())
-        ),
-        _requires(name, extra=None, dependencies=groups.get(DEFAULT_GROUP, ())),
+        requires,
+        input_requires,
         *(
             _requires(name, extra=extra, dependencies=dependencies)
             for extra, dependencies in package.get(
@@ -689,24 +692,42 @@ def _read(
 ) -> tuple[SymbolId, FrozenOrderedSet[RepoPath | SymbolId]] | Misdeclared:
     symbol = _symbol(text)
     found = _valid(map(_target, targets))
-    if isinstance(symbol, Misdeclared):
-        return symbol
-    if isinstance(found, Misdeclared):
-        return found
+    match symbol:
+        case Misdeclared():
+            return symbol
+        case _:
+            pass
+    match found:
+        case Misdeclared():
+            return found
+        case _:
+            pass
     return symbol, FrozenOrderedSet(found)
 
 
 def _declarations(tools: DeclaringTools) -> Declarations | Misdeclared:
     tool = tools.get("librarian", LibrarianTool())
-    data = _valid(map(_path, tool.get("data", ())))
-    reads = _valid(starmap(_read, tool.get("reads", EMPTY).items()))
-    always = _valid(map(_symbol, tool.get("always", ())))
-    if isinstance(data, Misdeclared):
-        return data
-    if isinstance(reads, Misdeclared):
-        return reads
-    if isinstance(always, Misdeclared):
-        return always
+    mapped_path = map(_path, tool.get("data", ()))
+    data = _valid(mapped_path)
+    input_starmap = starmap(_read, tool.get("reads", EMPTY).items())
+    reads = _valid(input_starmap)
+    mapped_symbol = map(_symbol, tool.get("always", ()))
+    always = _valid(mapped_symbol)
+    match data:
+        case Misdeclared():
+            return data
+        case _:
+            pass
+    match reads:
+        case Misdeclared():
+            return reads
+        case _:
+            pass
+    match always:
+        case Misdeclared():
+            return always
+        case _:
+            pass
     return Declarations(
         data=FrozenOrderedSet(data),
         reads=FrozenOrderedDict(reads),
@@ -736,14 +757,17 @@ def _product(name: str, entry: ProductTable) -> Product | Misdeclared:
         for manifest, settings in entry.verifies.items()
         for key in settings
     )
-    if isinstance(artifact, Misdeclared):
-        return artifact
-    if isinstance(inputs, Misdeclared):
-        return inputs
-    if isinstance(consumers, Misdeclared):
-        return consumers
-    if isinstance(verifies, Misdeclared):
-        return verifies
+    match artifact, inputs, consumers, verifies:
+        case Misdeclared() as error, _, _, _:
+            return error
+        case _, Misdeclared() as error, _, _:
+            return error
+        case _, _, Misdeclared() as error, _:
+            return error
+        case _, _, _, Misdeclared() as error:
+            return error
+        case _:
+            pass
     if not entry.command:
         return Misdeclared(entry=name, reason="no producer command")
     return Product(
@@ -761,7 +785,8 @@ def _product(name: str, entry: ProductTable) -> Product | Misdeclared:
 def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
     match decoded := validated(value, FrozenOrderedDict[str, ProductTable]):
         case Ok(products):
-            found = _valid(starmap(_product, products.items()))
+            input_starmap = starmap(_product, products.items())
+            found = _valid(input_starmap)
             return (
                 replace(found, section=PRODUCTS_SECTION)
                 if isinstance(found, Misdeclared)
@@ -780,7 +805,8 @@ def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
 def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
     match checked := validated(value or EMPTY, Declaring):
         case Ok(declaring):
-            return _declarations(declaring.get("tool", DeclaringTools()))
+            found = declaring.get("tool", DeclaringTools())
+            return _declarations(found)
         case Err(malformed):
             return Misdeclared(entry="tool.librarian", reason=malformed.message)
         case _:
@@ -870,19 +896,25 @@ def _collection(
         (each for each in roots if isinstance(each, Miscollected)), None
     ):
         return wrong
+    words = _words(
+        tool.get("python_files"),
+        default=default.files,
+    )
+    mapped_collection_glob = map(
+        CollectionGlob,
+        words,
+    )
+    input_words = _words(tool.get("testpaths"), default=())
+    mapped_glob = map(
+        _glob,
+        input_words,
+    )
+    input_mapped_glob = map(_glob, _option(options, flag=IGNORE_GLOB))
     return CollectionSettings(
         pythonpath=FrozenList(
             each for each in roots if isinstance(each, RepoPath)
         ),
-        files=FrozenList(
-            map(
-                CollectionGlob,
-                _words(
-                    tool.get("python_files"),
-                    default=default.files,
-                ),
-            )
-        ),
+        files=FrozenList(mapped_collection_glob),
         classes=_words(
             tool.get("python_classes"),
             default=default.classes,
@@ -891,24 +923,17 @@ def _collection(
             tool.get("python_functions"),
             default=default.functions,
         ),
-        paths=FrozenList(
-            map(
-                _glob,
-                _words(tool.get("testpaths"), default=()),
-            )
-        ),
+        paths=FrozenList(mapped_glob),
         skipped=_words(
             tool.get("norecursedirs"),
             default=default.skipped,
         ),
         ignored=FrozenOrderedSet(
             found
-            for each in _option(options, flag=IGNORE)
-            if isinstance(found := parse_path(normalized(each)), RepoPath)
+            for each in map(normalized, _option(options, flag=IGNORE))
+            if isinstance(found := parse_path(each), RepoPath)
         ),
-        ignored_globs=FrozenList(
-            map(_glob, _option(options, flag=IGNORE_GLOB))
-        ),
+        ignored_globs=FrozenList(input_mapped_glob),
     )
 
 
@@ -918,8 +943,11 @@ def _settings(
     location: _Location,
 ) -> CollectionSettings | Miscollected:
     collected = _collection(tool, location=location)
-    if isinstance(collected, Err):
-        return Miscollected(reason=str(collected.error))
+    match collected:
+        case Err():
+            return Miscollected(reason=str(collected.error))
+        case _:
+            pass
     return collected.value
 
 
@@ -969,13 +997,17 @@ def _ini_collection(
     location: _Location,
 ) -> CollectionSettings | Miscollected | None:
     parsed = _ini(path, text=text)
-    if isinstance(parsed, Err):
-        return Miscollected(reason=str(parsed.error))
+    match parsed:
+        case Err():
+            return Miscollected(reason=str(parsed.error))
+        case _:
+            pass
     sections = parsed.value.sections
     section = "tool:pytest" if path.name == "setup.cfg" else "pytest"
     options = sections.get(section)
     if options is not None:
-        return _table(FrozenOrderedDict(options.items()), location=location)
+        entries_items = FrozenOrderedDict(options.items())
+        return _table(entries_items, location=location)
     if path.name == "setup.cfg" and "pytest" in sections:
         return Miscollected(reason=f"{path} requires [tool:pytest]")
     return DEFAULT_COLLECTION if path.name in DEDICATED_INI else None
@@ -986,10 +1018,13 @@ def _native_table(
     *,
     location: _Location,
 ) -> CollectionSettings | Miscollected:
-    if isinstance(value.get("pythonpath"), str):
-        return Miscollected(
-            reason="Native TOML pythonpath requires a list of paths"
-        )
+    match value.get("pythonpath"):
+        case str():
+            return Miscollected(
+                reason="Native TOML pythonpath requires a list of paths"
+            )
+        case _:
+            pass
     return _table(FrozenOrderedDict.of(value), location=location)
 
 
@@ -999,8 +1034,11 @@ def _table(
     location: _Location,
 ) -> CollectionSettings | Miscollected:
     result = validated(value, PytestOptions)
-    if isinstance(result, Err):
-        return Miscollected(reason=result.error.message)
+    match result:
+        case Err():
+            return Miscollected(reason=result.error.message)
+        case _:
+            pass
     return _settings(result.value, location=location)
 
 
@@ -1041,7 +1079,8 @@ class ConfigReads:
         if not missing:
             return
         read = contents or self._contents
-        found = read(FrozenList(map(str, missing)))
+        items = FrozenList(map(str, missing))
+        found = read(items)
         self._bytes |= FrozenOrderedDict(
             (path, found.get(str(path))) for path in missing
         )
@@ -1059,8 +1098,7 @@ class ConfigReads:
         paths = FrozenOrderedSet(
             path
             for path in configs
-            if isinstance(path, RepoPath)
-            and classify(path).role not in UNCOLLECTED
+            if isinstance(path, RepoPath) and classify(path).role.collectable
         )
         self.load(paths)
         return _collection_settings(paths, reads=self)
@@ -1075,8 +1113,11 @@ class ConfigReads:
             FrozenList(path for path in self.tracked if path not in missing),
             project=project,
         )
-        if plan.python_files and isinstance(self.collection, PytestDiscovery):
-            return replace(plan, python_roots=self.collection.python_roots)
+        match self.collection:
+            case PytestDiscovery() if plan.python_files:
+                return replace(plan, python_roots=self.collection.python_roots)
+            case _:
+                pass
         return plan
 
     @cached_property
@@ -1144,8 +1185,11 @@ def _toml_collection(
     if path.name == "pyproject.toml":
         return read_collection(value, location=location)
     result = validated(value, CollectingTools)
-    if isinstance(result, Err):
-        return Miscollected(reason=result.error.message)
+    match result:
+        case Err():
+            return Miscollected(reason=result.error.message)
+        case _:
+            pass
     tables = result.value
     pytest = tables.get("pytest")
     if pytest is not None:
@@ -1211,7 +1255,7 @@ def collection_ignores(
     conftests = FrozenList(
         file.path
         for file in files
-        if file.path.name in CONFTESTS and file.role not in UNCOLLECTED
+        if file.path.name in CONFTESTS and file.role.collectable
     )
     reads.load(conftests)
     ignores = FrozenList(

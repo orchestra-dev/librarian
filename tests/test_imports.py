@@ -19,7 +19,8 @@ from librarian.core.languages import parser_for
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
-from tests.support import manifest_of, repo_path, sample, source_of, symbol
+from tests.manifests import manifest_of
+from tests.support import repo_path, sample, source_of, symbol
 
 FILES: Final = (
     "pkg/src/pkg/__init__.py",
@@ -68,9 +69,11 @@ WORKSPACE: Final = FrozenOrderedDict((
 ))
 
 
-def _reach(path: str, source: str) -> OrderedSet[str]:
+def _reach(path_text: str, source: str) -> OrderedSet[str]:
+    parsed_source = source_of(path_text, source=source.encode())
+    imports = imported_paths(parsed_source)
     found = resolved(
-        imported_paths(source_of(path, source=source.encode())),
+        imports,
         files=FILES,
         packages=NO_PACKAGES,
     ).files
@@ -105,8 +108,10 @@ def test_a_package_directory_is_not_a_source_root() -> None:
 
 def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     files = ("web/a.ts", "web/b.ts", "web/lib/index.tsx", "c.ts")
+    source = source_of("web/a.ts", source=SCRIPT.encode())
+    imports = imported_paths(source)
     found = resolved(
-        imported_paths(source_of("web/a.ts", source=SCRIPT.encode())),
+        imports,
         files=files,
         packages=NO_PACKAGES,
     ).files
@@ -128,8 +133,10 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         "util/src/lib.rs",
         "util/src/e.rs",
     )
+    source = source_of("core/src/a/b.rs", source=RUST.encode())
+    imports = imported_paths(source)
     found = resolved(
-        imported_paths(source_of("core/src/a/b.rs", source=RUST.encode())),
+        imports,
         files=files,
         packages=NO_PACKAGES,
     ).files
@@ -151,9 +158,11 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
 
 def _workspace() -> PackageGraph:
     found = (manifest_of(path, text=text) for path, text in WORKSPACE.items())
+    items = FrozenList(map(repo_path, WORKSPACE))
+    tree = file_tree(items)
     match package_graph(
         FrozenList(manifest for manifest in found if manifest is not None),
-        tree=file_tree(FrozenList(map(repo_path, WORKSPACE))),
+        tree=tree,
     ):
         case PackageGraph() as packages:
             return packages
@@ -162,8 +171,10 @@ def _workspace() -> PackageGraph:
 
 
 def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
+    source = source_of(APP, source=APP_SOURCE.encode())
+    imports = imported_paths(source)
     found = resolved(
-        imported_paths(source_of(APP, source=APP_SOURCE.encode())),
+        imports,
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
     ).files
@@ -220,8 +231,10 @@ def test_alias() -> None:
 
 def test_aliased_module_imports_link_their_module_files() -> None:
     path = "pkg/tests/test_a.py"
+    source = source_of(path, source=ALIASED.encode())
+    parsed_imports = imported_paths(source)
     reach = resolved(
-        imported_paths(source_of(path, source=ALIASED.encode())),
+        parsed_imports,
         files=FILES,
         packages=NO_PACKAGES,
     ).files
@@ -298,11 +311,12 @@ fn plain() {}
 """
 
 
-def _users(path: str, source: str) -> OrderedMapping[str, ImportUsers]:
-    module = symbol(f"{path}::<toplevel>")
+def _users(path_text: str, source: str) -> OrderedMapping[str, ImportUsers]:
+    module = symbol(f"{path_text}::<toplevel>")
+    parsed = source_of(path_text, source=source.encode())
     return FrozenOrderedDict(
         (found.target, found.users)
-        for found in imported_paths(source_of(path, source=source.encode()))
+        for found in imported_paths(parsed)
         if found.owner == module
     )
 

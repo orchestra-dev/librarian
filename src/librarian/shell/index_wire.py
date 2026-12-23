@@ -257,8 +257,9 @@ class EncodedMeta:
             _encoded(item) if isinstance(item, Snapshot) else (item, None)
             for item in meta.files
         )
+        manifest = meta.with_files(FrozenList(ref for ref, _ in encoded))
         return cls(
-            manifest=meta.with_files(FrozenList(ref for ref, _ in encoded)),
+            manifest=manifest,
             additions=FrozenList(
                 node for _, node in encoded if node is not None
             ),

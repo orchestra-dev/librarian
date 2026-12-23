@@ -359,7 +359,7 @@ def shown(declared: DeclaredType) -> str:
     return " | ".join((
         *(ref.text for ref in declared.members),
         *(
-            f"{each.form.text}[{', '.join(filter(None, map(shown, each.arguments)))}]"
+            f"{each.form.text}[{', '.join(text for part in each.arguments if (text := shown(part)))}]"
             for each in declared.elements
         ),
     ))
@@ -661,9 +661,9 @@ def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
     )
 
 
-def document_of(path: str, *occurrences: Occurrence) -> Document:
+def document_of(file_name: str, *occurrences: Occurrence) -> Document:
     return Document(
-        relative_path=ScipPath(path),
+        relative_path=ScipPath(file_name),
         occurrences=FrozenList(occurrences),
         implementations=FrozenList(),
     )
@@ -816,17 +816,16 @@ def test_a_local_name_takes_the_type_declared_in_its_own_file() -> None:
     found = declaring(
         Declared(name=ITEMS, declared=naming(TypeRef(name=ELEMENT, text="T")))
     )
-    files = FrozenList(
-        names_of(
-            document_of(
-                path,
-                occurrence_at(ITEMS, "local 0", 1),
-                occurrence_at(ELEMENT, declared, 0),
-                occurrence_at(ITERABLE, "local 0", 0),
-            )
+    documents = (
+        document_of(
+            path,
+            occurrence_at(ITEMS, "local 0", 1),
+            occurrence_at(ELEMENT, declared, 0),
+            occurrence_at(ITERABLE, "local 0", 0),
         )
         for path, declared in (("a.py", HOOK), ("b.py", GATE))
     )
+    files = FrozenList(map(names_of, documents))
     types = declared_types(
         FrozenList((found, names) for names in files), classes=UNION_CLASSES
     )

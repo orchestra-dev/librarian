@@ -3,9 +3,14 @@ from time import monotonic
 from typing import final
 lazy from collections.abc import Generator
 
+from librarian.core.resync import IndexPolicy
 from librarian.core.sync import IndexRefresh
-from librarian.shell.application import IndexPolicy
-lazy from librarian.shell.application import KeyView, Librarian, Tree
+lazy from librarian.shell.application import (
+    KeyView,
+    Librarian,
+    SymbolGraph,
+    Tree,
+)
 lazy from librarian.shell.results import OutcomeStore
 
 
@@ -17,6 +22,10 @@ class MeasuredApplication:
         self.refresh_seconds = 0.0
         self.snapshot_seconds = 0.0
         self.index_refresh = IndexRefresh.UNCHANGED
+
+    @property
+    def graph(self) -> SymbolGraph:
+        return self.application.graph
 
     @property
     def outcomes(self) -> OutcomeStore:
@@ -45,13 +54,13 @@ class MeasuredApplication:
     @contextmanager
     def _indexing(self) -> Generator[None]:
         started = monotonic()
-        before = self.application.index.view().stamp
+        before = self.application.index.view().state.stamp
         try:
             yield
         finally:
             self.index_refresh = (
                 IndexRefresh.PERFORMED
-                if self.application.index.view().stamp != before
+                if self.application.index.view().state.stamp != before
                 else IndexRefresh.UNCHANGED
             )
             self.index_seconds = monotonic() - started

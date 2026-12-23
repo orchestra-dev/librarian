@@ -53,7 +53,8 @@ def test_a_cycle_shares_one_digest() -> None:
 
 def test_digests_do_not_depend_on_where_the_walk_starts() -> None:
     forward = _digested(BODIES)
-    backward = _digested(BODIES, starts=FrozenList(reversed(LINKS)))
+    starts = FrozenList(reversed(LINKS))
+    backward = _digested(BODIES, starts=starts)
     assert backward == forward
 
 
@@ -84,7 +85,8 @@ def test_a_chain_deeper_than_the_stack_digests_every_symbol() -> None:
         edges=chain,
         owns=FrozenOrderedDict((name, name) for name in chain),
     )
-    assert len(FrozenOrderedSet(found.values())) == DEEP
+    unique_values = FrozenOrderedSet(found.values())
+    assert len(unique_values) == DEEP
 
 
 def test_a_body_edit_reuses_the_untouched_branch_of_a_cycle() -> None:

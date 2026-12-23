@@ -11,8 +11,10 @@ from typing import Final, final
 import pytest
 from coverage import Coverage
 from std.collections import FrozenList, OrderedSequence
+from std.files import write
 from std.result import raised
 
+from librarian.shell.runtime import run
 from tools.measure.calls import CALL, CALLS, LINES, OPTION, PLUGIN, Call
 
 SOURCES: Final = FrozenList(("src", "tests"))
@@ -88,8 +90,9 @@ def _parent(frame: FrameType | None) -> FrameType | None:
 
 
 def _write(call: Call, *, into: Path) -> None:
-    with (into / f"{CALLS}{getpid()}.jsonl").open("ab") as calls:
-        _ = calls.write(raised(CALL.render(call)).encode() + b"\n")
+    destination = into / f"{CALLS}{getpid()}.jsonl"
+    line = raised(CALL.render(call)).encode() + b"\n"
+    _ = raised(line >> write(bytes, mode="append") >> destination > run)
 
 
 def _record(root: Path, *, into: Path) -> Recorder:

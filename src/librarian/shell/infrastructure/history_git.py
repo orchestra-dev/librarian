@@ -44,7 +44,8 @@ def _repository(path: Path) -> Repository:
 def _roots(tree: Tree | None) -> Roots:
     if tree is None:
         return EMPTY_ROOTS
-    return raised(ROOTS.parse((tree / "roots").peel(Blob).data.decode()))
+    parse = ROOTS.parse((tree / "roots").peel(Blob).data.decode())
+    return raised(parse)
 
 
 @final
@@ -54,7 +55,8 @@ class GitHistory:
 
     @classmethod
     def open(cls, path: Path) -> GitHistory:
-        return cls(repo=raised(_repository(path)))
+        repo = raised(_repository(path))
+        return cls(repo=repo)
 
     def _latest(self) -> Commit | None:
         ref = self.repo.references.get(LOG)
@@ -96,20 +98,23 @@ class GitHistory:
             else self.repo.TreeBuilder()
         )
         for item in objects:
-            tree.insert(
-                item.id, self.repo.create_blob(item.checked()), FileMode.BLOB
-            )
+            blob = self.repo.create_blob(item.checked())
+            tree.insert(item.id, blob, FileMode.BLOB)
+        result = raised(ROOTS.render(after))
+        input_blob = self.repo.create_blob(result)
         tree.insert(
             "roots",
-            self.repo.create_blob(raised(ROOTS.render(after))),
+            input_blob,
             FileMode.BLOB,
         )
         written = tree.write()
-        complete = self.repo.get(written)
-        if not isinstance(complete, Tree) or any(
-            change.target not in complete for change in changes
-        ):
-            raise HistoryError(reason="Missing history root")
+        match self.repo.get(written):
+            case Tree() as complete if all(
+                change.target in complete for change in changes
+            ):
+                pass
+            case _:
+                raise HistoryError(reason="Missing history root")
         return written
 
     def publish(
@@ -126,12 +131,21 @@ class GitHistory:
                 updates=updates,
                 objects=objects,
             )
-            saved = self.repo.create_commit(
-                None,
-                WRITER,
-                WRITER,
-                "Publish history",
-                tree,
-                [head.id] if head is not None else [],
-            )
+            saved = _publish_commit(self.repo, tree=tree, head=head)
             transaction.set_target(LOG, saved)
+
+
+def _publish_commit(
+    repository: Repository,
+    *,
+    tree: Oid,
+    head: Commit | None,
+) -> Oid:
+    return repository.create_commit(
+        None,
+        WRITER,
+        WRITER,
+        "Publish history",
+        tree,
+        [head.id] if head is not None else [],
+    )

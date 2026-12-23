@@ -1,14 +1,16 @@
-from asyncio import to_thread
-from contextlib import contextmanager
+import os
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum, auto
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
+from os import O_APPEND, O_CREAT, O_WRONLY, close
 from pathlib import Path
 from shutil import rmtree
 from typing import Final, final
 lazy from collections.abc import Generator
 lazy from os import stat_result
-lazy from typing import BinaryIO
 
+from std import blocking
 from std.effect import effect
 from std.files import (
     allocate_directory,
@@ -62,8 +64,8 @@ def ensure_parents(path: Path) -> None:
 async def directories_below(root: Path, target: Path) -> Ok[None]:
     relative = target.relative_to(root)
     for parent in reversed(relative.parents[:-1]):
-        await to_thread((root / parent).mkdir, exist_ok=True)
-    await to_thread(target.mkdir, exist_ok=True)
+        _ = await blocking.call(partial((root / parent).mkdir, exist_ok=True))
+    _ = await blocking.call(partial(target.mkdir, exist_ok=True))
     return Ok(None)
 
 
@@ -91,7 +93,9 @@ class Removal(Enum):
 
 @effect
 async def _removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
-    await to_thread(rmtree, path, ignore_errors=mode is Removal.BEST_EFFORT)
+    _ = await blocking.call(
+        partial(rmtree, path, ignore_errors=mode is Removal.BEST_EFFORT)
+    )
     return Ok(None)
 
 
@@ -112,28 +116,24 @@ def scratch_directory(
         remove_tree(folder, mode=Removal.BEST_EFFORT)
 
 
-@effect
-async def _opened_lock(lock: Path) -> Ok[BinaryIO]:
-    return Ok(await to_thread(lock.open, "ab"))
-
-
-def open_lock(lock: Path) -> BinaryIO:
-    return value(_opened_lock(lock) > run)
-
-
 @contextmanager
-def waiting(lock: Path) -> Generator[None]:
-    with open_lock(lock) as held:
-        flock(held, LOCK_EX)
-        yield
+def _locked(lock: Path, *, mode: int) -> Generator[int]:
+    opening = partial(os.open, lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
+    descriptor = value(blocking.call(opening) > run)
+    try:
+        value(blocking.call(partial(flock, descriptor, mode)) > run)
+        yield descriptor
+    finally:
+        value(blocking.call(partial(close, descriptor)) > run)
+
+
+def waiting(lock: Path) -> AbstractContextManager[int]:
+    return _locked(lock, mode=LOCK_EX)
 
 
 @contextmanager
 def available(lock: Path) -> Generator[bool]:
-    with open_lock(lock) as held:
-        yield isinstance(_try_lock(held), Ok)
-
-
-@catching(BlockingIOError)
-def _try_lock(held: BinaryIO) -> None:
-    flock(held, LOCK_EX | LOCK_NB)
+    with ExitStack() as stack:
+        acquire = _locked(lock, mode=LOCK_EX | LOCK_NB)
+        opened = catching(BlockingIOError)(stack.enter_context)(acquire)
+        yield isinstance(opened, Ok)

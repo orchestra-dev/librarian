@@ -1,3 +1,4 @@
+from enum import Enum
 from functools import reduce
 from pathlib import PurePath
 from typing import Final, NewType, final, override
@@ -184,3 +185,8 @@ def exit_code(decision: Decision) -> int:
 
 def report(decision: Decision) -> str:
     return "" if decision.allowed else f"{decision.message}\n"
+
+
+class Notification(Enum):
+    SEND = "send"
+    SKIP = "skip"

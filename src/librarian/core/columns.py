@@ -42,17 +42,15 @@ START: Final = Column(characters=0, utf16=0, utf8=0)
 type Columns = FrozenOrderedDict[int, FrozenList[Column]]
 
 
+def _line_columns(line: str) -> FrozenList[Column]:
+    matches = NON_ASCII.finditer(line)
+    return FrozenList(accumulate(matches, Column.after, initial=START))
+
+
 @catching(UnicodeDecodeError)
 def _columns(source: bytes) -> Columns:
     return FrozenOrderedDict(
-        (
-            number,
-            FrozenList(
-                accumulate(
-                    NON_ASCII.finditer(line), Column.after, initial=START
-                )
-            ),
-        )
+        (number, _line_columns(line))
         for number, line in enumerate(source.decode().split("\n"), 1)
         if not line.isascii()
     )

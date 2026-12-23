@@ -113,11 +113,11 @@ class Distribution:
 
 def distribution(samples: OrderedSequence[float]) -> Distribution:
     count = len(samples)
-    p95 = (
-        next(islice(sorted(samples), ceil(P95 * count) - 1, None))
-        if count >= TAIL_SAMPLES
-        else None
-    )
+    if count >= TAIL_SAMPLES:
+        ordered = sorted(samples)
+        p95 = next(islice(ordered, ceil(P95 * count) - 1, None))
+    else:
+        p95 = None
     return Distribution(count=count, median=median(samples), p95=p95)
 
 
@@ -237,10 +237,12 @@ def _findings(sample: Sample) -> Iterator[str]:
     for finding in findings(comparison):
         yield f"{label} {finding}"
     for unit in sample.units:
-        if isinstance(unit.key, Unkeyable):
-            yield f"{label} ran unkeyable {unit.unit}: {unit.key.reason}"
-        elif unit.decision is Decision.INVENTORY_CHANGED:
-            yield f"{label} ran {unit.unit} because the recorded cases did not match"
+        match unit.key:
+            case Unkeyable(reason=reason):
+                yield f"{label} ran unkeyable {unit.unit}: {reason}"
+            case _:
+                if unit.decision is Decision.INVENTORY_CHANGED:
+                    yield f"{label} ran {unit.unit} because the recorded cases did not match"
 
 
 def _slower_than_full(row: Summary) -> bool:

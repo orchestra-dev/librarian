@@ -137,16 +137,16 @@ def _bases(classes: Classes) -> OrderedMapping[str, FrozenList[str]]:
 
 def _changes(before: Scope, after: Scope) -> FrozenOrderedSet[str]:
     left, right = before.symbols, after.symbols
-    return FrozenOrderedSet(
-        chain(
-            _changed(left.classes.defined, right.classes.defined),
-            (module for module, _ in _changed(left.aliases, right.aliases)),
-            _changed(_bases(left.classes), _bases(right.classes)),
-            _changed(before.types.declared, after.types.declared),
-            _changed(before.types.returns, after.types.returns),
-            _changed(before.types.aliases, after.types.aliases),
-        )
+    change = _changed(_bases(left.classes), _bases(right.classes))
+    combined_changed = chain(
+        _changed(left.classes.defined, right.classes.defined),
+        (module for module, _ in _changed(left.aliases, right.aliases)),
+        change,
+        _changed(before.types.declared, after.types.declared),
+        _changed(before.types.returns, after.types.returns),
+        _changed(before.types.aliases, after.types.aliases),
     )
+    return FrozenOrderedSet(combined_changed)
 
 
 def _relations(
@@ -165,9 +165,8 @@ def _holding(
 ) -> FrozenOrderedSet[str]:
     if source.snapshot is None or not source.snapshot.dispatch.aliases:
         return FrozenOrderedSet()
-    return FrozenOrderedSet(
-        holders(FrozenList((source.dispatch(),)), classes=classes)
-    )
+    input_holders = holders(FrozenList((source.dispatch(),)), classes=classes)
+    return FrozenOrderedSet(input_holders)
 
 
 def _shared(symbols: OrderedMapping[str, Bindings]) -> Iterator[str]:
@@ -268,12 +267,12 @@ class Resolution:
 
 
 def in_path_order[T](
-    paths: OrderedSet[str],
+    path_names: OrderedSet[str],
     values: OrderedMapping[str, T],
 ) -> Iterator[tuple[str, T]]:
     return (
         (path, found)
-        for path in paths
+        for path in path_names
         if (found := values.get(path)) is not None
     )
 
@@ -283,11 +282,11 @@ def _held(
     *,
     edited: OrderedMapping[str, FrozenOrderedSet[str]],
 ) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet(
-        chain.from_iterable(
-            chain((fact.holding for fact in cached.values()), edited.values())
-        )
+    combined = chain(
+        (fact.holding for fact in cached.values()), edited.values()
     )
+    flattened = chain.from_iterable(combined)
+    return FrozenOrderedSet(flattened)
 
 
 @final
@@ -303,7 +302,7 @@ class SharedScope:
     @classmethod
     def of(
         cls,
-        paths: OrderedSet[str],
+        path_names: OrderedSet[str],
         *,
         previous: OrderedMapping[str, Facts],
         edited: OrderedMapping[str, Source],
@@ -311,15 +310,16 @@ class SharedScope:
         cached = FrozenOrderedDict(
             (path, fact)
             for path, fact in previous.items()
-            if path in paths and path not in edited
+            if path in path_names and path not in edited
         )
         defined = FrozenOrderedDict(
             (path, fact.symbols) for path, fact in cached.items()
         ) | FrozenOrderedDict(
             (path, source.bindings()) for path, source in edited.items()
         )
-        symbols = FrozenOrderedDict(in_path_order(paths, defined))
-        current = Referable.of(FrozenList(symbols.values()))
+        symbols = FrozenOrderedDict(in_path_order(path_names, defined))
+        items_values = FrozenList(symbols.values())
+        current = Referable.of(items_values)
         prior = scope_for(previous)
         classes = FrozenOrderedSet(current.classes.names())
         held = FrozenOrderedDict(
@@ -361,24 +361,24 @@ class SharedScope:
             if (symbols := self.symbols.get(path)) is not None
             and (local := held.get(path)) is not None
         )
-        facts = FrozenOrderedDict(in_path_order(self.symbols.keys(), supplied))
+        input_in_path_order = in_path_order(self.symbols.keys(), supplied)
+        facts = FrozenOrderedDict(input_in_path_order)
         scope = Scope(
             symbols=self.current,
             types=combined_types(
                 FrozenList(fact.types for fact in facts.values())
             ),
         )
+        change = _changed(
+            _relations(self.prior.symbols.implementations),
+            _relations(self.current.implementations),
+        )
         return Resolution(
             facts=facts,
             context=context,
             scope=scope,
             changed=_changes(self.prior, scope),
-            relations=FrozenOrderedSet(
-                _changed(
-                    _relations(self.prior.symbols.implementations),
-                    _relations(self.current.implementations),
-                )
-            ),
+            relations=FrozenOrderedSet(change),
         )
 
 
@@ -430,10 +430,9 @@ def answered(
         for owners, found in answers.items()
         for key, values in found.rows
     )
+    missing = FrozenList[Target]()
     return (
         edge
         for use in uses
-        for edge in use.edges(
-            targets.get((use.owners, use.query), FrozenList())
-        )
+        for edge in use.edges(targets.get((use.owners, use.query), missing))
     )

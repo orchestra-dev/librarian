@@ -28,18 +28,18 @@ NEW: Final = FileStat(mtime_ns=2, size=10)
 GROWN: Final = FileStat(mtime_ns=1, size=11)
 
 
-def stored(path: str, digest: str) -> StoredFile:
+def stored(path_text: str, digest: str) -> StoredFile:
     return StoredFile(
-        path=WorktreePath(path),
+        path=WorktreePath(path_text),
         hash=digest,
         mtime_ns=OLD.mtime_ns,
         size=OLD.size,
     )
 
 
-def read(path: str, data: bytes) -> ReadFile:
+def read(path_text: str, data: bytes) -> ReadFile:
     return ReadFile(
-        path=WorktreePath(path), hash=blob_id(data), stat=NEW, data=data
+        path=WorktreePath(path_text), hash=blob_id(data), stat=NEW, data=data
     )
 
 

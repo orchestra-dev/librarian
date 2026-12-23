@@ -72,9 +72,10 @@ def first[T](
     sql: str,
     parameters: Parameters = (),
 ) -> T | None:
-    return next(
-        iter(fetch(db, schema=schema, sql=sql, parameters=parameters)), None
+    iterator_fetch = iter(
+        fetch(db, schema=schema, sql=sql, parameters=parameters)
     )
+    return next(iterator_fetch, None)
 
 
 type Meta = tuple[str] | None

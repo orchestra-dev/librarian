@@ -1,6 +1,6 @@
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
-from time import sleep, time
+from socket import socket, socketpair
 from typing import Final
 lazy from pathlib import Path
 
@@ -15,24 +15,33 @@ from librarian.shell.infrastructure.notes.store import Outcomes
 PASSED: Final = Observed(outcome=Passed(), commit=holds.Commit("c2"))
 WRITERS: Final = 8
 CREATING_ROUNDS: Final = 60
-START_DELAY_SECONDS: Final = 0.05
 
 
-def _created_at_once(repository: str, writer: int, *, start: float) -> None:
+def _created_at_once(repository: str, writer: int, *, start: socket) -> None:
     outcomes = Outcomes(repository=Repository(repository))
-    sleep(max(0.0, start - time()))
+    start.settimeout(30)
+    start.sendall(b".")
+    assert start.recv(1) == b"+"
     outcomes.put(FrozenOrderedDict(((Key(f"{writer:064}"), PASSED),)))
 
 
-def _lost_on_creation(pool: ProcessPoolExecutor, *, path: Path) -> bool:
+def _lost_on_creation(
+    pool: ProcessPoolExecutor,
+    *,
+    path: Path,
+    start: socket,
+    workers: socket,
+) -> bool:
     _ = init_repository(path)
-    _ = FrozenList(
-        pool.map(
-            partial(_created_at_once, start=time() + START_DELAY_SECONDS),
-            (str(path),) * WRITERS,
-            range(WRITERS),
-        )
+    completed = pool.map(
+        partial(_created_at_once, start=start),
+        (str(path),) * WRITERS,
+        range(WRITERS),
     )
+    for _ in range(WRITERS):
+        assert workers.recv(1) == b"."
+    workers.sendall(b"+" * WRITERS)
+    _ = FrozenList(completed)
     keys = FrozenList(Key(f"{writer:064}") for writer in range(WRITERS))
     found = Outcomes(repository=Repository(path)).noted(keys)
     return not all(found.get(key) == PASSED for key in keys)
@@ -41,9 +50,13 @@ def _lost_on_creation(pool: ProcessPoolExecutor, *, path: Path) -> bool:
 def test_processes_creating_the_notes_ref_at_once_keep_every_outcome(
     tmp_path: Path,
 ) -> None:
-    with ProcessPoolExecutor(WRITERS) as pool:
+    start, workers = socketpair()
+    with start, workers, ProcessPoolExecutor(WRITERS) as pool:
+        workers.settimeout(30)
         lost = FrozenList(
-            _lost_on_creation(pool, path=tmp_path / f"{round_}")
+            _lost_on_creation(
+                pool, path=tmp_path / f"{round_}", start=start, workers=workers
+            )
             for round_ in range(CREATING_ROUNDS)
         )
     assert not any(lost)

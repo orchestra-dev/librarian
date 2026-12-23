@@ -1,30 +1,33 @@
 import os
 import sys
-from argparse import ArgumentParser
 from enum import Enum
 from functools import partial
 from pathlib import Path
 from time import time
-from typing import Final, Literal, Protocol, final
-lazy from collections.abc import Iterable
+from typing import Annotated, Final, Literal, Protocol, final
+lazy from collections.abc import Callable, Iterable
 lazy from typing import IO
 
-from std.collections import FrozenList
+from standards_cli.arguments import build
+from standards_cli.schema import Flag, Help, Positional
+from std.effect import effect
 from std.record import record, stateful
-from std.result import Err, catching
+from std.result import Err, Ok, catching, value
+lazy from mcp.server.mcpserver import MCPServer
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
 from librarian.core.inventory import DEFAULT_INVENTORY
-from librarian.core.writes import report
+from librarian.core.writes import Notification, report
 from librarian.shell.application import (
     Librarian,
-    Notification,
     callers_at,
     committed_by,
     publish_notes,
     sync_notes,
     worktrees,
 )
+from librarian.shell.file_reads import absolute
+from librarian.shell.runtime import run
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.codemap import NoMergeBase, summary
 lazy from librarian.core.observations import Refused
@@ -118,16 +121,21 @@ class McpCommand:
         environment: EnvironmentVariables,
         open_application: Opener,
     ) -> int:
-        mcp.build_server(
+        opener = partial(open_application, environment=environment)
+        start = absolute(Path(self.repo))
+        server = mcp.build_server(
             callers_at(environment),
             fallback=_fallback(environment),
-            start=Path(self.repo).absolute(),
-            worktree=worktrees(
-                partial(open_application, environment=environment),
-                environment=environment,
-            ),
-        ).run()
-        return OK
+            start=start,
+            worktree=worktrees(opener, environment=environment),
+        )
+        return value(_serve(server) > run)
+
+
+@effect
+async def _serve(server: MCPServer) -> Ok[int]:
+    await server.run_stdio_async()
+    return Ok(OK)
 
 
 class MapIndex(Enum):
@@ -184,12 +192,17 @@ class NotesSyncCommand:
     remote: str
     keep_days: int | None = None
 
-    def run(self, *, environment: ProcessEnvironment) -> int:
+    def run(
+        self,
+        *,
+        environment: ProcessEnvironment,
+        now: Callable[[], float],
+    ) -> int:
         if self.keep_days is not None and self.keep_days < 1:
             _ = sys.stderr.write("librarian: --keep-days must be positive\n")
             return REFUSED
         before = (
-            int(time()) - self.keep_days * DAY_SECONDS
+            int(now()) - self.keep_days * DAY_SECONDS
             if self.keep_days is not None
             else None
         )
@@ -231,9 +244,12 @@ class OutcomeCommand:
         published = _publish(
             Path(self.repo), operation=self.operation, environment=environment
         )
-        if isinstance(published, Err):
-            _ = sys.stderr.write(f"librarian: {published.error}\n")
-            return REFUSED
+        match published:
+            case Err():
+                _ = sys.stderr.write(f"librarian: {published.error}\n")
+                return REFUSED
+            case _:
+                pass
         if published.value:
             return OK
         _ = sys.stderr.write(
@@ -260,172 +276,200 @@ type Command = (
 
 
 @final
-class Arguments:
-    command: Literal["hook", "gate", "mcp", "map", "notes"] = "mcp"
-    repo: str = "."
+@record
+class Mcp:
+    command: Annotated[
+        Literal["mcp"], Help(text="run the MCP server over stdio")
+    ]
+
+
+@final
+@record
+class Hook:
+    command: Annotated[
+        Literal["hook"],
+        Help(text="Claude Code PreToolUse hook (reads JSON on stdin)"),
+    ]
+
+
+@final
+@record
+class Gate:
+    command: Annotated[
+        Literal["gate"], Help(text="pre-commit check of staged changes")
+    ]
     agent: str | None = None
-    no_notify: bool = False
-    base: str | None = None
-    summary: bool = False
-    build_index: bool = False
-    inventory: str = DEFAULT_INVENTORY
-    remote: str = "origin"
-    keep_days: int | None = None
-    action: str = "sync"
-    plan: str = ""
-    merge_plan: str | None = None
-    pr: int | None = None
-    promote: int | None = None
-    number: int = 0
+    notify: Annotated[
+        Notification, Flag(spelling="--no-notify", value=Notification.SKIP)
+    ] = Notification.SEND
 
-    def parsed(self) -> Command:
-        match self.command:
-            case "hook":
-                return HookCommand(repo=self.repo)
-            case "gate":
-                return GateCommand(
-                    repo=self.repo,
-                    agent=self.agent
-                    if self.agent is not None
-                    else FallbackAgent(),
-                    notify=Notification.SKIP
-                    if self.no_notify
-                    else Notification.SEND,
-                )
-            case "mcp":
-                return McpCommand(repo=self.repo)
-            case "notes":
-                return self.notes()
-            case _:
-                return MapCommand(
-                    repo=self.repo,
-                    inventory=self.inventory,
-                    index=MapIndex.BUILD
-                    if self.build_index
-                    else MapIndex.SAVED,
-                    base=self.base if self.base is not None else DefaultBase(),
-                    output=MapOutput.MARKDOWN
-                    if self.summary
-                    else MapOutput.HTML,
-                )
 
-    def notes(
+@final
+@record
+class Map:
+    command: Annotated[
+        Literal["map"],
+        Help(text="write an HTML map of symbol dependencies to stdout"),
+    ]
+    base: Annotated[
+        str | None,
+        Help(
+            text="show committed changes since the merge base with this revision"
+        ),
+    ] = None
+    output: Annotated[
+        MapOutput,
+        Flag(
+            spelling="--summary",
+            value=MapOutput.MARKDOWN,
+            text="write a Markdown summary instead of the HTML",
+        ),
+    ] = MapOutput.HTML
+    index: Annotated[
+        MapIndex,
+        Flag(
+            spelling="--build-index",
+            value=MapIndex.BUILD,
+            text="refresh the index before mapping a trusted checkout (may run project code)",
+        ),
+    ] = MapIndex.SAVED
+    inventory: Annotated[
+        str, Help(text="saved pytest collection to show (default: default)")
+    ] = DEFAULT_INVENTORY
+
+
+@final
+@record
+class Sync:
+    command: Annotated[
+        Literal["sync"],
+        Help(
+            text="share runs and read rejections and fetch published outcomes"
+        ),
+    ]
+    remote: Annotated[str, Positional(text="default: origin")] = "origin"
+
+
+@final
+@record
+class Prune:
+    command: Annotated[
+        Literal["prune-runs"],
+        Help(
+            text="sync runs and drop old records absent from all live branches and recent commits"
+        ),
+    ]
+    remote: Annotated[str, Positional()] = "origin"
+    keep_days: int
+
+
+@final
+@record
+class Retire:
+    command: Annotated[
+        Literal["retire"], Help(text="retire a closed unmerged PR's outcomes")
+    ]
+    number: Annotated[int, Positional()]
+
+
+@final
+@record
+class Publish:
+    command: Annotated[
+        Literal["publish"],
+        Help(text="publish outcomes for a complete revision plan"),
+    ]
+    plan: Annotated[Path, Positional()]
+    pr: Annotated[int | None, Help(exclusive="scope")] = None
+    promote: Annotated[int | None, Help(exclusive="scope")] = None
+    merge_plan: Path | None = None
+
+    def publication(
         self,
-    ) -> OutcomeCommand | NotesSyncCommand | InvalidPublicationCommand:
-        match self.action:
-            case "publish":
-                return self.publication()
-            case "retire":
-                return OutcomeCommand(repo=self.repo, operation=self.number)
-            case _:
-                return NotesSyncCommand(
-                    repo=self.repo, remote=self.remote, keep_days=self.keep_days
-                )
-
-    def publication(self) -> OutcomeCommand | InvalidPublicationCommand:
+        repo: str,
+    ) -> OutcomeCommand | InvalidPublicationCommand:
         if (self.promote is None) != (self.merge_plan is None):
             return InvalidPublicationCommand(
                 reason="--promote requires the complete plan for the actual merge commit"
             )
-        return OutcomeCommand(
-            repo=self.repo, operation=self.target(Path(self.plan))
-        )
+        return OutcomeCommand(repo=repo, operation=self.target())
 
-    def target(self, path: Path) -> Publication:
+    def target(self) -> Publication:
         if self.pr is not None:
-            return PullPublication(path=path, number=self.pr)
+            return PullPublication(path=self.plan, number=self.pr)
         if self.promote is not None and self.merge_plan is not None:
             return PromotedPublication(
-                path=path, number=self.promote, merge_plan=Path(self.merge_plan)
+                path=self.plan, number=self.promote, merge_plan=self.merge_plan
             )
-        return MainPublication(path=path)
+        return MainPublication(path=self.plan)
 
 
-def build_parser() -> ArgumentParser:
-    parser = ArgumentParser(
-        prog="librarian",
-        description="Explore the codebase graph behind check reuse and agent holds.",
-    )
-    _ = parser.add_argument(
-        "--repo", default=".", help="path inside the repository (default: cwd)"
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
+@final
+@record
+class Notes:
+    command: Annotated[
+        Literal["notes"], Help(text="share observed metadata in git notes")
+    ]
+    action: Sync | Prune | Publish | Retire
 
-    _ = sub.add_parser("mcp", help="run the MCP server over stdio")
-
-    _ = sub.add_parser(
-        "hook", help="Claude Code PreToolUse hook (reads JSON on stdin)"
-    )
-
-    found = sub.add_parser("gate", help="pre-commit check of staged changes")
-    _ = found.add_argument("--agent")
-    _ = found.add_argument("--no-notify", action="store_true")
-
-    drawn = sub.add_parser(
-        "map", help="write an HTML map of symbol dependencies to stdout"
-    )
-    _ = drawn.add_argument(
-        "--base",
-        help="show committed changes since the merge base with this revision",
-    )
-    _ = drawn.add_argument(
-        "--summary",
-        action="store_true",
-        help="write a Markdown summary instead of the HTML",
-    )
-    _ = drawn.add_argument(
-        "--build-index",
-        action="store_true",
-        help="refresh the index before mapping a trusted checkout (may run project code)",
-    )
-    _ = drawn.add_argument(
-        "--inventory",
-        default=DEFAULT_INVENTORY,
-        help="saved pytest collection to show (default: default)",
-    )
-    notes = sub.add_parser("notes", help="share observed metadata in git notes")
-    _notes_parser(notes)
-    return parser
+    def parsed(
+        self,
+        repo: str,
+    ) -> OutcomeCommand | NotesSyncCommand | InvalidPublicationCommand:
+        match self.action:
+            case Publish() as operation:
+                return operation.publication(repo)
+            case Retire(number=number):
+                return OutcomeCommand(repo=repo, operation=number)
+            case Prune(remote=remote, keep_days=days):
+                return NotesSyncCommand(
+                    repo=repo, remote=remote, keep_days=days
+                )
+            case sync:
+                return NotesSyncCommand(repo=repo, remote=sync.remote)
 
 
-def _notes_parser(notes: ArgumentParser) -> None:
-    actions = notes.add_subparsers(dest="action", required=True)
-    synced = actions.add_parser(
-        "sync",
-        help="share runs and read rejections and fetch published outcomes",
-    )
-    _ = synced.add_argument(
-        "remote", nargs="?", default="origin", help="default: origin"
-    )
-    prune = actions.add_parser(
-        "prune-runs",
-        help="sync runs and drop old records absent from all live branches and recent commits",
-    )
-    _ = prune.add_argument("remote", nargs="?", default="origin")
-    _ = prune.add_argument("--keep-days", type=int, required=True)
-    publish = actions.add_parser(
-        "publish", help="publish outcomes for a complete revision plan"
-    )
-    _ = publish.add_argument("plan")
-    scope = publish.add_mutually_exclusive_group()
-    _ = scope.add_argument("--pr", type=int)
-    _ = scope.add_argument("--promote", type=int)
-    _ = publish.add_argument("--merge-plan")
-    retire = actions.add_parser(
-        "retire", help="retire a closed unmerged PR's outcomes"
-    )
-    _ = retire.add_argument("number", type=int)
+@final
+@record
+class Arguments:
+    repo: Annotated[
+        str, Help(text="path inside the repository (default: cwd)")
+    ] = "."
+    operation: Hook | Gate | Mcp | Map | Notes
+
+    def parsed(self) -> Command:
+        match self.operation:
+            case Hook():
+                return HookCommand(repo=self.repo)
+            case Gate(agent=agent, notify=notify):
+                return GateCommand(
+                    repo=self.repo,
+                    agent=agent if agent is not None else FallbackAgent(),
+                    notify=notify,
+                )
+            case Mcp():
+                return McpCommand(repo=self.repo)
+            case Notes() as notes:
+                return notes.parsed(self.repo)
+            case drawn:
+                return MapCommand(
+                    repo=self.repo,
+                    inventory=drawn.inventory,
+                    index=drawn.index,
+                    base=drawn.base
+                    if drawn.base is not None
+                    else DefaultBase(),
+                    output=drawn.output,
+                )
 
 
 def parse(argv: Iterable[str] | None) -> Command:
-    return (
-        build_parser()
-        .parse_args(
-            FrozenList(argv) if argv is not None else None,
-            namespace=Arguments(),
-        )
-        .parsed()
+    parser = build(
+        Arguments,
+        program="librarian",
+        description="Explore the codebase graph behind check reuse and agent holds.",
     )
+    return parser.parse(argv if argv is not None else sys.argv[1:]).parsed()
 
 
 def main(
@@ -441,7 +485,9 @@ def main(
             return REFUSED
         case HookCommand():
             return hook.run(stdin=stdin, env=environment)
-        case NotesSyncCommand() | OutcomeCommand() as notes:
+        case NotesSyncCommand() as sync:
+            return sync.run(environment=environment, now=time)
+        case OutcomeCommand() as notes:
             return notes.run(environment=environment)
         case McpCommand() as served:
             return served.run(

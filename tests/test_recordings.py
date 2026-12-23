@@ -51,7 +51,8 @@ MODULE: Final = "<module>"
 
 
 def _ran(*starts: CodeStart | ModuleStart) -> OrderedSet[SymbolId]:
-    found = declared(FrozenList(extract(CALC, source=SOURCE.encode()).values()))
+    items_values = FrozenList(extract(CALC, source=SOURCE.encode()).values())
+    found = declared(items_values)
     unique = FrozenOrderedSet(starts)
     return ran_by(started(found, starts=unique), starts=unique)
 

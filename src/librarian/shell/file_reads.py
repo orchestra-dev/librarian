@@ -1,11 +1,12 @@
-from asyncio import to_thread
+from functools import partial
+from hashlib import file_digest
 from pathlib import Path
-from typing import Final
+from typing import Final, Never
 lazy from collections.abc import Callable, Iterable
 lazy from os import stat_result
 
+from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict
-from std.effect import effect
 from std.result import Err, Ok, Result, catching, value
 lazy from std.collections import OrderedMapping
 
@@ -16,71 +17,79 @@ FILE_LSTAT: Final = catching(OSError)(Path.lstat)
 FILE_STAT: Final = catching(OSError)(Path.stat)
 
 
-@effect
-async def glob_paths(path: Path, pattern: str) -> Ok[FrozenList[Path]]:
+@effect.effect
+async def glob_paths(
+    path: Path,
+    pattern: str,
+) -> Result[FrozenList[Path], Never]:
     def listing(glob: Callable[[str], Iterable[Path]]) -> FrozenList[Path]:
         return FrozenList(glob(pattern))
 
-    return Ok(await to_thread(listing, path.glob))
+    return await blocking.call(partial(listing, path.glob))
 
 
-@effect
+@effect.effect
 async def _observed[T](
-    paths: OrderedMapping[str, Path],
+    locations: OrderedMapping[str, Path],
     *,
     read: Callable[[Path], Result[T, OSError]],
-) -> Ok[OrderedMapping[str, T]]:
+) -> Result[OrderedMapping[str, T], Never]:
     def batch() -> OrderedMapping[str, T]:
         return FrozenOrderedDict(
             (name, found.value)
-            for name, path in paths.items()
+            for name, path in locations.items()
             if isinstance(found := read(path), Ok)
         )
 
-    return Ok(await to_thread(batch))
+    return await blocking.call(batch)
 
 
-def _paths(root: Path, paths: Iterable[str]) -> OrderedMapping[str, Path]:
-    return FrozenOrderedDict((name, root / name) for name in paths)
+def _paths(root: Path, path_names: Iterable[str]) -> OrderedMapping[str, Path]:
+    return FrozenOrderedDict((name, root / name) for name in path_names)
 
 
 def read_values[T](
     root: Path,
-    paths: Iterable[str],
+    path_names: Iterable[str],
     *,
     reader: Callable[[Path], Result[T, OSError]],
 ) -> OrderedMapping[str, T]:
-    return value(_observed(_paths(root, paths), read=reader) > run)
+    return value(_observed(_paths(root, path_names), read=reader) > run)
 
 
-def read_all(root: Path, paths: Iterable[str]) -> OrderedMapping[str, bytes]:
-    return read_paths(_paths(root, paths))
+def read_all(
+    root: Path,
+    path_names: Iterable[str],
+) -> OrderedMapping[str, bytes]:
+    return read_paths(_paths(root, path_names))
 
 
-def read_paths(paths: OrderedMapping[str, Path]) -> OrderedMapping[str, bytes]:
-    if not paths:
+def read_paths(
+    locations: OrderedMapping[str, Path],
+) -> OrderedMapping[str, bytes]:
+    if not locations:
         return FrozenOrderedDict()
-    return value(_observed(paths, read=FILE_BYTES) > run)
+    return value(_observed(locations, read=FILE_BYTES) > run)
 
 
 def stat_paths(
-    paths: OrderedMapping[str, Path],
+    locations: OrderedMapping[str, Path],
 ) -> OrderedMapping[str, stat_result]:
-    return value(_observed(paths, read=FILE_STAT) > run)
+    return value(_observed(locations, read=FILE_STAT) > run)
 
 
 def stat_all(
     root: Path,
-    paths: Iterable[str],
+    path_names: Iterable[str],
 ) -> OrderedMapping[str, stat_result]:
-    return stat_paths(_paths(root, paths))
+    return stat_paths(_paths(root, path_names))
 
 
 def lstat_all(
     root: Path,
-    paths: Iterable[str],
+    path_names: Iterable[str],
 ) -> OrderedMapping[str, stat_result]:
-    return read_values(root, paths, reader=FILE_LSTAT)
+    return read_values(root, path_names, reader=FILE_LSTAT)
 
 
 def _missing(path: Path) -> bool:
@@ -88,10 +97,27 @@ def _missing(path: Path) -> bool:
     return isinstance(found, Err) and isinstance(found.error, FileNotFoundError)
 
 
-@effect
-async def _absent(paths: Iterable[Path]) -> Ok[bool]:
-    return Ok(await to_thread(all, map(_missing, paths)))
+@effect.effect
+async def _absent(paths: Iterable[Path]) -> Result[bool, Never]:
+    missing = map(_missing, paths)
+    return await blocking.call(partial(all, missing))
 
 
-def paths_absent(root: Path, paths: Iterable[str]) -> bool:
-    return value(_absent(_paths(root, paths).values()) > run)
+def paths_absent(root: Path, path_names: Iterable[str]) -> bool:
+    return value(_absent(_paths(root, path_names).values()) > run)
+
+
+def absolute(path: Path) -> Path:
+    return path.absolute()
+
+
+def current_directory() -> Path:
+    return Path.cwd()
+
+
+@effect.catching(OSError)
+async def sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        digest = partial(file_digest, file, "sha256")
+        hashed = value(await blocking.call(digest))
+        return hashed.hexdigest()

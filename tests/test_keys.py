@@ -60,7 +60,7 @@ from librarian.core.units import (
     Whole,
 )
 from librarian.shell.infrastructure.checkout import Checkout
-from tests.fakes import CallLog
+from tests.calls import CallLog
 from tests.support import (
     PINS,
     init,
@@ -109,8 +109,9 @@ def _claim(reads: Selection) -> Claim:
 
 
 def _pure(digests: OrderedMapping[RepoPath, FileDigest] = FILES) -> Snapshot:
+    imports = import_graph(FrozenList(), tree=TREE)
     graph = Graph.of(
-        import_graph(FrozenList(), tree=TREE),
+        imports,
         symbols=FrozenList(),
         edges=FrozenList(),
     )
@@ -129,8 +130,9 @@ def _fingerprint(snapshot: Snapshot) -> Key:
 def _snapshot(
     digests: OrderedMapping[RepoPath, FileDigest] = TRACKED,
 ) -> Snapshot:
+    imports = import_graph(FrozenList(), tree=TRACKED_TREE)
     graph = Graph.of(
-        import_graph(FrozenList(), tree=TRACKED_TREE),
+        imports,
         symbols=FrozenList(),
         edges=FrozenList(),
     )
@@ -142,10 +144,10 @@ def _snapshot(
     )
 
 
-def _edited(path: str, digest: FileDigest = CHANGED) -> Snapshot:
+def _edited(path_text: str, digest: FileDigest = CHANGED) -> Snapshot:
     return _snapshot(
         FrozenOrderedDict(
-            (file_path, digest if str(file_path) == path else found)
+            (file_path, digest if str(file_path) == path_text else found)
             for file_path, found in TRACKED.items()
         )
     )
@@ -214,7 +216,8 @@ def test_checkout_digests_read_each_edited_file_once_and_keying_reads_none(
     write_file(tmp_path, "src/app.py", "edited")
     write_file(tmp_path, "lib/helper.py", "edited")
     opened = _watched(tmp_path)
-    _ = _key(_snapshot(_digests(checkout)))
+    snapshot = _snapshot(_digests(checkout))
+    _ = _key(snapshot)
     assert sorted(
         str(path) for each in opened.calls for path in each.arguments
     ) == ["lib/helper.py", "src/app.py"]
@@ -314,10 +317,13 @@ def test_a_checks_arguments_change_its_unit_keys() -> None:
 def test_a_composing_checks_invocation_changes_the_composed_key() -> None:
     by = replace(UNIT.check, invocation=Invocation(arguments=FrozenList()))
     composed = replace(UNIT.check, reach=Composed(by=by))
+    revised_unit = replace(
+        UNIT, check=replace(composed, reach=Composed(by=UNIT.check))
+    )
     assert unit_key(
         replace(UNIT, check=composed), reads=FrozenList(), pins=PINS
     ) != unit_key(
-        replace(UNIT, check=replace(composed, reach=Composed(by=UNIT.check))),
+        revised_unit,
         reads=FrozenList(),
         pins=PINS,
     )
@@ -351,9 +357,11 @@ def test_making_a_tracked_file_executable_changes_the_key(
     tmp_path: Path,
 ) -> None:
     checkout = _checkout(tmp_path)
-    before = _key(_snapshot(_digests(checkout)))
+    snapshot = _snapshot(_digests(checkout))
+    before = _key(snapshot)
     (tmp_path / "lib/helper.py").chmod(0o755)
-    assert _key(_snapshot(_digests(checkout))) != before
+    input_snapshot = _snapshot(_digests(checkout))
+    assert _key(input_snapshot) != before
 
 
 def test_changing_an_unselected_file_keeps_the_key() -> None:
@@ -362,8 +370,9 @@ def test_changing_an_unselected_file_keeps_the_key() -> None:
 
 def _listed(digests: OrderedMapping[RepoPath, FileDigest]) -> Snapshot:
     tree = file_tree(FrozenList(digests))
+    imports = import_graph(FrozenList(), tree=tree)
     graph = Graph.of(
-        import_graph(FrozenList(), tree=tree),
+        imports,
         symbols=FrozenList(),
         edges=FrozenList(),
     )
@@ -439,7 +448,8 @@ def test_a_claim_can_read_a_file_before_it_exists() -> None:
 
 
 def test_file_order_does_not_change_the_key() -> None:
-    files = FrozenOrderedDict[RepoPath, FileDigest](reversed(FILES.items()))
+    backwards_items = reversed(FILES.items())
+    files = FrozenOrderedDict[RepoPath, FileDigest](backwards_items)
     assert _fingerprint(_pure()) == _fingerprint(_pure(files))
 
 

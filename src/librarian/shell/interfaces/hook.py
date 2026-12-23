@@ -28,6 +28,7 @@ from librarian.core.writes import (
     report,
 )
 from librarian.shell.application import Librarian, callers_at
+from librarian.shell.file_reads import current_directory
 lazy from librarian.core.check import Decision
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
@@ -157,12 +158,12 @@ def run(
     stdin: IO[str] = sys.stdin,
     stderr: IO[str] = sys.stderr,
     env: EnvironmentVariables = os.environ,
-    cwd: Callable[[], Path] = Path.cwd,
+    cwd: Callable[[], Path] = current_directory,
     open_application: Opener = Librarian.at,
 ) -> int:
-    match hook_request(
-        _decode(stdin.read()), named=env.get(AGENT_ENV), cwd=str(cwd())
-    ):
+    decode = _decode(stdin.read())
+    new_cwd = str(cwd())
+    match hook_request(decode, named=env.get(AGENT_ENV), cwd=new_cwd):
         case None:
             return ALLOWED
         case Unnamed() as unnamed:

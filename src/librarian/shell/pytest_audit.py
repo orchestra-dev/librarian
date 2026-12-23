@@ -197,8 +197,11 @@ class _Evidence:
         key: UnitKey,
     ) -> AuditedUnit:
         inputs = self.keyed.plan.found.get(unit)
-        if not isinstance(key, str) or not isinstance(inputs, FrozenList):
-            return AuditedUnit(key=key, status=AuditStatus.UNKEYABLE)
+        match key, inputs:
+            case str(), FrozenList():
+                pass
+            case _:
+                return AuditedUnit(key=key, status=AuditStatus.UNKEYABLE)
         if AuditGap.TRAIL_UNAVAILABLE in self.trail.gaps:
             return AuditedUnit(key=key, status=AuditStatus.INCOMPLETE)
         opened = chain(self.opened.get(None, ()), self.opened.get(identity, ()))
@@ -218,9 +221,8 @@ class _Evidence:
             return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
-        status = _status(
-            self.cases.get(identity, FrozenOrderedSet()), trail=self.trail
-        )
+        found_identity = self.cases.get(identity, FrozenOrderedSet())
+        status = _status(found_identity, trail=self.trail)
         return AuditedUnit(key=key, status=status)
 
 

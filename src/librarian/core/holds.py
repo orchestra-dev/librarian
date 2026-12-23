@@ -561,7 +561,7 @@ def _execution(
                 inputs=FrozenList(
                     (
                         name,
-                        FrozenList(sorted(map(str, input_.files)))
+                        FrozenList(sorted(str(file) for file in input_.files))
                         if isinstance(input_, VersionedInput)
                         else None,
                     )
@@ -726,18 +726,19 @@ def _flat_digest(read: Read, *, snapshot: ReadScope) -> Key:
         _setting_document(setting, digest=digest)
         for setting, digest in found.settings.items()
     )
+    unique_values = FrozenOrderedSet(found.symbols.values())
+    symbols = FrozenList(sorted(unique_values))
+    files = FrozenList(
+        sorted((str(path), digest) for path, digest in found.files.items())
+    )
+    new_present = FrozenList(sorted(present))
+    new_settings = FrozenList(sorted(settings, key=_setting_order))
     return _digest(
         _ReadDocument(
-            symbols=FrozenList(
-                sorted(FrozenOrderedSet(found.symbols.values()))
-            ),
-            files=FrozenList(
-                sorted(
-                    (str(path), digest) for path, digest in found.files.items()
-                )
-            ),
-            present=FrozenList(sorted(present)),
-            settings=FrozenList(sorted(settings, key=_setting_order)),
+            symbols=symbols,
+            files=files,
+            present=new_present,
+            settings=new_settings,
         )
     )
 
@@ -899,7 +900,9 @@ def _traverse(
     snapshot: ReadScope,
 ) -> _Traversal:
     starts = FrozenOrderedSet(start for each in walks for start in each.starts)
-    edges = FrozenOrderedDict(reachable(starts, links=next(iter(walks)).links))
+    first = next(iter(walks))
+    input_reachable = reachable(starts, links=first.links)
+    edges = FrozenOrderedDict(input_reachable)
     lined = _reading_positions(
         edges, aspect=over.aspect, readers=snapshot.position_readers
     )
@@ -971,7 +974,8 @@ def _closure_digest(
         if version is not None
         and (digest := version.digests.get(each)) is not None
     )
-    return _sha(FrozenList(sorted(found)))
+    items = FrozenList(sorted(found))
+    return _sha(items)
 
 
 @final
@@ -1095,9 +1099,9 @@ def _closure_facts(
             ),
         )
         return
-    reach = closures(
-        FrozenList(sorted(found.edges)), links=next(iter(walks)).links
-    )
+    items = FrozenList(sorted(found.edges))
+    first = next(iter(walks))
+    reach = closures(items, links=first.links)
     for walk in walks:
         nodes = members(closure(walk.starts, closures=reach), closures=reach)
         yield (
@@ -1175,7 +1179,8 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
 
     @cache
     def check_document(check: Check) -> str:
-        return _json(asdict(_unit_check(check)))
+        input_asdict = asdict(_unit_check(check))
+        return _json(input_asdict)
 
     def key(
         unit: Unit,
@@ -1184,7 +1189,8 @@ def unit_keyer(pins: Pins) -> UnitKeyer:
         analyzers: AnalyzerInputs,
     ) -> Key:
         subject = _json(_unit_subject(unit.subject))
-        digests = _json(sorted(FrozenOrderedSet(reads)))
+        ordered = sorted(FrozenOrderedSet(reads))
+        digests = _json(ordered)
         inputs = analyzer_document(analyzers)
         document = (
             f'{{"check":{check_document(unit.check)},"subject":{subject},'
@@ -1252,16 +1258,14 @@ def digested[R](
 
 
 def fingerprint(claim: Claim, *, snapshot: ReadScope) -> Key:
+    unique_values = FrozenOrderedSet(
+        read_digests(claim.reads, snapshot=snapshot).values()
+    )
+    reads = FrozenList(sorted(unique_values))
     return _digest(
         _Document(
             holder=_AgentDocument(agent=claim.holder.name),
-            reads=FrozenList(
-                sorted(
-                    FrozenOrderedSet(
-                        read_digests(claim.reads, snapshot=snapshot).values()
-                    )
-                )
-            ),
+            reads=reads,
         )
     )
 

@@ -4,7 +4,7 @@ from itertools import product
 from pathlib import PurePosixPath
 from shlex import split
 from typing import Final, NewType, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -14,6 +14,7 @@ from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.scip import IndexerPin
 from librarian.core.tree import RepoPath
 lazy from librarian.core.dependencies import Dependency
+lazy from librarian.core.lockfiles import DistributionFile
 lazy from librarian.core.scip import IndexInfo, IndexMeta
 
 
@@ -158,14 +159,14 @@ class Indexer:
     def manifest(self, path: PurePosixPath) -> bool:
         return path.name in self.names and len(path.parts) <= MANIFEST_LEVELS
 
-    def matches(self, path: str) -> bool:
-        pure = PurePosixPath(path)
+    def matches(self, file_name: str) -> bool:
+        pure = PurePosixPath(file_name)
         return pure.suffix in self.suffixes or self.manifest(pure)
 
-    def starts_on(self, path: str) -> bool:
+    def starts_on(self, file_name: str) -> bool:
         if self.names:
-            return self.manifest(PurePosixPath(path))
-        return self.matches(path)
+            return self.manifest(PurePosixPath(file_name))
+        return self.matches(file_name)
 
     def resolves(self, path: PurePosixPath) -> bool:
         return any(path.match(setting) for setting in self.resolution)
@@ -289,30 +290,27 @@ def command_for(
     return prefix + indexer.command + environment + tsconfig
 
 
-ANALYZER_COMMANDS: Final = FrozenOrderedDict(
-    (
-        FrozenList(
-            split(
-                command_for(indexer, has_tsconfig=tsconfig, has_uv_lock=uv_lock)
-            )
-        ),
-        indexer,
-    )
+def _analyzer_commands() -> Iterator[tuple[FrozenList[str], Indexer]]:
     for indexer, tsconfig, uv_lock in product(
         INDEXERS, TsconfigPresence, UvLockPresence
-    )
-)
+    ):
+        command = command_for(
+            indexer, has_tsconfig=tsconfig, has_uv_lock=uv_lock
+        )
+        yield FrozenList(split(command)), indexer
+
+
+ANALYZER_COMMANDS: Final = FrozenOrderedDict(_analyzer_commands())
 
 
 def indexer_pins(commands: Iterable[str]) -> FrozenList[IndexerPin]:
-    return FrozenList(
-        FrozenOrderedSet(
-            indexer.pin
-            for command in commands
-            if (indexer := ANALYZER_COMMANDS.get(FrozenList(split(command))))
-            is not None
-        )
+    tokens = (FrozenList(split(command)) for command in commands)
+    pins = FrozenOrderedSet(
+        indexer.pin
+        for command in tokens
+        if (indexer := ANALYZER_COMMANDS.get(command)) is not None
     )
+    return FrozenList(pins)
 
 
 def environment_command(
@@ -338,10 +336,13 @@ def pyright_config(
     files: Iterable[str] = (),
 ) -> PyrightConfig:
     linked = FrozenOrderedSet((
-        *(str(PurePosixPath(CHECKOUT_LINK, *path.parts)) for path in roots),
+        *(
+            str(PurePosixPath(CHECKOUT_LINK) / PurePosixPath(*path.parts))
+            for path in roots
+        ),
         CHECKOUT_LINK,
         *(
-            str(PurePosixPath(CHECKOUT_LINK, path.relative_to(root)))
+            str(PurePosixPath(CHECKOUT_LINK) / path.relative_to(root))
             for path in map(PurePosixPath, search_paths)
             if _linked(root, path=path)
         ),
@@ -349,18 +350,19 @@ def pyright_config(
     return PyrightConfig(
         python_version=TYPED_PYTHON,
         include=FrozenList(
-            str(PurePosixPath(CHECKOUT_LINK, path)) for path in files
+            str(PurePosixPath(CHECKOUT_LINK) / path) for path in files
         )
         or FrozenList((CHECKOUT_LINK,)),
         extra_paths=FrozenList(map(PythonSearchPath, linked)),
     )
 
 
-def inferred_tsconfig(files: Iterable[str]) -> InferredTsconfig:
+def inferred_tsconfig(file_names: Iterable[str]) -> InferredTsconfig:
     return InferredTsconfig(
         allow_js=JavaScript.DISALLOWED
         if any(
-            PurePosixPath(path).suffix in TYPESCRIPT_SUFFIXES for path in files
+            PurePosixPath(path).suffix in TYPESCRIPT_SUFFIXES
+            for path in file_names
         )
         else JavaScript.ALLOWED
     )
@@ -471,12 +473,12 @@ def given(commands: Iterable[str], *, project: str) -> IndexPlan:
     )
 
 
-def indexed(path: str) -> bool:
-    return any(indexer.matches(path) for indexer in INDEXERS)
+def indexed(file_name: str) -> bool:
+    return any(indexer.matches(file_name) for indexer in INDEXERS)
 
 
-def index_setting(path: str) -> bool:
-    pure = PurePosixPath(path)
+def index_setting(file_name: str) -> bool:
+    pure = PurePosixPath(file_name)
     return (
         pure.name in PYTEST_CONFIGS
         or pure.name in ENVIRONMENT_INPUTS
@@ -484,8 +486,8 @@ def index_setting(path: str) -> bool:
     )
 
 
-def expected_index_input(path: str) -> bool:
-    return any(indexer.starts_on(path) for indexer in INDEXERS)
+def expected_index_input(file_name: str) -> bool:
+    return any(indexer.starts_on(file_name) for indexer in INDEXERS)
 
 
 def compatible_index(built: IndexInfo) -> bool:
@@ -541,3 +543,23 @@ def stale(built: Build | None, *, source: IndexSource) -> bool:
                 (isinstance(meta, IndexMeta) and not compatible_index(meta))
                 or _outdated(meta, source=source)
             )
+
+
+@final
+@record
+class Package:
+    name: str
+    version: str
+    files: FrozenList[DistributionFile]
+
+
+@final
+@record
+class PythonEnvironment:
+    paths: FrozenList[PythonSearchPath]
+    packages: FrozenList[Package]
+
+
+NO_ENVIRONMENT: Final = PythonEnvironment(
+    paths=FrozenList(), packages=FrozenList()
+)

@@ -118,8 +118,11 @@ def _seeds(target: Target, *, snapshot: Snapshot) -> FrozenList[Selection]:
             return FrozenList((One(symbol=found),) if found is not None else ())
         case _:
             node = snapshot.tree.nodes.get(target)
-            if isinstance(node, File) and target in graph.defines:
-                return FrozenList((Defines(of=Exactly(file=node)),))
+            match node:
+                case File() if target in graph.defines:
+                    return FrozenList((Defines(of=Exactly(file=node)),))
+                case _:
+                    pass
             return FrozenList()
 
 
@@ -167,7 +170,8 @@ def _expanded(mask: int, *, links: OrderedSequence[_Link]) -> int:
     def extend(found: int, rules: OrderedSequence[_Link]) -> int:
         return reduce(follow, rules, found)
 
-    return fixed_point(accumulate(repeat(links), extend, initial=mask))
+    sums = accumulate(repeat(links), extend, initial=mask)
+    return fixed_point(sums)
 
 
 def _under(path: RepoPath, *, roots: OrderedSet[RepoPath]) -> bool:
