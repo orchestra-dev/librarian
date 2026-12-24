@@ -126,15 +126,9 @@ def _snapshot(
         base_prefix,
         typeshed,
     ))
-    library = Path(__file__).parent.parent
     manifests = _implementation_files((
         *implementations,
-        library / "core" / "python_bindings.py",
-        library / "core" / "python_tests.py",
-        library / "core" / "symbol_kinds.py",
-        library / "core" / "symbols.py",
-        Path(__file__),
-        Path(python_sources.__file__),
+        Path(__file__).parent.parent,
         *(glob_paths(typeshed.parent, "*.py") > run).value,
         Path(executable),
         *_interpreter_libraries(),

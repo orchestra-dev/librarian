@@ -326,6 +326,40 @@ def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
     assert _decision(plan(), caller).reason == "uncontrolled"
 
 
+def test_new_helper_in_a_scanner_package_invalidates_its_proofs(
+    tmp_path: Path,
+) -> None:
+    _ = init_repository(tmp_path)
+    caller = PurePosixPath("caller.py")
+    _ = (tmp_path / caller).write_text("value = 42\n")
+    package = tmp_path / "scanner"
+    nested = package / "shell"
+    nested.mkdir(parents=True)
+    _ = (package / "__init__.py").write_text("")
+
+    def plan() -> PythonCleanPlan:
+        return python_clean_plan(
+            tmp_path,
+            files=FrozenOrderedDict(((caller, "ordinary"),)),
+            policy="",
+            implementations=FrozenList((package,)),
+            local=SYMBOLS,
+        )
+
+    assert _scanned(plan(), caller).finish()
+    warm = plan()
+    assert _decision(warm, caller).reuse
+    helper = nested / "python_symbols.py"
+    _ = helper.write_text("strategy = 1\n")
+    assert not warm.finish()
+    changed = plan()
+    assert _decision(changed, caller).reason == "context-changed"
+    assert changed.binding is None
+    assert _scanned(changed, caller).finish()
+    _ = helper.write_text("strategy = 2\n")
+    assert _decision(plan(), caller).reason == "context-changed"
+
+
 def _sample(tmp_path: Path, *, caller: PurePosixPath) -> tuple[Path, Path]:
     _ = init_repository(tmp_path)
     _ = (tmp_path / caller).write_text("from lib.defs import Flag\n")
