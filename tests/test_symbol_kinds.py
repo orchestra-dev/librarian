@@ -1,5 +1,6 @@
 from ast import ClassDef, Expr, Module, TypeAlias, expr, parse, walk
-from functools import partial
+from dataclasses import replace
+from functools import cache, partial
 from pathlib import Path
 
 from std import blocking, runtime
@@ -216,6 +217,39 @@ def test_lookup_reads_each_referenced_module_once(tmp_path: Path) -> None:
     kind = _kind(kinds.bound("item"))
     assert kind == SymbolKind.ALIAS
     assert reads.calls == (call("read", "widgets"),)
+
+
+def test_shared_provider_index_keeps_each_callers_lookup_evidence(
+    tmp_path: Path,
+) -> None:
+    provider = tmp_path / "widgets.py"
+    _ = provider.write_text("class Item: ...\n")
+    read = cache(source_reader(tmp_path))
+    tree = parse("from widgets import Item\n")
+    first = symbol_kinds(tree, file=Path("a.py"), root=tmp_path, read=read)
+    second = symbol_kinds(tree, file=Path("b.py"), root=tmp_path, read=read)
+    assert _kind(first.bound("Item")) is SymbolKind.CLASS
+    assert not second.module_evidence
+    assert second.bound("Item") == first.bound("Item")
+    assert second.module("widgets") is first.module("widgets")
+    assert _evidence(second, "widgets") == _evidence(first, "widgets")
+    _ = provider.write_text("type Item = int\n")
+    current = symbol_kinds(tree, file=Path("a.py"), root=tmp_path)
+    assert _kind(current.bound("Item")) is SymbolKind.ALIAS
+    assert _evidence(current, "widgets") != _evidence(first, "widgets")
+
+
+def test_replacing_a_module_rebuilds_its_declarations(tmp_path: Path) -> None:
+    source = ModuleSource(
+        module=ModuleName("generated"),
+        file=tmp_path / "generated.py",
+        tree=parse("class Item: ...\n"),
+    )
+    first = source.bindings
+    selected = replace(source, module=ModuleName("selected"))
+    assert source.bindings is first
+    assert selected.bindings.source.module == "selected"
+    assert selected.bindings is not first
 
 
 def test_resolving_an_annotation_uses_its_declaring_class(

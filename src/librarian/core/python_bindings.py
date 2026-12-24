@@ -42,10 +42,12 @@ from ast import (
     type_param,
     walk,
 )
+from dataclasses import field
 from enum import Enum, auto
+from functools import cache
 from itertools import chain
 from typing import NewType, final, override
-lazy from collections.abc import Iterable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
 from std.collections import (
@@ -115,6 +117,10 @@ class SymbolFact:
         )
 
 
+def _source_index() -> Callable[[ModuleSource], ModuleBindings]:
+    return cache(_indexed)
+
+
 @final
 @stateful
 class ModuleSource:
@@ -123,6 +129,13 @@ class ModuleSource:
     tree: Module
     standard: ModuleOrigin = ModuleOrigin.PROJECT
     branches: FrozenOrderedDict[Point, bool] = FrozenOrderedDict()
+    _index: Callable[[ModuleSource], ModuleBindings] = field(
+        default_factory=_source_index, init=False, repr=False
+    )
+
+    @property
+    def bindings(self) -> ModuleBindings:
+        return self._index(self)
 
 
 class LookupFailure(Enum):
@@ -702,7 +715,7 @@ def _group_names(
         yield frame, grouped(declarations, by=_name)
 
 
-def indexed(source: ModuleSource) -> ModuleBindings:
+def _indexed(source: ModuleSource) -> ModuleBindings:
     root = Frame(owner=source.tree)
     entries = FrozenList(
         _Collect(source=source).entries(source.tree, frame=root)

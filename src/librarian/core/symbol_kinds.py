@@ -39,7 +39,6 @@ from librarian.core.python_bindings import (
     Point,
     SymbolFact,
     UnknownModule,
-    indexed,
     point,
     site,
 )
@@ -93,7 +92,7 @@ def _resolved_module(found: ModuleLookup) -> _Lookup:
         case FoundModule(source=source, search=search):
             return _Lookup(
                 evidence=ModuleEvidence(search=search, selected=source.file),
-                index=indexed(source),
+                index=source.bindings,
             )
         case MissingModule(search=search):
             return _Lookup(evidence=ModuleEvidence(search=search))
@@ -107,7 +106,7 @@ def _resolved_module(found: ModuleLookup) -> _Lookup:
                     failed_at=path,
                     failure=reason,
                 ),
-                index=indexed(source) if source is not None else None,
+                index=source.bindings if source is not None else None,
             )
         case _:
             assert_never(found)
@@ -333,7 +332,7 @@ class SymbolKinds:
         return _Bindings(owner=self)
 
     def __init__(self, source: ModuleSource, *, read: ReadModule) -> None:
-        self._index = indexed(source)
+        self._index = source.bindings
         self._read = read
         self._external = FrozenOrderedDict[str, _Lookup]()
 
