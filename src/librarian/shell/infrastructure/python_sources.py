@@ -31,6 +31,7 @@ from librarian.core.python_bindings import (
     FoundModule,
     LookupFailure,
     MissingModule,
+    ModuleEvidence,
     ModuleName,
     ModuleOrigin,
     ModuleSearch,
@@ -136,6 +137,11 @@ def _stat(path: Path) -> Result[stat_result | None, OSError]:
             assert_never(checked)
 
 
+class _Read(Enum):
+    PARSE = auto()
+    DIGEST = auto()
+
+
 @final
 class _Search:
     def __init__(
@@ -143,7 +149,9 @@ class _Search:
         controlled: OrderedSet[Path],
         *,
         inputs: SourceInputs,
+        read: _Read,
     ) -> None:
+        self.read = read
         self.inputs = inputs
         self.controlled = controlled
         self.evidence = ModuleSearch()
@@ -171,7 +179,12 @@ class _Search:
         )
 
     def _read(self, file: Path) -> Module | None:
-        match parsed := self.inputs.parse(file):
+        source = (
+            self.inputs.parse
+            if self.read is _Read.PARSE
+            else self.inputs.digest
+        )
+        match parsed := source(file):
             case Err(error):
                 reason = (
                     LookupFailure.READ
@@ -222,12 +235,12 @@ class _Search:
             if self._namespace(folder):
                 yield folder
 
-    def lookup(
+    def _locate(
         self,
         module: str,
         *,
         roots: OrderedSequence[Path],
-    ) -> ModuleLookup:
+    ) -> Path | None:
         *parents, leaf = module.split(".")
 
         def descend(
@@ -239,11 +252,32 @@ class _Search:
         for root in reduce(descend, parents, roots):
             file = self._provider(root, leaf)
             if file is not None:
-                tree = self._read(file)
-                if tree is None:
-                    break
-                return self._selected(module, file=file, tree=tree)
+                return file
+        return None
+
+    def lookup(
+        self,
+        module: str,
+        *,
+        roots: OrderedSequence[Path],
+    ) -> ModuleLookup:
+        file = self._locate(module, roots=roots)
+        if file is not None and (tree := self._read(file)) is not None:
+            return self._selected(module, file=file, tree=tree)
         return self._outcome(source=None)
+
+    def replay(
+        self,
+        module: str,
+        *,
+        roots: OrderedSequence[Path],
+    ) -> ModuleEvidence | None:
+        file = self._locate(module, roots=roots)
+        if file is not None:
+            _ = self._read(file)
+        if self._failure() is not None:
+            return None
+        return ModuleEvidence(search=self.evidence, selected=file)
 
     def _selected(self, name: str, *, file: Path, tree: Module) -> ModuleLookup:
         source = ModuleSource(
@@ -257,17 +291,25 @@ class _Search:
         )
         return self._outcome(source=source)
 
-    def _outcome(self, *, source: ModuleSource | None) -> ModuleLookup:
+    def _failure(self) -> UnknownModule | None:
         if self.incomplete is not None:
-            return replace(self.incomplete, search=self.evidence, source=source)
-        for provider in self.evidence.providers:
-            if not _controlled(Path(provider.path), roots=self.controlled):
-                return UnknownModule(
+            return replace(self.incomplete, search=self.evidence)
+        return next(
+            (
+                UnknownModule(
                     search=self.evidence,
                     path=provider.path,
                     reason=LookupFailure.UNCONTROLLED,
-                    source=source,
                 )
+                for provider in self.evidence.providers
+                if not _controlled(Path(provider.path), roots=self.controlled)
+            ),
+            None,
+        )
+
+    def _outcome(self, *, source: ModuleSource | None) -> ModuleLookup:
+        if failure := self._failure():
+            return replace(failure, source=source)
         return (
             FoundModule(source=source, search=self.evidence)
             if source is not None
@@ -283,6 +325,16 @@ def _controlled(file: Path, *, roots: OrderedSet[Path]) -> bool:
             return False
         case _:
             assert_never(resolved)
+
+
+@do
+def _file_digest(
+    file: Path,
+    *,
+    read: Callable[[Path], Result[bytes, OSError]],
+) -> Steps[tuple[None, Provider], OSError]:
+    data = yield from read(file)
+    return None, Provider(path=file, digest=content_digest(data))
 
 
 @do
@@ -342,9 +394,21 @@ class SourceInputs:
         self.stat = cache(_stat) if probes is ProbeMode.CACHED else _stat
         self._read_bytes = cache(FILE_BYTES)
         self.parse = cache(partial(_parsed_file, read=self._read_bytes))
+        self.digest = cache(partial(_file_digest, read=self._read_bytes))
 
     def read(self, path: Path) -> Result[bytes, OSError]:
         return self._read_bytes(path)
+
+    def replay(
+        self,
+        name: str,
+        *,
+        controlled: OrderedSet[Path],
+    ) -> ModuleEvidence | None:
+        if self.paths is None:
+            return None
+        search = _Search(controlled, inputs=self, read=_Read.DIGEST)
+        return search.replay(name, roots=FrozenList(self.paths))
 
     def module(
         self,
@@ -352,7 +416,7 @@ class SourceInputs:
         *,
         controlled: OrderedSet[Path],
     ) -> ModuleLookup:
-        search = _Search(controlled, inputs=self)
+        search = _Search(controlled, inputs=self, read=_Read.PARSE)
         if self.paths is not None:
             return search.lookup(name, roots=FrozenList(self.paths))
         environment = self.root / ".venv"

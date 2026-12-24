@@ -1,16 +1,19 @@
-from hashlib import sha256
 from pathlib import Path, PurePosixPath
+from typing import Final
 
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.verification import LocalCheck
 from librarian.shell.interfaces.verification import (
     PythonCleanDecision,
-    PythonCleanEnforcement,
     PythonCleanPlan,
     PythonScanCompletion,
     python_clean_plan,
 )
+
+BOOLEAN: Final = LocalCheck("python bool-rules")
+SYMBOLS: Final = LocalCheck("python symbol-rules")
 
 
 def _decision(
@@ -32,7 +35,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
         files=files,
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert not _decision(first, caller).reuse
     _ = first.read_file(caller)
@@ -45,7 +48,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
         files=files,
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert _decision(second, caller).reuse
     _ = (tmp_path / "provider.py").write_text("Flag = bool")
@@ -56,7 +59,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
         files=files,
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert not _decision(third, caller).reuse
 
@@ -78,7 +81,7 @@ def test_clean_plan_tracks_stub_precedence_and_unrelated_files(
         )),
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     _ = plan.reader(caller)("provider")
     for selected in (caller, unrelated):
@@ -97,7 +100,7 @@ def test_clean_plan_tracks_stub_precedence_and_unrelated_files(
         )),
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert _decision(next_plan, caller).reason == "import-changed"
     assert _decision(next_plan, unrelated).reuse
@@ -121,7 +124,7 @@ def test_clean_plan_rejects_unknown_lookups_and_raw_findings(
         files=files,
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     _ = first.read_file(unknown)
     _ = first.read_file(finding)
@@ -135,7 +138,7 @@ def test_clean_plan_rejects_unknown_lookups_and_raw_findings(
         files=files,
         policy="",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert all(not decision.reuse for decision in second.decisions.values())
 
@@ -153,7 +156,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
         files=files,
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     _ = first.read_file(caller)
     first.report(caller, completion=PythonScanCompletion.COMPLETE, findings=0)
@@ -165,7 +168,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
         files=FrozenOrderedDict(((caller, "test"),)),
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert _decision(role_changed, caller).reason == "role-changed"
     policy_changed = python_clean_plan(
@@ -173,7 +176,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
         files=files,
         policy="off",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert _decision(policy_changed, caller).reason == "context-changed"
 
@@ -182,7 +185,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
         files=files,
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.UNENFORCED,
+        local=None,
     )
     assert _decision(unenforced, caller).reason == "unenforced"
 
@@ -201,7 +204,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
         files=files,
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     _ = first.read_file(caller)
     first.report(caller, completion=PythonScanCompletion.COMPLETE, findings=0)
@@ -209,15 +212,22 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
 
     relative_store = Path(".git/librarian/python-clean-v1")
     (stored,) = (root / relative_store).glob("*.json")
-    (peer / relative_store).mkdir(parents=True)
-    foreign = f"{sha256(str(peer).encode()).hexdigest()}.json"
-    _ = (peer / relative_store / foreign).write_bytes(stored.read_bytes())
+    original = python_clean_plan(
+        peer,
+        files=files,
+        policy="on",
+        implementations=FrozenList(),
+        local=BOOLEAN,
+    )
+    assert _scanned(original, caller).finish()
+    (foreign,) = (peer / relative_store).glob("*.json")
+    _ = foreign.write_bytes(stored.read_bytes())
     copied = python_clean_plan(
         peer,
         files=files,
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert not _decision(copied, caller).reuse
 
@@ -232,7 +242,7 @@ def test_clean_plan_discards_corrupt_evidence(tmp_path: Path) -> None:
         files=files,
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     _ = first.read_file(caller)
     first.report(caller, completion=PythonScanCompletion.COMPLETE, findings=0)
@@ -245,7 +255,7 @@ def test_clean_plan_discards_corrupt_evidence(tmp_path: Path) -> None:
         files=files,
         policy="on",
         implementations=FrozenList(),
-        enforced=PythonCleanEnforcement.ENFORCED,
+        local=BOOLEAN,
     )
     assert not _decision(corrupt, caller).reuse
 
@@ -254,6 +264,37 @@ def _scanned(plan: PythonCleanPlan, caller: PurePosixPath) -> PythonCleanPlan:
     _ = plan.read_file(caller)
     plan.report(caller, completion=PythonScanCompletion.COMPLETE, findings=0)
     return plan
+
+
+def test_each_check_binds_its_own_verified_files(tmp_path: Path) -> None:
+    _ = init_repository(tmp_path)
+    caller = PurePosixPath("caller.py")
+    _ = (tmp_path / caller).write_text("from vendor import Flag\n")
+
+    def plan(check: LocalCheck) -> PythonCleanPlan:
+        return python_clean_plan(
+            tmp_path,
+            files=FrozenOrderedDict(((caller, "runtime"),)),
+            policy="same",
+            implementations=FrozenList(),
+            local=check,
+        )
+
+    first = plan(BOOLEAN)
+    _ = first.reader(caller)("vendor")
+    assert _scanned(first, caller).finish()
+    assert first.binding is not None
+    second = plan(SYMBOLS)
+    assert not _decision(second, caller).reuse
+    assert second.binding is None
+    assert _scanned(second, caller).finish()
+    assert second.binding is not None
+    assert second.binding != first.binding
+    assert plan(BOOLEAN).binding == first.binding
+    assert plan(SYMBOLS).binding == second.binding
+    _ = (tmp_path / "vendor.py").write_text("Flag = bool\n")
+    assert plan(BOOLEAN).binding is None
+    assert plan(SYMBOLS).binding == second.binding
 
 
 def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
@@ -269,7 +310,7 @@ def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
             files=FrozenOrderedDict(((caller, "runtime"),)),
             policy="",
             implementations=FrozenList((rule,)),
-            enforced=PythonCleanEnforcement.ENFORCED,
+            local=BOOLEAN,
         )
 
     assert _scanned(plan(), caller).finish()
@@ -283,3 +324,51 @@ def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
     assert not changed.finish()
     assert not changed.recorded
     assert _decision(plan(), caller).reason == "uncontrolled"
+
+
+def _sample(tmp_path: Path, *, caller: PurePosixPath) -> tuple[Path, Path]:
+    _ = init_repository(tmp_path)
+    _ = (tmp_path / caller).write_text("from lib.defs import Flag\n")
+    package = tmp_path / "lib"
+    package.mkdir()
+    parent = package / "__init__.py"
+    _ = parent.write_text("enabled = True\n")
+    _ = (package / "defs.py").write_text("Flag = int\n")
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    native = rules / "_language.so"
+    _ = native.write_bytes(b"original")
+
+    return parent, native
+
+
+def test_replay_requires_unchanged_parsed_parents_and_native_rules(
+    tmp_path: Path,
+) -> None:
+    caller = PurePosixPath("usage.py")
+    parent, native = _sample(tmp_path, caller=caller)
+
+    def plan() -> PythonCleanPlan:
+        return python_clean_plan(
+            tmp_path,
+            files=FrozenOrderedDict(((caller, "runtime"),)),
+            policy="",
+            implementations=FrozenList((native.parent,)),
+            local=SYMBOLS,
+        )
+
+    first = plan()
+    _ = first.reader(caller)("lib.defs")
+    assert _scanned(first, caller).finish()
+    warm = plan()
+    assert _decision(warm, caller).reuse
+    _ = parent.write_text("enabled = (\n")
+    assert not warm.finish()
+    broken = plan()
+    assert _decision(broken, caller).reason == "unknown-import"
+    assert broken.binding is None
+    _ = parent.write_text("enabled = True\n")
+    _ = native.write_bytes(b"modified")
+    changed = plan()
+    assert _decision(changed, caller).reason == "context-changed"
+    assert changed.binding is None

@@ -20,9 +20,6 @@ from librarian.shell.python_clean import (
     PythonCleanDecision as PythonCleanDecision,
 )
 from librarian.shell.python_clean import (
-    PythonCleanEnforcement as PythonCleanEnforcement,
-)
-from librarian.shell.python_clean import (
     PythonCleanPlan as PythonCleanPlan,
 )
 from librarian.shell.python_clean import (
@@ -424,7 +421,7 @@ class Checks:
         accepted = execution.accepted(
             program.plan,
             current=current,
-            commit=rechecked.commit,
+            rechecked=rechecked,
             selections=selections,
             reports=progress.reports,
         )
@@ -451,12 +448,12 @@ def python_clean_plan(
     files: OrderedMapping[PurePosixPath, str],
     policy: str,
     implementations: OrderedSequence[Path],
-    enforced: PythonCleanEnforcement,
+    local: verification.LocalCheck | None,
 ) -> PythonCleanPlan:
     return PythonCleanPlan(
         root,
         files=files,
         policy=policy,
         implementations=implementations,
-        enforced=enforced,
+        local=local,
     )

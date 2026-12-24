@@ -53,6 +53,9 @@ def _driver(
     reply: OrderedSequence[execution.Completion] | None = None,
     audit: PytestRun | None = None,
     on_present: Callable[[], None] | None = None,
+    local: OrderedMapping[
+        str, verification.LocalBinding
+    ] = verification.NO_LOCAL_BINDINGS,
 ) -> Driver[str, _Events]:
     def present(
         state: _Events,
@@ -100,6 +103,7 @@ def _driver(
             if requests is not None
             else None,
             commit=Commit("after"),
+            local=FrozenOrderedDict.of(local),
         )
 
     return Driver(present=present, execute=execute, recheck=recheck)
@@ -107,6 +111,48 @@ def _driver(
 
 def _fresh_requests(keys: Keys) -> FrozenOrderedDict[str, verification.Request]:
     return FrozenOrderedDict(((CHECK_NAME, unit_plans.file_scan(keys)),))
+
+
+def test_checkout_binding_must_survive_the_recheck_and_stays_private() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    binding = verification.LocalBinding("proof")
+    local = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, binding),
+    ))
+    reply = FrozenList((
+        execution.Completion(
+            scope=verification.ScopeName("."),
+            outcome=Passed(),
+            local=binding,
+        ),
+    ))
+    store = FakeOutcomes()
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        store=store,
+        driver=_driver(requests=requests, reply=reply, local=local),
+    )
+    assert done.coverage == program.plan.coverage(local=local)
+    assert done.coverage is not None
+    assert len(done.coverage.bindings) == 1
+    assert done.coverage.executions == program.plan.coverage().executions
+    assert not done.written
+    assert not done.refusals
+    changed = session.execute(
+        program,
+        initial=FrozenList[str](),
+        store=store,
+        driver=_driver(requests=requests, reply=reply),
+    )
+    assert changed.coverage is None
+    assert not changed.written
+    assert changed.refusals == execution.problem(
+        "checkout evidence changed during execution"
+    )
 
 
 def test_execution_requests_one_scan_and_verification_has_no_executor() -> None:
@@ -568,3 +614,34 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
         keys, program.plan, verification.Verify()
     )
     assert decision.result == Passed()
+
+
+def test_local_evidence_cannot_be_reported_for_shareable_results() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    binding = verification.LocalBinding("checkout")
+    local = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, binding),
+    ))
+    reply = FrozenList(
+        execution.Completion(scope=item.scope, outcome=Passed(), local=binding)
+        for items in program.plan.checks.values()
+        for item in items
+    )
+    store = FakeOutcomes()
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        store=store,
+        driver=_driver(requests=requests, reply=reply, local=local),
+    )
+    assert not done.written
+    assert done.coverage is None
+    assert done.refusals == execution.problem(
+        "checkout evidence cannot cover shared or multiple results"
+    )

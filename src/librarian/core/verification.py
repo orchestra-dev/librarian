@@ -2,7 +2,7 @@ from dataclasses import field, replace
 from enum import Enum, auto
 from itertools import chain
 from json import dumps
-from typing import NewType, assert_never, final
+from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -42,6 +42,9 @@ lazy from librarian.core.tree import File, FileTree, RepoPath
 lazy from librarian.core.units import Check, RuleEntry, RuleId
 
 ScopeName = NewType("ScopeName", str)
+LocalCheck = NewType("LocalCheck", str)
+LocalBinding = NewType("LocalBinding", str)
+NO_LOCAL_BINDINGS: Final = FrozenOrderedDict[str, LocalBinding]()
 
 
 @final
@@ -225,16 +228,27 @@ class Plan:
             is not None
         )
 
-    def coverage(self) -> Coverage:
+    def coverage(
+        self,
+        *,
+        local: OrderedMapping[str, LocalBinding] = NO_LOCAL_BINDINGS,
+    ) -> Coverage:
         if self.refusals:
             return Coverage()
-        bindings = FrozenList(
+        shared = (
             _binding(self.part, name=name, work=work)
             for name, work in self.checks.items()
             if any(item.key is not None for item in work)
         )
+        private = (
+            content_digest(
+                dumps(("checkout", str(self.part.path), name, digest)).encode()
+            )
+            for name, digest in local.items()
+        )
         return Coverage(
-            executions=FrozenList(self.expected()), bindings=bindings
+            executions=FrozenList(self.expected()),
+            bindings=FrozenList((*shared, *private)),
         )
 
 

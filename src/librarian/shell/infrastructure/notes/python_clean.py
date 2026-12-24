@@ -14,6 +14,7 @@ from librarian.core.python_clean import PythonCleanEvidence
 from librarian.shell.file_reads import FILE_STAT
 from librarian.shell.infrastructure.shared.files import ensure_parents, resolved
 from librarian.shell.runtime import run
+lazy from librarian.core.verification import LocalCheck
 
 
 @final
@@ -74,7 +75,11 @@ class PythonCleanStore:
 
 
 @catching(OSError, GitError, ValueError)
-def private_python_clean(root: Path) -> PythonCleanStore | None:
+def private_python_clean(
+    root: Path,
+    *,
+    check: LocalCheck,
+) -> PythonCleanStore | None:
     discovered = discover_repository(str(root))
     if discovered is None:
         return None
@@ -88,8 +93,8 @@ def private_python_clean(root: Path) -> PythonCleanStore | None:
         return None
     private = resolved(Path(repository.path))
     info = raised(FILE_STAT(private))
-    key = content_digest(str(root).encode())
+    key = content_digest(repr((root, check)).encode())
     return PythonCleanStore(
         path=private / "librarian" / "python-clean-v1" / f"{key}.json",
-        identity=f"{part}:{private}:{info.st_dev}:{info.st_ino}",
+        identity=repr((part, private, info.st_dev, info.st_ino, check)),
     )
