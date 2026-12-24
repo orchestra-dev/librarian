@@ -1,4 +1,5 @@
 from enum import Enum, auto
+from functools import cached_property
 from itertools import chain
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
@@ -102,7 +103,7 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
-lazy from librarian.core.analyzers import AnalyzerSelection
+lazy from librarian.core.analyzers import AnalyzerSelection, ScopeAnalyzers
 lazy from librarian.core.holds import ReadVersions, UnitKeyer
 lazy from librarian.core.imports import UncertainImport
 lazy from librarian.core.keys import AnalyzerInputs, Key, Snapshot
@@ -972,15 +973,13 @@ class Keyed:
     tested: FrozenOrderedDict[Unit, UnitKey]
     fingerprints: FrozenOrderedDict[Unit, UnitKey]
     keys: FrozenOrderedDict[Unit, UnitKey]
-    versions: ReadVersions = NO_READ_VERSIONS
 
 
 def _analyzer_scopes(
     found: OrderedMapping[Unit, FrozenList[Read | Lookup] | Unkeyable],
     *,
-    reach: Reach,
+    scope: ScopeAnalyzers,
 ) -> Iterator[tuple[Unit, AnalyzerSelection]]:
-    scope = analyzer_scope(reach)
     yield from (
         (
             unit,
@@ -1021,102 +1020,146 @@ def _covering(
     )
 
 
-def read_plan(wanted: OrderedSet[Unit], *, snapshot: Snapshot) -> ReadPlan:
-    reach = Reach(snapshot)
-    covered = FrozenOrderedDict(_covering(wanted, reach=reach))
-    tests = chain.from_iterable(covered.values())
-    found = FrozenOrderedDict(
-        (unit, _checked_reads(unit, reach=reach))
-        for unit in FrozenOrderedSet((*wanted, *tests))
-    )
-    declared = FrozenOrderedDict(
-        (unit, reason)
-        for unit in found
-        if (
-            reason := always_runs(
-                unit.subject, declarations=snapshot.declarations
+@final
+@record
+class _ReadBatch:
+    reads: FrozenList[Read | Lookup]
+    digests: FrozenOrderedDict[Read | Lookup, Key]
+    versions: ReadVersions
+
+
+@final
+class ReadAnalysis:
+    def __init__(
+        self,
+        snapshot: Snapshot,
+        *,
+        previous: ReadVersions = NO_READ_VERSIONS,
+    ) -> None:
+        self.reach = Reach(snapshot)
+        self._last = _ReadBatch(
+            reads=FrozenList(), digests=FrozenOrderedDict(), versions=previous
+        )
+
+    def refreshed(self, snapshot: Snapshot) -> ReadAnalysis:
+        before = self.reach.snapshot
+        if snapshot is before or (
+            snapshot.tree is before.tree
+            and snapshot.graph is before.graph
+            and snapshot.files is before.files
+            and snapshot == before
+        ):
+            return self
+        return ReadAnalysis(snapshot, previous=self._last.versions)
+
+    @cached_property
+    def _scope(self) -> ScopeAnalyzers:
+        return analyzer_scope(self.reach)
+
+    def plan(self, wanted: OrderedSet[Unit]) -> ReadPlan:
+        reach = self.reach
+        covered = FrozenOrderedDict(_covering(wanted, reach=reach))
+        tests = chain.from_iterable(covered.values())
+        found = FrozenOrderedDict(
+            (unit, _checked_reads(unit, reach=reach))
+            for unit in FrozenOrderedSet((*wanted, *tests))
+        )
+        declared = FrozenOrderedDict(
+            (unit, reason)
+            for unit in found
+            if (
+                reason := always_runs(
+                    unit.subject, declarations=reach.snapshot.declarations
+                )
             )
+            is not None
         )
-        is not None
-    )
-    parents = FrozenOrderedDict(
-        (unit, reason)
-        for unit, children in covered.items()
-        for child in children
-        if (reason := declared.get(child)) is not None
-    )
-    return ReadPlan(
-        declared=declared | parents,
-        found=found,
-        covered=covered,
-        scopes=FrozenOrderedDict(_analyzer_scopes(found, reach=reach)),
-    )
+        parents = FrozenOrderedDict(
+            (unit, reason)
+            for unit, children in covered.items()
+            for child in children
+            if (reason := declared.get(child)) is not None
+        )
+        return ReadPlan(
+            declared=declared | parents,
+            found=found,
+            covered=covered,
+            scopes=FrozenOrderedDict(
+                _analyzer_scopes(found, scope=self._scope)
+            ),
+        )
 
-
-def keyed_units(
-    units: Iterable[Unit],
-    *,
-    snapshot: Snapshot,
-    previous: ReadVersions = NO_READ_VERSIONS,
-) -> Keyed:
-    wanted = FrozenOrderedSet(units)
-    plan = read_plan(wanted, snapshot=snapshot)
-    versioned = versioned_reads(
-        (read for read in plan.reads() if isinstance(read, Read)),
-        snapshot=snapshot,
-        previous=previous,
-    )
-    digests = FrozenOrderedDict[Read | Lookup, Key]((
-        *versioned.digests.items(),
-        *lookup_digests(
-            (read for read in plan.reads() if not isinstance(read, Read)),
+    def _digests(self, plan: ReadPlan) -> FrozenOrderedDict[Read | Lookup, Key]:
+        unique = FrozenOrderedSet(plan.reads())
+        reads = FrozenList(unique)
+        last = self._last
+        if last.reads == reads:
+            return last.digests
+        snapshot = self.reach.snapshot
+        versioned = versioned_reads(
+            (read for read in reads if isinstance(read, Read)),
             snapshot=snapshot,
-        ).items(),
-    ))
-    key_for = unit_keyer(snapshot.pins)
-    inputs = _KeyInputs(digests=digests, scopes=plan.scopes)
-    flattened_values = chain.from_iterable(plan.covered.values())
-    tests = FrozenOrderedSet(flattened_values)
-    tested = FrozenOrderedDict(
-        (
-            test,
-            _keyed(
+            previous=last.versions,
+        )
+        lookups = lookup_digests(
+            (read for read in reads if not isinstance(read, Read)),
+            snapshot=snapshot,
+        )
+        digests = FrozenOrderedDict[Read | Lookup, Key]((
+            *versioned.digests.items(),
+            *lookups.items(),
+        ))
+        self._last = _ReadBatch(
+            reads=reads, digests=digests, versions=versioned.versions
+        )
+        return digests
+
+    def key(self, units: Iterable[Unit]) -> Keyed:
+        wanted = FrozenOrderedSet(units)
+        plan = self.plan(wanted)
+        key_for = unit_keyer(self.reach.snapshot.pins)
+        inputs = _KeyInputs(digests=self._digests(plan), scopes=plan.scopes)
+        flattened_values = chain.from_iterable(plan.covered.values())
+        tests = FrozenOrderedSet(flattened_values)
+        tested = FrozenOrderedDict(
+            (
                 test,
-                found=reads,
-                covering=FrozenList(),
-                inputs=inputs,
-                key_for=key_for,
-            ),
-        )
-        for test, reads in plan.found.items()
-        if test in tests
-    )
-    fingerprints = FrozenOrderedDict(
-        (
-            unit,
-            _keyed(
-                unit,
-                found=reads,
-                covering=FrozenList(
-                    key
-                    for each in plan.covered.get(unit, FrozenList())
-                    if (key := tested.get(each)) is not None
+                _keyed(
+                    test,
+                    found=reads,
+                    covering=FrozenList(),
+                    inputs=inputs,
+                    key_for=key_for,
                 ),
-                inputs=inputs,
-                key_for=key_for,
-            ),
+            )
+            for test, reads in plan.found.items()
+            if test in tests
         )
-        for unit, reads in plan.found.items()
-        if unit in wanted
-    )
-    return Keyed(
-        versions=versioned.versions,
-        plan=plan,
-        digests=digests,
-        tested=plan.eligible(tested),
-        fingerprints=fingerprints,
-        keys=plan.eligible(fingerprints),
-    )
+        fingerprints = FrozenOrderedDict(
+            (
+                unit,
+                _keyed(
+                    unit,
+                    found=reads,
+                    covering=FrozenList(
+                        key
+                        for each in plan.covered.get(unit, FrozenList())
+                        if (key := tested.get(each)) is not None
+                    ),
+                    inputs=inputs,
+                    key_for=key_for,
+                ),
+            )
+            for unit, reads in plan.found.items()
+            if unit in wanted
+        )
+        return Keyed(
+            plan=plan,
+            digests=inputs.digests,
+            tested=plan.eligible(tested),
+            fingerprints=fingerprints,
+            keys=plan.eligible(fingerprints),
+        )
 
 
 def execution_required(

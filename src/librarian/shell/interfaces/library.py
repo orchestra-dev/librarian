@@ -32,7 +32,6 @@ from librarian.core.codemap import (
     removed_check,
     review_relationships,
 )
-from librarian.core.declared_reads import Reach
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
@@ -50,12 +49,11 @@ from librarian.core.explanations import (
 )
 from librarian.core.graph import test_candidates
 from librarian.core.hermetic import TRACKED_PYTEST, InstallationScope
-from librarian.core.holds import NO_READ_VERSIONS
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Observed
-from librarian.core.reaches import keyed_units
+from librarian.core.reaches import ReadAnalysis
 from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
@@ -78,7 +76,7 @@ lazy from librarian.core.hermetic import (
     TreeRun,
     Unrunnable,
 )
-lazy from librarian.core.holds import Commit, ReadVersions
+lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
@@ -197,16 +195,21 @@ def _compared(
 
 @final
 class _Keying:
-    def __init__(self, previous: ReadVersions = NO_READ_VERSIONS) -> None:
-        self._versions = previous
+    def __init__(self, current: ReadAnalysis | None = None) -> None:
+        self._current = current
 
     def fork(self) -> _Keying:
-        return _Keying(self._versions)
+        return _Keying(self._current)
 
-    def key(self, units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
-        keyed = keyed_units(units, snapshot=snapshot, previous=self._versions)
-        self._versions = keyed.versions
-        return keyed
+    def at(self, snapshot: Snapshot) -> ReadAnalysis:
+        current = self._current
+        found = (
+            ReadAnalysis(snapshot)
+            if current is None
+            else current.refreshed(snapshot)
+        )
+        self._current = found
+        return found
 
 
 @final
@@ -217,6 +220,7 @@ class _Checkpoint:
     synced: Synced
     session: Snapshot
     index_plan: IndexPlan
+    keying: _Keying
 
 
 @final
@@ -249,6 +253,7 @@ class CommandGraph:
                     synced=current.synced,
                     session=current.session,
                     index_plan=plan,
+                    keying=current.keying,
                 )
             case _:
                 pass
@@ -284,6 +289,10 @@ class VerificationPlans(ABC):
     index_plan: IndexPlan | None
     keying: _Keying
 
+    @property
+    def reads(self) -> ReadAnalysis:
+        return self.keying.at(self.session)
+
     def outcomes(
         self,
         wanted: Iterable[keys.Key],
@@ -302,9 +311,7 @@ class VerificationPlans(ABC):
     ) -> verification.Plan:
         profiles = FrozenOrderedSet(enforced)
         work = verification.targets(requests, part=part, enforced=profiles)
-        keyed = self.keying.key(
-            verification.required(work), snapshot=self.session
-        )
+        keyed = self.reads.key(verification.required(work))
         resolved = verification.Resolution(
             part=part,
             pins=self.session.pins,
@@ -335,7 +342,7 @@ class VerificationPlans(ABC):
         *,
         enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, UnitKey]:
-        keyed = self.keying.key(units, snapshot=self.session)
+        keyed = self.reads.key(units)
         return _eligible(
             keyed.keys,
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -347,7 +354,7 @@ class VerificationPlans(ABC):
         *,
         enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-        keyed = self.keying.key(units, snapshot=self.session)
+        keyed = self.reads.key(units)
         return _eligible(
             keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -463,8 +470,8 @@ class Keys(VerificationPlans):
                     synced=synced,
                     application=application,
                     index_plan=current.plan,
-                    keying=previous.keying.fork()
-                    if previous is not None
+                    keying=prior.keying.fork()
+                    if prior is not None
                     else _Keying(),
                 )
                 if command is not None:
@@ -534,7 +541,8 @@ class CheckAnalysis:
     keys: Keys
 
     def warm_reachability(self) -> None:
-        _ = Reach(self.keys.session)
+        reach = self.keys.reads.reach
+        _ = reach.forward, reach.backward
 
     def test_coverage(
         self,
@@ -591,7 +599,7 @@ class CheckAnalysis:
         self,
         units: Iterable[Unit],
     ) -> FrozenOrderedDict[Unit, UnitKey]:
-        return self.keys.keying.key(units, snapshot=self.keys.session).keys
+        return self.keys.reads.key(units).keys
 
     def language_capability(
         self,

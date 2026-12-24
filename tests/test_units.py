@@ -120,6 +120,34 @@ def test_a_local_unit_keys_alike_over_unchanged_files() -> None:
     assert _one(unit_plans.open_keys()) == _one(unit_plans.open_keys())
 
 
+def test_rechecking_the_same_reads_reuses_digests_but_keys_the_current_tool() -> (
+    None
+):
+    keys = unit_plans.open_keys()
+    sample, *_ = _units(keys)
+    before = keys.reads.key((sample,))
+    fresh = keys.refreshed()
+    assert isinstance(fresh, Keys)
+    tool = replace(sample.check.tool, version=Version("next"))
+    changed = replace(sample, check=replace(sample.check, tool=tool))
+    after = fresh.reads.key((changed,))
+    assert after.digests is before.digests
+    assert entry(after.keys, changed) != entry(before.keys, sample)
+    assert FrozenList(after.keys) == (changed,)
+
+
+def test_a_new_file_digest_cannot_reuse_read_analysis_on_the_same_graph() -> (
+    None
+):
+    keys = unit_plans.open_keys()
+    before = _one(keys)
+    edited = unit_plans.open_keys(("a.py", "x = 2\n"))
+    after = replace(keys.session, files=edited.session.files)
+    changed = replace(keys, session=after)
+    assert _one(changed) == _one(edited) != before
+    assert _one(keys) == before
+
+
 def test_a_local_unit_key_follows_its_rule_file() -> None:
     assert _one(
         unit_plans.open_keys((LONG, "id: long\nseverity: error\n"))
@@ -933,7 +961,10 @@ def test_an_enforced_scan_can_reuse_one_rule_on_one_file() -> None:
 
 def test_a_declared_profile_cannot_authorize_its_own_results() -> None:
     keys = unit_plans.profile_keys()
-    requests = unit_plans.controlled_requests(keys, unit_plans.runner_profile())
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    authorized = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
+    assert FrozenList(authorized.keys())
     plan = keys.plan(requests, part=CHECK_PART)
     assert not FrozenList(plan.keys())
     items_expected = FrozenList(plan.expected())
@@ -985,6 +1016,17 @@ def _local_plan(
         FrozenOrderedDict(((CHECK_NAME, FrozenList((target,))),)),
         part=CHECK_PART,
     )
+
+
+def test_replanning_an_ordered_input_list_matches_an_independent_plan() -> None:
+    keys = unit_plans.open_keys()
+    paths = FrozenOrderedSet((repo_path("a.py"), repo_path("b.py")))
+    before = _local_plan(keys, inputs=units.Included(paths=paths))
+    reordered = units.Included(paths=FrozenOrderedSet(reversed(paths)))
+    after = _local_plan(keys, inputs=reordered)
+    independent = _local_plan(unit_plans.open_keys(), inputs=reordered)
+    assert after == independent
+    assert FrozenList(before.expected()) != FrozenList(after.expected())
 
 
 def test_declared_paths_bind_descendants_and_refuse_missing_paths() -> None:
@@ -1134,6 +1176,23 @@ def _always(text: str) -> Keys:
     )
     return replace(
         keys, session=replace(keys.session, declarations=declarations)
+    )
+
+
+def test_a_new_declaration_with_the_same_graph_rechecks_the_test() -> None:
+    keys = unit_plans.profile_keys()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.pytest_requests(keys, profile)
+    before = keys.plan(requests, part=CHECK_PART, enforced=(profile,))
+    assert FrozenList(before.keys())
+    independent = _always(HELPER_TESTS)
+    after = replace(keys.session, declarations=independent.session.declarations)
+    changed = replace(keys, session=after)
+    current = changed.plan(requests, part=CHECK_PART, enforced=(profile,))
+    assert not FrozenList(current.keys())
+    assert FrozenList(current.expected())
+    assert current == independent.plan(
+        requests, part=CHECK_PART, enforced=(profile,)
     )
 
 

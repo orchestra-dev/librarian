@@ -10,7 +10,7 @@ from librarian.core.holds import Read, ReadFact, read_traces
 from librarian.core.keys import without_names
 from librarian.core.mutants import MutantKeys, kept, keyed_mutants
 from librarian.core.probes import lookup_presences
-from librarian.core.reaches import Keyed, ReadPlan, keyed_units
+from librarian.core.reaches import Keyed, ReadAnalysis, ReadPlan
 from librarian.core.units import Composed, Mutant, Unit
 lazy from librarian.core.declarations import AlwaysRuns
 lazy from librarian.core.digests import Digest
@@ -218,7 +218,8 @@ NO_KEYS: Final = Keyed(
 def explaining(units: Iterable[Unit], *, snapshot: Snapshot) -> Explaining:
     static = without_names(snapshot)
     wanted = FrozenList(units)
-    keyed = keyed_units(wanted, snapshot=static) if wanted else NO_KEYS
+    reads = ReadAnalysis(static)
+    keyed = reads.key(wanted) if wanted else NO_KEYS
     composed = (
         unit
         for unit in keyed.keys

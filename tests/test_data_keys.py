@@ -28,7 +28,7 @@ from librarian.core.holds import Aspect
 from librarian.core.keys import Snapshot, Version
 from librarian.core.names import literals
 from librarian.core.probes import Presence, Probe
-from librarian.core.reaches import candidates, keyed_units, keying
+from librarian.core.reaches import ReadAnalysis, candidates, keying
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -304,7 +304,9 @@ def test_an_added_data_path_rekeys_the_tests_whose_reads_probed_it() -> None:
     )
     assert rekeyed == ("test_listing", "test_plain")
     unit = _test(snapshot, "test_plain")
-    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
+    analysis = ReadAnalysis(snapshot)
+    plan = analysis.plan(FrozenOrderedSet((unit,)))
+    reads = entry(plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert any(
         isinstance(read, Probe) and repo_path(added) in read.paths
@@ -317,7 +319,9 @@ def test_a_test_probes_an_unseen_name_from_a_parent_directory() -> None:
     quoting = (TESTS, TESTS_TEXT.replace("1 == 1", '"fixtures/unseen.csv"'))
     snapshot = _snapshot(quoting)
     unit = _test(snapshot, "test_plain")
-    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
+    analysis = ReadAnalysis(snapshot)
+    plan = analysis.plan(FrozenOrderedSet((unit,)))
+    reads = entry(plan.found, unit)
     assert isinstance(reads, FrozenList)
     assert repo_path(added) in FrozenOrderedSet(
         path for read in reads if isinstance(read, Probe) for path in read.paths
