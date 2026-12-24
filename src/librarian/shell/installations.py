@@ -1,7 +1,9 @@
+from csv import reader
+from functools import lru_cache
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, TypedDict
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.codec import Json, JsonValue
 from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
@@ -55,14 +57,49 @@ def _source(found: metadata.PathDistribution) -> Source:
                     return Registry()
 
 
+def _record_path(row: Iterable[str]) -> PurePosixPath | None:
+    match row:
+        case [name, _, size]:
+            if size:
+                _ = int(size)
+            return PurePosixPath(name)
+        case _:
+            return None
+
+
+@lru_cache(maxsize=512)
+def _record(
+    text: str,
+    *,
+    location: Path,
+) -> OrderedSequence[tuple[DistributionFile, Path]] | None:
+    lines = text.splitlines()
+    paths = FrozenList(_record_path(row) for row in reader(lines))
+    if None in paths:
+        return None
+    return FrozenList(
+        (DistributionFile(str(path)), location / path)
+        for path in paths
+        if path is not None
+    )
+
+
+def distribution_files(
+    found: metadata.PathDistribution,
+) -> Iterator[DistributionFile]:
+    text = found.read_text("RECORD")
+    directory = str(found.locate_file(""))
+    if text and (listed := _record(text, location=Path(directory))) is not None:
+        return (name for name, path in listed if path.exists())
+    return (DistributionFile(str(path)) for path in found.files or ())
+
+
 def _located(found: metadata.PathDistribution, *, location: Path) -> Installed:
     return Installed(
         name=distribution_name(found.name),
         version=found.version,
         location=str(location),
-        files=FrozenList(
-            DistributionFile(str(path)) for path in found.files or ()
-        ),
+        files=FrozenList(distribution_files(found)),
         source=_source(found),
     )
 

@@ -1,5 +1,4 @@
-from functools import lru_cache
-from typing import Annotated, Final, Literal, assert_never, final
+from typing import Annotated, Literal, assert_never, final
 
 from std.collections import FrozenList
 from std.record import record
@@ -28,8 +27,6 @@ lazy from librarian.core.holds import Intent
 lazy from librarian.core.outcomes import Outcome
 lazy from librarian.core.symbols import Declaration, Symbol
 
-READ_CACHE: Final = 1 << 16
-
 
 @final
 class InvalidSymbolIdError(ValueError):
@@ -37,7 +34,6 @@ class InvalidSymbolIdError(ValueError):
         super().__init__(str(invalid))
 
 
-@lru_cache(maxsize=READ_CACHE)
 def read_symbol_id(text: str) -> SymbolId:
     match SymbolId.from_text(text):
         case Ok(found):

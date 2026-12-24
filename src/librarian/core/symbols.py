@@ -1,6 +1,6 @@
 from dataclasses import replace
 from enum import StrEnum, auto
-from functools import total_ordering
+from functools import lru_cache, total_ordering
 from hashlib import sha256
 from itertools import chain, pairwise
 from typing import Final, NewType, assert_never, final, override
@@ -35,6 +35,7 @@ from librarian.core.tree import InvalidPath, RepoPath, parse_path
 
 Name = NewType("Name", str)
 
+RECENT_SYMBOLS: Final = 1 << 16
 ID_SEPARATOR: Final = "::"
 QUALIFIER: Final = "."
 NO_NAME: Final = Name("")
@@ -343,6 +344,7 @@ def _qualified(
             return InvalidSymbolId(text=text, fault=qualname)
 
 
+@lru_cache(maxsize=RECENT_SYMBOLS)
 def parse_symbol_id(text: str) -> SymbolId | InvalidSymbolId:
     path, separator, qualname = text.partition(ID_SEPARATOR)
     if not separator:

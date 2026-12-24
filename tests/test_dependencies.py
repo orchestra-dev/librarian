@@ -67,6 +67,7 @@ from librarian.shell.infrastructure.index import (
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
+from librarian.shell.installations import installed
 from librarian.shell.interfaces.library import Keys
 from tests import locked_checkout
 from tests.calls import CallLog, call
@@ -733,6 +734,28 @@ def test_another_environment_indexes_the_dependency_apart(
     _ = _opened(other, cache=cache, indexer=indexer)
     _ = _opened(_repo(tmp_path / "c"), cache=cache, indexer=indexer)
     assert indexer.dependency_runs() == TWO
+
+
+def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
+    tmp_path: Path,
+) -> None:
+    info = f"{SITE}/demo-0.1.0.dist-info"
+    listing = FrozenList((info,))
+    _install(tmp_path, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
+    write_file(tmp_path, f"{info}/RECORD", 'demo/a.py,,\n"demo/b,c.py",,\n')
+    (first,) = installed(tmp_path, listing=listing)
+    assert first.files == FrozenList((DistributionFile("demo/a.py"),))
+    (tmp_path / SITE / "demo/a.py").unlink()
+    write_file(tmp_path, f"{SITE}/demo/b,c.py", "")
+    (second,) = installed(tmp_path, listing=listing)
+    assert second.files == FrozenList((DistributionFile("demo/b,c.py"),))
+    write_file(tmp_path, f"{info}/RECORD", "demo/a.py,,\n")
+    write_file(tmp_path, f"{info}/METADATA", "Name: demo\nVersion: 0.2.0\n")
+    write_file(tmp_path, f"{info}/direct_url.json", _vcs(COMMIT))
+    (third,) = installed(tmp_path, listing=listing)
+    assert not third.files
+    assert third.version == "0.2.0"
+    assert third.source != second.source
 
 
 def test_refreshing_an_unchanged_repository_indexes_it_once(

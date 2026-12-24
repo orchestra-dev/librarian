@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from enum import StrEnum, auto
 from fnmatch import fnmatchcase
-from functools import reduce
+from functools import lru_cache, reduce
 from itertools import dropwhile, islice
 from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
@@ -19,6 +19,7 @@ from librarian.core.grouping import group
 
 Segment = NewType("Segment", str)
 
+RECENT_PATHS: Final = 1 << 16
 SEPARATOR: Final = "/"
 DEPENDENCIES: Final = Segment("@deps")
 BYTECODE: Final = Segment("__pycache__")
@@ -261,6 +262,7 @@ def parse_segment(text: str) -> Segment | InvalidSegment:
             return Segment(text)
 
 
+@lru_cache(maxsize=RECENT_PATHS)
 def parse_path(text: str) -> RepoPath | InvalidPath:
     parsed = FrozenList(parse_segment(part) for part in text.split(SEPARATOR))
     match FrozenList(

@@ -100,6 +100,19 @@ def test_name_uses_point_at_the_symbol_asked_about(tmp_path: Path) -> None:
     ))
 
 
+def test_repeated_graph_rows_share_validated_symbol_and_path_values(
+    tmp_path: Path,
+) -> None:
+    graph = _indexed(tmp_path, billing_files())
+    (first,) = graph.edges_from(REPORT)
+    (second,) = graph.edges_from(REPORT)
+    assert first == second == CALLS
+    assert first.src is second.src
+    assert first.dst is second.dst
+    assert first.path is second.path
+    assert first.src.path is first.path
+
+
 def test_exact_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     tmp_path: Path,
 ) -> None:

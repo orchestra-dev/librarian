@@ -209,10 +209,55 @@ class _Keying:
         return keyed
 
 
+@final
+@stateful
+class _Checkpoint:
+    root: Path
+    store: Recordings
+    synced: Synced
+    session: Snapshot
+    index_plan: IndexPlan
+
+
+@final
+class CommandGraph:
+    def __init__(self) -> None:
+        self._latest: _Checkpoint | None = None
+
+    def previous(
+        self,
+        application: Application,
+        *,
+        plan: IndexPlan,
+    ) -> _Checkpoint | None:
+        match application, self._latest:
+            case Librarian() as repo, _Checkpoint() as latest if (
+                repo.checkout.root == latest.root
+                and repo.graph == latest.store
+                and plan == latest.index_plan
+            ):
+                return latest
+            case _:
+                return None
+
+    def remember(self, current: Keys) -> None:
+        match current.application, current.index_plan:
+            case Librarian() as repo, plan if plan is not None:
+                self._latest = _Checkpoint(
+                    root=repo.checkout.root,
+                    store=repo.graph,
+                    synced=current.synced,
+                    session=current.session,
+                    index_plan=plan,
+                )
+            case _:
+                pass
+
+
 def _since(
     synced: Synced,
     *,
-    previous: Keys | None,
+    previous: Keys | _Checkpoint | None,
     view: HistoricalView | None,
     plan: IndexPlan,
 ) -> Since | None:
@@ -348,6 +393,7 @@ class Keys(VerificationPlans):
     application: Application
     index_plan: IndexPlan | None = None
     keying: _Keying = field(default_factory=_Keying, repr=False)
+    command: CommandGraph | None = field(default=None, repr=False)
 
     @classmethod
     def at(
@@ -356,29 +402,35 @@ class Keys(VerificationPlans):
         *,
         environment: EnvironmentVariables | None = None,
         open_application: Opener = Librarian.at,
+        command: CommandGraph | None = None,
         view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused | None:
         match open_application(repo, environment=_environment(environment)):
             case None:
                 return None
             case application:
-                return cls.opened(application, view=view)
+                return cls.opened(application, view=view, command=command)
 
     @classmethod
     def opened(
         cls,
         application: Application,
         *,
+        command: CommandGraph | None = None,
         view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused:
-        return cls._prepared(application, previous=None, view=view)
+        return cls._prepared(
+            application, previous=None, view=view, command=command
+        )
 
     def refreshed(
         self,
         *,
         view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused:
-        return self._prepared(self.application, previous=self, view=view)
+        return self._prepared(
+            self.application, previous=self, view=view, command=self.command
+        )
 
     @classmethod
     def _prepared(
@@ -386,20 +438,28 @@ class Keys(VerificationPlans):
         application: Application,
         *,
         previous: Keys | None,
+        command: CommandGraph | None,
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
         with application.verification(
             policy=IndexPolicy.BUILD_IF_NEEDED
         ) as current:
             synced = current.synced
-            since = _since(
-                synced, previous=previous, view=view, plan=current.plan
+            prior = (
+                command.previous(application, plan=current.plan)
+                if command is not None and previous is None
+                else previous
             )
+            since = _since(synced, previous=prior, view=view, plan=current.plan)
             result = current.snapshot(since)
         match result:
             case Snapshot() as snapshot:
-                return cls(
-                    session=keys.without_names(snapshot),
+                prepared = cls(
+                    command=command,
+                    session=snapshot
+                    if prior is not None
+                    and snapshot.graph is prior.session.graph
+                    else keys.without_names(snapshot),
                     synced=synced,
                     application=application,
                     index_plan=current.plan,
@@ -407,6 +467,9 @@ class Keys(VerificationPlans):
                     if previous is not None
                     else _Keying(),
                 )
+                if command is not None:
+                    command.remember(prepared)
+                return prepared
             case failed:
                 return failed
 

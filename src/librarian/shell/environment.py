@@ -28,14 +28,13 @@ from librarian.core.keys import unlocked
 from librarian.core.lockfiles import (
     NO_TOP_LEVEL,
     Distribution,
-    DistributionFile,
     Environment,
     PluginRole,
     module_distributions,
     pytest_plugins,
 )
 from librarian.shell.file_reads import read_all
-from librarian.shell.installations import venv_listing
+from librarian.shell.installations import distribution_files, venv_listing
 lazy from librarian.core.dependencies import Installed, Locked, Reinstalled
 lazy from librarian.core.keys import Lock, Unlocked
 lazy from librarian.shell.manifests import Lockfile
@@ -62,16 +61,14 @@ class LockMarkerError(ValueError):
         )
 
 
-def _installed(found: metadata.Distribution) -> Distribution:
+def _installed(found: metadata.PathDistribution) -> Distribution:
     names = found.read_text("top_level.txt")
     return Distribution(
         name=found.name,
         top_level=FrozenList(names.splitlines())
         if names is not None
         else NO_TOP_LEVEL,
-        files=FrozenList(
-            DistributionFile(str(path)) for path in found.files or ()
-        ),
+        files=FrozenList(distribution_files(found)),
         plugin=PluginRole.PYTEST
         if found.entry_points.select(group=PYTEST_PLUGINS)
         else PluginRole.ORDINARY,

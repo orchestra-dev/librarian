@@ -16,7 +16,7 @@ from librarian.core.units import Unit
 from librarian.shell.application import affected
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import CommandGraph, Keys
 from tests import billing_workspace
 from tests.billing_workspace import (
     AMOUNT,
@@ -29,6 +29,7 @@ from tests.billing_workspace import (
     TOTAL,
 )
 from tests.examples import billing_files
+from tests.fakes import FakeOutcomes
 from tests.recorded import recorded_repo
 from tests.stores import FakeIndex, FakeWorktree
 from tests.support import (
@@ -44,6 +45,51 @@ MANDATORY: Final = f'[tool.librarian]\nalways = ["{TEST_AMOUNT}"]\n'
 
 
 OPTIONAL: Final = "[tool.librarian]\nalways = []\n"
+
+
+def test_a_command_shares_the_graph_but_rechecks_inputs_and_rebinds_outcomes(
+    tmp_path: Path,
+) -> None:
+    worktree, application = billing_workspace.billing()
+    path = tmp_path / "graph.db"
+    first = replace(application, graph=GraphStore.open(path))
+    command = CommandGraph()
+    before = Keys.opened(first, command=command)
+    assert isinstance(before, Keys)
+    second = replace(
+        first, graph=GraphStore.open(path), outcomes=FakeOutcomes()
+    )
+    repeated = Keys.opened(second, command=command)
+    assert isinstance(repeated, Keys)
+    assert repeated.session.graph is before.session.graph
+    assert repeated.application.outcomes is second.outcomes
+    assert repeated.keying is not before.keying
+    billing_workspace.staged(worktree, BODY_EDIT)
+    edited = Keys.opened(second, command=command)
+    fresh = Keys.opened(second)
+    assert isinstance(edited, Keys)
+    assert isinstance(fresh, Keys)
+    assert edited.session == fresh.session
+    assert edited.session.files != before.session.files
+    assert edited.session.graph is not before.session.graph
+
+
+def test_a_command_does_not_share_graphs_between_roots_or_stores(
+    tmp_path: Path,
+) -> None:
+    _, application = billing_workspace.billing()
+    first = replace(application, graph=GraphStore.open(tmp_path / "first.db"))
+    command = CommandGraph()
+    before = Keys.opened(first, command=command)
+    assert isinstance(before, Keys)
+    other = replace(first, checkout=FakeWorktree(tmp_path, FILES))
+    opened = Keys.opened(other, command=command)
+    assert isinstance(opened, Keys)
+    assert opened.session.graph is not before.session.graph
+    separate = replace(other, graph=GraphStore.open(tmp_path / "second.db"))
+    after = Keys.opened(separate, command=command)
+    assert isinstance(after, Keys)
+    assert after.session.graph is not opened.session.graph
 
 
 def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
