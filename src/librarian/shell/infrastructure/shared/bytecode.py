@@ -12,6 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import renamed, resolved_path
 from std.record import record
 from std.result import Ok, catching, raised, value
+lazy from std.collections import OrderedSequence
 
 from librarian.shell.file_reads import FILE_LSTAT, glob_paths
 from librarian.shell.infrastructure.shared.files import (
@@ -55,7 +56,7 @@ def _sources(library: Path, *, scratch: Path) -> Iterator[Path]:
 
 
 @effect.effect
-async def _paths(sources: Iterator[Path]) -> Ok[FrozenList[str]]:
+async def _paths(sources: OrderedSequence[Path]) -> Ok[FrozenList[str]]:
     return Ok(
         FrozenList([
             str(source)
@@ -79,7 +80,7 @@ class Bytecode:
     def compile(self, start: Start) -> None:
         python = self.venv / "bin" / "python"
         homes = FrozenOrderedSet((self.venv, resolved(python).parent.parent))
-        requested = (
+        requested = FrozenList(
             path
             for home in homes
             for path in _sources(home / "lib", scratch=self.scratch)

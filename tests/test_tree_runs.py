@@ -1,5 +1,6 @@
 from dataclasses import replace
-from os import utime
+from hashlib import sha256
+from os import scandir, utime
 from pathlib import Path
 from sys import implementation
 from typing import Final
@@ -20,6 +21,7 @@ from librarian.core.hermetic import (
 )
 from librarian.core.indexers import Disabled
 from librarian.core.keys import GraphChanged, Snapshot, Unlocked, interpreter_of
+from librarian.shell.infrastructure.shared.installation import entry_evidence
 from librarian.shell.interfaces.library import Keys
 from tests import tracked_trees
 from tests.calls import CallLog, call
@@ -500,6 +502,45 @@ def test_a_local_edit_reuses_only_the_verified_installation(
         ).exists()
         assert (Path(second.root) / "main.py").read_text() == "value = 2\n"
         assert next(reversed(log.calls)) == call("checked", venv)
+
+
+def test_a_file_as_recent_as_sync_needs_content_evidence(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "package.py"
+    data = b"value = 42\n"
+    _ = path.write_bytes(data)
+    with scandir(str(tmp_path)) as files:
+        package = next(files)
+    same_time = package.stat(follow_symlinks=False)
+    assert sha256(data).digest() in entry_evidence(package, synced=same_time)
+
+
+def test_a_missing_sync_point_prevents_reuse(tmp_path: Path) -> None:
+    log = CallLog()
+    keys = _local_project(tmp_path / "project", log)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        venv = _venv(first)
+    (venv.parent / "synced").unlink()
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert next(reversed(log.calls)) == call("installed", venv)
+
+
+def test_a_redirected_package_is_replaced_before_reuse(tmp_path: Path) -> None:
+    log = CallLog()
+    keys = _local_project(tmp_path / "project", log)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        venv = _venv(first)
+        provider = venv / _PROVIDER
+        copy = provider.replace(tmp_path / "outside")
+        provider.symlink_to(copy)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert not provider.is_symlink()
+        assert next(reversed(log.calls)) == call("installed", venv)
 
 
 def test_an_installation_modified_by_a_test_is_discarded_before_sync(
