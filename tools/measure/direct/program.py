@@ -22,9 +22,9 @@ from tools.measure.paired.program import (
     Arm,
     Execution,
     Project,
-    Runner,
     Sample,
     baseline_observer,
+    checked_runner,
     checkout_identity,
     edited,
     git,
@@ -150,13 +150,17 @@ def paired_samples(folder: Path) -> Paired:
     )
 
 
-def metadata_gaps(arm: Arm, paired: Path) -> FrozenList[str]:
+def pair_completed(paired: Path) -> bool:
     state = raised(
         ((paired / "state") >> read(str)).on(FileNotFoundError) | Ok("") > run
     )
+    return state.strip() == "completed"
+
+
+def metadata_gaps(arm: Arm, paired: Path) -> FrozenList[str]:
     completion = (
         FrozenList()
-        if state.strip() == "completed"
+        if pair_completed(paired)
         else FrozenList(("Paired evaluation did not complete",))
     )
     return completion + FrozenList(
@@ -358,6 +362,36 @@ def summary(report: Report) -> str:
     return "\n".join(lines) + "\n"
 
 
+def run_edit(
+    source: Path,
+    *,
+    output: Path,
+    baseline: Path,
+    paired: Path,
+    edit: Edit,
+) -> int:
+    raised(output >> ensured_directory > run)
+    project = Project(
+        folder=raised(source >> resolved_path > run),
+        revision=PROJECT_REVISION,
+    )
+    runner = checked_runner(baseline, revision=BASELINE_REVISION, output=output)
+    arm = provision(project, output / edit.name, runner=runner)
+    save_text(arm.folder / "state", "started\n")
+    report = measure(arm, paired=paired, edit=edit)
+    save_report(
+        arm.folder / "direct.json",
+        report,
+        codec=Json(Report, preserve_type=False),
+    )
+    save_text(
+        arm.folder / "state",
+        f"{report.comparison}\n",
+    )
+    _ = stderr.write(summary(report))
+    return report.execution.status
+
+
 def main() -> int:
     match argv[1:]:
         case [source, destination, baseline, paired, name]:
@@ -375,26 +409,14 @@ def main() -> int:
     if output.is_relative_to(paired_output):
         _ = stderr.write("Direct QA output must be outside paired output\n")
         return 2
-    raised(output >> ensured_directory > run)
-    project = Project(
-        folder=raised(Path(source) >> resolved_path > run),
-        revision=PROJECT_REVISION,
+    slot = paired_output / edit.name
+    if not pair_completed(slot):
+        _ = stderr.write(f"Direct QA requires a completed pair for {name}\n")
+        return 2
+    return run_edit(
+        Path(source),
+        output=output,
+        baseline=Path(baseline),
+        paired=slot,
+        edit=edit,
     )
-    arm = provision(
-        project,
-        output / edit.name,
-        runner=Runner(checkout=Path(baseline), revision=BASELINE_REVISION),
-    )
-    save_text(arm.folder / "state", "started\n")
-    report = measure(arm, paired=paired_output / edit.name, edit=edit)
-    save_report(
-        arm.folder / "direct.json",
-        report,
-        codec=Json(Report, preserve_type=False),
-    )
-    save_text(
-        arm.folder / "state",
-        f"{report.comparison}\n",
-    )
-    _ = stderr.write(summary(report))
-    return report.execution.status

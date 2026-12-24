@@ -177,7 +177,7 @@ class _ScanInputs:
     def __init__(self, root: Path) -> None:
         typeshed = raised(_typeshed())
         self.source = python_sources.SourceInputs(
-            root, mode=python_sources.SourceReadMode.CACHED
+            root, probes=python_sources.ProbeMode.CACHED
         )
         controlled = python_sources.controlled_paths((
             root,

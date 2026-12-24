@@ -292,6 +292,30 @@ def test_package_imports_resolve_modules_and_keep_isolated_files(
     )
 
 
+def test_sibling_imports_share_one_parent_parse_per_reader(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "widgets"
+    package.mkdir()
+    parent = package / "__init__.py"
+    _ = parent.write_text("type Item = int\n")
+    _ = (package / "first.py").write_text("")
+    _ = (package / "second.py").write_text("")
+    reader = source_reader(tmp_path)
+    first = reader("widgets.first")
+    second = reader("widgets.second")
+    assert isinstance(first, FoundModule)
+    assert isinstance(second, FoundModule)
+    initial, _ = first.search.providers
+    shared, _ = second.search.providers
+    assert initial is shared
+    _ = parent.write_text("type Item = bool\n")
+    updated = source_reader(tmp_path)("widgets.first")
+    assert isinstance(updated, FoundModule)
+    current, _ = updated.search.providers
+    assert current.digest != initial.digest
+
+
 def test_missing_module_evidence_changes_when_provider_appears(
     tmp_path: Path,
 ) -> None:

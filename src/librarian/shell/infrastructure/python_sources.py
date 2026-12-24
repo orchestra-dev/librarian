@@ -329,22 +329,19 @@ def _source_paths(root: Path) -> FrozenOrderedSet[Path] | None:
     return _paths(root, sites=sites.value) if isinstance(sites, Ok) else None
 
 
-class SourceReadMode(Enum):
+class ProbeMode(Enum):
     CACHED = auto()
     LIVE = auto()
 
 
 @final
 class SourceInputs:
-    def __init__(self, root: Path, *, mode: SourceReadMode) -> None:
+    def __init__(self, root: Path, *, probes: ProbeMode) -> None:
         self.root = root
-        cached = mode is SourceReadMode.CACHED
-        self.mode = mode
-        self.paths = _source_paths(root) if cached else None
-        self.stat = cache(_stat) if cached else _stat
-        self._read_bytes = cache(FILE_BYTES) if cached else FILE_BYTES
-        parsed = partial(_parsed_file, read=self.read)
-        self.parse = cache(parsed) if cached else parsed
+        self.paths = _source_paths(root)
+        self.stat = cache(_stat) if probes is ProbeMode.CACHED else _stat
+        self._read_bytes = cache(FILE_BYTES)
+        self.parse = cache(partial(_parsed_file, read=self._read_bytes))
 
     def read(self, path: Path) -> Result[bytes, OSError]:
         return self._read_bytes(path)
@@ -355,14 +352,9 @@ class SourceInputs:
         *,
         controlled: OrderedSet[Path],
     ) -> ModuleLookup:
-        paths = (
-            self.paths
-            if self.mode is SourceReadMode.CACHED
-            else _source_paths(self.root)
-        )
         search = _Search(controlled, inputs=self)
-        if paths is not None:
-            return search.lookup(name, roots=FrozenList(paths))
+        if self.paths is not None:
+            return search.lookup(name, roots=FrozenList(self.paths))
         environment = self.root / ".venv"
         search.failed(environment / "lib", LookupFailure.SEARCH)
         fallback = _paths(
@@ -389,16 +381,11 @@ def source_at(tree: Module, *, file: Path, root: Path) -> ModuleSource:
 
 
 @catching(OSError, AssertionError, TypeError)
-def source_reader(
-    root: Path,
-    *,
-    controlled_roots: Iterable[Path] = (),
-) -> Callable[[str], ModuleLookup]:
+def source_reader(root: Path) -> Callable[[str], ModuleLookup]:
     _ = _stubs()
-    controlled = controlled_paths((root, *controlled_roots))
     return partial(
-        SourceInputs(root, mode=SourceReadMode.LIVE).module,
-        controlled=controlled,
+        SourceInputs(root, probes=ProbeMode.LIVE).module,
+        controlled=controlled_paths((root,)),
     )
 
 

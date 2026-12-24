@@ -8,7 +8,8 @@ uv run --frozen python -m tools.measure.direct SOURCE OUTPUT BASELINE PAIRED_OUT
 
 Use sibling output directories under evaluation scratch to share the lock.
 BASELINE is the clean, installed pinned Standards checkout. PAIRED_OUTPUT
-contains results for the same edit. Use a new direct slot for each edit.
+must contain a completed pair for the same edit. Use a new direct slot for
+each edit.
 
 Both arms retain initial graph preparation, discovery and scheduling. Direct QA
 runs the same checks with fresh decisions and traces their invocations. The

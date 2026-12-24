@@ -34,7 +34,6 @@ from tools.measure.paired.program import (
 from tools.measure.paired_results import check_results
 from tools.measure.paired_scoring import savings
 from tools.measure.paired_workload import (
-    BASELINE_REVISION,
     EDITS,
     Order,
 )
@@ -84,12 +83,15 @@ def test_comparison_ignores_timing_and_preserves_diagnostics(
 
 
 def test_saved_workload_declares_the_pinned_independent_sample() -> None:
-    plan = planned(BASELINE_REVISION)
+    plan = planned()
     codec = Json(Plan, preserve_type=False)
     manifest = raised(codec.render(plan))
     saved = raised(codec.parse(manifest))
     assert saved.project_revision == "074f32a3a63d826384ab4a781111413ad4339132"
     assert saved.baseline_revision == "c8b51c4476ff0b3c42366c2439fc55d16701c1bf"
+    assert (
+        saved.candidate_revision == "8d97ef3bcfbe3866a930105a4cc4f69a5393f7dd"
+    )
     assert saved.independent_pairs == len(saved.edits)
     assert saved.repetitions == 0
 

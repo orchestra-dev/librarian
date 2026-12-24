@@ -45,6 +45,7 @@ from tools.measure.paired_results import Results, check_results
 from tools.measure.paired_scoring import Savings, savings
 from tools.measure.paired_workload import (
     BASELINE_REVISION,
+    CANDIDATE_REVISION,
     EDITS,
     PROJECT_REVISION,
     Edit,
@@ -209,23 +210,27 @@ def git(folder: Path, env: OrderedMapping[str, str], *args: str) -> str:
     ).decode()
 
 
+def checked_runner(path: Path, *, revision: str, output: Path) -> Runner:
+    source = raised(
+        blocking.call(partial(path.resolve, strict=True), catching=OSError)
+        > run
+    )
+    env = environment(output, revision=revision)
+    if git(source, env, "rev-parse", "HEAD").strip() != revision or git(
+        source, env, "status", "--porcelain"
+    ):
+        message = f"Expected a clean tool checkout at {revision} in {source}"
+        raise ValueError(message)
+    return Runner(checkout=source, revision=revision)
+
+
 def executable(
     runner: Runner,
     folder: Path,
     *,
     env: OrderedMapping[str, str],
 ) -> Path:
-    source = raised(
-        blocking.call(
-            partial(runner.checkout.resolve, strict=True), catching=OSError
-        )
-        > run
-    )
-    if git(source, env, "rev-parse", "HEAD").strip() != runner.revision or git(
-        source, env, "status", "--porcelain"
-    ):
-        message = f"Expected a clean tool checkout at {runner.revision}"
-        raise ValueError(message)
+    source = runner.checkout
     command = source / ".venv/bin/checks"
     python = command.with_name("python")
     inventory = checked_command(source, env, str(python), "-VV")
@@ -958,11 +963,7 @@ def score(output: Path) -> Score:
     plan = optional_report(
         output / "workload.json", codec=Json(Plan, preserve_type=False)
     )
-    declared = (
-        plan is not None
-        and plan == planned(plan.candidate_revision)
-        and plan.purpose == "small-edit evaluation"
-    )
+    declared = plan == planned()
     pairs = FrozenList(
         scored_pair(output / edit.name, edit=edit, plan=plan) for edit in EDITS
     )
@@ -1151,17 +1152,15 @@ def audited_slot(
             return None
 
 
-def planned(candidate_revision: str) -> Plan:
+def planned() -> Plan:
     return Plan(
         project_revision=PROJECT_REVISION,
         baseline_revision=BASELINE_REVISION,
-        candidate_revision=candidate_revision,
+        candidate_revision=CANDIDATE_REVISION,
         edits=EDITS,
         independent_pairs=len(EDITS),
         repetitions=0,
-        purpose="baseline demonstration"
-        if candidate_revision == BASELINE_REVISION
-        else "small-edit evaluation",
+        purpose="small-edit evaluation",
         incomplete="Retain started slots and raw artifacts. Never replace a slot.",
         cache_state="Separate caches, each primed by one full starting-tree run. Shared dependency download cache.",
     )
@@ -1175,18 +1174,11 @@ def main() -> int:
             _ = stdout.write(f"{payload}\n")
             _ = stderr.write(f"{score_summary(report)}\n")
             return 0 if report.decision == "release" else 1
-        case [
-            source,
-            destination,
-            baseline,
-            candidate,
-            candidate_revision,
-            name,
-        ]:
+        case [source, destination, baseline, candidate, name]:
             chosen = next((edit for edit in EDITS if edit.name == name), None)
         case _:
             _ = stderr.write(
-                "usage: python -m tools.measure.paired SOURCE OUTPUT BASELINE CANDIDATE CANDIDATE_REVISION EDIT\n       python -m tools.measure.paired score OUTPUT\n"
+                "usage: python -m tools.measure.paired SOURCE OUTPUT BASELINE CANDIDATE EDIT\n       python -m tools.measure.paired score OUTPUT\n"
             )
             return 2
     if chosen is None:
@@ -1194,7 +1186,14 @@ def main() -> int:
         return 2
     output = raised(Path(destination) >> resolved_path > run)
     raised(output >> ensured_directory > run)
-    plan = declare(output, plan=planned(candidate_revision))
+    plan = planned()
+    fresh = checked_runner(
+        Path(baseline), revision=plan.baseline_revision, output=output
+    )
+    other = checked_runner(
+        Path(candidate), revision=plan.candidate_revision, output=output
+    )
+    declare(output, plan=plan)
     project = Project(
         folder=raised(Path(source) >> resolved_path > run),
         revision=plan.project_revision,
@@ -1202,17 +1201,13 @@ def main() -> int:
     return paired(
         project,
         output,
-        baseline=Runner(
-            checkout=Path(baseline), revision=plan.baseline_revision
-        ),
-        candidate=Runner(
-            checkout=Path(candidate), revision=plan.candidate_revision
-        ),
+        baseline=fresh,
+        candidate=other,
         edit=chosen,
     )
 
 
-def declare(output: Path, *, plan: Plan) -> Plan:
+def declare(output: Path, *, plan: Plan) -> None:
     manifest = output / "workload.json"
     rendered = raised(Json(Plan, preserve_type=False).render(plan))
     with waiting(output / "workload.lock"):
@@ -1228,4 +1223,3 @@ def declare(output: Path, *, plan: Plan) -> Plan:
     ):
         message = "The existing workload differs"
         raise ValueError(message)
-    return saved

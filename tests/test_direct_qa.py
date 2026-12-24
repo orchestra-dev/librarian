@@ -10,6 +10,7 @@ from tools.measure.direct.program import (
     comparison_gaps,
     coverage_gaps,
     direct_command,
+    pair_completed,
     summary,
 )
 from tools.measure.paired.program import Execution, Sample
@@ -44,6 +45,16 @@ def test_a_missing_case_and_an_extra_check_make_direct_incomparable() -> None:
         "Missing direct result for python check test tests/test_x.py::test_x",
         "Extra direct result for python check bool-rules .",
     )
+
+
+def test_direct_requires_a_completed_pair(tmp_path: Path) -> None:
+    assert not pair_completed(tmp_path)
+    state = tmp_path / "state"
+    for value in ("started", "invalid"):
+        _ = state.write_text(value + "\n")
+        assert not pair_completed(tmp_path)
+    _ = state.write_text("completed\n")
+    assert pair_completed(tmp_path)
 
 
 def test_direct_runner_command_uses_pinned_interpreter_in_isolation() -> None:
