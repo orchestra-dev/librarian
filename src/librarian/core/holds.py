@@ -20,7 +20,11 @@ from librarian.core.closures import closure, closures, members, reachable
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
-from librarian.core.hermetic import PytestProfile, RunnerProfile, VersionedInput
+from librarian.core.hermetic import (
+    ProcessProfile,
+    RunnerProfile,
+    VersionedInput,
+)
 from librarian.core.keys import NO_READERS, AnalyzerInputs, Invocation, Key
 from librarian.core.selection import (
     Exactly,
@@ -553,7 +557,7 @@ def _execution(
     match profile:
         case None:
             return None
-        case PytestProfile(isolation=isolation):
+        case ProcessProfile(isolation=isolation):
             return isolation
         case RunnerProfile(recipe=recipe, inputs=inputs):
             return _RunnerDocument(

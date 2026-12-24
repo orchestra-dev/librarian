@@ -32,18 +32,18 @@ from librarian.core.dependencies import Local, dependencies
 from librarian.core.digests import Mode
 from librarian.core.hermetic import (
     PYTEST,
-    TRACKED_PYTEST,
+    TRACKED_PROCESS,
     EnvironmentFailed,
     InstallationScope,
     Isolation,
     PreparationFailure,
-    PytestProfile,
+    ProcessProfile,
     PytestResult,
     Scratch,
     TreeRun,
     TreeSync,
     Unrunnable,
-    pytest_limitation,
+    process_limitation,
     tree_run,
 )
 from librarian.core.indexers import (
@@ -55,7 +55,12 @@ from librarian.core.indexers import (
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.core.tree import DEPENDENCIES, InvalidPath, parse_paths
 from librarian.shell.environment import ProjectLock
-from librarian.shell.file_reads import file_stamp, glob_paths, lstat_all
+from librarian.shell.file_reads import (
+    file_stamp,
+    glob_paths,
+    lstat_all,
+    stat_all,
+)
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
@@ -85,6 +90,7 @@ from librarian.shell.installations import (
     uv_environment,
     venv_listing,
 )
+from librarian.shell.isolation import Namespace, SystemFiles
 from librarian.shell.manifests import LOCKFILE, read_lock
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import (
@@ -101,19 +107,6 @@ REGULAR: Final = 0o644
 PLUGINS: Final = "librarian.shell.plugins"
 HYPOTHESIS: Final = "lib/python*/site-packages/hypothesis-*.dist-info"
 SYNC_COMMAND: Final = FrozenList(split(UV_SYNC))
-BWRAP: Final = "/usr/bin/bwrap"
-NAMESPACES: Final = FrozenList((
-    BWRAP,
-    "--unshare-net",
-    "--unshare-ipc",
-    "--unshare-pid",
-    "--die-with-parent",
-    "--new-session",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-))
 SYSTEM_MOUNTS: Final = ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache")
 
 
@@ -144,7 +137,7 @@ def _installation_inputs(
     snapshot: Snapshot,
     *,
     scope: InstallationScope,
-    profile: PytestProfile,
+    profile: ProcessProfile,
 ) -> bytes | None:
     if (
         scope is not InstallationScope.CHECKOUT
@@ -299,40 +292,39 @@ def _python_homes(python: Path) -> Iterator[str]:
             pass
 
 
-def _runtime_mounts(found: TreeRun, *, python: Path) -> Iterator[str]:
+def _runtime_mounts(
+    found: TreeRun,
+    *,
+    python: Path,
+) -> Iterator[tuple[PurePosixPath, PurePosixPath]]:
     plugin = found.environment.get("PYTHONPATH")
     paths = FrozenOrderedSet((
+        *stat_all(Path("/"), SYSTEM_MOUNTS),
         str(found.root),
         str(python.parent.parent),
         *_python_homes(python),
         *((plugin,) if plugin is not None else ()),
     ))
     yield from (
-        flag for path in SYSTEM_MOUNTS for flag in ("--ro-bind-try", path, path)
-    )
-    yield from (
-        flag
-        for path in paths
-        if path != "/"
-        for flag in ("--ro-bind", path, path)
+        (path, path)
+        for path in map(PurePosixPath, paths)
+        if path != PurePosixPath("/")
     )
 
 
 def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
-    if found.requested.isolation is Isolation.TRACKED_TREE:
+    if found.requested.isolation is not Isolation.NAMESPACES:
         return found
     python, *_ = found.command
-    writable = str(scratch.home.parent)
-    prefix = FrozenList((
-        *NAMESPACES,
-        *_runtime_mounts(found, python=Path(python)),
-        "--bind",
-        writable,
-        writable,
-        "--chdir",
-        str(found.root),
-        "--",
-    ))
+    mounts = _runtime_mounts(found, python=Path(python))
+    prefix = Namespace(
+        directory=found.root,
+        readonly=FrozenOrderedDict(mounts),
+        scratch=scratch,
+        system=SystemFiles.PROCESS,
+    ).prefix()
+    if prefix is None:
+        return found
     match catching(OSError, SubprocessError)(start)(
         Process(
             arguments=FrozenList((
@@ -357,7 +349,7 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
         found,
         command=FrozenList((*prefix, *found.command)),
         isolation=Isolation.NAMESPACES,
-        limitation=pytest_limitation(
+        limitation=process_limitation(
             found.requested, isolation=Isolation.NAMESPACES
         ),
     )
@@ -700,7 +692,7 @@ class TrackedTree:
         snapshot: Snapshot,
         /,
         *,
-        profile: PytestProfile = TRACKED_PYTEST,
+        profile: ProcessProfile = TRACKED_PROCESS,
         installation: InstallationScope = InstallationScope.RUN,
     ) -> Generator[TreeRun | Unrunnable]:
         inputs = _installation_inputs(
@@ -728,7 +720,7 @@ class TrackedTree:
         snapshot: Snapshot,
         *,
         plugins: Path,
-        profile: PytestProfile,
+        profile: ProcessProfile,
         scratch: Scratch,
     ) -> TreeRun | Unrunnable:
         match ready := self._projection.synced(
@@ -758,7 +750,7 @@ class TrackedTree:
         arguments: Iterable[str],
         /,
         *,
-        profile: PytestProfile,
+        profile: ProcessProfile,
     ) -> PytestResult | Unrunnable:
         with self.run(snapshot, profile=profile) as found:
             match found:

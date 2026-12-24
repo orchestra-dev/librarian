@@ -1,13 +1,13 @@
 from dataclasses import replace
 from hashlib import sha256
 from os import scandir, utime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from sys import implementation
 from typing import Final
 lazy from collections.abc import Callable
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -15,14 +15,16 @@ from librarian.core.hermetic import (
     InstallationScope,
     Isolation,
     PreparationFailure,
-    PytestProfile,
+    ProcessProfile,
     PytestResult,
+    Scratch,
     TreeRun,
 )
 from librarian.core.indexers import Disabled
 from librarian.core.keys import GraphChanged, Snapshot, Unlocked, interpreter_of
 from librarian.shell.infrastructure.shared.installation import entry_evidence
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.isolation import LAUNCHER, Namespace
 from tests import tracked_trees
 from tests.calls import CallLog, call
 from tests.commands import Command, Invocation
@@ -245,6 +247,79 @@ def test_a_run_whose_environment_fails_to_sync_says_so(tmp_path: Path) -> None:
         assert found == EnvironmentFailed(command=UV_SYNC)
 
 
+def test_namespace_probe_and_execution_share_mounts_and_keep_unknown_effects(
+    tmp_path: Path,
+) -> None:
+    log = CallLog()
+    starts = tracked_trees.starting(log)
+    keys = _keyed(tracked_trees.repo(tmp_path), starts=starts)
+    profile = ProcessProfile(isolation=Isolation.NAMESPACES)
+    with keys.tree_run(profile=profile) as found:
+        assert isinstance(found, TreeRun)
+        assert found.isolation is Isolation.NAMESPACES
+        assert found.limitation.unavailable is None
+        assert found.limitation.inputs == FrozenOrderedSet((
+            InputEffect.CLOCK,
+            InputEffect.RANDOMNESS,
+            InputEffect.SUBPROCESSES,
+            InputEffect.GENERATED_FILES,
+            InputEffect.NATIVE_INPUTS,
+        ))
+        assert next(reversed(log.calls)) == call(
+            "start",
+            Invocation(
+                arguments=FrozenList((
+                    *found.command[:-4],
+                    "-I",
+                    "-S",
+                    "-c",
+                    "pass",
+                )),
+                cwd=Path(found.root),
+                environment=found.environment,
+                output="SILENT",
+                inherit="NONE",
+            ),
+        )
+        launcher, *_ = found.command
+        assert launcher == str(LAUNCHER)
+        assert "--unshare-all" in found.command
+        assert "--disable-userns" in found.command
+        assert "--remount-ro" in found.command
+        assert "--proc" in found.command
+        assert found.command.count("--bind") == 1
+
+
+def test_namespaces_reject_ambiguous_paths_and_writable_overlays() -> None:
+    directory = PurePosixPath("/work")
+    source = PurePosixPath("/source")
+    layout = Namespace(
+        directory=directory, readonly=FrozenOrderedDict(((directory, source),))
+    )
+    prefix = layout.prefix()
+    assert prefix is not None
+    assert "--bind" not in prefix
+    assert "--proc" not in prefix
+    for name in (
+        "relative",
+        "/",
+        "//work",
+        "/work/../outside",
+        "/proc/self",
+        "/dev",
+        "/scratch/home",
+    ):
+        path = PurePosixPath(name)
+        mounts = FrozenOrderedDict(((path, source),))
+        assert replace(layout, readonly=mounts).prefix() is None
+        assert replace(layout, directory=path).prefix() is None
+    for origin in ("/", "../outside", "/source/../outside"):
+        sources = FrozenOrderedDict(((directory, PurePosixPath(origin)),))
+        assert replace(layout, readonly=sources).prefix() is None
+    scratch = Scratch.within(directory / "writable")
+    assert replace(layout, scratch=scratch).prefix() is None
+
+
 def test_unavailable_namespaces_leave_a_fixed_tree_run_without_reuse(
     tmp_path: Path,
 ) -> None:
@@ -254,7 +329,7 @@ def test_unavailable_namespaces_leave_a_fixed_tree_run_without_reuse(
         return ""
 
     keys = _keyed(tracked_trees.repo(tmp_path), starts=start)
-    profile = PytestProfile(isolation=Isolation.NAMESPACES)
+    profile = ProcessProfile(isolation=Isolation.NAMESPACES)
     with keys.tree_run(profile=profile) as found:
         assert isinstance(found, TreeRun)
         python, *_ = found.command
@@ -278,7 +353,7 @@ def test_namespace_fallback_executes_pytest_with_an_exact_environment(
         return ""
 
     keys = _keyed(tracked_trees.repo(tmp_path), starts=start)
-    profile = PytestProfile(isolation=Isolation.NAMESPACES)
+    profile = ProcessProfile(isolation=Isolation.NAMESPACES)
     result = keys.pytest.run(("test_example.py",), profile=profile)
     assert isinstance(result, PytestResult)
     assert result.exit_code == 0

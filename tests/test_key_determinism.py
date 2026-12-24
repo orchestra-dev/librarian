@@ -21,7 +21,7 @@ from librarian.core.explanations import ChangedKey, UnchangedKey
 from librarian.core.hermetic import (
     FixedInput,
     InputEffect,
-    PytestProfile,
+    ProcessProfile,
     PytestResult,
     RunnerProfile,
 )
@@ -881,7 +881,7 @@ def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
 ) -> None:
     clone = _cloned(_origin(tmp_path), tmp_path / "run" / SHOP)
     _ = (clone / RATES).write_text('{"vat": 1.50, "service": 2.0}\n')
-    profile = PytestProfile()
+    profile = ProcessProfile()
     selected = FrozenList(("tests/test_billing.py::test_quote",))
     ordinary = _shop_runner(clone, mode="ordinary")
     fast = _shop_runner(clone, mode="fast")

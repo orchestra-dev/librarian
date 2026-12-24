@@ -48,7 +48,7 @@ from librarian.core.explanations import (
     support_changes,
 )
 from librarian.core.graph import test_candidates
-from librarian.core.hermetic import TRACKED_PYTEST, InstallationScope
+from librarian.core.hermetic import TRACKED_PROCESS, InstallationScope
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
@@ -70,7 +70,7 @@ lazy from librarian.core.explanations import (
     SupportChanges,
 )
 lazy from librarian.core.hermetic import (
-    PytestProfile,
+    ProcessProfile,
     PytestResult,
     RunnerProfile,
     TreeRun,
@@ -204,9 +204,9 @@ class _Keying:
     def at(self, snapshot: Snapshot) -> ReadAnalysis:
         current = self._current
         found = (
-            ReadAnalysis(snapshot)
-            if current is None
-            else current.refreshed(snapshot)
+            current.refreshed(snapshot)
+            if current is not None
+            else ReadAnalysis(snapshot)
         )
         self._current = found
         return found
@@ -504,7 +504,7 @@ class Keys(VerificationPlans):
     def tree_run(
         self,
         *,
-        profile: PytestProfile = TRACKED_PYTEST,
+        profile: ProcessProfile = TRACKED_PROCESS,
         installation: InstallationScope = InstallationScope.RUN,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
         return self.application.tree.run(
@@ -709,7 +709,7 @@ class PytestRunner:
         self,
         arguments: Iterable[str],
         *,
-        profile: PytestProfile = TRACKED_PYTEST,
+        profile: ProcessProfile = TRACKED_PROCESS,
     ) -> PytestResult | Unrunnable:
         return self.keys.application.tree.pytest(
             self.keys.session, arguments, profile=profile

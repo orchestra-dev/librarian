@@ -1,6 +1,6 @@
 from enum import Enum, StrEnum, auto
 from pathlib import PurePosixPath
-from typing import Final, final, override
+from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
@@ -27,6 +27,7 @@ class InputEffect(StrEnum):
 
 
 class Isolation(StrEnum):
+    HOST = auto()
     TRACKED_TREE = auto()
     NAMESPACES = auto()
 
@@ -38,11 +39,11 @@ class InstallationScope(StrEnum):
 
 @final
 @record
-class PytestProfile:
+class ProcessProfile:
     isolation: Isolation = Isolation.TRACKED_TREE
 
 
-TRACKED_PYTEST: Final = PytestProfile()
+TRACKED_PROCESS: Final = ProcessProfile()
 
 
 @final
@@ -73,7 +74,7 @@ class RunnerProfile:
         )
 
 
-type ExecutionProfile = PytestProfile | RunnerProfile
+type ExecutionProfile = ProcessProfile | RunnerProfile
 
 
 @final
@@ -130,35 +131,38 @@ type ExecutionLimitation = (
 )
 
 
-def pytest_limitation(
-    profile: PytestProfile,
+def process_limitation(
+    profile: ProcessProfile,
     *,
     isolation: Isolation,
 ) -> RequiresExecution:
-    inputs = FrozenOrderedSet[InputEffect]((
-        InputEffect.CLOCK,
-        InputEffect.RANDOMNESS,
-        InputEffect.SUBPROCESSES,
-        InputEffect.GENERATED_FILES,
-        InputEffect.NATIVE_INPUTS,
-        *(
-            (InputEffect.NETWORK,)
-            if isolation is Isolation.TRACKED_TREE
-            else ()
-        ),
-    ))
+    match isolation:
+        case Isolation.HOST:
+            controlled = FrozenOrderedSet[InputEffect]()
+        case Isolation.TRACKED_TREE:
+            controlled = FrozenOrderedSet((InputEffect.ENVIRONMENT,))
+        case Isolation.NAMESPACES:
+            controlled = FrozenOrderedSet((
+                InputEffect.ENVIRONMENT,
+                InputEffect.NETWORK,
+            ))
+        case _:
+            assert_never(isolation)
     return RequiresExecution(
-        inputs=inputs,
+        inputs=FrozenOrderedSet(
+            effect for effect in InputEffect if effect not in controlled
+        ),
         unavailable=profile.isolation
         if profile.isolation is not isolation
+        and profile.isolation is not Isolation.HOST
         else None,
     )
 
 
 def uncontrolled(profile: ExecutionProfile) -> RequiresExecution | None:
     match profile:
-        case PytestProfile():
-            return pytest_limitation(profile, isolation=profile.isolation)
+        case ProcessProfile():
+            return process_limitation(profile, isolation=profile.isolation)
         case _:
             pass
     inputs = FrozenOrderedSet(
@@ -197,7 +201,7 @@ class TreeRun:
     root: PurePosixPath
     command: FrozenList[str]
     environment: FrozenOrderedDict[str, str]
-    requested: PytestProfile
+    requested: ProcessProfile
     isolation: Isolation
     limitation: RequiresExecution
 
@@ -238,7 +242,7 @@ def tree_run(
     venv: PurePosixPath,
     scratch: Scratch,
     plugins: PurePosixPath | None,
-    profile: PytestProfile = TRACKED_PYTEST,
+    profile: ProcessProfile = TRACKED_PROCESS,
 ) -> TreeRun:
     return TreeRun(
         root=root,
@@ -265,7 +269,9 @@ def tree_run(
         )),
         requested=profile,
         isolation=Isolation.TRACKED_TREE,
-        limitation=pytest_limitation(profile, isolation=Isolation.TRACKED_TREE),
+        limitation=process_limitation(
+            profile, isolation=Isolation.TRACKED_TREE
+        ),
     )
 
 

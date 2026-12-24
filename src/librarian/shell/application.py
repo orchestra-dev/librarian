@@ -213,7 +213,7 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import (
     InstallationScope,
-    PytestProfile,
+    ProcessProfile,
     PytestResult,
     TreeRun,
     Unrunnable,
@@ -578,7 +578,7 @@ class Tree(Protocol):
         snapshot: Snapshot,
         /,
         *,
-        profile: PytestProfile,
+        profile: ProcessProfile,
         installation: InstallationScope,
     ) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
@@ -588,7 +588,7 @@ class Tree(Protocol):
         arguments: Iterable[str],
         /,
         *,
-        profile: PytestProfile,
+        profile: ProcessProfile,
     ) -> PytestResult | Unrunnable: ...
 
     def provenance(self) -> FrozenList[Installed]: ...

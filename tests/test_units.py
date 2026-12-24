@@ -13,10 +13,11 @@ from librarian.core.hermetic import (
     InputEffect,
     Isolation,
     MissingProfile,
+    ProcessProfile,
     ProfileInputUnavailable,
     ProfileUnavailable,
-    PytestProfile,
     RequiresExecution,
+    process_limitation,
 )
 from librarian.core.holds import Aspect, Commit, ReadFact
 from librarian.core.keys import Invocation, Key, Part, Version
@@ -517,9 +518,33 @@ def test_an_omitted_runner_input_requires_execution() -> None:
     )
 
 
-def test_pytest_limitations_force_the_composed_check_to_execute() -> None:
+def test_a_process_requires_execution_even_when_the_requested_isolation_succeeds() -> (
+    None
+):
     keys = unit_plans.profile_keys()
-    check = replace(unit_plans.pytest_check(keys), execution=PytestProfile())
+    iterator_units = iter(_units(keys))
+    base = next(iterator_units)
+    for isolation in Isolation:
+        profile = ProcessProfile(isolation=isolation)
+        unit = replace(base, check=replace(base.check, execution=profile))
+        reason = process_limitation(profile, isolation=isolation)
+        assert reason.unavailable is None
+        assert InputEffect.CLOCK in reason.inputs
+        assert InputEffect.NATIVE_INPUTS in reason.inputs
+        assert entry(keys.unit_keys((unit,)), unit) == AlwaysRuns(
+            execution=reason
+        )
+    requested = ProcessProfile(isolation=Isolation.NAMESPACES)
+    assert process_limitation(
+        requested, isolation=Isolation.HOST
+    ) == RequiresExecution(
+        inputs=FrozenOrderedSet(InputEffect), unavailable=Isolation.NAMESPACES
+    )
+
+
+def test_process_limitations_force_the_composed_check_to_execute() -> None:
+    keys = unit_plans.profile_keys()
+    check = replace(unit_plans.pytest_check(keys), execution=ProcessProfile())
     base = _composed_by(keys, check)
     profile = unit_plans.runner_profile()
     unit = replace(base, check=replace(base.check, execution=profile))
@@ -563,11 +588,11 @@ def test_a_change_to_pytest_isolation_changes_its_static_key() -> None:
     keys = unit_plans.open_keys()
     iterator_units = iter(_units(keys))
     base = next(iterator_units)
-    first = replace(base, check=replace(base.check, execution=PytestProfile()))
+    first = replace(base, check=replace(base.check, execution=ProcessProfile()))
     second = replace(
         base,
         check=replace(
-            base.check, execution=PytestProfile(isolation=Isolation.NAMESPACES)
+            base.check, execution=ProcessProfile(isolation=Isolation.NAMESPACES)
         ),
     )
     keyed = keys.analysis.static_unit_keys((first, second))
