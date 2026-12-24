@@ -28,11 +28,13 @@ from std.record import record, stateful
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedSequence
 
-from librarian.core.dependencies import dependencies
+from librarian.core.dependencies import Local, dependencies
+from librarian.core.digests import Mode
 from librarian.core.hermetic import (
     PYTEST,
     TRACKED_PYTEST,
     EnvironmentFailed,
+    InstallationScope,
     Isolation,
     PreparationFailure,
     PytestProfile,
@@ -53,7 +55,7 @@ from librarian.core.indexers import (
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.core.tree import DEPENDENCIES, InvalidPath, parse_paths
 from librarian.shell.environment import ProjectLock
-from librarian.shell.file_reads import glob_paths, lstat_all
+from librarian.shell.file_reads import file_stamp, glob_paths, lstat_all
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
@@ -66,6 +68,10 @@ from librarian.shell.infrastructure.shared.files import (
     waiting,
     worktree_state,
 )
+from librarian.shell.infrastructure.shared.installation import (
+    Installation,
+    local_installation,
+)
 from librarian.shell.infrastructure.shared.processes import (
     Inherit,
     Process,
@@ -74,6 +80,7 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.installations import (
+    PackageDetails,
     installed,
     uv_environment,
     venv_listing,
@@ -81,7 +88,6 @@ from librarian.shell.installations import (
 from librarian.shell.manifests import LOCKFILE, read_lock
 from librarian.shell.runtime import run
 from librarian.shell.tracked_files import (
-    file_stamp,
     mounted_digests,
     tracked_digests,
 )
@@ -132,6 +138,38 @@ def _environment_inputs(placed: OrderedMapping[str, str]) -> bytes | None:
     )
     manifest = FrozenList(inputs)
     return raised(MANIFEST.render(manifest)).encode()
+
+
+def _installation_inputs(
+    snapshot: Snapshot,
+    *,
+    scope: InstallationScope,
+    profile: PytestProfile,
+) -> bytes | None:
+    if (
+        scope is not InstallationScope.CHECKOUT
+        or profile.isolation is not Isolation.TRACKED_TREE
+        or not snapshot.lock
+        or snapshot.pins.interpreter is None
+    ):
+        return None
+    environment = FrozenOrderedDict(
+        (str(path), digest)
+        for path, digest in snapshot.project_files.items()
+        if path.name in ENVIRONMENT_INPUTS
+    )
+    if any(digest.mode is Mode.SYMLINK for digest in environment.values()):
+        return None
+    config = _environment_inputs(
+        FrozenOrderedDict(
+            (name, repr(digest)) for name, digest in environment.items()
+        )
+    )
+    return (
+        repr((snapshot.pins.interpreter, SYNC_COMMAND, config)).encode()
+        if config is not None
+        else None
+    )
 
 
 def _copyable(found: stat_result) -> bool:
@@ -447,6 +485,32 @@ class _Projection:
             root=self.owner.root, copied=len(changed), removed=len(gone)
         )
 
+    def _lock(self, snapshot: Snapshot | None) -> ProjectLock | None:
+        if snapshot is None or LOCKFILE not in snapshot.files:
+            return None
+        config = read_lock(read_optional(self.owner.root / UV_LOCK))
+        return ProjectLock.of(config, versions=snapshot.lock)
+
+    def _sync_command(
+        self,
+        lock: ProjectLock | None,
+    ) -> FrozenList[str] | EnvironmentFailed:
+        if self.owner.installation is None:
+            return SYNC_COMMAND
+        if lock is None or not lock.sources:
+            return EnvironmentFailed(
+                command=SYNC_COMMAND,
+                reason=PreparationFailure.DEPENDENCIES_CHANGED,
+            )
+        return FrozenList((
+            *SYNC_COMMAND,
+            *(
+                f"--reinstall-package={package.name}"
+                for package in lock.sources
+                if isinstance(package.source, Local)
+            ),
+        ))
+
     def _prepare(
         self,
         inputs: bytes | None,
@@ -465,9 +529,15 @@ class _Projection:
             return EnvironmentFailed(
                 command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
             )
+        lock = self._lock(snapshot)
+        match command := self._sync_command(lock):
+            case EnvironmentFailed():
+                return command
+            case _:
+                pass
         match catching(OSError, SubprocessError)(self.owner.start)(
             Process(
-                arguments=SYNC_COMMAND,
+                arguments=command,
                 cwd=self.owner.root,
                 environment=uv_environment(self.owner.venv),
                 output=ProcessOutput.CAPTURE,
@@ -475,16 +545,21 @@ class _Projection:
             )
         ):
             case Err():
-                return EnvironmentFailed(command=SYNC_COMMAND)
+                return EnvironmentFailed(command=command)
             case _:
                 pass
         if snapshot is not None:
-            return self._validated(snapshot)
+            return self._validated(snapshot, lock=lock)
         if inputs is not None:
             raised(inputs >> write(bytes, mode="replace") >> marker > run)
         return None
 
-    def _validated(self, snapshot: Snapshot) -> EnvironmentFailed | None:
+    def _validated(
+        self,
+        snapshot: Snapshot,
+        *,
+        lock: ProjectLock | None,
+    ) -> EnvironmentFailed | None:
         if not _matches(self.owner.root, snapshot=snapshot):
             return EnvironmentFailed(
                 command=SYNC_COMMAND, reason=PreparationFailure.FILES_CHANGED
@@ -495,8 +570,8 @@ class _Projection:
                 command=SYNC_COMMAND,
                 reason=PreparationFailure.INTERPRETER_CHANGED,
             )
-        if LOCKFILE in snapshot.files and not self._dependencies_match(
-            snapshot
+        if lock is not None and not self._dependencies_match(
+            snapshot, lock=lock
         ):
             return EnvironmentFailed(
                 command=SYNC_COMMAND,
@@ -504,10 +579,14 @@ class _Projection:
             )
         return None
 
-    def _dependencies_match(self, snapshot: Snapshot) -> bool:
-        config = read_lock(read_optional(self.owner.root / UV_LOCK))
-        lock = ProjectLock.of(config, versions=snapshot.lock)
-        packages = self.owner.installed()
+    def _dependencies_match(
+        self,
+        snapshot: Snapshot,
+        *,
+        lock: ProjectLock,
+    ) -> bool:
+        venv = self.owner.venv
+        packages = installed(venv, listing=venv_listing(venv))
         if lock.refused(packages) is not None:
             return False
         expected = FrozenOrderedDict(
@@ -532,6 +611,7 @@ class TrackedTree:
     repository: Repository
     path: Path
     start: Start = start_process
+    installation: Installation | None = None
 
     @property
     def _projection(self) -> _Projection:
@@ -550,10 +630,18 @@ class TrackedTree:
 
     @property
     def venv(self) -> Path:
-        return self.path / "venv"
+        return (
+            self.installation.path
+            if self.installation is not None
+            else self.path / "venv"
+        )
 
-    def installed(self) -> FrozenList[Installed]:
-        return installed(self.venv, listing=venv_listing(self.venv))
+    def provenance(self) -> FrozenList[Installed]:
+        return installed(
+            self.venv,
+            listing=venv_listing(self.venv),
+            details=PackageDetails.METADATA,
+        )
 
     def interpreter(self) -> Interpreter | None:
         python = self.venv / "bin" / "python"
@@ -598,10 +686,13 @@ class TrackedTree:
             yield self._projection.synced(None, known=FrozenOrderedDict())
 
     @contextmanager
-    def _private(self) -> Generator[TrackedTree]:
+    def _private(self, inputs: bytes | None) -> Generator[TrackedTree]:
         self._ensure_state()
-        with scratch_directory(prefix="run-", inside=self.path) as folder:
-            yield replace(self, path=folder)
+        with (
+            scratch_directory(prefix="run-", inside=self.path) as folder,
+            local_installation(self.path, inputs=inputs) as installation,
+        ):
+            yield replace(self, path=folder, installation=installation)
 
     @contextmanager
     def run(
@@ -610,11 +701,27 @@ class TrackedTree:
         /,
         *,
         profile: PytestProfile = TRACKED_PYTEST,
+        installation: InstallationScope = InstallationScope.RUN,
     ) -> Generator[TreeRun | Unrunnable]:
-        with self._private() as projection, as_file(files(PLUGINS)) as plugins:
-            yield projection.prepared(
-                snapshot, plugins=plugins, profile=profile
+        inputs = _installation_inputs(
+            snapshot, scope=installation, profile=profile
+        )
+        with (
+            self._private(inputs) as projection,
+            as_file(files(PLUGINS)) as plugins,
+        ):
+            scratch = _scratch(projection.path / "runs")
+            ready = projection.prepared(
+                snapshot, plugins=plugins, profile=profile, scratch=scratch
             )
+            match ready, projection.installation:
+                case TreeRun(), Installation() as retained:
+                    with retained.used(
+                        scratch=Path(scratch.pycache), start=projection.start
+                    ):
+                        yield ready
+                case _:
+                    yield ready
 
     def prepared(
         self,
@@ -622,6 +729,7 @@ class TrackedTree:
         *,
         plugins: Path,
         profile: PytestProfile,
+        scratch: Scratch,
     ) -> TreeRun | Unrunnable:
         match ready := self._projection.synced(
             snapshot, known=FrozenOrderedDict()
@@ -633,7 +741,6 @@ class TrackedTree:
             case _:
                 assert_never(ready)
         venv = self.venv
-        scratch = _scratch(self.path / "runs")
         found = tree_run(
             PurePosixPath(self.root),
             venv=PurePosixPath(venv),

@@ -875,9 +875,27 @@ def test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build(
     assert after == _fingerprints(fresh)
 
 
+UNPACK: Final = (
+    "def price(pair: tuple[int, int]) -> int:\n"
+    "    cost, _ = pair\n"
+    "    return cost\n"
+)
+
+
 @pytest.mark.parametrize(
     ("before", "edited"),
-    FrozenList(((PRICE, DISCOUNTED), (ORDERED, UNORDERED))),
+    FrozenList((
+        (PRICE, DISCOUNTED),
+        (ORDERED, UNORDERED),
+        (UNPACK, UNPACK.replace("cost", "amount")),
+        (UNPACK, UNPACK.replace(", _", ", remainder")),
+        (
+            UNPACK,
+            UNPACK.replace("cost, _", "price, currency").replace(
+                "return cost", "return price"
+            ),
+        ),
+    )),
 )
 def test_a_typed_return_edit_only_reindexes_its_python_document(
     tmp_path: Path,
@@ -916,24 +934,38 @@ def test_a_typed_return_edit_only_reindexes_its_python_document(
 
 
 @pytest.mark.parametrize(
-    "edited",
+    ("before", "edited"),
     FrozenList((
-        UNORDERED.replace("range(x)", "range(x + 1)"),
-        UNORDERED.replace("sum(", "max("),
-        UNORDERED.replace("len(", "(size := len)("),
-        UNORDERED.replace("len(", "(lambda s: len(s))("),
-        UNORDERED.replace("return sum", "yield sum"),
+        (UNPACK, UNPACK.replace("cost, _", "item.cost, _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost[0], _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, tax, _")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, __debug__")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, cost")),
+        (UNPACK, UNPACK.replace("cost, _", "cost, pair")),
+        (UNPACK, UNPACK.replace("cost, _", "global cost\n    cost, _")),
+        (UNPACK, UNPACK.replace("cost, _", "nonlocal cost\n    cost, _")),
+        (UNPACK, UNPACK.replace("pair\n", "read_pair()\n")),
+        (UNPACK, UNPACK.replace("pair\n", "fallback\n")),
+        (UNPACK, UNPACK.replace(" -> int", "")),
+        (UNPACK, UNPACK.replace("return cost", "yield cost")),
+        (ORDERED, UNORDERED.replace("range(x)", "range(x + 1)")),
+        (ORDERED, UNORDERED.replace("sum(", "max(")),
+        (ORDERED, UNORDERED.replace("len(", "(size := len)(")),
+        (ORDERED, UNORDERED.replace("len(", "(lambda s: len(s))(")),
+        (ORDERED, UNORDERED.replace("return sum", "yield sum")),
     )),
 )
 def test_a_changed_binding_or_return_contract_requires_a_full_index(
     tmp_path: Path,
+    before: str,
     edited: str,
 ) -> None:
     root = index_builds.project(tmp_path)
     index_builds.shop(root)
     files = index_builds.files(tmp_path)
     indexer = ShopIndex()
-    for source in (ORDERED, edited):
+    for source in (before, edited):
         _ = (root / "item.py").write_text(source)
         _ = index_builds.shop_build(root, files=files, indexer=indexer)
     full = call("index", SHOP.python_files, SHOP.commands)

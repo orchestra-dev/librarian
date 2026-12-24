@@ -49,7 +49,7 @@ from librarian.core.explanations import (
     support_changes,
 )
 from librarian.core.graph import test_candidates
-from librarian.core.hermetic import TRACKED_PYTEST
+from librarian.core.hermetic import TRACKED_PYTEST, InstallationScope
 from librarian.core.holds import NO_READ_VERSIONS
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
 from librarian.core.keys import Snapshot
@@ -498,8 +498,11 @@ class Keys(VerificationPlans):
         self,
         *,
         profile: PytestProfile = TRACKED_PYTEST,
+        installation: InstallationScope = InstallationScope.RUN,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
-        return self.application.tree.run(self.session, profile=profile)
+        return self.application.tree.run(
+            self.session, profile=profile, installation=installation
+        )
 
     @property
     def tree(self) -> FileTree:

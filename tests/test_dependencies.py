@@ -777,6 +777,30 @@ def test_refreshing_an_unchanged_repository_indexes_it_once(
     assert _closure(MAKE, snapshot=again.session) == first
 
 
+def test_the_same_record_resolves_files_in_each_environment(
+    tmp_path: Path,
+) -> None:
+    first, other = tmp_path / "first", tmp_path / "other"
+    info = f"{SITE}/demo-0.1.0.dist-info"
+    listing = FrozenList((info,))
+    for root in (first, other):
+        _install(root, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
+        write_file(root, f"{info}/RECORD", "demo/b.py,,\ndemo/a.py,,\n")
+    target = other / SITE / "demo/a.py"
+    (other / SITE / "demo/b.py").symlink_to(target)
+    (left,) = installed(first, listing=listing)
+    (right,) = installed(other, listing=listing)
+    assert left.files == FrozenList((DistributionFile("demo/a.py"),))
+    assert right.files == FrozenList((
+        DistributionFile("demo/b.py"),
+        DistributionFile("demo/a.py"),
+    ))
+    target.unlink()
+    (removed,) = installed(other, listing=listing)
+    assert not removed.files
+    assert installed(first, listing=listing) == FrozenList((left,))
+
+
 def test_index_freshness_is_independent_of_the_working_graph(
     tmp_path: Path,
 ) -> None:

@@ -1,12 +1,17 @@
 from dataclasses import replace
+from os import utime
 from pathlib import Path
+from sys import implementation
+from typing import Final
 lazy from collections.abc import Callable
 
+import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
     InputEffect,
+    InstallationScope,
     Isolation,
     PreparationFailure,
     PytestProfile,
@@ -324,3 +329,265 @@ def test_keying_refreshes_only_the_tracked_environment_on_a_lock_change(
         call("sync", UV_SYNC),
         call("sync", UV_SYNC),
     ))
+
+
+_INTERPRETER: Final = "cpython\n3.15.2\n3.15.2 (main) [Clang]\nx86_64\n0\n"
+_PROVIDER: Final = "lib/python3.15/site-packages/tool.py"
+
+
+def _local_project(
+    root: Path,
+    log: CallLog,
+    *,
+    compile_sources: Callable[[Command], str] = tracked_trees.failed_start,
+) -> Keys:
+    def install(process: Command) -> str:
+        if "compileall" in process.arguments:
+            return compile_sources(process)
+        if "UV_PROJECT_ENVIRONMENT" not in process.environment:
+            return _INTERPRETER
+        venv = Path(entry(process.environment, "UV_PROJECT_ENVIRONMENT"))
+        log.add("sync", process.arguments)
+        if (venv / _PROVIDER).exists():
+            log.add("checked", venv)
+        else:
+            log.add("installed", venv)
+            write_file(venv, "bin/python", "python")
+            write_file(venv, _PROVIDER, "original")
+            tracked_trees.installed_tool(venv, "1")
+        return ""
+
+    init(root)
+    tracked_trees.locked_project(root, "1")
+    write_file(root, "main.py", "value = 1\n")
+    stage(root, "main.py")
+    tracked_trees.installed_tool(root / ".venv", "1")
+    return _keyed(root, starts=install)
+
+
+def _venv(tree: TreeRun) -> Path:
+    python, *_ = tree.command
+    return Path(python).parent.parent
+
+
+def _bytecode(source: Path) -> Path:
+    relative = source.relative_to(source.anchor)
+    return relative.with_suffix(f".{implementation.cache_tag}.pyc")
+
+
+def _compiler(process: Command) -> str:
+    python, *_ = process.arguments
+    package = Path(python).parent.parent / _PROVIDER
+    options = process.arguments
+    assert options[-4:] == FrozenList((
+        "--invalidation-mode",
+        "checked-hash",
+        "--",
+        str(package),
+    ))
+    (prefix,) = (
+        option for option in options if option.startswith("pycache_prefix=")
+    )
+    cache = Path(prefix.removeprefix("pycache_prefix="))
+    output = str(_bytecode(package))
+    write_file(cache, output, "compiled")
+    return ""
+
+
+def _scratch_cache(tree: TreeRun) -> Path:
+    return Path(entry(tree.environment, "PYTHONPYCACHEPREFIX"))
+
+
+def test_only_compiler_output_can_seed_the_next_private_cache(
+    tmp_path: Path,
+) -> None:
+    keys = _local_project(
+        tmp_path / "project", CallLog(), compile_sources=_compiler
+    )
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        cache = _scratch_cache(first)
+        module = _bytecode(_venv(first) / _PROVIDER)
+        project = _bytecode(Path(first.root) / "main.py")
+        write_file(cache, str(module), "untrusted")
+        write_file(cache, str(project), "project")
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        fresh = _scratch_cache(second)
+        assert fresh != cache
+        assert (fresh / module).read_text() == "compiled"
+        assert not (fresh / project).exists()
+        write_file(fresh, str(module), "changed")
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as third:
+        assert isinstance(third, TreeRun)
+        assert (_scratch_cache(third) / module).read_text() == "compiled"
+
+
+def test_damaged_compiled_code_invalidates_the_installation(
+    tmp_path: Path,
+) -> None:
+    log = CallLog()
+    keys = _local_project(tmp_path / "project", log, compile_sources=_compiler)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        venv = _venv(first)
+        module = _bytecode(venv / _PROVIDER)
+        write_file(_scratch_cache(first), str(module), "untrusted")
+    retained = venv.parent / "bytecode" / module
+    assert retained.read_text() == "compiled"
+    _ = retained.write_text("poisoned")
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert not (_scratch_cache(second) / module).exists()
+        assert next(reversed(log.calls)) == call("installed", venv)
+
+
+def test_unavailable_compilation_leaves_a_valid_installation(
+    tmp_path: Path,
+) -> None:
+    log = CallLog()
+    keys = _local_project(tmp_path / "project", log)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        module = _bytecode(_venv(first) / _PROVIDER)
+        write_file(_scratch_cache(first), str(module), "untrusted")
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert not (_scratch_cache(second) / module).exists()
+        assert next(reversed(log.calls)) == call("checked", _venv(second))
+
+
+def test_overlapping_runs_cannot_share_the_same_installation(
+    tmp_path: Path,
+) -> None:
+    keys = _local_project(tmp_path / "project", CallLog())
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        write_file(Path(first.root), "main.py", "value = 99\n")
+        with keys.tree_run(
+            installation=InstallationScope.CHECKOUT
+        ) as overlapping:
+            assert isinstance(overlapping, TreeRun)
+            assert _venv(overlapping) != _venv(first)
+            assert (
+                Path(overlapping.root) / "main.py"
+            ).read_text() == "value = 1\n"
+    with keys.tree_run() as independent:
+        assert isinstance(independent, TreeRun)
+        assert _venv(independent) != _venv(first)
+
+
+def test_a_local_edit_reuses_only_the_verified_installation(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    log = CallLog()
+    keys = _local_project(root, log)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        venv = _venv(first)
+        home = Path(entry(first.environment, "HOME"))
+        write_file(home, "artifact", "first")
+    assert not Path(first.root).exists()
+    write_file(root, "main.py", "value = 2\n")
+    refreshed = keys.refreshed()
+    assert isinstance(refreshed, Keys)
+    with refreshed.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert _venv(second) == venv
+        assert not (
+            Path(entry(second.environment, "HOME")) / "artifact"
+        ).exists()
+        assert (Path(second.root) / "main.py").read_text() == "value = 2\n"
+        assert next(reversed(log.calls)) == call("checked", venv)
+
+
+def test_an_installation_modified_by_a_test_is_discarded_before_sync(
+    tmp_path: Path,
+) -> None:
+    log = CallLog()
+    keys = _local_project(tmp_path / "project", log)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+        provider = _venv(first) / _PROVIDER
+        previous = provider.stat()
+        _ = provider.write_text("modified")
+        utime(provider, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert (_venv(second) / _PROVIDER).read_text() == "original"
+        assert next(reversed(log.calls)) == call("installed", _venv(second))
+        write_file(_venv(second), "lib/extra.pth", "injected")
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as third:
+        assert isinstance(third, TreeRun)
+        assert not (_venv(third) / "lib/extra.pth").exists()
+        assert next(reversed(log.calls)) == call("installed", _venv(third))
+        assert _venv(third) == _venv(first)
+
+
+@pytest.mark.parametrize("name", FrozenList(("pyproject.toml", "uv.lock")))
+def test_changed_installation_inputs_discard_the_previous_packages(
+    tmp_path: Path,
+    name: str,
+) -> None:
+    root = tmp_path / "project"
+    log = CallLog()
+    keys = _local_project(root, log)
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as first:
+        assert isinstance(first, TreeRun)
+    path = root / name
+    _ = path.write_text(path.read_text() + "\n")
+    changed = keys.refreshed()
+    assert isinstance(changed, Keys)
+    with changed.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert next(reversed(log.calls)) == call("installed", _venv(first))
+
+
+def test_a_cancelled_test_leaves_no_installation_to_reuse(
+    tmp_path: Path,
+) -> None:
+    log = CallLog()
+    keys = _local_project(tmp_path / "project", log)
+    with (
+        pytest.raises(InterruptedError),
+        keys.tree_run(installation=InstallationScope.CHECKOUT),
+    ):
+        raise InterruptedError
+    with keys.tree_run(installation=InstallationScope.CHECKOUT) as second:
+        assert isinstance(second, TreeRun)
+        assert next(reversed(log.calls)) == call("installed", _venv(second))
+
+
+def test_a_missing_interpreter_pin_keeps_the_run_private(
+    tmp_path: Path,
+) -> None:
+    keys = _local_project(tmp_path / "project", CallLog())
+    pins = replace(keys.session.pins, interpreter=None)
+    unpinned = replace(keys, session=replace(keys.session, pins=pins))
+    with unpinned.tree_run(installation=InstallationScope.CHECKOUT) as tree:
+        assert isinstance(tree, TreeRun)
+        assert _venv(tree).parent == Path(tree.root).parent
+    assert not _venv(tree).exists()
+
+
+def test_a_local_package_is_always_installed_from_the_current_tree(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "project"
+    log = CallLog()
+    keys = _local_project(root, log)
+    path = root / "uv.lock"
+    _ = path.write_text(
+        path.read_text()
+        + '[[package]]\nname = "shop"\nversion = "1"\nsource = { editable = "." }\n'
+    )
+    changed = keys.refreshed()
+    assert isinstance(changed, Keys)
+    for _ in range(2):
+        with changed.tree_run(installation=InstallationScope.CHECKOUT) as tree:
+            assert isinstance(tree, TreeRun)
+            sync, _ = log.calls[-2:]
+            assert sync == call(
+                "sync", FrozenList((*UV_SYNC, "--reinstall-package=shop"))
+            )

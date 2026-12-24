@@ -17,6 +17,7 @@ from librarian.core.digests import Digest, FileDigest, Mode, SourceFile, blob_id
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.file_reads import (
     FILE_BYTES,
+    file_stamp,
     lstat_all,
     read_all,
     read_values,
@@ -27,13 +28,6 @@ lazy from librarian.core.dependencies import Dependency
 
 NO_BLOBS: Final = FrozenOrderedDict[str, Digest]()
 RECENT_FILES: Final = 65536
-
-
-def file_stamp(found: stat_result) -> str:
-    return (
-        f"{found.st_mode}:{found.st_mtime_ns}:{found.st_ctime_ns}"
-        f":{found.st_size}:{found.st_ino}:{found.st_dev}"
-    )
 
 
 @catching(GitError, OSError)

@@ -31,6 +31,11 @@ class Isolation(StrEnum):
     NAMESPACES = auto()
 
 
+class InstallationScope(StrEnum):
+    RUN = auto()
+    CHECKOUT = auto()
+
+
 @final
 @record
 class PytestProfile:

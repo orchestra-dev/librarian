@@ -36,6 +36,7 @@ lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import (
+    InstallationScope,
     PytestProfile,
     PytestResult,
     TreeRun,
@@ -202,8 +203,9 @@ class FakeTree:
         /,
         *,
         profile: PytestProfile,
+        installation: InstallationScope,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
-        _ = profile
+        _ = profile, installation
         return nullcontext(self.failed)
 
     def pytest(
@@ -217,7 +219,7 @@ class FakeTree:
         _ = arguments, profile
         return self.failed
 
-    def installed(self) -> FrozenList[Installed]:
+    def provenance(self) -> FrozenList[Installed]:
         return self.tested
 
     def interpreter(self) -> Interpreter | None:

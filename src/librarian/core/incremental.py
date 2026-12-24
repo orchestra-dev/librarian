@@ -103,7 +103,55 @@ def _local_expression(node: Node, *, allowed: OrderedSet[str]) -> bool:
     return all(part.type in allowed for part in preorder(node) if part.is_named)
 
 
-def _return_edit(node: Node) -> Node | None:
+def _binding(node: Node) -> bool:
+    return node.type == "identifier" and not (node.text or b"").startswith(
+        b"__"
+    )
+
+
+def _assignment_targets(statement: Node) -> FrozenList[Node]:
+    if statement.type != "expression_statement":
+        return FrozenList()
+    match statement.named_children:
+        case [assignment] if assignment.type == "assignment":
+            left = assignment.child_by_field_name("left")
+            right = assignment.child_by_field_name("right")
+            if (
+                left is not None
+                and right is not None
+                and assignment.child_by_field_name("type") is None
+                and _local_expression(right, allowed=LOCAL_EXPRESSIONS)
+            ):
+                if _binding(left):
+                    return FrozenList((left,))
+                if left.type == "pattern_list" and all(
+                    map(_binding, left.named_children)
+                ):
+                    return FrozenList(left.named_children)
+        case _:
+            pass
+    return FrozenList()
+
+
+def _bindings(body: Node, *, function: Node) -> Iterator[Node]:
+    statements = FrozenList(
+        _assignment_targets(statement) for statement in body.named_children[:-1]
+    )
+    if not statements or not all(statements):
+        return
+    targets = FrozenList(chain.from_iterable(statements))
+    names = FrozenOrderedSet(target.text for target in targets)
+    if len(names) == len(targets) and not any(
+        part.text in names
+        for child in function.named_children
+        if child.type in {"parameters", "type_parameter"}
+        for part in preorder(child)
+        if part.type == "identifier"
+    ):
+        yield from targets
+
+
+def _local_edits(node: Node) -> Iterator[Node]:
     body = node.child_by_field_name(PYTHON.body_field)
     if (
         body is None
@@ -111,18 +159,20 @@ def _return_edit(node: Node) -> Node | None:
         or last.type != "return_statement"
         or last.start_point.row != last.end_point.row
     ):
-        return None
+        return
     if _local_expression(last, allowed=LOCAL_EXPRESSIONS):
-        return last
+        yield from _bindings(body, function=node)
+        yield last
+        return
     match last.named_children:
         case [call] if (
             call.type == "call"
             and (arguments := call.child_by_field_name("arguments"))
             and _local_expression(arguments, allowed=ARGUMENT_EXPRESSIONS)
         ):
-            return arguments
+            yield arguments
         case _:
-            return None
+            pass
 
 
 def _surface(source: bytes) -> bytes:
@@ -130,7 +180,8 @@ def _surface(source: bytes) -> bytes:
     bodies = (
         (body.start_byte, body.end_byte)
         for node in root.named_children
-        if _ordinary_function(node) and (body := _return_edit(node)) is not None
+        if _ordinary_function(node)
+        for body in _local_edits(node)
     )
     boundaries = chain(((0, 0),), bodies, ((len(source), len(source)),))
     return b"".join(

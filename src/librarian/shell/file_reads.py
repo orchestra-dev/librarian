@@ -17,6 +17,13 @@ FILE_LSTAT: Final = catching(OSError)(Path.lstat)
 FILE_STAT: Final = catching(OSError)(Path.stat)
 
 
+def file_stamp(found: stat_result) -> str:
+    return (
+        f"{found.st_mode}:{found.st_mtime_ns}:{found.st_ctime_ns}"
+        f":{found.st_size}:{found.st_ino}:{found.st_dev}"
+    )
+
+
 @effect.effect
 async def glob_paths(
     path: Path,

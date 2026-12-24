@@ -117,6 +117,7 @@ from librarian.core.scip import (
 from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
+    file_stamp,
     glob_paths,
     read_all,
     read_values,
@@ -163,7 +164,6 @@ from librarian.shell.infrastructure.shared.processes import (
 from librarian.shell.installations import uv_environment
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
-from librarian.shell.tracked_files import file_stamp
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import (
     Build,

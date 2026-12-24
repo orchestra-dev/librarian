@@ -212,6 +212,7 @@ lazy from librarian.core.dependency_graph import dependency_graph
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import (
+    InstallationScope,
     PytestProfile,
     PytestResult,
     TreeRun,
@@ -578,6 +579,7 @@ class Tree(Protocol):
         /,
         *,
         profile: PytestProfile,
+        installation: InstallationScope,
     ) -> AbstractContextManager[TreeRun | Unrunnable]: ...
 
     def pytest(
@@ -589,7 +591,7 @@ class Tree(Protocol):
         profile: PytestProfile,
     ) -> PytestResult | Unrunnable: ...
 
-    def installed(self) -> FrozenList[Installed]: ...
+    def provenance(self) -> FrozenList[Installed]: ...
 
     def interpreter(self) -> Interpreter | None: ...
 
@@ -1117,7 +1119,7 @@ class _Snapshots:
         local = _Indexes(repo=self.repo).installed()
         wanted = dependencies(lock.sources, installed=local)
         tested = (
-            self.repo.tree.installed() if LOCKFILE in snapshot.files else ()
+            self.repo.tree.provenance() if LOCKFILE in snapshot.files else ()
         )
         return (
             interpreter_lags(snapshot.pins)
