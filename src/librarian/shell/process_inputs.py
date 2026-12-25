@@ -68,6 +68,7 @@ class InputTree:
     root: Path
     files: FrozenOrderedDict[PurePosixPath, str] = FrozenOrderedDict()
     trees: FrozenOrderedSet[PurePosixPath] = FrozenOrderedSet()
+    omit_directories: FrozenOrderedSet[str] = FrozenOrderedSet()
 
     @catching(OSError, ValueError, RuntimeError)
     def contents(self) -> OrderedMapping[PurePosixPath, bytes] | None:
@@ -198,14 +199,14 @@ def _inside(path: PurePosixPath) -> bool:
     return not path.anchor and ".." not in path.parts
 
 
-def _tree(entry: _Entry) -> Iterator[_Entry]:
+def _tree(entry: _Entry, *, omitted: OrderedSet[str]) -> Iterator[_Entry]:
     yield entry
     for child in entry.source.iterdir():
         found = _Entry(path=entry.path / child.name, source=child)
-        if child.info.is_dir(follow_symlinks=False):
-            yield from _tree(found)
-        else:
+        if not child.info.is_dir(follow_symlinks=False):
             yield found
+        elif child.name not in omitted:
+            yield from _tree(found, omitted=omitted)
 
 
 def _entries(
@@ -219,7 +220,8 @@ def _entries(
         )
     for nested in tree.trees:
         yield from _tree(
-            _Entry(path=destination / nested, source=tree.root / nested)
+            _Entry(path=destination / nested, source=tree.root / nested),
+            omitted=tree.omit_directories,
         )
 
 
@@ -338,7 +340,7 @@ def _directories(
 
 @final
 @record
-class _Mount:
+class InputSnapshot:
     source: PurePosixPath
     directories: FrozenOrderedSet[PurePosixPath]
     files: FrozenOrderedDict[PurePosixPath, FileDigest]
@@ -351,7 +353,7 @@ def _mounted(
     declaration: _Declaration,
     *,
     folder: Path | None,
-) -> _Mount | None:
+) -> InputSnapshot | None:
     destination, source = declaration
     listed = _inventory(destination, source=source)
     if listed is None or duplicates(
@@ -375,13 +377,23 @@ def _mounted(
     )
     if len(files) + len(folders) != len(entries):
         return None
-    return _Mount(source=host, directories=folders, files=files)
+    return InputSnapshot(source=host, directories=folders, files=files)
+
+
+@catching(OSError, ValueError, RuntimeError)
+def input_snapshot(source: Path | InputTree) -> InputSnapshot | None:
+    name = (
+        PurePosixPath(source.name)
+        if isinstance(source, Path)
+        else PurePosixPath()
+    )
+    return _mounted((name, source), folder=None)
 
 
 def _prepared(
     inputs: ProcessInputs,
     *,
-    mounts: OrderedMapping[_Declaration, _Mount],
+    mounts: OrderedMapping[_Declaration, InputSnapshot],
     folder: Path | None,
 ) -> PreparedInputs | None:
     layout = inputs.layout()

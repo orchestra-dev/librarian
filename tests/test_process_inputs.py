@@ -24,6 +24,7 @@ from librarian.shell.process_inputs import (
     PreparedInputs,
     ProcessInputs,
     clean_calls,
+    input_snapshot,
     process_group,
     process_inputs,
     process_store,
@@ -88,6 +89,64 @@ def projected(staged: PreparedInputs, name: PurePosixPath) -> Path:
         for guest, target in staged.namespace.readonly.items()
         if name.is_relative_to(guest)
     )
+
+
+def test_a_snapshot_names_the_same_inputs_as_the_staged_program(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    before = evidence(process)
+    for path, source in process.readonly.items():
+        snapshot = raised(input_snapshot(source))
+        assert snapshot is not None
+        assert str(tmp_path) not in repr(snapshot)
+        for name, file in snapshot.files.items():
+            relative = name.relative_to(snapshot.source)
+            assert before.files.get(path / relative) == file
+        for folder in snapshot.directories:
+            assert path / folder in before.directories
+    selected = process.readonly.get(WORK)
+    assert isinstance(selected, InputTree)
+    _ = (tmp_path / SUBJECT).write_bytes(b"changed")
+    assert raised(input_snapshot(selected)) is None
+    assert isinstance(input_snapshot(tmp_path / "missing"), Err)
+
+
+def test_an_omitted_directory_is_absent_from_both_views(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    packages = process.readonly.get(DEPENDENCIES)
+    assert isinstance(packages, InputTree)
+    selection = replace(packages, omit_directories=FrozenOrderedSet(("cache",)))
+    before = raised(input_snapshot(selection))
+    assert before is not None
+    assert PurePosixPath("first") in before.directories
+    cache = packages.root / "second/cache"
+    cache.mkdir()
+    _ = (cache / "item").write_bytes(b"compiled")
+    assert raised(input_snapshot(selection)) == before
+    assert raised(input_snapshot(packages)) != before
+    mounts = process.readonly | FrozenOrderedDict(((DEPENDENCIES, selection),))
+    chosen = replace(process, readonly=mounts)
+    staged = raised(process_inputs(chosen, folder=tmp_path / "private") > run)
+    assert staged is not None
+    assert staged.evidence == evidence(chosen)
+    assert not projected(staged, DEPENDENCIES / "second/cache").exists()
+
+
+def test_omissions_never_hide_files_or_links(process: ProcessInputs) -> None:
+    packages = process.readonly.get(DEPENDENCIES)
+    assert isinstance(packages, InputTree)
+    selection = replace(packages, omit_directories=FrozenOrderedSet(("cache",)))
+    before = raised(input_snapshot(selection))
+    assert before is not None
+    cache = packages.root / "second/cache"
+    _ = cache.write_bytes(b"regular")
+    assert raised(input_snapshot(selection)) != before
+    cache.unlink()
+    cache.symlink_to(packages.root / "first", target_is_directory=True)
+    assert raised(input_snapshot(selection)) is None
 
 
 def test_snapshot_and_recheck_name_the_same_inputs_without_host_paths(
