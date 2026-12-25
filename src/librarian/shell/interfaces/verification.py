@@ -23,7 +23,13 @@ from librarian.shell.python_clean import (
     PythonCleanPlan as PythonCleanPlan,
 )
 from librarian.shell.python_clean import (
+    PythonFeatureQuery as PythonFeatureQuery,
+)
+from librarian.shell.python_clean import (
     PythonScanCompletion as PythonScanCompletion,
+)
+from librarian.shell.python_clean import (
+    PythonScanPolicy as PythonScanPolicy,
 )
 lazy from librarian.core.hermetic import RunnerProfile
 lazy from librarian.core.holds import Commit
@@ -446,14 +452,12 @@ def python_clean_plan(
     root: Path,
     *,
     files: OrderedMapping[PurePosixPath, str],
-    policy: str,
-    implementations: OrderedSequence[Path],
+    policy: PythonScanPolicy,
     local: verification.LocalCheck | None,
 ) -> PythonCleanPlan:
     return PythonCleanPlan(
         root,
         files=files,
         policy=policy,
-        implementations=implementations,
         local=local,
     )

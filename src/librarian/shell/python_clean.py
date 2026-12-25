@@ -1,5 +1,6 @@
 import sys
 import warnings
+from dataclasses import replace
 from enum import Enum, auto
 from functools import cache, partial
 from pathlib import Path
@@ -17,35 +18,76 @@ from sys import (
 )
 from sysconfig import get_path
 from types import ModuleType
-from typing import final
+from typing import Protocol, final
+lazy from ast import Module
 lazy from collections.abc import Callable, Iterable, Iterator
-lazy from pathlib import PurePosixPath
+lazy from pathlib import PurePath, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import resolved_path
-from std.record import record
+from std.record import record, stateful
 from std.result import Err, Ok, catching, raised
-lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
 
 from librarian.core.digests import chunks_digest, content_digest, source_chunks
-from librarian.core.python_bindings import ModuleEvidence, UnknownModule
-from librarian.core.python_clean import PythonCleanEvidence
+from librarian.core.python_bindings import (
+    FoundModule,
+    ModuleEvidence,
+    UnknownModule,
+)
+from librarian.core.python_clean import (
+    EMPTY_SCAN,
+    ModuleInterface,
+    PythonCleanEvidence,
+    PythonFeatures,
+    PythonScanEvidence,
+    module_interface,
+)
+from librarian.core.symbol_kinds import ModuleReads
 from librarian.core.verification import LocalBinding
 from librarian.shell.file_reads import glob_paths
 from librarian.shell.infrastructure import python_sources
 from librarian.shell.infrastructure.notes.python_clean import (
     private_python_clean,
 )
-from librarian.shell.python_symbols import MissingTypeStubsError
+from librarian.shell.python_symbols import MissingTypeStubsError, symbol_kinds
 from librarian.shell.runtime import run
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.python_bindings import ModuleLookup
+lazy from librarian.core.symbol_kinds import ReadModule, SymbolKinds
 lazy from librarian.core.verification import LocalCheck
 
 
 class PythonScanCompletion(Enum):
     COMPLETE = auto()
     INCOMPLETE = auto()
+
+
+class ModuleOverlay(Protocol):
+    @staticmethod
+    def __call__(name: str, /, *, read: ReadModule) -> ModuleLookup | None: ...
+
+
+@final
+@stateful
+class PythonFeatureQuery:
+    key: str
+    evaluate: Callable[[ReadModule], OrderedSet[str]]
+
+
+@final
+@stateful
+class PythonScanPolicy:
+    key: str
+    implementations: FrozenList[Path]
+    query: PythonFeatureQuery | None = None
+
+    def fingerprint(self) -> str:
+        return repr((
+            self.key,
+            self.query.key if self.query is not None else None,
+        ))
 
 
 @final
@@ -59,11 +101,16 @@ class PythonCleanDecision:
         return self.reason == "proven"
 
 
-def _signature(evidence: ModuleEvidence) -> str:
-    return content_digest(repr(evidence).encode())
+def _signature(
+    evidence: ModuleEvidence,
+    *,
+    files: OrderedSet[PurePath],
+) -> Digest:
+    selected = evidence.selected is not None and evidence.selected in files
+    return content_digest(repr((evidence, selected)).encode())
 
 
-def _answer(lookup: ModuleLookup) -> str:
+def _answer(lookup: ModuleLookup, *, files: OrderedSet[PurePath]) -> Digest:
     source = lookup.source
     failed = lookup if isinstance(lookup, UnknownModule) else None
     return _signature(
@@ -72,8 +119,42 @@ def _answer(lookup: ModuleLookup) -> str:
             selected=source.file if source is not None else None,
             failed_at=failed.path if failed is not None else None,
             failure=failed.reason if failed is not None else None,
-        )
+        ),
+        files=files,
     )
+
+
+@catching(RecursionError, ValueError, TypeError)
+def _interface(
+    lookup: ModuleLookup,
+    *,
+    root: Path,
+    files: OrderedSet[PurePath],
+) -> ModuleInterface | None:
+    match lookup:
+        case FoundModule(source=source, search=search) if search.providers:
+            pass
+        case _:
+            return None
+    file = source.file
+    *parents, selected = search.providers
+    if (
+        file.suffix != ".py"
+        or not file.is_relative_to(root)
+        or file.is_relative_to(root / ".venv")
+        or selected.path != file
+    ):
+        return None
+    visible = module_interface(source.tree)
+    if visible is None:
+        return None
+    leaf = replace(selected, digest=visible.digest)
+    providers = FrozenList((*parents, leaf))
+    inputs = replace(search, providers=providers)
+    digest = _signature(
+        ModuleEvidence(search=inputs, selected=file), files=files
+    )
+    return replace(visible, digest=digest)
 
 
 def _raise(error: OSError) -> None:
@@ -213,8 +294,11 @@ def _typeshed() -> Result[Path, MissingTypeStubsError]:
 
 @final
 class _ScanInputs:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, files: Iterable[PurePosixPath]) -> None:
         typeshed = raised(_typeshed())
+        self._selected = FrozenOrderedSet[PurePath](
+            root / file for file in files
+        )
         self.source = python_sources.SourceInputs(
             root, probes=python_sources.ProbeMode.CACHED
         )
@@ -228,6 +312,7 @@ class _ScanInputs:
         self._replay = partial(self.source.replay, controlled=controlled)
         self.replayed = cache(self._replayed)
         self.answer = cache(self._answer)
+        self.interface = cache(self._interface)
         self.content = cache(self._content)
 
     def _content(self, file: PurePosixPath) -> str | None:
@@ -239,10 +324,167 @@ class _ScanInputs:
             case None:
                 return None
             case answer:
-                return _signature(answer)
+                return _signature(answer, files=self._selected)
 
     def _answer(self, name: str) -> str:
-        return _answer(self.module(name))
+        return _answer(self.module(name), files=self._selected)
+
+    def _interface(self, name: str) -> ModuleInterface | None:
+        match _interface(
+            self.module(name), root=self.source.root, files=self._selected
+        ):
+            case Ok(visible):
+                return visible
+            case _:
+                return None
+
+    def matches(self, imports: OrderedMapping[str, str]) -> bool:
+        return all(
+            self.replayed(name) == digest for name, digest in imports.items()
+        )
+
+    def equivalent(self, name: str, *, previous: PythonCleanEvidence) -> bool:
+        match self.replayed(name):
+            case None:
+                return False
+            case digest if digest == previous.imports.get(name):
+                return True
+            case _:
+                return (
+                    name in previous.interfaces
+                    and (visible := self.interface(name)) is not None
+                    and visible.digest == previous.interfaces.get(name)
+                )
+
+
+@final
+class PythonImports:
+    def __init__(
+        self,
+        inputs: _ScanInputs,
+        *,
+        local: LocalCheck | None,
+    ) -> None:
+        self._inputs = inputs
+        self._reads = ModuleReads() if local is not None else None
+        self.observed = dict[str, ModuleLookup]()
+        self._complete = True
+
+    def _lookup(self, name: str) -> ModuleLookup:
+        found = self._inputs.module(name)
+        if self._reads is not None:
+            self.observed.update(((name, found),))
+        return found
+
+    def __call__(self, name: str) -> ModuleLookup:
+        if self._reads is not None:
+            self._reads.whole(name)
+        return self._lookup(name)
+
+    def require_source(self, file: PurePosixPath) -> None:
+        if self._reads is None:
+            return
+        expected = self._inputs.source.root / file
+        names = FrozenList(
+            name
+            for name, lookup in self.observed.items()
+            if lookup.source is not None and lookup.source.file == expected
+        )
+        if not names:
+            self._complete = False
+            return
+        for name in names:
+            self._reads.whole(name)
+
+    def symbols(
+        self,
+        tree: Module,
+        file: PurePosixPath,
+        *,
+        overlay: ModuleOverlay | None = None,
+    ) -> SymbolKinds:
+        def read(name: str) -> ModuleLookup:
+            if overlay is None or (found := overlay(name, read=self)) is None:
+                return self._lookup(name)
+            self._complete = (
+                self._complete
+                and name in self.observed
+                and not isinstance(found, UnknownModule)
+            )
+            return found
+
+        root = self._inputs.source.root
+        return symbol_kinds(
+            tree, file=root / file, root=root, read=read, reads=self._reads
+        )
+
+    @property
+    def complete(self) -> bool:
+        return self._complete and not any(
+            isinstance(found, UnknownModule) for found in self.observed.values()
+        )
+
+    def answers(self) -> Iterator[tuple[str, str]]:
+        return (
+            (name, self._inputs.answer(name)) for name in sorted(self.observed)
+        )
+
+    def interfaces(self) -> Iterator[tuple[str, str]]:
+        if self._reads is None:
+            return
+        for name in sorted(self.observed):
+            lines = self._reads.lines(name)
+            if lines is None:
+                continue
+            visible = self._inputs.interface(name)
+            if visible is not None and visible.covers(lines):
+                yield name, visible.digest
+
+
+@final
+class _Features:
+    def __init__(
+        self,
+        query: PythonFeatureQuery | None,
+        *,
+        inputs: _ScanInputs,
+        snapshot: str | None,
+        previous: PythonFeatures | None,
+        local: LocalCheck | None,
+    ) -> None:
+        self.reader = PythonImports(inputs, local=local)
+        self.evidence: PythonFeatures | None = None
+        if query is None:
+            return
+        if (
+            snapshot is not None
+            and previous is not None
+            and previous.snapshot == snapshot
+            and inputs.matches(previous.imports)
+        ):
+            self.evidence = previous
+            return
+        names = FrozenOrderedSet(query.evaluate(self.reader))
+        self.evidence = PythonFeatures(
+            snapshot=snapshot,
+            names=names,
+            imports=FrozenOrderedDict(self.reader.answers()),
+        )
+
+    @property
+    def names(self) -> FrozenOrderedSet[str]:
+        return (
+            self.evidence.names
+            if self.evidence is not None
+            else FrozenOrderedSet()
+        )
+
+    def unchanged(self, current: _ScanInputs) -> bool:
+        return (
+            self.evidence is None
+            or not self.reader.complete
+            or current.matches(self.evidence.imports)
+        )
 
 
 @final
@@ -252,16 +494,14 @@ class PythonCleanPlan:
         root: Path,
         *,
         files: OrderedMapping[PurePosixPath, str],
-        policy: str,
-        implementations: OrderedSequence[Path],
+        policy: PythonScanPolicy,
         local: LocalCheck | None,
     ) -> None:
         self._root = root.absolute()
         self._files = FrozenOrderedDict(files.items())
         self._policy = policy
-        self._implementations = FrozenList(implementations)
         self._local = local
-        self._inputs = _ScanInputs(self._root)
+        self._inputs = _ScanInputs(self._root, files=self._files)
         self._snapshot = self._context(self._inputs)
         found = (
             private_python_clean(self._root, check=local)
@@ -271,19 +511,26 @@ class PythonCleanPlan:
         self._store = found.value if isinstance(found, Ok) else None
         self._completed = dict[PurePosixPath, bool]()
         self._reads = dict[PurePosixPath, None]()
-        self._observed = dict[PurePosixPath, dict[str, ModuleLookup]]()
+        self._imports = dict[PurePosixPath, PythonImports]()
         self._recorded: FrozenOrderedDict[
             PurePosixPath, PythonCleanEvidence
         ] = FrozenOrderedDict()
-        self._previous: FrozenOrderedDict[
-            PurePosixPath, PythonCleanEvidence
-        ] = (
-            self._store.load()
-            if self._store is not None
-            else FrozenOrderedDict()
+        self._previous = (
+            self._store.load() if self._store is not None else EMPTY_SCAN
         )
+        self._features = _Features(
+            policy.query,
+            inputs=self._inputs,
+            snapshot=self._snapshot,
+            previous=self._previous.features,
+            local=local,
+        )
+        self.provided = self._features.names
         self.decisions = FrozenOrderedDict(
-            (file, self._decision(file, previous=self._previous.get(file)))
+            (
+                file,
+                self._decision(file, previous=self._previous.files.get(file)),
+            )
             for file in self._files
         )
         if self._local is not None:
@@ -296,7 +543,11 @@ class PythonCleanPlan:
 
     @property
     def binding(self) -> LocalBinding | None:
-        if self._store is None:
+        if (
+            self._store is None
+            or not self._features.reader.complete
+            or self._features.evidence != self._previous.features
+        ):
             return None
         evidence = FrozenOrderedDict(
             (file, proof)
@@ -309,17 +560,16 @@ class PythonCleanPlan:
         )
         if not evidence:
             return None
-        return LocalBinding(
-            content_digest(repr((self._store.identity, evidence)).encode())
-        )
+        data = repr((self._store.identity, self._features.evidence, evidence))
+        return LocalBinding(content_digest(data.encode()))
 
     def _context(self, inputs: _ScanInputs) -> str | None:
         if self._local is None:
             return None
         state = _snapshot(
             inputs.source,
-            policy=self._policy,
-            implementations=self._implementations,
+            policy=self._policy.fingerprint(),
+            implementations=self._policy.implementations,
         )
         return state.value if isinstance(state, Ok) else None
 
@@ -329,14 +579,17 @@ class PythonCleanPlan:
         *,
         previous: PythonCleanEvidence,
     ) -> str:
-        if previous.snapshot != self._snapshot:
+        if (
+            previous.snapshot != self._snapshot
+            or self.provided != self._previous.provided
+        ):
             return "context-changed"
         if previous.role != self._files.get(file):
             return "role-changed"
         if previous.content != self._inputs.content(file):
             return "file-changed"
-        for name, digest in previous.imports.items():
-            if self._inputs.replayed(name) != digest:
+        for name in previous.imports:
+            if not self._inputs.equivalent(name, previous=previous):
                 return (
                     "unknown-import"
                     if isinstance(self._inputs.module(name), UnknownModule)
@@ -354,9 +607,21 @@ class PythonCleanPlan:
             return PythonCleanDecision(reason="unenforced")
         if self._store is None:
             return PythonCleanDecision(reason="uncontrolled")
+        if not self._features.reader.complete:
+            return PythonCleanDecision(reason="unknown-import")
         if previous is None:
             return PythonCleanDecision(reason="missing-evidence")
         reason = self._reason(file, previous=previous)
+        if reason == "proven" and previous.interfaces:
+            refreshed = previous.imports | FrozenOrderedDict(
+                (name, digest)
+                for name in previous.interfaces
+                if (digest := self._inputs.replayed(name)) is not None
+                and previous.imports.get(name) != digest
+            )
+            return PythonCleanDecision(
+                reason=reason, evidence=replace(previous, imports=refreshed)
+            )
         return PythonCleanDecision(reason=reason, evidence=previous)
 
     def read_file(self, path: PurePosixPath) -> Result[bytes, OSError]:
@@ -364,17 +629,9 @@ class PythonCleanPlan:
             _ = self._reads.setdefault(path, None)
         return self._inputs.source.read(self._root / path)
 
-    def _lookup(self, name: str, *, file: PurePosixPath) -> ModuleLookup:
-        found = self._inputs.module(name)
-        observed = self._observed.setdefault(file, dict[str, ModuleLookup]())
-        observed.update(((name, found),))
-        return found
-
-    def reader(self, path: PurePosixPath) -> Callable[[str], ModuleLookup]:
-        return (
-            partial(self._lookup, file=path)
-            if self._local is not None
-            else self._inputs.module
+    def reader(self, path: PurePosixPath) -> PythonImports:
+        return self._imports.setdefault(
+            path, PythonImports(self._inputs, local=self._local)
         )
 
     def report(
@@ -407,20 +664,21 @@ class PythonCleanPlan:
                 return None
             case role:
                 pass
-        observed = self._observed.get(path, dict[str, ModuleLookup]())
-        if any(isinstance(found, UnknownModule) for found in observed.values()):
+        imports = self.reader(path)
+        if not imports.complete:
             return None
         return PythonCleanEvidence(
             snapshot=snapshot,
             role=role,
             content=content,
-            imports=FrozenOrderedDict(
-                (name, self._inputs.answer(name)) for name in sorted(observed)
-            ),
+            imports=FrozenOrderedDict(imports.answers()),
+            interfaces=FrozenOrderedDict(imports.interfaces()),
         )
 
     def _unchanged(self, current: _ScanInputs) -> bool:
-        if self._snapshot != self._context(current):
+        if self._snapshot != self._context(
+            current
+        ) or not self._features.unchanged(current):
             return False
         if any(
             self._inputs.content(file) != current.content(file)
@@ -428,16 +686,15 @@ class PythonCleanPlan:
         ):
             return False
         if any(
-            current.replayed(name) != digest
+            not current.matches(decision.evidence.imports)
             for decision in self.decisions.values()
             if decision.reuse and decision.evidence is not None
-            for name, digest in decision.evidence.imports.items()
         ):
             return False
         observed = FrozenOrderedDict(
             (name, found)
-            for lookups in self._observed.values()
-            for name, found in lookups.items()
+            for imports in (*self._imports.values(), self._features.reader)
+            for name, found in imports.observed.items()
         )
         return all(
             self._inputs.answer(name)
@@ -462,7 +719,11 @@ class PythonCleanPlan:
         )
 
     def _save(self) -> bool:
-        if self._store is not None and self._snapshot is not None:
+        if (
+            self._store is not None
+            and self._snapshot is not None
+            and self._features.reader.complete
+        ):
             fresh = FrozenOrderedDict(
                 (file, proof)
                 for file, complete in self._completed.items()
@@ -476,12 +737,17 @@ class PythonCleanPlan:
                 if (evidence := self._retained(file, decision=decision))
                 is not None
             )
-            proofs = FrozenOrderedDict((*kept.items(), *fresh.items()))
+            proofs = PythonScanEvidence(
+                files=FrozenOrderedDict((*kept.items(), *fresh.items())),
+                features=self._features.evidence,
+            )
             if proofs == self._previous or self._store.save(proofs) == Ok(True):
                 self._recorded = fresh
+                self._previous = proofs
         return True
 
     def finish(self) -> bool:
         return self._local is None or (
-            self._unchanged(_ScanInputs(self._root)) and self._save()
+            self._unchanged(_ScanInputs(self._root, files=self._files))
+            and self._save()
         )

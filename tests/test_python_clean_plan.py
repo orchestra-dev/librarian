@@ -1,21 +1,29 @@
+from ast import parse
 from pathlib import Path, PurePosixPath
 from sys import get_int_max_str_digits, set_int_max_str_digits
 from typing import Final
 from warnings import catch_warnings
 
 from pygit2 import init_repository
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
+lazy from std.collections import OrderedSet
 
 from librarian.core.verification import LocalCheck
 from librarian.shell.interfaces.verification import (
     PythonCleanDecision,
     PythonCleanPlan,
+    PythonFeatureQuery,
     PythonScanCompletion,
+    PythonScanPolicy,
     python_clean_plan,
 )
+from tests.calls import CallLog, call
+lazy from librarian.core.symbol_kinds import ReadModule
 
 BOOLEAN: Final = LocalCheck("python bool-rules")
 SYMBOLS: Final = LocalCheck("python symbol-rules")
+DEFAULT: Final = PythonScanPolicy(key="", implementations=FrozenList())
 
 
 def _decision(
@@ -35,8 +43,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
     first = python_clean_plan(
         tmp_path,
         files=files,
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert not _decision(first, caller).reuse
@@ -48,8 +55,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
     second = python_clean_plan(
         tmp_path,
         files=files,
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert _decision(second, caller).reuse
@@ -59,8 +65,7 @@ def test_clean_plan_rechecks_missing_imports(tmp_path: Path) -> None:
     third = python_clean_plan(
         tmp_path,
         files=files,
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert not _decision(third, caller).reuse
@@ -81,8 +86,7 @@ def test_clean_plan_tracks_stub_precedence_and_unrelated_files(
             (caller, "runtime"),
             (unrelated, "runtime"),
         )),
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     _ = plan.reader(caller)("provider")
@@ -100,8 +104,7 @@ def test_clean_plan_tracks_stub_precedence_and_unrelated_files(
             (caller, "runtime"),
             (unrelated, "runtime"),
         )),
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert _decision(next_plan, caller).reason == "import-changed"
@@ -124,8 +127,7 @@ def test_clean_plan_rejects_unknown_lookups_and_raw_findings(
     first = python_clean_plan(
         tmp_path,
         files=files,
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     _ = first.read_file(unknown)
@@ -138,8 +140,7 @@ def test_clean_plan_rejects_unknown_lookups_and_raw_findings(
     second = python_clean_plan(
         tmp_path,
         files=files,
-        policy="",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert all(not decision.reuse for decision in second.decisions.values())
@@ -156,8 +157,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
     first = python_clean_plan(
         root,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     _ = first.read_file(caller)
@@ -168,16 +168,14 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
     role_changed = python_clean_plan(
         root,
         files=FrozenOrderedDict(((caller, "test"),)),
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert _decision(role_changed, caller).reason == "role-changed"
     policy_changed = python_clean_plan(
         root,
         files=files,
-        policy="off",
-        implementations=FrozenList(),
+        policy=PythonScanPolicy(key="off", implementations=FrozenList()),
         local=BOOLEAN,
     )
     assert _decision(policy_changed, caller).reason == "context-changed"
@@ -185,8 +183,7 @@ def test_clean_plan_requires_same_role_policy_and_enforcement(
     unenforced = python_clean_plan(
         root,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=None,
     )
     assert _decision(unenforced, caller).reason == "unenforced"
@@ -204,8 +201,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
     first = python_clean_plan(
         root,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     _ = first.read_file(caller)
@@ -217,8 +213,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
     original = python_clean_plan(
         peer,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert _scanned(original, caller).finish()
@@ -227,8 +222,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
     copied = python_clean_plan(
         peer,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert not _decision(copied, caller).reuse
@@ -242,8 +236,7 @@ def test_clean_plan_discards_corrupt_evidence(tmp_path: Path) -> None:
     first = python_clean_plan(
         tmp_path,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     _ = first.read_file(caller)
@@ -255,8 +248,7 @@ def test_clean_plan_discards_corrupt_evidence(tmp_path: Path) -> None:
     corrupt = python_clean_plan(
         tmp_path,
         files=files,
-        policy="on",
-        implementations=FrozenList(),
+        policy=DEFAULT,
         local=BOOLEAN,
     )
     assert not _decision(corrupt, caller).reuse
@@ -277,8 +269,7 @@ def test_each_check_binds_its_own_verified_files(tmp_path: Path) -> None:
         return python_clean_plan(
             tmp_path,
             files=FrozenOrderedDict(((caller, "runtime"),)),
-            policy="same",
-            implementations=FrozenList(),
+            policy=DEFAULT,
             local=check,
         )
 
@@ -310,8 +301,7 @@ def test_parser_changes_invalidate_reuse_and_publication(
         return python_clean_plan(
             tmp_path,
             files=FrozenOrderedDict(((caller, "runtime"),)),
-            policy="",
-            implementations=FrozenList(),
+            policy=DEFAULT,
             local=BOOLEAN,
         )
 
@@ -343,8 +333,9 @@ def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
         return python_clean_plan(
             tmp_path,
             files=FrozenOrderedDict(((caller, "runtime"),)),
-            policy="",
-            implementations=FrozenList((rule,)),
+            policy=PythonScanPolicy(
+                key="", implementations=FrozenList((rule,))
+            ),
             local=BOOLEAN,
         )
 
@@ -376,8 +367,9 @@ def test_new_helper_in_a_scanner_package_invalidates_its_proofs(
         return python_clean_plan(
             tmp_path,
             files=FrozenOrderedDict(((caller, "ordinary"),)),
-            policy="",
-            implementations=FrozenList((package,)),
+            policy=PythonScanPolicy(
+                key="", implementations=FrozenList((package,))
+            ),
             local=SYMBOLS,
         )
 
@@ -421,8 +413,9 @@ def test_replay_requires_unchanged_parsed_parents_and_native_rules(
         return python_clean_plan(
             tmp_path,
             files=FrozenOrderedDict(((caller, "runtime"),)),
-            policy="",
-            implementations=FrozenList((native.parent,)),
+            policy=PythonScanPolicy(
+                key="", implementations=FrozenList((native.parent,))
+            ),
             local=SYMBOLS,
         )
 
@@ -441,3 +434,255 @@ def test_replay_requires_unchanged_parsed_parents_and_native_rules(
     changed = plan()
     assert _decision(changed, caller).reason == "context-changed"
     assert changed.binding is None
+
+
+CALLER: Final = PurePosixPath("caller.py")
+PROVIDER: Final = (
+    "__all__ = ['run']\n"
+    "class Flag: enabled = 1\n"
+    "@decorate\n"
+    "async def run[T](text: T = 1) -> T:\n"
+    "    return text.strip()\n"
+)
+
+
+def _caller_plan(tmp_path: Path) -> PythonCleanPlan:
+    return python_clean_plan(
+        tmp_path,
+        files=FrozenOrderedDict(((CALLER, "runtime"),)),
+        policy=DEFAULT,
+        local=SYMBOLS,
+    )
+
+
+def _record_import(tmp_path: Path) -> PythonCleanPlan:
+    _ = init_repository(tmp_path)
+    _ = (tmp_path / CALLER).write_text("from facade import run\n")
+    _ = (tmp_path / "facade.py").write_text("from provider import *\n")
+    provider = tmp_path / "provider.py"
+    _ = provider.write_text(PROVIDER)
+    first = _caller_plan(tmp_path)
+    source = raised(first.read_file(CALLER))
+    kinds = first.reader(CALLER).symbols(parse(source), CALLER)
+    fact = kinds.bound("run")
+    assert fact is not None
+    assert fact.file == provider
+    first.report(CALLER, completion=PythonScanCompletion.COMPLETE, findings=0)
+    assert first.finish()
+    return first
+
+
+def test_clean_caller_rebinds_only_an_uninspected_function_body(
+    tmp_path: Path,
+) -> None:
+    first = _record_import(tmp_path)
+    original = first.recorded.get(CALLER)
+    assert original is not None
+    assert "provider" in original.interfaces
+    provider = tmp_path / "provider.py"
+    _ = provider.write_text(PROVIDER.replace("strip", "lower"))
+    changed = _caller_plan(tmp_path)
+    decision = _decision(changed, CALLER)
+    current = decision.evidence
+    assert decision.reuse
+    assert current is not None
+    assert original.interfaces == current.interfaces
+    assert original.imports != current.imports
+    assert changed.binding != first.binding
+    assert changed.finish()
+    warm = _caller_plan(tmp_path)
+    assert warm.binding == changed.binding
+    assert _decision(warm, CALLER).reuse
+    _ = provider.write_text(PROVIDER.replace("strip", "upper"))
+    assert not warm.finish()
+
+
+def test_imported_declarations_and_provider_choice_remain_required(
+    tmp_path: Path,
+) -> None:
+    _ = _record_import(tmp_path)
+    provider = tmp_path / "provider.py"
+    for previous, replacement in (
+        ("T = 1", "T = 2"),
+        ("@decorate", "@another"),
+        ("[T]", "[U]"),
+        ("-> T", "-> U"),
+        ("enabled = 1", "enabled = 2"),
+        ("'run'", "'other'"),
+        ("async def", "\nasync def"),
+    ):
+        _ = provider.write_text(PROVIDER.replace(previous, replacement))
+        changed = _caller_plan(tmp_path)
+        assert _decision(changed, CALLER).reason == "import-changed"
+    _ = provider.write_text(PROVIDER.replace("strip()", "strip("))
+    broken = _caller_plan(tmp_path)
+    assert _decision(broken, CALLER).reason == "unknown-import"
+    _ = provider.write_text(PROVIDER)
+    _ = provider.with_suffix(".pyi").write_text(PROVIDER)
+    shadowed = _caller_plan(tmp_path)
+    assert _decision(shadowed, CALLER).reason == "import-changed"
+
+
+def _inspect(
+    plan: PythonCleanPlan,
+    *,
+    path: PurePosixPath,
+    source: bytes,
+) -> None:
+    reader = plan.reader(path)
+    index = reader.symbols(parse(source), path)
+    fact = index.bound("run")
+    assert fact is not None
+    match path.stem:
+        case "body":
+            assert index.definition(fact) is not None
+        case "raw":
+            assert reader("provider").source is not None
+        case "module":
+            assert index.module("provider") is not None
+        case "search":
+            assert "provider" in index.module_evidence
+        case "site":
+            missing = parse("\nvalue", mode="eval")
+            assert index.resolve(missing.body, module="provider") is None
+        case "source":
+            reader.require_source(PurePosixPath("provider.py"))
+        case _:
+            assert path == CALLER
+
+
+def test_each_caller_proves_only_the_interface_it_observed(
+    tmp_path: Path,
+) -> None:
+    _ = init_repository(tmp_path)
+    provider = tmp_path / "provider.py"
+    _ = provider.write_text("def run():\n    return value\n")
+    readers = FrozenList(
+        PurePosixPath(f"{kind}.py")
+        for kind in ("body", "raw", "module", "search", "site", "source")
+    )
+    paths = FrozenList((CALLER, *readers))
+    for file in paths:
+        _ = (tmp_path / file).write_text("from provider import run\n")
+
+    def plan() -> PythonCleanPlan:
+        return python_clean_plan(
+            tmp_path,
+            files=FrozenOrderedDict((path, "runtime") for path in paths),
+            policy=DEFAULT,
+            local=BOOLEAN,
+        )
+
+    first = plan()
+    for path in paths:
+        source = raised(first.read_file(path))
+        _inspect(first, path=path, source=source)
+        first.report(path, completion=PythonScanCompletion.COMPLETE, findings=0)
+    assert first.finish()
+    assert FrozenList(first.recorded) == paths
+    _ = provider.write_text("def run():\n    return other\n")
+    changed = plan()
+    assert _decision(changed, CALLER).reuse
+    assert all(
+        _decision(changed, path).reason == "import-changed" for path in readers
+    )
+
+
+def _feature_plan(
+    root: Path,
+    *,
+    calls: CallLog,
+    request: str = "feature",
+) -> PythonCleanPlan:
+    def provided(read: ReadModule) -> OrderedSet[str]:
+        calls.add("evaluate", request)
+        source = read("library").source
+        return (
+            FrozenOrderedSet((request,))
+            if source is not None
+            else FrozenOrderedSet()
+        )
+
+    return python_clean_plan(
+        root,
+        files=FrozenOrderedDict(((CALLER, "runtime"),)),
+        policy=PythonScanPolicy(
+            key="",
+            implementations=FrozenList(),
+            query=PythonFeatureQuery(key=request, evaluate=provided),
+        ),
+        local=SYMBOLS,
+    )
+
+
+def test_feature_answers_follow_their_own_reads_and_request(
+    tmp_path: Path,
+) -> None:
+    _ = init_repository(tmp_path)
+    _ = (tmp_path / CALLER).write_text("value = 1\n")
+    calls = CallLog()
+    first = _feature_plan(tmp_path, calls=calls)
+    assert not first.provided
+    assert _scanned(first, CALLER).finish()
+    cold = call("evaluate", "feature")
+    assert calls.calls == (cold,)
+    warm = _feature_plan(tmp_path, calls=calls)
+    assert warm.binding == first.binding
+    assert _decision(warm, CALLER).reuse
+    assert calls.calls == (cold,)
+    _ = (tmp_path / "library.py").write_text("flag = 1\n")
+    assert not warm.finish()
+    added = _feature_plan(tmp_path, calls=calls)
+    assert calls.calls == (cold, cold)
+    assert "feature" in added.provided
+    assert _decision(added, CALLER).reason == "context-changed"
+    assert _scanned(added, CALLER).finish()
+    assert added.binding != first.binding
+
+
+def test_matching_feature_answer_keeps_clean_files_but_rebinds_its_inputs(
+    tmp_path: Path,
+) -> None:
+    _ = init_repository(tmp_path)
+    _ = (tmp_path / CALLER).write_text("value = 1\n")
+    provider = tmp_path / "library.py"
+    _ = provider.write_text("flag = 1\n")
+    calls = CallLog()
+    first = _feature_plan(tmp_path, calls=calls)
+    assert _scanned(first, CALLER).finish()
+    _ = provider.write_text("flag = 2\n")
+    edited = _feature_plan(tmp_path, calls=calls)
+    assert _decision(edited, CALLER).reuse
+    assert edited.binding is None
+    assert edited.finish()
+    assert edited.binding is not None
+    assert edited.binding != first.binding
+    warm = _feature_plan(tmp_path, calls=calls)
+    assert warm.binding == edited.binding
+    assert len(calls.calls) == 2
+    changed = _feature_plan(tmp_path, calls=calls, request="updated")
+    assert _decision(changed, CALLER).reason == "context-changed"
+    assert "updated" in changed.provided
+
+
+def test_unproven_feature_queries_do_not_authorize_clean_scans(
+    tmp_path: Path,
+) -> None:
+    _ = init_repository(tmp_path)
+    _ = (tmp_path / CALLER).write_text("value = 1\n")
+    provider = tmp_path / "library.py"
+    calls = CallLog()
+    first = _feature_plan(tmp_path, calls=calls)
+    assert _scanned(first, CALLER).finish()
+    _ = provider.write_text("flag = (\n")
+    for _ in range(2):
+        broken = _feature_plan(tmp_path, calls=calls)
+        assert not broken.provided
+        assert _decision(broken, CALLER).reason == "unknown-import"
+        assert _scanned(broken, CALLER).finish()
+        assert not broken.recorded
+        assert broken.binding is None
+    assert len(calls.calls) == 3
+    unproven = _feature_plan(tmp_path, calls=calls)
+    _ = provider.write_text("flag = 2\n")
+    assert not unproven.finish()
