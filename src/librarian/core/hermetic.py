@@ -26,6 +26,35 @@ class InputEffect(StrEnum):
     GENERATED_FILES = auto()
     NATIVE_INPUTS = auto()
 
+    def controlled(
+        self,
+        isolation: Isolation,
+        *,
+        dependencies: ProcessEvidence | None,
+    ) -> bool:
+        match self:
+            case InputEffect.ENVIRONMENT:
+                return isolation in {
+                    Isolation.TRACKED_TREE,
+                    Isolation.NAMESPACES,
+                }
+            case InputEffect.NETWORK:
+                return isolation is Isolation.NAMESPACES
+            case InputEffect.NATIVE_INPUTS:
+                return (
+                    isolation is Isolation.NAMESPACES
+                    and dependencies is not None
+                )
+            case (
+                InputEffect.CLOCK
+                | InputEffect.RANDOMNESS
+                | InputEffect.SUBPROCESSES
+                | InputEffect.GENERATED_FILES
+            ):
+                return False
+            case _:
+                assert_never(self)
+
 
 class Isolation(StrEnum):
     HOST = auto()
@@ -138,26 +167,11 @@ def process_limitation(
     isolation: Isolation,
     dependencies: ProcessEvidence | None = None,
 ) -> RequiresExecution:
-    match isolation:
-        case Isolation.HOST:
-            controlled = FrozenOrderedSet[InputEffect]()
-        case Isolation.TRACKED_TREE:
-            controlled = FrozenOrderedSet((InputEffect.ENVIRONMENT,))
-        case Isolation.NAMESPACES:
-            controlled = FrozenOrderedSet((
-                InputEffect.ENVIRONMENT,
-                InputEffect.NETWORK,
-                *(
-                    (InputEffect.NATIVE_INPUTS,)
-                    if dependencies is not None
-                    else ()
-                ),
-            ))
-        case _:
-            assert_never(isolation)
     return RequiresExecution(
         inputs=FrozenOrderedSet(
-            effect for effect in InputEffect if effect not in controlled
+            effect
+            for effect in InputEffect
+            if not effect.controlled(isolation, dependencies=dependencies)
         ),
         unavailable=profile.isolation
         if profile.isolation is not isolation

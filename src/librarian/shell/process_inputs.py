@@ -53,6 +53,15 @@ def process_store(
             return None
 
 
+def clean_calls(
+    root: Path,
+    *,
+    check: LocalCheck,
+) -> OrderedSet[Digest]:
+    store = process_store(root, check=check)
+    return store.clean_calls() if store is not None else FrozenOrderedSet()
+
+
 @final
 @record
 class InputTree:

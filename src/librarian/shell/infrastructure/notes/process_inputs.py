@@ -3,18 +3,23 @@ lazy from pathlib import Path
 
 from pygit2 import GitError
 from std.codec import Json
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import read, write
 from std.record import record
 from std.result import Ok, catching
-lazy from std.collections import OrderedSequence
+lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.digests import content_digest
-from librarian.core.process_inputs import ProcessEvidence
+from librarian.core.process_inputs import CallOutcome, Evaluated
 from librarian.core.verification import LocalBinding
 from librarian.shell.infrastructure.notes.checkout import checkout_proof
 from librarian.shell.infrastructure.shared.files import ensure_parents
 from librarian.shell.runtime import run
+lazy from librarian.core.digests import Digest
+lazy from librarian.core.process_inputs import (
+    ExecutionEvidence,
+    ExecutionInputs,
+)
 lazy from librarian.core.verification import LocalCheck
 lazy from librarian.shell.infrastructure.notes.checkout import CheckoutProof
 
@@ -23,10 +28,25 @@ lazy from librarian.shell.infrastructure.notes.checkout import CheckoutProof
 @record
 class _Group:
     identity: str
-    processes: FrozenList[ProcessEvidence]
+    processes: FrozenList[ExecutionEvidence]
+
+    def results(self) -> OrderedSequence[tuple[Digest, CallOutcome]]:
+        return FrozenList(
+            entry
+            for process in self.processes
+            if isinstance(process, Evaluated)
+            for entry in process.results()
+        )
 
     def binding(self) -> LocalBinding | None:
-        if not self.processes:
+        if not self.processes or any(
+            isinstance(process, Evaluated) and not process.covered()
+            for process in self.processes
+        ):
+            return None
+        answers = self.results()
+        known = FrozenOrderedDict(answers)
+        if any(known.get(key) != outcome for key, outcome in answers):
             return None
         fingerprints = FrozenList(
             process.fingerprint() for process in self.processes
@@ -35,8 +55,23 @@ class _Group:
             content_digest(repr((self.identity, fingerprints)).encode())
         )
 
+    def inputs(self) -> OrderedSequence[Digest]:
+        return FrozenList(
+            (
+                process.calls if isinstance(process, Evaluated) else process
+            ).fingerprint()
+            for process in self.processes
+        )
 
-_GROUP: Final = Json(_Group)
+
+@final
+@record
+class _Stored:
+    group: _Group
+    binding: LocalBinding | None
+
+
+_STORED: Final = Json(_Stored)
 
 
 @final
@@ -44,11 +79,31 @@ _GROUP: Final = Json(_Group)
 class ProcessStore:
     location: CheckoutProof
 
-    def _group(
+    def _load(self) -> _Stored | None:
+        match self.location.path >> read(_STORED) > run:
+            case Ok(_Stored(group=group, binding=binding) as found) if (
+                group.identity == self.location.identity
+                and binding is not None
+                and binding == group.binding()
+            ):
+                return found
+            case _:
+                return None
+
+    def clean_calls(self) -> OrderedSet[Digest]:
+        stored = self._load()
+        if stored is None:
+            return FrozenOrderedSet()
+        return FrozenOrderedSet(
+            key for key, outcome in stored.group.results() if outcome.reusable()
+        )
+
+    @catching(OSError)
+    def save(
         self,
-        evidence: OrderedSequence[ProcessEvidence | None],
-    ) -> _Group:
-        return _Group(
+        evidence: OrderedSequence[ExecutionEvidence | None],
+    ) -> LocalBinding | None:
+        group = _Group(
             identity=self.location.identity,
             processes=FrozenList(
                 process for process in evidence if process is not None
@@ -56,31 +111,28 @@ class ProcessStore:
             if None not in evidence
             else FrozenList(),
         )
-
-    @catching(OSError)
-    def save(
-        self,
-        evidence: OrderedSequence[ProcessEvidence | None],
-    ) -> LocalBinding | None:
-        group = self._group(evidence)
+        stored = _Stored(group=group, binding=group.binding())
         path = self.location.path
         ensure_parents(path.parent)
-        match group >> write(_GROUP, mode="replace") >> path > run:
+        match stored >> write(_STORED, mode="replace") >> path > run:
             case Ok():
-                return group.binding()
+                return stored.binding
             case _:
                 return None
 
     def confirmed(
         self,
-        evidence: OrderedSequence[ProcessEvidence | None],
+        evidence: OrderedSequence[ExecutionInputs | None],
     ) -> LocalBinding | None:
-        current = self._group(evidence)
-        match self.location.path >> read(_GROUP) > run:
-            case Ok(found) if found == current:
-                return current.binding()
-            case _:
-                return None
+        stored = self._load()
+        if stored is None or None in evidence:
+            return None
+        current = FrozenList(
+            item.fingerprint() for item in evidence if item is not None
+        )
+        if stored.group.inputs() != current:
+            return None
+        return stored.binding
 
 
 @catching(OSError, GitError, ValueError)

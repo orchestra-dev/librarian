@@ -16,12 +16,14 @@ from librarian.core.hermetic import (
     ProcessProfile,
     process_limitation,
 )
+from librarian.core.process_inputs import CallOutcome, Evaluated, FileCalls
 from librarian.core.verification import LocalCheck
 from librarian.shell.process_inputs import (
     ExecutablePath,
     InputTree,
     PreparedInputs,
     ProcessInputs,
+    clean_calls,
     process_group,
     process_inputs,
     process_store,
@@ -399,3 +401,110 @@ def test_proving_visible_files_leaves_other_effects_uncontrolled(
         InputEffect.SUBPROCESSES,
         InputEffect.GENERATED_FILES,
     ))
+
+
+@pytest.fixture
+def evaluated() -> Evaluated:
+    outcomes = FrozenOrderedDict((
+        (SUBJECT, CallOutcome.CLEAN),
+        (PurePosixPath("reported.ts"), CallOutcome.FINDINGS),
+        (PurePosixPath("partial.ts"), CallOutcome.INCOMPLETE),
+    ))
+    return Evaluated(
+        calls=FileCalls(
+            program=content_digest(b"module and engine"),
+            arguments=FrozenOrderedDict(
+                (path, content_digest(SOURCE)) for path in outcomes
+            ),
+        ),
+        outcomes=outcomes,
+    )
+
+
+def test_reordering_changes_the_receipt_but_keeps_clean_calls(
+    tmp_path: Path,
+    evaluated: Evaluated,
+    process: ProcessInputs,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    native = evidence(process)
+    both = FrozenList((native, evaluated))
+    binding = raised(store.save(both))
+    calls = evaluated.calls
+    assert binding is not None
+    assert store.confirmed(FrozenList((native, calls))) == binding
+    assert store.confirmed(FrozenList((calls, native))) is None
+    previous = clean_calls(tmp_path, check=CHECK)
+    assert calls.reusable(previous) == FrozenOrderedSet((SUBJECT,))
+    files = FrozenList(calls.arguments.items())
+    reordered = FrozenOrderedDict(reversed(files))
+    moved = replace(calls, arguments=reordered)
+    assert store.confirmed(FrozenList((native, moved))) is None
+    assert moved.reusable(previous) == FrozenOrderedSet((SUBJECT,))
+
+
+def test_file_bytes_and_the_program_are_independent_inputs(
+    tmp_path: Path,
+    evaluated: Evaluated,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    complete = FrozenList((evaluated,))
+    assert raised(store.save(complete)) is not None
+    calls = evaluated.calls
+    previous = clean_calls(tmp_path, check=CHECK)
+    for path in calls.arguments:
+        edits = FrozenOrderedDict(((path, content_digest(b"changed")),))
+        after = replace(calls, arguments=calls.arguments | edits)
+        assert store.confirmed(FrozenList((after,))) is None
+        kept = FrozenOrderedSet((SUBJECT,)) - FrozenOrderedSet((path,))
+        assert after.reusable(previous) == kept
+    tool = replace(calls, program=content_digest(b"other engine"))
+    assert not tool.reusable(previous)
+    assert store.confirmed(FrozenList((tool,))) is None
+
+
+def test_missing_or_conflicting_outcomes_invalidate_the_entire_group(
+    tmp_path: Path,
+    evaluated: Evaluated,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    changed = FrozenOrderedDict(((SUBJECT, CallOutcome.FINDINGS),))
+    conflict = replace(evaluated, outcomes=evaluated.outcomes | changed)
+    missing = replace(evaluated, outcomes=changed)
+    complete = FrozenList((evaluated,))
+    for extra in (missing, conflict, None):
+        combined = FrozenList((evaluated, extra))
+        assert raised(store.save(complete)) is not None
+        assert raised(store.save(combined)) is None
+        assert not clean_calls(tmp_path, check=CHECK)
+        assert store.confirmed(FrozenList((evaluated.calls,))) is None
+
+
+def test_clean_evidence_is_bound_to_the_checkout_and_the_original_outcomes(
+    tmp_path: Path,
+    evaluated: Evaluated,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    complete = FrozenList((evaluated,))
+    assert raised(store.save(complete)) is not None
+    data = store.location.path.read_bytes()
+    outside = tmp_path / "other"
+    _ = init_repository(outside)
+    other = process_store(outside, check=CHECK)
+    assert other is not None
+    other.location.path.parent.mkdir(parents=True)
+    _ = other.location.path.write_bytes(data)
+    assert not clean_calls(outside, check=CHECK)
+    damaged = data.replace(b'"findings"', b'"clean"')
+    assert data != damaged
+    _ = store.location.path.write_bytes(damaged)
+    assert not clean_calls(tmp_path, check=CHECK)
+    assert store.confirmed(FrozenList((evaluated.calls,))) is None

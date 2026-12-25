@@ -30,6 +30,8 @@ Some tools find their standard library relative to their executable. On Linux th
 
 The runner checks that the private copy stayed intact. To verify a receipt, Standards reconstructs the same commands and Librarian checks the current inputs against the evidence in this worktree. A missing input, an unsupported file or a host launch leaves the group without a proof. This covers the visible file tree. A check that depends on time, randomness, subprocesses or generated output still has to run.
 
+For a deterministic file check, Standards starts each call with fresh memory and supplies the entire input as bytes. The runner controls every operation available to the program. Librarian identifies a call by the program and runtime, the path and the input bytes. It can reuse a complete, clean answer for the same call in this worktree. A file with findings or an incomplete analysis runs again. The receipt covers the ordered batch, including every outcome. Reordering files changes the receipt while leaving the individual calls intact.
+
 When a check uses worktree evidence, its execution stamp includes the digest of that evidence. Verification rebuilds the stamp before reporting the check. A missing or changed proof leaves that check unproven. Other checks keep their own stamps.
 
 ## What the graph should explain
