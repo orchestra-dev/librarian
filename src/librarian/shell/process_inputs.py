@@ -69,6 +69,22 @@ class InputTree:
     files: FrozenOrderedDict[PurePosixPath, str] = FrozenOrderedDict()
     trees: FrozenOrderedSet[PurePosixPath] = FrozenOrderedSet()
 
+    @catching(OSError, ValueError, RuntimeError)
+    def contents(self) -> OrderedMapping[PurePosixPath, bytes] | None:
+        entries = _inventory(PurePosixPath(), source=self)
+        if entries is None or duplicates(
+            (entry.path for entry in entries), at_most=1
+        ):
+            return None
+        directories = FrozenOrderedSet(_directories(entries))
+        files = FrozenOrderedDict(
+            (entry.path, data)
+            for entry in sorted(entries, key=attrgetter("path"))
+            if entry.path not in directories
+            and (data := _regular(entry)) is not None
+        )
+        return files if len(files) + len(directories) == len(entries) else None
+
 
 class ExecutablePath(Enum):
     HIDDEN = auto()
@@ -253,6 +269,19 @@ def _hashed(entry: _Entry, *, mode: Mode) -> FileDigest:
     return FileDigest(content=Digest(digest), mode=mode)
 
 
+def _regular(entry: _Entry) -> bytes | None:
+    if not S_ISREG(entry.source.lstat().st_mode):
+        return None
+    return _bytes(entry)
+
+
+def _bytes(entry: _Entry) -> bytes | None:
+    data = entry.source.read_bytes()
+    if entry.expected is not None and blob_id(data) != entry.expected:
+        return None
+    return data
+
+
 def _copy(entry: _Entry, *, target: Path | None) -> FileDigest | None:
     stat = entry.source.lstat()
     if not S_ISREG(stat.st_mode):
@@ -260,8 +289,8 @@ def _copy(entry: _Entry, *, target: Path | None) -> FileDigest | None:
     mode = Mode.EXECUTABLE if stat.st_mode & 0o111 else Mode.REGULAR
     if target is None and entry.expected is None:
         return _hashed(entry, mode=mode)
-    data = entry.source.read_bytes()
-    if entry.expected is not None and blob_id(data) != entry.expected:
+    data = _bytes(entry)
+    if data is None:
         return None
     file = FileDigest(content=content_digest(data), mode=mode)
     if target is None:

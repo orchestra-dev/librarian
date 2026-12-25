@@ -130,6 +130,30 @@ def test_the_child_sees_private_bytes_after_the_originals_change(
     assert raised(process_inputs(process) > run) is None
 
 
+def test_memory_and_disk_views_require_the_same_declared_inputs(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    selected = process.readonly.get(WORK)
+    packages = process.readonly.get(DEPENDENCIES)
+    assert isinstance(selected, InputTree)
+    assert isinstance(packages, InputTree)
+    before = raised(selected.contents())
+    expected = FrozenOrderedDict(((SUBJECT, SOURCE),))
+    assert before == expected
+    library = PurePosixPath("second/library.d.ts")
+    assert raised(packages.contents()) == FrozenOrderedDict((
+        (library, b"number"),
+    ))
+    source = tmp_path / SUBJECT
+    _ = source.write_bytes(b"edited")
+    assert before == expected
+    assert raised(selected.contents()) is None
+    (packages.root / "first/linked.ts").symlink_to(source)
+    assert raised(packages.contents()) is None
+    assert raised(process_inputs(process) > run) is None
+
+
 def test_the_program_can_locate_its_own_library_without_a_process_filesystem(
     tmp_path: Path,
     process: ProcessInputs,
