@@ -3,11 +3,11 @@ lazy from pathlib import Path
 
 from pygit2 import GitError
 from std.codec import Json
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict
 from std.files import read, write
 from std.record import record
 from std.result import Ok, catching
-lazy from std.collections import OrderedSequence, OrderedSet
+lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest
 from librarian.core.process_inputs import CallOutcome, Evaluated
@@ -90,12 +90,14 @@ class ProcessStore:
             case _:
                 return None
 
-    def clean_calls(self) -> OrderedSet[Digest]:
+    def evaluations(self) -> OrderedSequence[Evaluated]:
         stored = self._load()
         if stored is None:
-            return FrozenOrderedSet()
-        return FrozenOrderedSet(
-            key for key, outcome in stored.group.results() if outcome.reusable()
+            return FrozenList()
+        return FrozenList(
+            item
+            for item in stored.group.processes
+            if isinstance(item, Evaluated)
         )
 
     @catching(OSError)

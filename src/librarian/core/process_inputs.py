@@ -6,7 +6,7 @@ lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import (
     Digest,
@@ -64,34 +64,72 @@ class CallOutcome(StrEnum):
 @final
 @record
 class FileCalls:
-    program: Digest
+    context: Digest
+    operations: FrozenOrderedDict[str, Digest]
     arguments: FrozenOrderedDict[PurePosixPath, Digest]
+
+    def program(self) -> Digest:
+        operations = FrozenList(self.operations.items())
+        data = dumps((self.context, operations), separators=(",", ":"))
+        return content_digest(data.encode())
 
     def fingerprint(self) -> Digest:
         entries = FrozenList(
             (str(path), digest) for path, digest in self.arguments.items()
         )
         return content_digest(
-            dumps((self.program, entries), separators=(",", ":")).encode()
+            dumps((self.program(), entries), separators=(",", ":")).encode()
         )
 
-    def _key(self, path: PurePosixPath, argument: Digest) -> Digest:
-        return chunks_digest((
-            *source_chunks("program", data=self.program.encode()),
-            *source_chunks(str(path), data=argument.encode()),
-        ))
+    def _changed(self, earlier: FileCalls) -> Iterator[str]:
+        return (
+            name
+            for name, digest in self.operations.items()
+            if earlier.operations.get(name) != digest
+        )
 
-    def reusable(
+    def remaining(
         self,
-        previous: OrderedSet[Digest],
-    ) -> OrderedSet[PurePosixPath]:
-        return FrozenOrderedSet(
-            path for path, key in self.identities() if key in previous
+        previous: OrderedSequence[Evaluated],
+    ) -> OrderedMapping[PurePosixPath, FrozenOrderedSet[str]]:
+        full = FrozenOrderedSet(self.operations)
+        compatible = FrozenList(
+            (item, FrozenOrderedSet(self._changed(item.calls)))
+            for item in previous
+            if item.calls.context == self.context and item.covered()
+        )
+
+        def needed(
+            path: PurePosixPath,
+            argument: Digest,
+        ) -> FrozenOrderedSet[str]:
+            matches = FrozenList(
+                (item.outcomes.get(path, CallOutcome.INCOMPLETE), changed)
+                for item, changed in compatible
+                if item.calls.arguments.get(path) == argument
+            )
+            if not all(outcome.reusable() for outcome, _ in matches):
+                return full
+            return min(
+                (changed for _, changed in matches), key=len, default=full
+            )
+
+        return FrozenOrderedDict(
+            (path, needed(path, digest))
+            for path, digest in self.arguments.items()
         )
 
     def identities(self) -> Iterator[tuple[PurePosixPath, Digest]]:
+        program = self.program()
+        shared = source_chunks("program", data=program.encode())
         return (
-            (path, self._key(path, digest))
+            (
+                path,
+                chunks_digest((
+                    *shared,
+                    *source_chunks(str(path), data=digest.encode()),
+                )),
+            )
             for path, digest in self.arguments.items()
         )
 
@@ -103,9 +141,11 @@ class Evaluated:
     outcomes: FrozenOrderedDict[PurePosixPath, CallOutcome]
 
     def covered(self) -> bool:
-        return bool(self.calls.arguments) and FrozenList(
-            self.calls.arguments
-        ) == FrozenList(self.outcomes)
+        return (
+            bool(self.calls.operations)
+            and bool(self.calls.arguments)
+            and FrozenList(self.calls.arguments) == FrozenList(self.outcomes)
+        )
 
     def results(self) -> Iterator[tuple[Digest, CallOutcome]]:
         return (

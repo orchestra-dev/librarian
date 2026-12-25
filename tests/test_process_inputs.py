@@ -23,8 +23,8 @@ from librarian.shell.process_inputs import (
     InputTree,
     PreparedInputs,
     ProcessInputs,
-    clean_calls,
     input_snapshot,
+    prior_evaluations,
     process_group,
     process_inputs,
     process_store,
@@ -495,7 +495,11 @@ def evaluated() -> Evaluated:
     ))
     return Evaluated(
         calls=FileCalls(
-            program=content_digest(b"module and engine"),
+            context=content_digest(b"module and engine"),
+            operations=FrozenOrderedDict((
+                ("first", content_digest(b"one")),
+                ("second", content_digest(b"two")),
+            )),
             arguments=FrozenOrderedDict(
                 (path, content_digest(SOURCE)) for path in outcomes
             ),
@@ -519,13 +523,14 @@ def test_reordering_changes_the_receipt_but_keeps_clean_calls(
     assert binding is not None
     assert store.confirmed(FrozenList((native, calls))) == binding
     assert store.confirmed(FrozenList((calls, native))) is None
-    previous = clean_calls(tmp_path, check=CHECK)
-    assert calls.reusable(previous) == FrozenOrderedSet((SUBJECT,))
+    previous = prior_evaluations(tmp_path, check=CHECK)
+    assert previous == FrozenList((evaluated,))
+    assert calls.remaining(previous).get(SUBJECT) == FrozenOrderedSet()
     files = FrozenList(calls.arguments.items())
     reordered = FrozenOrderedDict(reversed(files))
     moved = replace(calls, arguments=reordered)
     assert store.confirmed(FrozenList((native, moved))) is None
-    assert moved.reusable(previous) == FrozenOrderedSet((SUBJECT,))
+    assert moved.remaining(previous).get(SUBJECT) == FrozenOrderedSet()
 
 
 def test_file_bytes_and_the_program_are_independent_inputs(
@@ -538,16 +543,64 @@ def test_file_bytes_and_the_program_are_independent_inputs(
     complete = FrozenList((evaluated,))
     assert raised(store.save(complete)) is not None
     calls = evaluated.calls
-    previous = clean_calls(tmp_path, check=CHECK)
+    previous = prior_evaluations(tmp_path, check=CHECK)
     for path in calls.arguments:
         edits = FrozenOrderedDict(((path, content_digest(b"changed")),))
         after = replace(calls, arguments=calls.arguments | edits)
         assert store.confirmed(FrozenList((after,))) is None
-        kept = FrozenOrderedSet((SUBJECT,)) - FrozenOrderedSet((path,))
-        assert after.reusable(previous) == kept
-    tool = replace(calls, program=content_digest(b"other engine"))
-    assert not tool.reusable(previous)
+        remaining = after.remaining(previous)
+        assert remaining.get(path) == FrozenOrderedSet(calls.operations)
+        if path != SUBJECT:
+            assert remaining.get(SUBJECT) == FrozenOrderedSet()
+    tool = replace(calls, context=content_digest(b"other engine"))
+    assert all(tool.remaining(previous).values())
     assert store.confirmed(FrozenList((tool,))) is None
+
+
+def test_only_changed_operations_remain_on_a_previously_clean_file(
+    tmp_path: Path,
+    evaluated: Evaluated,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    complete = FrozenList((evaluated,))
+    assert raised(store.save(complete)) is not None
+    previous = prior_evaluations(tmp_path, check=CHECK)
+    calls = evaluated.calls
+    for name in ("first", "extra"):
+        edits = FrozenOrderedDict(((name, content_digest(b"changed")),))
+        after = replace(calls, operations=calls.operations | edits)
+        assert store.confirmed(FrozenList((after,))) is None
+        remaining = after.remaining(previous)
+        for path, outcome in evaluated.outcomes.items():
+            expected = (
+                FrozenOrderedSet(edits)
+                if outcome.reusable()
+                else FrozenOrderedSet(after.operations)
+            )
+            assert remaining.get(path) == expected
+    fewer = FrozenOrderedDict((("second", content_digest(b"two")),))
+    removed = replace(calls, operations=fewer)
+    assert store.confirmed(FrozenList((removed,))) is None
+    assert removed.remaining(previous).get(SUBJECT) == FrozenOrderedSet()
+
+
+def test_conflicting_or_partial_proofs_cannot_justify_a_subset(
+    evaluated: Evaluated,
+) -> None:
+    calls = evaluated.calls
+    states = FrozenOrderedDict(((SUBJECT, CallOutcome.FINDINGS),))
+    conflict = replace(evaluated, outcomes=evaluated.outcomes | states)
+    missing = replace(evaluated, outcomes=states)
+    empty = replace(calls, operations=FrozenOrderedDict())
+    assert not replace(evaluated, calls=empty).covered()
+    for previous in ((evaluated, conflict), (missing,), ()):
+        remaining = calls.remaining(FrozenList(previous))
+        assert all(
+            group == FrozenOrderedSet(calls.operations)
+            for group in remaining.values()
+        )
 
 
 def test_missing_or_conflicting_outcomes_invalidate_the_entire_group(
@@ -565,7 +618,7 @@ def test_missing_or_conflicting_outcomes_invalidate_the_entire_group(
         combined = FrozenList((evaluated, extra))
         assert raised(store.save(complete)) is not None
         assert raised(store.save(combined)) is None
-        assert not clean_calls(tmp_path, check=CHECK)
+        assert not prior_evaluations(tmp_path, check=CHECK)
         assert store.confirmed(FrozenList((evaluated.calls,))) is None
 
 
@@ -585,9 +638,9 @@ def test_clean_evidence_is_bound_to_the_checkout_and_the_original_outcomes(
     assert other is not None
     other.location.path.parent.mkdir(parents=True)
     _ = other.location.path.write_bytes(data)
-    assert not clean_calls(outside, check=CHECK)
+    assert not prior_evaluations(outside, check=CHECK)
     damaged = data.replace(b'"findings"', b'"clean"')
     assert data != damaged
     _ = store.location.path.write_bytes(damaged)
-    assert not clean_calls(tmp_path, check=CHECK)
+    assert not prior_evaluations(tmp_path, check=CHECK)
     assert store.confirmed(FrozenList((evaluated.calls,))) is None

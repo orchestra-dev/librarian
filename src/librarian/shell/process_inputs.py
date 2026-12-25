@@ -33,6 +33,7 @@ from librarian.shell.infrastructure.notes.process_inputs import (
     private_processes,
 )
 from librarian.shell.isolation import Namespace
+lazy from librarian.core.process_inputs import Evaluated
 lazy from librarian.core.verification import LocalCheck
 lazy from librarian.shell.infrastructure.notes.process_inputs import (
     ProcessStore,
@@ -53,13 +54,13 @@ def process_store(
             return None
 
 
-def clean_calls(
+def prior_evaluations(
     root: Path,
     *,
     check: LocalCheck,
-) -> OrderedSet[Digest]:
+) -> OrderedSequence[Evaluated]:
     store = process_store(root, check=check)
-    return store.clean_calls() if store is not None else FrozenOrderedSet()
+    return store.evaluations() if store is not None else FrozenList()
 
 
 @final
