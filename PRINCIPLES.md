@@ -20,6 +20,8 @@ In the [shop example](tests/data/repos/shop), changing VAT changes the keys for 
 
 For an external tool, Standards declares the command, working directory, environment and inputs. Librarian builds the read-only view that the child will see. It records the bytes and executable mode of every file, the names of directories including empty ones, and the order of the arguments. A search root includes its whole visible tree. Adding a new provider earlier in the search order changes the proof even if the old provider stays untouched.
 
+Some tools find their standard library relative to their executable. On Linux the runner can expose a fixed `/proc/self/exe` link to the declared program. The link is part of the invocation. The rest of the process filesystem stays hidden.
+
 The runner checks that the private copy stayed intact. To verify a receipt, Standards reconstructs the same commands and Librarian checks the current inputs against the evidence in this worktree. A missing input, an unsupported file or a host launch leaves the group without a proof. This covers the visible file tree. A check that depends on time, randomness, subprocesses or generated output still has to run.
 
 ## What the graph should explain

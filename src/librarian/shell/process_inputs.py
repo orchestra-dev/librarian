@@ -1,4 +1,5 @@
 from dataclasses import replace
+from enum import Enum, auto
 from functools import partial
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
@@ -53,6 +54,11 @@ class InputTree:
     trees: FrozenOrderedSet[PurePosixPath] = FrozenOrderedSet()
 
 
+class ExecutablePath(Enum):
+    HIDDEN = auto()
+    DECLARED = auto()
+
+
 @final
 @record
 class ProcessInputs:
@@ -61,6 +67,7 @@ class ProcessInputs:
     arguments: FrozenList[str]
     environment: FrozenOrderedDict[str, str]
     readonly: FrozenOrderedDict[PurePosixPath, Path | InputTree]
+    executable_path: ExecutablePath = ExecutablePath.HIDDEN
 
     def layout(self) -> Namespace | None:
         if any(
@@ -71,6 +78,9 @@ class ProcessInputs:
             return None
         return Namespace(
             directory=self.directory,
+            executable=self.program
+            if self.executable_path is ExecutablePath.DECLARED
+            else None,
             readonly=FrozenOrderedDict(
                 (path, path) for path in sorted(self.readonly)
             ),

@@ -24,7 +24,7 @@ from librarian.core.indexers import Disabled
 from librarian.core.keys import GraphChanged, Snapshot, Unlocked, interpreter_of
 from librarian.shell.infrastructure.shared.installation import entry_evidence
 from librarian.shell.interfaces.library import Keys
-from librarian.shell.isolation import LAUNCHER, Namespace
+from librarian.shell.isolation import LAUNCHER, Namespace, SystemFiles
 from tests import tracked_trees
 from tests.calls import CallLog, call
 from tests.commands import Command, Invocation
@@ -318,6 +318,9 @@ def test_namespaces_reject_ambiguous_paths_and_writable_overlays() -> None:
         assert replace(layout, readonly=sources).prefix() is None
     scratch = Scratch.within(directory / "writable")
     assert replace(layout, scratch=scratch).prefix() is None
+    linked = replace(layout, executable=directory / "program")
+    assert replace(linked, system=SystemFiles.PROCESS).prefix() is None
+    assert replace(linked, executable=source).prefix() is None
 
 
 def test_unavailable_namespaces_leave_a_fixed_tree_run_without_reuse(

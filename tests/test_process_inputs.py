@@ -18,6 +18,7 @@ from librarian.core.hermetic import (
 )
 from librarian.core.verification import LocalCheck
 from librarian.shell.process_inputs import (
+    ExecutablePath,
     InputTree,
     ProcessInputs,
     process_inputs,
@@ -113,6 +114,25 @@ def test_the_child_sees_private_bytes_after_the_originals_change(
     assert (folder / "lib/native.so").read_bytes() == b"loader"
     assert not (folder / "work/packages").exists()
     assert raised(process_inputs(process) > run) is None
+
+
+def test_the_program_can_locate_its_own_library_without_a_process_filesystem(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    hidden = evidence(process)
+    visible = replace(process, executable_path=ExecutablePath.DECLARED)
+    prepared = process_inputs(visible, folder=tmp_path / "private")
+    snapshot = raised(prepared > run)
+    assert snapshot is not None
+    assert snapshot.evidence.invocation != hidden.invocation
+    assert snapshot.evidence == evidence(visible)
+    assert raised(snapshot.intact() > run)
+    command = snapshot.command()
+    assert command is not None
+    assert "--proc" not in command
+    assert command.count("/proc/self/exe") == 1
+    assert f"--symlink {PROGRAM} /proc/self/exe" in " ".join(command)
 
 
 def test_staging_is_exclusive_and_rechecks_even_undeclared_files(
