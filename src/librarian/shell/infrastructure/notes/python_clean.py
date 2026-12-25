@@ -1,18 +1,18 @@
 from pathlib import Path, PurePosixPath
 from typing import Final, final
 
-from pygit2 import GitError, Repository, discover_repository
+from pygit2 import GitError
 from std.codec import Json
 from std.collections import FrozenOrderedDict
 from std.files import read, write
 from std.record import record
-from std.result import Ok, catching, raised
+from std.result import Ok, catching
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import content_digest
 from librarian.core.python_clean import PythonCleanEvidence
-from librarian.shell.file_reads import FILE_STAT
-from librarian.shell.infrastructure.shared.files import ensure_parents, resolved
+from librarian.shell.infrastructure.notes.checkout import checkout_proof
+from librarian.shell.infrastructure.shared.files import ensure_parents
 from librarian.shell.runtime import run
 lazy from librarian.core.verification import LocalCheck
 
@@ -80,21 +80,9 @@ def private_python_clean(
     *,
     check: LocalCheck,
 ) -> PythonCleanStore | None:
-    discovered = discover_repository(str(root))
-    if discovered is None:
-        return None
-    repository = Repository(discovered)
-    if repository.is_bare:
-        return None
-    part = resolved(root)
-    workdir = Path(repository.workdir)
-    checkout = resolved(workdir)
-    if not part.is_relative_to(checkout):
-        return None
-    private = resolved(Path(repository.path))
-    info = raised(FILE_STAT(private))
-    key = content_digest(repr((root, check)).encode())
-    return PythonCleanStore(
-        path=private / "librarian" / "python-clean-v1" / f"{key}.json",
-        identity=repr((part, private, info.st_dev, info.st_ino, check)),
+    location = checkout_proof(root, check=check, category="python-clean-v1")
+    return (
+        PythonCleanStore(path=location.path, identity=location.identity)
+        if location is not None
+        else None
     )

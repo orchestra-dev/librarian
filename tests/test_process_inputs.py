@@ -1,0 +1,313 @@
+from dataclasses import replace
+from os import mkfifo
+from pathlib import Path, PurePosixPath
+from typing import Final
+lazy from collections.abc import Iterator
+
+import pytest
+from pygit2 import init_repository
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import Err, raised
+
+from librarian.core.digests import Mode, blob_id, content_digest
+from librarian.core.hermetic import (
+    InputEffect,
+    Isolation,
+    ProcessProfile,
+    process_limitation,
+)
+from librarian.core.verification import LocalCheck
+from librarian.shell.process_inputs import (
+    InputTree,
+    ProcessInputs,
+    process_inputs,
+    process_store,
+)
+from librarian.shell.runtime import run
+lazy from librarian.core.process_inputs import ProcessEvidence
+
+PROGRAM: Final = PurePosixPath("/tools/check")
+LIBRARY: Final = PurePosixPath("/lib/native.so")
+WORK: Final = PurePosixPath("/work")
+DEPENDENCIES: Final = PurePosixPath("/packages")
+SUBJECT: Final = PurePosixPath("src/main.ts")
+SOURCE: Final = b"source"
+CHECK: Final = LocalCheck("typescript rules")
+
+
+@pytest.fixture
+def process(tmp_path: Path) -> ProcessInputs:
+    program = tmp_path / "check"
+    _ = program.write_bytes(b"tool")
+    program.chmod(0o755)
+    library = tmp_path / "native.so"
+    _ = library.write_bytes(b"loader")
+    source = tmp_path / SUBJECT
+    source.parent.mkdir()
+    _ = source.write_bytes(SOURCE)
+    packages = tmp_path / "packages"
+    (packages / "first").mkdir(parents=True)
+    (packages / "second").mkdir()
+    _ = (packages / "second/library.d.ts").write_bytes(b"number")
+    selected = InputTree(
+        root=tmp_path, files=FrozenOrderedDict(((SUBJECT, blob_id(SOURCE)),))
+    )
+    visible = InputTree(
+        root=packages, trees=FrozenOrderedSet((PurePosixPath(),))
+    )
+    return ProcessInputs(
+        directory=WORK,
+        program=PROGRAM,
+        arguments=FrozenList(("-I", "first", "-I", "second", str(SUBJECT))),
+        environment=FrozenOrderedDict((("HOME", "/scratch/home"),)),
+        readonly=FrozenOrderedDict((
+            (PROGRAM, program),
+            (LIBRARY, library),
+            (WORK, selected),
+            (DEPENDENCIES, visible),
+        )),
+    )
+
+
+def evidence(process: ProcessInputs) -> ProcessEvidence:
+    result = raised(process_inputs(process) > run)
+    assert result is not None
+    assert result.namespace is None
+    return result.evidence
+
+
+def test_snapshot_and_recheck_name_the_same_inputs_without_host_paths(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    before = evidence(process)
+    folder = tmp_path / "private"
+    staged = raised(process_inputs(process, folder=folder) > run)
+    assert staged is not None
+    assert staged.evidence == before
+    assert staged.namespace is not None
+    assert staged.namespace.prefix() is not None
+    assert str(tmp_path) not in repr(before)
+    assert DEPENDENCIES / "first" in before.directories
+    assert len(before.files) == 4
+    assert staged.namespace.readonly.keys() == process.readonly.keys()
+    for name, file in before.files.items():
+        projected = folder / name.relative_to("/")
+        assert content_digest(projected.read_bytes()) == file.content
+        assert bool(projected.stat().st_mode & 0o111) == (
+            file.mode is Mode.EXECUTABLE
+        )
+
+
+def test_the_child_sees_private_bytes_after_the_originals_change(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    folder = tmp_path / "private"
+    assert raised(process_inputs(process, folder=folder) > run) is not None
+    _ = (tmp_path / "check").write_bytes(b"changed")
+    _ = (tmp_path / "native.so").write_bytes(b"replaced")
+    _ = (tmp_path / SUBJECT).write_bytes(b"editing")
+    assert (folder / "work" / SUBJECT).read_bytes() == SOURCE
+    assert (folder / "tools/check").read_bytes() == b"tool"
+    assert (folder / "lib/native.so").read_bytes() == b"loader"
+    assert not (folder / "work/packages").exists()
+    assert raised(process_inputs(process) > run) is None
+
+
+def test_staging_is_exclusive_and_rechecks_even_undeclared_files(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    folder = tmp_path / "private"
+    found = raised(process_inputs(process, folder=folder) > run)
+    assert found is not None
+    assert found.command() is not None
+    assert raised(found.intact() > run)
+    assert isinstance(process_inputs(process, folder=folder) > run, Err)
+    extra = folder / "work/new.ts"
+    _ = extra.write_text("injected")
+    assert not raised(found.intact() > run)
+    extra.unlink()
+    assert raised(found.intact() > run)
+    binary = folder / "tools/check"
+    binary.chmod(0o700)
+    _ = binary.write_bytes(b"edit")
+    assert not raised(found.intact() > run)
+
+
+def test_special_files_and_dangling_links_prevent_a_proof(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    dependency = tmp_path / "packages/first/incomplete"
+    mkfifo(dependency)
+    assert raised(process_inputs(process) > run) is None
+    dependency.unlink()
+    dependency.symlink_to(tmp_path / "absent")
+    assert raised(process_inputs(process) > run) is None
+    dependency.unlink()
+    duplicate = InputTree(
+        root=tmp_path / "packages",
+        trees=FrozenOrderedSet(map(PurePosixPath, (".", "second"))),
+    )
+    mounts = process.readonly | FrozenOrderedDict(((DEPENDENCIES, duplicate),))
+    assert (
+        raised(process_inputs(replace(process, readonly=mounts)) > run) is None
+    )
+
+
+@pytest.mark.parametrize(
+    "name", FrozenList(("check", "native.so", "packages/second/library.d.ts"))
+)
+def test_same_name_and_size_do_not_prove_identity(
+    tmp_path: Path,
+    process: ProcessInputs,
+    name: str,
+) -> None:
+    before = evidence(process)
+    dependency = tmp_path / name
+    initial = dependency.read_bytes()
+    _ = dependency.write_bytes(b"x" * len(initial))
+    assert evidence(process).fingerprint() != before.fingerprint()
+    _ = dependency.write_bytes(initial)
+    assert evidence(process) == before
+    dependency.chmod(0o755 if name != "check" else 0o644)
+    match raised(process_inputs(process) > run):
+        case None:
+            assert name == "check"
+        case after:
+            assert after.evidence != before
+
+
+def test_absence_directory_membership_and_search_order_are_inputs(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    before = evidence(process)
+    _ = (tmp_path / "src/other.ts").write_text("outside")
+    assert evidence(process) == before
+    first = tmp_path / "packages/first"
+    first.rmdir()
+    assert evidence(process).fingerprint() != before.fingerprint()
+    first.mkdir()
+    shadow = first / "library.d.ts"
+    _ = shadow.write_bytes(b"number")
+    assert evidence(process).fingerprint() != before.fingerprint()
+    shadow.unlink()
+    assert evidence(process) == before
+    arguments = FrozenList(("-I", "second", "-I", "first", str(SUBJECT)))
+    assert evidence(replace(process, arguments=arguments)) != before
+    env = FrozenOrderedDict((("HOME", "/work"),))
+    assert evidence(replace(process, environment=env)) != before
+    assert evidence(replace(process, directory=DEPENDENCIES)) != before
+
+
+def invalid(process: ProcessInputs, *, root: Path) -> Iterator[ProcessInputs]:
+    for path in ("../outside", "/absolute", "src/.."):
+        selection = FrozenOrderedDict[PurePosixPath, str]((
+            (PurePosixPath(path), blob_id(SOURCE)),
+        ))
+        tree = InputTree(root=root, files=selection)
+        yield replace(
+            process,
+            readonly=process.readonly | FrozenOrderedDict(((WORK, tree),)),
+        )
+    for destination in (
+        "/work/overlay",
+        "/proc",
+        "/scratch",
+        "/dev/null",
+        "/a/../b",
+    ):
+        item = FrozenOrderedDict((
+            (PurePosixPath(destination), root / "check"),
+        ))
+        yield replace(process, readonly=process.readonly | item)
+    yield replace(process, directory=WORK / "missing")
+    yield replace(process, program=WORK / SUBJECT)
+
+
+def test_unknown_inputs_do_not_get_partial_proofs(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    for candidate in invalid(process, root=tmp_path):
+        assert raised(process_inputs(candidate) > run) is None
+    shadow = tmp_path / "packages/first/shadow"
+    shadow.symlink_to(tmp_path / SUBJECT)
+    assert raised(process_inputs(process) > run) is None
+    shadow.unlink()
+    moved = (tmp_path / "src").rename(tmp_path / "moved")
+    (tmp_path / "src").symlink_to(moved, target_is_directory=True)
+    assert raised(process_inputs(process) > run) is None
+    (tmp_path / "src").unlink()
+    _ = moved.rename(tmp_path / "src")
+    (tmp_path / "native.so").unlink()
+    assert isinstance(process_inputs(process) > run, Err)
+
+
+def test_only_a_complete_ordered_group_binds_in_this_worktree(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    first = evidence(process)
+    items = replace(process, arguments=FrozenList(("--items",)))
+    second = evidence(items)
+    both = FrozenList((first, second))
+    assert store.confirmed(both) is None
+    binding = raised(store.save(both))
+    assert binding is not None
+    assert store.confirmed(both) == binding
+    assert store.confirmed(FrozenList((first,))) is None
+    assert store.confirmed(FrozenList((second, first))) is None
+    assert store.confirmed(FrozenList((first, None))) is None
+    incomplete = FrozenList((first, None))
+    assert raised(store.save(incomplete)) is None
+    assert store.confirmed(both) is None
+
+
+def test_foreign_and_damaged_process_evidence_never_bind(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    _ = init_repository(tmp_path)
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    both = FrozenList((evidence(process),))
+    binding = raised(store.save(both))
+    assert binding is not None
+    outside = tmp_path / "other"
+    _ = init_repository(outside)
+    other = process_store(outside, check=CHECK)
+    assert other is not None
+    other.location.path.parent.mkdir(parents=True)
+    _ = other.location.path.write_bytes(store.location.path.read_bytes())
+    assert other.confirmed(both) is None
+    _ = store.location.path.write_text("broken")
+    assert store.confirmed(both) is None
+    assert raised(store.save(both)) == binding
+
+
+def test_proving_visible_files_leaves_other_effects_uncontrolled(
+    process: ProcessInputs,
+) -> None:
+    profile = ProcessProfile(isolation=Isolation.NAMESPACES)
+    found = evidence(process)
+    for isolation in (Isolation.HOST, Isolation.TRACKED_TREE):
+        reason = process_limitation(
+            profile, isolation=isolation, dependencies=found
+        )
+        assert InputEffect.NATIVE_INPUTS in reason.inputs
+    proof = process_limitation(
+        profile, isolation=Isolation.NAMESPACES, dependencies=found
+    )
+    assert proof.inputs == FrozenOrderedSet((
+        InputEffect.CLOCK,
+        InputEffect.RANDOMNESS,
+        InputEffect.SUBPROCESSES,
+        InputEffect.GENERATED_FILES,
+    ))

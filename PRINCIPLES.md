@@ -18,6 +18,10 @@ In the [shop example](tests/data/repos/shop), changing VAT changes the keys for 
 
 [Unison caches ordinary tests](https://www.unison-lang.org/docs/usage-topics/testing/) and runs I/O tests separately. In other languages a test can read the clock or contact a service without saying so in its type. Control the input and include it in the key, or run the test every time. A trace can reveal a missing dependency. It cannot rule out a different path tomorrow.
 
+For an external tool, Standards declares the command, working directory, environment and inputs. Librarian builds the read-only view that the child will see. It records the bytes and executable mode of every file, the names of directories including empty ones, and the order of the arguments. A search root includes its whole visible tree. Adding a new provider earlier in the search order changes the proof even if the old provider stays untouched.
+
+The runner checks that the private copy stayed intact. To verify a receipt, Standards reconstructs the same commands and Librarian checks the current inputs against the evidence in this worktree. A missing input, an unsupported file or a host launch leaves the group without a proof. This covers the visible file tree. A check that depends on time, randomness, subprocesses or generated output still has to run.
+
 ## What the graph should explain
 
 The [core](src/librarian/core) computes keys without I/O. The [application](src/librarian/shell/application.py) supplies the snapshot and recorded results. Show which input changed, how it reaches the check and which result applies. Distinguish unresolved dependencies from a known empty set. A name match can help navigation. Narrow reuse from packages to files, definitions or individual aspects only where the language and check support it.

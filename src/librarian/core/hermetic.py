@@ -7,6 +7,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+lazy from librarian.core.process_inputs import ProcessEvidence
 lazy from librarian.core.tree import RepoPath
 
 HERMETIC_PLUGIN: Final = "librarian_hermetic"
@@ -135,6 +136,7 @@ def process_limitation(
     profile: ProcessProfile,
     *,
     isolation: Isolation,
+    dependencies: ProcessEvidence | None = None,
 ) -> RequiresExecution:
     match isolation:
         case Isolation.HOST:
@@ -145,6 +147,11 @@ def process_limitation(
             controlled = FrozenOrderedSet((
                 InputEffect.ENVIRONMENT,
                 InputEffect.NETWORK,
+                *(
+                    (InputEffect.NATIVE_INPUTS,)
+                    if dependencies is not None
+                    else ()
+                ),
             ))
         case _:
             assert_never(isolation)

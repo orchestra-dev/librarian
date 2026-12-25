@@ -141,6 +141,7 @@ interfaces = [
     "librarian.shell.interfaces.library",
     "librarian.shell.interfaces.verification",
     "librarian.shell.python_clean",
+    "librarian.shell.process_inputs",
     "librarian.shell.python_symbols",
     "librarian.core.observations",
     "librarian.core.symbol_kinds",
