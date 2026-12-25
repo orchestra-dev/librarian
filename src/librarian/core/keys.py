@@ -14,7 +14,7 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 from librarian.core import symbols
 from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
-from librarian.core.digests import tree_ids
+from librarian.core.digests import Mode, tree_ids
 from librarian.core.edges import Edge, Evidence
 from librarian.core.grouping import group
 from librarian.core.indexers import (
@@ -24,6 +24,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS, PackageName
+from librarian.core.scip import IndexCoverage
 from librarian.core.symbols import owner_of
 from librarian.core.tree import (
     DEPENDENCIES,
@@ -316,9 +317,17 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
 
 
+def _whole_project(built: IndexInfo) -> bool:
+    return (
+        built.revision is not None
+        and built.revision.coverage is IndexCoverage.PROJECT
+    )
+
+
 def _indexed(path: RepoPath, *, built: IndexInfo) -> bool:
     return DEPENDENCIES not in path.parts[:1] and (
-        expected_index_input(str(path))
+        _whole_project(built)
+        or expected_index_input(str(path))
         or (built.revision is not None and index_setting(str(path)))
     )
 
@@ -348,12 +357,16 @@ def index_behind(
     wanted = FrozenOrderedSet(
         path for path in files if _indexed(path, built=built)
     ) | FrozenOrderedSet(hashes)
-    behind = FrozenList(
-        path
-        for path in wanted
-        if (digest := files.get(path)) is None
-        or hashes.get(path) != digest.content
-    )
+
+    def changed(path: RepoPath) -> bool:
+        digest = files.get(path)
+        return (
+            digest is None
+            or hashes.get(path) != digest.content
+            or (digest.mode is Mode.SYMLINK and _whole_project(built))
+        )
+
+    behind = FrozenList(filter(changed, wanted))
     return IndexBehind(paths=behind) if behind else None
 
 

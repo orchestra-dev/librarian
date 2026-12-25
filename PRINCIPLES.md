@@ -12,7 +12,7 @@ The working index projects the current files and their resolved references into 
 
 In a local Python and TypeScript project, a change to a TypeScript file can leave the Python index intact. Librarian runs the pinned Python indexer with a read-only copy of the project that excludes the declared TypeScript files. It preserves every directory and includes settings and auxiliary files. The indexer can also see its pinned packages and runtime files. Librarian records the output of each command separately and checks the files each one covered. It can then replace the entire TypeScript output, including references from unchanged callers, while keeping the original Python bytes.
 
-This requires the same source inventory, search order, tools, environment and settings. Librarian checks the project and runtime again before publishing. A partial Python update cannot supply proof for the whole Python command. If the installation or file layout cannot be isolated, a TypeScript edit runs both indexers. Index evidence covers graph construction only. Each QA result still needs its own proof.
+This requires the same source inventory, search order, tools, environment and settings. Librarian checks the project and runtime again before publishing. When it opens a projected index, it compares every tracked file with the recorded inputs, including files without symbols. A partial Python update cannot supply proof for the whole Python command. If the installation or file layout cannot be isolated, a TypeScript edit runs both indexers. Index evidence covers graph construction only. Each QA result still needs its own proof.
 
 ## When a result still counts
 

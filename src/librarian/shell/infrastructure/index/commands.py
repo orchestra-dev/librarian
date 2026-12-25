@@ -68,6 +68,7 @@ from librarian.shell.installations import uv_environment
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.version import VERSION
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import (
     BuildSources,
     IndexPlan,
@@ -344,6 +345,18 @@ class Target:
             workdir=quote(directory),
         )
 
+    def python_arguments(
+        self,
+        command: str,
+        *,
+        workdir: Path,
+    ) -> FrozenList[str]:
+        projected = self.format(
+            command.removeprefix(UV_RUN), workdir=workdir, output=OUTPUT / INDEX
+        )
+        _, *arguments = split(projected)
+        return FrozenList(arguments)
+
 
 @final
 @stateful
@@ -454,14 +467,8 @@ class ProcessIndexer:
                 raise OSError(self.workdir)
             with staging_for(part) as folder:
                 destination = folder / "output" / INDEX
-                projected = target.format(
-                    command.removeprefix(UV_RUN),
-                    workdir=self.workdir,
-                    output=OUTPUT / INDEX,
-                )
-                _, *arguments = split(projected)
                 process = self.projection.process(
-                    FrozenList(arguments),
+                    target.python_arguments(command, workdir=self.workdir),
                     staging=folder,
                     configuration=configuration,
                 )
@@ -506,6 +513,27 @@ class ProcessIndexer:
                 return replace(self, projection=projection)
             case _:
                 return self
+
+    def projected_inputs(
+        self,
+        plan: IndexPlan,
+        *,
+        environment: PythonEnvironment,
+    ) -> Digest | None:
+        if self.projection is None:
+            return None
+        source = self.projection.runtime.root
+        configuration = self._configure(
+            plan, source=source, environment=environment
+        )
+        if configuration is None:
+            raise OSError(self.workdir)
+        target = Target(
+            source=source, project=plan.project, version=self.version
+        )
+        command, *_ = plan.commands
+        arguments = target.python_arguments(command, workdir=self.workdir)
+        return self.projection.digest(arguments, configuration=configuration)
 
     def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
         for command in plan.setup:

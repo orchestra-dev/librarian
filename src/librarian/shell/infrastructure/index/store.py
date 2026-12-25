@@ -1065,29 +1065,33 @@ class _IndexBuild:
                     root, plan=plan, taken=taken, environment=environment
                 )
                 version = prepared.version
-                projection = prepared.projection
+                captured = (
+                    prepared.projection.inputs.captured
+                    if prepared.projection is not None
+                    else taken
+                )
+                proof = prepared.projected_inputs(plan, environment=environment)
             case _:
                 prepared = indexer
                 version = VERSION
-                projection = None
+                captured = taken
+                proof = None
         identity = analysis_identity(
             plan,
-            taken=taken,
+            taken=captured,
             environment=AnalysisEnvironment(
                 location=str(root),
                 version=version,
                 python=raised(ENVIRONMENT.render(environment)).encode(),
                 mounted=dependency_manifest(mounted),
-                projection=projection.digest
-                if projection is not None
-                else None,
+                projection=proof,
             ),
         )
         return (
             _Job(
                 root=root,
                 plan=plan,
-                taken=taken,
+                taken=captured,
                 indexer=prepared,
                 mounted=mounted,
                 identity=identity,

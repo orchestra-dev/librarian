@@ -501,6 +501,7 @@ class BuildSources:
     sources: FrozenOrderedDict[str, bytes]
     dependencies: FrozenList[Dependency] = FrozenList()
     settings: FrozenOrderedDict[str, bytes] = FrozenOrderedDict()
+    tracked: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
 
 
 @final

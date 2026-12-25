@@ -256,12 +256,27 @@ class PythonProjection:
             case _:
                 return None
 
-    @property
-    def digest(self) -> Digest:
-        return chunks_digest((
-            self.runtime_digest.encode(),
-            self.inputs.context.encode(),
-        ))
+    def digest(
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        configuration: PythonControls,
+    ) -> Digest:
+        invocation = invocation_digest(
+            arguments, environment=self.runtime.environment
+        )
+        files = (
+            ("runtime", self.runtime_digest.encode()),
+            ("invocation", invocation.encode()),
+            (PYRIGHT_CONFIG, configuration.config),
+            (ENVIRONMENT_FILE, configuration.packages),
+            *((name, None) for name in self.inputs.tree.directories),
+        )
+        return chunks_digest(
+            chunk
+            for name, data in files
+            for chunk in source_chunks(name, data=data)
+        )
 
     def intact(self) -> bool:
         return self.inputs.intact(

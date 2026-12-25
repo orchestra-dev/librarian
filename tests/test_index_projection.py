@@ -1,6 +1,6 @@
 from pathlib import Path, PurePosixPath
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
 
 from librarian.core.indexers import BuildSources, detected
@@ -46,7 +46,12 @@ def _checkout(root: Path) -> BuildSources:
     settings = FrozenOrderedDict[str, bytes]((("uv.lock", b"lock"),))
     for name, data in (sources | settings).items():
         _ = (root / name).write_bytes(data)
-    return BuildSources(commit="project", sources=sources, settings=settings)
+    return BuildSources(
+        commit="project",
+        sources=sources,
+        settings=settings,
+        tracked=FrozenOrderedSet((*sources, *settings, "pkg/provider.json")),
+    )
 
 
 def _project(
@@ -106,16 +111,55 @@ def test_auxiliary_files_and_empty_import_roots_change_the_context(
     taken = _checkout(runtime.root)
     initial = _project(runtime, taken=taken)
     assert initial is not None
+    assert (
+        initial.inputs.captured.settings.get("pkg/provider.json") == b"partial"
+    )
     _ = (runtime.root / "pkg/provider.json").write_bytes(b"")
     assert not initial.intact()
     changed = _project(runtime, taken=taken)
     assert changed is not None
-    assert changed.digest != initial.digest
+    assert changed.inputs.captured.settings != initial.inputs.captured.settings
     (runtime.root / "empty").rmdir()
     assert not changed.intact()
     removed = _project(runtime, taken=taken)
     assert removed is not None
-    assert removed.digest != changed.digest
+    controls = PythonControls(config=b"config", packages=b"packages")
+    args = FrozenList(("index",))
+    assert removed.digest(args, configuration=controls) != changed.digest(
+        args, configuration=controls
+    )
+
+
+def test_the_index_cannot_claim_files_outside_the_tracked_project(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path)
+    taken = _checkout(runtime.root)
+    extra = runtime.root / "unexpected.json"
+    extra.touch()
+    assert _project(runtime, taken=taken) is None
+    extra.unlink()
+    assert _project(runtime, taken=taken) is not None
+    (runtime.root / "pkg/provider.json").unlink()
+    assert _project(runtime, taken=taken) is None
+
+
+def test_the_invocation_covers_the_actual_arguments_and_generated_inputs(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path)
+    view = _project(runtime, taken=_checkout(runtime.root))
+    assert view is not None
+    args = FrozenList(("index", "--target-only"))
+    controls = PythonControls(config=b"config", packages=b"packages")
+    original = view.digest(args, configuration=controls)
+    edited = PythonControls(config=b"edited", packages=b"packages")
+    upgraded = PythonControls(config=b"config", packages=b"upgraded")
+    assert original != view.digest(
+        FrozenList(("index",)), configuration=controls
+    )
+    assert original != view.digest(args, configuration=edited)
+    assert original != view.digest(args, configuration=upgraded)
 
 
 def test_unlisted_providers_and_script_links_prevent_a_projection(

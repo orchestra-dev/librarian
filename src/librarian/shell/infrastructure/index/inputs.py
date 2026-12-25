@@ -1,16 +1,14 @@
+from dataclasses import replace
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from typing import final
-lazy from collections.abc import Iterator
 
 from std import effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import ensured_directory, write
 from std.record import record
 from std.result import Ok, catching, raised
-lazy from std.collections import OrderedSequence
 
-from librarian.core.digests import Digest, chunks_digest, source_chunks
 from librarian.core.incremental import script_project
 from librarian.core.indexers import index_setting, indexed
 from librarian.shell.file_reads import FILE_LSTAT, read_all, tree_modes
@@ -53,7 +51,7 @@ def _tree(root: Path) -> _Tree:
 class ProjectInputs:
     tree: _Tree
     scripts: FrozenOrderedSet[str]
-    context: Digest
+    captured: BuildSources
 
     def intact(self, root: Path) -> bool:
         return _tree(root) == Ok(self.tree)
@@ -66,13 +64,6 @@ class ProjectInputs:
         for name, contents in self.tree.contents.items():
             if name not in self.scripts:
                 raised(await (contents >> write(bytes) >> (root / name)))
-
-
-def _context(tree: _Tree, *, extra: OrderedSequence[str]) -> Iterator[bytes]:
-    for directory in tree.directories:
-        yield from source_chunks(directory, data=None)
-    for name in extra:
-        yield from source_chunks(name, data=tree.contents.get(name))
 
 
 def project_inputs(
@@ -92,13 +83,19 @@ def project_inputs(
     known = taken.sources | taken.settings
     extra = FrozenList(name for name in tree.contents if name not in known)
     if (
-        len(known) != len(taken.sources) + len(taken.settings)
+        taken.tracked != FrozenOrderedSet(tree.contents)
+        or len(known) != len(taken.sources) + len(taken.settings)
         or any(tree.contents.get(name) != data for name, data in known.items())
         or any(indexed(name) or index_setting(name) for name in extra)
     ):
         return None
+    settings = FrozenOrderedDict(
+        (name, data)
+        for name, data in tree.contents.items()
+        if name not in taken.sources
+    )
     return ProjectInputs(
         tree=tree,
         scripts=FrozenOrderedSet(scripts),
-        context=chunks_digest(_context(tree, extra=extra)),
+        captured=replace(taken, settings=settings),
     )

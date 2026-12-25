@@ -1603,6 +1603,7 @@ class _Indexes:
         return BuildSources(
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(contents),
+            tracked=reads.tracked,
             settings=FrozenOrderedDict(
                 (str(path), data)
                 for path in settings

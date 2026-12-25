@@ -242,10 +242,16 @@ class Snapshot:
     columns: Columns | None
 
 
+class IndexCoverage(StrEnum):
+    SELECTED = auto()
+    PROJECT = auto()
+
+
 @final
 @record
 class IndexRevision:
     context: Digest
+    coverage: IndexCoverage
     interfaces: FrozenOrderedDict[str, Digest]
     settings: FrozenOrderedDict[str, Digest]
     output_sizes: FrozenList[int]

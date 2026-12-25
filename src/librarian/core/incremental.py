@@ -39,6 +39,7 @@ from librarian.core.keys import index_behind
 from librarian.core.languages import PYTHON, parse, preorder
 from librarian.core.scip import (
     EncodedDocument,
+    IndexCoverage,
     IndexMeta,
     IndexRevision,
     ScipPath,
@@ -278,7 +279,7 @@ def analysis_identity(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 5"),
+                ("format", b"librarian analysis 6"),
                 ("location", environment.location.encode()),
                 ("version", environment.version.encode()),
                 ("python", TYPED_PYTHON.encode()),
@@ -427,6 +428,9 @@ def revision(
 ) -> IndexRevision:
     return IndexRevision(
         context=identity.context,
+        coverage=IndexCoverage.PROJECT
+        if identity.scripts
+        else IndexCoverage.SELECTED,
         output_sizes=products.sizes,
         python_output=products.python,
         interfaces=FrozenOrderedDict(
