@@ -218,13 +218,21 @@ class Plan:
             if item.key is not None and isinstance(item.unit.subject, TestCase)
         )
 
-    def expected(self) -> Iterator[str]:
+    def expected(
+        self,
+        *,
+        local: OrderedMapping[str, LocalBinding] = NO_LOCAL_BINDINGS,
+    ) -> Iterator[str]:
         if self.refusals:
             return
         yield from (
             stamp
             for name, work in self.checks.items()
-            if (stamp := _execution(self.part, name=name, work=work))
+            if (
+                stamp := _execution(
+                    self.part, name=name, work=work, local=local.get(name)
+                )
+            )
             is not None
         )
 
@@ -240,15 +248,9 @@ class Plan:
             for name, work in self.checks.items()
             if any(item.key is not None for item in work)
         )
-        private = (
-            content_digest(
-                dumps(("checkout", str(self.part.path), name, digest)).encode()
-            )
-            for name, digest in local.items()
-        )
         return Coverage(
-            executions=FrozenList(self.expected()),
-            bindings=FrozenList((*shared, *private)),
+            executions=FrozenList(self.expected(local=local)),
+            bindings=FrozenList(shared),
         )
 
 
@@ -268,12 +270,15 @@ def _execution(
     *,
     name: str,
     work: OrderedSequence[Planned],
+    local: LocalBinding | None,
 ) -> str | None:
-    return (
-        _binding(part, name=name, work=work)
-        if any(item.required is not None for item in work)
-        else None
-    )
+    if not any(item.required is not None for item in work):
+        return None
+    stamp = _binding(part, name=name, work=work)
+    if local is None:
+        return stamp
+    document = dumps(("checkout", stamp, local), separators=(",", ":"))
+    return content_digest(document.encode())
 
 
 def _required(unit: Unit, *, part: Part) -> Requirement | None:
@@ -476,6 +481,7 @@ class Execute: ...
 @record
 class Verify:
     executions: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
+    local: FrozenOrderedDict[str, LocalBinding] = NO_LOCAL_BINDINGS
 
 
 type Purpose = Execute | Verify
@@ -562,7 +568,9 @@ def decisions(
         )
         for name, work in plan.checks.items()
         for stamp in (
-            _execution(plan.part, name=name, work=work)
+            _execution(
+                plan.part, name=name, work=work, local=purpose.local.get(name)
+            )
             if isinstance(purpose, Verify)
             else None,
         )

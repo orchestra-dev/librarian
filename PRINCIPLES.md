@@ -26,6 +26,8 @@ Some tools find their standard library relative to their executable. On Linux th
 
 The runner checks that the private copy stayed intact. To verify a receipt, Standards reconstructs the same commands and Librarian checks the current inputs against the evidence in this worktree. A missing input, an unsupported file or a host launch leaves the group without a proof. This covers the visible file tree. A check that depends on time, randomness, subprocesses or generated output still has to run.
 
+When a check uses worktree evidence, its execution stamp includes the digest of that evidence. Verification rebuilds the stamp before reporting the check. A missing or changed proof leaves that check unproven. Other checks keep their own stamps.
+
 ## What the graph should explain
 
 The [core](src/librarian/core) computes keys without I/O. The [application](src/librarian/shell/application.py) supplies the snapshot and recorded results. Show which input changed, how it reaches the check and which result applies. Distinguish unresolved dependencies from a known empty set. A name match can help navigation. Narrow reuse from packages to files, definitions or individual aspects only where the language and check support it.

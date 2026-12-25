@@ -26,6 +26,7 @@ from tests.unit_plans import (
     CHECK_PART,
     TEST_HELPER,
 )
+lazy from librarian.core.outcomes import Outcome
 
 
 def _running() -> Keys:
@@ -138,8 +139,8 @@ def test_checkout_binding_must_survive_the_recheck_and_stays_private() -> None:
     )
     assert done.coverage == program.plan.coverage(local=local)
     assert done.coverage is not None
-    assert len(done.coverage.bindings) == 1
-    assert done.coverage.executions == program.plan.coverage().executions
+    assert not done.coverage.bindings
+    assert done.coverage.executions != program.plan.coverage().executions
     assert not done.written
     assert not done.refusals
     changed = session.execute(
@@ -152,6 +153,56 @@ def test_checkout_binding_must_survive_the_recheck_and_stays_private() -> None:
     assert not changed.written
     assert changed.refusals == execution.problem(
         "checkout evidence changed during execution"
+    )
+
+
+def test_checkout_evidence_is_part_of_each_individual_execution() -> None:
+    keys = _running()
+    scan = unit_plans.file_scan(keys)
+    requests = FrozenOrderedDict[str, verification.Request]((
+        (CHECK_NAME, scan),
+        ("another", scan),
+    ))
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    digest = verification.LocalBinding("inputs")
+    original = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, digest),
+    ))
+    receipt = program.plan.coverage(local=original)
+    recorded = FrozenOrderedSet(receipt.executions)
+    assert len(recorded) == 2
+
+    def results(
+        current: OrderedMapping[str, verification.LocalBinding],
+    ) -> OrderedSequence[
+        Outcome | verification.Execute | verification.Unproven
+    ]:
+        proof = verification.Verify(
+            executions=recorded, local=FrozenOrderedDict.of(current)
+        )
+        checked = session.verify(program, proof=proof)
+        return FrozenList(
+            choice.result
+            for selection in checked.selections
+            for choice in selection.settled
+        )
+
+    changed = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, verification.LocalBinding("changed")),
+    ))
+    unrelated = FrozenOrderedDict[str, verification.LocalBinding]((
+        ("another", digest),
+    ))
+    assert results(original) == (Passed(), Passed())
+    assert results(verification.NO_LOCAL_BINDINGS) == (
+        verification.Unproven(),
+        Passed(),
+    )
+    assert results(changed) == (verification.Unproven(), Passed())
+    assert results(unrelated) == (
+        verification.Unproven(),
+        verification.Unproven(),
     )
 
 
