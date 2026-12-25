@@ -49,7 +49,7 @@ from librarian.core.graph import NO_INDEX
 from librarian.core.incremental import (
     AnalysisEnvironment,
     AnalysisIdentity,
-    ScriptRefresh,
+    CommandRefresh,
     analysis_identity,
     covers_inputs,
     index_products,
@@ -944,8 +944,10 @@ class _Job:
             case _:
                 return None
         match outputs, update:
-            case None, ScriptRefresh():
-                return self.complete(staging, script=patch)
+            case None, CommandRefresh():
+                return self._completed_pair(
+                    update, output=patch, staging=staging
+                )
             case None, _:
                 return self.complete(staging)
             case _:
@@ -962,22 +964,26 @@ class _Job:
             ),
         )
 
-    def complete(
+    def _completed_pair(
         self,
-        staging: Path,
+        update: CommandRefresh,
         *,
-        script: bytes | None = None,
+        output: bytes,
+        staging: Path,
     ) -> _Product | None:
+        match self._output(update.companion, staging=staging):
+            case [other]:
+                parts = update.assembled(output, companion=other)
+                return self._product(parts)
+            case _:
+                return None
+
+    def complete(self, staging: Path) -> _Product | None:
+        fresh = self._output(self.plan, staging=staging)
+        return self._product(fresh) if fresh is not None else None
+
+    def _product(self, outputs: OrderedSequence[bytes]) -> _Product | None:
         plan = self.plan
-        selected = (
-            replace(plan, commands=plan.commands[:1], tsconfig=None)
-            if script is not None
-            else plan
-        )
-        fresh = self._output(selected, staging=staging)
-        if fresh is None:
-            return None
-        outputs = FrozenList((*fresh, script)) if script is not None else fresh
         products = index_products(outputs, plan=plan, identity=self.identity)
         if products is None:
             return None
@@ -1070,12 +1076,14 @@ class _IndexBuild:
                     if prepared.projection is not None
                     else taken
                 )
-                proof = prepared.projected_inputs(plan, environment=environment)
+                proofs = FrozenOrderedDict(
+                    prepared.projected_inputs(plan, environment=environment)
+                )
             case _:
                 prepared = indexer
                 version = VERSION
                 captured = taken
-                proof = None
+                proofs = FrozenOrderedDict[str, Digest]()
         identity = analysis_identity(
             plan,
             taken=captured,
@@ -1084,7 +1092,7 @@ class _IndexBuild:
                 version=version,
                 python=raised(ENVIRONMENT.render(environment)).encode(),
                 mounted=dependency_manifest(mounted),
-                projection=proof,
+                projections=proofs,
             ),
         )
         return (

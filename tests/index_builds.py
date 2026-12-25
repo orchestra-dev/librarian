@@ -213,6 +213,7 @@ DISCOUNTED: Final = PRICE.replace("x + 1", "x - 1")
 SHOP: Final = detected(
     FrozenList(("item.py", "use.py", "ui.ts")), project="shop"
 )
+PYTHON_SHOP: Final = detected(FrozenList(("item.py", "use.py")), project="shop")
 
 
 USE: Final = doc("use.py")
@@ -246,6 +247,8 @@ class ShopIndex:
             else doc("item.py")
         )
         if plan.python_files == SHOP.python_files:
+            if plan.commands == PYTHON_SHOP.commands:
+                return FrozenList((index(USE, item),))
             return FrozenList((index(USE, item), index(UI)))
         if self.partial_output is not None:
             return FrozenList((self.partial_output,))
@@ -277,13 +280,16 @@ def shop_build(
     chosen: IndexPlan = SHOP,
     commit: str = "abc",
 ) -> IndexInfo:
+    paths = (
+        ("item.py", "use.py")
+        if chosen.commands == PYTHON_SHOP.commands
+        else ("item.py", "use.py", "ui.ts")
+    )
     result = files.build(
         root,
         indexer=indexer,
         plan=chosen,
-        snapshot=partial(
-            at_commit, root, "item.py", "use.py", "ui.ts", commit=commit
-        ),
+        snapshot=partial(at_commit, root, *paths, commit=commit),
     )
     assert isinstance(result, IndexMeta)
     return result

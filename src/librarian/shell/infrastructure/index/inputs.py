@@ -8,13 +8,13 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import ensured_directory, write
 from std.record import record
 from std.result import Ok, catching, raised
+lazy from std.collections import OrderedMapping, OrderedSet
 
-from librarian.core.incremental import script_project
 from librarian.core.indexers import index_setting, indexed
 from librarian.shell.file_reads import FILE_LSTAT, read_all, tree_modes
 from librarian.shell.infrastructure.shared.files import resolved
 from librarian.shell.runtime import run
-lazy from librarian.core.indexers import BuildSources, IndexPlan
+lazy from librarian.core.indexers import BuildSources
 
 
 @final
@@ -50,31 +50,28 @@ def _tree(root: Path) -> _Tree:
 @record
 class ProjectInputs:
     tree: _Tree
-    scripts: FrozenOrderedSet[str]
+    selection: FrozenOrderedDict[str, FrozenOrderedSet[str]]
     captured: BuildSources
 
     def intact(self, root: Path) -> bool:
         return _tree(root) == Ok(self.tree)
 
     @effect.catching(OSError)
-    async def place(self, root: Path) -> None:
+    async def place(self, root: Path, *, sources: OrderedSet[str]) -> None:
         raised(await (root >> ensured_directory))
         for folder in self.tree.directories:
             raised(await ((root / folder) >> ensured_directory))
         for name, contents in self.tree.contents.items():
-            if name not in self.scripts:
+            if name in sources or name in self.captured.settings:
                 raised(await (contents >> write(bytes) >> (root / name)))
 
 
-def project_inputs(
+def read_project(
     root: Path,
     *,
     taken: BuildSources,
-    plan: IndexPlan,
+    selection: OrderedMapping[str, FrozenOrderedSet[str]],
 ) -> ProjectInputs | None:
-    scripts = script_project(plan, taken=taken)
-    if not scripts:
-        return None
     match _tree(root):
         case Ok(tree):
             pass
@@ -96,6 +93,6 @@ def project_inputs(
     )
     return ProjectInputs(
         tree=tree,
-        scripts=FrozenOrderedSet(scripts),
+        selection=FrozenOrderedDict.of(selection),
         captured=replace(taken, settings=settings),
     )

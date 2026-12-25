@@ -1,0 +1,399 @@
+from dataclasses import replace
+from functools import cache, partial
+from os import listdir
+from pathlib import Path, PurePosixPath
+from stat import S_ISDIR, S_ISREG
+from typing import Final, final
+lazy from collections.abc import Callable, Iterable, Iterator
+lazy from os import stat_result
+
+from std import blocking, effect
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.files import ensured_directory, unlinked, write
+from std.record import record
+from std.result import Err, FailureError, Ok, catching, raised
+lazy from std.collections import OrderedSequence
+
+from librarian.core.digests import Digest, chunks_digest, source_chunks
+from librarian.core.hermetic import LOCALE, Scratch
+from librarian.core.incremental import script_project
+from librarian.core.native import shared_objects
+from librarian.core.process_inputs import invocation_digest
+from librarian.shell.file_reads import FILE_LSTAT, file_stamp, sha256
+from librarian.shell.infrastructure.index.inputs import read_project
+from librarian.shell.infrastructure.shared.files import resolved
+from librarian.shell.infrastructure.shared.installation import (
+    Links,
+    installation_fingerprint,
+)
+from librarian.shell.infrastructure.shared.processes import (
+    Inherit,
+    Process,
+    ProcessOutput,
+)
+from librarian.shell.isolation import Namespace, library_probe
+from librarian.shell.runtime import run
+lazy from librarian.core.indexers import BuildSources, IndexPlan
+lazy from librarian.shell.infrastructure.index.inputs import ProjectInputs
+lazy from librarian.shell.infrastructure.shared.processes import Start
+
+SYSTEM: Final = PurePosixPath("/")
+OUTPUT: Final = PurePosixPath("/output")
+
+
+def shared_libraries(
+    binary: Path,
+    *,
+    start: Start,
+) -> Iterator[tuple[PurePosixPath, Path]]:
+    arguments = library_probe(PurePosixPath(binary), root=SYSTEM)
+    if arguments is None:
+        raise OSError(binary)
+    text = start(
+        Process(
+            arguments=arguments,
+            cwd=binary.parent,
+            output=ProcessOutput.CAPTURE,
+            inherit=Inherit.NONE,
+            environment=FrozenOrderedDict(),
+        )
+    )
+    match shared_objects(text.encode()):
+        case None:
+            raise OSError(binary)
+        case libraries:
+            yield from (
+                (guest, resolved(Path(path)))
+                for guest, path in libraries.items()
+            )
+
+
+DIRECTORY: Final = catching(OSError)(listdir)
+
+
+@final
+@record
+class Packages:
+    entry: Path
+    program: Path
+    directories: FrozenList[Path]
+    files: FrozenList[Path]
+
+    @classmethod
+    def installed(cls, entry: Path) -> Packages:
+        modules = resolved(entry.parent.parent)
+        program = resolved(entry)
+        names = raised(DIRECTORY(modules))
+        entries = FrozenOrderedDict(
+            (modules / name, raised(FILE_LSTAT(modules / name)).st_mode)
+            for name in sorted(names)
+            if name != ".bin"
+        )
+        directories = FrozenList(
+            path for path, mode in entries.items() if S_ISDIR(mode)
+        )
+        files = FrozenList(
+            path for path, mode in entries.items() if S_ISREG(mode)
+        )
+        if len(directories) + len(files) != len(entries) or not any(
+            program.is_relative_to(path) for path in directories
+        ):
+            raise OSError(entry)
+        return cls(
+            entry=entry, program=program, directories=directories, files=files
+        )
+
+    def intact(self) -> bool:
+        return self == Packages.installed(self.entry)
+
+
+@final
+@record
+class Controls:
+    files: FrozenOrderedDict[PurePosixPath, bytes]
+    link: PurePosixPath | None = None
+
+    @effect.catching(OSError)
+    async def place(self, folder: Path, *, checkout: Path) -> None:
+        if self.link is not None:
+            link = folder / self.link
+            match await (link >> unlinked):
+                case Err(error) if not isinstance(error, FileNotFoundError):
+                    raise error
+                case _:
+                    pass
+            _ = await blocking.call(
+                partial(link.symlink_to, checkout, target_is_directory=True)
+            )
+        for name, data in self.files.items():
+            raised(
+                await (data >> write(bytes, mode="replace") >> (folder / name))
+            )
+
+
+def settings(search: str) -> FrozenOrderedDict[str, str]:
+    return FrozenOrderedDict((
+        ("HOME", "/scratch/home"),
+        ("TMPDIR", "/scratch"),
+        ("PATH", search),
+        ("LANG", LOCALE),
+        ("LC_ALL", LOCALE),
+        ("TZ", "UTC"),
+    ))
+
+
+type ReadBinary = Callable[[Path, str], bytes]
+
+
+def _binary(source: Path, _stamp: str) -> bytes:
+    return raised(sha256(source) > run).encode()
+
+
+@final
+@record
+class NodeRuntime:
+    node: Path
+    program: Path
+    root: Path
+    workdir: Path
+    files: FrozenOrderedDict[PurePosixPath, Path]
+    directories: FrozenList[Path]
+    environment: FrozenOrderedDict[str, str]
+    marker: Path | None = None
+    modules: Packages | None = None
+
+    def _synced(self) -> stat_result | None:
+        if self.marker is None:
+            return None
+        marker = raised(FILE_LSTAT(self.marker))
+        if not S_ISREG(marker.st_mode) or marker.st_nlink != 1:
+            raise OSError(self.marker)
+        return marker
+
+    def _materials(self, read: ReadBinary) -> Iterator[tuple[str, bytes]]:
+        if not distinct(self):
+            raise OSError(self.program)
+        if self.modules is not None and not self.modules.intact():
+            raise OSError(self.modules.entry)
+        marker = self._synced()
+        layout = self.namespace(project=self.root, controls=self.workdir)
+        command = layout.prefix()
+        if command is None:
+            raise OSError(self.root)
+        invocation = FrozenList((*command, str(self.node), str(self.program)))
+        yield (
+            "runtime",
+            invocation_digest(
+                invocation, environment=self.environment
+            ).encode(),
+        )
+        for folder in self.directories:
+            yield (
+                str(folder),
+                raised(
+                    installation_fingerprint(
+                        folder, inputs=b"", synced=marker, links=Links.REJECT
+                    )
+                    > run
+                ),
+            )
+        for guest, source in self.files.items():
+            found = raised(FILE_LSTAT(source))
+            if not S_ISREG(found.st_mode):
+                raise OSError(source)
+            stamp = file_stamp(found)
+            yield str(guest), stamp.encode()
+            yield str(guest), read(source, stamp)
+
+    @catching(OSError, FailureError, RuntimeError)
+    def fingerprint(self, *, read: ReadBinary = _binary) -> Digest:
+        return chunks_digest(
+            chunk
+            for name, material in self._materials(read)
+            for chunk in source_chunks(name, data=material)
+        )
+
+    def namespace(self, *, project: Path, controls: Path) -> Namespace:
+        mounts = FrozenOrderedDict(
+            (PurePosixPath(guest), PurePosixPath(source))
+            for guest, source in (
+                *((path, path) for path in self.directories),
+                *self.files.items(),
+                (self.root, project),
+                (self.workdir, controls),
+            )
+        )
+        return Namespace(
+            directory=PurePosixPath(self.root),
+            readonly=mounts,
+            executable=PurePosixPath(self.node),
+            scratch=Scratch.within(OUTPUT),
+        )
+
+
+def project_inputs(
+    root: Path,
+    *,
+    taken: BuildSources,
+    plan: IndexPlan,
+) -> ProjectInputs | None:
+    scripts = script_project(plan, taken=taken)
+    if not scripts:
+        return None
+    python, typescript = plan.commands
+    selection = FrozenOrderedDict((
+        (python, FrozenOrderedSet[str](plan.python_files)),
+        (typescript, FrozenOrderedSet(scripts)),
+    ))
+    return read_project(root, taken=taken, selection=selection)
+
+
+@final
+@record
+class CommandProjection:
+    runtime: NodeRuntime
+    runtime_digest: Digest
+    inputs: ProjectInputs
+    sources: FrozenOrderedSet[str]
+
+    def digest(
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        configuration: Controls,
+    ) -> Digest:
+        invocation = invocation_digest(
+            arguments, environment=self.runtime.environment
+        )
+        files = (
+            ("runtime", self.runtime_digest.encode()),
+            ("invocation", invocation.encode()),
+            (
+                "checkout",
+                str(configuration.link).encode()
+                if configuration.link
+                else None,
+            ),
+            *(
+                (f"configuration/{name}", data)
+                for name, data in configuration.files.items()
+            ),
+            *((f"source/{name}", None) for name in self.sources),
+            *(
+                (f"directory/{name}", None)
+                for name in self.inputs.tree.directories
+            ),
+        )
+        return chunks_digest(
+            chunk
+            for name, data in files
+            for chunk in source_chunks(name, data=data)
+        )
+
+    @effect.catching(OSError)
+    async def _place(
+        self,
+        staging: Path,
+        *,
+        configuration: Controls,
+    ) -> Namespace:
+        project = staging / "project"
+        controls = staging / "controls"
+        raised(await self.inputs.place(project, sources=self.sources))
+        raised(await (controls >> ensured_directory))
+        raised(await configuration.place(controls, checkout=self.runtime.root))
+        output = staging / "output"
+        raised(await (output >> ensured_directory))
+        view = self.runtime.namespace(project=project, controls=controls)
+        return replace(view, scratch_source=PurePosixPath(output))
+
+    def process(
+        self,
+        arguments: OrderedSequence[str],
+        *,
+        staging: Path,
+        configuration: Controls,
+    ) -> Process:
+        context = self.runtime
+        view = raised(self._place(staging, configuration=configuration) > run)
+        prefix = view.prefix()
+        if prefix is None:
+            raise OSError(staging)
+        return Process(
+            arguments=FrozenList((
+                *prefix,
+                str(context.node),
+                str(context.program),
+                *arguments,
+            )),
+            cwd=context.root,
+            environment=context.environment,
+            inherit=Inherit.NONE,
+            output=ProcessOutput.DIAGNOSTIC,
+        )
+
+
+def distinct(runtime: NodeRuntime) -> bool:
+    anchors = FrozenList((
+        runtime.root,
+        runtime.workdir,
+        *runtime.files,
+        *runtime.directories,
+    ))
+    roots = FrozenOrderedSet(map(PurePosixPath, anchors))
+    program = raised(FILE_LSTAT(runtime.program))
+    return (
+        len(roots) == len(anchors)
+        and all(
+            parent not in roots for path in roots for parent in path.parents
+        )
+        and all(
+            resolved(path) == path
+            for path in (*runtime.directories, *runtime.files.values())
+        )
+        and resolved(runtime.workdir) == runtime.workdir
+        and S_ISREG(program.st_mode)
+    )
+
+
+@final
+@record
+class ProjectedIndex:
+    inputs: ProjectInputs
+    commands: FrozenOrderedDict[str, CommandProjection]
+
+    @classmethod
+    def prepare(
+        cls,
+        inputs: ProjectInputs,
+        *,
+        runtimes: Iterable[tuple[str, NodeRuntime]],
+    ) -> ProjectedIndex | None:
+        read = cache(_binary)
+        commands = FrozenOrderedDict(
+            (
+                command,
+                CommandProjection(
+                    runtime=runtime,
+                    runtime_digest=proof.value,
+                    inputs=inputs,
+                    sources=sources,
+                ),
+            )
+            for command, runtime in runtimes
+            if (sources := inputs.selection.get(command))
+            and isinstance(proof := runtime.fingerprint(read=read), Ok)
+        )
+        return cls(inputs=inputs, commands=commands) if commands else None
+
+    def intact(self) -> bool:
+        read = cache(_binary)
+        return all(
+            command.runtime.fingerprint(read=read) == Ok(command.runtime_digest)
+            for command in self.commands.values()
+        ) and self.inputs.intact(self.root)
+
+    @property
+    def root(self) -> Path:
+        first, *_ = self.commands.values()
+        return first.runtime.root

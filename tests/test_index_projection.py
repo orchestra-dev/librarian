@@ -1,18 +1,24 @@
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
 
-from librarian.core.indexers import BuildSources, detected
-from librarian.shell.infrastructure.index.python import (
-    PythonControls,
-    PythonProjection,
-    PythonRuntime,
-    python_libraries,
+from librarian.core.indexers import (
+    BuildSources,
+    detected,
+)
+from librarian.shell.infrastructure.index.runtime import (
+    CommandProjection,
+    Controls,
+    NodeRuntime,
+    Packages,
+    ProjectedIndex,
+    project_inputs,
 )
 
 
-def _runtime(folder: Path) -> PythonRuntime:
+def _runtime(folder: Path) -> NodeRuntime:
     node = folder / "node"
     _ = node.write_bytes(b"program")
     package = folder / "tool"
@@ -23,7 +29,7 @@ def _runtime(folder: Path) -> PythonRuntime:
     marker.touch()
     checkout = folder / "project"
     checkout.mkdir()
-    return PythonRuntime(
+    return NodeRuntime(
         node=node,
         program=program,
         root=checkout,
@@ -54,15 +60,48 @@ def _checkout(root: Path) -> BuildSources:
     )
 
 
-def _project(
-    runtime: PythonRuntime,
+def _projections(
+    runtime: NodeRuntime,
     *,
     taken: BuildSources,
-) -> PythonProjection | None:
+) -> ProjectedIndex | None:
     plan = detected(
         FrozenList((*taken.sources, *taken.settings)), project="sample"
     )
-    return PythonProjection.prepare(runtime, plan=plan, taken=taken)
+    inputs = project_inputs(runtime.root, plan=plan, taken=taken)
+    runtimes = ((command, runtime) for command in plan.commands)
+    return (
+        ProjectedIndex.prepare(inputs, runtimes=runtimes)
+        if inputs is not None
+        else None
+    )
+
+
+def _project(
+    runtime: NodeRuntime,
+    *,
+    taken: BuildSources,
+) -> CommandProjection | None:
+    match _projections(runtime, taken=taken):
+        case None:
+            return None
+        case group:
+            first, *_ = group.commands.values()
+            return first
+
+
+def _controls(
+    *,
+    config: bytes = b"config",
+    packages: bytes = b"packages",
+) -> Controls:
+    return Controls(
+        files=FrozenOrderedDict((
+            (PurePosixPath("pyrightconfig.json"), config),
+            (PurePosixPath("environment.json"), packages),
+        )),
+        link=PurePosixPath("checkout"),
+    )
 
 
 def test_the_projected_process_sees_only_supplied_files_and_configuration(
@@ -73,7 +112,7 @@ def test_the_projected_process_sees_only_supplied_files_and_configuration(
     assert view is not None
     staging = tmp_path / "staging"
     staging.mkdir()
-    settings = PythonControls(config=b"config", packages=b"packages")
+    settings = _controls()
     process = view.process(
         FrozenList(("index",)), staging=staging, configuration=settings
     )
@@ -97,11 +136,11 @@ def test_a_runtime_change_invalidates_a_projected_process(
     tmp_path: Path,
 ) -> None:
     runtime = _runtime(tmp_path)
-    view = _project(runtime, taken=_checkout(runtime.root))
-    assert view is not None
-    assert view.intact()
+    group = _projections(runtime, taken=_checkout(runtime.root))
+    assert group is not None
+    assert group.intact()
     _ = runtime.node.write_bytes(b"changed")
-    assert not view.intact()
+    assert not group.intact()
 
 
 def test_auxiliary_files_and_empty_import_roots_change_the_context(
@@ -109,23 +148,24 @@ def test_auxiliary_files_and_empty_import_roots_change_the_context(
 ) -> None:
     runtime = _runtime(tmp_path)
     taken = _checkout(runtime.root)
-    initial = _project(runtime, taken=taken)
+    initial = _projections(runtime, taken=taken)
     assert initial is not None
     assert (
         initial.inputs.captured.settings.get("pkg/provider.json") == b"partial"
     )
     _ = (runtime.root / "pkg/provider.json").write_bytes(b"")
     assert not initial.intact()
-    changed = _project(runtime, taken=taken)
+    changed = _projections(runtime, taken=taken)
     assert changed is not None
     assert changed.inputs.captured.settings != initial.inputs.captured.settings
     (runtime.root / "empty").rmdir()
     assert not changed.intact()
     removed = _project(runtime, taken=taken)
     assert removed is not None
-    controls = PythonControls(config=b"config", packages=b"packages")
+    controls = _controls()
     args = FrozenList(("index",))
-    assert removed.digest(args, configuration=controls) != changed.digest(
+    before, *_ = changed.commands.values()
+    assert removed.digest(args, configuration=controls) != before.digest(
         args, configuration=controls
     )
 
@@ -151,10 +191,10 @@ def test_the_invocation_covers_the_actual_arguments_and_generated_inputs(
     view = _project(runtime, taken=_checkout(runtime.root))
     assert view is not None
     args = FrozenList(("index", "--target-only"))
-    controls = PythonControls(config=b"config", packages=b"packages")
+    controls = _controls()
     original = view.digest(args, configuration=controls)
-    edited = PythonControls(config=b"edited", packages=b"packages")
-    upgraded = PythonControls(config=b"config", packages=b"upgraded")
+    edited = _controls(config=b"edited")
+    upgraded = _controls(packages=b"upgraded")
     assert original != view.digest(
         FrozenList(("index",)), configuration=controls
     )
@@ -167,7 +207,7 @@ def test_unlisted_providers_and_script_links_prevent_a_projection(
 ) -> None:
     runtime = _runtime(tmp_path)
     taken = _checkout(runtime.root)
-    initial = _project(runtime, taken=taken)
+    initial = _projections(runtime, taken=taken)
     assert initial is not None
     provider = runtime.root / "pkg/app.pyi"
     provider.touch()
@@ -201,27 +241,105 @@ def test_new_providers_empty_directories_and_links_cannot_escape_the_proof(
     assert isinstance(runtime.fingerprint(), Err)
 
 
-def test_a_missing_archive_and_checkout_local_search_roots_are_required(
+def _both(tmp_path: Path) -> ProjectedIndex:
+    runtime = _runtime(tmp_path)
+    group = _projections(runtime, taken=_checkout(runtime.root))
+    assert group is not None
+    return group
+
+
+def test_the_second_command_sees_scripts_and_settings_but_no_python(
     tmp_path: Path,
 ) -> None:
-    venv = tmp_path / "venv"
-    root = tmp_path / "project"
-    python = tmp_path / "bin/python3.15"
-    library = tmp_path / "lib/python3.15"
-    archive = library.with_name("python315.zip")
-    library.mkdir(parents=True)
-    packages = venv / "lib/python3.15/site-packages"
-    paths = FrozenList((
-        archive,
-        library,
-        library / "lib-dynload",
-        packages,
-        root / "src",
-    ))
-    assert (
-        python_libraries(paths, root=root, venv=venv, python=python) is not None
+    group = _both(tmp_path)
+    first, second = group.commands.values()
+    config = Controls(
+        files=FrozenOrderedDict((
+            (PurePosixPath("tsconfig.json"), b"settings"),
+        ))
     )
-    extra = FrozenList((*paths, tmp_path / "host"))
-    assert python_libraries(extra, root=root, venv=venv, python=python) is None
-    archive.touch()
-    assert python_libraries(paths, root=root, venv=venv, python=python) is None
+    staging = tmp_path / "scripts"
+    staging.mkdir()
+    arguments = FrozenList(("index",))
+    process = second.process(arguments, staging=staging, configuration=config)
+    assert (staging / "project/app.ts").read_bytes() == b"hidden"
+    assert (staging / "project/uv.lock").read_bytes() == b"lock"
+    assert (staging / "project/pkg/provider.json").read_bytes() == b"partial"
+    assert not (staging / "project/pkg/app.py").exists()
+    assert (staging / "project/empty").is_dir()
+    assert (staging / "controls/tsconfig.json").read_bytes() == b"settings"
+    assert not (staging / "controls/checkout").is_symlink()
+    assert process.arguments.count("--bind") == 1
+    assert first.digest(arguments, configuration=config) != second.digest(
+        arguments, configuration=config
+    )
+
+
+def test_publication_checks_both_source_sets(tmp_path: Path) -> None:
+    both = _both(tmp_path)
+    assert both.intact()
+    _ = (both.root / "pkg/app.py").write_bytes(b"edited")
+    assert not both.intact()
+
+
+def _script_tool(tmp_path: Path) -> NodeRuntime:
+    runtime = _runtime(tmp_path)
+    modules = tmp_path / "node_modules"
+    package = modules / "package"
+    package.mkdir(parents=True)
+    program = package / "main.js"
+    _ = program.write_text("entry")
+    entry = modules / ".bin" / "tool"
+    entry.parent.mkdir()
+    entry.symlink_to(program)
+    source = package / "tool.js"
+    _ = source.write_text("tool")
+    installed = Packages.installed(entry)
+    return replace(
+        runtime,
+        program=program,
+        directories=installed.directories,
+        modules=installed,
+        marker=None,
+    )
+
+
+def test_script_packages_bind_their_members_and_sources(
+    tmp_path: Path,
+) -> None:
+    script = _script_tool(tmp_path)
+    installed = script.modules
+    assert installed is not None
+    entry = installed.entry
+    modules = entry.parent.parent
+    package = installed.program.parent
+    source = package / "tool.js"
+    first = raised(script.fingerprint())
+    _ = source.write_text("other")
+    assert raised(script.fingerprint()) != first
+    earlier = modules / "added"
+    earlier.mkdir()
+    assert isinstance(script.fingerprint(), Err)
+    earlier.rmdir()
+    assert installed.intact()
+
+
+def test_script_package_links_and_redirected_entry_points_prevent_reuse(
+    tmp_path: Path,
+) -> None:
+    script = _script_tool(tmp_path)
+    installed = script.modules
+    assert installed is not None
+    entry = installed.entry
+    package = installed.program.parent
+    source = package / "tool.js"
+    link = package / "link"
+    link.symlink_to(source)
+    assert isinstance(script.fingerprint(), Err)
+    link.unlink()
+    link.hardlink_to(source)
+    assert isinstance(script.fingerprint(), Err)
+    link.unlink()
+    entry.unlink()
+    entry.symlink_to(source)
+    assert isinstance(script.fingerprint(), Err)

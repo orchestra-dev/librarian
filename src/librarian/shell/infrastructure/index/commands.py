@@ -5,13 +5,18 @@ from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from subprocess import SubprocessError
 from typing import Final, Protocol, TypedDict, final, override
-lazy from collections.abc import Callable, Generator, Iterable
+lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from pygit2 import Commit, Diff, GitError, init_repository
 from pygit2.enums import ApplyLocation, ResetMode
 from std import blocking
 from std.codec import Json
-from std.collections import FrozenList, FrozenOrderedDict, OrderedSequence
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSequence,
+)
 from std.effect import effect
 from std.files import FileKind, file_kind, read, renamed, write
 from std.record import record, stateful
@@ -19,9 +24,11 @@ from std.result import Err, Ok, catching, raised, value
 from std.schema import camel, keyed
 
 from librarian.core.dependencies import Dependency
-from librarian.core.incremental import PYTHON_COMMANDS, script_project
 from librarian.core.indexers import (
+    CHECKOUT_LINK,
+    ENVIRONMENT_FILE,
     NO_ENVIRONMENT,
+    PYRIGHT_CONFIG,
     RUST_ANALYZER,
     RUST_ANALYZER_VERSION,
     RUST_ARGUMENTS,
@@ -42,12 +49,14 @@ from librarian.core.indexers import (
 )
 from librarian.core.resync import IndexPolicy
 from librarian.core.scip import IndexerPin
-from librarian.shell.infrastructure.index.python import (
+from librarian.shell.infrastructure.index.python import PythonTools
+from librarian.shell.infrastructure.index.runtime import (
     OUTPUT,
-    PythonControls,
-    PythonProjection,
-    PythonTools,
+    Controls,
+    ProjectedIndex,
+    project_inputs,
 )
+from librarian.shell.infrastructure.index.typescript import TypescriptTools
 from librarian.shell.infrastructure.shared.files import (
     Removal,
     cache_home,
@@ -75,6 +84,7 @@ lazy from librarian.core.indexers import (
     InferredTsconfig,
 )
 lazy from librarian.core.keys import Version
+lazy from librarian.shell.infrastructure.index.runtime import NodeRuntime
 
 
 @final
@@ -345,7 +355,7 @@ class Target:
             workdir=quote(directory),
         )
 
-    def python_arguments(
+    def arguments(
         self,
         command: str,
         *,
@@ -354,8 +364,99 @@ class Target:
         projected = self.format(
             command.removeprefix(UV_RUN), workdir=workdir, output=OUTPUT / INDEX
         )
-        _, *arguments = split(projected)
-        return FrozenList(arguments)
+        match split(projected):
+            case ["npx", "--yes", _, *arguments] | [_, *arguments]:
+                return FrozenList(arguments)
+            case _:
+                raise ValueError(command)
+
+
+def _python_controls(
+    plan: IndexPlan,
+    *,
+    source: Path,
+    environment: PythonEnvironment,
+) -> Controls:
+    checkout = resolved(source)
+    config = pyright_config(
+        PurePosixPath(checkout),
+        search_paths=environment.paths,
+        roots=plan.python_roots,
+        files=plan.python_files,
+    )
+    config_bytes = raised(
+        CONFIG.render(
+            PyrightFile(
+                python_version=config.python_version,
+                include=config.include,
+                exclude=FrozenList((
+                    "**/__pycache__",
+                    "**/node_modules",
+                ))
+                if plan.python_files
+                else FrozenList(),
+                extra_paths=config.extra_paths,
+            )
+        )
+    ).encode()
+    packages = raised(PACKAGES.render(environment.packages)).encode()
+    return Controls(
+        files=FrozenOrderedDict((
+            (PurePosixPath(PYRIGHT_CONFIG), config_bytes),
+            (PurePosixPath(ENVIRONMENT_FILE), packages),
+        )),
+        link=PurePosixPath(CHECKOUT_LINK),
+    )
+
+
+def _typescript_controls(inferred: InferredTsconfig, *, root: Path) -> Controls:
+    pure_posix_path = PurePosixPath(resolved(root))
+    config = typescript_config(pure_posix_path, inferred=inferred)
+    rendered = raised(
+        TSCONFIG_FILE.render(
+            TsconfigFile(
+                compiler_options=TsconfigOptions(
+                    allow_js=config.compiler_options.allow_js
+                    is JavaScript.ALLOWED,
+                    type_roots=config.compiler_options.type_roots,
+                ),
+                include=config.include,
+            )
+        )
+    ).encode()
+    return Controls(
+        files=FrozenOrderedDict(((PurePosixPath(TSCONFIG), rendered),))
+    )
+
+
+NO_CONTROLS: Final = Controls(files=FrozenOrderedDict())
+
+
+def _controls(
+    plan: IndexPlan,
+    *,
+    source: Path,
+    environment: PythonEnvironment,
+) -> OrderedSequence[tuple[str, Controls]]:
+    scripts = FrozenOrderedSet(
+        command
+        for command in plan.commands
+        if indexer_pins((command,)) == FrozenList((SCIP_TYPESCRIPT,))
+    )
+    python = (
+        _python_controls(plan, source=source, environment=environment)
+        if any(command not in scripts for command in plan.commands)
+        else NO_CONTROLS
+    )
+    typescript = (
+        _typescript_controls(plan.tsconfig, root=source)
+        if plan.tsconfig is not None
+        else NO_CONTROLS
+    )
+    return FrozenList(
+        (command, typescript if command in scripts else python)
+        for command in plan.commands
+    )
 
 
 @final
@@ -368,7 +469,7 @@ class ProcessIndexer:
     start: Start = start_process
     search: str = ""
     policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED
-    projection: PythonProjection | None = None
+    projection: ProjectedIndex | None = None
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -454,7 +555,7 @@ class ProcessIndexer:
         root: Path,
         target: Target,
         part: Path,
-        configuration: PythonControls | None,
+        configuration: Controls,
     ) -> Path:
         if FrozenList(split(command)) == RUST_ARGUMENTS:
             version = self._started(
@@ -462,13 +563,14 @@ class ProcessIndexer:
             ).strip()
             if version != f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}":
                 raise RustAnalyzerVersionError(version)
-        if command in PYTHON_COMMANDS and self.projection is not None:
-            if configuration is None:
-                raise OSError(self.workdir)
+        if (
+            self.projection is not None
+            and (view := self.projection.commands.get(command)) is not None
+        ):
             with staging_for(part) as folder:
                 destination = folder / "output" / INDEX
-                process = self.projection.process(
-                    target.python_arguments(command, workdir=self.workdir),
+                process = view.process(
+                    target.arguments(command, workdir=self.workdir),
                     staging=folder,
                     configuration=configuration,
                 )
@@ -495,45 +597,76 @@ class ProcessIndexer:
     ) -> ProcessIndexer:
         if (
             self.policy is not IndexPolicy.LOCAL
-            or not script_project(plan, taken=taken)
             or (venv := self.environment.get(UV_ENVIRONMENT)) is None
         ):
             return self
+        inputs = project_inputs(root, taken=taken, plan=plan)
+        if inputs is None:
+            return self
+        runtimes = self._runtimes(
+            root, venv=Path(venv), plan=plan, environment=environment
+        )
+        projection = ProjectedIndex.prepare(inputs, runtimes=runtimes)
+        return replace(self, projection=projection)
+
+    def _runtimes(
+        self,
+        root: Path,
+        *,
+        venv: Path,
+        plan: IndexPlan,
+        environment: PythonEnvironment,
+    ) -> Iterator[tuple[str, NodeRuntime]]:
+        python, scripts = plan.commands
         tools = PythonTools(
-            venv=Path(venv),
+            venv=venv,
             program=self.installs.tool(SCIP_PYTHON),
             workdir=self.workdir,
             start=self.start,
             search=self.search,
         )
-        match tools.projection(
-            root, plan=plan, taken=taken, environment=environment
-        ):
-            case Ok(projection):
-                return replace(self, projection=projection)
+        match tools.runtime(root, environment=environment):
+            case Ok(view) if view is not None:
+                yield python, view
             case _:
-                return self
+                pass
+        if plan.tsconfig is None:
+            return
+        typescript = TypescriptTools(
+            program=self.installs.tool(SCIP_TYPESCRIPT),
+            workdir=self.workdir,
+            start=self.start,
+            search=self.search,
+        )
+        match typescript.runtime(root):
+            case Ok(second) if second is not None:
+                yield scripts, second
+            case _:
+                pass
 
     def projected_inputs(
         self,
         plan: IndexPlan,
         *,
         environment: PythonEnvironment,
-    ) -> Digest | None:
+    ) -> Iterator[tuple[str, Digest]]:
         if self.projection is None:
-            return None
-        source = self.projection.runtime.root
-        configuration = self._configure(
-            plan, source=source, environment=environment
-        )
-        if configuration is None:
-            raise OSError(self.workdir)
+            return
+        source = self.projection.root
         target = Target(
             source=source, project=plan.project, version=self.version
         )
-        command, *_ = plan.commands
-        arguments = target.python_arguments(command, workdir=self.workdir)
-        return self.projection.digest(arguments, configuration=configuration)
+        controls = _controls(plan, source=source, environment=environment)
+        for command, configuration in controls:
+            match self.projection.commands.get(command):
+                case None:
+                    continue
+                case view:
+                    arguments = target.arguments(command, workdir=self.workdir)
+                    yield (
+                        command,
+                        view.digest(arguments, configuration=configuration),
+                    )
 
     def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
         for command in plan.setup:
@@ -557,66 +690,6 @@ class ProcessIndexer:
                 )
                 return raised(ENVIRONMENT.parse(text))
 
-    def _configure(
-        self,
-        plan: IndexPlan,
-        *,
-        source: Path,
-        environment: PythonEnvironment,
-    ) -> PythonControls | None:
-        if len(plan.commands) == 1 and indexer_pins(
-            plan.commands
-        ) == FrozenList((SCIP_TYPESCRIPT,)):
-            return None
-        checkout = resolved(source)
-        config = pyright_config(
-            PurePosixPath(checkout),
-            search_paths=environment.paths,
-            roots=plan.python_roots,
-            files=plan.python_files,
-        )
-        configuration = PythonControls(
-            config=raised(
-                CONFIG.render(
-                    PyrightFile(
-                        python_version=config.python_version,
-                        include=config.include,
-                        exclude=FrozenList((
-                            "**/__pycache__",
-                            "**/node_modules",
-                        ))
-                        if plan.python_files
-                        else FrozenList(),
-                        extra_paths=config.extra_paths,
-                    )
-                )
-            ).encode(),
-            packages=raised(PACKAGES.render(environment.packages)).encode(),
-        )
-        if self.projection is None:
-            ensure_directory(self.workdir)
-            raised(configuration.place(self.workdir, checkout=checkout) > run)
-        return configuration
-
-    def _tsconfig(self, inferred: InferredTsconfig, *, root: Path) -> None:
-        ensure_directory(self.workdir)
-        pure_posix_path = PurePosixPath(resolved(root))
-        config = typescript_config(pure_posix_path, inferred=inferred)
-        _ = (self.workdir / TSCONFIG).write_bytes(
-            raised(
-                TSCONFIG_FILE.render(
-                    TsconfigFile(
-                        compiler_options=TsconfigOptions(
-                            allow_js=config.compiler_options.allow_js
-                            is JavaScript.ALLOWED,
-                            type_roots=config.compiler_options.type_roots,
-                        ),
-                        include=config.include,
-                    )
-                )
-            ).encode()
-        )
-
     def index_target(
         self,
         root: Path,
@@ -627,11 +700,24 @@ class ProcessIndexer:
         prepared: PythonEnvironment | None = None,
     ) -> FrozenList[bytes]:
         environment = prepared or self.prepare(root, plan=plan)
-        configuration = self._configure(
+        controls = _controls(
             plan, source=target.source, environment=environment
         )
-        if plan.tsconfig is not None:
-            self._tsconfig(plan.tsconfig, root=root)
+        if installed := FrozenOrderedSet(
+            configuration
+            for command, configuration in controls
+            if configuration.files
+            and (
+                self.projection is None
+                or command not in self.projection.commands
+            )
+        ):
+            ensure_directory(self.workdir)
+            checkout = resolved(target.source)
+            for configuration in installed:
+                raised(
+                    configuration.place(self.workdir, checkout=checkout) > run
+                )
         parts = FrozenList(
             self._run(
                 command,
@@ -640,7 +726,7 @@ class ProcessIndexer:
                 part=output.with_name(f"{output.name}.part{number}"),
                 configuration=configuration,
             )
-            for number, command in enumerate(plan.commands)
+            for number, (command, configuration) in enumerate(controls)
         )
         outputs = FrozenList(part.read_bytes() for part in parts)
         for part in parts:

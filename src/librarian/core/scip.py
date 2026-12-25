@@ -249,13 +249,19 @@ class IndexCoverage(StrEnum):
 
 @final
 @record
+class IndexOutput:
+    size: int
+    complete: Digest | None
+
+
+@final
+@record
 class IndexRevision:
     context: Digest
     coverage: IndexCoverage
     interfaces: FrozenOrderedDict[str, Digest]
     settings: FrozenOrderedDict[str, Digest]
-    output_sizes: FrozenList[int]
-    python_output: Digest | None
+    outputs: FrozenList[IndexOutput]
 
 
 @final
