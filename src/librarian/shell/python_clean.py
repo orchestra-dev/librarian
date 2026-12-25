@@ -1,4 +1,5 @@
 import sys
+import warnings
 from enum import Enum, auto
 from functools import cache, partial
 from pathlib import Path
@@ -7,12 +8,15 @@ from sys import (
     base_prefix,
     executable,
     flags,
+    get_int_max_str_digits,
+    getrecursionlimit,
     implementation,
     platform,
     prefix,
     version,
 )
 from sysconfig import get_path
+from types import ModuleType
 from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePosixPath
@@ -101,6 +105,48 @@ def _interpreter_libraries() -> Iterator[Path]:
     )
 
 
+@final
+@record
+class ParserEnvironment:
+    settings: str
+    files: FrozenOrderedSet[Path]
+
+
+def _warning_policy(module: ModuleType) -> str | None:
+    match module:
+        case ModuleType(
+            defaultaction=str() as action, filters=object() as filters
+        ):
+            return repr((action, filters))
+        case _:
+            return None
+
+
+@catching(OSError, AssertionError, RuntimeError, TypeError)
+def parser_environment() -> ParserEnvironment | None:
+    policy = _warning_policy(warnings)
+    if flags.context_aware_warnings or policy is None:
+        return None
+    settings = repr((
+        version,
+        implementation,
+        platform,
+        flags,
+        get_int_max_str_digits(),
+        getrecursionlimit(),
+        policy,
+    ))
+    library = Path(get_path("stdlib"))
+    files = FrozenOrderedSet((
+        Path(executable),
+        library / "ast.py",
+        library / "warnings.py",
+        library / "_py_warnings.py",
+        *sorted(_interpreter_libraries()),
+    ))
+    return ParserEnvironment(settings=settings, files=files)
+
+
 @catching(OSError, AssertionError, RuntimeError, TypeError)
 def _snapshot(
     inputs: python_sources.SourceInputs,
@@ -114,12 +160,14 @@ def _snapshot(
     typeshed = python_sources.typeshed_root()
     if not typeshed.is_dir():
         return None
+    match parser_environment():
+        case Ok(ParserEnvironment() as parser):
+            pass
+        case _:
+            return None
     metadata = repr((
         policy,
-        version,
-        implementation,
-        platform,
-        flags,
+        parser.settings,
         FrozenList(sys.path),
         FrozenList(paths),
         prefix,
@@ -130,10 +178,8 @@ def _snapshot(
         *implementations,
         Path(__file__).parent.parent,
         *(glob_paths(typeshed.parent, "*.py") > run).value,
-        Path(executable),
-        *_interpreter_libraries(),
     ))
-    unique = FrozenOrderedSet(manifests)
+    unique = FrozenOrderedSet((*manifests, *parser.files))
     files = sorted(unique)
     blocks = FrozenList((
         *source_chunks("environment", data=metadata.encode()),

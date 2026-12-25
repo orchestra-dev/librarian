@@ -1,5 +1,7 @@
 from pathlib import Path, PurePosixPath
+from sys import get_int_max_str_digits, set_int_max_str_digits
 from typing import Final
+from warnings import catch_warnings
 
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict
@@ -295,6 +297,39 @@ def test_each_check_binds_its_own_verified_files(tmp_path: Path) -> None:
     _ = (tmp_path / "vendor.py").write_text("Flag = bool\n")
     assert plan(BOOLEAN).binding is None
     assert plan(SYMBOLS).binding == second.binding
+
+
+def test_parser_changes_invalidate_reuse_and_publication(
+    tmp_path: Path,
+) -> None:
+    _ = init_repository(tmp_path)
+    caller = PurePosixPath("caller.py")
+    _ = (tmp_path / caller).write_text("value = " + "1" * 1000 + "\n")
+
+    def plan() -> PythonCleanPlan:
+        return python_clean_plan(
+            tmp_path,
+            files=FrozenOrderedDict(((caller, "runtime"),)),
+            policy="",
+            implementations=FrozenList(),
+            local=BOOLEAN,
+        )
+
+    original = get_int_max_str_digits()
+    try:
+        set_int_max_str_digits(4300)
+        assert _scanned(plan(), caller).finish()
+        warm = plan()
+        assert _decision(warm, caller).reuse
+        set_int_max_str_digits(640)
+        assert not warm.finish()
+        assert _decision(plan(), caller).reason == "context-changed"
+        set_int_max_str_digits(4300)
+        assert plan().binding == warm.binding
+        with catch_warnings(action="error", category=SyntaxWarning):
+            assert plan().binding is None
+    finally:
+        set_int_max_str_digits(original)
 
 
 def test_rule_edits_and_drift_invalidate_clean_results(tmp_path: Path) -> None:
