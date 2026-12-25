@@ -11,7 +11,10 @@ from librarian.shell.history_objects import restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
 from librarian.shell.infrastructure.graph import SQLiteHistory
-from librarian.shell.infrastructure.index import IndexPart, index_documents
+from librarian.shell.infrastructure.index.store import (
+    IndexPart,
+    index_documents,
+)
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.resolution_nodes import GRAPH
 from tests.calls import CallLog, call

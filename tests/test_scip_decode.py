@@ -15,7 +15,7 @@ from librarian.core.scip import (
     syntax_errors,
 )
 from librarian.core.symbols import Position
-from librarian.shell.infrastructure.index import unwrapped
+from librarian.shell.infrastructure.index.store import unwrapped
 from tests.scip_fixtures import (
     doc,
     field_bytes,

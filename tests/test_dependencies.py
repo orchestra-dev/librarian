@@ -60,7 +60,7 @@ from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.index_wire import EncodedMeta, dependency_bytes
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.store import (
     DEPENDENCY_CACHE,
     META_FILE,
     SNAPSHOTS,
@@ -237,12 +237,10 @@ class DependencyIndexer:
         self,
         _root: Path,
         /,
-        *,
-        output: Path,
         **_options: object,
-    ) -> None:
+    ) -> FrozenList[bytes]:
         self.log.add("index")
-        _ = output.write_bytes(REPO_INDEX)
+        return FrozenList((REPO_INDEX,))
 
     def index_runs(self) -> int:
         return sum(1 for each in self.log.calls if each.method == "index")

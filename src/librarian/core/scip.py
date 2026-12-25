@@ -248,6 +248,8 @@ class IndexRevision:
     context: Digest
     interfaces: FrozenOrderedDict[str, Digest]
     settings: FrozenOrderedDict[str, Digest]
+    output_sizes: FrozenList[int]
+    python_output: Digest | None
 
 
 @final

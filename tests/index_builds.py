@@ -18,18 +18,15 @@ from librarian.core.indexers import (
 )
 from librarian.core.keys import Version
 from librarian.core.scip import (
-    IndexerPin,
     IndexInfo,
     IndexManifest,
     IndexMeta,
     index_meta,
 )
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
-    ProcessIndexer,
-    SharedInstalls,
 )
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
@@ -131,23 +128,6 @@ def all_started(starter: FakeStarter) -> bool:
     return FrozenList(started.splitlines()) == FrozenList(
         join(process.arguments) for process in starter.replies
     )
-
-
-def indexer(
-    tmp_path: Path,
-    start: FakeStarter | None = None,
-) -> ProcessIndexer:
-    return ProcessIndexer(
-        installs=SharedInstalls(path=tmp_path / "shared", install=installed),
-        workdir=tmp_path / "work",
-        version=VERSION,
-        environment=IN_VENV,
-        start=start or starter(tmp_path),
-    )
-
-
-def installed(spec: IndexerPin, into: Path) -> None:
-    _ = (spec, into)
 
 
 def project(tmp_path: Path) -> Path:
@@ -254,10 +234,10 @@ class ShopIndex:
         root: Path,
         /,
         *,
-        output: Path,
         plan: IndexPlan,
         prepared: PythonEnvironment | None,
-    ) -> None:
+        **_options: object,
+    ) -> FrozenList[bytes]:
         _ = prepared
         self.log.add("index", plan.python_files, plan.commands)
         item = (
@@ -266,12 +246,10 @@ class ShopIndex:
             else doc("item.py")
         )
         if plan.python_files == SHOP.python_files:
-            data = index(USE, item) + index(UI)
-        elif self.partial_output is not None:
-            data = self.partial_output
-        else:
-            data = index(item, USE)
-        _ = output.write_bytes(data)
+            return FrozenList((index(USE, item), index(UI)))
+        if self.partial_output is not None:
+            return FrozenList((self.partial_output,))
+        return FrozenList((index(item, USE),))
 
     def index_dependency(
         self,

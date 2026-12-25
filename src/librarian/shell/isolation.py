@@ -7,9 +7,11 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core.hermetic import Scratch
+from librarian.core.native import LIB, LOADER
 
 LAUNCHER: Final = PurePosixPath("/usr/bin/bwrap")
 PRIVATE: Final = FrozenList(map(PurePosixPath, ("/proc", "/dev", "/scratch")))
+PROGRAM: Final = PurePosixPath("/tools/program")
 
 
 class SystemFiles(Enum):
@@ -35,6 +37,7 @@ class Namespace:
     readonly: FrozenOrderedDict[PurePosixPath, PurePosixPath]
     system: SystemFiles = SystemFiles.MINIMAL
     scratch: Scratch | None = None
+    scratch_source: PurePosixPath | None = None
     executable: PurePosixPath | None = None
 
     def _mounts(self) -> Iterator[str]:
@@ -48,8 +51,8 @@ class Namespace:
             yield from ("--ro-bind", str(source), str(destination))
         if self.scratch is None:
             return
-        folder = str(self.scratch.home.parent)
-        yield from ("--bind", folder, folder)
+        folder = self.scratch.home.parent
+        yield from ("--bind", str(self.scratch_source or folder), str(folder))
 
     def _executable_visible(self) -> bool:
         program = self.executable
@@ -59,11 +62,26 @@ class Namespace:
             and any(program.is_relative_to(path) for path in self.readonly)
         )
 
+    def _writable(self) -> bool:
+        if self.scratch is None:
+            return self.scratch_source is None
+        folder = self.scratch.home.parent
+        return (
+            _destination(folder)
+            and (self.scratch_source is None or _absolute(self.scratch_source))
+            and all(
+                not folder.is_relative_to(path)
+                and not path.is_relative_to(folder)
+                for path in self.readonly
+            )
+        )
+
     def prefix(self) -> FrozenList[str] | None:
         if (
             not _destination(self.directory)
             or not self.readonly
             or not self._executable_visible()
+            or not self._writable()
         ):
             return None
         if any(
@@ -71,13 +89,6 @@ class Namespace:
             for destination, source in self.readonly.items()
         ):
             return None
-        if self.scratch is not None:
-            folder = self.scratch.home.parent
-            if not _destination(folder) or any(
-                folder.is_relative_to(path) or path.is_relative_to(folder)
-                for path in self.readonly
-            ):
-                return None
         return FrozenList((
             str(LAUNCHER),
             "--unshare-all",
@@ -100,3 +111,30 @@ class Namespace:
             str(self.directory),
             "--",
         ))
+
+
+def library_probe(
+    binary: PurePosixPath,
+    *,
+    root: PurePosixPath,
+) -> FrozenList[str] | None:
+    discovery = Namespace(
+        directory=PROGRAM.parent,
+        readonly=FrozenOrderedDict((
+            (LOADER, root / LOADER.relative_to("/")),
+            (LIB, root / LIB.relative_to("/")),
+            (PROGRAM, binary),
+        )),
+    )
+    prefix = discovery.prefix()
+    return (
+        FrozenList((
+            *prefix,
+            str(LOADER),
+            "--inhibit-cache",
+            "--list",
+            str(PROGRAM),
+        ))
+        if prefix is not None
+        else None
+    )

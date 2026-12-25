@@ -23,7 +23,7 @@ from librarian.core.indexers import (
     stale,
 )
 from librarian.core.scip import IndexMeta
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,

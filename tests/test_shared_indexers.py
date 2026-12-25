@@ -15,7 +15,7 @@ from librarian.core.indexers import (
     IndexPlan,
 )
 from librarian.core.scip import IndexerPin
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.commands import (
     ProcessIndexer,
     SharedInstalls,
     indexer_cache,
@@ -179,7 +179,7 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
     for name in ("one", "two"):
         root = tmp_path / name
         (root / ".git" / "librarian").mkdir(parents=True)
-        _repo_indexer(tmp_path, name, installer).index(
+        outputs = _repo_indexer(tmp_path, name, installer).index(
             root,
             plan=IndexPlan(
                 project="app",
@@ -193,10 +193,8 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
             output=root / ".git" / "librarian" / "index.scip",
         )
         kept = (root / ".git" / "librarian").iterdir()
-        assert sorted(path.name for path in kept) == [
-            "index.scip",
-            "scip-python",
-        ]
+        assert outputs == FrozenList((b"",))
+        assert not FrozenList(kept)
     assert installer.installs() == FrozenList((str(SCIP_TYPESCRIPT),))
     started = (tmp_path / "started").read_text(encoding="utf-8").splitlines()
     heads = (line.partition(" --output") for line in started)

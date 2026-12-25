@@ -18,16 +18,20 @@ from librarian.core.indexers import (
     SCIP_PYTHON_TAG,
     FailedBuild,
     IndexPlan,
+    Package,
     PythonEnvironment,
     PythonSearchPath,
+    PythonSourcePath,
     TsconfigPresence,
     UvLockPresence,
     plan,
 )
+from librarian.core.lockfiles import DistributionFile
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
+    IndexerPin,
     IndexMeta,
     document,
     index_meta,
@@ -35,22 +39,28 @@ from librarian.core.scip import (
 from librarian.shell import version
 from librarian.shell.index_wire import EncodedMeta
 from librarian.shell.infrastructure.graph import GraphStore
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.commands import (
+    CONFIG,
     ENVIRONMENT,
     NPM_BIN,
-    RETAINED,
-    SNAPSHOTS,
+    PACKAGES,
     TSCONFIG_FILE,
-    AnalysisStore,
-    DependencyIndexes,
-    IndexFiles,
     ProcessIndexer,
+    PyrightFile,
     SharedInstalls,
     TsconfigFile,
     TsconfigOptions,
 )
+from librarian.shell.infrastructure.index.store import (
+    RETAINED,
+    SNAPSHOTS,
+    AnalysisStore,
+    DependencyIndexes,
+    IndexFiles,
+)
 from tests import index_builds
 from tests.calls import CallLog, call
+from tests.commands import Command
 from tests.examples import package_files
 from tests.index_builds import (
     IN_VENV,
@@ -60,13 +70,14 @@ from tests.index_builds import (
     SHOP,
     TWO,
     VENV,
+    VERSION,
     FakeStarter,
     Reply,
     ShopIndex,
 )
 from tests.indexer import fixture_environment
 from tests.scip_fixtures import billing_index, doc, field_bytes, index
-from tests.support import BILLING
+from tests.support import BILLING, repo_path
 from tools.recordings import recorded
 
 TYPESCRIPT: Final = index(doc("app.ts"))
@@ -182,12 +193,10 @@ class EditingIndex:
         self,
         _root: Path,
         /,
-        *,
-        output: Path,
         **_options: object,
-    ) -> None:
-        _ = output.write_bytes(billing_index())
+    ) -> FrozenList[bytes]:
         _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
+        return FrozenList((billing_index(),))
 
     def index_dependency(
         self,
@@ -266,7 +275,7 @@ def _built(
     _ = files.build(
         root,
         plan=chosen,
-        indexer=index_builds.indexer(tmp_path, starter),
+        indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
     assert index_builds.all_started(starter)
@@ -459,7 +468,7 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
     build = files.build(
         root,
         plan=chosen,
-        indexer=index_builds.indexer(tmp_path, starter),
+        indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
     assert isinstance(
@@ -467,3 +476,267 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
         FailedBuild,
     )
     assert files.built() is None
+
+
+def _indexer(
+    tmp_path: Path,
+    start: FakeStarter | None = None,
+) -> ProcessIndexer:
+    return ProcessIndexer(
+        installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
+        workdir=tmp_path / "work",
+        version=VERSION,
+        environment=IN_VENV,
+        start=start or index_builds.starter(tmp_path),
+    )
+
+
+def _installed(spec: IndexerPin, into: Path) -> None:
+    _ = (spec, into)
+
+
+def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
+    files = index_builds.files(tmp_path)
+    root = index_builds.project(tmp_path)
+    starter = index_builds.starter(
+        tmp_path,
+        FrozenOrderedDict((
+            (index_builds.process(root, "setup", "--fast"), Reply()),
+            (
+                index_builds.process(
+                    root, "first", "app", OUTPUT, index_builds.part(0)
+                ),
+                Reply(output=ONE),
+            ),
+            (
+                index_builds.process(
+                    root, "second", OUTPUT, index_builds.part(1)
+                ),
+                Reply(output=TWO),
+            ),
+        )),
+    )
+    meta = files.build(
+        root,
+        plan=index_builds.plan(
+            "first {project} --output {output}",
+            "second --output {output}",
+            setup=("setup --fast",),
+        ),
+        indexer=_indexer(tmp_path, starter),
+        snapshot=index_builds.no_sources,
+    )
+    assert meta is not None
+    assert files.built() == meta
+    assert index_builds.published(files).read_bytes() == ONE + TWO
+    assert index_builds.all_started(starter)
+    assert sorted(path.name for path in files.store.path.parent.iterdir()) == [
+        "index.scip.analyses-v4",
+        "index.scip.lock",
+    ]
+    assert not files.busy()
+
+
+def test_a_build_links_the_checkout_beside_its_python_environment(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    root = index_builds.project(tmp_path)
+    work = (tmp_path / "work").resolve()
+    environment = PythonEnvironment(
+        paths=FrozenList((
+            PythonSearchPath(f"{root.resolve()}/src"),
+            PythonSearchPath("/elsewhere"),
+        )),
+        packages=FrozenList((
+            Package(
+                name="dep",
+                version="1.0",
+                files=FrozenList((DistributionFile("dep.py"),)),
+            ),
+        )),
+    )
+    starter = index_builds.starter(
+        tmp_path,
+        FrozenOrderedDict((
+            (
+                index_builds.process(root, "environment", output="CAPTURE"),
+                Reply(stdout=raised(ENVIRONMENT.render(environment))),
+            ),
+            (
+                index_builds.process(
+                    root, "index", str(work), OUTPUT, index_builds.part(0)
+                ),
+                Reply(output=b"index"),
+            ),
+        )),
+    )
+    chosen = IndexPlan(
+        project="app",
+        setup=FrozenList(),
+        commands=FrozenList(("index {workdir} --output {output}",)),
+        environment="environment",
+        python_roots=FrozenList((repo_path("custom"), repo_path("custom"))),
+        python_files=FrozenList((
+            PythonSourcePath("src/a.py"),
+            PythonSourcePath(".github/tools/bootstrap.py"),
+        )),
+        tsconfig=None,
+    )
+    _ = files.build(
+        root,
+        plan=chosen,
+        indexer=_indexer(tmp_path, starter),
+        snapshot=index_builds.no_sources,
+    )
+    assert index_builds.all_started(starter)
+    assert (work / "checkout").resolve() == root.resolve()
+    config = (work / "pyrightconfig.json").read_text()
+    assert raised(CONFIG.parse(config)) == PyrightFile(
+        python_version="3.12",
+        include=FrozenList((
+            "checkout/src/a.py",
+            "checkout/.github/tools/bootstrap.py",
+        )),
+        exclude=FrozenList(("**/__pycache__", "**/node_modules")),
+        extra_paths=FrozenList((
+            PythonSearchPath("checkout/custom"),
+            PythonSearchPath("checkout"),
+            PythonSearchPath("checkout/src"),
+        )),
+    )
+    packages = (work / "environment.json").read_text()
+    assert raised(PACKAGES.parse(packages)) == environment.packages
+
+
+def test_search_path_changes_rebuild_even_without_mounted_dependencies(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    root = index_builds.project(tmp_path)
+    chosen = replace(
+        index_builds.plan("index --output {output}"), environment="environment"
+    )
+    for directory, data in (("first", ONE), ("second", TWO)):
+        environment = PythonEnvironment(
+            paths=FrozenList((PythonSearchPath(str(root / directory)),)),
+            packages=FrozenList(),
+        )
+        starter = index_builds.starter(
+            tmp_path,
+            FrozenOrderedDict((
+                (
+                    index_builds.process(root, "environment", output="CAPTURE"),
+                    Reply(stdout=raised(ENVIRONMENT.render(environment))),
+                ),
+                (
+                    index_builds.process(
+                        root, "index", OUTPUT, index_builds.part(0)
+                    ),
+                    Reply(output=data),
+                ),
+            )),
+        )
+        _ = files.build(
+            root,
+            plan=chosen,
+            indexer=_indexer(tmp_path, starter),
+            snapshot=index_builds.no_sources,
+        )
+        assert index_builds.published(files).read_bytes() == data
+
+
+def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    starter = index_builds.starter(tmp_path)
+    built = files.build(
+        index_builds.project(tmp_path),
+        plan=index_builds.plan(setup=("setup",)),
+        indexer=_indexer(tmp_path, starter),
+        snapshot=index_builds.no_sources,
+    )
+    assert built == files.built()
+    assert built is not None
+    assert not starter.journal.exists()
+    assert index_builds.published(files).read_bytes() == b""
+
+
+def _failing(process: Command) -> str:
+    program, *_ = process.arguments
+    if target := index_builds.output(process.arguments):
+        _ = target.write_bytes(b"incomplete")
+    raise ChildProcessError(program)
+
+
+def _failing_indexer(tmp_path: Path) -> ProcessIndexer:
+    return ProcessIndexer(
+        installs=SharedInstalls(path=tmp_path / "shared", install=_installed),
+        workdir=tmp_path / "work",
+        version=VERSION,
+        environment=IN_VENV,
+        start=_failing,
+    )
+
+
+def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
+    files = index_builds.files(tmp_path)
+    failed = files.build(
+        index_builds.project(tmp_path),
+        plan=index_builds.plan("false"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=index_builds.no_sources,
+    )
+    assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
+    assert files.last_build() == failed
+    assert files.built() is None
+
+
+def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    _ = index_builds.publish(files, ONE)
+    failed = files.build(
+        index_builds.project(tmp_path),
+        plan=index_builds.plan("index --output {output}"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=index_builds.no_sources,
+    )
+    assert isinstance(failed, FailedBuild)
+    assert index_builds.published(files).read_bytes() == ONE
+    assert sorted(files.store.path.parent.iterdir()) == sorted((
+        files.store.directory,
+        files.store.lock_path,
+    ))
+
+
+def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
+    files = index_builds.files(tmp_path)
+    root = index_builds.project(tmp_path)
+    _ = files.build(
+        root,
+        plan=index_builds.plan("false"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=index_builds.no_sources,
+    )
+    starter = index_builds.starter(
+        tmp_path,
+        FrozenOrderedDict((
+            (
+                index_builds.process(
+                    root, "index", OUTPUT, index_builds.part(0)
+                ),
+                (Reply(output=ONE)),
+            ),
+        )),
+    )
+    meta = files.build(
+        root,
+        plan=index_builds.plan("index --output {output}"),
+        indexer=_indexer(tmp_path, starter),
+        snapshot=index_builds.no_sources,
+    )
+    assert files.last_build() == meta == files.built()
+    assert files.store.catalog().failed is None

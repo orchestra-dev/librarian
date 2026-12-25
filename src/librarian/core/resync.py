@@ -289,3 +289,4 @@ def resynced(
 class IndexPolicy(Enum):
     EXISTING = "existing"
     BUILD_IF_NEEDED = "build_if_needed"
+    LOCAL = "local"

@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Final, final
 
+from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.indexers import NO_ENVIRONMENT, IndexPlan, PythonEnvironment
@@ -26,11 +27,9 @@ class RecordedIndex:
         self,
         _root: Path,
         /,
-        *,
-        output: Path,
         **_options: object,
-    ) -> None:
-        _ = output.write_bytes(self.data)
+    ) -> FrozenList[bytes]:
+        return FrozenList((self.data,))
 
     def index_dependency(
         self,

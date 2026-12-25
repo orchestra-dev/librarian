@@ -171,12 +171,14 @@ from librarian.shell.environment import (
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.commands import (
     Indexer,
-    IndexFiles,
     ProcessIndexer,
-    dependency_cache,
     indexer_cache,
+)
+from librarian.shell.infrastructure.index.store import (
+    IndexFiles,
+    dependency_cache,
 )
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.inventory import read_inventory
@@ -571,6 +573,8 @@ class Tree(Protocol):
 
     def indexing(
         self,
+        *,
+        policy: IndexPolicy,
     ) -> AbstractContextManager[TreeSync | EnvironmentFailed]: ...
 
     def run(
@@ -1607,7 +1611,13 @@ class _Indexes:
             dependencies=FrozenList(self.dependencies(reads)),
         )
 
-    def build_index(self, chosen: IndexPlan, *, reads: ConfigReads) -> None:
+    def build_index(
+        self,
+        chosen: IndexPlan,
+        *,
+        reads: ConfigReads,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> None:
         view = self.repo.index.view()
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
@@ -1622,16 +1632,21 @@ class _Indexes:
             or self.behind(view, reads=reads)
         ):
             return
-        with self.repo.tree.indexing() as synced:
+        with self.repo.tree.indexing(policy=policy) as synced:
             match synced:
                 case EnvironmentFailed():
                     return
                 case _:
                     pass
+            match self.repo.indexer:
+                case ProcessIndexer() as process:
+                    indexer = replace(process, policy=policy)
+                case other:
+                    indexer = other
             _ = self.repo.index.build(
                 synced.root,
                 plan=chosen,
-                indexer=self.repo.indexer,
+                indexer=indexer,
                 snapshot=partial(self.build_sources, reads),
             )
 
@@ -1814,6 +1829,7 @@ class Librarian(_Repository):
             path,
             installs=indexer_cache(environment),
             venv=tree.venv,
+            search=environment.get("PATH") or "",
         )
         return cls(
             checkout=checkout,
@@ -1883,8 +1899,8 @@ class Librarian(_Repository):
         with indexing():
             reads = self._workspace.config_reads()
             plan = _index_plan(self.indexers, reads=reads)
-            if policy is IndexPolicy.BUILD_IF_NEEDED:
-                self._indexes.build_index(plan, reads=reads)
+            if policy is not IndexPolicy.EXISTING:
+                self._indexes.build_index(plan, reads=reads, policy=policy)
         prepared = _Verification(plan=plan, collection=reads.collection)
         view = self.index.view()
         _ = self._workspace.refreshed(

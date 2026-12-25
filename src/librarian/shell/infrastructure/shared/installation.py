@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from enum import Enum, auto
 from functools import partial
 from hashlib import file_digest, sha256
 from os import fsencode, readlink, scandir
@@ -45,18 +46,24 @@ def _predates_sync(found: stat_result, *, synced: stat_result | None) -> bool:
     )
 
 
+class Links(Enum):
+    REJECT = auto()
+    FOLLOW = auto()
+
+
 def entry_evidence(
     entry: DirEntry[str],
     *,
     synced: stat_result | None,
+    links: Links = Links.FOLLOW,
 ) -> Iterator[bytes]:
     found = entry.stat(follow_symlinks=False)
     yield fsencode(entry.path)
     yield file_stamp(found).encode()
     if S_ISDIR(found.st_mode):
-        yield from _entries(entry.path, synced=synced)
+        yield from _entries(entry.path, synced=synced, links=links)
         return
-    if S_ISLNK(found.st_mode):
+    if S_ISLNK(found.st_mode) and links is Links.FOLLOW:
         target = raised(_LINK(entry.path))
         yield fsencode(target)
         linked = entry.stat(follow_symlinks=True)
@@ -76,11 +83,12 @@ def _entries(
     folder: str,
     *,
     synced: stat_result | None,
+    links: Links,
 ) -> Iterator[bytes]:
     with raised(_SCAN(folder)) as stream:
         entries = sorted(stream, key=_name)
     for entry in entries:
-        yield from entry_evidence(entry, synced=synced)
+        yield from entry_evidence(entry, synced=synced, links=links)
 
 
 def _contents(
@@ -101,16 +109,17 @@ def _contents(
 
 
 @effect.catching(OSError)
-async def _fingerprint(
+async def installation_fingerprint(
     folder: Path,
     *,
     inputs: bytes,
     synced: stat_result | None = None,
+    links: Links = Links.FOLLOW,
 ) -> bytes:
     root = raised(await (folder >> file_stat(follow_symlinks=False)))
     if not S_ISDIR(root.st_mode):
         raise NotADirectoryError(folder)
-    entries = _entries(str(folder), synced=synced)
+    entries = _entries(str(folder), synced=synced, links=links)
     inspect = partial(
         _contents, entries, inputs=inputs, root=root, synced=synced
     )
@@ -145,7 +154,10 @@ class Installation:
         if not S_ISREG(synced.st_mode) or synced.st_nlink != 1:
             raise OSError(self._sync_point)
         installed = raised(
-            _fingerprint(self.path, inputs=self.inputs, synced=synced) > run
+            installation_fingerprint(
+                self.path, inputs=self.inputs, synced=synced
+            )
+            > run
         )
         return installed + self._compiled()
 
@@ -155,7 +167,8 @@ class Installation:
                 return b""
             case _:
                 return raised(
-                    _fingerprint(self._bytecode, inputs=self.inputs) > run
+                    installation_fingerprint(self._bytecode, inputs=self.inputs)
+                    > run
                 )
 
     @catching(OSError)

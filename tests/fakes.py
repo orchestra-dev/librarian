@@ -194,7 +194,12 @@ class FakeTree:
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
-    def indexing(self) -> AbstractContextManager[TreeSync | EnvironmentFailed]:
+    def indexing(
+        self,
+        *,
+        policy: IndexPolicy,
+    ) -> AbstractContextManager[TreeSync | EnvironmentFailed]:
+        _ = policy
         return nullcontext(self.synced())
 
     def run(
@@ -282,7 +287,7 @@ class _FakeCommands(ABC):
     ) -> AbstractContextManager[FakeKeyView]:
         plan = (
             self.build_index()
-            if policy is IndexPolicy.BUILD_IF_NEEDED
+            if policy is not IndexPolicy.EXISTING
             else self.plan
         )
         self._called("refresh")

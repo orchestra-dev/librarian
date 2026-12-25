@@ -5,7 +5,7 @@ lazy from std.collections import OrderedMapping
 
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.scip import decode_index, index_meta, scip_edges
-from librarian.shell.infrastructure.index import unwrapped
+from librarian.shell.infrastructure.index.store import unwrapped
 from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
 from tests.support import repo_path, symbol
 

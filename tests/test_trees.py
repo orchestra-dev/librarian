@@ -11,6 +11,7 @@ from librarian.core.hermetic import (
     tree_run,
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
+from librarian.core.resync import IndexPolicy
 from tests import tracked_trees
 from tests.calls import CallLog, call
 from tests.commands import Invocation
@@ -108,6 +109,42 @@ def test_the_analyzer_never_inherits_writes_to_a_previous_copy(
     assert tracked_trees.synced(tree).copied == 0
 
 
+def test_indexing_keeps_only_a_verified_tree_after_a_source_edit(
+    tmp_path: Path,
+) -> None:
+    root = tracked_trees.repo(tmp_path)
+    tree = tracked_trees.tree(root)
+    _ = tracked_trees.synced(tree)
+    before = (tree.root / "pkg/b.py").stat()
+    write_file(root, "a.py", "A = 100\n")
+    with tree.indexing(policy=IndexPolicy.LOCAL) as updated:
+        assert updated == TreeSync(root=tree.root, copied=1, removed=0)
+        assert (tree.root / "a.py").read_text() == "A = 100\n"
+        assert (tree.root / "pkg/b.py").stat().st_ino == before.st_ino
+    _ = (tree.root / "a.py").write_text("A = 999\n")
+    with tree.indexing(policy=IndexPolicy.LOCAL) as rebuilt:
+        assert isinstance(rebuilt, TreeSync)
+        assert (tree.root / "a.py").read_text() == "A = 100\n"
+
+
+def test_indexing_checks_directories_link_targets_and_modes(
+    tmp_path: Path,
+) -> None:
+    tree = tracked_trees.tree(tracked_trees.repo(tmp_path))
+    _ = tracked_trees.synced(tree)
+    (tree.root / "new_provider").mkdir()
+    with tree.indexing(policy=IndexPolicy.LOCAL):
+        assert not (tree.root / "new_provider").exists()
+    (tree.root / "run.sh").chmod(0o644)
+    with tree.indexing(policy=IndexPolicy.LOCAL):
+        assert (tree.root / "run.sh").stat().st_mode & 0o777 == 0o755
+    link = tree.root / "link.py"
+    link.unlink()
+    link.symlink_to("pkg/b.py")
+    with tree.indexing(policy=IndexPolicy.LOCAL):
+        assert link.readlink() == Path("a.py")
+
+
 def test_a_tree_without_an_environment_resolves_no_interpreter(
     tmp_path: Path,
 ) -> None:
@@ -195,3 +232,42 @@ def test_the_fixed_environment_names_every_variable_a_run_sees() -> None:
         PurePosixPath(f"/s/{name}")
         for name in ("home", "tmp", "pycache", "hypothesis")
     )
+
+
+def test_a_directory_cannot_take_the_place_of_an_edited_file(
+    tmp_path: Path,
+) -> None:
+    root = tracked_trees.repo(tmp_path)
+    tree = tracked_trees.tree(root)
+    _ = tracked_trees.synced(tree)
+    target = tree.root / "a.py"
+    target.unlink()
+    target.mkdir()
+    write_file(root, "a.py", "A = 20\n")
+    with tree.indexing(policy=IndexPolicy.LOCAL) as result:
+        assert isinstance(result, TreeSync)
+        assert target.read_text() == "A = 20\n"
+
+
+def test_an_index_tree_redirected_to_a_directory_is_replaced(
+    tmp_path: Path,
+) -> None:
+    tree = tracked_trees.tree(tracked_trees.repo(tmp_path))
+    _ = tracked_trees.synced(tree)
+    redirected = tree.root.rename(tree.path / "external")
+    tree.root.symlink_to(redirected, target_is_directory=True)
+    _ = (redirected / "a.py").write_text("A = 5\n")
+    with tree.indexing(policy=IndexPolicy.LOCAL) as result:
+        assert isinstance(result, TreeSync)
+        assert not tree.root.is_symlink()
+        assert (result.root / "a.py").read_text() == "A = 1\n"
+    assert (redirected / "a.py").read_text() == "A = 5\n"
+
+
+def test_shared_indexing_rebuilds_even_an_unchanged_private_copy(
+    tmp_path: Path,
+) -> None:
+    tree = tracked_trees.tree(tracked_trees.repo(tmp_path))
+    original = tracked_trees.synced(tree)
+    with tree.indexing() as result:
+        assert result == original

@@ -1,21 +1,17 @@
-from contextlib import contextmanager
 from dataclasses import field, replace
 from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
 from pathlib import Path, PurePosixPath
 from re import fullmatch
-from shlex import quote, split
 from sqlite3 import DatabaseError
 from stat import S_ISREG
 from subprocess import SubprocessError
 from sys import executable
-from typing import Final, Protocol, TypedDict, assert_never, final, override
-lazy from collections.abc import Callable, Generator, Iterable, Iterator
+from typing import Final, assert_never, final, override
+lazy from collections.abc import Callable, Iterator
 lazy from sqlite3 import Connection
 
-from pygit2 import Commit, Diff, GitError, init_repository
-from pygit2.enums import ApplyLocation, ResetMode
 from std import blocking
 from std.codec import Json, Utf8
 from std.collections import (
@@ -27,15 +23,7 @@ from std.collections import (
 )
 from std.command import CommandFailed, detached
 from std.effect import effect
-from std.files import (
-    FileKind,
-    ensured_directory,
-    file_kind,
-    read,
-    renamed,
-    unlinked,
-    write,
-)
+from std.files import ensured_directory, read, renamed, unlinked, write
 from std.record import record, stateful
 from std.result import (
     Err,
@@ -48,7 +36,7 @@ from std.result import (
     raised,
     value,
 )
-from std.schema import Malformed, camel, keyed
+from std.schema import Malformed
 
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
@@ -61,49 +49,32 @@ from librarian.core.graph import NO_INDEX
 from librarian.core.incremental import (
     AnalysisEnvironment,
     AnalysisIdentity,
+    ScriptRefresh,
     analysis_identity,
     covers_inputs,
+    index_products,
     known_columns,
     narrowed,
-    refreshed_index,
     revision,
     updated_meta,
 )
 from librarian.core.index_view import IndexState, ordered_files
 from librarian.core.indexers import (
-    CHECKOUT_LINK,
-    ENVIRONMENT_FILE,
     NO_ENVIRONMENT,
-    PYRIGHT_CONFIG,
-    RUST_ANALYZER,
-    RUST_ANALYZER_VERSION,
-    RUST_ARGUMENTS,
-    SCIP_PYTHON,
-    SCIP_PYTHON_TAG,
-    SCIP_TYPESCRIPT,
-    TSCONFIG,
     UNNAMED,
     FailedBuild,
-    JavaScript,
-    Package,
     PythonEnvironment,
-    PythonSearchPath,
     compatible_index,
     dependency_identity,
     dependency_plan,
     indexer_pins,
-    pyright_config,
-    typescript_config,
 )
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
     IndexContents,
-    IndexerPin,
-    IndexFile,
     IndexManifest,
-    IndexMeta,
     IndexUpdate,
     Snapshot,
     decode_index,
@@ -140,38 +111,29 @@ from librarian.shell.index_wire import (
     dependency_bytes,
     dependency_manifest,
 )
+from librarian.shell.infrastructure.index.commands import (
+    ENVIRONMENT,
+    INDEX,
+    PACKAGES,
+    Indexer,
+    ProcessIndexer,
+    staging_for,
+)
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
-    Removal,
     available,
     cache_home,
     ensure_directory,
     ensure_parents,
     read_optional,
-    remove_tree,
     resolved,
-    scratch_directory,
     stat_optional,
     waiting,
 )
-from librarian.shell.infrastructure.shared.processes import (
-    Inherit,
-    Process,
-    ProcessOutput,
-    Start,
-    start_process,
-)
-from librarian.shell.installations import uv_environment
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.version import VERSION
-lazy from librarian.core.indexers import (
-    Build,
-    BuildSources,
-    IndexPlan,
-    InferredTsconfig,
-)
-lazy from librarian.core.keys import Version
+lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
@@ -236,69 +198,13 @@ def _read_document(
     return found
 
 
-@final
-@keyed(camel)
-@record
-class PyrightFile:
-    exclude: FrozenList[str] = FrozenList()
-    python_version: str
-    include: FrozenList[str]
-    extra_paths: FrozenList[PythonSearchPath]
-
-
-@keyed(camel)
-class TsconfigOptions(TypedDict, closed=True):
-    allow_js: bool
-    type_roots: FrozenList[str]
-
-
-@keyed(camel)
-class TsconfigFile(TypedDict, closed=True):
-    compiler_options: TsconfigOptions
-    include: FrozenList[str]
-
-
-type Packages = FrozenList[Package]
-CONFIG: Final = Json(PyrightFile, preserve_type=False)
-TSCONFIG_FILE: Final = Json(TsconfigFile, preserve_type=False)
-ENVIRONMENT: Final = Json(PythonEnvironment, preserve_type=False)
-PACKAGES: Final = Json(Packages, preserve_type=False)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 SOURCE: Final = "source"
-INDEX: Final = "index.scip"
 STAMP_SEPARATOR: Final = ";"
 META_FILE: Final = "index.scip.json"
 STAGING: Final = "index.tmp"
 LOCK: Final = "index.lock"
 DEPENDENCY_CACHE: Final = "librarian/deps"
-INDEXER_CACHE: Final = "librarian/indexers"
-NPM_CACHE: Final = "npm_config_cache"
-SHARED_PINS: Final = FrozenOrderedDict(
-    (str(pin), pin) for pin in (SCIP_PYTHON, SCIP_TYPESCRIPT)
-)
-NPM_BIN: Final = PurePosixPath("node_modules/.bin")
-NPM_INSTALL: Final = (
-    "npm install --no-save --no-audit --no-fund --loglevel=error --prefix"
-)
-SCIP_PYTHON_UPSTREAM: Final = "https://github.com/sourcegraph/scip-python.git"
-SCIP_PYTHON_COMMIT: Final = "3b50a0697bddf623f6d879b53bf66b0656309db3"
-SCIP_PYTHON_REF: Final = f"refs/tags/{SCIP_PYTHON_TAG}"
-PATCHES: Final = "patches"
-SCIP_PYTHON_PATCH_FILE: Final = f"scip-python-{SCIP_PYTHON_TAG}.patch"
-SCIP_PYTHON_SOURCE: Final = "source"
-NPM_DOWNLOADS: Final = ".npm"
-SCIP_PYTHON_WORKSPACES: Final = FrozenList((
-    ".",
-    "packages/pyright-internal",
-    "packages/pyright-scip",
-))
-NPM_CI: Final = "npm ci --ignore-scripts --no-audit --no-fund --loglevel=error"
-WEBPACK: Final = "npx --no-install webpack --mode production"
-SCIP_PYTHON_BUILT: Final = PurePosixPath("packages/pyright-scip")
-SCIP_PYTHON_BUNDLE: Final = FrozenList(("index.js", "dist"))
-SCIP_PYTHON_PACKAGE: Final = PurePosixPath("node_modules/scip-python")
-SCIP_PYTHON_ENTRY: Final = NPM_BIN / "scip-python"
-EXECUTABLE: Final = 0o755
 
 
 @final
@@ -444,454 +350,6 @@ def index_documents(
         snapshot=reader.snapshot,
         read=reader.read,
     )
-
-
-class Indexer(Protocol):
-    def index(
-        self,
-        root: Path,
-        /,
-        *,
-        plan: IndexPlan,
-        output: Path,
-        prepared: PythonEnvironment | None,
-    ) -> None: ...
-
-    def prepare(
-        self,
-        root: Path,
-        /,
-        *,
-        plan: IndexPlan,
-    ) -> PythonEnvironment: ...
-
-    def index_dependency(
-        self,
-        root: Path,
-        /,
-        *,
-        dependency: Dependency,
-        source: Path,
-        environment: PythonEnvironment,
-        output: Path,
-    ) -> None: ...
-
-
-type Install = Callable[[IndexerPin, Path], None]
-
-
-@final
-class RustAnalyzerVersionError(SubprocessError):
-    def __init__(self, version: str) -> None:
-        super().__init__(f"unexpected rust-analyzer version: {version}")
-
-
-def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
-    _ = start_process(
-        Process(
-            arguments=FrozenList(arguments),
-            cwd=cwd,
-            environment=FrozenOrderedDict(((NPM_CACHE, str(downloads)),)),
-            output=ProcessOutput.DIAGNOSTIC,
-        )
-    )
-
-
-def npm_install(spec: IndexerPin, into: Path) -> None:
-    downloads = into / NPM_DOWNLOADS
-    _npm(
-        (*split(NPM_INSTALL), str(into), str(spec)),
-        cwd=into,
-        downloads=downloads,
-    )
-    remove_tree(downloads, mode=Removal.BEST_EFFORT)
-
-
-@final
-class UpstreamError(OSError):
-    @override
-    def __str__(self) -> str:
-        return (
-            f"librarian: cannot build scip-python {SCIP_PYTHON_TAG} as commit"
-            f" {SCIP_PYTHON_COMMIT} of {SCIP_PYTHON_UPSTREAM} with its patch"
-        )
-
-
-def scip_python_patch() -> bytes:
-    patch = Path(__file__).with_name(PATCHES) / SCIP_PYTHON_PATCH_FILE
-    return raised(patch >> read(bytes) > run)
-
-
-def _checked(commit: Commit) -> Commit:
-    if str(commit.id) != SCIP_PYTHON_COMMIT:
-        raise UpstreamError
-    return commit
-
-
-def _patched_source(source: Path) -> None:
-    match _patch_source(source):
-        case Err(error):
-            raise UpstreamError from error
-        case _:
-            pass
-
-
-@catching(GitError)
-def _patch_source(source: Path) -> None:
-    repository = init_repository(str(source))
-    remote = repository.remotes.create(
-        "origin", SCIP_PYTHON_UPSTREAM, f"+{SCIP_PYTHON_REF}:{SCIP_PYTHON_REF}"
-    )
-    _ = remote.fetch(depth=1)
-    commit = _checked(repository.revparse_single(SCIP_PYTHON_REF).peel(Commit))
-    repository.reset(commit.id, ResetMode.HARD)
-    parse_diff = Diff.parse_diff(scip_python_patch())
-    repository.apply(parse_diff, ApplyLocation.WORKDIR)
-
-
-@effect
-async def _bundled(built: Path, *, into: Path) -> Ok[None]:
-    package = into / SCIP_PYTHON_PACKAGE
-    _ = await blocking.call(partial(package.mkdir, parents=True))
-    for part in SCIP_PYTHON_BUNDLE:
-        _ = (built / part).rename(package / part)
-    (package / "index.js").chmod(EXECUTABLE)
-    entry = into / SCIP_PYTHON_ENTRY
-    _ = await blocking.call(partial(entry.parent.mkdir, parents=True))
-    entry.symlink_to(Path("..") / SCIP_PYTHON_PACKAGE.name / "index.js")
-    return Ok(None)
-
-
-def build_scip_python(_spec: IndexerPin, into: Path) -> None:
-    source = into / SCIP_PYTHON_SOURCE
-    downloads = into / NPM_DOWNLOADS
-    _patched_source(source)
-    for part in SCIP_PYTHON_WORKSPACES:
-        _npm(split(NPM_CI), cwd=source / part, downloads=downloads)
-    _npm(split(WEBPACK), cwd=source / SCIP_PYTHON_BUILT, downloads=downloads)
-    value(_bundled(source / SCIP_PYTHON_BUILT, into=into) > run)
-    remove_tree(source, mode=Removal.REQUIRED)
-    remove_tree(downloads, mode=Removal.BEST_EFFORT)
-
-
-BUILDS: Final = FrozenOrderedDict[IndexerPin, Install]((
-    (SCIP_PYTHON, build_scip_python),
-))
-
-
-def pinned_install(spec: IndexerPin, into: Path) -> None:
-    BUILDS.get(spec, npm_install)(spec, into)
-
-
-@contextmanager
-def _staging(target: Path) -> Generator[Path]:
-    with scratch_directory(
-        prefix=f".{target.name}-", inside=target.parent
-    ) as staging:
-        yield staging
-
-
-def _published(staging: Path, target: Path) -> None:
-    match renamed(staging, to=target) > run:
-        case Err(error) if (target >> file_kind > run) != Ok(
-            FileKind.DIRECTORY
-        ):
-            raise error
-        case _:
-            return
-
-
-@final
-@stateful
-class SharedInstalls:
-    path: Path
-    install: Install = pinned_install
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, SharedInstalls)
-            and self.path == other.path
-            and self.install == other.install
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash((self.path, self.install))
-
-    def directory(self, spec: IndexerPin) -> Path:
-        return self.path / PurePosixPath(spec.name).name / spec.version
-
-    def tool(self, spec: IndexerPin) -> Path:
-        name = PurePosixPath(spec.name).name
-        target = self.directory(spec)
-        if (target >> file_kind > run) != Ok(FileKind.DIRECTORY):
-            ensure_parents(target.parent)
-            with _staging(target) as staging:
-                self.install(spec, staging)
-                _published(staging, target)
-        return target / NPM_BIN / name
-
-
-@final
-@record
-class Target:
-    source: Path
-    project: str
-    version: str
-
-
-@final
-@stateful
-class ProcessIndexer:
-    installs: SharedInstalls
-    workdir: Path
-    version: Version
-    environment: FrozenOrderedDict[str, str]
-    start: Start = start_process
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, ProcessIndexer)
-            and self.installs == other.installs
-            and self.workdir == other.workdir
-            and self.version == other.version
-            and self.environment == other.environment
-            and self.start == other.start
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash((
-            self.installs,
-            self.workdir,
-            self.version,
-            self.environment,
-            self.start,
-        ))
-
-    @classmethod
-    def beside(
-        cls,
-        database: Path,
-        *,
-        installs: Path,
-        venv: Path,
-    ) -> ProcessIndexer:
-        return cls(
-            installs=SharedInstalls(path=installs),
-            workdir=database.with_name("scip-python"),
-            version=VERSION,
-            environment=uv_environment(venv),
-        )
-
-    def _resolved(self, arguments: OrderedSequence[str]) -> FrozenList[str]:
-        match arguments:
-            case ["npx", "--yes", spec, *rest] | [spec, *rest] if (
-                pin := SHARED_PINS.get(spec)
-            ) is not None:
-                return FrozenList((str(self.installs.tool(pin)), *rest))
-            case [first, *rest]:
-                return FrozenList((first, *self._resolved(FrozenList(rest))))
-            case _:
-                return FrozenList()
-
-    def _started(
-        self,
-        command: str,
-        *,
-        root: Path,
-        output: ProcessOutput,
-    ) -> str:
-        items_split = FrozenList(split(command))
-        arguments = self._resolved(items_split)
-        program, *_ = arguments
-        return self.start(
-            Process(
-                arguments=arguments,
-                cwd=root,
-                environment=self.environment,
-                output=output,
-                inherit=Inherit.TOOLCHAIN
-                if program == "uv"
-                else Inherit.CALLER,
-            )
-        )
-
-    def _run(
-        self,
-        command: str,
-        *,
-        root: Path,
-        target: Target,
-        part: Path,
-    ) -> Path:
-        if FrozenList(split(command)) == RUST_ARGUMENTS:
-            version = self._started(
-                RUST_ANALYZER_VERSION, root=root, output=ProcessOutput.CAPTURE
-            ).strip()
-            if version != f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}":
-                raise RustAnalyzerVersionError(version)
-        text_resolve = str(self.workdir.resolve())
-        output = quote(str(part))
-        formatted = command.format(
-            project=quote(target.project),
-            version=quote(target.version),
-            output=output,
-            workdir=quote(text_resolve),
-        )
-        _ = self._started(
-            formatted,
-            root=root,
-            output=ProcessOutput.DIAGNOSTIC,
-        )
-        return part
-
-    def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
-        for command in plan.setup:
-            _ = self._started(
-                command, root=root, output=ProcessOutput.DIAGNOSTIC
-            )
-        return self._environment(plan.environment, root=root)
-
-    def _environment(
-        self,
-        command: str | None,
-        *,
-        root: Path,
-    ) -> PythonEnvironment:
-        match command:
-            case None:
-                return NO_ENVIRONMENT
-            case _:
-                text = self._started(
-                    command, root=root, output=ProcessOutput.CAPTURE
-                )
-                return raised(ENVIRONMENT.parse(text))
-
-    def _configure(
-        self,
-        plan: IndexPlan,
-        *,
-        source: Path,
-        environment: PythonEnvironment,
-    ) -> None:
-        checkout = resolved(source)
-        link = self.workdir / CHECKOUT_LINK
-        ensure_directory(self.workdir)
-        link.unlink(missing_ok=True)
-        link.symlink_to(checkout, target_is_directory=True)
-        config = pyright_config(
-            PurePosixPath(checkout),
-            search_paths=environment.paths,
-            roots=plan.python_roots,
-            files=plan.python_files,
-        )
-        _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
-            raised(
-                CONFIG.render(
-                    PyrightFile(
-                        python_version=config.python_version,
-                        include=config.include,
-                        exclude=FrozenList((
-                            "**/__pycache__",
-                            "**/node_modules",
-                        ))
-                        if plan.python_files
-                        else FrozenList(),
-                        extra_paths=config.extra_paths,
-                    )
-                )
-            ).encode()
-        )
-        _ = (self.workdir / ENVIRONMENT_FILE).write_bytes(
-            raised(PACKAGES.render(environment.packages)).encode()
-        )
-
-    def _tsconfig(self, inferred: InferredTsconfig, *, root: Path) -> None:
-        pure_posix_path = PurePosixPath(resolved(root))
-        config = typescript_config(pure_posix_path, inferred=inferred)
-        _ = (self.workdir / TSCONFIG).write_bytes(
-            raised(
-                TSCONFIG_FILE.render(
-                    TsconfigFile(
-                        compiler_options=TsconfigOptions(
-                            allow_js=config.compiler_options.allow_js
-                            is JavaScript.ALLOWED,
-                            type_roots=config.compiler_options.type_roots,
-                        ),
-                        include=config.include,
-                    )
-                )
-            ).encode()
-        )
-
-    def index_target(
-        self,
-        root: Path,
-        *,
-        plan: IndexPlan,
-        target: Target,
-        output: Path,
-        prepared: PythonEnvironment | None = None,
-    ) -> None:
-        environment = prepared or self.prepare(root, plan=plan)
-        self._configure(plan, source=target.source, environment=environment)
-        if plan.tsconfig is not None:
-            self._tsconfig(plan.tsconfig, root=root)
-        parts = FrozenList(
-            self._run(
-                command,
-                root=root,
-                target=target,
-                part=output.with_name(f"{output.name}.part{number}"),
-            )
-            for number, command in enumerate(plan.commands)
-        )
-        data = b"".join(part.read_bytes() for part in parts)
-        raised(data >> write(bytes) >> output > run)
-        for part in parts:
-            part.unlink()
-
-    def index(
-        self,
-        root: Path,
-        *,
-        plan: IndexPlan,
-        output: Path,
-        prepared: PythonEnvironment | None = None,
-    ) -> None:
-        self.index_target(
-            root,
-            plan=plan,
-            prepared=prepared,
-            target=Target(
-                source=root, project=plan.project, version=self.version
-            ),
-            output=output,
-        )
-
-    def index_dependency(
-        self,
-        root: Path,
-        *,
-        dependency: Dependency,
-        source: Path,
-        environment: PythonEnvironment,
-        output: Path,
-    ) -> None:
-        replace(self, workdir=output.parent).index_target(
-            root,
-            plan=dependency_plan(dependency.name),
-            prepared=environment,
-            target=Target(
-                source=source,
-                project=dependency.name,
-                version=dependency.version,
-            ),
-            output=output,
-        )
 
 
 @lru_cache(maxsize=128)
@@ -1178,10 +636,6 @@ def dependency_cache(environment: EnvironmentVariables) -> Path:
     return cache_home(environment) / DEPENDENCY_CACHE
 
 
-def indexer_cache(environment: EnvironmentVariables) -> Path:
-    return cache_home(environment) / INDEXER_CACHE
-
-
 def _mounted_sources(
     dependency: Dependency,
     *,
@@ -1289,7 +743,7 @@ class DependencyIndexes:
     ) -> bool:
         dependency = indexed.dependency
         entry = self._entry(indexed)
-        with _staging(entry) as work:
+        with staging_for(entry) as work:
             source = work / SOURCE
             raised(_stage_sources(source, sources=sources) > run)
             staging = work / STAGING
@@ -1394,6 +848,13 @@ async def _stage_sources(
 
 
 @final
+@record
+class _Product:
+    data: bytes
+    meta: IndexUpdate
+
+
+@final
 @stateful
 class _Job:
     root: Path
@@ -1404,15 +865,27 @@ class _Job:
     identity: AnalysisIdentity
     prepared: PythonEnvironment | None
 
-    def _output(self, plan: IndexPlan, *, staging: Path) -> bytes | None:
-        attempted = (
-            catching(OSError, SubprocessError)(self.indexer.index)(
-                self.root, plan=plan, output=staging, prepared=self.prepared
-            )
-            if plan.commands
-            else (b"" >> write(bytes) >> staging > run)
+    def _output(
+        self,
+        plan: IndexPlan,
+        *,
+        staging: Path,
+    ) -> FrozenList[bytes] | None:
+        if not plan.commands:
+            return FrozenList()
+        attempted = catching(OSError, SubprocessError)(self.indexer.index)(
+            self.root, plan=plan, output=staging, prepared=self.prepared
         )
-        return read_optional(staging) if isinstance(attempted, Ok) else None
+        return attempted.value if isinstance(attempted, Ok) else None
+
+    def intact(self) -> bool:
+        match self.indexer:
+            case ProcessIndexer(projection=projection) if (
+                projection is not None
+            ):
+                return projection.intact()
+            case _:
+                return True
 
     def compatible(self, analysis: Analysis) -> bool:
         recorded = analysis.stored.meta
@@ -1445,49 +918,71 @@ class _Job:
                 return found
         return None
 
-    def incremental(
+    def analyzed(
         self,
-        analysis: Analysis,
+        previous: Analysis | None,
         *,
         staging: Path,
-    ) -> IndexMeta[IndexFile] | None:
-        if not self.compatible(analysis):
-            return None
-        recorded = analysis.stored.meta
-        plan = narrowed(self.plan, taken=self.taken, recorded=recorded)
-        if plan is None:
-            return None
-        patch = self._output(plan, staging=staging.with_suffix(".partial"))
-        if patch is None:
-            return None
-        data = refreshed_index(
-            analysis.data,
-            output=patch,
-            files=plan.python_files,
+    ) -> _Product | None:
+        if previous is None or not self.compatible(previous):
+            return self.complete(staging)
+        recorded = previous.stored.meta
+        update = narrowed(
+            self.plan,
             taken=self.taken,
+            recorded=recorded,
+            identity=self.identity,
+            data=previous.data,
         )
-        if data is None:
-            return None
-        match data >> write(bytes) >> staging > run:
-            case Err():
+        if update is None:
+            return self.complete(staging)
+        match self._output(
+            update.plan, staging=staging.with_suffix(".partial")
+        ):
+            case [patch]:
+                outputs = update.apply(patch, taken=self.taken)
+            case _:
                 return None
+        match outputs, update:
+            case None, ScriptRefresh():
+                return self.complete(staging, script=patch)
+            case None, _:
+                return self.complete(staging)
             case _:
                 pass
-        return updated_meta(
-            recorded, taken=self.taken, data=data, files=plan.python_files
+        data = b"".join(outputs)
+        return _Product(
+            data=data,
+            meta=updated_meta(
+                recorded,
+                taken=self.taken,
+                data=data,
+                update=update,
+                outputs=outputs,
+            ),
         )
 
-    def complete(self, staging: Path) -> IndexMeta | None:
+    def complete(
+        self,
+        staging: Path,
+        *,
+        script: bytes | None = None,
+    ) -> _Product | None:
         plan = self.plan
-        data = self._output(plan, staging=staging)
-        if data is None:
+        selected = (
+            replace(plan, commands=plan.commands[:1], tsconfig=None)
+            if script is not None
+            else plan
+        )
+        fresh = self._output(selected, staging=staging)
+        if fresh is None:
             return None
-        match decoded := decode_index(data):
-            case Err():
-                return None
-            case _:
-                pass
-        indexed = FrozenOrderedSet(indexable(decoded.value))
+        outputs = FrozenList((*fresh, script)) if script is not None else fresh
+        products = index_products(outputs, plan=plan, identity=self.identity)
+        if products is None:
+            return None
+        data = b"".join(outputs)
+        indexed = FrozenOrderedSet(indexable(products.documents))
         meta = index_meta(
             self.taken.commit,
             commands=plan.commands,
@@ -1498,17 +993,21 @@ class _Job:
             ),
             data=data,
         )
-        if not known_columns(decoded.value, meta=meta):
+        if not known_columns(products.documents, meta=meta):
             return None
-        new_syntax_errors = FrozenList(syntax_errors(decoded.value))
-        return replace(
+        errors = FrozenList(syntax_errors(products.documents))
+        recorded = replace(
             meta,
-            syntax_errors=new_syntax_errors,
+            syntax_errors=errors,
             indexers=indexer_pins(plan.commands),
             revision=revision(
-                taken=self.taken, plan=plan, context=self.identity.context
+                taken=self.taken,
+                plan=plan,
+                identity=self.identity,
+                products=products,
             ),
         )
+        return _Product(data=data, meta=recorded)
 
 
 @final
@@ -1560,16 +1059,28 @@ class _IndexBuild:
         )
         if len(mounted) != len(taken.dependencies):
             return None
+        match indexer:
+            case ProcessIndexer():
+                prepared = indexer.scoped(
+                    root, plan=plan, taken=taken, environment=environment
+                )
+                version = prepared.version
+                projection = prepared.projection
+            case _:
+                prepared = indexer
+                version = VERSION
+                projection = None
         identity = analysis_identity(
             plan,
             taken=taken,
             environment=AnalysisEnvironment(
                 location=str(root),
-                version=indexer.version
-                if isinstance(indexer, ProcessIndexer)
-                else VERSION,
+                version=version,
                 python=raised(ENVIRONMENT.render(environment)).encode(),
                 mounted=dependency_manifest(mounted),
+                projection=projection.digest
+                if projection is not None
+                else None,
             ),
         )
         return (
@@ -1577,7 +1088,7 @@ class _IndexBuild:
                 root=root,
                 plan=plan,
                 taken=taken,
-                indexer=indexer,
+                indexer=prepared,
                 mounted=mounted,
                 identity=identity,
                 prepared=environment if plan.environment is not None else None,
@@ -1604,26 +1115,27 @@ class _IndexBuild:
             case _:
                 return self.owner.store.failure(failed)
         if retained := job.retained(self.owner.store):
+            if not job.intact():
+                return self.owner.store.failure(failed)
             self.owner.store.select(retained.entry, commit=taken.commit)
             return retained.stored.meta
         return self._indexed(job) or self.owner.store.failure(failed)
 
     def _indexed(self, job: _Job) -> IndexManifest | None:
-        with _staging(self.owner.store.path) as work:
+        with staging_for(self.owner.store.path) as work:
             staging = work / STAGING
-            previous = self.owner.store.current()
-            updated = (
-                job.incremental(previous, staging=staging)
-                if previous is not None
-                else None
-            )
-            meta = updated or job.complete(staging)
-            if meta is None:
+            product = job.analyzed(self.owner.store.current(), staging=staging)
+            if product is None or not job.intact():
                 return None
+            match product.data >> write(bytes) >> staging > run:
+                case Err():
+                    return None
+                case _:
+                    pass
             published = catching(OSError)(self.owner.store.publish)(
                 staging,
                 identity=job.identity.exact,
-                meta=meta,
+                meta=product.meta,
                 dependencies=job.mounted,
             )
             return published.value if isinstance(published, Ok) else None

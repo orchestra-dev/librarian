@@ -323,6 +323,25 @@ def test_namespaces_reject_ambiguous_paths_and_writable_overlays() -> None:
     assert replace(linked, executable=source).prefix() is None
 
 
+def test_writable_output_is_independent_of_the_read_only_tree() -> None:
+    directory = PurePosixPath("/work")
+    source = PurePosixPath("/source")
+    layout = Namespace(
+        directory=directory, readonly=FrozenOrderedDict(((directory, source),))
+    )
+    assert replace(layout, scratch_source=source).prefix() is None
+    output = Scratch.within(PurePosixPath("/output"))
+    outside = PurePosixPath("../outside")
+    assert (
+        replace(layout, scratch=output, scratch_source=outside).prefix() is None
+    )
+    scratch = PurePosixPath("/private")
+    placed = replace(layout, scratch=output, scratch_source=scratch)
+    prefix = placed.prefix()
+    assert prefix is not None
+    assert "--bind /private /output" in " ".join(prefix)
+
+
 def test_unavailable_namespaces_leave_a_fixed_tree_run_without_reuse(
     tmp_path: Path,
 ) -> None:

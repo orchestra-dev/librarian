@@ -225,7 +225,12 @@ class _Checkpoint:
 
 @final
 class CommandGraph:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> None:
+        self.policy = policy
         self._latest: _Checkpoint | None = None
 
     def previous(
@@ -449,7 +454,9 @@ class Keys(VerificationPlans):
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
         with application.verification(
-            policy=IndexPolicy.BUILD_IF_NEEDED
+            policy=command.policy
+            if command is not None
+            else IndexPolicy.BUILD_IF_NEEDED
         ) as current:
             synced = current.synced
             prior = (

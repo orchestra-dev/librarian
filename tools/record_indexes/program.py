@@ -8,15 +8,15 @@ from pygit2 import Signature, init_repository
 from std.codec.protobuf import fields
 from std.collections import FrozenList, OrderedMapping
 from std.effect import effect
-from std.files import ensured_directory, read, write
+from std.files import ensured_directory, write
 from std.result import Ok, raised, value
 
 from librarian.core.scip import LENGTH_DELIMITED, IndexerPin
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.commands import (
     ProcessIndexer,
     indexer_cache,
-    unwrapped,
 )
+from librarian.shell.infrastructure.index.store import unwrapped
 from librarian.shell.infrastructure.shared.files import scratch_directory
 from librarian.shell.runtime import run
 from tools.recordings import (
@@ -93,12 +93,12 @@ def _record(repo: Path, *, scratch: Path) -> None:
     _committed(root)
     chosen = recording_plan(sources, project=repo.name)
     output = scratch / "index.scip"
-    ProcessIndexer.beside(
+    outputs = ProcessIndexer.beside(
         scratch / "graph.db",
         installs=indexer_cache(environ),
         venv=scratch / "venv",
     ).index(root, plan=chosen, output=output)
-    index = raised(output >> read(bytes) > run)
+    index = b"".join(outputs)
     indexers = FrozenList(_tools(index))
     if not chosen.commands or len(chosen.commands) != len(indexers):
         raise IncompleteRecordingError(repo.name)

@@ -19,7 +19,7 @@ from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.scip import decode_index, index_meta, indexable
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
-from librarian.shell.infrastructure.index import IndexFiles, unwrapped
+from librarian.shell.infrastructure.index.store import IndexFiles, unwrapped
 from librarian.shell.interfaces.rebuild.command import main
 from tests.calls import CallLog
 from tests.fakes import configured
@@ -27,7 +27,8 @@ from tests.indexer import EMPTY_INDEX
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import TESTS, stage
 lazy from librarian.core.symbols import SymbolId
-lazy from librarian.shell.infrastructure.index import Detached, Indexer
+lazy from librarian.shell.infrastructure.index.commands import Indexer
+lazy from librarian.shell.infrastructure.index.store import Detached
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 NO_COMMANDS: Final = FrozenList[str]()

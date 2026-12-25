@@ -1,12 +1,13 @@
 from contextlib import contextmanager
 from dataclasses import replace
+from enum import Enum
 from functools import partial
 from importlib.resources import as_file, files
 from os import fspath
 from pathlib import Path, PurePosixPath
 from shlex import split
 from shutil import copyfile
-from stat import S_ISLNK, S_ISREG, S_IXUSR
+from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
 from subprocess import CalledProcessError, SubprocessError
 from typing import Final, Never, assert_never, final
 lazy from collections.abc import Generator, Iterable, Iterator
@@ -53,13 +54,16 @@ from librarian.core.indexers import (
     UV_SYNC,
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
+from librarian.core.resync import IndexPolicy
 from librarian.core.tree import DEPENDENCIES, InvalidPath, parse_paths
 from librarian.shell.environment import ProjectLock
 from librarian.shell.file_reads import (
+    FILE_LSTAT,
     file_stamp,
     glob_paths,
     lstat_all,
     stat_all,
+    tree_modes,
 )
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
@@ -278,6 +282,31 @@ def _matches(root: Path, *, snapshot: Snapshot) -> bool:
     )
 
 
+def _complete(root: Path, *, known: OrderedMapping[str, str]) -> bool:
+    match FILE_LSTAT(root):
+        case Ok(found) if S_ISDIR(found.st_mode):
+            pass
+        case _:
+            return False
+    parents = FrozenOrderedSet(
+        str(folder)
+        for name in known
+        for folder in PurePosixPath(name).parents[:-1]
+    )
+    match tree_modes(root) > run:
+        case Ok(listed):
+            return (
+                len(listed) == len(parents) + len(known)
+                and all(S_ISDIR(listed.get(name, 0)) for name in parents)
+                and all(
+                    (mode := listed.get(name)) is not None and not S_ISDIR(mode)
+                    for name in known
+                )
+            )
+        case _:
+            return False
+
+
 @effect.catching(OSError)
 async def _link(python: Path) -> Path:
     return value(await blocking.call(python.readlink))
@@ -377,6 +406,12 @@ def _executed(
             return EnvironmentFailed(command=PYTEST)
 
 
+class ProjectionMode(Enum):
+    REBUILD = "rebuild"
+    VERIFY = "verify"
+    UPDATE = "update"
+
+
 @final
 @stateful
 class _Projection:
@@ -388,12 +423,39 @@ class _Projection:
 
     def known(self) -> OrderedMapping[str, str]:
         match self._manifest >> read(MANIFEST) > run:
-            case Ok(placed):
+            case Ok(placed) if not isinstance(
+                parse_paths(str(each.path) for each in placed), InvalidPath
+            ):
                 return FrozenOrderedDict(
                     (str(each.path), each.stamp) for each in placed
                 )
             case _:
                 return FrozenOrderedDict()
+
+    def verified(
+        self,
+        current: OrderedMapping[str, stat_result],
+    ) -> OrderedMapping[str, str]:
+        known = self.known()
+        if not known or not _complete(self.owner.root, known=known):
+            return FrozenOrderedDict()
+        paths = parse_paths(
+            name
+            for name, found in current.items()
+            if known.get(name) == file_stamp(found)
+        )
+        match paths:
+            case InvalidPath():
+                return FrozenOrderedDict()
+            case _:
+                pass
+        projected = tracked_digests(self.owner.root, paths)
+        workdir = Path(self.owner.repository.workdir)
+        if len(projected) != len(paths) or projected != tracked_digests(
+            workdir, paths
+        ):
+            return FrozenOrderedDict()
+        return known
 
     def _recorded(self, placed: OrderedMapping[str, str]) -> None:
         entries = FrozenList(
@@ -435,16 +497,47 @@ class _Projection:
             else None
         )
 
+    def _previous(
+        self,
+        current: OrderedMapping[str, stat_result],
+        *,
+        mode: ProjectionMode,
+    ) -> OrderedMapping[str, str]:
+        match mode:
+            case ProjectionMode.REBUILD:
+                known = FrozenOrderedDict[str, str]()
+            case ProjectionMode.VERIFY:
+                known = self.verified(current)
+            case ProjectionMode.UPDATE:
+                known = self.known()
+            case _:
+                assert_never(mode)
+        return known
+
+    def _reset(self) -> None:
+        match found_root := FILE_LSTAT(self.owner.root):
+            case Ok(found) if not S_ISDIR(found.st_mode):
+                value(_discard(self.owner.root) > run)
+            case Ok():
+                remove_tree(self.owner.root, mode=Removal.REQUIRED)
+            case Err(FileNotFoundError()):
+                pass
+            case Err(error):
+                raise error
+            case _:
+                assert_never(found_root)
+
     def synced(
         self,
         snapshot: Snapshot | None,
         *,
-        known: OrderedMapping[str, str],
+        mode: ProjectionMode,
     ) -> TreeSync | EnvironmentFailed:
-        if not known:
-            remove_tree(self.owner.root, mode=Removal.BEST_EFFORT)
-        ensure_directory(self.owner.root)
         current = self._current()
+        known = self._previous(current, mode=mode)
+        if not known:
+            self._reset()
+        ensure_directory(self.owner.root)
         gone = FrozenList(path for path in known if path not in current)
         if gone:
             value(_removed(self.owner.root, path_names=gone) > run)
@@ -669,13 +762,22 @@ class TrackedTree:
     def synced(self) -> TreeSync | EnvironmentFailed:
         self._ensure_state()
         with waiting(self.path / "tree.lock"):
-            return self._projection.synced(None, known=self._projection.known())
+            return self._projection.synced(None, mode=ProjectionMode.UPDATE)
 
     @contextmanager
-    def indexing(self) -> Generator[TreeSync | EnvironmentFailed]:
+    def indexing(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> Generator[TreeSync | EnvironmentFailed]:
         self._ensure_state()
         with waiting(self.path / "tree.lock"):
-            yield self._projection.synced(None, known=FrozenOrderedDict())
+            mode = (
+                ProjectionMode.VERIFY
+                if policy is IndexPolicy.LOCAL
+                else ProjectionMode.REBUILD
+            )
+            yield self._projection.synced(None, mode=mode)
 
     @contextmanager
     def _private(self, inputs: bytes | None) -> Generator[TrackedTree]:
@@ -724,7 +826,7 @@ class TrackedTree:
         scratch: Scratch,
     ) -> TreeRun | Unrunnable:
         match ready := self._projection.synced(
-            snapshot, known=FrozenOrderedDict()
+            snapshot, mode=ProjectionMode.REBUILD
         ):
             case TreeSync():
                 pass

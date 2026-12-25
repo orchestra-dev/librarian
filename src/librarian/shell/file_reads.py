@@ -1,13 +1,14 @@
 from functools import partial
 from hashlib import file_digest
 from pathlib import Path
+from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import Final, Never
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict
-from std.result import Err, Ok, Result, catching, value
+from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedMapping
 
 from librarian.shell.runtime import run
@@ -97,6 +98,32 @@ def lstat_all(
     path_names: Iterable[str],
 ) -> OrderedMapping[str, stat_result]:
     return read_values(root, path_names, reader=FILE_LSTAT)
+
+
+def _unreadable(error: OSError) -> Never:
+    raise error
+
+
+@effect.catching(OSError)
+async def tree_modes(root: Path) -> FrozenOrderedDict[str, int]:
+    walk = root.walk
+
+    def entries() -> Iterator[tuple[str, int]]:
+        for folder, directories, names in walk(on_error=_unreadable):
+            for name in (*directories, *names):
+                path = folder / name
+                found = raised(FILE_LSTAT(path))
+                if not S_ISDIR(found.st_mode) and (
+                    not (S_ISREG(found.st_mode) or S_ISLNK(found.st_mode))
+                    or found.st_nlink != 1
+                ):
+                    raise OSError(path)
+                yield path.relative_to(root).as_posix(), found.st_mode
+
+    def inspect() -> FrozenOrderedDict[str, int]:
+        return FrozenOrderedDict(entries())
+
+    return value(await blocking.call(inspect))
 
 
 def _missing(path: Path) -> bool:
