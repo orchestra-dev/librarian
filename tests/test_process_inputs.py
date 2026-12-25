@@ -20,7 +20,9 @@ from librarian.core.verification import LocalCheck
 from librarian.shell.process_inputs import (
     ExecutablePath,
     InputTree,
+    PreparedInputs,
     ProcessInputs,
+    process_group,
     process_inputs,
     process_store,
 )
@@ -77,6 +79,15 @@ def evidence(process: ProcessInputs) -> ProcessEvidence:
     return result.evidence
 
 
+def projected(staged: PreparedInputs, name: PurePosixPath) -> Path:
+    assert staged.namespace is not None
+    return next(
+        Path(target) / name.relative_to(guest)
+        for guest, target in staged.namespace.readonly.items()
+        if name.is_relative_to(guest)
+    )
+
+
 def test_snapshot_and_recheck_name_the_same_inputs_without_host_paths(
     tmp_path: Path,
     process: ProcessInputs,
@@ -93,9 +104,9 @@ def test_snapshot_and_recheck_name_the_same_inputs_without_host_paths(
     assert len(before.files) == 4
     assert staged.namespace.readonly.keys() == process.readonly.keys()
     for name, file in before.files.items():
-        projected = folder / name.relative_to("/")
-        assert content_digest(projected.read_bytes()) == file.content
-        assert bool(projected.stat().st_mode & 0o111) == (
+        copy = projected(staged, name)
+        assert content_digest(copy.read_bytes()) == file.content
+        assert bool(copy.stat().st_mode & 0o111) == (
             file.mode is Mode.EXECUTABLE
         )
 
@@ -105,14 +116,15 @@ def test_the_child_sees_private_bytes_after_the_originals_change(
     process: ProcessInputs,
 ) -> None:
     folder = tmp_path / "private"
-    assert raised(process_inputs(process, folder=folder) > run) is not None
+    snapshot = raised(process_inputs(process, folder=folder) > run)
+    assert snapshot is not None
     _ = (tmp_path / "check").write_bytes(b"changed")
     _ = (tmp_path / "native.so").write_bytes(b"replaced")
     _ = (tmp_path / SUBJECT).write_bytes(b"editing")
-    assert (folder / "work" / SUBJECT).read_bytes() == SOURCE
-    assert (folder / "tools/check").read_bytes() == b"tool"
-    assert (folder / "lib/native.so").read_bytes() == b"loader"
-    assert not (folder / "work/packages").exists()
+    assert projected(snapshot, WORK / SUBJECT).read_bytes() == SOURCE
+    assert projected(snapshot, PROGRAM).read_bytes() == b"tool"
+    assert projected(snapshot, LIBRARY).read_bytes() == b"loader"
+    assert not projected(snapshot, WORK / "packages").exists()
     assert raised(process_inputs(process) > run) is None
 
 
@@ -145,15 +157,71 @@ def test_staging_is_exclusive_and_rechecks_even_undeclared_files(
     assert found.command() is not None
     assert raised(found.intact() > run)
     assert isinstance(process_inputs(process, folder=folder) > run, Err)
-    extra = folder / "work/new.ts"
+    extra = projected(found, WORK / "new.ts")
     _ = extra.write_text("injected")
     assert not raised(found.intact() > run)
     extra.unlink()
     assert raised(found.intact() > run)
-    binary = folder / "tools/check"
+    binary = projected(found, PROGRAM)
     binary.chmod(0o700)
     _ = binary.write_bytes(b"edit")
     assert not raised(found.intact() > run)
+
+
+def test_a_group_shares_the_tool_but_keeps_distinct_selections_private(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    root = InputTree(root=tmp_path)
+    empty = replace(
+        process, readonly=process.readonly | FrozenOrderedDict(((WORK, root),))
+    )
+    commands = FrozenOrderedDict[str, ProcessInputs]((
+        ("scan", process),
+        ("items", empty),
+    ))
+    group = raised(process_group(commands, folder=tmp_path / "private") > run)
+    assert group is not None
+    scan, items = group.members.values()
+    assert projected(scan, PROGRAM) == projected(items, PROGRAM)
+    assert projected(scan, LIBRARY) == projected(items, LIBRARY)
+    assert projected(scan, WORK / SUBJECT).is_file()
+    assert not projected(items, WORK / SUBJECT).exists()
+    assert scan.evidence == evidence(process)
+    assert items.evidence == evidence(empty)
+    assert raised(group.intact() > run)
+    _ = (tmp_path / "check").write_bytes(b"edit")
+    fresh = raised(process_group(commands) > run)
+    assert fresh is not None
+    assert FrozenList(fresh.evidence()) != FrozenList(group.evidence())
+    assert raised(group.intact() > run)
+    projected(items, PROGRAM).unlink()
+    assert not raised(group.intact() > run)
+
+
+def test_staging_cannot_become_a_dependency_of_its_own_scan(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    folder = tmp_path / "packages/first/private"
+    before = evidence(process)
+    assert raised(process_inputs(process, folder=folder) > run) is None
+    assert not folder.exists()
+    assert evidence(process) == before
+
+
+def test_no_process_in_a_group_can_see_an_invalid_mount(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    outside = replace(process, directory=PurePosixPath("/../escape"))
+    commands = FrozenOrderedDict[str, ProcessInputs]((
+        ("good", process),
+        ("bad", outside),
+    ))
+    folder = tmp_path / "private"
+    assert raised(process_group(commands, folder=folder) > run) is None
+    assert not folder.exists()
 
 
 def test_special_files_and_dangling_links_prevent_a_proof(
