@@ -23,11 +23,15 @@ from librarian.shell.file_reads import (
     file_stamp,
 )
 from librarian.shell.infrastructure.shared.files import resolved
-from librarian.shell.process_inputs import InputTree, input_snapshot
+from librarian.shell.process_inputs import (
+    InputTree,
+    input_snapshot,
+    process_store,
+)
 from librarian.shell.runtime import run
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.process_inputs import FileQueries, ProcessEvidence
-lazy from librarian.core.verification import LocalBinding
+lazy from librarian.core.verification import LocalBinding, LocalCheck
 lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.infrastructure.notes.process_inputs import (
     ProcessStore,
@@ -172,13 +176,37 @@ class ExternalCall:
             and self.confirmed(result.queries)
         )
 
-    def prior(
+    def local(
         self,
-        store: ProcessStore,
-    ) -> tuple[ExternalResult, LocalBinding] | None:
-        match store.external():
-            case (result, binding) if self.matches(result):
+        root: Path,
+        *,
+        check: LocalCheck | None,
+    ) -> LocalExternal | None:
+        store = process_store(root, check=check)
+        return (
+            LocalExternal(call=self, store=store) if store is not None else None
+        )
+
+
+@final
+@record
+class LocalExternal:
+    call: ExternalCall
+    store: ProcessStore
+
+    def prior(self) -> tuple[ExternalResult, LocalBinding] | None:
+        match self.store.external():
+            case (result, binding) if self.call.matches(result):
                 return result, binding
+            case _:
+                return None
+
+    def record(self, result: ExternalResult) -> LocalBinding | None:
+        if not self.call.matches(result):
+            return None
+        match self.store.save(FrozenList((result,))):
+            case Ok(binding):
+                return binding
             case _:
                 return None
 

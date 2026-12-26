@@ -3,6 +3,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
+from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
 
@@ -13,6 +14,7 @@ from librarian.core.process_inputs import (
     FileQueries,
     ProcessEvidence,
 )
+from librarian.core.verification import LocalCheck
 from librarian.shell.external import ExternalAdapter, ExternalCall
 
 TOOL: Final = PurePosixPath("/compiler")
@@ -79,6 +81,27 @@ def test_client_and_policy_changes_require_execution(
     assert not prepared(tmp_path, policy="relaxed").matches(clean)
     _ = (tmp_path / "adapter").write_bytes(b"v2")
     assert not prepared(tmp_path).matches(clean)
+
+
+def test_a_checkout_only_records_complete_matching_proofs(
+    tmp_path: Path,
+    clean: ExternalResult,
+) -> None:
+    check = LocalCheck("types")
+    _ = init_repository(tmp_path)
+    call = prepared(tmp_path)
+    assert call.local(tmp_path, check=None) is None
+    local = call.local(tmp_path, check=check)
+    assert local is not None
+    assert local.prior() is None
+    binding = local.record(clean)
+    assert binding is not None
+    assert local.prior() == (clean, binding)
+    assert local.record(replace(clean, outcome=CallOutcome.FINDINGS)) is None
+    assert local.prior() == (clean, binding)
+    _ = (tmp_path / "config").write_bytes(b"different")
+    assert local.record(clean) is None
+    assert local.prior() is None
 
 
 def test_a_clean_result_only_depends_on_the_answers_the_tool_observed(
