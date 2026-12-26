@@ -9,7 +9,6 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import Err, Ok, collected
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
-lazy from tree_sitter import Node
 
 from librarian.core.columns import PositionEncoding, columns
 from librarian.core.digests import (
@@ -36,13 +35,14 @@ from librarian.core.indexers import (
     indexer_pins,
 )
 from librarian.core.keys import index_behind
-from librarian.core.languages import PYTHON, parse, preorder
+from librarian.core.python_index import python_input
 from librarian.core.scip import (
     EncodedDocument,
     IndexCoverage,
     IndexMeta,
     IndexOutput,
     IndexRevision,
+    PythonIndexInput,
     ScipPath,
     decode_index,
     document,
@@ -62,148 +62,12 @@ lazy from librarian.core.scip import (
 )
 
 PLAN: Final = Json(IndexPlan, preserve_type=False)
-PROJECT_INDEXERS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT))
 PYTHON_COMMANDS: Final = FrozenOrderedSet(
     command_for(
         PYTHON_INDEXER, has_tsconfig=TsconfigPresence.PRESENT, has_uv_lock=lock
     )
     for lock in UvLockPresence
 )
-LOCAL_EXPRESSIONS: Final = FrozenOrderedSet[str]((
-    "return_statement",
-    "identifier",
-    "attribute",
-    "binary_operator",
-    "unary_operator",
-    "parenthesized_expression",
-    "boolean_operator",
-    "comparison_operator",
-    "integer",
-    "float",
-    "true",
-    "false",
-    "none",
-))
-ARGUMENT_EXPRESSIONS: Final = LOCAL_EXPRESSIONS | FrozenOrderedSet[str]((
-    "argument_list",
-    "call",
-    "generator_expression",
-    "for_in_clause",
-    "if_clause",
-    "string",
-    "string_start",
-    "string_content",
-    "string_end",
-    "escape_sequence",
-    "interpolation",
-))
-
-
-def _ordinary_function(node: Node) -> bool:
-    name = node.child_by_field_name(PYTHON.name_field)
-    return (
-        node.type in PYTHON.function_types
-        and not node.has_error
-        and node.child_by_field_name("return_type") is not None
-        and name is not None
-        and not (name.text or b"").startswith(b"__")
-    )
-
-
-def _local_expression(node: Node, *, allowed: OrderedSet[str]) -> bool:
-    return all(part.type in allowed for part in preorder(node) if part.is_named)
-
-
-def _binding(node: Node) -> bool:
-    return node.type == "identifier" and not (node.text or b"").startswith(
-        b"__"
-    )
-
-
-def _assignment_targets(statement: Node) -> FrozenList[Node]:
-    if statement.type != "expression_statement":
-        return FrozenList()
-    match statement.named_children:
-        case [assignment] if assignment.type == "assignment":
-            left = assignment.child_by_field_name("left")
-            right = assignment.child_by_field_name("right")
-            if (
-                left is not None
-                and right is not None
-                and assignment.child_by_field_name("type") is None
-                and _local_expression(right, allowed=LOCAL_EXPRESSIONS)
-            ):
-                if _binding(left):
-                    return FrozenList((left,))
-                if left.type == "pattern_list" and all(
-                    map(_binding, left.named_children)
-                ):
-                    return FrozenList(left.named_children)
-        case _:
-            pass
-    return FrozenList()
-
-
-def _bindings(body: Node, *, function: Node) -> Iterator[Node]:
-    statements = FrozenList(
-        _assignment_targets(statement) for statement in body.named_children[:-1]
-    )
-    if not statements or not all(statements):
-        return
-    targets = FrozenList(chain.from_iterable(statements))
-    names = FrozenOrderedSet(target.text for target in targets)
-    if len(names) == len(targets) and not any(
-        part.text in names
-        for child in function.named_children
-        if child.type in {"parameters", "type_parameter"}
-        for part in preorder(child)
-        if part.type == "identifier"
-    ):
-        yield from targets
-
-
-def _local_edits(node: Node) -> Iterator[Node]:
-    body = node.child_by_field_name(PYTHON.body_field)
-    if (
-        body is None
-        or not (last := next(reversed(body.named_children), None))
-        or last.type != "return_statement"
-        or last.start_point.row != last.end_point.row
-    ):
-        return
-    if _local_expression(last, allowed=LOCAL_EXPRESSIONS):
-        yield from _bindings(body, function=node)
-        yield last
-        return
-    match last.named_children:
-        case [call] if (
-            call.type == "call"
-            and (arguments := call.child_by_field_name("arguments"))
-            and _local_expression(arguments, allowed=ARGUMENT_EXPRESSIONS)
-        ):
-            yield arguments
-        case _:
-            pass
-
-
-def _surface(source: bytes) -> bytes:
-    root = parse(PYTHON, source=source).root_node
-    bodies = (
-        (body.start_byte, body.end_byte)
-        for node in root.named_children
-        if _ordinary_function(node)
-        for body in _local_edits(node)
-    )
-    boundaries = chain(((0, 0),), bodies, ((len(source), len(source)),))
-    return b"".join(
-        chunk
-        for (_, left), (right, _) in pairwise(boundaries)
-        for chunk in source_chunks("", data=source[left:right])
-    )
-
-
-def _interface(name: str, *, source: bytes) -> Digest:
-    return content_digest(_surface(source) if name.endswith(".py") else source)
 
 
 @final
@@ -225,38 +89,35 @@ class AnalysisEnvironment:
     projections: FrozenOrderedDict[str, Digest] = FrozenOrderedDict()
 
 
-def script_project(
+def project_scripts(
     plan: IndexPlan,
     *,
     taken: BuildSources,
-) -> FrozenList[str]:
-    if (
-        not plan.python_files
-        or plan.environment is None
-        or len(plan.commands) != len(PROJECT_INDEXERS)
-        or indexer_pins(plan.commands) != PROJECT_INDEXERS
-    ):
-        return FrozenList()
+) -> FrozenList[str] | None:
     python = FrozenOrderedSet[str](plan.python_files)
+    if (
+        not python
+        or plan.environment is None
+        or len(python) != len(plan.python_files)
+        or any(path not in taken.sources for path in python)
+    ):
+        return None
     scripts = FrozenList(
         sorted(path for path in taken.sources if path not in python)
     )
-    if (
-        not scripts
-        or len(python) != len(plan.python_files)
-        or any(path not in taken.sources for path in python)
-        or any(
-            PurePosixPath(path).suffix not in TYPESCRIPT_SUFFIXES
-            for path in scripts
-        )
+    if any(
+        PurePosixPath(path).suffix not in TYPESCRIPT_SUFFIXES
+        for path in scripts
     ):
-        return FrozenList()
+        return None
     names = FrozenList[str]((*plan.python_files, *scripts, *taken.settings))
     expected = detected(names, project=plan.project)
+    pins = (SCIP_PYTHON, SCIP_TYPESCRIPT) if scripts else (SCIP_PYTHON,)
     return (
         scripts
         if plan == replace(expected, python_roots=plan.python_roots)
-        else FrozenList()
+        and indexer_pins(plan.commands) == pins
+        else None
     )
 
 
@@ -272,17 +133,16 @@ def analysis_identity(
             return None
         case _:
             pass
-    scripts = (
-        script_project(plan, taken=taken)
-        if environment.projections
-        else FrozenList[str]()
+    projected = (
+        project_scripts(plan, taken=taken) if environment.projections else None
     )
+    scripts = projected or FrozenList[str]()
     included = FrozenOrderedSet[str]((*plan.python_files, *scripts))
     context = chunks_digest(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 7"),
+                ("format", b"librarian analysis 8"),
                 ("location", environment.location.encode()),
                 ("version", environment.version.encode()),
                 ("python", TYPED_PYTHON.encode()),
@@ -325,7 +185,13 @@ def analysis_identity(
         context=context,
         exact=exact,
         scripts=scripts,
-        isolated=FrozenOrderedSet(environment.projections),
+        isolated=FrozenOrderedSet(
+            command
+            for command in plan.commands
+            if command in environment.projections
+        )
+        if projected is not None
+        else FrozenOrderedSet(),
     )
 
 
@@ -423,6 +289,18 @@ def index_products(
         case _:
             return None
     match parts:
+        case [python] if (
+            len(plan.commands) == 1
+            and identity.isolated
+            and _owned(python, files=plan.python_files)
+            and not identity.scripts
+        ):
+            (content,) = outputs
+            evidence = FrozenList((
+                IndexOutput(
+                    size=len(content), complete=content_digest(content)
+                ),
+            ))
         case [python, scripts] if (
             identity.scripts
             and _owned(python, files=plan.python_files)
@@ -450,14 +328,22 @@ def revision(
     identity: AnalysisIdentity,
     products: IndexProducts,
 ) -> IndexRevision:
+    first = next(iter(products.outputs), None)
+    documents = (
+        FrozenOrderedDict[str, Document](
+            (doc.relative_path, doc) for doc in products.documents
+        )
+        if first is not None and first.complete is not None
+        else FrozenOrderedDict[str, Document]()
+    )
     return IndexRevision(
         context=identity.context,
         coverage=IndexCoverage.PROJECT
-        if identity.scripts
+        if identity.isolated
         else IndexCoverage.SELECTED,
         outputs=products.outputs,
-        interfaces=FrozenOrderedDict(
-            (name, _interface(name, source=source))
+        python=FrozenOrderedDict(
+            (name, python_input(name, source=source, doc=documents.get(name)))
             for name, source in _sources(plan.python_files, taken=taken)
         ),
         settings=FrozenOrderedDict(
@@ -483,25 +369,67 @@ def _changed(
 
 @final
 @record
+class IndexChange:
+    files: FrozenList[ScipPath]
+    data: bytes
+    revision: IndexRevision
+
+    def meta(
+        self,
+        recorded: IndexManifest,
+        *,
+        taken: BuildSources,
+    ) -> IndexMeta[IndexFile]:
+        changed = FrozenOrderedDict(_sources(self.files, taken=taken))
+        updated = FrozenList(
+            snapshot(each.path, source=source)
+            if (source := changed.get(str(each.path))) is not None
+            else each
+            for each in recorded.files
+        )
+        return replace(
+            recorded.with_files(updated),
+            commit=taken.commit,
+            data=content_digest(self.data),
+            revision=self.revision,
+        )
+
+
+@final
+@record
 class PythonPatch:
     plan: IndexPlan
-    previous: FrozenList[bytes]
-
-    @property
-    def files(self) -> OrderedSequence[str]:
-        return self.plan.python_files
+    previous: _Previous
 
     def apply(
         self,
         output: bytes,
         *,
         taken: BuildSources,
-    ) -> FrozenList[bytes] | None:
-        original, *others = self.previous
+    ) -> IndexChange | None:
+        original, *others = self.previous.outputs
         patched = refreshed_index(
             original, output=output, files=self.plan.python_files, taken=taken
         )
-        return FrozenList((patched, *others)) if patched is not None else None
+        if patched is None:
+            return None
+        basis = self.previous.basis
+        proofs = FrozenList((
+            IndexOutput(size=len(patched), complete=None),
+            *basis.outputs[1:],
+        ))
+        updated = FrozenOrderedDict(
+            (name, replace(prior, bindings=None))
+            for name in self.plan.python_files
+            if (prior := basis.python.get(name)) is not None
+        )
+        return IndexChange(
+            files=FrozenList(map(ScipPath, self.plan.python_files)),
+            data=b"".join((patched, *others)),
+            revision=replace(
+                basis, outputs=proofs, python=basis.python | updated
+            ),
+        )
 
 
 @final
@@ -512,7 +440,7 @@ class CommandRefresh:
     files: FrozenList[ScipPath]
     coverage: FrozenList[ScipPath]
     commands: FrozenList[str]
-    retained: bytes
+    previous: _Previous
     isolated: FrozenOrderedSet[str]
 
     def assembled(
@@ -531,17 +459,66 @@ class CommandRefresh:
         output: bytes,
         *,
         taken: BuildSources,
-    ) -> OrderedSequence[bytes] | None:
+    ) -> IndexChange | None:
         fresh = _parts(output)
         if fresh is None or not _covers(fresh, files=self.coverage):
             return None
-        if not all(
-            (source := taken.sources.get(path)) is not None
-            and _valid(item, source=source)
+        checked = FrozenOrderedDict(
+            (path, doc)
             for path, item in fresh.documents.items()
-        ):
+            if (source := taken.sources.get(path)) is not None
+            and (doc := _validated(item, source=source)) is not None
+        )
+        if len(checked) != len(self.coverage):
             return None
-        return self.assembled(output, companion=self.retained)
+        python, scripts = self.previous.outputs
+        companion = scripts if self.plan.python_files else python
+        parts = self.assembled(output, companion=companion)
+        proofs = FrozenList(
+            _measured(parts, commands=self.commands, isolated=self.isolated)
+        )
+        basis = self.previous.basis
+        inputs = self._inputs(fresh, taken=taken, checked=checked)
+        return IndexChange(
+            files=self.files,
+            data=b"".join(parts),
+            revision=replace(basis, outputs=proofs, python=inputs),
+        )
+
+    def _inputs(
+        self,
+        fresh: _Parts,
+        *,
+        taken: BuildSources,
+        checked: OrderedMapping[str, Document],
+    ) -> FrozenOrderedDict[str, PythonIndexInput]:
+        existing = self.previous.basis.python
+        if not self.plan.python_files:
+            return existing
+        command, *_ = self.commands
+        python, *_ = self.previous.outputs
+        first, *_ = self.previous.basis.outputs
+        prior = (
+            _parts(python) if first.complete == content_digest(python) else None
+        )
+        changed = FrozenOrderedSet[str](self.files)
+        return existing | FrozenOrderedDict(
+            (
+                path,
+                python_input(
+                    path,
+                    source=source,
+                    doc=checked.get(path) if command in self.isolated else None,
+                ),
+            )
+            for path, item in fresh.documents.items()
+            if (
+                path in changed
+                or prior is None
+                or prior.documents.get(path) != item
+            )
+            and (source := taken.sources.get(path)) is not None
+        )
 
 
 def _outputs(
@@ -586,7 +563,7 @@ def narrowed(
     recorded: IndexManifest,
     identity: AnalysisIdentity,
     data: bytes,
-) -> PythonPatch | CommandRefresh | None:
+) -> PythonPatch | CommandRefresh | IndexChange | None:
     basis = recorded.revision
     if (
         basis is None
@@ -601,7 +578,7 @@ def narrowed(
     if (
         len(outputs) != len(plan.commands)
         or not _all_present(files, known=known, taken=taken)
-        or (identity.scripts and len(known) != len(taken.sources))
+        or (identity.isolated and len(known) != len(taken.sources))
     ):
         return None
     return _changes(
@@ -618,6 +595,24 @@ def narrowed(
 class _Previous:
     basis: IndexRevision
     outputs: FrozenList[bytes]
+
+    def documents(
+        self,
+        plan: IndexPlan,
+        *,
+        identity: AnalysisIdentity,
+    ) -> FrozenOrderedDict[str, EncodedDocument]:
+        command, *_ = plan.commands
+        python, *_ = self.outputs
+        first, *_ = self.basis.outputs
+        if command not in identity.isolated or first.complete != content_digest(
+            python
+        ):
+            return FrozenOrderedDict()
+        found = _parts(python)
+        if found is None or not _covers(found, files=plan.python_files):
+            return FrozenOrderedDict()
+        return found.documents
 
     def refresh(
         self,
@@ -655,9 +650,24 @@ class _Previous:
             files=FrozenList(map(ScipPath, changed)),
             coverage=FrozenList(map(ScipPath, files)),
             commands=plan.commands,
-            retained=kept,
+            previous=self,
             isolated=identity.isolated,
         )
+
+
+def _source_input(
+    name: str,
+    *,
+    source: bytes,
+    documents: OrderedMapping[str, EncodedDocument],
+) -> PythonIndexInput:
+    encoded = documents.get(name)
+    decoded = document(encoded.payload) if encoded is not None else None
+    return python_input(
+        name,
+        source=source,
+        doc=decoded.value if isinstance(decoded, Ok) else None,
+    )
 
 
 def _changes(
@@ -667,7 +677,7 @@ def _changes(
     known: OrderedMapping[str, SnapshotRef],
     identity: AnalysisIdentity,
     previous: _Previous,
-) -> PythonPatch | CommandRefresh | None:
+) -> PythonPatch | CommandRefresh | IndexChange | None:
     changed = FrozenList(
         path
         for path in plan.python_files
@@ -685,24 +695,55 @@ def _changes(
         )
     if not changed:
         return None
+    return _python_change(
+        plan, taken=taken, changed=changed, previous=previous, identity=identity
+    )
+
+
+def _python_change(
+    plan: IndexPlan,
+    *,
+    taken: BuildSources,
+    changed: OrderedSequence[PythonSourcePath],
+    previous: _Previous,
+    identity: AnalysisIdentity,
+) -> PythonPatch | CommandRefresh | IndexChange | None:
     language = previous.refresh(
         plan, requested=SCIP_PYTHON, changed=changed, identity=identity
     )
     if len(plan.commands) > 1 and language is None:
         return None
-    if any(
-        previous.basis.interfaces.get(name) != _interface(name, source=source)
+    documents = previous.documents(plan, identity=identity)
+    inputs = FrozenOrderedDict(
+        (name, _source_input(name, source=source, documents=documents))
         for name, source in _sources(changed, taken=taken)
+    )
+    known_python = previous.basis.python
+    if all(
+        current.bindings is not None
+        and (prior := known_python.get(name)) is not None
+        and prior.bindings == current.bindings
+        for name, current in inputs.items()
+    ):
+        return IndexChange(
+            files=FrozenList(map(ScipPath, changed)),
+            data=b"".join(previous.outputs),
+            revision=replace(previous.basis, python=known_python | inputs),
+        )
+    if any(
+        (prior := known_python.get(name)) is None
+        or prior.interface != current.interface
+        for name, current in inputs.items()
     ):
         return language
     return PythonPatch(
         plan=replace(
             plan,
             commands=plan.commands[:1],
-            python_files=changed,
+            python_files=FrozenList(changed),
             tsconfig=None,
         ),
-        previous=previous.outputs,
+        previous=previous,
     )
 
 
@@ -739,20 +780,24 @@ def _parts(data: bytes) -> _Parts | None:
             assert_never(found)
 
 
-def _valid(item: EncodedDocument, *, source: bytes) -> bool:
-    found = document(item.payload)
+def _validated(item: EncodedDocument, *, source: bytes) -> Document | None:
+    match found := document(item.payload):
+        case Err():
+            return None
+        case Ok(doc):
+            pass
+        case _:
+            assert_never(found)
+    if doc.relative_path != item.path or doc.reports_error:
+        return None
     offsets = columns(source)
-    return (
-        isinstance(found, Ok)
-        and found.value.relative_path == item.path
-        and not found.value.reports_error
-        and found.value.valid_positions(offsets)
-        and (
-            not offsets
-            or found.value.encoding is not PositionEncoding.UNSPECIFIED
-            or PYTHON_INDEXER.matches(item.path)
-        )
-    )
+    if doc.valid_positions(offsets) and (
+        not offsets
+        or doc.encoding is not PositionEncoding.UNSPECIFIED
+        or PYTHON_INDEXER.matches(item.path)
+    ):
+        return doc
+    return None
 
 
 def _matches(
@@ -765,7 +810,7 @@ def _matches(
         path in partial.documents and path in original.documents
         for path in changed
     ) and all(
-        _valid(item, source=source)
+        _validated(item, source=source) is not None
         if (source := changed.get(path)) is not None
         else original.documents.get(path) == item
         for path, item in partial.documents.items()
@@ -792,54 +837,3 @@ def refreshed_index(
             )
         case _:
             return None
-
-
-def updated_meta(
-    recorded: IndexManifest,
-    *,
-    taken: BuildSources,
-    data: bytes,
-    update: PythonPatch | CommandRefresh,
-    outputs: OrderedSequence[bytes],
-) -> IndexMeta[IndexFile]:
-    changed = FrozenOrderedDict(_sources(update.files, taken=taken))
-    updated = FrozenList(
-        snapshot(each.path, source=source)
-        if (source := changed.get(str(each.path))) is not None
-        else each
-        for each in recorded.files
-    )
-    match recorded.revision:
-        case None:
-            revision = None
-        case basis:
-            match update:
-                case CommandRefresh():
-                    proofs = FrozenList(
-                        _measured(
-                            outputs,
-                            commands=recorded.commands,
-                            isolated=update.isolated,
-                        )
-                    )
-                    interfaces = basis.interfaces | FrozenOrderedDict(
-                        (name, _interface(name, source=source))
-                        for name, source in changed.items()
-                        if name in basis.interfaces
-                    )
-                case PythonPatch():
-                    first, *_ = outputs
-                    interfaces = basis.interfaces
-                    proofs = FrozenList((
-                        IndexOutput(size=len(first), complete=None),
-                        *basis.outputs[1:],
-                    ))
-                case _:
-                    assert_never(update)
-            revision = replace(basis, outputs=proofs, interfaces=interfaces)
-    return replace(
-        recorded.with_files(updated),
-        commit=taken.commit,
-        data=content_digest(data),
-        revision=revision,
-    )

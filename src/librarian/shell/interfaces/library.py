@@ -2,6 +2,7 @@ import os
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
 from dataclasses import field
+from functools import partial
 from typing import Protocol, final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -32,6 +33,7 @@ from librarian.core.codemap import (
     removed_check,
     review_relationships,
 )
+from librarian.core.dependencies import DependencyBehind, DependencyUnindexed
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
@@ -57,7 +59,12 @@ from librarian.core.reaches import ReadAnalysis
 from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
-from librarian.shell.application import Librarian, affected, saved_inventory
+from librarian.shell.application import (
+    DependencyCheck,
+    Librarian,
+    affected,
+    saved_inventory,
+)
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
@@ -453,20 +460,54 @@ class Keys(VerificationPlans):
         command: CommandGraph | None,
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
-        with application.verification(
-            policy=command.policy
+        policy = (
+            command.policy
             if command is not None
             else IndexPolicy.BUILD_IF_NEEDED
-        ) as current:
-            synced = current.synced
-            prior = (
-                command.previous(application, plan=current.plan)
-                if command is not None and previous is None
-                else previous
-            )
-            since = _since(synced, previous=prior, view=view, plan=current.plan)
-            result = current.snapshot(since)
-        match result:
+        )
+        checked = partial(
+            cls._checked,
+            application=application,
+            previous=previous,
+            command=command,
+            view=view,
+        )
+        match application:
+            case Librarian() if policy is IndexPolicy.LOCAL:
+                with application.verification(
+                    policy=policy, check=DependencyCheck.AT_SNAPSHOT
+                ) as candidate:
+                    result = checked(candidate)
+                match result:
+                    case DependencyBehind() | DependencyUnindexed() if (
+                        candidate.check is DependencyCheck.AT_SNAPSHOT
+                    ):
+                        pass
+                    case decided:
+                        return decided
+            case _:
+                pass
+        with application.verification(policy=policy) as current:
+            return checked(current)
+
+    @classmethod
+    def _checked(
+        cls,
+        current: KeyView,
+        *,
+        application: Application,
+        previous: Keys | None,
+        command: CommandGraph | None,
+        view: HistoricalView | None,
+    ) -> Keys | KeyingRefused:
+        synced = current.synced
+        prior = (
+            command.previous(application, plan=current.plan)
+            if command is not None and previous is None
+            else previous
+        )
+        since = _since(synced, previous=prior, view=view, plan=current.plan)
+        match current.snapshot(since):
             case Snapshot() as snapshot:
                 prepared = cls(
                     command=command,

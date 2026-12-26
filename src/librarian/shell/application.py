@@ -691,11 +691,17 @@ def _unindexed(
     )
 
 
+class DependencyCheck(Enum):
+    BEFORE_BUILD = "before_build"
+    AT_SNAPSHOT = "at_snapshot"
+
+
 @final
 @stateful
 class KeyView:
     synced: resync.Synced
     plan: IndexPlan
+    check: DependencyCheck
     snapshot: Callable[[Since | None], Snapshot | KeyingRefused]
 
 
@@ -1551,6 +1557,7 @@ class _Indexes:
         view: IndexView,
         *,
         reads: ConfigReads,
+        check: DependencyCheck,
     ) -> bool:
         built = view.state.built
         checkout = self.repo.checkout
@@ -1561,7 +1568,9 @@ class _Indexes:
                 tracked = checkout.digests(tree, status=checkout.status())
         return (
             built is not None and index_behind(built, files=tracked) is not None
-        ) or self.dependencies_behind(tracked, view=view, reads=reads)
+        ) or self.dependencies_behind(
+            tracked, view=view, reads=reads, check=check
+        )
 
     def dependencies_behind(
         self,
@@ -1569,8 +1578,13 @@ class _Indexes:
         *,
         view: IndexView,
         reads: ConfigReads,
+        check: DependencyCheck,
     ) -> bool:
-        wanted = self.dependencies(reads)
+        wanted = (
+            self.dependencies(reads)
+            if check is DependencyCheck.BEFORE_BUILD
+            else view.state.dependencies
+        )
         mounted = FrozenOrderedDict(
             (path, FileDigest(content=digest, mode=Mode.REGULAR))
             for dependency in view.state.dependencies
@@ -1618,7 +1632,8 @@ class _Indexes:
         *,
         reads: ConfigReads,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
-    ) -> None:
+        check: DependencyCheck = DependencyCheck.BEFORE_BUILD,
+    ) -> IndexView | None:
         view = self.repo.index.view()
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
@@ -1630,13 +1645,13 @@ class _Indexes:
                 plan=chosen,
                 staged=(),
             )
-            or self.behind(view, reads=reads)
+            or self.behind(view, reads=reads, check=check)
         ):
-            return
+            return view
         with self.repo.tree.indexing(policy=policy) as synced:
             match synced:
                 case EnvironmentFailed():
-                    return
+                    return None
                 case _:
                     pass
             match self.repo.indexer:
@@ -1650,6 +1665,7 @@ class _Indexes:
                 indexer=indexer,
                 snapshot=partial(self.build_sources, reads),
             )
+        return None
 
 
 class _Repository(ABC):
@@ -1895,15 +1911,21 @@ class Librarian(_Repository):
         self,
         *,
         policy: IndexPolicy = IndexPolicy.EXISTING,
+        check: DependencyCheck = DependencyCheck.BEFORE_BUILD,
         indexing: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> Generator[KeyView]:
         with indexing():
             reads = self._workspace.config_reads()
             plan = _index_plan(self.indexers, reads=reads)
-            if policy is not IndexPolicy.EXISTING:
-                self._indexes.build_index(plan, reads=reads, policy=policy)
+            selected = (
+                self._indexes.build_index(
+                    plan, reads=reads, policy=policy, check=check
+                )
+                if policy is not IndexPolicy.EXISTING
+                else None
+            )
         prepared = _Verification(plan=plan, collection=reads.collection)
-        view = self.index.view()
+        view = selected if selected is not None else self.index.view()
         _ = self._workspace.refreshed(
             self.checkout.status(), view=view, collection=prepared.collection
         )
@@ -1911,6 +1933,9 @@ class Librarian(_Repository):
             yield KeyView(
                 synced=sources.graph.root,
                 plan=prepared.plan,
+                check=check
+                if selected is not None
+                else DependencyCheck.BEFORE_BUILD,
                 snapshot=partial(
                     self._snapshots.keys,
                     sources=sources,
@@ -2002,7 +2027,7 @@ class Librarian(_Repository):
     def build_index(self) -> IndexPlan:
         reads = self._workspace.config_reads()
         chosen = _index_plan(self.indexers, reads=reads)
-        self._indexes.build_index(chosen, reads=reads)
+        _ = self._indexes.build_index(chosen, reads=reads)
         return chosen
 
 

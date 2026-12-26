@@ -343,3 +343,30 @@ def test_script_package_links_and_redirected_entry_points_prevent_reuse(
     entry.unlink()
     entry.symlink_to(source)
     assert isinstance(script.fingerprint(), Err)
+
+
+def test_a_python_only_projection_keeps_all_other_inputs(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path)
+    mixed = _checkout(runtime.root)
+    (runtime.root / "app.ts").unlink()
+    python = replace(
+        mixed,
+        tracked=FrozenOrderedSet(
+            path for path in mixed.tracked if path != "app.ts"
+        ),
+        sources=FrozenOrderedDict((("pkg/app.py", b"visible"),)),
+    )
+    projection = _projections(runtime, taken=python)
+    assert projection is not None
+    (command,) = projection.commands.values()
+    assert command.sources == FrozenOrderedSet(("pkg/app.py",))
+    assert (
+        projection.inputs.captured.settings.get("pkg/provider.json")
+        == b"partial"
+    )
+    assert projection.intact()
+    (runtime.root / "app.ts").touch()
+    assert not projection.intact()
+    assert _projections(runtime, taken=python) is None

@@ -50,13 +50,14 @@ from librarian.core.incremental import (
     AnalysisEnvironment,
     AnalysisIdentity,
     CommandRefresh,
+    IndexChange,
+    PythonPatch,
     analysis_identity,
     covers_inputs,
     index_products,
     known_columns,
     narrowed,
     revision,
-    updated_meta,
 )
 from librarian.core.index_view import IndexState, ordered_files
 from librarian.core.indexers import (
@@ -927,23 +928,41 @@ class _Job:
         if previous is None or not self.compatible(previous):
             return self.complete(staging)
         recorded = previous.stored.meta
-        update = narrowed(
+        match narrowed(
             self.plan,
             taken=self.taken,
             recorded=recorded,
             identity=self.identity,
             data=previous.data,
+        ):
+            case None:
+                return self.complete(staging)
+            case IndexChange() as change:
+                pass
+            case update:
+                match self._changed(update, staging=staging):
+                    case IndexChange() as change:
+                        pass
+                    case completed:
+                        return completed
+        return _Product(
+            data=change.data, meta=change.meta(recorded, taken=self.taken)
         )
-        if update is None:
-            return self.complete(staging)
+
+    def _changed(
+        self,
+        update: CommandRefresh | PythonPatch,
+        *,
+        staging: Path,
+    ) -> IndexChange | _Product | None:
         match self._output(
             update.plan, staging=staging.with_suffix(".partial")
         ):
             case [patch]:
-                outputs = update.apply(patch, taken=self.taken)
+                result = update.apply(patch, taken=self.taken)
             case _:
                 return None
-        match outputs, update:
+        match result, update:
             case None, CommandRefresh():
                 return self._completed_pair(
                     update, output=patch, staging=staging
@@ -951,18 +970,7 @@ class _Job:
             case None, _:
                 return self.complete(staging)
             case _:
-                pass
-        data = b"".join(outputs)
-        return _Product(
-            data=data,
-            meta=updated_meta(
-                recorded,
-                taken=self.taken,
-                data=data,
-                update=update,
-                outputs=outputs,
-            ),
-        )
+                return result
 
     def _completed_pair(
         self,

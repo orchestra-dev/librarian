@@ -125,7 +125,7 @@ def test_a_project_index_rechecks_the_full_inventory_between_commands() -> None:
     revision = IndexRevision(
         context=blob_id(b"config"),
         coverage=IndexCoverage.PROJECT,
-        interfaces=FrozenOrderedDict(),
+        python=FrozenOrderedDict(),
         settings=FrozenOrderedDict(((resource, blob_id(b"schema")),)),
         outputs=FrozenList(),
     )
@@ -155,7 +155,7 @@ def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
     revision = IndexRevision(
         context=blob_id(b"config"),
         coverage=IndexCoverage.SELECTED,
-        interfaces=FrozenOrderedDict(),
+        python=FrozenOrderedDict(),
         settings=FrozenOrderedDict(((lock, blob_id(b"original")),)),
         outputs=FrozenList(),
     )

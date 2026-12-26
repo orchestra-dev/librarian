@@ -617,7 +617,7 @@ class ProcessIndexer:
         plan: IndexPlan,
         environment: PythonEnvironment,
     ) -> Iterator[tuple[str, NodeRuntime]]:
-        python, scripts = plan.commands
+        python, *others = plan.commands
         tools = PythonTools(
             venv=venv,
             program=self.installs.tool(SCIP_PYTHON),
@@ -630,8 +630,9 @@ class ProcessIndexer:
                 yield python, view
             case _:
                 pass
-        if plan.tsconfig is None:
+        if plan.tsconfig is None or not others:
             return
+        (scripts,) = others
         typescript = TypescriptTools(
             program=self.installs.tool(SCIP_TYPESCRIPT),
             workdir=self.workdir,

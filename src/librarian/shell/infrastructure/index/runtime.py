@@ -16,7 +16,7 @@ lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import Digest, chunks_digest, source_chunks
 from librarian.core.hermetic import LOCALE, Scratch
-from librarian.core.incremental import script_project
+from librarian.core.incremental import project_scripts
 from librarian.core.native import shared_objects
 from librarian.core.process_inputs import invocation_digest
 from librarian.shell.file_reads import FILE_LSTAT, file_stamp, sha256
@@ -237,13 +237,13 @@ def project_inputs(
     taken: BuildSources,
     plan: IndexPlan,
 ) -> ProjectInputs | None:
-    scripts = script_project(plan, taken=taken)
-    if not scripts:
+    scripts = project_scripts(plan, taken=taken)
+    if scripts is None:
         return None
-    python, typescript = plan.commands
+    python, *others = plan.commands
     selection = FrozenOrderedDict((
         (python, FrozenOrderedSet[str](plan.python_files)),
-        (typescript, FrozenOrderedSet(scripts)),
+        *((command, FrozenOrderedSet(scripts)) for command in others),
     ))
     return read_project(root, taken=taken, selection=selection)
 

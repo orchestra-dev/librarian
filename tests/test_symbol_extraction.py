@@ -232,7 +232,8 @@ def test_a_line_of_a_file_without_a_language_belongs_to_the_whole_file() -> (
 
 
 def test_import_lines_cover_each_import_line() -> None:
-    assert import_lines(PY_PATH, source=PY.encode()) == FrozenOrderedSet((
+    parsed = source_of(str(PY_PATH), source=PY.encode())
+    assert import_lines(parsed) == FrozenOrderedSet((
         2,
         3,
         4,

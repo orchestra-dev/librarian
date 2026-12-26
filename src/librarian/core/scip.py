@@ -50,11 +50,9 @@ from librarian.core.implicit import (
     TypeAlias,
     Typed,
     TypeRef,
-    dispatch,
-    implicit_calls,
-    module_names,
+    implicit_facts,
 )
-from librarian.core.languages import Grammar, spec_for
+from librarian.core.languages import Grammar, parser_for, spec_for
 from librarian.core.symbols import (
     Alias,
     Declaration,
@@ -66,11 +64,12 @@ from librarian.core.symbols import (
     body_of,
     body_spans,
     declarations,
-    extract,
     import_lines,
     innermost,
     kind_of,
+    parsed_source,
     signature_of,
+    whole_file,
 )
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.symbols import Symbol
@@ -256,10 +255,17 @@ class IndexOutput:
 
 @final
 @record
+class PythonIndexInput:
+    interface: Digest
+    bindings: Digest | None
+
+
+@final
+@record
 class IndexRevision:
     context: Digest
     coverage: IndexCoverage
-    interfaces: FrozenOrderedDict[str, Digest]
+    python: FrozenOrderedDict[str, PythonIndexInput]
     settings: FrozenOrderedDict[str, Digest]
     outputs: FrozenList[IndexOutput]
 
@@ -564,15 +570,22 @@ def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
 
 
 def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
+    parsed = parsed_source(path, source=source, parsers=parser_for)
+    facts = implicit_facts(parsed)
+    symbols = (
+        FrozenList(parsed.symbols.values())
+        if parsed is not None
+        else FrozenList((whole_file(path, source=source),))
+    )
     return Snapshot(
         path=path,
         hash=blob_id(source),
-        symbols=FrozenList(extract(path, source=source).values()),
-        imports=FrozenList(import_lines(path, source=source)),
-        module_names=FrozenList(module_names(path, source=source)),
-        implicit=FrozenList(implicit_calls(path, source=source)),
-        dispatch=dispatch(path, source=source),
-        bodies=FrozenList(body_spans(path, source=source)),
+        symbols=symbols,
+        imports=FrozenList(import_lines(parsed)),
+        module_names=facts.module_names,
+        implicit=facts.calls,
+        dispatch=facts.dispatch,
+        bodies=FrozenList(body_spans(parsed)),
         columns=columns(source),
     )
 

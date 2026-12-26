@@ -9,23 +9,31 @@ from librarian.core.digests import content_digest
 from librarian.core.incremental import (
     AnalysisEnvironment,
     CommandRefresh,
+    IndexChange,
     PythonPatch,
     analysis_identity,
     index_products,
     narrowed,
+    project_scripts,
     revision,
-    script_project,
-    updated_meta,
 )
 from librarian.core.indexers import (
     BuildSources,
     detected,
     indexer_pins,
 )
-from librarian.core.scip import index_meta
+from librarian.core.scip import IndexCoverage, index_meta
 from librarian.shell.index_wire import EncodedMeta
 from tests.index_builds import DISCOUNTED, PRICE
-from tests.scip_fixtures import doc, field_bytes, index
+from tests.scip_fixtures import (
+    OccurrenceRole,
+    Range,
+    doc,
+    field_bytes,
+    field_int,
+    index,
+    occ,
+)
 from tests.support import repo_path, sample
 lazy from librarian.core.incremental import AnalysisIdentity
 lazy from librarian.core.indexers import IndexPlan
@@ -80,23 +88,24 @@ def _identity(
 def _manifest(
     taken: BuildSources = SOURCE,
     *,
+    plan: IndexPlan = PLAN,
     outputs: OrderedSequence[bytes] = OUTPUTS,
     environment: AnalysisEnvironment = ENVIRONMENT,
 ) -> IndexManifest:
     meta = index_meta(
         taken.commit,
-        commands=PLAN.commands,
+        commands=plan.commands,
         sources=taken.sources,
         data=b"".join(outputs),
     )
-    identity = _identity(taken, environment=environment)
-    products = index_products(outputs, plan=PLAN, identity=identity)
+    identity = _identity(taken, plan=plan, environment=environment)
+    products = index_products(outputs, plan=plan, identity=identity)
     assert products is not None
     approved = revision(
-        taken=taken, plan=PLAN, identity=identity, products=products
+        taken=taken, plan=plan, identity=identity, products=products
     )
     recorded = replace(
-        meta, revision=approved, indexers=indexer_pins(PLAN.commands)
+        meta, revision=approved, indexers=indexer_pins(plan.commands)
     )
     return EncodedMeta.of(recorded).manifest
 
@@ -104,17 +113,69 @@ def _manifest(
 def _update(
     recorded: IndexManifest,
     *,
+    plan: IndexPlan = PLAN,
     taken: BuildSources = EDIT,
     data: bytes = PYTHON + SCRIPT,
     environment: AnalysisEnvironment = ENVIRONMENT,
-) -> PythonPatch | CommandRefresh | None:
+) -> PythonPatch | CommandRefresh | IndexChange | None:
     return narrowed(
-        PLAN,
+        plan,
         taken=taken,
         recorded=recorded,
-        identity=_identity(taken, environment=environment),
+        identity=_identity(taken, plan=plan, environment=environment),
         data=data,
     )
+
+
+def _local_source(name: str) -> BuildSources:
+    source = (
+        "def cost(pair: tuple[int, int]) -> int:\n"
+        f"    {name}, unit = pair\n"
+        f"    if not {name}:\n"
+        "        return 0\n"
+        f"    return {name} * unit\n"
+    )
+    return replace(
+        SOURCE,
+        commit=name,
+        sources=SOURCE.sources
+        | FrozenOrderedDict((("item.py", source.encode()),)),
+    )
+
+
+def _local_output() -> bytes:
+    definition = occ(
+        "local 0",
+        Range(line=1, start=4, end=9),
+        role=OccurrenceRole.DEFINITION,
+    )
+    reads = FrozenList(
+        occ("local 0", Range(line=line, start=11, end=16)) + field_int(3, 8)
+        for line in (2, 4)
+    )
+    return index(doc("use.py"), doc("item.py", definition, *reads))
+
+
+def test_a_proven_local_rename_refreshes_only_the_source_snapshot() -> None:
+    original = _local_source("count")
+    edited = _local_source("units")
+    outputs = FrozenList((_local_output(), SCRIPT))
+    previous = _manifest(original, outputs=outputs)
+    data = b"".join(outputs)
+    change = _update(previous, taken=edited, data=data)
+    assert isinstance(change, IndexChange)
+    assert change.data == data
+    assert change.files == ("item.py",)
+    result = change.meta(previous, taken=edited)
+    encoded = EncodedMeta.of(result)
+    assert len(encoded.additions) == 1
+    assert encoded.manifest == _manifest(edited, outputs=outputs)
+    assert encoded.manifest.files != previous.files
+    assert encoded.manifest.data == previous.data
+    followup = replace(edited, sources=edited.sources | PRICE_EDIT)
+    refresh = _update(encoded.manifest, taken=followup, data=data)
+    assert isinstance(refresh, CommandRefresh)
+    assert refresh.plan.commands == PLAN.commands[1:]
 
 
 def test_an_edit_replaces_all_typescript_documents_and_external_symbols() -> (
@@ -132,12 +193,11 @@ def test_an_edit_replaces_all_typescript_documents_and_external_symbols() -> (
     fresh = index(doc("view.tsx", binding), doc("table.ts")) + field_bytes(
         3, b"updated"
     )
-    parts = update.apply(fresh, taken=EDIT)
-    assert parts == (PYTHON, fresh)
-    assert parts is not None
-    meta = updated_meta(
-        previous, taken=EDIT, data=b"".join(parts), update=update, outputs=parts
-    )
+    result = update.apply(fresh, taken=EDIT)
+    assert result is not None
+    assert result.data == PYTHON + fresh
+    parts = FrozenList((PYTHON, fresh))
+    meta = result.meta(previous, taken=EDIT)
     encoded = EncodedMeta.of(meta)
     assert len(encoded.additions) == 1
     assert encoded.manifest == _manifest(EDIT, outputs=parts)
@@ -208,11 +268,9 @@ def test_a_python_patch_is_never_treated_as_whole_command_evidence() -> None:
     patch = _update(previous, taken=first)
     assert isinstance(patch, PythonPatch)
     item = index(doc("item.py"))
-    parts = patch.apply(item, taken=first)
-    assert parts is not None
-    result = updated_meta(
-        previous, taken=first, data=b"".join(parts), update=patch, outputs=parts
-    )
+    partial = patch.apply(item, taken=first)
+    assert partial is not None
+    result = partial.meta(previous, taken=first)
     manifest = EncodedMeta.of(result).manifest
     assert _update(manifest, taken=both) is None
     fresh = _manifest(first)
@@ -254,9 +312,10 @@ def test_every_input_to_the_other_command_must_match(
 
 def test_unknown_plans_settings_or_membership_require_a_new_index() -> None:
     setup = FrozenList(("setup",))
-    assert not script_project(replace(PLAN, setup=setup), taken=EDIT)
-    assert not script_project(
-        replace(PLAN, commands=PLAN.commands[::-1]), taken=EDIT
+    assert project_scripts(replace(PLAN, setup=setup), taken=EDIT) is None
+    assert (
+        project_scripts(replace(PLAN, commands=PLAN.commands[::-1]), taken=EDIT)
+        is None
     )
     locations = FrozenList((repo_path("src"),))
     roots = replace(PLAN, python_roots=locations)
@@ -274,6 +333,13 @@ def test_unknown_plans_settings_or_membership_require_a_new_index() -> None:
         if name != "view.tsx"
     )
     assert _update(_manifest(), taken=replace(EDIT, sources=missing)) is None
+
+
+def test_a_manifest_that_starts_another_indexer_excludes_projection() -> None:
+    more = SOURCE.settings | FrozenOrderedDict((("Cargo.toml", b""),))
+    taken = replace(SOURCE, settings=more)
+    plan = detected(FrozenList((*taken.sources, *more)), project="shop")
+    assert project_scripts(plan, taken=taken) is None
 
 
 def _python_change(taken: BuildSources) -> BuildSources:
@@ -310,21 +376,21 @@ def test_complete_python_output_supports_the_next_script_edit() -> None:
     fresh = index(doc("item.py"), doc("use.py", binding)) + field_bytes(
         3, b"updated"
     )
-    parts = update.apply(fresh, taken=change)
-    assert parts == (fresh, SCRIPT)
-    assert parts is not None
-    data = b"".join(parts)
-    meta = updated_meta(
-        previous, taken=change, data=data, update=update, outputs=parts
-    )
-    encoded = EncodedMeta.of(meta)
+    result = update.apply(fresh, taken=change)
+    assert result is not None
+    assert result.data == fresh + SCRIPT
+    encoded = EncodedMeta.of(result.meta(previous, taken=change))
     assert len(encoded.additions) == 1
-    assert encoded.manifest == _manifest(change, outputs=parts)
+    assert encoded.manifest == _manifest(
+        change, outputs=FrozenList((fresh, SCRIPT))
+    )
     next_edit = _python_change(EDIT)
-    scripts = _update(encoded.manifest, taken=next_edit, data=data)
+    scripts = _update(encoded.manifest, taken=next_edit, data=result.data)
     assert isinstance(scripts, CommandRefresh)
     assert scripts.plan.commands == PLAN.commands[1:]
-    assert scripts.apply(SCRIPT, taken=next_edit) == (fresh, SCRIPT)
+    applied = scripts.apply(SCRIPT, taken=next_edit)
+    assert applied is not None
+    assert applied.data == result.data
     assert _update(previous, taken=next_edit) is None
 
 
@@ -371,13 +437,9 @@ def test_isolated_scripts_can_survive_an_unisolated_python_run() -> None:
     assert isinstance(update, CommandRefresh)
     assert update.plan.commands == PLAN.commands[:1]
     assert _update(previous, environment=environment) is None
-    meta = updated_meta(
-        previous,
-        taken=change,
-        data=PYTHON + SCRIPT,
-        update=update,
-        outputs=OUTPUTS,
-    )
+    result = update.apply(PYTHON, taken=change)
+    assert result is not None
+    meta = result.meta(previous, taken=change)
     assert meta.revision is not None
     python, script = meta.revision.outputs
     assert python.complete is None
@@ -400,3 +462,89 @@ def test_complete_replacement_requires_every_document_exactly_once() -> None:
             incomplete,
             b"new",
         )
+
+
+def _python_only(taken: BuildSources) -> BuildSources:
+    return replace(
+        taken,
+        sources=FrozenOrderedDict(
+            (path, data)
+            for path, data in taken.sources.items()
+            if path in PLAN.python_files
+        ),
+    )
+
+
+def test_a_python_only_project_requires_a_complete_isolated_index() -> None:
+    original = _python_only(_local_source("count"))
+    edited = _python_only(_local_source("units"))
+    names = FrozenList((*original.sources, *original.settings))
+    plan = detected(names, project="shop")
+    outputs = FrozenList((_local_output(),))
+    data = b"".join(outputs)
+    previous = _manifest(original, plan=plan, outputs=outputs)
+    assert previous.revision is not None
+    assert previous.revision.coverage is IndexCoverage.PROJECT
+    change = _update(previous, plan=plan, taken=edited, data=data)
+    assert isinstance(change, IndexChange)
+    assert change.data == data
+    assert EncodedMeta.of(
+        change.meta(previous, taken=edited)
+    ).manifest == _manifest(edited, plan=plan, outputs=outputs)
+    plain = replace(ENVIRONMENT, projections=FrozenOrderedDict())
+    unisolated = _manifest(
+        original, plan=plan, outputs=outputs, environment=plain
+    )
+    assert (
+        _update(
+            unisolated, plan=plan, taken=edited, data=data, environment=plain
+        )
+        is None
+    )
+
+
+def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> (
+    None
+):
+    original = _local_source("count")
+    edited = _local_source("units")
+    outputs = FrozenList((_local_output(), SCRIPT))
+    data = b"".join(outputs)
+    previous = _manifest(original, outputs=outputs)
+    basis = previous.revision
+    assert basis is not None
+    python, scripts = basis.outputs
+    missing = _manifest(original)
+    assert isinstance(_update(missing, taken=edited), CommandRefresh)
+    for proof in (None, content_digest(b"other")):
+        entries = FrozenList((replace(python, complete=proof), scripts))
+        invalid = replace(previous, revision=replace(basis, outputs=entries))
+        assert isinstance(
+            _update(invalid, taken=edited, data=data), CommandRefresh
+        )
+    another = edited.sources | FrozenOrderedDict((
+        ("use.py", b"from item import cost\n"),
+    ))
+    more = replace(edited, sources=another)
+    assert isinstance(_update(previous, taken=more, data=data), CommandRefresh)
+
+
+def test_an_unchanged_caller_follows_its_new_compiler_bindings() -> None:
+    original = _local_source("count")
+    previous = _manifest(original)
+    edit = FrozenOrderedDict((("use.py", b"from item import cost\n"),))
+    provider = replace(original, sources=original.sources | edit)
+    update = _update(previous, taken=provider)
+    assert isinstance(update, CommandRefresh)
+    fresh = _local_output()
+    changed = update.apply(fresh, taken=provider)
+    assert changed is not None
+    encoded = EncodedMeta.of(changed.meta(previous, taken=provider))
+    assert len(encoded.additions) == 1
+    outputs = FrozenList((fresh, SCRIPT))
+    assert encoded.manifest == _manifest(provider, outputs=outputs)
+    renamed = _local_source("units")
+    edited = replace(renamed, sources=renamed.sources | edit)
+    next_change = _update(encoded.manifest, taken=edited, data=changed.data)
+    assert isinstance(next_change, IndexChange)
+    assert next_change.data == changed.data

@@ -25,7 +25,6 @@ from librarian.core.languages import (
     LanguageSpec,
     Naming,
     Parsers,
-    parse,
     parser_for,
     preorder,
     spec_for,
@@ -744,6 +743,10 @@ def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
             assert_never(symbol)
 
 
+def whole_file(path: RepoPath, *, source: bytes) -> File:
+    return File(path=path, content=_hash(source))
+
+
 def extract(
     path: RepoPath,
     *,
@@ -754,7 +757,7 @@ def extract(
             return symbols
         case None:
             return FrozenOrderedDict.of(
-                keyed((File(path=path, content=_hash(source)),))
+                keyed((whole_file(path, source=source),))
             )
 
 
@@ -845,24 +848,22 @@ def _bodies(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
             yield body
 
 
-def body_spans(path: RepoPath, *, source: bytes) -> OrderedSequence[Span]:
-    spec = spec_for(str(path))
-    if spec is None:
+def body_spans(source: ParsedSource | None) -> OrderedSequence[Span]:
+    if source is None:
         return FrozenList()
     return FrozenList(
         Span(start=start_of(body), end=end_of(body))
-        for body in _bodies(parse(spec, source=source).root_node, spec=spec)
+        for body in _bodies(source.root, spec=source.spec)
     )
 
 
-def import_lines(path: RepoPath, *, source: bytes) -> OrderedSet[int]:
-    spec = spec_for(str(path))
-    if spec is None:
+def import_lines(source: ParsedSource | None) -> OrderedSet[int]:
+    if source is None:
         return FrozenOrderedSet()
     return FrozenOrderedSet(
         line
-        for child in parse(spec, source=source).root_node.children
-        if child.type in spec.import_types
+        for child in source.root.children
+        if child.type in source.spec.import_types
         for line in range(child.start_point.row + 1, child.end_point.row + 2)
     )
 

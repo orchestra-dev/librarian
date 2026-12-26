@@ -39,6 +39,7 @@ from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.probes import Probe, lookup_presences
 from librarian.core.python_bindings import ModuleName
+from librarian.core.resync import IndexPolicy
 from librarian.core.scip import index_meta
 from librarian.core.selection import (
     Closure,
@@ -68,7 +69,7 @@ from librarian.shell.infrastructure.index.store import (
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
 from librarian.shell.installations import installed
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import CommandGraph, Keys
 from tests import locked_checkout
 from tests.calls import CallLog, call
 from tests.fakes import TREE_ROOT, FakeTree
@@ -773,6 +774,53 @@ def test_refreshing_an_unchanged_repository_indexes_it_once(
     assert (indexer.index_runs(), indexer.dependency_runs()) == (1, 1)
     assert MOUNTED_LIST in _uses(MAKE, snapshot=again.session)
     assert _closure(MAKE, snapshot=again.session) == first
+
+
+def test_a_local_command_follows_a_change_in_provider_ownership(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    app = _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    before = Keys.opened(app, command=command)
+    assert isinstance(before, Keys)
+    after = before.refreshed()
+    assert isinstance(after, Keys)
+    assert indexer.dependency_runs() == 1
+    assert after.session.graph is before.session.graph
+    write_file(
+        root,
+        f"{SITE}/pydantic-0.1.0.dist-info/RECORD",
+        "external/__init__.py,,\n",
+    )
+    changed = Keys.opened(app, command=command)
+    assert isinstance(changed, Keys)
+    assert indexer.dependency_runs() == TWO
+    assert changed.synced.index != before.synced.index
+    assert changed.session == _snapshot(app)
+
+
+def test_a_local_refresh_checks_mounted_bytes_even_with_unchanged_stats(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    app = _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    before = Keys.opened(app, command=command)
+    assert isinstance(before, Keys)
+    path = root / SITE / "std/collections.py"
+    stat = path.stat()
+    _edited(root, old="len(items)", new="sum(items)")
+    utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    refreshed = before.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert indexer.dependency_runs() == TWO
+    assert _checked(OTHER, snapshot=refreshed.session) != _checked(
+        OTHER, snapshot=before.session
+    )
+    assert refreshed.session == _snapshot(app)
 
 
 def test_the_same_record_resolves_files_in_each_environment(
