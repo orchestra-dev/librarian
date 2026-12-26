@@ -19,6 +19,7 @@ from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import (
     RUST_ANALYZER,
@@ -26,6 +27,7 @@ from librarian.core.indexers import (
     BuildSources,
     Detect,
     FailedBuild,
+    IndexPlan,
 )
 from librarian.core.keys import GraphChanged, IndexerMissing
 from librarian.core.recordings import UnknownModule, UnparsableTest
@@ -46,7 +48,7 @@ from librarian.core.writes import (
     WriteRequest,
 )
 from librarian.shell.application import Librarian, RunRecordings, recorded
-from tests import billing_workspace
+from tests import billing_workspace, configured_workspace
 from tests.billing_workspace import (
     AMOUNT,
     BODY_EDIT,
@@ -246,9 +248,11 @@ def test_verification_refuses_pin_bytes_that_disagree_with_the_snapshot(
 def test_free_symbol_is_auto_claimed() -> None:
     worktree, found = billing_workspace.billing()
     assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
+    owners = found.who_owns(TOTAL)
+    assert isinstance(owners, FrozenList)
     assert [
         (held.agent, [edit.aspect for edit in held.terms.edits])
-        for held in found.who_owns(TOTAL)
+        for held in owners
     ] == [("a", [Aspect.BODY])]
 
 
@@ -269,8 +273,49 @@ def test_the_hook_and_a_claim_record_the_same_signature_reads() -> None:
 def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:
     _, found = billing_workspace.billing()
     assert _claim(found, "a", Aspect.BODY, AMOUNT).ok
-    assert [held.agent for held in found.who_owns(repo_path(P))] == ["a"]
+    owners = found.who_owns(repo_path(P))
+    assert isinstance(owners, FrozenList)
+    assert [held.agent for held in owners] == ["a"]
     assert not found.who_owns(repo_path("caller.py"))
+
+
+def test_an_incomplete_installation_preserves_holds_until_repaired(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(tmp_path, FILES)
+    found = billing_workspace.librarian(worktree)
+    (original,) = _claim(found, "a", Aspect.BODY, TOTAL).granted
+    path = info / "RECORD"
+    content = path.read_bytes()
+    path.unlink()
+    refused = found.claim(_identity("b"), terms=original.terms)
+    assert refused.error == "could not validate the installed package metadata"
+    assert not found.held(AGENT_B)
+    assert found.release(AGENT_A, symbols=(TOTAL,)) == 0
+    assert found.held(AGENT_A) == FrozenList((original,))
+    billing_workspace.staged(worktree, BODY_EDIT)
+    assert not found.gate(_identity("a"), notify=Notification.SKIP).allowed
+    _ = path.write_bytes(content)
+    assert found.who_owns(TOTAL) == FrozenList((original,))
+    assert found.gate(_identity("a"), notify=Notification.SKIP).allowed
+
+
+def test_an_incomplete_installation_limits_the_map_to_source_symbols(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    found = billing_workspace.librarian(FakeWorktree(tmp_path, FILES))
+    failed = found.build_index()
+    assert isinstance(failed, EnvironmentFailed)
+    assert found.resolve((TOTAL,)) == failed
+    assert found.who_owns(TOTAL) == failed
+    codemap = found.codemap()
+    assert isinstance(codemap, CodeMap)
+    assert TOTAL in FrozenOrderedSet(symbol.id for symbol in codemap.symbols)
+    assert codemap.limitations == FrozenList((str(failed),))
+    assert not codemap.relationships
 
 
 def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
@@ -633,16 +678,23 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
     ))
 
 
+def _planned(librarian: Librarian) -> IndexPlan:
+    built = librarian.build_index()
+    assert isinstance(built, IndexPlan)
+    return built
+
+
 def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:
     worktree = FakeWorktree(ROOT, FILES)
     detected = replace(billing_workspace.librarian(worktree), indexers=Detect())
-    before = detected.build_index()
+    before = _planned(detected)
     worktree.write(PYPROJECT, b'[project]\nname = "ignored"\n')
     worktree.write("uv.lock", b"version = 1\n")
-    assert detected.build_index() == before
+    assert _planned(detected) == before
     worktree.stage()
-    assert detected.build_index().project == "ignored"
-    assert detected.build_index().commands != before.commands
+    staged = _planned(detected)
+    assert staged.project == "ignored"
+    assert staged.commands != before.commands
 
 
 def test_the_index_uses_the_active_pytest_paths_in_declaration_order() -> None:
@@ -659,13 +711,11 @@ def test_the_index_uses_the_active_pytest_paths_in_declaration_order() -> None:
         billing_workspace.librarian(worktree), indexers=Detect()
     )
     declared = FrozenList((repo_path("lib2"), repo_path("lib one")))
-    assert librarian.build_index().python_roots == declared
+    assert _planned(librarian).python_roots == declared
     worktree.write("pytest.ini", b'[pytest]\npythonpath = "lib one" ./lib2/\n')
-    assert librarian.build_index().python_roots == declared
+    assert _planned(librarian).python_roots == declared
     worktree.stage()
-    assert librarian.build_index().python_roots == FrozenList(
-        reversed(declared)
-    )
+    assert _planned(librarian).python_roots == FrozenList(reversed(declared))
 
 
 def test_the_index_names_the_project_from_its_pyproject() -> None:
@@ -676,13 +726,11 @@ def test_the_index_names_the_project_from_its_pyproject() -> None:
             ("pyproject.toml", '[project]\nname = "billing"\n'),
         )),
     )
-    assert billing_workspace.librarian(
-        named, commands=INDEX
-    ).build_index().project == ("billing")
+    project = billing_workspace.librarian(named, commands=INDEX)
+    assert _planned(project).project == "billing"
     unnamed = FakeWorktree(ROOT, FILES)
-    assert billing_workspace.librarian(
-        unnamed, commands=INDEX
-    ).build_index().project == ("project")
+    default = billing_workspace.librarian(unnamed, commands=INDEX)
+    assert _planned(default).project == "project"
 
 
 def test_an_index_build_leaves_a_current_index_alone() -> None:
@@ -969,9 +1017,9 @@ def test_two_subagents_of_one_session_conflict_across_worktrees() -> None:
 def test_a_subagents_claim_is_its_own_and_its_edits_pass() -> None:
     worktree, found = billing_workspace.billing()
     assert _claim(found, LANE_X, Aspect.BODY, TOTAL).ok
-    assert [(held.agent, held.holder) for held in found.who_owns(TOTAL)] == [
-        ("s/x", LANE_X)
-    ]
+    owners = found.who_owns(TOTAL)
+    assert isinstance(owners, FrozenList)
+    assert [(held.agent, held.holder) for held in owners] == [("s/x", LANE_X)]
     assert _edit(worktree, found, LANE_X, P, (SRC, BODY_EDIT)).allowed
     assert not _edit(worktree, found, LANE_Y, P, (SRC, BODY_EDIT)).allowed
 

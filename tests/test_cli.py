@@ -23,7 +23,7 @@ from librarian.shell.interfaces.cli import (
     main,
     parse,
 )
-from tests import session_environment
+from tests import configured_workspace, session_environment
 from tests.calls import call
 from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener
 from tests.session_environment import NOTIFY
@@ -224,6 +224,20 @@ def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (
         call("build_index"),
         call("codemap", None, "default"),
     ))
+
+
+def test_map_refuses_an_explicit_build_when_the_installation_is_unverified(
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    info = configured_workspace.installed(repo, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    arguments = ("--repo", str(repo), "map", "--build-index", "--summary")
+    assert main(arguments, environment=QUIET) == REFUSED
+    assert capsys.readouterr() == (
+        "",
+        "librarian: could not validate the installed package metadata\n",
+    )
 
 
 def test_map_marks_changes_since_the_base() -> None:

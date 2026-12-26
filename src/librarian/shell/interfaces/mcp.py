@@ -37,6 +37,7 @@ from librarian.core.claims import (
 from librarian.core.diff import change_line
 from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import Aspect, Stated
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.symbols import (
@@ -65,6 +66,7 @@ lazy from librarian.core.inventory import InventoryReport
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.writes import Notification
+lazy from librarian.shell.application import WorkspaceRead
 
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
@@ -267,13 +269,16 @@ class Coordination(Protocol):
 
     def held(self, agent: AgentName) -> OrderedSequence[Held]: ...
 
-    def who_owns(self, owned: Owned) -> OrderedSequence[Held]: ...
+    def who_owns(
+        self,
+        owned: Owned,
+    ) -> WorkspaceRead[OrderedSequence[Held]]: ...
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
 
 class Application(Coordination, Protocol):
-    def build_index(self) -> IndexPlan: ...
+    def build_index(self) -> IndexPlan | EnvironmentFailed: ...
 
     @property
     def checkout(self) -> Paths: ...
@@ -281,7 +286,7 @@ class Application(Coordination, Protocol):
     def resolve(
         self,
         symbols: Iterable[SymbolId],
-    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
+    ) -> WorkspaceRead[OrderedMapping[SymbolId, Target] | UnknownSymbol]: ...
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]: ...
 
@@ -377,7 +382,7 @@ class Acting:
     def resolve(
         self,
         symbols: Iterable[str],
-    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
+    ) -> WorkspaceRead[OrderedMapping[SymbolId, Target] | UnknownSymbol]:
         return self.librarian.resolve(_symbol_ids(symbols))
 
 
@@ -672,7 +677,7 @@ def _claim(
     intent: str,
 ) -> ClaimView:
     match acting.resolve(FrozenList(item.symbol for item in (*writes, *reads))):
-        case UnknownSymbol() | InvalidPath() as refused:
+        case UnknownSymbol() | InvalidPath() | EnvironmentFailed() as refused:
             return claim_view(
                 ClaimResult(
                     granted=FrozenList(),
@@ -712,7 +717,11 @@ def _who_owns(
         case InvalidSymbolId() | InvalidPath() as refused:
             return Refused(error=f"{refused}; {OWNED_FORM}")
         case owned:
-            return hold_views(librarian.who_owns(owned))
+            match librarian.who_owns(owned):
+                case InvalidPath() | EnvironmentFailed() as refusal:
+                    return Refused(error=str(refusal))
+                case holds:
+                    return hold_views(holds)
 
 
 @catching(ValueError)

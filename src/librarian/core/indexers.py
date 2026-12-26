@@ -477,12 +477,23 @@ def indexed(file_name: str) -> bool:
     return any(indexer.matches(file_name) for indexer in INDEXERS)
 
 
-def index_setting(file_name: str) -> bool:
+def _python_setting(path: PurePosixPath) -> bool:
+    return path.name in PYTEST_CONFIGS or path.name in ENVIRONMENT_INPUTS
+
+
+def python_input(file_name: str) -> bool:
     pure = PurePosixPath(file_name)
     return (
-        pure.name in PYTEST_CONFIGS
-        or pure.name in ENVIRONMENT_INPUTS
-        or any(indexer.resolves(pure) for indexer in INDEXERS)
+        pure.suffix in PYTHON_INDEXER.suffixes
+        or _python_setting(pure)
+        or PYTHON_INDEXER.resolves(pure)
+    )
+
+
+def index_setting(file_name: str) -> bool:
+    pure = PurePosixPath(file_name)
+    return _python_setting(pure) or any(
+        indexer.resolves(pure) for indexer in INDEXERS
     )
 
 

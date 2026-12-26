@@ -15,13 +15,14 @@ from std.collections import (
     FrozenOrderedDict,
     OrderedMapping,
     OrderedSequence,
+    duplicates,
 )
 from std.files import FileKind, resolved_path
 from std.record import record
 from std.result import Err, Ok, catching, raised
 
 from librarian.core.dependencies import Git, Installed, Local, Registry, Source
-from librarian.core.indexers import UV_ENVIRONMENT
+from librarian.core.indexers import UV_ENVIRONMENT, python_input
 from librarian.core.lockfiles import (
     NO_TOP_LEVEL,
     Distribution,
@@ -221,6 +222,18 @@ class Inventory:
     providers: FrozenOrderedDict[str, Distribution]
 
     @classmethod
+    def for_checkout(
+        cls,
+        venv: Path,
+        *,
+        tracked: Iterable[str],
+        details: PackageDetails,
+    ) -> Inventory:
+        if any(map(python_input, tracked)):
+            return cls.at(venv, details=details)
+        return cls(packages=FrozenList(), providers=FrozenOrderedDict())
+
+    @classmethod
     def at(cls, venv: Path, *, details: PackageDetails) -> Inventory:
         match observed := _inventory(venv, details=details):
             case Err():
@@ -244,11 +257,15 @@ def _inventory(
     details: PackageDetails,
 ) -> OrderedMapping[str, _Package]:
     sites = raised(site_packages(venv))
-    return FrozenOrderedDict(
+    packages = FrozenOrderedDict(
         item
         for parent in sorted(sites)
         for item in _packages(parent, venv=venv, details=details)
     )
+    names = (package.installed.name for package in packages.values())
+    if repeated := duplicates(names, at_most=1):
+        raise ValueError(repeated)
+    return packages
 
 
 def _packages(

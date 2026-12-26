@@ -11,6 +11,7 @@ from librarian.shell.interfaces.rebuild.command import (
     USAGE,
     main,
 )
+from tests import configured_workspace
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeOpener
 
@@ -56,6 +57,20 @@ def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
             open_application=FakeOpener(application=None),
         )
     assert stopped.value.code == NOT_A_REPOSITORY
+
+
+def test_rebuild_reports_an_incomplete_installation(repo: Path) -> None:
+    info = configured_workspace.installed(repo, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    with pytest.raises(SystemExit) as stopped:
+        _ = main(
+            FrozenList(("rebuild", str(repo))),
+            environment=FrozenOrderedDict[str, str](),
+        )
+    assert (
+        stopped.value.code
+        == "librarian: could not validate the installed package metadata"
+    )
 
 
 def test_delayed_rebuild_cannot_fall_back_to_the_parent_project(

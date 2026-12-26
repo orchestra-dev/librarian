@@ -16,6 +16,7 @@ from std.result import Err, Ok, catching, value
 lazy from mcp.server.mcpserver import MCPServer
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.writes import Notification, report
 from librarian.shell.application import (
@@ -165,7 +166,12 @@ class MapCommand:
 
     def run(self, invocation: Invocation) -> int:
         if self.index is MapIndex.BUILD:
-            _ = invocation.librarian.build_index()
+            match invocation.librarian.build_index():
+                case EnvironmentFailed() as failure:
+                    _ = sys.stderr.write(f"librarian: {failure}\n")
+                    return REFUSED
+                case _:
+                    pass
         match invocation.librarian.codemap(
             self.base if isinstance(self.base, str) else None,
             inventory=self.inventory,

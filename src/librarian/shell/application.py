@@ -13,6 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 from std.result import Err, Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.result import Result
 
 from librarian.core.agents import Session, name_of
 from librarian.core.check import (
@@ -697,10 +698,20 @@ def _unindexed(
     )
 
 
-def _installation_failed(_since: Since | None) -> EnvironmentFailed:
-    return EnvironmentFailed(
-        command=SYNC_COMMAND, reason=PreparationFailure.DEPENDENCIES_CHANGED
-    )
+def _validated[T](
+    observed: Result[T, InstallationError],
+) -> T | EnvironmentFailed:
+    match observed:
+        case Err():
+            return EnvironmentFailed(
+                command=SYNC_COMMAND,
+                reason=PreparationFailure.INVALID_INSTALLATION,
+            )
+        case _:
+            return observed.value
+
+
+type WorkspaceRead[T] = T | InvalidPath | EnvironmentFailed
 
 
 class DependencyCheck(Enum):
@@ -875,9 +886,9 @@ class _Workspace:
         def read(
             stale: OrderedMapping[str, FileStat],
         ) -> OrderedSequence[ReadFile]:
-            contents = _Snapshots(repo=self.repo).contents(
-                FrozenList(stale), mounted=mounted
-            )
+            contents = _Snapshots(
+                repo=self.repo, tracked=status.tracked
+            ).contents(FrozenList(stale), mounted=mounted)
             return read_files(stale, contents=contents)
 
         with self.repo.graph.updating() as writer:
@@ -926,7 +937,7 @@ class _Workspace:
                 interpreter=interpreter,
             )
 
-    def holding(self, view: IndexView) -> Opened | InvalidPath:
+    def holding(self, view: IndexView) -> WorkspaceRead[Opened]:
         status = self.repo.checkout.status()
         reads = ConfigReads(self.repo.checkout.contents, tracked=status.tracked)
         _ = self.refreshed(status, view=view, collection=reads.collection)
@@ -935,11 +946,12 @@ class _Workspace:
                 case InvalidPath() as invalid:
                     return invalid
                 case tree:
-                    return _Snapshots(repo=self.repo).linked(
-                        tree, sources=sources, status=status
-                    )
+                    linked = _Snapshots(
+                        repo=self.repo, tracked=reads.tracked
+                    ).linked(tree, sources=sources, status=status)
+                    return _validated(linked)
 
-    def snapshot(self) -> Snapshot | InvalidPath:
+    def snapshot(self) -> WorkspaceRead[Snapshot]:
         match self.holding(self.repo.index.view()):
             case Opened() as opened:
                 return opened.session
@@ -1001,7 +1013,7 @@ class _Workspace:
         with self.sources(
             view, reads=reads, interpreter=InterpreterEvidence.OMIT
         ) as sources:
-            result = _Snapshots(repo=self.repo).opened(
+            result = _Snapshots(repo=self.repo, tracked=reads.tracked).opened(
                 sources, status=self.repo.checkout.status()
             )
         match result:
@@ -1066,13 +1078,16 @@ class _Workspace:
 
 @final
 class _Snapshots:
-    def __init__(self, *, repo: _Repository) -> None:
+    def __init__(self, *, repo: _Repository, tracked: OrderedSet[str]) -> None:
         self.repo = repo
+        self.tracked = tracked
 
     @cached_property
     def _inventory(self) -> Inventory:
-        return Inventory.at(
-            self.repo.checkout.root / VENV, details=PackageDetails.PROVIDERS
+        return Inventory.for_checkout(
+            self.repo.checkout.root / VENV,
+            tracked=self.tracked,
+            details=PackageDetails.PROVIDERS,
         )
 
     def keyed(
@@ -1166,6 +1181,7 @@ class _Snapshots:
             )
         )
 
+    @catching(InstallationError)
     def keys(
         self,
         since: Since | None,
@@ -1313,6 +1329,7 @@ class _Snapshots:
             and snapshot.lock == lock_of(sources.reads.lock.sources)
         )
 
+    @catching(InstallationError)
     def linked(
         self,
         tree: FileTree,
@@ -1347,12 +1364,16 @@ class _Snapshots:
         sources: _Sources,
         *,
         status: WorktreeStatus,
-    ) -> Snapshot | InvalidPath | DuplicatePackage | GraphChanged:
+    ) -> WorkspaceRead[Snapshot | DuplicatePackage | GraphChanged]:
         match sources.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                opened = self.linked(tree, sources=sources, status=status)
+                linked = self.linked(tree, sources=sources, status=status)
+        match _validated(linked):
+            case EnvironmentFailed() as failure:
+                return failure
+            case opened:
                 if not sources.reads.matches(opened.session.files):
                     return GraphChanged()
                 return opened.unlinked or without_names(opened.session)
@@ -1503,7 +1524,7 @@ class _Edits:
         if not change.edits:
             return _NOTHING
         match _Workspace(repo=self.repo).holding(self.repo.index.view()):
-            case InvalidPath() as invalid:
+            case InvalidPath() | EnvironmentFailed() as invalid:
                 return replace(_NOTHING, error=str(invalid))
             case opened:
                 checked = check_commit(
@@ -1547,7 +1568,7 @@ class _Edits:
 
     def notify(self, author: AgentName, *, owner: Owner, terms: Terms) -> int:
         match _Workspace(repo=self.repo).snapshot():
-            case InvalidPath():
+            case InvalidPath() | EnvironmentFailed():
                 return 0
             case snapshot:
                 operation_by_others = partial(
@@ -1568,10 +1589,6 @@ class _Edits:
 @stateful
 class _Indexes:
     repo: _Repository
-
-    def installed(self) -> FrozenList[Installed]:
-        venv = self.repo.checkout.root / VENV
-        return Inventory.at(venv, details=PackageDetails.CONTENTS).packages
 
     def behind(
         self,
@@ -1621,7 +1638,12 @@ class _Indexes:
         )
 
     def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
-        return dependencies(reads.lock.sources, installed=self.installed())
+        inventory = Inventory.for_checkout(
+            self.repo.checkout.root / VENV,
+            tracked=reads.tracked,
+            details=PackageDetails.CONTENTS,
+        )
+        return dependencies(reads.lock.sources, installed=inventory.packages)
 
     def build_sources(
         self,
@@ -1647,6 +1669,7 @@ class _Indexes:
             dependencies=FrozenList(self.dependencies(reads)),
         )
 
+    @catching(InstallationError)
     def build_index(
         self,
         chosen: IndexPlan,
@@ -1654,7 +1677,7 @@ class _Indexes:
         reads: ConfigReads,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
         check: DependencyCheck = DependencyCheck.BEFORE_BUILD,
-    ) -> IndexView | None:
+    ) -> IndexView | EnvironmentFailed | None:
         view = self.repo.index.view()
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
@@ -1672,7 +1695,7 @@ class _Indexes:
         with self.repo.tree.indexing(policy=policy) as synced:
             match synced:
                 case EnvironmentFailed():
-                    return None
+                    return synced
                 case _:
                     pass
             match self.repo.indexer:
@@ -1713,12 +1736,10 @@ class _Repository(ABC):
         sources: _Sources,
         prepared: _Verification,
     ) -> Snapshot | KeyingRefused:
-        capture = catching(InstallationError)(_Snapshots(repo=self).keys)
-        match result := capture(since, sources=sources, prepared=prepared):
-            case Err():
-                return _installation_failed(since)
-            case _:
-                return result.value
+        captured = _Snapshots(repo=self, tracked=sources.reads.tracked).keys(
+            since, sources=sources, prepared=prepared
+        )
+        return _validated(captured)
 
     @property
     def _edits(self) -> _Edits:
@@ -1729,7 +1750,7 @@ class _Repository(ABC):
         return _Indexes(repo=self)
 
     @abstractmethod
-    def build_index(self) -> IndexPlan: ...
+    def build_index(self) -> IndexPlan | EnvironmentFailed: ...
 
     def refresh(self) -> Refresh:
         return self._workspace.refreshed(
@@ -1739,7 +1760,7 @@ class _Repository(ABC):
     def resolve(
         self,
         symbols: Iterable[SymbolId],
-    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
+    ) -> WorkspaceRead[OrderedMapping[SymbolId, Target] | UnknownSymbol]:
         match self._workspace.snapshot():
             case Snapshot() as snapshot:
                 return resolve(FrozenList(symbols), graph=snapshot.graph)
@@ -1747,10 +1768,14 @@ class _Repository(ABC):
                 return problem
 
     def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        plan = self.build_index()
+        match plan := self.build_index():
+            case EnvironmentFailed():
+                return replace(_NOTHING, error=str(plan))
+            case _:
+                pass
         view = self.index.view()
         match self._workspace.holding(view):
-            case InvalidPath() as invalid:
+            case InvalidPath() | EnvironmentFailed() as invalid:
                 return replace(_NOTHING, error=str(invalid))
             case opened:
                 if plan.commands and (
@@ -1775,7 +1800,7 @@ class _Repository(ABC):
         if not selected:
             return self.holds.release(agent, revise=dropped)
         match self._workspace.snapshot():
-            case InvalidPath():
+            case InvalidPath() | EnvironmentFailed():
                 return 0
             case snapshot:
                 return self.holds.release(
@@ -1790,18 +1815,18 @@ class _Repository(ABC):
     def held(self, agent: AgentName) -> OrderedSequence[Held]:
         return self.holds.holds_for(agent)
 
-    def who_owns(self, owned: Owned) -> OrderedSequence[Held]:
+    def who_owns(self, owned: Owned) -> WorkspaceRead[OrderedSequence[Held]]:
         match self._workspace.snapshot():
-            case InvalidPath():
-                return FrozenList()
-            case snapshot:
+            case Snapshot() as snapshot:
                 return touching(
                     owned, live=self.holds.active(), snapshot=snapshot
                 )
+            case problem:
+                return problem
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:
         match self._workspace.snapshot():
-            case InvalidPath():
+            case InvalidPath() | EnvironmentFailed():
                 pass
             case snapshot:
                 operation_since_base = partial(
@@ -1948,23 +1973,28 @@ class Librarian(_Repository):
         with indexing():
             reads = self._workspace.config_reads()
             plan = _index_plan(self.indexers, reads=reads)
-            build = catching(InstallationError)(self._indexes.build_index)
-            result = (
-                build(plan, reads=reads, policy=policy, check=check)
+            built = (
+                self._indexes.build_index(
+                    plan, reads=reads, policy=policy, check=check
+                )
                 if policy is not IndexPolicy.EXISTING
                 else Ok(None)
             )
-        match result:
-            case Err():
+        match _validated(built):
+            case EnvironmentFailed() as failure:
+
+                def unavailable(_since: Since | None) -> EnvironmentFailed:
+                    return failure
+
                 yield KeyView(
                     synced=self.graph.synced(),
                     plan=plan,
                     check=check,
-                    snapshot=_installation_failed,
+                    snapshot=unavailable,
                 )
                 return
-            case _:
-                selected = result.value
+            case selected:
+                pass
         prepared = _Verification(plan=plan, collection=reads.collection)
         view = selected if selected is not None else self.index.view()
         _ = self._workspace.refreshed(
@@ -2065,11 +2095,15 @@ class Librarian(_Repository):
                 return self._workspace.map_relationships(codemap)
 
     @override
-    def build_index(self) -> IndexPlan:
+    def build_index(self) -> IndexPlan | EnvironmentFailed:
         reads = self._workspace.config_reads()
         chosen = _index_plan(self.indexers, reads=reads)
-        _ = self._indexes.build_index(chosen, reads=reads)
-        return chosen
+        built = self._indexes.build_index(chosen, reads=reads)
+        match _validated(built):
+            case EnvironmentFailed() as failure:
+                return failure
+            case _:
+                return chosen
 
 
 NO_CANDIDATES: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()

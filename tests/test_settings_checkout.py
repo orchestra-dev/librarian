@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.collection import Miscollected
 from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
@@ -168,7 +168,7 @@ def test_unreadable_installation_evidence_cannot_authorize_a_snapshot(
     path.mkdir()
     for observed in (before.refreshed(), Keys.opened(app), app.keys()):
         assert isinstance(observed, EnvironmentFailed)
-        assert observed.reason is PreparationFailure.DEPENDENCIES_CHANGED
+        assert observed.reason is PreparationFailure.INVALID_INSTALLATION
     path.rmdir()
     if original is not None:
         _ = path.write_bytes(original)
@@ -212,6 +212,67 @@ def test_malformed_package_inputs_refuse_the_previous_keys(
     assert isinstance(before, Keys)
     _ = (info / name).write_text(text)
     assert isinstance(before.refreshed(), EnvironmentFailed)
+
+
+@pytest.mark.parametrize(
+    ("source", "python_input"),
+    FrozenList((
+        ("src/main.rs", "tasks.py"),
+        ("src/index.ts", "support/stub.pyi"),
+        ("src/index.js", "uv.lock"),
+        ("src/lib.rs", "tools/pyproject.toml"),
+        ("src/index.ts", "tests/pytest.ini"),
+        ("src/lib.rs", "pyrightconfig.json"),
+    )),
+)
+def test_only_tracked_python_inputs_require_the_checkout_installation(
+    tmp_path: Path,
+    source: str,
+    python_input: str,
+) -> None:
+    worktree = FakeWorktree(tmp_path, FrozenOrderedDict(((source, ""),)))
+    app = configured_workspace.librarian(worktree)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    before = Keys.opened(app, command=command)
+    assert isinstance(before, Keys)
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    assert configured_workspace.opened(app) == before.session
+    (info / "RECORD").unlink()
+    worktree.write(python_input, b"")
+    assert isinstance(before.refreshed(), Keys)
+    worktree.stage()
+    assert isinstance(before.refreshed(), EnvironmentFailed)
+    assert isinstance(Keys.opened(app), EnvironmentFailed)
+    worktree.write(python_input, None)
+    worktree.stage()
+    restored = before.refreshed()
+    assert isinstance(restored, Keys)
+    assert restored.session == before.session
+    assert configured_workspace.opened(app) == restored.session
+
+
+def test_duplicate_installations_cannot_choose_a_provider_by_directory_order(
+    tmp_path: Path,
+) -> None:
+    _ = configured_workspace.installed(tmp_path, "six", top_level="shared\n")
+    _ = configured_workspace.installed(tmp_path, "ruff", top_level="shared\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import shared\n"), ("uv.lock", LOCKED))),
+    )
+    app = configured_workspace.librarian(worktree)
+    before = Keys.opened(app)
+    assert isinstance(before, Keys)
+    modules = before.session.graph.configs.environment.modules
+    assert modules.get("shared") == FrozenOrderedSet(("six", "ruff"))
+    duplicate = configured_workspace.installed(
+        tmp_path, "SIX", top_level="other\n"
+    )
+    for observed in (before.refreshed(), Keys.opened(app), app.keys()):
+        assert isinstance(observed, EnvironmentFailed)
+        assert observed.reason is PreparationFailure.INVALID_INSTALLATION
+    _ = duplicate.rename(tmp_path / "unused")
+    assert configured_workspace.opened(app) == before.session
 
 
 def test_a_second_snapshot_rechecks_the_installation_in_the_same_view(

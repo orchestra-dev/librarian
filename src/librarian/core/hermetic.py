@@ -239,6 +239,7 @@ class PreparationFailure(Enum):
     FILES_CHANGED = auto()
     INTERPRETER_CHANGED = auto()
     DEPENDENCIES_CHANGED = auto()
+    INVALID_INSTALLATION = auto()
 
 
 @final
@@ -246,6 +247,22 @@ class PreparationFailure(Enum):
 class EnvironmentFailed:
     command: FrozenList[str]
     reason: PreparationFailure = PreparationFailure.SYNC
+
+    @override
+    def __str__(self) -> str:
+        match self.reason:
+            case PreparationFailure.SYNC:
+                return f"`{' '.join(self.command)}` failed"
+            case PreparationFailure.FILES_CHANGED:
+                return "the prepared files differ from the tracked snapshot"
+            case PreparationFailure.INTERPRETER_CHANGED:
+                return "the prepared interpreter differs from the pinned interpreter"
+            case PreparationFailure.DEPENDENCIES_CHANGED:
+                return "the installed dependencies differ from the snapshot"
+            case PreparationFailure.INVALID_INSTALLATION:
+                return "could not validate the installed package metadata"
+            case _:
+                assert_never(self.reason)
 
 
 type Unrunnable = EnvironmentFailed
