@@ -11,10 +11,10 @@ from librarian.core.declared_reads import Reach
 from librarian.core.indexers import Commands
 from librarian.core.keys import KEY_FORMAT, Indexed, Pins, Version
 from librarian.core.reaches import keying
-from librarian.core.resync import Since
+from librarian.core.resync import IndexPolicy, Since
 from librarian.core.scip import NO_CONTENTS
 from librarian.shell.infrastructure.graph import GraphStore
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.interfaces.library import CommandGraph, Keys
 from librarian.shell.version import VERSION
 from tests import configured_snapshot, configured_workspace
 from tests.configured_workspace import (
@@ -149,6 +149,52 @@ def test_a_workspace_edit_refreshes_to_the_keys_a_fresh_open_gives() -> None:
 
 def _modules(keys: Keys) -> Modules:
     return keys.session.graph.configs.environment.modules
+
+
+def _nested_providers(root: Path) -> Path:
+    info = configured_workspace.installed(root, "six", top_level="")
+    (info / "top_level.txt").unlink()
+    record = info / "RECORD"
+    _ = record.write_text("six/base.py,,\nother/name.py,,\n")
+    first = info.parent / "six/base.py"
+    second = info.parent / "other/name.py"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.touch()
+    return info
+
+
+def test_local_stages_recheck_nested_providers_and_their_record(
+    tmp_path: Path,
+) -> None:
+    info = _nested_providers(tmp_path)
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = replace(
+        configured_workspace.librarian(worktree),
+        graph=GraphStore.open(tmp_path / "graph.db"),
+    )
+    marker = tmp_path / "command"
+    marker.mkdir()
+    command = CommandGraph(policy=IndexPolicy.LOCAL, marker=marker)
+    before = Keys.opened(app, command=command)
+    assert isinstance(before, Keys)
+    assert _refreshed(before).session == before.session
+    first = info.parent / "six/base.py"
+    second = first.rename(info.parent / "other/name.py")
+    moved = Keys.opened(app, command=command)
+    assert isinstance(moved, Keys)
+    assert _modules(moved) == _modules(_keys(worktree))
+    assert _modules(moved) != _modules(before)
+    _ = (info / "RECORD").write_text("six/base.py,,\n")
+    narrowed = _refreshed(moved)
+    assert (
+        _modules(narrowed) == _modules(_keys(worktree)) == FrozenOrderedDict()
+    )
+    _ = second.rename(first)
+    assert _modules(_refreshed(narrowed)) == _modules(before)
 
 
 def test_providers_follow_the_files_present_under_an_unchanged_record(

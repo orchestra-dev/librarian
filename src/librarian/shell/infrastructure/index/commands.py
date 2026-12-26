@@ -84,6 +84,7 @@ lazy from librarian.core.indexers import (
     InferredTsconfig,
 )
 lazy from librarian.core.keys import Version
+lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.infrastructure.index.runtime import NodeRuntime
 
 
@@ -470,6 +471,7 @@ class ProcessIndexer:
     search: str = ""
     policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED
     projection: ProjectedIndex | None = None
+    directories: DirectoryReads | None = None
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -607,7 +609,7 @@ class ProcessIndexer:
             root, venv=Path(venv), plan=plan, environment=environment
         )
         projection = ProjectedIndex.prepare(
-            inputs, runtimes=FrozenList(available)
+            inputs, runtimes=FrozenList(available), reads=self.directories
         )
         return replace(self, projection=projection)
 
@@ -641,7 +643,7 @@ class ProcessIndexer:
             start=self.start,
             search=self.search,
         )
-        match typescript.runtime(root):
+        match typescript.runtime(root, reads=self.directories):
             case Ok(second) if second is not None:
                 yield scripts, second
             case _:

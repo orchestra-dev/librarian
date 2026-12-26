@@ -982,8 +982,13 @@ class _Job:
                     )
         if product is None:
             return None
-        view = self.projection
-        return product if view is None or view.intact() else None
+        match self.indexer:
+            case ProcessIndexer(projection=view, directories=reads) if (
+                view is not None
+            ):
+                return product if view.intact(reads=reads) else None
+            case _:
+                return product
 
     def _changed(
         self,

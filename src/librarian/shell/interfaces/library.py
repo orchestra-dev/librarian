@@ -65,6 +65,7 @@ from librarian.shell.application import (
     affected,
     saved_inventory,
 )
+from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
@@ -236,8 +237,14 @@ class CommandGraph:
         self,
         *,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+        marker: Path | None = None,
     ) -> None:
         self.policy = policy
+        self.directories = (
+            DirectoryReads(marker)
+            if marker is not None and policy is IndexPolicy.LOCAL
+            else None
+        )
         self._latest: _Checkpoint | None = None
 
     def previous(
@@ -473,9 +480,13 @@ class Keys(VerificationPlans):
             view=view,
         )
         match application:
-            case Librarian() if policy is IndexPolicy.LOCAL:
+            case Librarian() if (
+                command is not None and policy is IndexPolicy.LOCAL
+            ):
                 with application.verification(
-                    policy=policy, check=DependencyCheck.AT_SNAPSHOT
+                    policy=policy,
+                    check=DependencyCheck.AT_SNAPSHOT,
+                    directories=command.directories,
                 ) as candidate:
                     result = checked(candidate)
                 match result:
@@ -485,6 +496,10 @@ class Keys(VerificationPlans):
                         pass
                     case decided:
                         return decided
+                with application.verification(
+                    policy=policy, directories=command.directories
+                ) as rebuilt:
+                    return checked(rebuilt)
             case _:
                 pass
         with application.verification(policy=policy) as current:

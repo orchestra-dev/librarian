@@ -1,6 +1,9 @@
 from pathlib import Path
 from typing import Final
 
+from std import runtime
+from std.result import Err, raised
+
 from librarian.core.digests import chunks_digest, content_digest
 from librarian.shell.interfaces.digests import file_content_digest
 
@@ -18,4 +21,9 @@ def test_chunks_digest_covers_bytes_in_order() -> None:
 def test_file_content_digest_covers_file_bytes(tmp_path: Path) -> None:
     path = tmp_path / "fixture"
     _ = path.write_bytes(b"abc")
-    assert file_content_digest(path) == ABC
+    digest = file_content_digest(path)
+    assert raised(digest > runtime.run) == ABC
+    _ = path.write_bytes(b"def")
+    assert raised(digest > runtime.run) == content_digest(b"def")
+    path.unlink()
+    assert isinstance(digest > runtime.run, Err)

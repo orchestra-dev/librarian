@@ -10,7 +10,7 @@ from librarian.core import units
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.digests import blob_id
 from librarian.core.keys import GraphChanged, Snapshot
-from librarian.core.resync import Since, resync_paths
+from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.selection import tree_files
 from librarian.core.units import Unit
 from librarian.shell.application import affected
@@ -45,6 +45,17 @@ MANDATORY: Final = f'[tool.librarian]\nalways = ["{TEST_AMOUNT}"]\n'
 
 
 OPTIONAL: Final = "[tool.librarian]\nalways = []\n"
+
+
+def test_only_a_local_command_can_share_directory_observations(
+    tmp_path: Path,
+) -> None:
+    assert CommandGraph(marker=tmp_path).directories is None
+    assert CommandGraph(policy=IndexPolicy.LOCAL).directories is None
+    first = CommandGraph(policy=IndexPolicy.LOCAL, marker=tmp_path)
+    second = CommandGraph(policy=IndexPolicy.LOCAL, marker=tmp_path)
+    assert first.directories is not None
+    assert first.directories is not second.directories
 
 
 def test_a_command_shares_the_graph_but_rechecks_inputs_and_rebinds_outcomes(

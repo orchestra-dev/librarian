@@ -40,6 +40,7 @@ from librarian.shell.file_reads import (
 )
 from librarian.shell.runtime import run
 lazy from librarian.core.packages import PackageName
+lazy from librarian.shell.file_reads import DirectoryReads
 
 DIRECT_URL: Final = "direct_url.json"
 FILE_URL: Final = "file:"
@@ -148,10 +149,10 @@ def _files(
     info: Path,
     *,
     site: OpenDirectory,
-) -> Iterator[DistributionFile]:
+) -> OrderedSequence[DistributionFile]:
     if not (text := _text(info / "RECORD")):
         raise ValueError(info)
-    return (name for name in _record(text) if site.present(name))
+    return site.files(_record(text))
 
 
 def _located(
@@ -228,14 +229,21 @@ class Inventory:
         *,
         tracked: Iterable[str],
         details: PackageDetails,
+        reads: DirectoryReads | None = None,
     ) -> Inventory:
         if uses_python(tracked):
-            return cls.at(venv, details=details)
+            return cls.at(venv, details=details, reads=reads)
         return cls(packages=FrozenList(), providers=FrozenOrderedDict())
 
     @classmethod
-    def at(cls, venv: Path, *, details: PackageDetails) -> Inventory:
-        match observed := _inventory(venv, details=details):
+    def at(
+        cls,
+        venv: Path,
+        *,
+        details: PackageDetails,
+        reads: DirectoryReads | None = None,
+    ) -> Inventory:
+        match observed := _inventory(venv, details=details, reads=reads):
             case Err():
                 raise InstallationError(venv) from observed.error
             case _:
@@ -255,12 +263,13 @@ def _inventory(
     venv: Path,
     *,
     details: PackageDetails,
+    reads: DirectoryReads | None,
 ) -> OrderedMapping[str, _Package]:
     sites = raised(site_packages(venv))
     packages = FrozenOrderedDict(
         item
         for parent in sorted(sites)
-        for item in _packages(parent, venv=venv, details=details)
+        for item in _packages(parent, venv=venv, details=details, reads=reads)
     )
     names = (package.installed.name for package in packages.values())
     if repeated := duplicates(names, at_most=1):
@@ -273,6 +282,7 @@ def _packages(
     *,
     venv: Path,
     details: PackageDetails,
+    reads: DirectoryReads | None,
 ) -> Iterator[tuple[str, _Package]]:
     match found := FILE_STAT(parent):
         case Err(FileNotFoundError() | NotADirectoryError()):
@@ -300,4 +310,4 @@ def _packages(
             if name.endswith(".dist-info")
         )
 
-    return iter(raised(in_directory(parent, read=capture) > run))
+    return iter(raised(in_directory(parent, read=capture, reads=reads) > run))

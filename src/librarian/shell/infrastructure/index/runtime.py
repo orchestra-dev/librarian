@@ -38,6 +38,7 @@ from librarian.shell.infrastructure.shared.processes import (
 from librarian.shell.isolation import Namespace, library_probe
 from librarian.shell.runtime import run
 lazy from librarian.core.indexers import BuildSources, IndexPlan
+lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.infrastructure.index.inputs import ProjectInputs
 lazy from librarian.shell.infrastructure.shared.processes import Start
 
@@ -81,10 +82,17 @@ class Packages:
     files: FrozenList[Path]
 
     @classmethod
-    def installed(cls, entry: Path) -> Packages:
+    def installed(
+        cls,
+        entry: Path,
+        *,
+        reads: DirectoryReads | None = None,
+    ) -> Packages:
         modules = resolved(entry.parent.parent)
         program = resolved(entry)
-        read = directory_entries(modules, omit=FrozenOrderedSet((".bin",)))
+        read = directory_entries(
+            modules, omit=FrozenOrderedSet((".bin",)), reads=reads
+        )
         entries = raised(read > run)
         directories = FrozenList(
             modules / name
@@ -104,8 +112,8 @@ class Packages:
             entry=entry, program=program, directories=directories, files=files
         )
 
-    def intact(self) -> bool:
-        return self == Packages.installed(self.entry)
+    def intact(self, *, reads: DirectoryReads | None = None) -> bool:
+        return self == Packages.installed(self.entry, reads=reads)
 
 
 @final
@@ -171,10 +179,15 @@ class NodeRuntime:
             raise OSError(self.marker)
         return marker
 
-    def _materials(self, read: ReadBinary) -> Iterator[tuple[str, bytes]]:
+    def _materials(
+        self,
+        read: ReadBinary,
+        *,
+        reads: DirectoryReads | None,
+    ) -> Iterator[tuple[str, bytes]]:
         if not distinct(self):
             raise OSError(self.program)
-        if self.modules is not None and not self.modules.intact():
+        if self.modules is not None and not self.modules.intact(reads=reads):
             raise OSError(self.modules.entry)
         marker = self._synced()
         layout = self.namespace(project=self.root, controls=self.workdir)
@@ -207,10 +220,15 @@ class NodeRuntime:
             yield str(guest), read(source, stamp)
 
     @catching(OSError, FailureError, RuntimeError)
-    def fingerprint(self, *, read: ReadBinary = _binary) -> Digest:
+    def fingerprint(
+        self,
+        *,
+        read: ReadBinary = _binary,
+        reads: DirectoryReads | None = None,
+    ) -> Digest:
         return chunks_digest(
             chunk
-            for name, material in self._materials(read)
+            for name, material in self._materials(read, reads=reads)
             for chunk in source_chunks(name, data=material)
         )
 
@@ -369,6 +387,7 @@ class ProjectedIndex:
         inputs: ProjectInputs,
         *,
         runtimes: Iterable[tuple[str, NodeRuntime]],
+        reads: DirectoryReads | None = None,
     ) -> ProjectedIndex | None:
         read = cache(_binary)
         commands = FrozenOrderedDict(
@@ -383,14 +402,17 @@ class ProjectedIndex:
             )
             for command, runtime in runtimes
             if (sources := inputs.selection.get(command))
-            and isinstance(proof := runtime.fingerprint(read=read), Ok)
+            and isinstance(
+                proof := runtime.fingerprint(read=read, reads=reads), Ok
+            )
         )
         return cls(inputs=inputs, commands=commands) if commands else None
 
-    def intact(self) -> bool:
+    def intact(self, *, reads: DirectoryReads | None = None) -> bool:
         read = cache(_binary)
         return all(
-            command.runtime.fingerprint(read=read) == Ok(command.runtime_digest)
+            command.runtime.fingerprint(read=read, reads=reads)
+            == Ok(command.runtime_digest)
             for command in self.commands.values()
         ) and self.inputs.intact(self.root)
 

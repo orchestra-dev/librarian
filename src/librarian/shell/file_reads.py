@@ -1,19 +1,22 @@
 import os
-from functools import partial
+from functools import lru_cache, partial
 from hashlib import file_digest
+from itertools import accumulate
 from os import O_DIRECTORY, O_NOFOLLOW, O_RDONLY, close, fstat, listdir, stat
 from pathlib import Path
+from posixpath import dirname, join
 from stat import S_ISDIR, S_ISLNK, S_ISREG
+from sys import platform
 from typing import Final, Never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from os import stat_result
 
 from std import blocking, effect
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import FileKind
 from std.record import stateful
 from std.result import Err, Ok, Result, catching, raised, value
-lazy from std.collections import OrderedMapping, OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.effect import Effect
 
 from librarian.shell.runtime import run
@@ -23,6 +26,16 @@ FILE_LSTAT: Final = catching(OSError)(Path.lstat)
 FILE_STAT: Final = catching(OSError)(Path.stat)
 _STAT: Final = catching(FileNotFoundError, NotADirectoryError)(stat)
 _LIST: Final = catching(FileNotFoundError, NotADirectoryError)(listdir)
+
+
+def predates(found: stat_result, *, marker: stat_result | None) -> bool:
+    return (
+        platform == "linux"
+        and marker is not None
+        and found.st_dev == marker.st_dev
+        and found.st_ino != 0
+        and 0 < found.st_ctime_ns < marker.st_ctime_ns
+    )
 
 
 def directory_names(path: Path) -> FrozenList[str]:
@@ -36,9 +49,11 @@ def directory_names(path: Path) -> FrozenList[str]:
 @final
 @stateful
 class OpenDirectory:
+    path: Path
     descriptor: int
     listing: Callable[[], Iterable[str]]
     inspect: Callable[[str], stat_result]
+    reads: DirectoryReads | None
 
     def present(self, name: str) -> bool:
         match found := _STAT(name, dir_fd=self.descriptor):
@@ -49,13 +64,24 @@ class OpenDirectory:
                     raise OSError(name)
                 return True
 
+    def member(self, name: str) -> FileKind | None:
+        if _external(name):
+            return FileKind.OTHER
+        match found := _STAT(
+            name, dir_fd=self.descriptor, follow_symlinks=False
+        ):
+            case Err():
+                return None
+            case _:
+                return _kind(found.value.st_mode)
+
+    def files[T: str](self, names: OrderedSequence[T]) -> OrderedSequence[T]:
+        if self.reads is None:
+            return FrozenList(name for name in names if self.present(name))
+        return self.reads.files(self, names=names)
+
     def kind(self, name: str) -> FileKind:
-        mode = self.inspect(name).st_mode
-        if S_ISDIR(mode):
-            return FileKind.DIRECTORY
-        if S_ISREG(mode):
-            return FileKind.REGULAR
-        return FileKind.OTHER
+        return _kind(self.inspect(name).st_mode)
 
     def entries(
         self,
@@ -68,19 +94,172 @@ class OpenDirectory:
         )
 
 
+def _kind(mode: int) -> FileKind:
+    if S_ISDIR(mode):
+        return FileKind.DIRECTORY
+    if S_ISREG(mode):
+        return FileKind.REGULAR
+    return FileKind.OTHER
+
+
+def _external(name: str) -> bool:
+    return name.startswith("/") or ".." in name.split("/")
+
+
+def _parents(names: OrderedSequence[str]) -> OrderedSet[str]:
+    folders = FrozenOrderedSet(
+        dirname(name) for name in names if not _external(name)
+    )
+    return FrozenOrderedSet((
+        ".",
+        *(
+            parent
+            for folder in folders
+            if folder
+            for parent in accumulate(folder.split("/"), join)
+        ),
+    ))
+
+
+@final
+@stateful
+class _Listing[T]:
+    versions: FrozenList[str]
+    result: T
+
+
+@final
+class _Query[T]:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        parents: OrderedSet[str],
+        capture: Callable[[OpenDirectory], T],
+    ) -> None:
+        self.path = path
+        self.parents = parents
+        self.capture = capture
+        self.previous: _Listing[T] | None = None
+
+    @catching(OSError)
+    def versions(
+        self,
+        opened: OpenDirectory,
+        *,
+        marker: stat_result,
+    ) -> FrozenList[str] | None:
+        versions = FrozenList(
+            file_stamp(found)
+            for parent in self.parents
+            if S_ISDIR((found := opened.inspect(parent)).st_mode)
+            and predates(found, marker=marker)
+        )
+        return versions if len(versions) == len(self.parents) else None
+
+    def read(self, opened: OpenDirectory, *, marker: stat_result | None) -> T:
+        if marker is None:
+            return self.capture(opened)
+        before = self.versions(opened, marker=marker)
+        match before:
+            case Ok(versions) if versions is not None:
+                pass
+            case _:
+                self.previous = None
+                return self.capture(opened)
+        known = self.previous
+        if known is not None and versions == known.versions:
+            return known.result
+        self.previous = None
+        observed = self.capture(opened)
+        if self.versions(opened, marker=marker) != before:
+            raise OSError(self.path)
+        self.previous = _Listing(versions=versions, result=observed)
+        return observed
+
+
+def _listing(
+    path: Path,
+    omit: OrderedSet[str],
+) -> _Query[OrderedMapping[str, FileKind]]:
+    return _Query(
+        path,
+        parents=FrozenOrderedSet((".",)),
+        capture=partial(OpenDirectory.entries, omit=omit),
+    )
+
+
+def _selection(
+    path: Path,
+    names: OrderedSequence[str],
+) -> _Query[OrderedMapping[str, FileKind | None]]:
+    def exceptions(
+        opened: OpenDirectory,
+    ) -> OrderedMapping[str, FileKind | None]:
+        return FrozenOrderedDict(
+            (name, kind)
+            for name in names
+            if (kind := opened.member(name)) is not FileKind.REGULAR
+        )
+
+    return _Query(path, parents=_parents(names), capture=exceptions)
+
+
+@final
+class DirectoryReads:
+    def __init__(self, marker: Path) -> None:
+        self._listings = lru_cache(maxsize=512)(_listing)
+        self._selections = lru_cache(maxsize=512)(_selection)
+        found = FILE_LSTAT(marker)
+        self._marker = (
+            found.value
+            if isinstance(found, Ok) and S_ISDIR(found.value.st_mode)
+            else None
+        )
+
+    def entries(
+        self,
+        opened: OpenDirectory,
+        *,
+        omit: OrderedSet[str],
+    ) -> OrderedMapping[str, FileKind]:
+        query = self._listings(opened.path, FrozenOrderedSet(omit))
+        return query.read(opened, marker=self._marker)
+
+    def files[T: str](
+        self,
+        opened: OpenDirectory,
+        *,
+        names: OrderedSequence[T],
+    ) -> OrderedSequence[T]:
+        query = self._selections(opened.path, FrozenList(names))
+        exceptions = query.read(opened, marker=self._marker)
+        missing = FrozenOrderedSet(
+            name
+            for name, kind in exceptions.items()
+            if kind is None or not opened.present(name)
+        )
+        if not missing:
+            return names
+        return FrozenList(name for name in names if name not in missing)
+
+
 @effect.catching(OSError)
 async def in_directory[T](
     path: Path,
     *,
     read: Callable[[OpenDirectory], T],
+    reads: DirectoryReads | None = None,
 ) -> T:
     descriptor = os.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     try:
         initial = fstat(descriptor)
         opened = OpenDirectory(
+            path=path,
             descriptor=descriptor,
             listing=partial(listdir, descriptor),
             inspect=partial(stat, dir_fd=descriptor, follow_symlinks=False),
+            reads=reads,
         )
         capture = partial(read, opened)
         reading: Effect[T, OSError] = blocking.call(capture, catching=OSError)
@@ -97,8 +276,10 @@ def directory_entries(
     path: Path,
     *,
     omit: OrderedSet[str],
+    reads: DirectoryReads | None = None,
 ) -> Effect[OrderedMapping[str, FileKind], OSError]:
-    capture = partial(OpenDirectory.entries, omit=omit)
+    entries = reads.entries if reads is not None else OpenDirectory.entries
+    capture = partial(entries, omit=omit)
     return in_directory(path, read=capture)
 
 

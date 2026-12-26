@@ -37,6 +37,7 @@ from librarian.core.scip import (
     index_meta,
 )
 from librarian.shell import version
+from librarian.shell.file_reads import DirectoryReads
 from librarian.shell.index_wire import EncodedMeta
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index.commands import (
@@ -51,6 +52,7 @@ from librarian.shell.infrastructure.index.commands import (
     TsconfigFile,
     TsconfigOptions,
 )
+from librarian.shell.infrastructure.index.runtime import Packages
 from librarian.shell.infrastructure.index.store import (
     RETAINED,
     SNAPSHOTS,
@@ -364,6 +366,30 @@ def test_scip_python_runs_in_the_synced_environment_named_by_the_project(
         )),
     )
     assert _built(tmp_path, root, chosen, starter) == package
+
+
+def test_the_typescript_launcher_is_resolved_again_between_stages(
+    tmp_path: Path,
+) -> None:
+    modules = tmp_path / "node_modules"
+    package = modules / "package"
+    package.mkdir(parents=True)
+    first = package / "first.js"
+    second = package / "second.js"
+    first.touch()
+    second.touch()
+    entry = modules / ".bin/tool"
+    entry.parent.mkdir()
+    entry.symlink_to(first)
+    marker = tmp_path / "command"
+    marker.mkdir()
+    reads = DirectoryReads(marker)
+    installed = Packages.installed(entry, reads=reads)
+    assert installed.intact(reads=reads)
+    entry.unlink()
+    entry.symlink_to(second)
+    assert not installed.intact(reads=reads)
+    assert Packages.installed(entry, reads=reads) == Packages.installed(entry)
 
 
 def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(

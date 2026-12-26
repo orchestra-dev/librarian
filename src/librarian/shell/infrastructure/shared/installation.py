@@ -5,7 +5,6 @@ from hashlib import file_digest, sha256
 from os import fsencode, readlink, scandir
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG
-from sys import platform
 from typing import Final, final
 lazy from collections.abc import Generator, Iterable, Iterator
 lazy from os import DirEntry, stat_result
@@ -15,7 +14,7 @@ from std.files import file_stat, unlinked, write
 from std.record import record
 from std.result import Err, Ok, catching, raised, value
 
-from librarian.shell.file_reads import FILE_LSTAT, file_stamp
+from librarian.shell.file_reads import FILE_LSTAT, file_stamp, predates
 from librarian.shell.infrastructure.shared.bytecode import Bytecode
 from librarian.shell.infrastructure.shared.files import (
     Removal,
@@ -34,16 +33,6 @@ _SCAN: Final = catching(OSError)(scandir)
 def _content(path: Path) -> bytes:
     with raised(_OPEN(path, "rb")) as stream:
         return file_digest(stream, "sha256").digest()
-
-
-def _predates_sync(found: stat_result, *, synced: stat_result | None) -> bool:
-    return (
-        platform == "linux"
-        and synced is not None
-        and found.st_dev == synced.st_dev
-        and found.st_ino != 0
-        and 0 < found.st_ctime_ns < synced.st_ctime_ns
-    )
 
 
 class Links(Enum):
@@ -71,7 +60,7 @@ def entry_evidence(
         return
     if not S_ISREG(found.st_mode) or found.st_nlink != 1:
         raise OSError(entry.path)
-    if not _predates_sync(found, synced=synced):
+    if not predates(found, marker=synced):
         yield _content(Path(entry.path))
 
 

@@ -265,6 +265,7 @@ lazy from librarian.core.sync import (
 )
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.units import UnknownTest
+lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.index_inputs import IndexInput
 lazy from librarian.shell.infrastructure.callers import (
     CallerStore,
@@ -1079,9 +1080,16 @@ class _Workspace:
 
 @final
 class _Snapshots:
-    def __init__(self, *, repo: _Repository, tracked: OrderedSet[str]) -> None:
+    def __init__(
+        self,
+        *,
+        repo: _Repository,
+        tracked: OrderedSet[str],
+        directories: DirectoryReads | None = None,
+    ) -> None:
         self.repo = repo
         self.tracked = tracked
+        self.directories = directories
 
     @cached_property
     def _inventory(self) -> Inventory:
@@ -1089,6 +1097,7 @@ class _Snapshots:
             self.repo.checkout.root / VENV,
             tracked=self.tracked,
             details=PackageDetails.PROVIDERS,
+            reads=self.directories,
         )
 
     def keyed(
@@ -1590,6 +1599,7 @@ class _Edits:
 @stateful
 class _Indexes:
     repo: _Repository
+    directories: DirectoryReads | None = None
 
     def behind(
         self,
@@ -1643,6 +1653,7 @@ class _Indexes:
             self.repo.checkout.root / VENV,
             tracked=reads.tracked,
             details=PackageDetails.CONTENTS,
+            reads=self.directories,
         )
         return dependencies(reads.lock.sources, installed=inventory.packages)
 
@@ -1701,7 +1712,9 @@ class _Indexes:
                     pass
             match self.repo.indexer:
                 case ProcessIndexer() as process:
-                    indexer = replace(process, policy=policy)
+                    indexer = replace(
+                        process, policy=policy, directories=self.directories
+                    )
                 case other:
                     indexer = other
             _ = self.repo.index.build(
@@ -1736,10 +1749,12 @@ class _Repository(ABC):
         *,
         sources: _Sources,
         prepared: _Verification,
+        directories: DirectoryReads | None = None,
     ) -> Snapshot | KeyingRefused:
-        captured = _Snapshots(repo=self, tracked=sources.reads.tracked).keys(
-            since, sources=sources, prepared=prepared
+        snapshots = _Snapshots(
+            repo=self, tracked=sources.reads.tracked, directories=directories
         )
+        captured = snapshots.keys(since, sources=sources, prepared=prepared)
         return _validated(captured)
 
     @property
@@ -1970,12 +1985,13 @@ class Librarian(_Repository):
         policy: IndexPolicy = IndexPolicy.EXISTING,
         check: DependencyCheck = DependencyCheck.BEFORE_BUILD,
         indexing: Callable[[], AbstractContextManager[None]] = nullcontext,
+        directories: DirectoryReads | None = None,
     ) -> Generator[KeyView]:
         with indexing():
             reads = self._workspace.config_reads()
             plan = _index_plan(self.indexers, reads=reads)
             built = (
-                self._indexes.build_index(
+                _Indexes(repo=self, directories=directories).build_index(
                     plan, reads=reads, policy=policy, check=check
                 )
                 if policy is not IndexPolicy.EXISTING
@@ -2012,6 +2028,7 @@ class Librarian(_Repository):
                     self._snapshot,
                     sources=sources,
                     prepared=prepared,
+                    directories=directories,
                 ),
             )
 
