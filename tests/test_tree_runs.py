@@ -405,6 +405,27 @@ def _syncing_tool(log: CallLog) -> Callable[[Command], str]:
     return sync
 
 
+def test_a_broken_private_installation_cannot_confirm_the_local_one(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "shop"
+    init(root)
+    tracked_trees.locked_project(root, "1")
+    sync = _syncing_tool(CallLog())
+    tree = tracked_trees.tree(root, starts=sync)
+    tracked_trees.installed_tool(root / ".venv", "1")
+    app = replace(librarian_at(root), tree=tree)
+    before = Keys.opened(app)
+    assert isinstance(before, Keys)
+    info = tree.venv / "lib/python3.15/site-packages/tool.dist-info"
+    _ = (info / "METADATA").write_text("Version: 1\n")
+    assert isinstance(before.refreshed(), EnvironmentFailed)
+    tracked_trees.installed_tool(tree.venv, "1")
+    restored = before.refreshed()
+    assert isinstance(restored, Keys)
+    assert restored.session == before.session
+
+
 def test_keying_refreshes_only_the_tracked_environment_on_a_lock_change(
     tmp_path: Path,
 ) -> None:

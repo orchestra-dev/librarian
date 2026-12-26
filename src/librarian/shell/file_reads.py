@@ -1,21 +1,105 @@
+import os
 from functools import partial
 from hashlib import file_digest
+from os import O_DIRECTORY, O_NOFOLLOW, O_RDONLY, close, fstat, listdir, stat
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG
-from typing import Final, Never
+from typing import Final, Never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict
+from std.files import FileKind
+from std.record import stateful
 from std.result import Err, Ok, Result, catching, raised, value
-lazy from std.collections import OrderedMapping
+lazy from std.collections import OrderedMapping, OrderedSet
+lazy from std.effect import Effect
 
 from librarian.shell.runtime import run
 
 FILE_BYTES: Final = catching(OSError)(Path.read_bytes)
 FILE_LSTAT: Final = catching(OSError)(Path.lstat)
 FILE_STAT: Final = catching(OSError)(Path.stat)
+_STAT: Final = catching(FileNotFoundError, NotADirectoryError)(stat)
+_LIST: Final = catching(FileNotFoundError, NotADirectoryError)(listdir)
+
+
+def directory_names(path: Path) -> FrozenList[str]:
+    match _LIST(path):
+        case Ok(names):
+            return FrozenList(sorted(names))
+        case _:
+            return FrozenList()
+
+
+@final
+@stateful
+class OpenDirectory:
+    descriptor: int
+    listing: Callable[[], Iterable[str]]
+    inspect: Callable[[str], stat_result]
+
+    def present(self, name: str) -> bool:
+        match found := _STAT(name, dir_fd=self.descriptor):
+            case Err():
+                return False
+            case _:
+                if not S_ISREG(found.value.st_mode):
+                    raise OSError(name)
+                return True
+
+    def kind(self, name: str) -> FileKind:
+        mode = self.inspect(name).st_mode
+        if S_ISDIR(mode):
+            return FileKind.DIRECTORY
+        if S_ISREG(mode):
+            return FileKind.REGULAR
+        return FileKind.OTHER
+
+    def entries(
+        self,
+        *,
+        omit: OrderedSet[str],
+    ) -> OrderedMapping[str, FileKind]:
+        names = sorted(self.listing())
+        return FrozenOrderedDict(
+            (name, self.kind(name)) for name in names if name not in omit
+        )
+
+
+@effect.catching(OSError)
+async def in_directory[T](
+    path: Path,
+    *,
+    read: Callable[[OpenDirectory], T],
+) -> T:
+    descriptor = os.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    try:
+        initial = fstat(descriptor)
+        opened = OpenDirectory(
+            descriptor=descriptor,
+            listing=partial(listdir, descriptor),
+            inspect=partial(stat, dir_fd=descriptor, follow_symlinks=False),
+        )
+        capture = partial(read, opened)
+        reading: Effect[T, OSError] = blocking.call(capture, catching=OSError)
+        result = raised(await reading)
+        current = raised(FILE_LSTAT(path))
+        if file_stamp(initial) != file_stamp(current):
+            raise OSError(path)
+        return result
+    finally:
+        close(descriptor)
+
+
+def directory_entries(
+    path: Path,
+    *,
+    omit: OrderedSet[str],
+) -> Effect[OrderedMapping[str, FileKind], OSError]:
+    capture = partial(OpenDirectory.entries, omit=omit)
+    return in_directory(path, read=capture)
 
 
 def file_stamp(found: stat_result) -> str:

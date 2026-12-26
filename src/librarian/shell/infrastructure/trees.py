@@ -89,10 +89,10 @@ from librarian.shell.infrastructure.shared.processes import (
     start_process,
 )
 from librarian.shell.installations import (
+    InstallationError,
+    Inventory,
     PackageDetails,
-    installed,
     uv_environment,
-    venv_listing,
 )
 from librarian.shell.isolation import Namespace, SystemFiles
 from librarian.shell.manifests import LOCKFILE, read_lock
@@ -671,7 +671,12 @@ class _Projection:
         lock: ProjectLock,
     ) -> bool:
         venv = self.owner.venv
-        packages = installed(venv, listing=venv_listing(venv))
+        current = catching(InstallationError)(Inventory.at)
+        match found := current(venv, details=PackageDetails.CONTENTS):
+            case Err():
+                return False
+            case _:
+                packages = found.value.packages
         if lock.refused(packages) is not None:
             return False
         expected = FrozenOrderedDict(
@@ -722,11 +727,7 @@ class TrackedTree:
         )
 
     def provenance(self) -> FrozenList[Installed]:
-        return installed(
-            self.venv,
-            listing=venv_listing(self.venv),
-            details=PackageDetails.METADATA,
-        )
+        return Inventory.at(self.venv, details=PackageDetails.METADATA).packages
 
     def interpreter(self) -> Interpreter | None:
         python = self.venv / "bin" / "python"

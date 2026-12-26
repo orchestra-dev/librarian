@@ -3,7 +3,6 @@ from ast import If, Module, parse, walk
 from dataclasses import replace
 from enum import Enum, auto
 from functools import cache, partial, reduce
-from os import listdir
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from sysconfig import get_path
@@ -42,9 +41,9 @@ from librarian.core.python_bindings import (
     point,
 )
 from librarian.shell.file_reads import FILE_BYTES, FILE_STAT
+from librarian.shell.installations import site_packages
 lazy from librarian.core.python_bindings import ModuleLookup
 
-_LIST_DIRECTORY: Final = catching(OSError)(listdir)
 _RESOLVE: Final = catching(OSError, RuntimeError)(
     partial(Path.resolve, strict=True)
 )
@@ -58,29 +57,6 @@ def _stubs() -> SearchContext:
 @catching(OSError, AssertionError, TypeError)
 def _search_context() -> SearchContext:
     return get_search_context(search_path=())
-
-
-@do
-def _project_sites(root: Path) -> Steps[FrozenList[Path], OSError]:
-    environment = root / ".venv"
-    library = environment / "lib"
-    match listed := _LIST_DIRECTORY(library):
-        case Ok(names):
-            unix = FrozenList(
-                library / name / "site-packages"
-                for name in sorted(names)
-                if name.startswith("python")
-            )
-        case Err(error) if isinstance(
-            error, FileNotFoundError | NotADirectoryError
-        ):
-            unix = FrozenList()
-        case Err(error):
-            failure = yield from Err(error)
-            return failure
-        case _:
-            assert_never(listed)
-    return FrozenList((*unix, environment / "Lib" / "site-packages"))
 
 
 def _workspace(root: Path) -> tuple[Path, Path]:
@@ -377,7 +353,7 @@ def _branches(tree: Module, *, file: Path) -> Iterator[tuple[Point, bool]]:
 
 
 def _source_paths(root: Path) -> FrozenOrderedSet[Path] | None:
-    sites = _project_sites(root)
+    sites = site_packages(root / ".venv")
     return _paths(root, sites=sites.value) if isinstance(sites, Ok) else None
 
 

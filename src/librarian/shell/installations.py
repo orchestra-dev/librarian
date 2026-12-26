@@ -1,45 +1,67 @@
-from csv import reader
+from csv import Error, reader
+from email import message_from_string
 from enum import Enum, auto
 from functools import lru_cache
-from importlib import metadata
+from io import StringIO
 from pathlib import Path, PurePosixPath
-from typing import Final, TypedDict
+from stat import S_ISREG
+from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Iterable, Iterator
 
+from iniconfig import IniConfig, ParseError
 from std.codec import Json, JsonValue
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
-    FrozenOrderedSet,
+    OrderedMapping,
     OrderedSequence,
 )
-from std.effect import effect
-from std.files import resolved_path
-from std.result import Ok, raised, value
+from std.files import FileKind, resolved_path
+from std.record import record
+from std.result import Err, Ok, catching, raised
 
 from librarian.core.dependencies import Git, Installed, Local, Registry, Source
 from librarian.core.indexers import UV_ENVIRONMENT
-from librarian.core.lockfiles import DistributionFile, distribution_name
-from librarian.shell.file_reads import FILE_STAT, glob_paths
+from librarian.core.lockfiles import (
+    NO_TOP_LEVEL,
+    Distribution,
+    DistributionFile,
+    PluginRole,
+    distribution_name,
+)
+from librarian.shell.file_reads import (
+    FILE_BYTES,
+    FILE_LSTAT,
+    FILE_STAT,
+    OpenDirectory,
+    directory_names,
+    in_directory,
+)
 from librarian.shell.runtime import run
+lazy from librarian.core.packages import PackageName
 
-DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
 DIRECT_URL: Final = "direct_url.json"
 FILE_URL: Final = "file:"
+PYTEST_PLUGINS: Final = "pytest11"
+SOURCE_KINDS: Final = ("vcs_info", "dir_info", "archive_info")
 
 
 class PackageDetails(Enum):
     METADATA = auto()
     CONTENTS = auto()
+    PROVIDERS = auto()
 
 
-class VcsInfo(TypedDict, total=False, extra_items=JsonValue):
+class VcsInfo(TypedDict, extra_items=JsonValue):
+    vcs: str
     commit_id: str
 
 
-class DirectUrl(TypedDict, total=False, extra_items=JsonValue):
+class DirectUrl(TypedDict, extra_items=JsonValue):
     url: str
-    vcs_info: VcsInfo
+    vcs_info: NotRequired[VcsInfo]
+    dir_info: NotRequired[FrozenOrderedDict[str, JsonValue]]
+    archive_info: NotRequired[FrozenOrderedDict[str, JsonValue]]
 
 
 def uv_environment(venv: Path) -> FrozenOrderedDict[str, str]:
@@ -49,123 +71,216 @@ def uv_environment(venv: Path) -> FrozenOrderedDict[str, str]:
     ))
 
 
-def venv_listing(venv: Path) -> FrozenList[str]:
-    paths = value(glob_paths(venv, DIST_INFO) > run)
-    return FrozenList(sorted(str(path.relative_to(venv)) for path in paths))
+@catching(OSError)
+def site_packages(venv: Path) -> FrozenList[Path]:
+    library = venv / "lib"
+    unix = (
+        library / name / "site-packages"
+        for name in directory_names(library)
+        if name.startswith("python")
+    )
+    return FrozenList((*unix, venv / "Lib" / "site-packages"))
 
 
-def _source(found: metadata.PathDistribution) -> Source:
-    match found.read_text(DIRECT_URL):
-        case None:
+def _text(path: Path) -> str | None:
+    match found := FILE_LSTAT(path):
+        case Err(FileNotFoundError()):
+            return None
+        case _:
+            if not S_ISREG(raised(found).st_mode):
+                raise OSError(path)
+            return raised(FILE_BYTES(path)).decode()
+
+
+@lru_cache(maxsize=512)
+def _source(text: str | None) -> Source:
+    if text is None:
+        return Registry()
+    match Json(DirectUrl).parse(text):
+        case Ok(origin) if (
+            origin.get("url")
+            and sum(name in origin for name in SOURCE_KINDS) == 1
+        ):
+            pass
+        case _:
+            raise ValueError(DIRECT_URL)
+    match origin:
+        case {"vcs_info": {"vcs": "git", "commit_id": commit}} if commit:
+            return Git(commit=commit)
+        case {"url": url, "dir_info": _} if url.startswith(FILE_URL):
+            return Local()
+        case {"archive_info": _}:
             return Registry()
-        case text:
-            match Json(DirectUrl).parse(text):
-                case Ok({"vcs_info": {"commit_id": commit}}):
-                    return Git(commit=commit)
-                case Ok({"url": url}) if url.startswith(FILE_URL):
-                    return Local()
-                case _:
-                    return Registry()
+        case _:
+            raise ValueError(DIRECT_URL)
 
 
-def _record_path(row: Iterable[str]) -> DistributionFile | None:
+@lru_cache(maxsize=512)
+def _identity(text: str) -> tuple[PackageName, str]:
+    package = message_from_string(text)
+    names = package.get_all("Name")
+    versions = package.get_all("Version")
+    match names, versions:
+        case [name], [version] if name and version and not package.defects:
+            return distribution_name(name), version
+        case _:
+            raise ValueError((names, versions))
+
+
+def _record_path(row: Iterable[str]) -> DistributionFile:
     match row:
-        case [name, _, size]:
+        case [name, _, size] if name:
             if size:
                 _ = int(size)
             return DistributionFile(str(PurePosixPath(name)))
         case _:
-            return None
+            raise ValueError(row)
 
 
 @lru_cache(maxsize=512)
-def _record(text: str) -> OrderedSequence[DistributionFile] | None:
-    lines = text.splitlines()
-    paths = FrozenList(_record_path(row) for row in reader(lines))
-    if None in paths:
-        return None
-    return FrozenList(path for path in paths if path is not None)
+def _record(text: str) -> OrderedSequence[DistributionFile]:
+    rows = reader(StringIO(text, newline=""), strict=True)
+    return FrozenList(_record_path(row) for row in rows)
 
 
-@lru_cache(maxsize=512)
-def _paths(
-    text: str,
+def _files(
+    info: Path,
     *,
-    directory: Path,
-) -> OrderedSequence[tuple[DistributionFile, Path]] | None:
-    listed = _record(text)
-    return (
-        FrozenList((name, directory / name) for name in listed)
-        if listed is not None
-        else None
-    )
-
-
-def distribution_files(
-    found: metadata.PathDistribution,
+    site: OpenDirectory,
 ) -> Iterator[DistributionFile]:
-    text = found.read_text("RECORD")
-    location = str(found.locate_file(""))
-    directory = Path(location)
-    if text and (listed := _paths(text, directory=directory)) is not None:
-        return (
-            name for name, path in listed if isinstance(FILE_STAT(path), Ok)
-        )
-    return (DistributionFile(str(path)) for path in found.files or ())
+    if not (text := _text(info / "RECORD")):
+        raise ValueError(info)
+    return (name for name in _record(text) if site.present(name))
 
 
 def _located(
-    found: metadata.PathDistribution,
+    info: Path,
     *,
     location: Path,
     details: PackageDetails,
+    site: OpenDirectory,
 ) -> Installed:
-    package = found.metadata
-    name = package.get("Name")
-    version = package.get("Version")
-    if not name or not version:
-        raise ValueError(location)
+    if not (text := _text(info / "METADATA")):
+        raise ValueError(info)
+    name, version = _identity(text)
     return Installed(
-        name=distribution_name(name),
+        name=name,
         version=version,
         location=str(location),
-        files=FrozenList(distribution_files(found))
-        if details is PackageDetails.CONTENTS
+        files=FrozenList(_files(info, site=site))
+        if details is not PackageDetails.METADATA
         else FrozenList(),
-        source=_source(found),
+        source=_source(_text(info / DIRECT_URL)),
     )
 
 
-def installed(
-    root: Path,
-    *,
-    listing: Iterable[str],
-    details: PackageDetails = PackageDetails.CONTENTS,
-) -> FrozenList[Installed]:
-    return FrozenList(
-        value(_installations(root, listing=listing, details=details) > run)
+@lru_cache(maxsize=512)
+def _plugin(text: str | None) -> PluginRole:
+    if not text:
+        return PluginRole.ORDINARY
+    lines = "\n".join(line.strip() for line in text.splitlines())
+    entries = IniConfig.parse(
+        "entry_points.txt", data=lines, strip_inline_comments=False
+    )
+    return (
+        PluginRole.PYTEST
+        if entries.sections.get(PYTEST_PLUGINS)
+        else PluginRole.ORDINARY
     )
 
 
-@effect
-async def _installations(
-    root: Path,
-    *,
-    listing: Iterable[str],
-    details: PackageDetails,
-) -> Ok[OrderedSequence[Installed]]:
-    directories = FrozenList(root / found for found in listing)
-    parents = FrozenOrderedSet(path.parent for path in directories)
-    locations = FrozenOrderedDict([
-        (parent, raised(await (parent >> resolved_path))) for parent in parents
-    ])
-    return Ok(
-        FrozenList(
-            _located(
-                metadata.PathDistribution(path),
-                location=locations.get(path.parent, path.parent),
-                details=details,
-            )
-            for path in directories
+def _provider(info: Path, *, package: Installed) -> Distribution:
+    names = _text(info / "top_level.txt")
+    return Distribution(
+        name=package.name,
+        top_level=FrozenList(names.splitlines())
+        if names is not None
+        else NO_TOP_LEVEL,
+        files=FrozenList() if names is not None else package.files,
+        plugin=_plugin(_text(info / "entry_points.txt")),
+    )
+
+
+@final
+class InstallationError(OSError):
+    def __init__(self, venv: Path) -> None:
+        super().__init__(f"Cannot validate the installation at {venv}")
+
+
+@final
+@record
+class _Package:
+    installed: Installed
+    provider: Distribution | None
+
+
+@final
+@record
+class Inventory:
+    packages: FrozenList[Installed]
+    providers: FrozenOrderedDict[str, Distribution]
+
+    @classmethod
+    def at(cls, venv: Path, *, details: PackageDetails) -> Inventory:
+        match observed := _inventory(venv, details=details):
+            case Err():
+                raise InstallationError(venv) from observed.error
+            case _:
+                packages = observed.value
+        return cls(
+            packages=FrozenList(item.installed for item in packages.values()),
+            providers=FrozenOrderedDict(
+                (name, item.provider)
+                for name, item in packages.items()
+                if item.provider is not None
+            ),
         )
+
+
+@catching(OSError, ValueError, ParseError, Error)
+def _inventory(
+    venv: Path,
+    *,
+    details: PackageDetails,
+) -> OrderedMapping[str, _Package]:
+    sites = raised(site_packages(venv))
+    return FrozenOrderedDict(
+        item
+        for parent in sorted(sites)
+        for item in _packages(parent, venv=venv, details=details)
     )
+
+
+def _packages(
+    parent: Path,
+    *,
+    venv: Path,
+    details: PackageDetails,
+) -> Iterator[tuple[str, _Package]]:
+    match found := FILE_STAT(parent):
+        case Err(FileNotFoundError() | NotADirectoryError()):
+            return iter(())
+        case _:
+            _ = raised(found)
+    location = raised(parent >> resolved_path > run)
+    relative = parent.relative_to(venv)
+
+    def package(info: Path, *, site: OpenDirectory) -> _Package:
+        if site.kind(info.name) is not FileKind.DIRECTORY:
+            raise OSError(info)
+        found = _located(info, location=location, details=details, site=site)
+        return _Package(
+            installed=found,
+            provider=_provider(info, package=found)
+            if details is PackageDetails.PROVIDERS
+            else None,
+        )
+
+    def capture(site: OpenDirectory) -> OrderedSequence[tuple[str, _Package]]:
+        return FrozenList(
+            (str(relative / name), package(parent / name, site=site))
+            for name in sorted(site.listing())
+            if name.endswith(".dist-info")
+        )
+
+    return iter(raised(in_directory(parent, read=capture) > run))

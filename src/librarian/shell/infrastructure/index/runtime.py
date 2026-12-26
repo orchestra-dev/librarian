@@ -1,15 +1,14 @@
 from dataclasses import replace
 from functools import cache, partial
-from os import listdir
 from pathlib import Path, PurePosixPath
-from stat import S_ISDIR, S_ISREG
+from stat import S_ISREG
 from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import ensured_directory, unlinked, write
+from std.files import FileKind, ensured_directory, unlinked, write
 from std.record import record
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedSequence
@@ -19,7 +18,12 @@ from librarian.core.hermetic import LOCALE, Scratch
 from librarian.core.incremental import project_scripts
 from librarian.core.native import shared_objects
 from librarian.core.process_inputs import invocation_digest
-from librarian.shell.file_reads import FILE_LSTAT, file_stamp, sha256
+from librarian.shell.file_reads import (
+    FILE_LSTAT,
+    directory_entries,
+    file_stamp,
+    sha256,
+)
 from librarian.shell.infrastructure.index.inputs import read_project
 from librarian.shell.infrastructure.shared.files import resolved
 from librarian.shell.infrastructure.shared.installation import (
@@ -68,9 +72,6 @@ def shared_libraries(
             )
 
 
-DIRECTORY: Final = catching(OSError)(listdir)
-
-
 @final
 @record
 class Packages:
@@ -83,17 +84,17 @@ class Packages:
     def installed(cls, entry: Path) -> Packages:
         modules = resolved(entry.parent.parent)
         program = resolved(entry)
-        names = raised(DIRECTORY(modules))
-        entries = FrozenOrderedDict(
-            (modules / name, raised(FILE_LSTAT(modules / name)).st_mode)
-            for name in sorted(names)
-            if name != ".bin"
-        )
+        read = directory_entries(modules, omit=FrozenOrderedSet((".bin",)))
+        entries = raised(read > run)
         directories = FrozenList(
-            path for path, mode in entries.items() if S_ISDIR(mode)
+            modules / name
+            for name, kind in entries.items()
+            if kind is FileKind.DIRECTORY
         )
         files = FrozenList(
-            path for path, mode in entries.items() if S_ISREG(mode)
+            modules / name
+            for name, kind in entries.items()
+            if kind is FileKind.REGULAR
         )
         if len(directories) + len(files) != len(entries) or not any(
             program.is_relative_to(path) for path in directories

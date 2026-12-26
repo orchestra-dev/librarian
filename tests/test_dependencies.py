@@ -68,7 +68,7 @@ from librarian.shell.infrastructure.index.store import (
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
-from librarian.shell.installations import installed
+from librarian.shell.installations import Inventory, PackageDetails
 from librarian.shell.interfaces.library import CommandGraph, Keys
 from tests import locked_checkout
 from tests.calls import CallLog, call
@@ -739,19 +739,24 @@ def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
     tmp_path: Path,
 ) -> None:
     info = f"{SITE}/demo-0.1.0.dist-info"
-    listing = FrozenList((info,))
     _install(tmp_path, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
     write_file(tmp_path, f"{info}/RECORD", 'demo/a.py,,\n"demo/b,c.py",,\n')
-    (first,) = installed(tmp_path, listing=listing)
+    (first,) = Inventory.at(
+        tmp_path / ".venv", details=PackageDetails.CONTENTS
+    ).packages
     assert first.files == FrozenList((DistributionFile("demo/a.py"),))
     (tmp_path / SITE / "demo/a.py").unlink()
     write_file(tmp_path, f"{SITE}/demo/b,c.py", "")
-    (second,) = installed(tmp_path, listing=listing)
+    (second,) = Inventory.at(
+        tmp_path / ".venv", details=PackageDetails.CONTENTS
+    ).packages
     assert second.files == FrozenList((DistributionFile("demo/b,c.py"),))
     write_file(tmp_path, f"{info}/RECORD", "demo/a.py,,\n")
     write_file(tmp_path, f"{info}/METADATA", "Name: demo\nVersion: 0.2.0\n")
     write_file(tmp_path, f"{info}/direct_url.json", _vcs(COMMIT))
-    (third,) = installed(tmp_path, listing=listing)
+    (third,) = Inventory.at(
+        tmp_path / ".venv", details=PackageDetails.CONTENTS
+    ).packages
     assert not third.files
     assert third.version == "0.2.0"
     assert third.source != second.source
@@ -801,6 +806,24 @@ def test_a_local_command_follows_a_change_in_provider_ownership(
     assert changed.session == _snapshot(app)
 
 
+def test_a_local_refresh_rechecks_the_source_of_an_unchanged_distribution(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    app = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    before = Keys.opened(app, command=CommandGraph(policy=IndexPolicy.LOCAL))
+    assert isinstance(before, Keys)
+    origin = root / STD_ORIGIN
+    stamp = origin.stat()
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
+    utime(origin, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert isinstance(before.refreshed(), Reinstalled)
+    write_file(root, STD_ORIGIN, _vcs(COMMIT))
+    after = before.refreshed()
+    assert isinstance(after, Keys)
+    assert after.session == before.session
+
+
 def test_a_local_refresh_checks_mounted_bytes_even_with_unchanged_stats(
     tmp_path: Path,
 ) -> None:
@@ -828,23 +851,30 @@ def test_the_same_record_resolves_files_in_each_environment(
 ) -> None:
     first, other = tmp_path / "first", tmp_path / "other"
     info = f"{SITE}/demo-0.1.0.dist-info"
-    listing = FrozenList((info,))
     for root in (first, other):
         _install(root, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
         write_file(root, f"{info}/RECORD", "demo/b.py,,\ndemo/a.py,,\n")
     target = other / SITE / "demo/a.py"
     (other / SITE / "demo/b.py").symlink_to(target)
-    (left,) = installed(first, listing=listing)
-    (right,) = installed(other, listing=listing)
+    (left,) = Inventory.at(
+        first / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    (right,) = Inventory.at(
+        other / ".venv", details=PackageDetails.CONTENTS
+    ).packages
     assert left.files == FrozenList((DistributionFile("demo/a.py"),))
     assert right.files == FrozenList((
         DistributionFile("demo/b.py"),
         DistributionFile("demo/a.py"),
     ))
     target.unlink()
-    (removed,) = installed(other, listing=listing)
+    (removed,) = Inventory.at(
+        other / ".venv", details=PackageDetails.CONTENTS
+    ).packages
     assert not removed.files
-    assert installed(first, listing=listing) == FrozenList((left,))
+    assert Inventory.at(
+        first / ".venv", details=PackageDetails.CONTENTS
+    ).packages == FrozenList((left,))
 
 
 def test_index_freshness_is_independent_of_the_working_graph(

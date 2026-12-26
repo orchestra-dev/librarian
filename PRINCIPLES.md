@@ -16,7 +16,7 @@ The [Python binding check](src/librarian/core/python_index.py) can preserve a co
 
 ## When a result still counts
 
-Each session pins a graph root and index metadata. After the history objects are durable, a single SQLite transaction publishes the index and source rows. Existing readers can finish on the previous root. Local checks can share an immutable graph across stages. Each boundary rechecks tracked files, mounted bytes and installed providers. If package ownership changed, Librarian prepares the index with the live inventory before handing out keys.
+Each session pins a graph root and index metadata. After the history objects are durable, one SQLite transaction publishes the index and source rows. Readers can finish on the previous root. Local checks can share a graph across stages. Each snapshot rechecks tracked files, mounted bytes and installed providers. Python derives package ownership and pytest plugins from one inventory. TypeScript checks Node and the package tree. Rust checks the toolchain, Cargo configuration and external path dependencies. All three read directory entries afresh. Parsers can reuse answers for identical bytes. A change in ownership requires an updated index. An unreadable input leaves the result unproven.
 
 A unit is one check on one subject. Its support includes every fact that can affect the result, including a missing file that would redirect an import. In the [shop example](tests/data/repos/shop), changing VAT affects two tests and leaves the scaling tests alone. Omitting the [data declaration](tests/data/repos/shop/pyproject.toml) hides a dependency and can leave failing tests with unchanged keys. A trace can expose a missing input. It cannot rule out a different path tomorrow.
 

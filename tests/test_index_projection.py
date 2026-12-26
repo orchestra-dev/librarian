@@ -365,6 +365,23 @@ def test_script_packages_bind_their_members_and_sources(
     assert installed.intact()
 
 
+def test_a_script_package_cannot_be_replaced_by_a_link_to_a_directory(
+    tmp_path: Path,
+) -> None:
+    package = tmp_path / "node_modules" / "other"
+    package.mkdir(parents=True)
+    script = _script_tool(tmp_path)
+    installed = script.modules
+    assert installed is not None
+    assert package in installed.directories
+    moved = package.rename(tmp_path / "replacement")
+    package.symlink_to(moved, target_is_directory=True)
+    assert isinstance(script.fingerprint(), Err)
+    package.unlink()
+    _ = moved.rename(package)
+    assert installed.intact()
+
+
 def test_script_package_links_and_redirected_entry_points_prevent_reuse(
     tmp_path: Path,
 ) -> None:

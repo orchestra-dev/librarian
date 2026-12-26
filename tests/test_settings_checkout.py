@@ -5,6 +5,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.collection import Miscollected
+from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
 from librarian.core.indexers import Commands
 from librarian.core.keys import (
     IndexBehind,
@@ -16,8 +17,10 @@ from librarian.core.keys import (
     Unlocked,
     Version,
 )
+from librarian.core.resync import IndexPolicy
 from librarian.core.scip import NO_CONTENTS, index_meta
 from librarian.shell.application import Librarian
+from librarian.shell.interfaces.library import CommandGraph, Keys
 from tests import configured_workspace
 from tests.configured_workspace import (
     LOCKED,
@@ -95,6 +98,24 @@ def test_a_tree_whose_interpreter_lags_the_python_pin_refuses_to_key() -> None:
     )
 
 
+def test_an_unchanged_lock_cannot_conceal_an_interpreter_change() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict(((".python-version", "3.15\n"), ("uv.lock", ""))),
+    )
+    app = configured_workspace.librarian(worktree)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    current = replace(app, tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED))
+    before = Keys.opened(current, command=command)
+    assert isinstance(before, Keys)
+    assert before.session.pins.interpreter == RESOLVED
+    lagging = replace(RESOLVED, version=Version("3.14.1"))
+    changed = replace(app, tree=FakeTree(root=TREE_ROOT, resolved=lagging))
+    assert Keys.opened(changed, command=command) == InterpreterLags(
+        requested=Version("3.15"), resolved=lagging
+    )
+
+
 def test_a_checkout_without_an_index_refuses_to_key() -> None:
     worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.md", ""),)))
     unindexed = replace(
@@ -116,6 +137,136 @@ def test_keying_refuses_an_installed_package_the_lock_doesnt_list(
     refused = configured_workspace.librarian(worktree).keys()
     assert isinstance(refused, Unlocked)
     assert str(refused) == "extra 1.0 is installed but the lock doesn't list it"
+
+
+@pytest.mark.parametrize(
+    "name",
+    FrozenList((
+        "METADATA",
+        "RECORD",
+        "direct_url.json",
+        "entry_points.txt",
+        "top_level.txt",
+    )),
+)
+def test_unreadable_installation_evidence_cannot_authorize_a_snapshot(
+    tmp_path: Path,
+    name: str,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = configured_workspace.librarian(worktree)
+    before = Keys.opened(app)
+    assert isinstance(before, Keys)
+    path = info / name
+    original = path.read_bytes() if path.exists() else None
+    if path.exists():
+        path.unlink()
+    path.mkdir()
+    for observed in (before.refreshed(), Keys.opened(app), app.keys()):
+        assert isinstance(observed, EnvironmentFailed)
+        assert observed.reason is PreparationFailure.DEPENDENCIES_CHANGED
+    path.rmdir()
+    if original is not None:
+        _ = path.write_bytes(original)
+    assert configured_workspace.opened(app) == before.session
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    FrozenList((
+        ("METADATA", "Version: 1.0\n"),
+        ("METADATA", "Name: six\nName: other\nVersion: 1.0\n"),
+        ("RECORD", "six.py,,size\n"),
+        ("RECORD", ""),
+        ("RECORD", '"six.py,,\n'),
+        ("direct_url.json", "{"),
+        ("direct_url.json", "{}"),
+        (
+            "direct_url.json",
+            '{"url":"https://example.com","archive_info":{},"dir_info":{}}',
+        ),
+        ("direct_url.json", '{"url":"https://example.com","vcs_info":{}}'),
+        (
+            "direct_url.json",
+            '{"url":"https://example.com","vcs_info":{"vcs":"hg","commit_id":"1"}}',
+        ),
+        ("entry_points.txt", "[pytest11]\nbroken\n"),
+    )),
+)
+def test_malformed_package_inputs_refuse_the_previous_keys(
+    tmp_path: Path,
+    name: str,
+    text: str,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = configured_workspace.librarian(worktree)
+    before = Keys.opened(app, command=CommandGraph(policy=IndexPolicy.LOCAL))
+    assert isinstance(before, Keys)
+    _ = (info / name).write_text(text)
+    assert isinstance(before.refreshed(), EnvironmentFailed)
+
+
+def test_a_second_snapshot_rechecks_the_installation_in_the_same_view(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = configured_workspace.librarian(worktree)
+    path = info / "RECORD"
+    with app.verification() as view:
+        before = view.snapshot(None)
+        assert isinstance(before, Snapshot)
+        content = path.read_bytes()
+        path.unlink()
+        assert isinstance(view.snapshot(None), EnvironmentFailed)
+        _ = path.write_bytes(content)
+        assert view.snapshot(None) == before
+
+
+def test_a_link_to_moved_metadata_cannot_confirm_ownership(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    before = Keys.opened(configured_workspace.librarian(worktree))
+    assert isinstance(before, Keys)
+    moved = info.rename(tmp_path / "metadata")
+    info.symlink_to(moved, target_is_directory=True)
+    assert isinstance(before.refreshed(), EnvironmentFailed)
+
+
+def test_an_unresolvable_record_entry_cannot_prove_a_file_absent(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    _ = (info / "RECORD").write_text("six.py,,\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = configured_workspace.librarian(worktree)
+    before = Keys.opened(app)
+    assert isinstance(before, Keys)
+    path = info.parent / "six.py"
+    path.symlink_to(path)
+    assert isinstance(before.refreshed(), EnvironmentFailed)
+    path.unlink()
+    path.mkdir()
+    assert isinstance(before.refreshed(), EnvironmentFailed)
 
 
 def test_keying_refuses_an_index_built_from_older_files() -> None:

@@ -151,6 +151,37 @@ def _modules(keys: Keys) -> Modules:
     return keys.session.graph.configs.environment.modules
 
 
+def test_providers_follow_the_files_present_under_an_unchanged_record(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="")
+    (info / "top_level.txt").unlink()
+    _ = (info / "RECORD").write_text("six.py,,\nother.py,,\n")
+    module = info.parent / "six.py"
+    module.touch()
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = replace(
+        configured_workspace.librarian(worktree),
+        graph=GraphStore.open(tmp_path / "graph.db"),
+    )
+    before = Keys.opened(app)
+    assert isinstance(before, Keys)
+    assert _modules(before) == FrozenOrderedDict((
+        ("six", FrozenOrderedSet(("six",))),
+    ))
+    other = module.rename(info.parent / "other.py")
+    changed = _refreshed(before)
+    assert _modules(changed) == _modules(_keys(worktree))
+    assert _modules(changed) == FrozenOrderedDict((
+        ("other", FrozenOrderedSet(("six",))),
+    ))
+    _ = other.rename(module)
+    assert _refreshed(changed).session == before.session
+
+
 def test_environment_follows_metadata_edits_in_existing_distributions(
     tmp_path: Path,
 ) -> None:
@@ -202,6 +233,22 @@ def test_pytest_plugins_are_the_packages_registering_pytest11(
     worktree = FakeWorktree(
         tmp_path,
         FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
+    )
+    plugins = _keys(worktree).session.graph.configs.environment.plugins
+    assert plugins == FrozenOrderedSet(("six",))
+
+
+def test_an_indented_plugin_group_still_belongs_to_its_distribution(
+    tmp_path: Path,
+) -> None:
+    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    entry = info / "entry_points.txt"
+    _ = entry.write_text(
+        "[console_scripts]\nrun = six:cli\n    [pytest11]\n    six = six.plugin\n"
+    )
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
     )
     plugins = _keys(worktree).session.graph.configs.environment.plugins
     assert plugins == FrozenOrderedSet(("six",))

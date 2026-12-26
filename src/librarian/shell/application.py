@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import replace
 from enum import Enum
-from functools import cache, partial
+from functools import cache, cached_property, partial
 from hashlib import sha256
 from itertools import accumulate, chain, repeat
 from pathlib import Path, PurePath
@@ -11,6 +11,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
+from std.result import Err, Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.agents import Session, name_of
@@ -63,7 +64,11 @@ from librarian.core.digests import (
 )
 from librarian.core.graph import Impact, Walk, start_walk, step, test_candidates
 from librarian.core.grouping import group
-from librarian.core.hermetic import EnvironmentFailed, TreeSync
+from librarian.core.hermetic import (
+    EnvironmentFailed,
+    PreparationFailure,
+    TreeSync,
+)
 from librarian.core.holds import (
     AgentName,
     Commit,
@@ -163,10 +168,9 @@ from librarian.core.tree import (
 )
 from librarian.core.writes import Notification, WriteRequest, new_content
 from librarian.shell.environment import (
+    VENV,
     ProjectLock,
-    dist_infos,
-    environment,
-    environment_digest,
+    Providers,
 )
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
@@ -183,8 +187,12 @@ from librarian.shell.infrastructure.index.store import (
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.inventory import read_inventory
 from librarian.shell.infrastructure.notes.store import RecordingNotes
-from librarian.shell.infrastructure.trees import TrackedTree
-from librarian.shell.installations import installed
+from librarian.shell.infrastructure.trees import SYNC_COMMAND, TrackedTree
+from librarian.shell.installations import (
+    InstallationError,
+    Inventory,
+    PackageDetails,
+)
 from librarian.shell.manifests import (
     LOCKFILE,
     PYPROJECT_PATH,
@@ -689,6 +697,12 @@ def _unindexed(
     )
 
 
+def _installation_failed(_since: Since | None) -> EnvironmentFailed:
+    return EnvironmentFailed(
+        command=SYNC_COMMAND, reason=PreparationFailure.DEPENDENCIES_CHANGED
+    )
+
+
 class DependencyCheck(Enum):
     BEFORE_BUILD = "before_build"
     AT_SNAPSHOT = "at_snapshot"
@@ -1051,9 +1065,15 @@ class _Workspace:
 
 
 @final
-@stateful
 class _Snapshots:
-    repo: _Repository
+    def __init__(self, *, repo: _Repository) -> None:
+        self.repo = repo
+
+    @cached_property
+    def _inventory(self) -> Inventory:
+        return Inventory.at(
+            self.repo.checkout.root / VENV, details=PackageDetails.PROVIDERS
+        )
 
     def keyed(
         self,
@@ -1070,7 +1090,7 @@ class _Snapshots:
         new_configs = Configs.of(
             configs.settings,
             imports=third_party_paths(rows.third_party),
-            environment=self.environment(),
+            environment=self._environment,
         )
         return Snapshot(
             tree=tree,
@@ -1127,7 +1147,7 @@ class _Snapshots:
         ):
             return problem
         lock = ProjectLock.of(sources.reads.lock, versions=snapshot.lock)
-        local = _Indexes(repo=self.repo).installed()
+        local = self._inventory.packages
         wanted = dependencies(lock.sources, installed=local)
         tested = (
             self.repo.tree.provenance() if LOCKFILE in snapshot.files else ()
@@ -1277,7 +1297,7 @@ class _Snapshots:
                         indexed_sources=_indexed_sources(built),
                     ),
                     configs=configs,
-                    environment=self.environment(),
+                    environment=self._environment,
                 )
 
     def matches(self, snapshot: Snapshot, *, sources: _Sources) -> bool:
@@ -1289,7 +1309,7 @@ class _Snapshots:
             == FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             )
-            and snapshot.graph.configs.environment == self.environment()
+            and snapshot.graph.configs.environment == self._environment
             and snapshot.lock == lock_of(sources.reads.lock.sources)
         )
 
@@ -1377,13 +1397,13 @@ class _Snapshots:
             ),
         )
 
-    def environment(self) -> Environment:
-        root = self.repo.checkout.root
-        listing = dist_infos(root)
+    @cached_property
+    def _environment(self) -> Environment:
+        providers = Providers(distributions=self._inventory.providers)
         return self.repo.graph.environment(
-            listing,
-            digest=environment_digest(root, listing=listing),
-            scan=partial(environment, root, listing=listing),
+            providers.listing(),
+            digest=providers.digest(),
+            scan=providers.environment,
         )
 
 
@@ -1550,8 +1570,8 @@ class _Indexes:
     repo: _Repository
 
     def installed(self) -> FrozenList[Installed]:
-        root = self.repo.checkout.root
-        return installed(root, listing=dist_infos(root))
+        venv = self.repo.checkout.root / VENV
+        return Inventory.at(venv, details=PackageDetails.CONTENTS).packages
 
     def behind(
         self,
@@ -1686,9 +1706,19 @@ class _Repository(ABC):
     def _workspace(self) -> _Workspace:
         return _Workspace(repo=self)
 
-    @property
-    def _snapshots(self) -> _Snapshots:
-        return _Snapshots(repo=self)
+    def _snapshot(
+        self,
+        since: Since | None,
+        *,
+        sources: _Sources,
+        prepared: _Verification,
+    ) -> Snapshot | KeyingRefused:
+        capture = catching(InstallationError)(_Snapshots(repo=self).keys)
+        match result := capture(since, sources=sources, prepared=prepared):
+            case Err():
+                return _installation_failed(since)
+            case _:
+                return result.value
 
     @property
     def _edits(self) -> _Edits:
@@ -1918,13 +1948,23 @@ class Librarian(_Repository):
         with indexing():
             reads = self._workspace.config_reads()
             plan = _index_plan(self.indexers, reads=reads)
-            selected = (
-                self._indexes.build_index(
-                    plan, reads=reads, policy=policy, check=check
-                )
+            build = catching(InstallationError)(self._indexes.build_index)
+            result = (
+                build(plan, reads=reads, policy=policy, check=check)
                 if policy is not IndexPolicy.EXISTING
-                else None
+                else Ok(None)
             )
+        match result:
+            case Err():
+                yield KeyView(
+                    synced=self.graph.synced(),
+                    plan=plan,
+                    check=check,
+                    snapshot=_installation_failed,
+                )
+                return
+            case _:
+                selected = result.value
         prepared = _Verification(plan=plan, collection=reads.collection)
         view = selected if selected is not None else self.index.view()
         _ = self._workspace.refreshed(
@@ -1938,7 +1978,7 @@ class Librarian(_Repository):
                 if selected is not None
                 else DependencyCheck.BEFORE_BUILD,
                 snapshot=partial(
-                    self._snapshots.keys,
+                    self._snapshot,
                     sources=sources,
                     prepared=prepared,
                 ),
@@ -1951,7 +1991,7 @@ class Librarian(_Repository):
             collection=reads.collection,
         )
         with self._workspace.sources(self.index.view(), reads=reads) as sources:
-            return self._snapshots.keys(
+            return self._snapshot(
                 since,
                 sources=sources,
                 prepared=prepared,

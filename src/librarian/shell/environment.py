@@ -1,7 +1,7 @@
-from importlib import metadata
-from pathlib import Path
+from functools import lru_cache
+from json import dumps
 from typing import Final, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterator
 
 from packaging.markers import (
     InvalidMarker,
@@ -23,33 +23,25 @@ from librarian.core.dependencies import (
     Requires,
     reinstalled,
 )
-from librarian.core.digests import Digest, chunks_digest, source_chunks
+from librarian.core.digests import (
+    Digest,
+    chunks_digest,
+    content_digest,
+    source_chunks,
+)
 from librarian.core.keys import unlocked
 from librarian.core.lockfiles import (
-    NO_TOP_LEVEL,
     Distribution,
     Environment,
-    PluginRole,
+    NoTopLevel,
     module_distributions,
     pytest_plugins,
 )
-from librarian.shell.file_reads import read_all
-from librarian.shell.installations import distribution_files, venv_listing
 lazy from librarian.core.dependencies import Installed, Locked, Reinstalled
 lazy from librarian.core.keys import Lock, Unlocked
 lazy from librarian.shell.manifests import Lockfile
 
 VENV: Final = ".venv"
-DISTRIBUTION_METADATA: Final = FrozenList((
-    "METADATA",
-    "RECORD",
-    "top_level.txt",
-    "entry_points.txt",
-    "PKG-INFO",
-    "installed-files.txt",
-    "SOURCES.txt",
-))
-PYTEST_PLUGINS: Final = "pytest11"
 NO_EXTRA: Final = FrozenOrderedDict[str, str]((("extra", ""),))
 
 
@@ -61,48 +53,42 @@ class LockMarkerError(ValueError):
         )
 
 
-def _installed(found: metadata.PathDistribution) -> Distribution:
-    names = found.read_text("top_level.txt")
-    return Distribution(
-        name=found.name,
-        top_level=FrozenList(names.splitlines())
-        if names is not None
-        else NO_TOP_LEVEL,
-        files=FrozenList(distribution_files(found)),
-        plugin=PluginRole.PYTEST
-        if found.entry_points.select(group=PYTEST_PLUGINS)
-        else PluginRole.ORDINARY,
-    )
+@lru_cache(maxsize=512)
+def _provider_digest(distribution: Distribution) -> Digest:
+    names = distribution.top_level
+    data = dumps((
+        distribution.name,
+        None if isinstance(names, NoTopLevel) else names,
+        distribution.files,
+        distribution.plugin.name,
+    ))
+    return content_digest(data.encode())
 
 
-def dist_infos(root: Path) -> OrderedSequence[str]:
-    return FrozenList(f"{VENV}/{each}" for each in venv_listing(root / VENV))
+@final
+@record
+class Providers:
+    distributions: FrozenOrderedDict[str, Distribution]
 
+    def listing(self) -> Iterator[str]:
+        return (f"{VENV}/{each}" for each in self.distributions)
 
-def environment_digest(root: Path, *, listing: Iterable[str]) -> Digest:
-    paths = FrozenList(
-        f"{folder}/{name}"
-        for folder in listing
-        for name in DISTRIBUTION_METADATA
-    )
-    contents = read_all(root, paths)
-    return chunks_digest(
-        chunk
-        for path in paths
-        for chunk in source_chunks(path, data=contents.get(path))
-    )
+    def digest(self) -> Digest:
+        return chunks_digest(
+            chunk
+            for name, distribution in self.distributions.items()
+            for chunk in source_chunks(
+                name, data=_provider_digest(distribution).encode()
+            )
+        )
 
-
-def environment(root: Path, *, listing: Iterable[str]) -> Environment:
-    paths = FrozenList(listing)
-    distributions = FrozenList(
-        _installed(metadata.PathDistribution(root / found)) for found in paths
-    )
-    return Environment(
-        listing=paths,
-        modules=module_distributions(distributions),
-        plugins=FrozenOrderedSet(pytest_plugins(distributions)),
-    )
+    def environment(self) -> Environment:
+        distributions = self.distributions.values()
+        return Environment(
+            listing=FrozenList(self.listing()),
+            modules=module_distributions(distributions),
+            plugins=FrozenOrderedSet(pytest_plugins(distributions)),
+        )
 
 
 def _applies(edge: Requires) -> bool:
