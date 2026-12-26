@@ -1,4 +1,5 @@
 from dataclasses import replace
+from io import DEFAULT_BUFFER_SIZE
 from os import mkfifo
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -176,6 +177,25 @@ def test_snapshot_and_recheck_name_the_same_inputs_without_host_paths(
         assert bool(copy.stat().st_mode & 0o111) == (
             file.mode is Mode.EXECUTABLE
         )
+
+
+def test_staging_covers_empty_files_and_partial_final_blocks(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    program = b"abcd" * DEFAULT_BUFFER_SIZE + b"tail"
+    _ = (tmp_path / "check").write_bytes(program)
+    _ = (tmp_path / "native.so").write_bytes(b"")
+    staged = raised(process_inputs(process, folder=tmp_path / "private") > run)
+    assert staged is not None
+    assert staged.evidence == evidence(process)
+    assert projected(staged, PROGRAM).read_bytes() == program
+    assert projected(staged, LIBRARY).read_bytes() == b""
+    assert raised(staged.intact() > run)
+    changed = projected(staged, PROGRAM)
+    changed.chmod(0o700)
+    _ = changed.write_bytes(program[:-1] + b"!")
+    assert not raised(staged.intact() > run)
 
 
 def test_the_child_sees_private_bytes_after_the_originals_change(

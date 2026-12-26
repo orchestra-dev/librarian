@@ -2,11 +2,13 @@ from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
 from hashlib import file_digest
+from io import DEFAULT_BUFFER_SIZE
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
 from typing import Never, assert_never, final
 lazy from collections.abc import Callable, Iterator
+lazy from io import BufferedWriter
 
 from std import blocking
 from std.collections import (
@@ -26,7 +28,7 @@ from librarian.core.digests import (
     FileDigest,
     Mode,
     blob_id,
-    content_digest,
+    chunks_digest,
 )
 from librarian.core.process_inputs import ProcessEvidence, invocation_digest
 from librarian.shell.file_reads import file_stamp
@@ -297,6 +299,29 @@ def _bytes(entry: _Entry) -> bytes | None:
     return data
 
 
+def _stream(entry: _Entry) -> Iterator[bytes]:
+    with entry.source.open("rb") as source:
+        yield from iter(partial(source.read, DEFAULT_BUFFER_SIZE), b"")
+
+
+def _blocks(entry: _Entry) -> Iterator[bytes] | None:
+    if entry.expected is None:
+        return _stream(entry)
+    data = _bytes(entry)
+    return iter((data,)) if data is not None else None
+
+
+def _written(
+    blocks: Iterator[bytes],
+    *,
+    output: BufferedWriter,
+) -> Iterator[bytes]:
+    for block in blocks:
+        if output.write(block) != len(block):
+            raise OSError(output.name)
+        yield block
+
+
 def _copy(
     entry: _Entry,
     *,
@@ -309,17 +334,15 @@ def _copy(
     mode = Mode.EXECUTABLE if stat.st_mode & 0o111 else Mode.REGULAR
     if target is None and entry.expected is None:
         return _hashed(entry, mode=mode, binary=binary, stamp=file_stamp(stat))
-    data = _bytes(entry)
-    if data is None:
+    blocks = _blocks(entry)
+    if blocks is None:
         return None
-    file = FileDigest(content=content_digest(data), mode=mode)
     if target is None:
-        return file
+        return FileDigest(content=chunks_digest(blocks), mode=mode)
     with target.open("xb") as output:
-        if output.write(data) != len(data):
-            return None
+        digest = chunks_digest(_written(blocks, output=output))
     target.chmod(0o500 if mode is Mode.EXECUTABLE else 0o400)
-    return file
+    return FileDigest(content=digest, mode=mode)
 
 
 def _place(path: PurePosixPath, *, folder: Path) -> Path:
