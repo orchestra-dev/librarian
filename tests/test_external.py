@@ -3,7 +3,6 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
-from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
 
@@ -14,11 +13,8 @@ from librarian.core.process_inputs import (
     FileQueries,
     ProcessEvidence,
 )
-from librarian.core.verification import LocalCheck
 from librarian.shell.external import ExternalAdapter, ExternalCall
-from librarian.shell.process_inputs import process_store
 
-CHECK: Final = LocalCheck("example types")
 TOOL: Final = PurePosixPath("/compiler")
 PROGRAM: Final = ProcessEvidence(
     invocation=content_digest(b"check"),
@@ -50,7 +46,6 @@ def prepared(root: Path, *, policy: str = "strict") -> ExternalCall:
 
 @pytest.fixture
 def clean(tmp_path: Path) -> ExternalResult:
-    _ = init_repository(tmp_path)
     _ = (tmp_path / "adapter").write_bytes(b"v1")
     _ = (tmp_path / "config").write_bytes(b"settings")
     source = tmp_path / "src"
@@ -91,24 +86,19 @@ def test_a_clean_result_only_depends_on_the_answers_the_tool_observed(
     clean: ExternalResult,
 ) -> None:
     operation = prepared(tmp_path)
-    store = process_store(tmp_path, check=CHECK)
-    assert store is not None
-    evidence = FrozenList((clean,))
-    binding = raised(store.save(evidence))
-    assert binding is not None
     _ = (tmp_path / "unrelated").write_bytes(b"unrelated")
-    assert operation.prior(store) == (clean, binding)
+    assert operation.matches(clean)
     earlier = tmp_path / "preferred"
     earlier.mkdir()
     _ = (earlier / "module").write_bytes(b"shadowed")
-    assert operation.prior(store) is None
+    assert not operation.matches(clean)
     (earlier / "module").unlink()
-    assert operation.prior(store) == (clean, binding)
+    assert operation.matches(clean)
     _ = (tmp_path / "src/added").write_bytes(b"extra")
-    assert operation.prior(store) is None
+    assert not operation.matches(clean)
     (tmp_path / "src/added").unlink()
     _ = (tmp_path / "src/entry").write_bytes(b"other")
-    assert operation.prior(store) is None
+    assert not operation.matches(clean)
 
 
 def test_links_and_incomplete_answers_never_authorize_a_skip(
@@ -133,40 +123,19 @@ def test_links_and_incomplete_answers_never_authorize_a_skip(
     assert not call.matches(clean)
 
 
-def test_a_process_or_unsuccessful_result_cannot_authorize_reuse(
+def test_every_listed_directory_can_change_resolution(
     tmp_path: Path,
     clean: ExternalResult,
 ) -> None:
-    store = process_store(tmp_path, check=CHECK)
-    assert store is not None
-    call = prepared(tmp_path)
-    for outcome in (CallOutcome.FINDINGS, CallOutcome.INCOMPLETE):
-        failed = replace(clean, outcome=outcome)
-        evidence = FrozenList((failed,))
-        assert raised(store.save(evidence)) is None
-        assert call.prior(store) is None
-    raw = FrozenList((PROGRAM,))
-    assert raised(store.save(raw)) is not None
-    assert call.prior(store) is None
-
-
-def test_the_local_binding_covers_the_tool_output_and_checkout(
-    tmp_path: Path,
-    clean: ExternalResult,
-) -> None:
-    store = process_store(tmp_path, check=CHECK)
-    assert store is not None
-    call = prepared(tmp_path)
-    evidence = FrozenList((clean,))
-    assert raised(store.save(evidence)) is not None
-    path = store.location.path
-    text = path.read_text(encoding="utf-8")
-    second = tmp_path / "other"
-    _ = init_repository(second)
-    other = process_store(second, check=CHECK)
-    assert other is not None
-    other.location.path.parent.mkdir(parents=True)
-    _ = other.location.path.write_text(text, encoding="utf-8")
-    assert call.prior(other) is None
-    _ = path.write_text(text.replace("advisory", "altered"), encoding="utf-8")
-    assert call.prior(store) is None
+    operation = prepared(tmp_path)
+    other = tmp_path / "stubs"
+    other.mkdir()
+    queries = clean.queries
+    folders = queries.directories | FrozenOrderedDict((
+        (PurePosixPath(other), content_digest(b"[]")),
+    ))
+    observed = replace(queries, directories=folders)
+    assert operation.confirmed(observed)
+    _ = (other / "entry.pyi").write_bytes(b"entry: int")
+    assert not operation.confirmed(observed)
+    assert operation.confirmed(queries)

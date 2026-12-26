@@ -16,7 +16,13 @@ from librarian.core.hermetic import (
     ProcessProfile,
     process_limitation,
 )
-from librarian.core.process_inputs import CallOutcome, Evaluated, FileCalls
+from librarian.core.process_inputs import (
+    CallOutcome,
+    Evaluated,
+    ExternalResult,
+    FileCalls,
+    FileQueries,
+)
 from librarian.core.verification import LocalCheck
 from librarian.shell.process_inputs import (
     ExecutablePath,
@@ -644,3 +650,84 @@ def test_clean_evidence_is_bound_to_the_checkout_and_the_original_outcomes(
     _ = store.location.path.write_bytes(damaged)
     assert not prior_evaluations(tmp_path, check=CHECK)
     assert store.confirmed(FrozenList((evaluated.calls,))) is None
+
+
+def test_only_an_unstaged_runtime_can_consult_command_observations(
+    tmp_path: Path,
+    process: ProcessInputs,
+) -> None:
+    def recorded(path: Path, stamp: str) -> bytes:
+        assert stamp
+        assert path != tmp_path / SUBJECT
+        return content_digest(b"earlier").encode()
+
+    before = raised(process_inputs(process, binary=recorded) > run)
+    assert before is not None
+    runtime = before.evidence.files.get(PROGRAM)
+    source = before.evidence.files.get(WORK / SUBJECT)
+    assert runtime is not None
+    assert source is not None
+    assert runtime.content == content_digest(b"earlier")
+    assert source.content == content_digest(SOURCE)
+    staging = process_inputs(process, folder=tmp_path / "work", binary=recorded)
+    private = raised(staging > run)
+    assert private is not None
+    assert private.evidence == evidence(process)
+    assert private.evidence != before.evidence
+    assert projected(private, PROGRAM).read_bytes() == b"tool"
+
+
+@pytest.fixture
+def clean(tmp_path: Path) -> ExternalResult:
+    _ = init_repository(tmp_path)
+    queries = FileQueries(
+        files=FrozenOrderedDict(((WORK / SUBJECT, content_digest(SOURCE)),)),
+        directories=FrozenOrderedDict(),
+        missing=FrozenList(),
+    )
+    return ExternalResult(
+        invocation=content_digest(b"adapter"),
+        queries=queries,
+        outcome=CallOutcome.CLEAN,
+        output="advisory",
+    )
+
+
+def test_a_process_or_unsuccessful_result_cannot_authorize_reuse(
+    tmp_path: Path,
+    clean: ExternalResult,
+    process: ProcessInputs,
+) -> None:
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    for outcome in (CallOutcome.FINDINGS, CallOutcome.INCOMPLETE):
+        failed = replace(clean, outcome=outcome)
+        rejected = FrozenList((failed,))
+        assert raised(store.save(rejected)) is None
+        assert store.external() is None
+    raw = FrozenList((evidence(process),))
+    assert raised(store.save(raw)) is not None
+    assert store.external() is None
+
+
+def test_the_local_binding_covers_the_tool_output_and_checkout(
+    tmp_path: Path,
+    clean: ExternalResult,
+) -> None:
+    store = process_store(tmp_path, check=CHECK)
+    assert store is not None
+    records = FrozenList((clean,))
+    binding = raised(store.save(records))
+    assert binding is not None
+    assert store.external() == (clean, binding)
+    path = store.location.path
+    text = path.read_text(encoding="utf-8")
+    second = tmp_path / "other"
+    _ = init_repository(second)
+    other = process_store(second, check=CHECK)
+    assert other is not None
+    other.location.path.parent.mkdir(parents=True)
+    _ = other.location.path.write_text(text, encoding="utf-8")
+    assert other.external() is None
+    _ = path.write_text(text.replace("advisory", "altered"), encoding="utf-8")
+    assert store.external() is None

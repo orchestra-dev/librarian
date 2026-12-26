@@ -7,10 +7,11 @@ lazy from collections.abc import Callable, Iterator
 lazy from pathlib import PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.effect import Steps, do
 from std.files import FileKind
 from std.record import record
 from std.result import Err, Ok, catching, raised
-lazy from std.collections import OrderedSequence, OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import chunks_digest, content_digest, source_chunks
 from librarian.core.process_inputs import ExternalResult, invocation_digest
@@ -43,12 +44,23 @@ def _kind(kind: FileKind) -> str:
             raise OSError(kind)
 
 
-def _listing(path: Path) -> Digest:
-    read = directory_entries(path, omit=FrozenOrderedSet())
-    entries = raised(read > run)
+def _listing(entries: OrderedMapping[str, FileKind]) -> Digest:
     names = sorted((name, _kind(kind)) for name, kind in entries.items())
     payload = dumps(names, ensure_ascii=False, separators=(",", ":"))
     return content_digest(payload.encode())
+
+
+@do
+def _listings(queries: FileQueries) -> Steps[bool, OSError]:
+    for name, expected in queries.directories.items():
+        if expected is None:
+            continue
+        entries = yield from directory_entries(
+            Path(name), omit=FrozenOrderedSet()
+        )
+        if _listing(entries) != expected:
+            return False
+    return True
 
 
 def _mode(path: Path) -> int | None:
@@ -69,10 +81,7 @@ def _answer(
 ) -> bool:
     path = Path(name)
     if name in queries.directories:
-        listing = queries.directories.get(name)
-        return directory(path) and (
-            listing is None or _listing(path) == listing
-        )
+        return directory(path)
     mode = _mode(path) if directory(path.parent) else None
     if name not in queries.files:
         return mode is None
@@ -104,7 +113,7 @@ def _observed(
         and any(path.is_relative_to(root) for root in roots)
         and _answer(path, queries=queries, directory=directory)
         for path in queries.paths()
-    )
+    ) and raised(_listings(queries) > run)
 
 
 def _tree(source: InputTree) -> bytes:

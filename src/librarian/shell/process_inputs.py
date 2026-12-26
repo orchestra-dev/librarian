@@ -6,7 +6,7 @@ from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
 from typing import Never, assert_never, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Callable, Iterator
 
 from std import blocking
 from std.collections import (
@@ -29,6 +29,7 @@ from librarian.core.digests import (
     content_digest,
 )
 from librarian.core.process_inputs import ProcessEvidence, invocation_digest
+from librarian.shell.file_reads import file_stamp
 from librarian.shell.infrastructure.notes.process_inputs import (
     private_processes,
 )
@@ -38,6 +39,8 @@ lazy from librarian.core.verification import LocalCheck
 lazy from librarian.shell.infrastructure.notes.process_inputs import (
     ProcessStore,
 )
+
+type BinaryRead = Callable[[Path, str], bytes]
 
 
 def process_store(
@@ -266,9 +269,18 @@ def _inventory(
     ))
 
 
-def _hashed(entry: _Entry, *, mode: Mode) -> FileDigest:
-    with entry.source.open("rb") as source:
-        digest = file_digest(source, "sha256").hexdigest()
+def _hashed(
+    entry: _Entry,
+    *,
+    mode: Mode,
+    binary: BinaryRead | None,
+    stamp: str,
+) -> FileDigest:
+    if binary is None:
+        with entry.source.open("rb") as source:
+            digest = file_digest(source, "sha256").hexdigest()
+    else:
+        digest = binary(entry.source, stamp).decode("ascii")
     return FileDigest(content=Digest(digest), mode=mode)
 
 
@@ -285,13 +297,18 @@ def _bytes(entry: _Entry) -> bytes | None:
     return data
 
 
-def _copy(entry: _Entry, *, target: Path | None) -> FileDigest | None:
+def _copy(
+    entry: _Entry,
+    *,
+    target: Path | None,
+    binary: BinaryRead | None,
+) -> FileDigest | None:
     stat = entry.source.lstat()
     if not S_ISREG(stat.st_mode):
         return None
     mode = Mode.EXECUTABLE if stat.st_mode & 0o111 else Mode.REGULAR
     if target is None and entry.expected is None:
-        return _hashed(entry, mode=mode)
+        return _hashed(entry, mode=mode, binary=binary, stamp=file_stamp(stat))
     data = _bytes(entry)
     if data is None:
         return None
@@ -314,12 +331,13 @@ def _material(
     *,
     folders: OrderedSet[PurePosixPath],
     folder: Path | None,
+    binary: BinaryRead | None,
 ) -> Iterator[tuple[PurePosixPath, FileDigest]]:
     def placed(entry: _Entry) -> FileDigest | None:
         target = (
             _place(entry.path, folder=folder) if folder is not None else None
         )
-        return _copy(entry, target=target)
+        return _copy(entry, target=target, binary=binary)
 
     return (
         (entry.path, file)
@@ -354,6 +372,7 @@ def _mounted(
     declaration: _Declaration,
     *,
     folder: Path | None,
+    binary: BinaryRead | None,
 ) -> InputSnapshot | None:
     destination, source = declaration
     listed = _inventory(destination, source=source)
@@ -374,7 +393,7 @@ def _mounted(
     else:
         host = destination
     files = FrozenOrderedDict(
-        _material(entries, folders=folders, folder=folder)
+        _material(entries, folders=folders, folder=folder, binary=binary)
     )
     if len(files) + len(folders) != len(entries):
         return None
@@ -388,7 +407,7 @@ def input_snapshot(source: Path | InputTree) -> InputSnapshot | None:
         if isinstance(source, Path)
         else PurePosixPath()
     )
-    return _mounted((name, source), folder=None)
+    return _mounted((name, source), folder=None, binary=None)
 
 
 def _prepared(
@@ -454,6 +473,7 @@ def _capture(
     inputs: OrderedMapping[str, ProcessInputs],
     *,
     folder: Path | None,
+    binary: BinaryRead | None,
 ) -> ProcessGroup | None:
     valid = (_valid(command, folder=folder) for command in inputs.values())
     if not inputs or not all(valid):
@@ -471,7 +491,9 @@ def _capture(
         for slot, item in enumerate(declarations)
         if (
             mount := _mounted(
-                item, folder=folder / str(slot) if folder is not None else None
+                item,
+                folder=folder / str(slot) if folder is not None else None,
+                binary=binary,
             )
         )
         is not None
@@ -494,8 +516,11 @@ async def process_group(
     inputs: OrderedMapping[str, ProcessInputs],
     *,
     folder: Path | None = None,
+    binary: BinaryRead | None = None,
 ) -> Result[ProcessGroup | None, OSError | ValueError | RuntimeError]:
-    return await blocking.call(partial(_capture, inputs, folder=folder))
+    return await blocking.call(
+        partial(_capture, inputs, folder=folder, binary=binary)
+    )
 
 
 @do
@@ -503,9 +528,10 @@ def process_inputs(
     inputs: ProcessInputs,
     *,
     folder: Path | None = None,
+    binary: BinaryRead | None = None,
 ) -> Steps[PreparedInputs | None, OSError | ValueError | RuntimeError]:
     selection = FrozenOrderedDict[str, ProcessInputs]((("one", inputs),))
-    group = yield from process_group(selection, folder=folder)
+    group = yield from process_group(selection, folder=folder, binary=binary)
     if group is None:
         return None
     (single,) = group.members.values()
