@@ -37,7 +37,8 @@ def _key(root: Path, *, prefix: str, value: int) -> str:
     assert isinstance(files.built(), IndexMeta)
     index_view = files.view()
     graph = GraphStore.open(root / "graph.db")
-    _ = graph.load_index(index_view.state.stamp, contents=index_view.load)
+    with graph.updating() as writer:
+        _ = writer.load_index(index_view.state.stamp, contents=index_view.load)
     _ = stored(
         graph, FrozenOrderedDict(((PROBE, text.encode()),)), mtime_ns=value
     )

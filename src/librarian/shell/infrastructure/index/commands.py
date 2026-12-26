@@ -599,14 +599,16 @@ class ProcessIndexer:
             self.policy is not IndexPolicy.LOCAL
             or (venv := self.environment.get(UV_ENVIRONMENT)) is None
         ):
-            return self
+            return replace(self, projection=None)
         inputs = project_inputs(root, taken=taken, plan=plan)
         if inputs is None:
-            return self
-        runtimes = self._runtimes(
+            return replace(self, projection=None)
+        available = self._runtimes(
             root, venv=Path(venv), plan=plan, environment=environment
         )
-        projection = ProjectedIndex.prepare(inputs, runtimes=runtimes)
+        projection = ProjectedIndex.prepare(
+            inputs, runtimes=FrozenList(available)
+        )
         return replace(self, projection=projection)
 
     def _runtimes(

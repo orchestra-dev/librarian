@@ -241,9 +241,12 @@ class Snapshot:
     columns: Columns | None
 
 
-class IndexCoverage(StrEnum):
-    SELECTED = auto()
-    PROJECT = auto()
+@final
+@record
+class IndexContext:
+    digest: Digest
+    scripts: FrozenList[str]
+    isolated: FrozenOrderedSet[str]
 
 
 @final
@@ -263,8 +266,7 @@ class PythonIndexInput:
 @final
 @record
 class IndexRevision:
-    context: Digest
-    coverage: IndexCoverage
+    context: IndexContext
     python: FrozenOrderedDict[str, PythonIndexInput]
     settings: FrozenOrderedDict[str, Digest]
     outputs: FrozenList[IndexOutput]
@@ -287,6 +289,7 @@ class SnapshotRef:
     path: RepoPath
     hash: str
     digest: Digest
+    resolution: Digest
 
 
 type IndexFile = Snapshot | SnapshotRef

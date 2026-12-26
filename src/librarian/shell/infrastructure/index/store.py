@@ -56,7 +56,7 @@ from librarian.core.incremental import (
     covers_inputs,
     index_products,
     known_columns,
-    narrowed,
+    proposed,
     revision,
 )
 from librarian.core.index_view import IndexState, ordered_files
@@ -77,7 +77,6 @@ from librarian.core.scip import (
     IndexContents,
     IndexManifest,
     IndexUpdate,
-    Snapshot,
     decode_index,
     document,
     document_blobs,
@@ -107,6 +106,7 @@ from librarian.shell.index_wire import (
     DependencyIndex,
     EncodedMeta,
     StoredMeta,
+    WireSnapshot,
     analysis_bytes,
     decoded_meta,
     dependency_bytes,
@@ -135,6 +135,7 @@ from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
+lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
@@ -260,13 +261,13 @@ class _IndexReader:
     retained: FrozenOrderedSet[Digest]
     snapshots: FrozenOrderedDict[Digest, Object]
 
-    def snapshot(self, digest: Digest) -> Snapshot:
+    def snapshot(self, digest: Digest) -> WireSnapshot:
         match self.snapshots.get(digest):
             case None:
                 raise HistoryError(reason=f"Missing parsed snapshot {digest}")
             case node:
                 text = raised(Utf8.parse(node.data))
-                return raised(SNAPSHOT.parse(text)).snapshot
+                return raised(SNAPSHOT.parse(text))
 
     def read(self, nodes: OrderedSequence[Object]) -> Documents:
         if self.database is not None:
@@ -348,7 +349,7 @@ def index_documents(
         meta=local.stored.meta.with_files(
             FrozenList(ref for part in parts for ref in part.stored.meta.files)
         ),
-        snapshot=reader.snapshot,
+        stored=reader.snapshot,
         read=reader.read,
     )
 
@@ -513,7 +514,7 @@ class AnalysisStore:
 
     @property
     def directory(self) -> Path:
-        return self.path.with_name(f"{self.path.name}.analyses-v4")
+        return self.path.with_name(f"{self.path.name}.analyses-v5")
 
     @property
     def catalog_path(self) -> Path:
@@ -854,6 +855,47 @@ class _Product:
     data: bytes
     meta: IndexUpdate
 
+    @classmethod
+    def changed(
+        cls,
+        change: IndexChange,
+        *,
+        recorded: IndexManifest,
+        taken: BuildSources,
+    ) -> _Product:
+        return cls(data=change.data, meta=change.meta(recorded, taken=taken))
+
+
+@final
+@record
+class _Candidate:
+    previous: Analysis
+    update: PythonPatch | CommandRefresh | _Product
+
+    @classmethod
+    def of(
+        cls,
+        previous: Analysis | None,
+        *,
+        plan: IndexPlan,
+        taken: BuildSources,
+    ) -> _Candidate | None:
+        if previous is None:
+            return None
+        recorded = previous.stored.meta
+        match proposed(
+            plan, taken=taken, recorded=recorded, data=previous.data
+        ):
+            case None:
+                return None
+            case IndexChange() as change:
+                product = _Product.changed(
+                    change, recorded=recorded, taken=taken
+                )
+                return cls(previous=previous, update=product)
+            case update:
+                return cls(previous=previous, update=update)
+
 
 @final
 @stateful
@@ -879,22 +921,24 @@ class _Job:
         )
         return attempted.value if isinstance(attempted, Ok) else None
 
-    def intact(self) -> bool:
+    @property
+    def projection(self) -> ProjectedIndex | None:
         match self.indexer:
-            case ProcessIndexer(projection=projection) if (
-                projection is not None
-            ):
-                return projection.intact()
+            case ProcessIndexer(projection=view):
+                return view
             case _:
-                return True
+                return None
+
+    def inputs_intact(self) -> bool:
+        view = self.projection
+        return view is None or view.inputs.intact(self.root)
 
     def compatible(self, analysis: Analysis) -> bool:
         recorded = analysis.stored.meta
-        previous = recorded.revision
-        return previous is not None and (
+        return (
             recorded.commands == self.plan.commands
             and compatible_index(recorded)
-            and self.identity.context == previous.context
+            and self.identity.matches(recorded)
             and analysis.dependencies == self.mounted
         )
 
@@ -921,40 +965,33 @@ class _Job:
 
     def analyzed(
         self,
-        previous: Analysis | None,
+        candidate: _Candidate | None,
         *,
         staging: Path,
     ) -> _Product | None:
-        if previous is None or not self.compatible(previous):
-            return self.complete(staging)
-        recorded = previous.stored.meta
-        match narrowed(
-            self.plan,
-            taken=self.taken,
-            recorded=recorded,
-            identity=self.identity,
-            data=previous.data,
-        ):
-            case None:
-                return self.complete(staging)
-            case IndexChange() as change:
-                pass
-            case update:
-                match self._changed(update, staging=staging):
-                    case IndexChange() as change:
-                        pass
-                    case completed:
-                        return completed
-        return _Product(
-            data=change.data, meta=change.meta(recorded, taken=self.taken)
-        )
+        if candidate is None or not self.compatible(candidate.previous):
+            product = self.complete(staging)
+        else:
+            match candidate.update:
+                case _Product() as ready:
+                    return ready if self.inputs_intact() else None
+                case update:
+                    recorded = candidate.previous.stored.meta
+                    product = self._changed(
+                        update, recorded=recorded, staging=staging
+                    )
+        if product is None:
+            return None
+        view = self.projection
+        return product if view is None or view.intact() else None
 
     def _changed(
         self,
         update: CommandRefresh | PythonPatch,
         *,
+        recorded: IndexManifest,
         staging: Path,
-    ) -> IndexChange | _Product | None:
+    ) -> _Product | None:
         match self._output(
             update.plan, staging=staging.with_suffix(".partial")
         ):
@@ -970,7 +1007,9 @@ class _Job:
             case None, _:
                 return self.complete(staging)
             case _:
-                return result
+                return _Product.changed(
+                    result, recorded=recorded, taken=self.taken
+                )
 
     def _completed_pair(
         self,
@@ -1129,23 +1168,33 @@ class _IndexBuild:
         inputs = taken.sources | taken.settings
         if read_all(root, inputs) != inputs:
             return self.owner.store.failure(failed)
+        candidate = _Candidate.of(
+            self.owner.store.current(), plan=plan, taken=taken
+        )
         match self._prepared(root, plan=plan, indexer=indexer, taken=taken):
             case Ok(_Job() as job):
                 pass
             case _:
                 return self.owner.store.failure(failed)
         if retained := job.retained(self.owner.store):
-            if not job.intact():
+            if not job.inputs_intact():
                 return self.owner.store.failure(failed)
             self.owner.store.select(retained.entry, commit=taken.commit)
             return retained.stored.meta
-        return self._indexed(job) or self.owner.store.failure(failed)
+        return self._indexed(
+            job, candidate=candidate
+        ) or self.owner.store.failure(failed)
 
-    def _indexed(self, job: _Job) -> IndexManifest | None:
+    def _indexed(
+        self,
+        job: _Job,
+        *,
+        candidate: _Candidate | None,
+    ) -> IndexManifest | None:
         with staging_for(self.owner.store.path) as work:
             staging = work / STAGING
-            product = job.analyzed(self.owner.store.current(), staging=staging)
-            if product is None or not job.intact():
+            product = job.analyzed(candidate, staging=staging)
+            if product is None:
                 return None
             match product.data >> write(bytes) >> staging > run:
                 case Err():

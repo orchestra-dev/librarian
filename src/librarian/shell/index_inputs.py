@@ -12,10 +12,10 @@ from librarian.core.scip import (
     IndexContents,
     IndexManifest,
     ScipPath,
-    Snapshot,
     scip_edges,
 )
 from librarian.shell.history_objects import HistoryError, Object
+lazy from librarian.shell.index_wire import WireSnapshot
 
 
 @final
@@ -53,7 +53,7 @@ type ReadDocuments = Callable[[OrderedSequence[Object]], Documents]
 class IndexDocuments:
     versions: FrozenList[DocumentBlob]
     meta: IndexManifest
-    snapshot: Callable[[Digest], Snapshot]
+    stored: Callable[[Digest], WireSnapshot]
     read: ReadDocuments
 
     def documents(
@@ -82,7 +82,9 @@ class IndexDocuments:
             version.mounted(loaded) for version in self.versions
         )
         meta = self.meta.with_files(
-            FrozenList(self.snapshot(ref.digest) for ref in self.meta.files)
+            FrozenList(
+                self.stored(ref.digest).snapshot for ref in self.meta.files
+            )
         )
         return IndexContents(edges=scip_edges(documents, meta=meta), meta=meta)
 

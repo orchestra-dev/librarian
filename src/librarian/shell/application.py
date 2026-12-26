@@ -248,6 +248,7 @@ lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import SettingDigests
 lazy from librarian.core.sync import (
     FileStat,
+    ReadChanges,
     ReadFile,
     SyncReport,
     WorktreeStatus,
@@ -479,7 +480,7 @@ class RunStore(Protocol):
     ) -> OrderedSequence[RecordedTest]: ...
 
 
-class SymbolGraph(RunStore, Protocol):
+class GraphUpdate(Protocol):
     def load_index(
         self,
         stamp: str,
@@ -487,21 +488,18 @@ class SymbolGraph(RunStore, Protocol):
         contents: Callable[[], IndexInput],
     ) -> bool: ...
 
-    def stale(
-        self,
-        present: OrderedMapping[str, FileStat],
-        *,
-        status: WorktreeStatus,
-    ) -> OrderedMapping[str, FileStat]: ...
-
     def store(
         self,
         present: OrderedMapping[str, FileStat],
         *,
-        read: Iterable[ReadFile],
+        read: ReadChanges,
         collection: PytestDiscovery,
-        untracked: OrderedSet[str],
+        status: WorktreeStatus,
     ) -> SyncReport: ...
+
+
+class SymbolGraph(RunStore, Protocol):
+    def updating(self) -> AbstractContextManager[GraphUpdate]: ...
 
     def symbols_by_id(
         self,
@@ -846,20 +844,12 @@ class _Workspace:
         view: IndexView,
         collection: PytestDiscovery | Miscollected | None = None,
     ) -> Refresh:
-        reindexed = self.repo.graph.load_index(
-            view.state.stamp, contents=view.load
-        )
         checkout = self.repo.checkout
         mounted = InstalledFiles(view.state.dependencies)
         paths = checkout.tracked_files(status=status)
         tracked = checkout.stats(graphed(paths))
         combined_items = chain(tracked.items(), mounted.stats().items())
         present = FrozenOrderedDict(combined_items)
-        stale = self.repo.graph.stale(present, status=status)
-        contents = _Snapshots(repo=self.repo).contents(
-            FrozenList(stale), mounted=mounted
-        )
-        read = read_files(stale, contents=contents)
         selected = (
             collection
             if collection is not None
@@ -867,17 +857,28 @@ class _Workspace:
                 checkout.contents, tracked=status.tracked
             ).collection
         )
-        return Refresh(
-            files=self.repo.graph.store(
-                present,
-                read=read,
-                collection=_fixtures(selected),
-                untracked=status.untracked,
-            ),
-            index=IndexRefresh.PERFORMED
-            if reindexed
-            else IndexRefresh.UNCHANGED,
-        )
+
+        def read(
+            stale: OrderedMapping[str, FileStat],
+        ) -> OrderedSequence[ReadFile]:
+            contents = _Snapshots(repo=self.repo).contents(
+                FrozenList(stale), mounted=mounted
+            )
+            return read_files(stale, contents=contents)
+
+        with self.repo.graph.updating() as writer:
+            reindexed = writer.load_index(view.state.stamp, contents=view.load)
+            return Refresh(
+                files=writer.store(
+                    present,
+                    read=read,
+                    collection=_fixtures(selected),
+                    status=status,
+                ),
+                index=IndexRefresh.PERFORMED
+                if reindexed
+                else IndexRefresh.UNCHANGED,
+            )
 
     def current(self) -> SymbolGraph:
         _ = self.reindex(())

@@ -46,7 +46,7 @@ from librarian.core.keys import (
 )
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
-from librarian.core.scip import IndexCoverage, IndexRevision, index_meta
+from librarian.core.scip import IndexContext, IndexRevision, index_meta
 from librarian.core.tree import RepoPath, Segment
 from librarian.shell.index_wire import EncodedMeta
 from tests.support import regular, repo_path
@@ -123,8 +123,11 @@ def test_a_project_index_rechecks_the_full_inventory_between_commands() -> None:
     resource = "pkg/schema.json"
     current = SOURCES | FrozenOrderedDict(((resource, b"schema"),))
     revision = IndexRevision(
-        context=blob_id(b"config"),
-        coverage=IndexCoverage.PROJECT,
+        context=IndexContext(
+            digest=blob_id(b"config"),
+            isolated=FrozenOrderedSet(INDEXED),
+            scripts=FrozenList(),
+        ),
         python=FrozenOrderedDict(),
         settings=FrozenOrderedDict(((resource, blob_id(b"schema")),)),
         outputs=FrozenList(),
@@ -153,8 +156,11 @@ def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
 ):
     lock, manifest = "uv.lock", "pyproject.toml"
     revision = IndexRevision(
-        context=blob_id(b"config"),
-        coverage=IndexCoverage.SELECTED,
+        context=IndexContext(
+            digest=blob_id(b"config"),
+            isolated=FrozenOrderedSet(),
+            scripts=FrozenList(),
+        ),
         python=FrozenOrderedDict(),
         settings=FrozenOrderedDict(((lock, blob_id(b"original")),)),
         outputs=FrozenList(),

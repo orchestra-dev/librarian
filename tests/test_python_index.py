@@ -13,8 +13,8 @@ from librarian.core.incremental import (
     PythonPatch,
     analysis_identity,
     index_products,
-    narrowed,
     project_scripts,
+    proposed,
     revision,
 )
 from librarian.core.indexers import (
@@ -22,7 +22,7 @@ from librarian.core.indexers import (
     detected,
     indexer_pins,
 )
-from librarian.core.scip import IndexCoverage, index_meta
+from librarian.core.scip import index_meta
 from librarian.shell.index_wire import EncodedMeta
 from tests.index_builds import DISCOUNTED, PRICE
 from tests.scip_fixtures import (
@@ -118,13 +118,9 @@ def _update(
     data: bytes = PYTHON + SCRIPT,
     environment: AnalysisEnvironment = ENVIRONMENT,
 ) -> PythonPatch | CommandRefresh | IndexChange | None:
-    return narrowed(
-        plan,
-        taken=taken,
-        recorded=recorded,
-        identity=_identity(taken, plan=plan, environment=environment),
-        data=data,
-    )
+    change = proposed(plan, taken=taken, recorded=recorded, data=data)
+    identity = _identity(taken, plan=plan, environment=environment)
+    return change if identity.matches(recorded) else None
 
 
 def _local_source(name: str) -> BuildSources:
@@ -298,16 +294,10 @@ def test_every_input_to_the_other_command_must_match(
     environment: AnalysisEnvironment,
 ) -> None:
     identity = _identity(EDIT, environment=environment)
-    assert (
-        narrowed(
-            PLAN,
-            taken=EDIT,
-            recorded=_manifest(),
-            identity=identity,
-            data=PYTHON + SCRIPT,
-        )
-        is None
-    )
+    previous = _manifest()
+    change = proposed(PLAN, taken=EDIT, recorded=previous, data=PYTHON + SCRIPT)
+    assert isinstance(change, CommandRefresh)
+    assert not identity.matches(previous)
 
 
 def test_unknown_plans_settings_or_membership_require_a_new_index() -> None:
@@ -475,6 +465,21 @@ def _python_only(taken: BuildSources) -> BuildSources:
     )
 
 
+def test_scope_with_scripts_cannot_propose_a_single_command_patch() -> None:
+    before = _python_only(_local_source("count"))
+    after = _python_only(_local_source("units"))
+    plan = detected(
+        FrozenList((*before.sources, *before.settings)), project="shop"
+    )
+    data = _local_output()
+    previous = _manifest(before, plan=plan, outputs=FrozenList((data,)))
+    basis = previous.revision
+    assert basis is not None
+    context = replace(basis.context, scripts=FrozenList(("use.py",)))
+    recorded = replace(previous, revision=replace(basis, context=context))
+    assert proposed(plan, taken=after, data=data, recorded=recorded) is None
+
+
 def test_a_python_only_project_requires_a_complete_isolated_index() -> None:
     original = _python_only(_local_source("count"))
     edited = _python_only(_local_source("units"))
@@ -484,7 +489,9 @@ def test_a_python_only_project_requires_a_complete_isolated_index() -> None:
     data = b"".join(outputs)
     previous = _manifest(original, plan=plan, outputs=outputs)
     assert previous.revision is not None
-    assert previous.revision.coverage is IndexCoverage.PROJECT
+    assert FrozenList(previous.revision.context.isolated) == FrozenList(
+        plan.commands
+    )
     change = _update(previous, plan=plan, taken=edited, data=data)
     assert isinstance(change, IndexChange)
     assert change.data == data

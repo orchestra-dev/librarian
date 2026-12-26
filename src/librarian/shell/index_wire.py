@@ -1,5 +1,6 @@
 from dataclasses import replace
 from typing import Final, final
+lazy from collections.abc import Iterator
 
 from std.codec import Json, Utf8
 from std.collections import FrozenList
@@ -31,9 +32,18 @@ from librarian.core.scip import (
     Snapshot,
     SnapshotRef,
 )
-from librarian.core.symbols import Span
+from librarian.core.symbols import NO_DIGEST, Span
 from librarian.shell.history_objects import HistoryError, Object
-from librarian.shell.wire import WirePath, WireSymbol, wire_symbol
+from librarian.shell.wire import (
+    WireClass,
+    WireConstant,
+    WireFunction,
+    WirePath,
+    WireSymbol,
+    WireTopLevel,
+    wire_symbol,
+)
+lazy from librarian.core.symbols import Symbol
 
 
 @final
@@ -154,10 +164,7 @@ def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
 
 @final
 @record
-class WireSnapshot:
-    path: WirePath
-    hash: str
-    symbols: FrozenList[WireSymbol]
+class _Sites:
     imports: FrozenList[int]
     module_names: FrozenList[TypeRef]
     implicit: FrozenList[ImplicitCall]
@@ -165,32 +172,64 @@ class WireSnapshot:
     bodies: FrozenList[Span]
     columns: Columns | None
 
+
+SITES: Final = Json(_Sites, preserve_type=False)
+
+
+@final
+@record
+class WireSnapshot:
+    path: WirePath
+    hash: str
+    symbols: FrozenList[WireSymbol]
+    sites: str
+
+    def resolution(self) -> Digest:
+        symbols = FrozenList(map(_binding, self.symbols))
+        inputs = replace(self, hash="", symbols=symbols)
+        return Object.encoded(inputs, codec=SNAPSHOT).id
+
+    def definitions(self) -> Iterator[Symbol]:
+        return (each.symbol for each in self.symbols)
+
     @property
     def snapshot(self) -> Snapshot:
+        sites = raised(SITES.parse(self.sites))
         return Snapshot(
             path=self.path,
             hash=self.hash,
-            symbols=FrozenList(each.symbol for each in self.symbols),
-            imports=self.imports,
-            module_names=self.module_names,
-            implicit=self.implicit,
-            dispatch=self.dispatch.dispatch,
-            bodies=self.bodies,
-            columns=self.columns,
+            symbols=FrozenList(self.definitions()),
+            imports=sites.imports,
+            module_names=sites.module_names,
+            implicit=sites.implicit,
+            dispatch=sites.dispatch.dispatch,
+            bodies=sites.bodies,
+            columns=sites.columns,
         )
 
 
+def _binding(symbol: WireSymbol) -> WireSymbol:
+    match symbol:
+        case WireFunction() | WireClass() | WireConstant() | WireTopLevel():
+            return replace(symbol, body=NO_DIGEST)
+        case _:
+            return symbol
+
+
 def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
-    return WireSnapshot(
-        path=snapshot.path,
-        hash=snapshot.hash,
-        symbols=FrozenList(map(wire_symbol, snapshot.symbols)),
+    sites = _Sites(
         imports=snapshot.imports,
         module_names=snapshot.module_names,
         implicit=snapshot.implicit,
         dispatch=wire_dispatch(snapshot.dispatch),
         bodies=snapshot.bodies,
         columns=snapshot.columns,
+    )
+    return WireSnapshot(
+        path=snapshot.path,
+        hash=snapshot.hash,
+        symbols=FrozenList(map(wire_symbol, snapshot.symbols)),
+        sites=raised(SITES.render(sites)),
     )
 
 
@@ -267,9 +306,13 @@ class EncodedMeta:
 
 
 def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
-    node = Object.encoded(_wire_snapshot(snapshot), codec=SNAPSHOT)
+    wire = _wire_snapshot(snapshot)
+    node = Object.encoded(wire, codec=SNAPSHOT)
     return SnapshotRef(
-        path=snapshot.path, hash=snapshot.hash, digest=node.id
+        path=snapshot.path,
+        hash=snapshot.hash,
+        digest=node.id,
+        resolution=wire.resolution(),
     ), node
 
 

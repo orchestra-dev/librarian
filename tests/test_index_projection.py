@@ -5,9 +5,12 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
 
 from librarian.core.indexers import (
+    NO_ENVIRONMENT,
     BuildSources,
     detected,
 )
+from librarian.core.resync import IndexPolicy
+from librarian.shell.infrastructure.index.commands import ProcessIndexer
 from librarian.shell.infrastructure.index.runtime import (
     CommandProjection,
     Controls,
@@ -280,6 +283,44 @@ def test_publication_checks_both_source_sets(tmp_path: Path) -> None:
     assert both.intact()
     _ = (both.root / "pkg/app.py").write_bytes(b"edited")
     assert not both.intact()
+
+
+def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
+    tmp_path: Path,
+) -> None:
+    previously = _both(tmp_path)
+    taken = previously.inputs.captured
+    names = FrozenList((*taken.sources, *taken.settings))
+    plan = detected(names, project="sample")
+    indexer = ProcessIndexer.beside(
+        tmp_path / "graph.db",
+        installs=tmp_path / "tools",
+        venv=tmp_path / "venv",
+    )
+    reused = replace(indexer, policy=IndexPolicy.LOCAL, projection=previously)
+    (previously.root / "extra.json").touch()
+    current = reused.scoped(
+        previously.root, plan=plan, taken=taken, environment=NO_ENVIRONMENT
+    )
+    assert current.projection is None
+    assert not FrozenList(
+        current.projected_inputs(plan, environment=NO_ENVIRONMENT)
+    )
+
+
+def test_runtime_bytes_are_read_again_even_when_paths_and_stamps_match(
+    tmp_path: Path,
+) -> None:
+    runtime = _runtime(tmp_path)
+
+    def first(_source: Path, _stamp: str) -> bytes:
+        return b"first"
+
+    def later(_source: Path, _stamp: str) -> bytes:
+        return b"other"
+
+    before = raised(runtime.fingerprint(read=first))
+    assert raised(runtime.fingerprint(read=later)) != before
 
 
 def _script_tool(tmp_path: Path) -> NodeRuntime:

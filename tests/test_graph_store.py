@@ -13,6 +13,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
+lazy from std.collections import OrderedSequence
 
 from librarian.core.claims import EditSources
 from librarian.core.digests import Digest
@@ -31,7 +32,7 @@ from librarian.core.resync import SyncedFilePath, resync_paths
 from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
-from librarian.core.sync import read_files
+from librarian.core.sync import WorktreeStatus, read_files
 from librarian.core.tree import FileTree, file_tree
 from tests.examples import billing_files, fixtures_files, imports_py_files
 from tests.fakes import FakeNotes
@@ -57,6 +58,7 @@ from tests.support import (
     tracked_directory,
     tracked_file,
 )
+lazy from librarian.core.sync import FileStat, ReadFile
 lazy from librarian.shell.infrastructure.graph import GraphStore
 lazy from tools.recordings import RecordingFiles
 
@@ -183,7 +185,13 @@ def test_a_touched_file_is_fresh_after_the_next_store(tmp_path: Path) -> None:
     graph = _indexed(tmp_path, billing_files())
     sources = repo_sources(billing_files())
     assert stored(graph, sources, mtime_ns=1).parsed == 0
-    assert graph.stale(present(sources, mtime_ns=1)) == FrozenOrderedDict()
+
+    def read(stale: OrderedMapping[str, FileStat]) -> OrderedSequence[ReadFile]:
+        assert not stale
+        return FrozenList()
+
+    with graph.updating() as writer:
+        _ = writer.store(present(sources, mtime_ns=1), read=read)
 
 
 def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
@@ -231,7 +239,8 @@ def test_rebuilding_the_working_database_projects_existing_nodes(
     mentions = before.mentions()
     before.path.unlink()
     restored = GraphStore.open(tmp_path / "graph.db")
-    assert restored.load_index(RECORDED_STAMP, contents=_no_contents)
+    with restored.updating() as writer:
+        assert writer.load_index(RECORDED_STAMP, contents=_no_contents)
     assert stored(restored, repo_sources(files)).parsed == 0
     assert restored.synced() == expected
     assert restored.symbol_edges() == edges
@@ -259,11 +268,16 @@ def test_untracked_parses_stay_in_the_working_database(tmp_path: Path) -> None:
     sources = FrozenOrderedDict[str, bytes]((("a.py", b"def f(): return 1\n"),))
     graph = GraphStore.open(tmp_path / "graph.db")
     current = present(sources)
-    _ = graph.store(
-        current,
-        read=read_files(current, contents=sources),
-        untracked=FrozenOrderedSet(sources),
-    )
+    with graph.updating() as writer:
+        _ = writer.store(
+            current,
+            read=partial(read_files, contents=sources),
+            status=WorktreeStatus(
+                tracked=FrozenOrderedSet(),
+                untracked=FrozenOrderedSet(sources),
+                unchanged=FrozenOrderedDict(),
+            ),
+        )
     name = symbol("a.py::f")
     assert name in graph.symbols_by_id((name,))
     graph.path.unlink()
@@ -276,7 +290,8 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
 ) -> None:
     graph = _indexed(tmp_path, billing_files())
     original = graph.synced()
-    assert graph.load_index("empty", contents=_no_contents)
+    with graph.updating() as writer:
+        assert writer.load_index("empty", contents=_no_contents)
     with closing(connect(graph.nodes, isolation_level=None)) as db:
         _ = db.execute(
             "UPDATE history_objects SET data = ? WHERE id = ?",
@@ -285,8 +300,8 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
                 entry(original.resolutions, SyncedFilePath("caller.py")),
             ),
         )
-    with pytest.raises(ValueError, match="Damaged"):
-        _ = graph.load_index(RECORDED_STAMP, contents=_no_contents)
+    with pytest.raises(ValueError, match="Damaged"), graph.updating() as writer:
+        _ = writer.load_index(RECORDED_STAMP, contents=_no_contents)
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert CALLS not in graph.edges_to(TOTAL)
@@ -296,10 +311,50 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     graph = _indexed(tmp_path, billing_files())
     assert graph.is_exact(REPORT)
     assert CALLS in graph.edges_from(REPORT)
-    assert graph.load_index("empty", contents=_no_contents)
+    with graph.updating() as writer:
+        assert writer.load_index("empty", contents=_no_contents)
     assert graph.synced().index == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(REPORT)
+
+
+def test_interrupted_refresh_keeps_the_previous_index_and_parses(
+    tmp_path: Path,
+) -> None:
+    graph = _indexed(tmp_path, billing_files())
+    before = graph.synced()
+    edited = FrozenOrderedDict[str, bytes]((("caller.py", b"OTHER = 1\n"),))
+    current = present(edited, mtime_ns=1)
+
+    def interrupt() -> None:
+        with graph.updating() as writer:
+            assert writer.load_index("interrupted", contents=_no_contents)
+            _ = writer.store(current, read=partial(read_files, contents=edited))
+            assert graph.synced() == before
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        interrupt()
+    assert graph.synced() == before
+    assert graph.edges_from(REPORT) == FrozenList((CALLS,))
+    with graph.updating() as writer:
+        assert writer.load_index("interrupted", contents=_no_contents)
+        retried = writer.store(
+            current, read=partial(read_files, contents=edited)
+        )
+    assert retried.parsed == 1
+    assert graph.synced().index == "interrupted"
+    assert REPORT not in graph.symbols_by_id((REPORT,))
+
+
+def _redirected(files: RecordingFiles, *, edge: Edge) -> IndexContents:
+    original = recorded_contents(files, repo_sources(files))
+    return replace(
+        original,
+        edges=FrozenList(
+            edge if item == CALLS else item for item in original.edges
+        ),
+    )
 
 
 def test_retargeting_an_unchanged_caller_replaces_both_directions(
@@ -308,18 +363,11 @@ def test_retargeting_an_unchanged_caller_replaces_both_directions(
     files = billing_files()
     graph = _indexed(tmp_path, files)
     before = graph.synced()
-    original = recorded_contents(files, repo_sources(files))
     redirected = replace(CALLS, dst=AMOUNT)
-
-    def changed() -> IndexContents:
-        return replace(
-            original,
-            edges=FrozenList(
-                redirected if edge == CALLS else edge for edge in original.edges
-            ),
+    with graph.updating() as writer:
+        assert writer.load_index(
+            "redirected", contents=partial(_redirected, files, edge=redirected)
         )
-
-    assert graph.load_index("redirected", contents=changed)
     assert stored(graph, repo_sources(files)).parsed == 0
     after = graph.synced()
     assert after.files == before.files
@@ -328,7 +376,8 @@ def test_retargeting_an_unchanged_caller_replaces_both_directions(
     assert graph.edges_from(REPORT) == FrozenList((redirected,))
     assert redirected in graph.edges_to(AMOUNT)
     assert CALLS not in graph.edges_to(TOTAL)
-    assert graph.load_index(RECORDED_STAMP, contents=_no_contents)
+    with graph.updating() as writer:
+        assert writer.load_index(RECORDED_STAMP, contents=_no_contents)
     assert stored(graph, repo_sources(files)).parsed == 0
     assert graph.synced() == before
     assert graph.edges_from(REPORT) == FrozenList((CALLS,))
@@ -457,7 +506,8 @@ def test_an_open_graph_keeps_its_rows_when_another_writer_moves_the_root(
     paths = FrozenOrderedSet((REPORT.path, TOTAL.path))
     with graph.pinned() as pinned:
         assert pinned.root == reference.synced()
-        assert graph.load_index("empty", contents=_no_contents)
+        with graph.updating() as writer:
+            assert writer.load_index("empty", contents=_no_contents)
         edited = FrozenOrderedDict[str, bytes]((
             ("caller.py", b'import os\nNEW = "changed.json"\n'),
         ))
@@ -515,10 +565,11 @@ def test_import_rows_after_an_index_load_match_a_fresh_build(
     _ = graph.file_imports(NO_PACKAGES)
     sources = repo_sources(billing_files())
     contents = partial(recorded_contents, billing_files(), sources)
-    assert graph.load_index(
-        RECORDED_STAMP,
-        contents=contents,
-    )
+    with graph.updating() as writer:
+        assert writer.load_index(
+            RECORDED_STAMP,
+            contents=contents,
+        )
     fresh = recorded_repo(billing_files(), tmp_path / "fresh.db").graph
     assert graph.file_imports(NO_PACKAGES) == fresh.file_imports(NO_PACKAGES)
 

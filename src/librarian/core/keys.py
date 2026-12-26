@@ -24,7 +24,6 @@ from librarian.core.indexers import (
 )
 from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import NO_MANIFESTS, PackageName
-from librarian.core.scip import IndexCoverage
 from librarian.core.symbols import owner_of
 from librarian.core.tree import (
     DEPENDENCIES,
@@ -318,10 +317,7 @@ def without_names(snapshot: Snapshot) -> Snapshot:
 
 
 def _whole_project(built: IndexInfo) -> bool:
-    return (
-        built.revision is not None
-        and built.revision.coverage is IndexCoverage.PROJECT
-    )
+    return built.revision is not None and bool(built.revision.context.isolated)
 
 
 def _indexed(path: RepoPath, *, built: IndexInfo) -> bool:

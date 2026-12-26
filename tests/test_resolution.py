@@ -19,7 +19,7 @@ from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.resolution_nodes import GRAPH
 from tests.calls import CallLog, call
 from tests.scip_fixtures import field_bytes, index, symbol_info
-from tests.support import entry, symbol
+from tests.support import entry, sample, symbol
 from tests.test_scip_edges import (
     BASE,
     BASE_SOURCE,
@@ -32,10 +32,10 @@ from tests.test_scip_edges import (
     occurrence,
 )
 lazy from librarian.core.digests import Digest
-lazy from librarian.core.scip import Snapshot
 lazy from librarian.shell.graph_nodes import Resolved
 lazy from librarian.shell.history_objects import Object
 lazy from librarian.shell.index_inputs import Documents
+lazy from librarian.shell.index_wire import WireSnapshot
 
 OTHER: Final = document("other.py", occurrence("local 0", 0, 4, 8, DEFINITION))
 UNRELATED: Final = ("other.py", BASE_SOURCE)
@@ -71,12 +71,12 @@ def _observed(source: IndexDocuments, *, log: CallLog) -> IndexDocuments:
             log.add("document", doc.relative_path)
         return found
 
-    def snapshot(key: Digest) -> Snapshot:
-        found = source.snapshot(key)
+    def snapshot(key: Digest) -> WireSnapshot:
+        found = source.stored(key)
         log.add("snapshot", str(found.path))
         return found
 
-    return replace(source, read=read, snapshot=snapshot)
+    return replace(source, read=read, stored=snapshot)
 
 
 def _refresh(
@@ -103,7 +103,7 @@ def _refresh(
     with connect(database) as reopened:
         store = SQLiteHistory(db=reopened)
         if unread is not None:
-            key = entry(store.roots(), "analysis/4/before")
+            key = entry(store.roots(), "analysis/5/before")
             graph = restored(store, key, codec=GRAPH)
             with reopened:
                 _ = reopened.execute(
@@ -226,9 +226,63 @@ def test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers(
         ("user.py", BASE_SOURCE),
         UNRELATED,
     )
-    updated = _refresh(tmp_path, original, after=after)
+    log = CallLog()
+    updated = _refresh(tmp_path, original, after=after, unread="b.py", log=log)
     assert FrozenList(updated.loaded) == ("b.py",)
     assert not updated.recomputed
+    assert log.calls == FrozenList((call("snapshot", "b.py"),))
+
+
+def test_a_new_provider_still_reaches_a_caller_with_an_edited_body(
+    tmp_path: Path,
+) -> None:
+    body = SOURCE.replace(b"ff(x)", b"ff(1)")
+    before = _source(index(CALLER, OTHER), ("a.py", SOURCE), UNRELATED)
+    after = _source(
+        index(CALLER, PROVIDER, OTHER),
+        ("a.py", body),
+        ("b.py", BASE_SOURCE),
+        UNRELATED,
+    )
+    updated = _refresh(tmp_path, before, after=after)
+    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
+        "a.py",
+        "b.py",
+    ))
+    assert FrozenList(updated.recomputed) == ("a.py::f",)
+
+
+def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
+    tmp_path: Path,
+) -> None:
+    rust = document(
+        "lib.rs",
+        occurrence(CRATE + "Priced#price().", 1, 7, 12, DEFINITION),
+        occurrence(CRATE + "impl#[Item][Priced]price().", 6, 7, 12, DEFINITION),
+    )
+    script = document(
+        "main.ts",
+        occurrence("local 0", 0, 13, 14, DEFINITION),
+        occurrence("local 0", 1, 22, 23),
+    )
+    data = index(rust, script)
+    source = sample("data/web/family.ts").encode()
+    before = _source(data, ("lib.rs", RUST), ("main.ts", source))
+    after = _source(
+        data,
+        ("lib.rs", RUST.replace(b"1.0", b"2.0")),
+        ("main.ts", source.replace(b"1", b"2")),
+    )
+    log = CallLog()
+    updated = _refresh(tmp_path, before, after=after, unread="lib.rs", log=log)
+    assert FrozenList(updated.loaded) == ("lib.rs", "main.ts")
+    assert not updated.recomputed
+    assert log.calls == FrozenList((
+        call("snapshot", "lib.rs"),
+        call("snapshot", "main.ts"),
+    ))
+    assert after.contents().edges == before.contents().edges
+    assert after.contents().edges
 
 
 def test_a_new_inherited_constructor_reaches_an_unchanged_call(

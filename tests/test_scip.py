@@ -82,7 +82,8 @@ def named_graph(
 def indexed_graph(tmp_path: Path) -> GraphStore:
     graph = GraphStore.open(tmp_path / "graph.db")
     new_contents = partial(contents, billing_index(), ORIGINAL)
-    assert graph.load_index("fixture", contents=new_contents)
+    with graph.updating() as writer:
+        assert writer.load_index("fixture", contents=new_contents)
     _ = stored(graph, encoded(ORIGINAL))
     return graph
 

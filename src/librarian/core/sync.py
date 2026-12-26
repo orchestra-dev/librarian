@@ -1,5 +1,6 @@
 from enum import Enum, auto
 from typing import NewType, final
+lazy from collections.abc import Callable
 
 from std.collections import (
     FrozenList,
@@ -91,6 +92,11 @@ class ReadFile:
             and known.hash == self.hash
             and known.stat != self.stat
         )
+
+
+type ReadChanges = Callable[
+    [OrderedMapping[str, FileStat]], OrderedSequence[ReadFile]
+]
 
 
 @final

@@ -88,7 +88,7 @@ UNNAMED: Final = "project"
 SCIP_TYPESCRIPT: Final = IndexerPin(
     name="@sourcegraph/scip-typescript", version="0.6.2"
 )
-DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 5"
+DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 6"
 RUST_TOOLCHAIN: Final = "1.100.0"
 RUST_ANALYZER: Final = IndexerPin(
     name="rust-analyzer", version=f"{RUST_TOOLCHAIN} (0ef1bc3 2026-11-09)"

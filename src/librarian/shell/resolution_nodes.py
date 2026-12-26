@@ -30,6 +30,7 @@ from librarian.core.resolution import (
     scope_for,
 )
 from librarian.core.scip import (
+    NO_CONTENTS,
     IndexContents,
     ScipPath,
     resolved_edges,
@@ -38,6 +39,7 @@ from librarian.core.tree import DEPENDENCIES, SEPARATOR
 from librarian.shell.history_objects import Object, restored
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.scip import Query, Snapshot, Use
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import (
     DocumentBlob,
@@ -110,7 +112,17 @@ class _Directory:
 class _Input:
     document: Digest | None
     snapshot: Digest | None
+    resolution: Digest | None
     prefix: str = ""
+
+    def same_bindings(self, previous: _Input | None) -> bool:
+        return (
+            previous is not None
+            and self.resolution is not None
+            and self.resolution == previous.resolution
+            and self.document == previous.document
+            and self.prefix == previous.prefix
+        )
 
 
 @final
@@ -125,7 +137,7 @@ class _Graph:
 
     @classmethod
     def load(cls, store: Store, *, stamp: str | None) -> _Graph:
-        if stamp is not None and (root := store.target(f"analysis/4/{stamp}")):
+        if stamp is not None and (root := store.target(f"analysis/5/{stamp}")):
             return restored(store, root, codec=GRAPH)
         return cls()
 
@@ -223,6 +235,7 @@ class _Inputs:
                         snapshot=ref.digest
                         if (ref := snapshots.get(path)) is not None
                         else None,
+                        resolution=ref.resolution if ref is not None else None,
                     ),
                 )
                 for path in paths
@@ -253,7 +266,7 @@ class _Inputs:
                     version.mounted(decoded)
                     if (version := self.versions.get(path)) is not None
                     else None,
-                    snapshot=source.snapshot(pair.snapshot)
+                    snapshot=source.stored(pair.snapshot).snapshot
                     if pair.snapshot is not None
                     else None,
                 ),
@@ -425,6 +438,7 @@ def _stored(file: _File) -> _Stored:
 @record
 class Analysis:
     contents: IndexContents
+    revised: FrozenOrderedDict[str, FrozenList[Symbol]] = FrozenOrderedDict()
     graph: Object | None = None
     objects: FrozenList[Object] = FrozenList()
     recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
@@ -437,7 +451,7 @@ class Analysis:
     ) -> Iterator[tuple[str, Object]]:
         yield f"indexes/1/{stamp}", index
         if self.graph is not None:
-            yield f"analysis/4/{stamp}", self.graph
+            yield f"analysis/5/{stamp}", self.graph
 
 
 @final
@@ -729,13 +743,38 @@ def analyze(
             return Analysis(contents=inputs)
         case _:
             pass
-    edited = FrozenOrderedSet(
-        path
+    changed = FrozenOrderedDict(
+        (path, key)
         for path, key in inputs.fingerprints.items()
         if graph.inputs.get(path) != key
     )
-    refresh = _Refresh.of(
-        store, source, graph=graph, inputs=inputs, edited=edited
+    retained = FrozenOrderedSet(
+        path
+        for path, key in changed.items()
+        if key.same_bindings(graph.inputs.get(path))
     )
-    selected = refresh.selected(store, source, edited=edited)
-    return selected.complete(store).analysis(source, store=store)
+    edited = changed.keys() - retained
+    if (
+        not edited
+        and graph.context is not None
+        and FrozenList(graph.inputs) == FrozenList(inputs.fingerprints)
+    ):
+        current = replace(graph, inputs=inputs.fingerprints)
+        analysis = Analysis(
+            contents=NO_CONTENTS, graph=Object.encoded(current, codec=GRAPH)
+        )
+        kept = retained
+    else:
+        refresh = _Refresh.of(
+            store, source, graph=graph, inputs=inputs, edited=edited
+        )
+        selected = refresh.selected(store, source, edited=edited)
+        resolved = selected.complete(store)
+        analysis = resolved.analysis(source, store=store)
+        kept = retained - resolved.files.keys()
+    revised = FrozenOrderedDict(
+        (path, FrozenList(source.stored(digest).definitions()))
+        for path, key in changed.items()
+        if path in kept and (digest := key.snapshot) is not None
+    )
+    return replace(analysis, revised=revised)

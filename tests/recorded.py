@@ -28,6 +28,7 @@ from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
 from tools.recordings import RecordingFiles, recorded, sources_of
 lazy from librarian.core.selection import Selection
+lazy from librarian.shell.infrastructure.graph import GraphUpdate
 
 RECORDED_STAMP: Final = "recorded"
 
@@ -72,9 +73,18 @@ def stored(
     sources: OrderedMapping[str, bytes],
     mtime_ns: int = 0,
 ) -> SyncReport:
+    with graph.updating() as writer:
+        return _stored(writer, sources, mtime_ns)
+
+
+def _stored(
+    writer: GraphUpdate,
+    sources: OrderedMapping[str, bytes],
+    mtime_ns: int,
+) -> SyncReport:
     found = present(sources, mtime_ns)
-    read = read_files(graph.stale(found), contents=sources)
-    return graph.store(found, read=read)
+    read = partial(read_files, contents=sources)
+    return writer.store(found, read=read)
 
 
 @final
@@ -114,11 +124,13 @@ def recorded_repo(
 ) -> RecordedRepo:
     sources = repo_sources(files)
     graph = GraphStore.open(db)
-    if index is RecordedIndexState.INCLUDED:
-        _ = graph.load_index(
-            RECORDED_STAMP, contents=partial(recorded_contents, files, sources)
-        )
-    _ = stored(graph, sources)
+    with graph.updating() as writer:
+        if index is RecordedIndexState.INCLUDED:
+            _ = writer.load_index(
+                RECORDED_STAMP,
+                contents=partial(recorded_contents, files, sources),
+            )
+        _ = _stored(writer, sources, 0)
     return RecordedRepo(
         graph=graph,
         tree=file_tree(

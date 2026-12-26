@@ -178,6 +178,23 @@ def test_sqlite_exposes_only_complete_writes_from_the_expected_tip(
         _atomic(SQLiteHistory(db=db))
 
 
+def test_a_failed_publication_does_not_discard_the_other_writes_in_a_refresh(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "store.db"
+    with connect(database) as db:
+        store = SQLiteHistory(db=db)
+        with store.writing():
+            _atomic(store)
+            with connect(database) as reader:
+                assert not SQLiteHistory(db=reader).roots()
+    with connect(database) as reader:
+        assert (
+            SQLiteHistory(db=reader).target("heads/main")
+            == Object.of(b"new").id
+        )
+
+
 def test_git_exposes_only_complete_writes_from_the_expected_tip(
     tmp_path: Path,
 ) -> None:

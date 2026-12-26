@@ -623,6 +623,7 @@ def test_an_index_build_runs_in_the_tracked_tree_on_the_sources_at_head() -> (
     _ = billing_workspace.librarian(worktree, index, INDEX).build_index()
     sources = BuildSources(
         commit="0",
+        tracked=FrozenOrderedSet((*FILES, "README.md")),
         sources=FrozenOrderedDict(
             (path, text.encode()) for path, text in FILES.items()
         ),

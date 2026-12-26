@@ -38,7 +38,7 @@ from librarian.core.keys import index_behind
 from librarian.core.python_index import python_input
 from librarian.core.scip import (
     EncodedDocument,
-    IndexCoverage,
+    IndexContext,
     IndexMeta,
     IndexOutput,
     IndexRevision,
@@ -73,10 +73,14 @@ PYTHON_COMMANDS: Final = FrozenOrderedSet(
 @final
 @record
 class AnalysisIdentity:
-    context: Digest
+    context: IndexContext
     exact: Digest
-    scripts: FrozenList[str]
-    isolated: FrozenOrderedSet[str]
+
+    def matches(self, recorded: IndexManifest) -> bool:
+        return (
+            recorded.revision is not None
+            and self.context == recorded.revision.context
+        )
 
 
 @final
@@ -142,7 +146,7 @@ def analysis_identity(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 8"),
+                ("format", b"librarian analysis 9"),
                 ("location", environment.location.encode()),
                 ("version", environment.version.encode()),
                 ("python", TYPED_PYTHON.encode()),
@@ -181,17 +185,20 @@ def analysis_identity(
         ),
     )
     exact = chunks_digest(combined_source_chunks)
-    return AnalysisIdentity(
-        context=context,
-        exact=exact,
-        scripts=scripts,
-        isolated=FrozenOrderedSet(
+    isolated = (
+        FrozenOrderedSet(
             command
             for command in plan.commands
             if command in environment.projections
         )
         if projected is not None
-        else FrozenOrderedSet(),
+        else FrozenOrderedSet[str]()
+    )
+    return AnalysisIdentity(
+        context=IndexContext(
+            digest=context, scripts=scripts, isolated=isolated
+        ),
+        exact=exact,
     )
 
 
@@ -291,9 +298,9 @@ def index_products(
     match parts:
         case [python] if (
             len(plan.commands) == 1
-            and identity.isolated
+            and identity.context.isolated
             and _owned(python, files=plan.python_files)
-            and not identity.scripts
+            and not identity.context.scripts
         ):
             (content,) = outputs
             evidence = FrozenList((
@@ -302,13 +309,15 @@ def index_products(
                 ),
             ))
         case [python, scripts] if (
-            identity.scripts
+            identity.context.scripts
             and _owned(python, files=plan.python_files)
-            and _owned(scripts, files=identity.scripts)
+            and _owned(scripts, files=identity.context.scripts)
         ):
             evidence = FrozenList(
                 _measured(
-                    outputs, commands=plan.commands, isolated=identity.isolated
+                    outputs,
+                    commands=plan.commands,
+                    isolated=identity.context.isolated,
                 )
             )
         case _:
@@ -338,9 +347,6 @@ def revision(
     )
     return IndexRevision(
         context=identity.context,
-        coverage=IndexCoverage.PROJECT
-        if identity.isolated
-        else IndexCoverage.SELECTED,
         outputs=products.outputs,
         python=FrozenOrderedDict(
             (name, python_input(name, source=source, doc=documents.get(name)))
@@ -441,7 +447,6 @@ class CommandRefresh:
     coverage: FrozenList[ScipPath]
     commands: FrozenList[str]
     previous: _Previous
-    isolated: FrozenOrderedSet[str]
 
     def assembled(
         self,
@@ -475,7 +480,11 @@ class CommandRefresh:
         companion = scripts if self.plan.python_files else python
         parts = self.assembled(output, companion=companion)
         proofs = FrozenList(
-            _measured(parts, commands=self.commands, isolated=self.isolated)
+            _measured(
+                parts,
+                commands=self.commands,
+                isolated=self.previous.basis.context.isolated,
+            )
         )
         basis = self.previous.basis
         inputs = self._inputs(fresh, taken=taken, checked=checked)
@@ -508,7 +517,9 @@ class CommandRefresh:
                 python_input(
                     path,
                     source=source,
-                    doc=checked.get(path) if command in self.isolated else None,
+                    doc=checked.get(path)
+                    if command in self.previous.basis.context.isolated
+                    else None,
                 ),
             )
             for path, item in fresh.documents.items()
@@ -556,29 +567,30 @@ def _compatible(
     )
 
 
-def narrowed(
+def proposed(
     plan: IndexPlan,
     *,
     taken: BuildSources,
     recorded: IndexManifest,
-    identity: AnalysisIdentity,
     data: bytes,
 ) -> PythonPatch | CommandRefresh | IndexChange | None:
     basis = recorded.revision
+    if basis is None or not _compatible(plan, recorded=recorded, data=data):
+        return None
+    context = basis.context
     if (
-        basis is None
-        or basis.context != identity.context
-        or not _compatible(plan, recorded=recorded, data=data)
+        context.scripts
+        and project_scripts(plan, taken=taken) != context.scripts
     ):
         return None
     known = recorded.snapshots()
     sizes = FrozenList(output.size for output in basis.outputs)
     outputs = FrozenList(_outputs(data, sizes=sizes))
-    files = FrozenList[str](chain(plan.python_files, identity.scripts))
+    files = FrozenList[str](chain(plan.python_files, context.scripts))
     if (
         len(outputs) != len(plan.commands)
         or not _all_present(files, known=known, taken=taken)
-        or (identity.isolated and len(known) != len(taken.sources))
+        or (context.isolated and len(known) != len(taken.sources))
     ):
         return None
     return _changes(
@@ -586,7 +598,6 @@ def narrowed(
         taken=taken,
         known=known,
         previous=_Previous(basis=basis, outputs=outputs),
-        identity=identity,
     )
 
 
@@ -599,14 +610,13 @@ class _Previous:
     def documents(
         self,
         plan: IndexPlan,
-        *,
-        identity: AnalysisIdentity,
     ) -> FrozenOrderedDict[str, EncodedDocument]:
         command, *_ = plan.commands
         python, *_ = self.outputs
         first, *_ = self.basis.outputs
-        if command not in identity.isolated or first.complete != content_digest(
-            python
+        if (
+            command not in self.basis.context.isolated
+            or first.complete != content_digest(python)
         ):
             return FrozenOrderedDict()
         found = _parts(python)
@@ -620,9 +630,8 @@ class _Previous:
         *,
         requested: IndexerPin,
         changed: OrderedSequence[str],
-        identity: AnalysisIdentity,
     ) -> CommandRefresh | None:
-        if not identity.scripts:
+        if not self.basis.context.scripts:
             return None
         python = replace(plan, commands=plan.commands[:1], tsconfig=None)
         scripts = replace(
@@ -635,12 +644,12 @@ class _Previous:
             *_, kept = self.outputs
         else:
             selected, companion = scripts, python
-            files = identity.scripts
+            files = self.basis.context.scripts
             recorded, *_ = self.basis.outputs
             kept, *_ = self.outputs
         (other,) = companion.commands
         if (
-            other not in identity.isolated
+            other not in self.basis.context.isolated
             or recorded.complete != content_digest(kept)
         ):
             return None
@@ -651,7 +660,6 @@ class _Previous:
             coverage=FrozenList(map(ScipPath, files)),
             commands=plan.commands,
             previous=self,
-            isolated=identity.isolated,
         )
 
 
@@ -675,7 +683,6 @@ def _changes(
     *,
     taken: BuildSources,
     known: OrderedMapping[str, SnapshotRef],
-    identity: AnalysisIdentity,
     previous: _Previous,
 ) -> PythonPatch | CommandRefresh | IndexChange | None:
     changed = FrozenList(
@@ -685,19 +692,17 @@ def _changes(
     )
     if scripts := FrozenList(
         path
-        for path in identity.scripts
+        for path in previous.basis.context.scripts
         if _changed(path, taken=taken, known=known)
     ):
         if changed:
             return None
         return previous.refresh(
-            plan, requested=SCIP_TYPESCRIPT, changed=scripts, identity=identity
+            plan, requested=SCIP_TYPESCRIPT, changed=scripts
         )
     if not changed:
         return None
-    return _python_change(
-        plan, taken=taken, changed=changed, previous=previous, identity=identity
-    )
+    return _python_change(plan, taken=taken, changed=changed, previous=previous)
 
 
 def _python_change(
@@ -706,14 +711,11 @@ def _python_change(
     taken: BuildSources,
     changed: OrderedSequence[PythonSourcePath],
     previous: _Previous,
-    identity: AnalysisIdentity,
 ) -> PythonPatch | CommandRefresh | IndexChange | None:
-    language = previous.refresh(
-        plan, requested=SCIP_PYTHON, changed=changed, identity=identity
-    )
+    language = previous.refresh(plan, requested=SCIP_PYTHON, changed=changed)
     if len(plan.commands) > 1 and language is None:
         return None
-    documents = previous.documents(plan, identity=identity)
+    documents = previous.documents(plan)
     inputs = FrozenOrderedDict(
         (name, _source_input(name, source=source, documents=documents))
         for name, source in _sources(changed, taken=taken)

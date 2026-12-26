@@ -6,7 +6,7 @@ from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import raised
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.digests import Digest, chunks_digest, source_chunks
 from librarian.core.grouping import group
@@ -17,14 +17,21 @@ from librarian.core.scip import (
     IndexContents,
     indexed_grammars,
     indexed_hashes,
+    symbol_hashes,
 )
 from librarian.core.sync import parsed
 from librarian.core.tree import RepoPath, parse_path
-from librarian.shell.history_objects import Object, Update, restored
+from librarian.shell.history_objects import (
+    HistoryError,
+    Object,
+    Update,
+    restored,
+)
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.resolution_nodes import Analysis, analyze
 from librarian.shell.wire import WireSymbol, wire_symbol
 lazy from librarian.core.imports import ImportUsers
+lazy from librarian.core.scip import SymbolHashes
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.shell.history_objects import Store
@@ -208,6 +215,12 @@ class _Hashes:
     signature: Digest
     body: Digest
 
+    @classmethod
+    def of(cls, item: SymbolHashes) -> _Hashes:
+        return cls(
+            symbol=str(item.id), signature=item.signature, body=item.body
+        )
+
 
 @final
 @record
@@ -241,13 +254,7 @@ def _indexed_files(
     loaded: IndexContents,
 ) -> Iterator[tuple[SyncedFilePath, IndexedFile]]:
     symbols = group(
-        (
-            item.id.path,
-            _Hashes(
-                symbol=str(item.id), signature=item.signature, body=item.body
-            ),
-        )
-        for item in indexed_hashes(loaded.meta)
+        (item.id.path, _Hashes.of(item)) for item in indexed_hashes(loaded.meta)
     )
     edges = group(
         (
@@ -312,6 +319,29 @@ def _kept(
     )
 
 
+def _revised(
+    store: Store,
+    *,
+    selection: Analysis,
+    kept: OrderedMapping[SyncedFilePath, Digest],
+) -> Iterator[tuple[SyncedFilePath, IndexedFile]]:
+    for name, symbols in selection.revised.items():
+        path = SyncedFilePath(name)
+        match kept.get(path):
+            case None:
+                raise HistoryError(reason=f"Missing indexed file {path}")
+            case digest:
+                prior = restored(store, digest, codec=INDEXED)
+        versions = symbol_hashes(symbols)
+        yield (
+            path,
+            IndexedFile(
+                definitions=FrozenList(map(_Hashes.of, versions)),
+                references=prior.references,
+            ),
+        )
+
+
 def index_for(
     store: Store,
     stamp: str,
@@ -337,16 +367,19 @@ def index_for(
         if isinstance(source, IndexDocuments)
         else Analysis(contents=source)
     )
-    files = FrozenOrderedDict(_indexed_files(selection.contents))
+    kept = FrozenOrderedDict(_kept(store, source, previous=prior))
+    entries = chain(
+        _indexed_files(selection.contents),
+        _revised(store, selection=selection, kept=kept),
+    )
+    files = FrozenOrderedDict(entries)
     nodes = FrozenOrderedDict(
         (path, Object.encoded(file, codec=INDEXED))
         for path, file in files.items()
     )
-    combined_kept = chain(
-        _kept(store, source, previous=prior),
-        ((path, node.id) for path, node in nodes.items()),
+    updated = kept | FrozenOrderedDict(
+        (path, node.id) for path, node in nodes.items()
     )
-    updated = FrozenOrderedDict(combined_kept)
     ordered_indexed_grammars = sorted(indexed_grammars(source.meta))
     ordered_items = sorted(updated.items())
     index = Index(

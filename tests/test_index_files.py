@@ -78,7 +78,7 @@ def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     out = tmp_path / "out"
     assert (
         files.store.catalog_path
-        == out / "index.scip.analyses-v4" / "catalog.json"
+        == out / "index.scip.analyses-v5" / "catalog.json"
     )
     assert files.store.lock_path == out / "index.scip.lock"
     assert files.store.log_path == out / "index.scip.log"

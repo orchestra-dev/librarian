@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from itertools import chain
 from json import dumps
 from sqlite3 import Connection
@@ -113,6 +113,7 @@ lazy from librarian.core.recordings import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import (
     FileStat,
+    ReadChanges,
     ReadFile,
     WorktreeStatus,
 )
@@ -166,6 +167,24 @@ class SQLiteHistory:
         (data,) = row
         return Object(id=key, data=data).checked()
 
+    @contextmanager
+    def writing(self) -> Generator[None]:
+        if not self.db.in_transaction:
+            with self.db:
+                _ = self.db.execute("BEGIN IMMEDIATE")
+                yield
+            return
+        _ = self.db.execute("SAVEPOINT publication")
+        try:
+            with ExitStack() as rollback:
+                _ = rollback.callback(
+                    self.db.execute, "ROLLBACK TO publication"
+                )
+                yield
+                _ = rollback.pop_all()
+        finally:
+            _ = self.db.execute("RELEASE publication")
+
     def publish(
         self,
         updates: Iterable[Update],
@@ -173,8 +192,7 @@ class SQLiteHistory:
         objects: Iterable[Object],
     ) -> None:
         changes = FrozenList(updates)
-        with self.db:
-            _ = self.db.execute("BEGIN IMMEDIATE")
+        with self.writing():
             for update in changes:
                 update.check(self.target(update.name))
             for item in objects:
@@ -1614,6 +1632,83 @@ class _GraphQueries(ABC):
 
 
 @final
+@stateful
+class GraphUpdate:
+    db: Connection
+    history: SQLiteHistory
+
+    def load_index(
+        self,
+        stamp: str,
+        *,
+        contents: Callable[[], IndexInput],
+    ) -> bool:
+        db = self.db
+        previous = SCHEMA.get(db, key="stamp")
+        if previous == stamp:
+            return False
+        resolved = index_for(
+            self.history,
+            stamp,
+            contents=contents,
+            previous=previous,
+        )
+        _replace_index(db, store=self.history, resolved=resolved)
+        SCHEMA.set(db, key="stamp", value=stamp)
+        SCHEMA.set(db, key="index_root", value=resolved.id)
+        SCHEMA.set(db, key=GRAMMARS, value=resolved.index.grammars)
+        _ = db.execute("DELETE FROM graph_meta WHERE key = ?", (FIXTURE_NAMES,))
+        return True
+
+    def _insert_files(
+        self,
+        *,
+        files: OrderedSequence[ReadFile],
+        untracked: OrderedSet[str],
+    ) -> int:
+        if not files:
+            return 0
+        found = files_for(self.history, files, untracked=untracked)
+        _insert(self.db, files=files, found=found)
+        return found.parsed
+
+    def store(
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        read: ReadChanges,
+        collection: PytestDiscovery = DEFAULT_DISCOVERY,
+        status: WorktreeStatus | None = None,
+    ) -> SyncReport:
+        db = self.db
+        stored = _stored(db)
+        gone = removed(stored, present=present)
+        stale = to_read(stored, present=present, status=status)
+        incoming = read(stale)
+        untracked = status.untracked if status is not None else NO_UNTRACKED
+        fresh = changed(stored, read=incoming)
+        paths = FrozenList((*gone, *(file.path for file in fresh)))
+        before = _fixture_rows(db, path_names=paths)
+        _forget(db, path_names=paths)
+        _update_stats(db, files=touched(stored, read=incoming))
+        parsed_count = self._insert_files(files=fresh, untracked=untracked)
+        reshaped = bool(gone) or any(file.path not in stored for file in fresh)
+        if reshaped:
+            _unresolve(db)
+        names = fixture_config(collection)
+        if (
+            reshaped
+            or SCHEMA.get(db, key=FIXTURE_NAMES) != names
+            or _fixture_rows(db, path_names=paths) != before
+        ):
+            _link_fixtures(db, collection=collection)
+            SCHEMA.set(db, key=FIXTURE_NAMES, value=names)
+        return SyncReport(
+            files=len(present), parsed=parsed_count, removed=len(gone)
+        )
+
+
+@final
 @record
 class GraphStore(_GraphQueries):
     path: Path
@@ -1627,93 +1722,12 @@ class GraphStore(_GraphQueries):
             path=database, nodes=database.with_stem(f"{database.stem}.nodes")
         )
 
-    def load_index(
-        self,
-        stamp: str,
-        *,
-        contents: Callable[[], IndexInput],
-    ) -> bool:
-        with connect(self.path) as db:
-            if SCHEMA.get(db, key="stamp") == stamp:
-                return False
+    @contextmanager
+    def updating(self) -> Generator[GraphUpdate]:
         with transaction(self.path) as db, connect(self.nodes) as objects:
-            store = SQLiteHistory(db=objects)
-            resolved = index_for(
-                store,
-                stamp,
-                contents=contents,
-                previous=SCHEMA.get(db, key="stamp"),
-            )
-            _replace_index(db, store=store, resolved=resolved)
-            SCHEMA.set(db, key="stamp", value=stamp)
-            SCHEMA.set(db, key="index_root", value=resolved.id)
-            SCHEMA.set(db, key=GRAMMARS, value=resolved.index.grammars)
-            _ = db.execute(
-                "DELETE FROM graph_meta WHERE key = ?", (FIXTURE_NAMES,)
-            )
-        return True
-
-    def _insert_files(
-        self,
-        db: Connection,
-        *,
-        files: OrderedSequence[ReadFile],
-        untracked: OrderedSet[str],
-    ) -> int:
-        if not files:
-            return 0
-        with connect(self.nodes) as objects:
-            found = files_for(
-                SQLiteHistory(db=objects), files, untracked=untracked
-            )
-        _insert(db, files=files, found=found)
-        return found.parsed
-
-    def stale(
-        self,
-        present: OrderedMapping[str, FileStat],
-        *,
-        status: WorktreeStatus | None = None,
-    ) -> OrderedMapping[str, FileStat]:
-        with connect(self.path) as db:
-            return to_read(_stored(db), present=present, status=status)
-
-    def store(
-        self,
-        present: OrderedMapping[str, FileStat],
-        *,
-        read: Iterable[ReadFile],
-        collection: PytestDiscovery = DEFAULT_DISCOVERY,
-        untracked: OrderedSet[str] = NO_UNTRACKED,
-    ) -> SyncReport:
-        with transaction(self.path) as db:
-            stored = _stored(db)
-            gone = removed(stored, present=present)
-            incoming = FrozenList(read)
-            fresh = changed(stored, read=incoming)
-            paths = FrozenList((*gone, *(file.path for file in fresh)))
-            before = _fixture_rows(db, path_names=paths)
-            _forget(db, path_names=paths)
-            _update_stats(db, files=touched(stored, read=incoming))
-            parsed_count = self._insert_files(
-                db, files=fresh, untracked=untracked
-            )
-            reshaped = bool(gone) or any(
-                file.path not in stored for file in fresh
-            )
-            if reshaped:
-                _unresolve(db)
-            names = fixture_config(collection)
-            if (
-                reshaped
-                or SCHEMA.get(db, key=FIXTURE_NAMES) != names
-                or _fixture_rows(db, path_names=paths) != before
-            ):
-                _link_fixtures(db, collection=collection)
-                SCHEMA.set(db, key=FIXTURE_NAMES, value=names)
-            return SyncReport(
-                files=len(present), parsed=parsed_count, removed=len(gone)
-            )
+            history = SQLiteHistory(db=objects)
+            with history.writing():
+                yield GraphUpdate(db=db, history=history)
 
     def direct_uses(self, sources: EditSources) -> Graph:
         with connect(self.path) as db, db:

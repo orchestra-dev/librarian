@@ -125,12 +125,14 @@ def test_reopening_keeps_only_snapshot_references_until_resolution(
     published = index_builds.publish(files, billing_index())
     graph = GraphStore.open(tmp_path / "graph.db")
     first = files.view()
-    assert graph.load_index(first.state.stamp, contents=first.load)
+    with graph.updating() as writer:
+        assert writer.load_index(first.state.stamp, contents=first.load)
     reopened = index_builds.files(tmp_path)
     view = reopened.view()
     assert reopened.built() == reopened.last_build() == published
     assert view.state.stamp == first.state.stamp
-    assert not graph.load_index(view.state.stamp, contents=view.load)
+    with graph.updating() as writer:
+        assert not writer.load_index(view.state.stamp, contents=view.load)
     assert FrozenList(str(ref.path) for ref in published.files) == (
         "billing.py",
         "caller.py",
@@ -150,6 +152,14 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     assert contents.edges
 
 
+def _damage_document(database: Path, *, payload: bytes) -> None:
+    with closing(connect(database, isolation_level=None)) as cache:
+        _ = cache.execute(
+            "UPDATE scip_documents_v4 SET payload = ? WHERE digest = ?",
+            (b"damaged", bytes.fromhex(content_digest(payload))),
+        )
+
+
 def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     tmp_path: Path,
 ) -> None:
@@ -158,13 +168,10 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     graph = GraphStore.open(tmp_path / "graph.db")
     _ = index_builds.publish(files, ONE + TWO)
     first = files.view()
-    assert graph.load_index(first.state.stamp, contents=first.load)
+    with graph.updating() as writer:
+        assert writer.load_index(first.state.stamp, contents=first.load)
     skipped = field_bytes(1, b"two.py")
-    with closing(connect(database, isolation_level=None)) as cache:
-        _ = cache.execute(
-            "UPDATE scip_documents_v4 SET payload = ? WHERE digest = ?",
-            (b"damaged", bytes.fromhex(content_digest(skipped))),
-        )
+    _damage_document(database, payload=skipped)
     log = CallLog()
 
     def decode(raw: bytes) -> Decoded[Document]:
@@ -173,7 +180,8 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
 
     _ = index_builds.publish(files, ONE + TWO + doc("added.py"))
     edited = files.view(decode=decode)
-    assert graph.load_index(edited.state.stamp, contents=edited.load)
+    with graph.updating() as writer:
+        assert writer.load_index(edited.state.stamp, contents=edited.load)
     added = call("decode", field_bytes(1, b"added.py"))
     assert log.calls == FrozenList((added,))
     assert (
@@ -531,7 +539,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     assert index_builds.published(files).read_bytes() == ONE + TWO
     assert index_builds.all_started(starter)
     assert sorted(path.name for path in files.store.path.parent.iterdir()) == [
-        "index.scip.analyses-v4",
+        "index.scip.analyses-v5",
         "index.scip.lock",
     ]
     assert not files.busy()

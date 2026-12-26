@@ -74,7 +74,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import ParsedFile, ReadFile
+lazy from librarian.core.sync import ParsedFile, ReadChanges, ReadFile
 lazy from librarian.core.tree import FileTree
 
 HEAD: Final = "HEAD"
@@ -488,6 +488,9 @@ class _GraphState(ABC):
             FrozenOrderedDict()
         )
 
+    def updating(self) -> AbstractContextManager[_GraphState]:
+        return nullcontext(self)
+
     def load_index(
         self,
         stamp: str,
@@ -504,25 +507,17 @@ class _GraphState(ABC):
                 self._edges = documents.contents().edges
         return True
 
-    def stale(
-        self,
-        present: OrderedMapping[str, FileStat],
-        *,
-        status: WorktreeStatus,
-    ) -> OrderedMapping[str, FileStat]:
-        return to_read(self._files, present=present, status=status)
-
     def store(
         self,
         present: OrderedMapping[str, FileStat],
         *,
-        read: Iterable[ReadFile],
+        read: ReadChanges,
         collection: PytestDiscovery,
-        untracked: OrderedSet[str],
+        status: WorktreeStatus,
     ) -> SyncReport:
-        _ = untracked
         self._collection = collection
-        fresh = FrozenOrderedDict((file.path, file) for file in read)
+        stale = to_read(self._files, present=present, status=status)
+        fresh = FrozenOrderedDict((file.path, file) for file in read(stale))
         self._files = FrozenOrderedDict(
             (path, file)
             for path, file in (self._files | fresh).items()
