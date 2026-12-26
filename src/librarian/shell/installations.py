@@ -22,7 +22,7 @@ from std.record import record
 from std.result import Err, Ok, catching, raised
 
 from librarian.core.dependencies import Git, Installed, Local, Registry, Source
-from librarian.core.indexers import UV_ENVIRONMENT, python_input
+from librarian.core.indexers import UV_ENVIRONMENT, uses_python
 from librarian.core.lockfiles import (
     NO_TOP_LEVEL,
     Distribution,
@@ -229,7 +229,7 @@ class Inventory:
         tracked: Iterable[str],
         details: PackageDetails,
     ) -> Inventory:
-        if any(map(python_input, tracked)):
+        if uses_python(tracked):
             return cls.at(venv, details=details)
         return cls(packages=FrozenList(), providers=FrozenOrderedDict())
 

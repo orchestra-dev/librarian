@@ -6,7 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.collection import Miscollected
 from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
-from librarian.core.indexers import Commands
+from librarian.core.indexers import Commands, Disabled
 from librarian.core.keys import (
     IndexBehind,
     Interpreter,
@@ -30,7 +30,7 @@ from tests.configured_workspace import (
 from tests.fakes import TREE_ROOT, FakeTree
 from tests.settings_inputs import PYPROJECT
 from tests.stores import FakeIndex, FakeWorktree, IndexPresence
-from tests.support import init, repo_path
+from tests.support import commit, init, repo_path, stage, write_file
 
 
 def test_keying_ignores_untracked_librarian_settings_until_staged() -> None:
@@ -363,20 +363,42 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
     )
 
 
-def test_pytest_options_from_the_environment_refuse_keying(
-    tmp_path: Path,
-) -> None:
-    init(tmp_path)
+def _with_pytest_options(root: Path, *, source: str) -> Librarian:
+    init(root)
+    write_file(root, source, "")
+    stage(root)
+    commit(root, "Track the non-Python project")
     instance = Librarian.at(
-        tmp_path,
+        root,
         environment=FrozenOrderedDict[str, str]((
             ("PYTEST_ADDOPTS", "--ignore=spec"),
         )),
     )
     assert instance is not None
-    refused = instance.keys()
+    return replace(instance, indexers=Disabled())
+
+
+@pytest.mark.parametrize("source", FrozenList(("main.ts", "main.rs")))
+def test_pytest_options_only_refuse_keys_while_python_inputs_are_tracked(
+    tmp_path: Path,
+    source: str,
+) -> None:
+    app = _with_pytest_options(tmp_path, source=source)
+    before = Keys.opened(app, command=CommandGraph(policy=IndexPolicy.LOCAL))
+    assert isinstance(before, Keys)
+    path = "test_one.py"
+    write_file(tmp_path, path, "")
+    assert isinstance(before.refreshed(), Keys)
+    stage(tmp_path, path)
+    refused = before.refreshed()
     assert isinstance(refused, Miscollected)
     assert "PYTEST_ADDOPTS" in refused.reason
+    assert app.keys() == refused
+    (tmp_path / path).unlink()
+    stage(tmp_path)
+    restored = before.refreshed()
+    assert isinstance(restored, Keys)
+    assert restored.session == before.session
 
 
 @pytest.mark.parametrize(

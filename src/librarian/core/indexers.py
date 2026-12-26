@@ -481,13 +481,17 @@ def _python_setting(path: PurePosixPath) -> bool:
     return path.name in PYTEST_CONFIGS or path.name in ENVIRONMENT_INPUTS
 
 
-def python_input(file_name: str) -> bool:
+def _python_input(file_name: str) -> bool:
     pure = PurePosixPath(file_name)
     return (
         pure.suffix in PYTHON_INDEXER.suffixes
         or _python_setting(pure)
         or PYTHON_INDEXER.resolves(pure)
     )
+
+
+def uses_python(tracked: Iterable[str]) -> bool:
+    return any(map(_python_input, tracked))
 
 
 def index_setting(file_name: str) -> bool:

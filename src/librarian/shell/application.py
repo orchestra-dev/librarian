@@ -90,6 +90,7 @@ from librarian.core.indexers import (
     indexed,
     project_name,
     stale,
+    uses_python,
 )
 from librarian.core.inventory import (
     DEFAULT_INVENTORY,
@@ -1189,7 +1190,7 @@ class _Snapshots:
         sources: _Sources,
         prepared: _Verification,
     ) -> Snapshot | KeyingRefused:
-        if self.repo.collection_error is not None:
+        if self.repo.collection_error is not None and uses_python(self.tracked):
             return self.repo.collection_error
         match synced := self.repo.tree.synced():
             case EnvironmentFailed():
