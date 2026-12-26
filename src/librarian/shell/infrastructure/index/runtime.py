@@ -20,9 +20,9 @@ from librarian.core.native import shared_objects
 from librarian.core.process_inputs import invocation_digest
 from librarian.shell.file_reads import (
     FILE_LSTAT,
+    binary_digest,
     directory_entries,
     file_stamp,
-    sha256,
 )
 from librarian.shell.infrastructure.index.inputs import read_project
 from librarian.shell.infrastructure.shared.files import resolved
@@ -154,8 +154,8 @@ def settings(search: str) -> FrozenOrderedDict[str, str]:
 type ReadBinary = Callable[[Path, str], bytes]
 
 
-def _binary(source: Path, _stamp: str) -> bytes:
-    return raised(sha256(source) > run).encode()
+def _reader(reads: DirectoryReads | None) -> ReadBinary:
+    return reads.binary if reads is not None else cache(binary_digest)
 
 
 @final
@@ -223,7 +223,7 @@ class NodeRuntime:
     def fingerprint(
         self,
         *,
-        read: ReadBinary = _binary,
+        read: ReadBinary = binary_digest,
         reads: DirectoryReads | None = None,
     ) -> Digest:
         return chunks_digest(
@@ -389,7 +389,7 @@ class ProjectedIndex:
         runtimes: Iterable[tuple[str, NodeRuntime]],
         reads: DirectoryReads | None = None,
     ) -> ProjectedIndex | None:
-        read = cache(_binary)
+        read = _reader(reads)
         commands = FrozenOrderedDict(
             (
                 command,
@@ -409,7 +409,7 @@ class ProjectedIndex:
         return cls(inputs=inputs, commands=commands) if commands else None
 
     def intact(self, *, reads: DirectoryReads | None = None) -> bool:
-        read = cache(_binary)
+        read = _reader(reads)
         return all(
             command.runtime.fingerprint(read=read, reads=reads)
             == Ok(command.runtime_digest)

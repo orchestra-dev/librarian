@@ -11,6 +11,7 @@ from librarian.shell.file_reads import (
     DirectoryReads,
     OpenDirectory,
     directory_entries,
+    file_stamp,
     in_directory,
     paths_absent,
     predates,
@@ -21,6 +22,39 @@ def _observing(root: Path) -> DirectoryReads:
     marker = root / "command"
     marker.mkdir()
     return DirectoryReads(marker)
+
+
+def test_one_command_shares_an_older_binary_until_its_version_changes(
+    tmp_path: Path,
+) -> None:
+    program = Path(__file__).parent / "data/cargo-reuse/notes.txt"
+    reads = _observing(tmp_path)
+    info = program.stat()
+    stamp = file_stamp(info)
+    first = reads.binary(program, stamp)
+    second = reads.binary(program, stamp)
+    assert first == second
+    if predates(info, marker=(tmp_path / "command").stat()):
+        assert first is second
+    else:
+        assert first is not second
+    assert DirectoryReads(tmp_path).binary(program, stamp) is not first
+
+
+def test_a_new_binary_cannot_keep_a_digest_with_restored_mtime(
+    tmp_path: Path,
+) -> None:
+    reads = _observing(tmp_path)
+    later = tmp_path / "later"
+    _ = later.write_bytes(b"next")
+    created = later.stat()
+    version = file_stamp(created)
+    initial = reads.binary(later, version)
+    assert reads.binary(later, version) is not initial
+    _ = later.write_bytes(b"edit")
+    utime(later, ns=(created.st_atime_ns, created.st_mtime_ns))
+    current = file_stamp(later.stat())
+    assert reads.binary(later, current) != initial
 
 
 def test_a_command_shares_the_listing_only_for_the_same_membership_query(

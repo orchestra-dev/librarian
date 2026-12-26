@@ -136,6 +136,7 @@ interfaces = [
     "librarian.core.digests",
     "librarian.core.holds",
     "librarian.shell.execution",
+    "librarian.shell.external",
     "librarian.shell.history",
     "librarian.shell.interfaces.digests",
     "librarian.shell.interfaces.library",

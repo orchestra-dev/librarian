@@ -242,7 +242,9 @@ def accepted[T, S](
         )
     if errors or plan.refusals or current.refusals:
         return Evidence(refusals=plan.refusals + current.refusals + errors)
-    if problem_found := _local_problem(reports, local=rechecked.local):
+    if problem_found := _local_problem(
+        reports, plan=plan, local=rechecked.local
+    ):
         return Evidence(refusals=problem(problem_found))
     entries = FrozenList(
         entry
@@ -272,26 +274,28 @@ def accepted[T, S](
 def _local_problem(
     reports: OrderedSequence[Report],
     *,
+    plan: Plan,
     local: OrderedMapping[str, LocalBinding],
 ) -> str | None:
-    observed = FrozenOrderedDict(
-        (report.check, done.local)
+    observed = FrozenOrderedSet(
+        report.check
         for report in reports
-        for done in report.completed
-        if done.local is not None
+        if any(done.local is not None for done in report.completed)
     )
-    if observed != local:
+    if observed != FrozenOrderedSet(local):
         return "checkout evidence changed during execution"
     for report in reports:
-        if report.check not in observed:
-            continue
-        match report.pending:
-            case [item] if item.key is None:
+        match local.get(report.check):
+            case None:
+                continue
+            case binding:
                 pass
-            case _:
-                return (
-                    "checkout evidence cannot cover shared or multiple results"
-                )
+        if any(done.local != binding for done in report.completed):
+            return "checkout evidence changed during execution"
+        if report.pending != plan.checks.get(report.check) or any(
+            item.key is not None for item in report.pending
+        ):
+            return "checkout evidence requires the entire unshared check"
     return None
 
 

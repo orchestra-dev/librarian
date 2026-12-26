@@ -159,5 +159,54 @@ class Evaluated:
         return content_digest(dumps(payload, separators=(",", ":")).encode())
 
 
-type ExecutionEvidence = ProcessEvidence | Evaluated
+@final
+@record
+class FileQueries:
+    files: FrozenOrderedDict[PurePosixPath, Digest]
+    directories: FrozenOrderedDict[PurePosixPath, Digest | None]
+    missing: FrozenList[PurePosixPath]
+
+    def paths(self) -> Iterator[PurePosixPath]:
+        yield from self.files
+        yield from self.directories
+        yield from self.missing
+
+    def fingerprint(self) -> Digest:
+        inputs = (
+            sorted((str(name), data) for name, data in self.files.items()),
+            sorted(
+                (str(name), data) for name, data in self.directories.items()
+            ),
+            sorted(map(str, self.missing)),
+        )
+        return content_digest(dumps(inputs, separators=(",", ":")).encode())
+
+
+@final
+@record
+class ExternalResult:
+    invocation: Digest
+    queries: FileQueries
+    outcome: CallOutcome
+    output: str
+
+    def covered(self) -> bool:
+        paths = FrozenList(self.queries.paths())
+        return (
+            self.outcome.reusable()
+            and bool(self.queries.files)
+            and len(FrozenOrderedSet(paths)) == len(paths)
+        )
+
+    def fingerprint(self) -> Digest:
+        inputs = (
+            self.invocation,
+            self.queries.fingerprint(),
+            self.outcome,
+            self.output,
+        )
+        return content_digest(dumps(inputs, separators=(",", ":")).encode())
+
+
+type ExecutionEvidence = ProcessEvidence | Evaluated | ExternalResult
 type ExecutionInputs = ProcessEvidence | FileCalls

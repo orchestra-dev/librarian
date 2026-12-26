@@ -10,7 +10,7 @@ from std.result import Ok, catching
 lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest
-from librarian.core.process_inputs import CallOutcome, Evaluated
+from librarian.core.process_inputs import CallOutcome, Evaluated, ExternalResult
 from librarian.core.verification import LocalBinding
 from librarian.shell.infrastructure.notes.checkout import checkout_proof
 from librarian.shell.infrastructure.shared.files import ensure_parents
@@ -40,7 +40,8 @@ class _Group:
 
     def binding(self) -> LocalBinding | None:
         if not self.processes or any(
-            isinstance(process, Evaluated) and not process.covered()
+            isinstance(process, Evaluated | ExternalResult)
+            and not process.covered()
             for process in self.processes
         ):
             return None
@@ -99,6 +100,16 @@ class ProcessStore:
             for item in stored.group.processes
             if isinstance(item, Evaluated)
         )
+
+    def external(self) -> tuple[ExternalResult, LocalBinding] | None:
+        match self._load():
+            case _Stored(
+                group=_Group(processes=[ExternalResult() as result]),
+                binding=str() as binding,
+            ):
+                return result, LocalBinding(binding)
+            case _:
+                return None
 
     @catching(OSError)
     def save(

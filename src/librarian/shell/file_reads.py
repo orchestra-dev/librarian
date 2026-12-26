@@ -205,17 +205,34 @@ def _selection(
     return _Query(path, parents=_parents(names), capture=exceptions)
 
 
+def binary_digest(source: Path, stamp: str) -> bytes:
+    material = raised(sha256(source) > run)
+    after = raised(FILE_LSTAT(source))
+    if not S_ISREG(after.st_mode) or file_stamp(after) != stamp:
+        raise OSError(source)
+    return material.encode()
+
+
 @final
 class DirectoryReads:
     def __init__(self, marker: Path) -> None:
         self._listings = lru_cache(maxsize=512)(_listing)
         self._selections = lru_cache(maxsize=512)(_selection)
+        self._binaries = lru_cache(maxsize=512)(binary_digest)
         found = FILE_LSTAT(marker)
         self._marker = (
             found.value
             if isinstance(found, Ok) and S_ISDIR(found.value.st_mode)
             else None
         )
+
+    def binary(self, source: Path, stamp: str) -> bytes:
+        current = raised(FILE_LSTAT(source))
+        if not S_ISREG(current.st_mode) or file_stamp(current) != stamp:
+            raise OSError(source)
+        if predates(current, marker=self._marker):
+            return self._binaries(source, stamp)
+        return binary_digest(source, stamp)
 
     def entries(
         self,

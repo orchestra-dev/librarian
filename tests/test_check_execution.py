@@ -1,6 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
@@ -9,6 +9,8 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 from librarian.core import execution, verification
 from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.core.receipts import Coverage
+from librarian.core.units import InFile, Unit
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.verification import Checks, Driver, Reply
 from librarian.shell.pytest_audit import PytestAudit, PytestRun
@@ -154,6 +156,55 @@ def test_checkout_binding_must_survive_the_recheck_and_stays_private() -> None:
     assert changed.refusals == execution.problem(
         "checkout evidence changed during execution"
     )
+
+
+def _file_targets(keys: Keys) -> Iterator[verification.Target]:
+    scan = unit_plans.file_scan(keys)
+    return (
+        verification.Target(
+            scope=verification.ScopeName(str(file.path)),
+            unit=Unit(check=scan.check, subject=InFile(file=file)),
+        )
+        for file in scan.files
+    )
+
+
+def test_one_local_invocation_covers_all_files_with_the_same_proof() -> None:
+    keys = _running()
+    targets = FrozenList(_file_targets(keys))
+    requests = FrozenOrderedDict[str, verification.Request]((
+        (CHECK_NAME, targets),
+    ))
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    proof = verification.LocalBinding("one invocation")
+    local = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, proof),
+    ))
+    reply = FrozenList(
+        execution.Completion(scope=target.scope, outcome=Passed(), local=proof)
+        for target in targets
+    )
+
+    def coverage(
+        results: OrderedSequence[execution.Completion],
+    ) -> Coverage | None:
+        done = session.execute(
+            program,
+            initial=FrozenList[str](),
+            store=FakeOutcomes(),
+            driver=_driver(requests=requests, reply=results, local=local),
+        )
+        assert not done.written
+        return done.coverage
+
+    assert len(reply) > 1
+    assert coverage(reply) == program.plan.coverage(local=local)
+    first, *rest = reply
+    assert coverage(FrozenList(rest)) is None
+    for other in (None, verification.LocalBinding("other")):
+        changed = replace(first, local=other)
+        assert coverage(FrozenList((changed, *rest))) is None
 
 
 def test_checkout_evidence_is_part_of_each_individual_execution() -> None:
@@ -694,5 +745,5 @@ def test_local_evidence_cannot_be_reported_for_shareable_results() -> None:
     assert not done.written
     assert done.coverage is None
     assert done.refusals == execution.problem(
-        "checkout evidence cannot cover shared or multiple results"
+        "checkout evidence requires the entire unshared check"
     )

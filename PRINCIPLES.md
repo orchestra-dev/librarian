@@ -24,6 +24,8 @@ A unit is one check on one subject. Its support includes every fact that can aff
 
 A deterministic file check starts with fresh memory and receives all input bytes. A clean, complete result in this worktree can count again for the same program, runtime, path and bytes. Reordering a batch changes its receipt while preserving individual calls. Verification reconstructs execution stamps from current inputs and private evidence. A missing or changed proof leaves its check unproven.
 
+An external tool can also offer a deterministic, read-only operation. Its adapter must mediate every filesystem question and bind the exact program, policy and request. Librarian checks file contents, directory entries and missing paths again before accepting a clean answer. All subjects in a single invocation must present the same [worktree proof](src/librarian/shell/external.py). A new provider, an unknown answer or an incomplete response requires fresh execution.
+
 ## Keep the model honest
 
 The [core](src/librarian/core) computes keys without I/O. The [application](src/librarian/shell/application.py) supplies snapshots and recorded results. Explain what changed, how it reaches each check and which result applies. Distinguish unresolved dependencies from a known empty set. Compare against fresh runs. Different results under one key are a correctness failure. Change the model, stored format and callers together. Keep one implementation of each decision. Set incompatible data aside and rerun checks with missing evidence. Keep regression tests that explain a decision and remove the code and tests they replace.
