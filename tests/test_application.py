@@ -48,7 +48,7 @@ from librarian.core.writes import (
     WriteRequest,
 )
 from librarian.shell.application import Librarian, RunRecordings, recorded
-from tests import billing_workspace, configured_workspace
+from tests import billing_workspace, settings_inputs
 from tests.billing_workspace import (
     AMOUNT,
     BODY_EDIT,
@@ -282,7 +282,7 @@ def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:
 def test_an_incomplete_installation_preserves_holds_until_repaired(
     tmp_path: Path,
 ) -> None:
-    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(tmp_path, FILES)
     found = billing_workspace.librarian(worktree)
     (original,) = _claim(found, "a", Aspect.BODY, TOTAL).granted
@@ -304,7 +304,7 @@ def test_an_incomplete_installation_preserves_holds_until_repaired(
 def test_an_incomplete_installation_limits_the_map_to_source_symbols(
     tmp_path: Path,
 ) -> None:
-    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
+    info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     (info / "RECORD").unlink()
     found = billing_workspace.librarian(FakeWorktree(tmp_path, FILES))
     failed = found.build_index()

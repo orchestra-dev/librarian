@@ -13,34 +13,14 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 from librarian.core.closures import connected
 from librarian.core.digests import (
     Digest,
-    FileDigest,
     chunks_digest,
     content_digest,
     source_chunks,
 )
 from librarian.core.file_queries import FileQueries
 from librarian.core.grouping import group
+from librarian.core.hermetic import ProcessEvidence
 lazy from librarian.core.verification import LocalBinding
-
-
-@final
-@record
-class ProcessEvidence:
-    invocation: Digest
-    directories: FrozenOrderedSet[PurePosixPath]
-    files: FrozenOrderedDict[PurePosixPath, FileDigest]
-
-    def fingerprint(self) -> Digest:
-        entries = FrozenList(
-            (str(path), file.mode, file.content)
-            for path, file in self.files.items()
-        )
-        inputs = (
-            self.invocation,
-            FrozenList(map(str, self.directories)),
-            entries,
-        )
-        return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
 
 def invocation_digest(

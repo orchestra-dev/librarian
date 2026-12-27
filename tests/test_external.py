@@ -10,11 +10,11 @@ from std.result import raised
 
 from librarian.core.digests import Digest, FileDigest, Mode, content_digest
 from librarian.core.file_queries import FileQueries
+from librarian.core.hermetic import ProcessEvidence
 from librarian.core.process_inputs import (
     CallOutcome,
     ExternalResult,
     FileAnalysis,
-    ProcessEvidence,
     Recheck,
 )
 from librarian.core.verification import LocalCheck

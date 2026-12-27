@@ -1,5 +1,4 @@
 from ast import parse
-from os import utime
 from pathlib import Path, PurePosixPath
 from sys import get_int_max_str_digits, set_int_max_str_digits
 from typing import Final
@@ -10,11 +9,8 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
 lazy from std.collections import OrderedSet
 
-from librarian.core.digests import chunks_digest
 from librarian.core.verification import LocalCheck
-from librarian.shell.interfaces.digests import DirectoryReads
 from librarian.shell.interfaces.verification import (
-    ParserEnvironment,
     PythonCleanDecision,
     PythonCleanPlan,
     PythonFeatureQuery,
@@ -292,31 +288,6 @@ def test_each_check_binds_its_own_verified_files(tmp_path: Path) -> None:
     _ = (tmp_path / "vendor.py").write_text("Flag = bool\n")
     assert plan(BOOLEAN).binding is None
     assert plan(SYMBOLS).binding == second.binding
-
-
-def test_parser_inputs_require_the_same_files_within_a_command(
-    tmp_path: Path,
-) -> None:
-    binary = tmp_path / "interpreter"
-    _ = binary.write_bytes(b"first")
-    version = binary.stat()
-    marker = tmp_path / "command"
-    marker.mkdir()
-    shared = DirectoryReads(marker)
-    parser = ParserEnvironment(
-        settings="strict", files=FrozenOrderedSet((binary,))
-    )
-    original = chunks_digest(parser.chunks(reads=shared))
-    assert original == chunks_digest(parser.chunks(reads=None))
-    _ = binary.write_bytes(b"other")
-    utime(binary, ns=(version.st_atime_ns, version.st_mtime_ns))
-    edited = chunks_digest(parser.chunks(reads=shared))
-    assert edited != original
-    assert edited == chunks_digest(parser.chunks(reads=None))
-    replacement = tmp_path / "replacement"
-    _ = replacement.write_bytes(b"third")
-    _ = replacement.replace(binary)
-    assert chunks_digest(parser.chunks(reads=shared)) != edited
 
 
 def test_parser_changes_invalidate_reuse_and_publication(

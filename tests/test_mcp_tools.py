@@ -10,6 +10,7 @@ from librarian.core.claims import Edit, Module, Reading, Terms, UnknownSymbol
 from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
+from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated
 from librarian.core.notices import Notice
 from librarian.shell.interfaces.mcp import (
@@ -34,10 +35,8 @@ from librarian.shell.interfaces.mcp import (
     build_server,
     impact_view,
 )
-from tests import billing_workspace, configured_workspace
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeCallers, FakeWorktrees
-from tests.stores import FakeWorktree
 from tests.support import repo_path, symbol
 lazy from librarian.core.agents import Committer
 
@@ -155,20 +154,13 @@ def test_an_unresolved_claim_is_refused_without_claiming(
 
 
 def test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim(
-    tmp_path: Path,
     mcp_callers: FakeCallers,
 ) -> None:
-    info = configured_workspace.installed(tmp_path, "six", top_level="six\n")
-    (info / "RECORD").unlink()
-    worktree = FakeWorktree(tmp_path, billing_workspace.FILES)
-    application = billing_workspace.librarian(worktree)
-    repositories = FrozenOrderedDict(((tmp_path, application),))
-    tools = Tools(
-        callers=mcp_callers,
-        fallback=NAMED_A,
-        start=tmp_path,
-        worktree=repositories.get,
+    failure = EnvironmentFailed(
+        command=FrozenList(), reason=PreparationFailure.INVALID_INSTALLATION
     )
+    application = FakeApplication(unverified=failure)
+    tools = _tools(application, mcp_callers, fallback=NAMED_A)
     write = AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY)
     claim = tools.claim(writes=FrozenList((write,)))
     claimed = _answered(claim)
@@ -181,6 +173,7 @@ def test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim(
     assert tools.who_owns(str(TOTAL)) == FrozenOrderedDict((
         ("error", claimed.get("error")),
     ))
+    assert all(found.method != "claim" for found in application.log.calls)
 
 
 def test_explicit_agent_overrides_the_default(mcp_callers: FakeCallers) -> None:

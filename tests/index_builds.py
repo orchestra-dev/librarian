@@ -30,7 +30,7 @@ from librarian.shell.infrastructure.index.store import (
 )
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
-from tests.indexer import fixture_environment
+from tests.indexer import DISCOUNTED, PRICE, fixture_environment
 from tests.scip_fixtures import CALLER, Range, doc, index, occ
 from tests.support import BILLING, entry, sample
 
@@ -202,12 +202,6 @@ def taken(root: Path, *path_names: str) -> BuildSources:
             (path, (root / path).read_bytes()) for path in path_names
         ),
     )
-
-
-PRICE: Final = "def price(x: int) -> int:\n    return x + 1\n"
-
-
-DISCOUNTED: Final = PRICE.replace("x + 1", "x - 1")
 
 
 SHOP: Final = detected(

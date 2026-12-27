@@ -24,7 +24,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.scip import index_meta
 from librarian.shell.index_wire import EncodedMeta
-from tests.index_builds import DISCOUNTED, PRICE
+from tests.indexer import DISCOUNTED, PRICE
 from tests.scip_fixtures import (
     OccurrenceRole,
     Range,

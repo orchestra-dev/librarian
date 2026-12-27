@@ -1,5 +1,6 @@
 from dataclasses import replace
 from functools import partial
+from os import utime
 from pathlib import Path
 from typing import Final
 
@@ -8,7 +9,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import units, verification
 from librarian.core.declarations import AlwaysRuns
-from librarian.core.digests import blob_id
+from librarian.core.digests import blob_id, chunks_digest
 from librarian.core.keys import AnalysisScope, GraphChanged, Key, Snapshot
 from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.selection import tree_files
@@ -17,6 +18,7 @@ from librarian.shell.application import affected
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import CommandGraph, Keys
+from librarian.shell.interfaces.verification import ParserEnvironment
 from tests import billing_workspace, unit_plans
 from tests.billing_workspace import (
     AMOUNT,
@@ -56,6 +58,32 @@ def test_only_a_local_command_can_share_directory_observations(
     second = CommandGraph(policy=IndexPolicy.LOCAL, marker=tmp_path)
     assert first.directories is not None
     assert first.directories is not second.directories
+
+
+def test_parser_inputs_require_the_same_files_within_a_command(
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / "interpreter"
+    _ = binary.write_bytes(b"first")
+    version = binary.stat()
+    marker = tmp_path / "command"
+    marker.mkdir()
+    shared = CommandGraph(policy=IndexPolicy.LOCAL, marker=marker).directories
+    assert shared is not None
+    parser = ParserEnvironment(
+        settings="strict", files=FrozenOrderedSet((binary,))
+    )
+    original = chunks_digest(parser.chunks(reads=shared))
+    assert original == chunks_digest(parser.chunks(reads=None))
+    _ = binary.write_bytes(b"other")
+    utime(binary, ns=(version.st_atime_ns, version.st_mtime_ns))
+    edited = chunks_digest(parser.chunks(reads=shared))
+    assert edited != original
+    assert edited == chunks_digest(parser.chunks(reads=None))
+    replacement = tmp_path / "replacement"
+    _ = replacement.write_bytes(b"third")
+    _ = replacement.replace(binary)
+    assert chunks_digest(parser.chunks(reads=shared)) != edited
 
 
 def _workspace_plan(keys: Keys, *, check: units.Check) -> verification.Plan:

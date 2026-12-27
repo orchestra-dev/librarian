@@ -1,9 +1,9 @@
 from pathlib import Path
 from typing import final
 
-from pygit2 import Repository, discover_repository
+from pygit2 import GitError, Repository, discover_repository
 from std.record import record
-from std.result import raised
+from std.result import catching, raised
 
 from librarian.core.digests import content_digest
 from librarian.shell.file_reads import FILE_STAT
@@ -18,6 +18,7 @@ class CheckoutProof:
     identity: str
 
 
+@catching(OSError, GitError, ValueError)
 def checkout_proof(
     root: Path,
     *,

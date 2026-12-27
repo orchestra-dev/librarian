@@ -6,6 +6,11 @@ from std.record import record
 
 from librarian.core.indexers import NO_ENVIRONMENT, IndexPlan, PythonEnvironment
 
+PRICE: Final = "def price(x: int) -> int:\n    return x + 1\n"
+
+
+DISCOUNTED: Final = PRICE.replace("x + 1", "x - 1")
+
 
 def fixture_environment(
     _root: Path,

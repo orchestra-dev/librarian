@@ -23,7 +23,7 @@ from librarian.shell.interfaces.cli import (
     main,
     parse,
 )
-from tests import configured_workspace, session_environment
+from tests import session_environment, settings_inputs
 from tests.calls import call
 from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener
 from tests.session_environment import NOTIFY
@@ -230,7 +230,7 @@ def test_map_refuses_an_explicit_build_when_the_installation_is_unverified(
     repo: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    info = configured_workspace.installed(repo, "six", top_level="six\n")
+    info = settings_inputs.installed(repo, "six", top_level="six\n")
     (info / "RECORD").unlink()
     arguments = ("--repo", str(repo), "map", "--build-index", "--summary")
     assert main(arguments, environment=QUIET) == REFUSED

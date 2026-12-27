@@ -1,4 +1,5 @@
 from enum import Enum, StrEnum, auto
+from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterator
@@ -7,7 +8,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-lazy from librarian.core.process_inputs import ProcessEvidence
+from librarian.core.digests import Digest, FileDigest, content_digest
 lazy from librarian.core.tree import RepoPath
 
 HERMETIC_PLUGIN: Final = "librarian_hermetic"
@@ -15,6 +16,26 @@ PYTEST: Final = FrozenList(("-m", "pytest"))
 NO_CACHE: Final = FrozenList(("-p", "no:cacheprovider"))
 SYSTEM_PATH: Final = "/usr/bin:/bin"
 LOCALE: Final = "C.UTF-8"
+
+
+@final
+@record
+class ProcessEvidence:
+    invocation: Digest
+    directories: FrozenOrderedSet[PurePosixPath]
+    files: FrozenOrderedDict[PurePosixPath, FileDigest]
+
+    def fingerprint(self) -> Digest:
+        entries = FrozenList(
+            (str(path), file.mode, file.content)
+            for path, file in self.files.items()
+        )
+        inputs = (
+            self.invocation,
+            FrozenList(map(str, self.directories)),
+            entries,
+        )
+        return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
 
 class InputEffect(StrEnum):

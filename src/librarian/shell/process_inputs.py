@@ -19,7 +19,7 @@ from std.collections import (
 )
 from std.effect import Steps, do, effect
 from std.record import record
-from std.result import Ok, catching
+from std.result import catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
 
@@ -30,7 +30,8 @@ from librarian.core.digests import (
     blob_id,
     chunks_digest,
 )
-from librarian.core.process_inputs import ProcessEvidence, invocation_digest
+from librarian.core.hermetic import ProcessEvidence
+from librarian.core.process_inputs import invocation_digest
 from librarian.shell.file_reads import file_stamp
 from librarian.shell.infrastructure.notes.process_inputs import (
     private_processes,
@@ -50,13 +51,7 @@ def process_store(
     *,
     check: LocalCheck | None,
 ) -> ProcessStore | None:
-    if check is None:
-        return None
-    match private_processes(root, check=check):
-        case Ok(store):
-            return store
-        case _:
-            return None
+    return private_processes(root, check=check) if check is not None else None
 
 
 def prior_evaluations(

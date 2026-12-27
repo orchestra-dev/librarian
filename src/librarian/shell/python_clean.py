@@ -514,12 +514,11 @@ class PythonCleanPlan:
         self._directories = reads
         self._inputs = _ScanInputs(self._root, files=self._files)
         self._snapshot = self._context(self._inputs)
-        found = (
+        self._store = (
             private_python_clean(self._root, check=local)
             if self._snapshot is not None and local is not None
             else None
         )
-        self._store = found.value if isinstance(found, Ok) else None
         self._completed = dict[PurePosixPath, bool]()
         self._reads = dict[PurePosixPath, None]()
         self._imports = dict[PurePosixPath, PythonImports]()

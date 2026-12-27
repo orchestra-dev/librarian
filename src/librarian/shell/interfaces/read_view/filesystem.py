@@ -1,75 +1,28 @@
-import os
 import sys
 from asyncio import Runner
-from contextlib import ExitStack
 from errno import EIO, ENOENT
-from functools import partial
-from os import (
-    O_DIRECTORY,
-    O_NOFOLLOW,
-    O_NONBLOCK,
-    O_PATH,
-    O_RDONLY,
-    close,
-    fdopen,
-    fstat,
-    listdir,
-    stat,
-)
 from pathlib import Path, PurePosixPath
-from stat import S_IFDIR, S_IFREG, S_ISDIR, S_ISREG
+from stat import S_IFDIR, S_IFREG
 from typing import Final, final
 
-from std import effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import ensured_directory, write
 from std.record import record
-from std.result import Err, Ok, raised
-lazy from mfusepy import FUSE
+from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import content_digest
 from librarian.core.file_queries import FileQueries
-from librarian.shell.file_reads import OpenDirectory
+from librarian.shell.file_reads import view_contents, view_entries
 from librarian.shell.read_view import MOUNTED, QUERIES, listing_digest
 from librarian.shell.runtime import run
 lazy from librarian.core.digests import Digest
+lazy from mfusepy import FUSE
 
 DIRECTORY: Final = FrozenOrderedDict.of({
     "st_mode": S_IFDIR | 0o555,
     "st_nlink": 2,
 })
-OPEN: Final = O_RDONLY | O_NOFOLLOW | O_NONBLOCK
-
-
-async def _opened(
-    path: Path,
-    stack: ExitStack,
-    *,
-    flags: int = OPEN,
-) -> int:
-    if path.parent == path:
-        descriptor = os.open(path, O_PATH | O_DIRECTORY | O_NOFOLLOW)
-    else:
-        parent = await _opened(
-            path.parent, stack, flags=O_PATH | O_DIRECTORY | O_NOFOLLOW
-        )
-        descriptor = os.open(path.name, flags, dir_fd=parent)
-    _ = stack.callback(close, descriptor)
-    return descriptor
-
-
-@effect.catching(OSError, ValueError)
-async def _lookup(path: Path) -> bytes | None:
-    with ExitStack() as stack:
-        descriptor = await _opened(path, stack)
-        found = fstat(descriptor)
-        if S_ISDIR(found.st_mode):
-            return None
-        if not S_ISREG(found.st_mode):
-            raise OSError(EIO, str(path))
-        with fdopen(descriptor, "rb", closefd=False) as stream:
-            return stream.read()
 
 
 @final
@@ -77,24 +30,6 @@ async def _lookup(path: Path) -> bytes | None:
 class _Listing:
     names: FrozenList[str]
     digest: Digest
-
-
-@effect.catching(OSError, ValueError)
-async def _listing(path: Path) -> _Listing:
-    with ExitStack() as stack:
-        descriptor = await _opened(path, stack, flags=OPEN | O_DIRECTORY)
-        opened = OpenDirectory(
-            path=path,
-            descriptor=descriptor,
-            listing=partial(listdir, descriptor),
-            inspect=partial(stat, dir_fd=descriptor, follow_symlinks=False),
-            reads=None,
-        )
-        entries = opened.entries(omit=FrozenOrderedSet())
-        return _Listing(
-            names=FrozenList((".", "..", *entries)),
-            digest=listing_digest(entries),
-        )
 
 
 @final
@@ -144,7 +79,7 @@ class Filesystem:
             or path in self._missing
         ):
             return
-        match self._runner.run(_lookup(path)):
+        match self._runner.run(view_contents(path)):
             case Ok(bytes() as data):
                 self._files.update(((path, data),))
             case Ok(None):
@@ -199,8 +134,12 @@ class Filesystem:
         previous = self._directories.get(name)
         if previous is not None:
             return previous.names
-        match self._runner.run(_listing(name)):
-            case Ok(answer):
+        match self._runner.run(view_entries(name)):
+            case Ok(entries):
+                answer = _Listing(
+                    names=FrozenList((".", "..", *entries)),
+                    digest=listing_digest(entries),
+                )
                 self._directories.update(((name, answer),))
                 return answer.names
             case _:
@@ -228,6 +167,18 @@ class Filesystem:
         )
 
 
+@catching(OSError, RuntimeError, ImportError)
+def _serve(filesystem: Filesystem, *, folder: str) -> None:
+    _ = FUSE(
+        filesystem,
+        folder,
+        foreground=True,
+        nothreads=True,
+        ro=True,
+        auto_unmount=True,
+    )
+
+
 def main() -> int:
     _, folder, output, *arguments = sys.argv
     count, required, *paths = arguments
@@ -239,14 +190,11 @@ def main() -> int:
     raised(Path(folder) >> ensured_directory > run)
     with Runner() as runner:
         filesystem = Filesystem(roots, programs=programs, runner=runner)
-        _ = FUSE(
-            filesystem,
-            folder,
-            foreground=True,
-            nothreads=True,
-            ro=True,
-            auto_unmount=True,
-        )
+        match _serve(filesystem, folder=folder):
+            case Ok():
+                pass
+            case _:
+                return 1
     queries = filesystem.queries(reads)
     if queries is None:
         return 1

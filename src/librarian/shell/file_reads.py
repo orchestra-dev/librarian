@@ -1,15 +1,27 @@
 import os
+from contextlib import ExitStack
+from errno import EIO
 from functools import lru_cache, partial
 from hashlib import file_digest
 from itertools import accumulate
-from os import O_DIRECTORY, O_NOFOLLOW, O_RDONLY, close, fstat, listdir, stat
+from os import (
+    O_DIRECTORY,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    O_RDONLY,
+    close,
+    fdopen,
+    fstat,
+    listdir,
+    stat,
+)
 from pathlib import Path
 from posixpath import dirname, join
 from stat import S_ISDIR, S_ISLNK, S_ISREG
 from sys import platform
 from typing import Final, Never, final
 lazy from collections.abc import Callable, Iterable, Iterator
-lazy from os import stat_result
+lazy from os import O_PATH, stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -261,6 +273,57 @@ class DirectoryReads:
         return FrozenList(name for name in names if name not in missing)
 
 
+def _directory(
+    path: Path,
+    *,
+    descriptor: int,
+    reads: DirectoryReads | None = None,
+) -> OpenDirectory:
+    return OpenDirectory(
+        path=path,
+        descriptor=descriptor,
+        listing=partial(listdir, descriptor),
+        inspect=partial(stat, dir_fd=descriptor, follow_symlinks=False),
+        reads=reads,
+    )
+
+
+_VIEW_FLAGS: Final = O_RDONLY | O_NOFOLLOW | O_NONBLOCK
+
+
+async def _opened(path: Path, stack: ExitStack, *, flags: int) -> int:
+    if path.parent == path:
+        descriptor = os.open(path, O_PATH | O_DIRECTORY | O_NOFOLLOW)
+    else:
+        parent = await _opened(
+            path.parent, stack, flags=O_PATH | O_DIRECTORY | O_NOFOLLOW
+        )
+        descriptor = os.open(path.name, flags, dir_fd=parent)
+    _ = stack.callback(close, descriptor)
+    return descriptor
+
+
+@effect.catching(OSError, ValueError)
+async def view_contents(path: Path) -> bytes | None:
+    with ExitStack() as stack:
+        descriptor = await _opened(path, stack, flags=_VIEW_FLAGS)
+        found = fstat(descriptor)
+        if S_ISDIR(found.st_mode):
+            return None
+        if not S_ISREG(found.st_mode):
+            raise OSError(EIO, str(path))
+        with fdopen(descriptor, "rb", closefd=False) as stream:
+            return stream.read()
+
+
+@effect.catching(OSError, ValueError)
+async def view_entries(path: Path) -> OrderedMapping[str, FileKind]:
+    with ExitStack() as stack:
+        descriptor = await _opened(path, stack, flags=_VIEW_FLAGS | O_DIRECTORY)
+        directory = _directory(path, descriptor=descriptor)
+        return directory.entries(omit=FrozenOrderedSet())
+
+
 @effect.catching(OSError)
 async def in_directory[T](
     path: Path,
@@ -271,13 +334,7 @@ async def in_directory[T](
     descriptor = os.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     try:
         initial = fstat(descriptor)
-        opened = OpenDirectory(
-            path=path,
-            descriptor=descriptor,
-            listing=partial(listdir, descriptor),
-            inspect=partial(stat, dir_fd=descriptor, follow_symlinks=False),
-            reads=reads,
-        )
+        opened = _directory(path, descriptor=descriptor, reads=reads)
         capture = partial(read, opened)
         reading: Effect[T, OSError] = blocking.call(capture, catching=OSError)
         result = raised(await reading)

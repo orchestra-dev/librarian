@@ -40,9 +40,7 @@ from librarian.shell.infrastructure.index.store import (
 from tests import index_builds
 from tests.calls import CallLog, call
 from tests.index_builds import (
-    DISCOUNTED,
     ONE,
-    PRICE,
     PYTHON_SHOP,
     REBUILT,
     SHOP,
@@ -51,7 +49,7 @@ from tests.index_builds import (
     USE,
     ShopIndex,
 )
-from tests.indexer import fixture_environment
+from tests.indexer import DISCOUNTED, PRICE, fixture_environment
 from tests.scip_fixtures import (
     billing_index,
     doc,

@@ -176,6 +176,7 @@ def _located(
     )
 
 
+@catching(ParseError)
 @lru_cache(maxsize=512)
 def _plugin(text: str | None) -> PluginRole:
     if not text:
@@ -193,13 +194,14 @@ def _plugin(text: str | None) -> PluginRole:
 
 def _provider(info: Path, *, package: Installed) -> Distribution:
     names = _text(info / "top_level.txt")
+    entries = _text(info / "entry_points.txt")
     return Distribution(
         name=package.name,
         top_level=FrozenList(names.splitlines())
         if names is not None
         else NO_TOP_LEVEL,
         files=FrozenList() if names is not None else package.files,
-        plugin=_plugin(_text(info / "entry_points.txt")),
+        plugin=raised(_plugin(entries)),
     )
 
 

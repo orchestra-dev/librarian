@@ -1,4 +1,3 @@
-from pathlib import Path
 from typing import Final
 
 from librarian.core.indexers import Disabled
@@ -49,15 +48,6 @@ version = "1.0"
 name = "six"
 version = "1.0"
 """
-
-
-def installed(root: Path, name: str, *, top_level: str) -> Path:
-    found = root / f".venv/lib/python3.15/site-packages/{name}-1.0.dist-info"
-    found.mkdir(parents=True)
-    _ = (found / "METADATA").write_text(f"Name: {name}\nVersion: 1.0\n")
-    _ = (found / "RECORD").write_text(f"{found.name}/METADATA,,\n")
-    _ = (found / "top_level.txt").write_text(top_level)
-    return found
 
 
 TOML_CHECKS: Final = (

@@ -1,7 +1,6 @@
 from pathlib import Path
 from typing import Final, final
 
-from pygit2 import GitError
 from std.codec import Json
 from std.files import read, write
 from std.record import record
@@ -9,7 +8,10 @@ from std.result import Ok, catching
 
 from librarian.core.digests import content_digest
 from librarian.core.python_clean import EMPTY_SCAN, PythonScanEvidence
-from librarian.shell.infrastructure.notes.checkout import checkout_proof
+from librarian.shell.infrastructure.notes.checkout import (
+    CheckoutProof,
+    checkout_proof,
+)
 from librarian.shell.infrastructure.shared.files import ensure_parents
 from librarian.shell.runtime import run
 lazy from librarian.core.verification import LocalCheck
@@ -67,15 +69,13 @@ class PythonCleanStore:
                 return False
 
 
-@catching(OSError, GitError, ValueError)
 def private_python_clean(
     root: Path,
     *,
     check: LocalCheck,
 ) -> PythonCleanStore | None:
-    location = checkout_proof(root, check=check, category="python-clean-v1")
-    return (
-        PythonCleanStore(path=location.path, identity=location.identity)
-        if location is not None
-        else None
-    )
+    match checkout_proof(root, check=check, category="python-clean-v1"):
+        case Ok(CheckoutProof(path=path, identity=identity)):
+            return PythonCleanStore(path=path, identity=identity)
+        case _:
+            return None

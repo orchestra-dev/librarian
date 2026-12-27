@@ -1,7 +1,6 @@
 from typing import Final, final
 lazy from pathlib import Path
 
-from pygit2 import GitError
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict
 from std.files import read, write
@@ -12,7 +11,10 @@ lazy from std.collections import OrderedSequence
 from librarian.core.digests import content_digest
 from librarian.core.process_inputs import CallOutcome, Evaluated, ExternalResult
 from librarian.core.verification import LocalBinding
-from librarian.shell.infrastructure.notes.checkout import checkout_proof
+from librarian.shell.infrastructure.notes.checkout import (
+    CheckoutProof,
+    checkout_proof,
+)
 from librarian.shell.infrastructure.shared.files import ensure_parents
 from librarian.shell.runtime import run
 lazy from librarian.core.digests import Digest
@@ -21,7 +23,6 @@ lazy from librarian.core.process_inputs import (
     ExecutionInputs,
 )
 lazy from librarian.core.verification import LocalCheck
-lazy from librarian.shell.infrastructure.notes.checkout import CheckoutProof
 
 
 @final
@@ -148,11 +149,13 @@ class ProcessStore:
         return stored.binding
 
 
-@catching(OSError, GitError, ValueError)
 def private_processes(
     root: Path,
     *,
     check: LocalCheck,
 ) -> ProcessStore | None:
-    location = checkout_proof(root, check=check, category="process-inputs")
-    return ProcessStore(location=location) if location is not None else None
+    match checkout_proof(root, check=check, category="process-inputs"):
+        case Ok(CheckoutProof() as location):
+            return ProcessStore(location=location)
+        case _:
+            return None

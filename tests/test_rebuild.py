@@ -11,7 +11,7 @@ from librarian.shell.interfaces.rebuild.command import (
     USAGE,
     main,
 )
-from tests import configured_workspace
+from tests import settings_inputs
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeOpener
 
@@ -60,7 +60,7 @@ def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
 
 
 def test_rebuild_reports_an_incomplete_installation(repo: Path) -> None:
-    info = configured_workspace.installed(repo, "six", top_level="six\n")
+    info = settings_inputs.installed(repo, "six", top_level="six\n")
     (info / "RECORD").unlink()
     with pytest.raises(SystemExit) as stopped:
         _ = main(

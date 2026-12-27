@@ -251,6 +251,7 @@ class FakeKeyView:
 
 class _FakeCommands(ABC):
     log: CallLog
+    unverified: EnvironmentFailed | None
     decision: Decision
     checked: Decision | None
     codemapped: CodeMap | NoMergeBase
@@ -325,8 +326,15 @@ class _FakeCommands(ABC):
     def resolve(
         self,
         symbols: Iterable[SymbolId],
-    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
+    ) -> (
+        FrozenOrderedDict[SymbolId, Target]
+        | UnknownSymbol
+        | InvalidPath
+        | EnvironmentFailed
+    ):
         self._called("resolve", FrozenList(symbols))
+        if self.unverified is not None:
+            return self.unverified
         return self.targets
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
@@ -345,6 +353,7 @@ class _FakeCommands(ABC):
 @stateful
 class FakeApplication(_FakeCommands):
     log: CallLog = field(default_factory=CallLog)
+    unverified: EnvironmentFailed | None = None
     decision: Decision = ALLOWED
     checked: Decision | None = ALLOWED
     codemapped: CodeMap | NoMergeBase = EMPTY_MAP
@@ -390,8 +399,10 @@ class FakeApplication(_FakeCommands):
         self._called("held", agent)
         return self.holds
 
-    def who_owns(self, owned: Owned) -> FrozenList[Held]:
+    def who_owns(self, owned: Owned) -> FrozenList[Held] | EnvironmentFailed:
         self._called("who_owns", owned)
+        if self.unverified is not None:
+            return self.unverified
         return self.holds
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:

@@ -9,6 +9,7 @@ import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
+from std.runtime import run
 
 from librarian.core.digests import Mode, blob_id, content_digest
 from librarian.core.file_queries import FileQueries
@@ -36,8 +37,7 @@ from librarian.shell.process_inputs import (
     process_inputs,
     process_store,
 )
-from librarian.shell.runtime import run
-lazy from librarian.core.process_inputs import ProcessEvidence
+lazy from librarian.core.hermetic import ProcessEvidence
 
 PROGRAM: Final = PurePosixPath("/tools/check")
 LIBRARY: Final = PurePosixPath("/lib/native.so")

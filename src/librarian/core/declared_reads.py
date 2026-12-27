@@ -1,7 +1,7 @@
 from functools import cached_property, reduce
 from itertools import accumulate, repeat
 from typing import assert_never, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -124,6 +124,16 @@ def _seeds(target: Target, *, snapshot: Snapshot) -> FrozenList[Selection]:
                 case _:
                     pass
             return FrozenList()
+
+
+def _target_seeds(
+    targets: OrderedSet[Target],
+    *,
+    snapshot: Snapshot,
+) -> Iterator[Selection]:
+    return (
+        seed for target in targets for seed in _seeds(target, snapshot=snapshot)
+    )
 
 
 def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
@@ -292,8 +302,7 @@ class _TestInputs:
                 includes=closed(seed, reach=reach),
             )
             for reader, targets in declared.items()
-            for target in targets
-            for seed in _seeds(target, snapshot=snapshot)
+            for seed in _target_seeds(targets, snapshot=snapshot)
         )
         self.running = own(
             FrozenList(
@@ -341,7 +350,7 @@ def test_reads(
     declaring = members(mask & tests.declaring, closures=reach.forward)
     targets = _declared_targets(declaring, snapshot=snapshot)
     grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
-        seed for target in targets for seed in _seeds(target, snapshot=snapshot)
+        _target_seeds(targets, snapshot=snapshot)
     )
     declared = (
         path for target in targets for path in _paths(target, snapshot=snapshot)

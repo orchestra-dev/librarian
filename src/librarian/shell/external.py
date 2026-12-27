@@ -18,9 +18,9 @@ from librarian.core.digests import (
     content_digest,
     source_chunks,
 )
+from librarian.core.hermetic import ProcessEvidence
 from librarian.core.process_inputs import (
     ExternalResult,
-    ProcessEvidence,
     Recheck,
     invocation_digest,
 )
