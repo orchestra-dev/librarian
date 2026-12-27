@@ -16,6 +16,7 @@ from librarian.core.python_clean import (
 )
 from librarian.shell import pytest_audit
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.python_clean import ParserEnvironment as ParserEnvironment
 from librarian.shell.python_clean import (
     PythonCleanDecision as PythonCleanDecision,
 )
@@ -31,11 +32,15 @@ from librarian.shell.python_clean import (
 from librarian.shell.python_clean import (
     PythonScanPolicy as PythonScanPolicy,
 )
+from librarian.shell.python_clean import (
+    parser_environment as parser_environment,
+)
 lazy from librarian.core.hermetic import RunnerProfile
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.keys import Key, Part
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.units import Unit
+lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.results import OutcomeStore
 
 
@@ -454,10 +459,12 @@ def python_clean_plan(
     files: OrderedMapping[PurePosixPath, str],
     policy: PythonScanPolicy,
     local: verification.LocalCheck | None,
+    reads: DirectoryReads | None = None,
 ) -> PythonCleanPlan:
     return PythonCleanPlan(
         root,
         files=files,
         policy=policy,
         local=local,
+        reads=reads,
     )

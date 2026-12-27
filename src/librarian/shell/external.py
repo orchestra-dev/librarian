@@ -158,25 +158,31 @@ def _tree(source: InputTree) -> bytes:
     return dumps(inputs).encode()
 
 
+def runtime_file(
+    source: Path,
+    *,
+    reads: DirectoryReads | None,
+) -> Iterator[bytes]:
+    version = raised(FILE_LSTAT(source))
+    if not S_ISREG(version.st_mode) or resolved(source) != source:
+        raise OSError(source)
+    read = reads.binary if reads is not None else binary_digest
+    digest = read(source, file_stamp(version))
+    yield from source_chunks(str(source), data=digest)
+    yield from source_chunks("mode", data=str(version.st_mode).encode())
+
+
 def _runtime(
     sources: OrderedSequence[Path | InputTree],
     *,
     reads: DirectoryReads | None,
 ) -> Iterator[bytes]:
-    read = reads.binary if reads is not None else binary_digest
     for source in sources:
         match source:
             case InputTree():
                 yield from source_chunks(str(source.root), data=_tree(source))
             case Path():
-                version = raised(FILE_LSTAT(source))
-                if not S_ISREG(version.st_mode) or resolved(source) != source:
-                    raise OSError(source)
-                digest = read(source, file_stamp(version))
-                yield from source_chunks(str(source), data=digest)
-                yield from source_chunks(
-                    "mode", data=str(version.st_mode).encode()
-                )
+                yield from runtime_file(source, reads=reads)
             case _:
                 assert_never(source)
 

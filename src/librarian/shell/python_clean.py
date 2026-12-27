@@ -46,6 +46,7 @@ from librarian.core.python_clean import (
 )
 from librarian.core.symbol_kinds import ModuleReads
 from librarian.core.verification import LocalBinding
+from librarian.shell.external import runtime_file
 from librarian.shell.file_reads import glob_paths
 from librarian.shell.infrastructure import python_sources
 from librarian.shell.infrastructure.notes.python_clean import (
@@ -57,6 +58,7 @@ lazy from librarian.core.digests import Digest
 lazy from librarian.core.python_bindings import ModuleLookup
 lazy from librarian.core.symbol_kinds import ReadModule, SymbolKinds
 lazy from librarian.core.verification import LocalCheck
+lazy from librarian.shell.file_reads import DirectoryReads
 
 
 class PythonScanCompletion(Enum):
@@ -192,6 +194,11 @@ class ParserEnvironment:
     settings: str
     files: FrozenOrderedSet[Path]
 
+    def chunks(self, *, reads: DirectoryReads | None) -> Iterator[bytes]:
+        yield from source_chunks("python-parser", data=self.settings.encode())
+        for path in self.files:
+            yield from runtime_file(path, reads=reads)
+
 
 def _warning_policy(module: ModuleType) -> str | None:
     match module:
@@ -218,13 +225,14 @@ def parser_environment() -> ParserEnvironment | None:
         policy,
     ))
     library = Path(get_path("stdlib"))
-    files = FrozenOrderedSet((
+    sources = (
         Path(executable),
         library / "ast.py",
         library / "warnings.py",
         library / "_py_warnings.py",
         *sorted(_interpreter_libraries()),
-    ))
+    )
+    files = FrozenOrderedSet(path.resolve(strict=True) for path in sources)
     return ParserEnvironment(settings=settings, files=files)
 
 
@@ -234,6 +242,7 @@ def _snapshot(
     *,
     policy: str,
     implementations: OrderedSequence[Path],
+    reads: DirectoryReads | None,
 ) -> str | None:
     paths = inputs.paths
     if paths is None:
@@ -248,7 +257,6 @@ def _snapshot(
             return None
     metadata = repr((
         policy,
-        parser.settings,
         FrozenList(sys.path),
         FrozenList(paths),
         prefix,
@@ -260,10 +268,11 @@ def _snapshot(
         Path(__file__).parent.parent,
         *(glob_paths(typeshed.parent, "*.py") > run).value,
     ))
-    unique = FrozenOrderedSet((*manifests, *parser.files))
+    unique = FrozenOrderedSet(manifests)
     files = sorted(unique)
     blocks = FrozenList((
         *source_chunks("environment", data=metadata.encode()),
+        *parser.chunks(reads=reads),
     ))
     digests = FrozenOrderedDict(
         (file, content_digest(found.value))
@@ -496,11 +505,13 @@ class PythonCleanPlan:
         files: OrderedMapping[PurePosixPath, str],
         policy: PythonScanPolicy,
         local: LocalCheck | None,
+        reads: DirectoryReads | None,
     ) -> None:
         self._root = root.absolute()
         self._files = FrozenOrderedDict(files.items())
         self._policy = policy
         self._local = local
+        self._directories = reads
         self._inputs = _ScanInputs(self._root, files=self._files)
         self._snapshot = self._context(self._inputs)
         found = (
@@ -570,6 +581,7 @@ class PythonCleanPlan:
             inputs.source,
             policy=self._policy.fingerprint(),
             implementations=self._policy.implementations,
+            reads=self._directories,
         )
         return state.value if isinstance(state, Ok) else None
 
