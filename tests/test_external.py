@@ -9,11 +9,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
 
 from librarian.core.digests import Digest, FileDigest, Mode, content_digest
+from librarian.core.file_queries import FileQueries
 from librarian.core.process_inputs import (
     CallOutcome,
     ExternalResult,
     FileAnalysis,
-    FileQueries,
     ProcessEvidence,
     Recheck,
 )
@@ -598,3 +598,36 @@ def test_partial_observations_can_only_strengthen_directory_evidence(
     )
     mismatch = FrozenOrderedDict(((root / "src", stronger),))
     assert old.merged(replace(old, directories=mismatch)) is None
+
+
+def test_clean_inputs_do_not_transfer_between_projects_or_checks(
+    tmp_path: Path,
+    clean: ExternalResult,
+) -> None:
+    _ = init_repository(tmp_path)
+    check = LocalCheck("lint")
+    call = prepared(tmp_path)
+    local = call.local(tmp_path, check=check)
+    assert local is not None
+    saved = local.record(clean)
+    assert saved is not None
+    sibling = tmp_path / "sibling"
+    sibling.mkdir()
+    _ = (sibling / "unrelated").write_bytes(b"other")
+    assert local.prior() == saved
+    for part, name in ((tmp_path, LocalCheck("types")), (sibling, check)):
+        other = call.local(part, check=name)
+        assert other is not None
+        assert other.prior() is None
+
+
+def test_only_reviewed_file_contents_can_authorize_an_execution(
+    tmp_path: Path,
+    clean: ExternalResult,
+) -> None:
+    source = tmp_path / "config"
+    call = prepared(tmp_path)
+    accepted = FrozenOrderedDict(((source, content_digest(b"settings")),))
+    rejected = FrozenOrderedDict(((source, content_digest(b"other")),))
+    assert replace(call, reviewed=accepted).matches(clean)
+    assert not replace(call, reviewed=rejected).matches(clean)

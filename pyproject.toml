@@ -15,6 +15,7 @@ dependencies = [
     "packaging>=26",
     "iniconfig>=2.3",
     "typeshed-client>=2.15.0",
+    "mfusepy>=3.2,<4; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]
@@ -140,9 +141,11 @@ interfaces = [
     "librarian.shell.history",
     "librarian.shell.interfaces.digests",
     "librarian.shell.interfaces.library",
+    "librarian.shell.interfaces.read_view.filesystem",
     "librarian.shell.interfaces.verification",
     "librarian.shell.python_clean",
     "librarian.shell.process_inputs",
+    "librarian.shell.read_view",
     "librarian.shell.python_symbols",
     "librarian.core.observations",
     "librarian.core.symbol_kinds",

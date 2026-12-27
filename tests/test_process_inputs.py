@@ -11,6 +11,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
 
 from librarian.core.digests import Mode, blob_id, content_digest
+from librarian.core.file_queries import FileQueries
 from librarian.core.hermetic import (
     InputEffect,
     Isolation,
@@ -22,7 +23,6 @@ from librarian.core.process_inputs import (
     Evaluated,
     ExternalResult,
     FileCalls,
-    FileQueries,
 )
 from librarian.core.verification import LocalCheck
 from librarian.shell.process_inputs import (

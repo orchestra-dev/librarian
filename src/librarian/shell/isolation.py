@@ -39,6 +39,7 @@ class Namespace:
     scratch: Scratch | None = None
     scratch_source: PurePosixPath | None = None
     executable: PurePosixPath | None = None
+    request: PurePosixPath | None = None
 
     def _mounts(self) -> Iterator[str]:
         if self.system is SystemFiles.PROCESS:
@@ -49,6 +50,14 @@ class Namespace:
             yield from ("--symlink", str(self.executable), "/proc/self/exe")
         for destination, source in self.readonly.items():
             yield from ("--ro-bind", str(source), str(destination))
+        if self.request is not None:
+            yield from (
+                "--perms",
+                "0444",
+                "--ro-bind-data",
+                "0",
+                str(self.request),
+            )
         if self.scratch is None:
             return
         folder = self.scratch.home.parent
@@ -76,9 +85,26 @@ class Namespace:
             )
         )
 
+    def _disjoint(self) -> bool:
+        paths = (
+            *self.readonly,
+            *((self.request,) if self.request is not None else ()),
+        )
+        return (
+            self.request is None
+            or (
+                _destination(self.request)
+                and self.request not in self.readonly
+                and self.scratch is None
+            )
+        ) and all(
+            parent not in paths for path in paths for parent in path.parents
+        )
+
     def prefix(self) -> FrozenList[str] | None:
         if (
             not _destination(self.directory)
+            or not self._disjoint()
             or not self.readonly
             or not self._executable_visible()
             or not self._writable()

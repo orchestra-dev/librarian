@@ -409,6 +409,7 @@ version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "iniconfig" },
+    { name = "mfusepy", marker = "sys_platform == 'linux'" },
     { name = "packaging" },
     { name = "pygit2" },
     { name = "standards-cli" },
@@ -444,6 +445,7 @@ dev = [
 requires-dist = [
     { name = "iniconfig", specifier = ">=2.3" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
+    { name = "mfusepy", marker = "sys_platform == 'linux'", specifier = ">=3.2,<4" },
     { name = "packaging", specifier = ">=26" },
     { name = "pygit2", specifier = ">=1.21" },
     { name = "standards-cli", git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=c8b51c4476ff0b3c42366c2439fc55d16701c1bf" },
@@ -554,6 +556,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d6/54/cfe61301667036ec958cb99bd3efefba235e65cdeb9c84d24a8293ba1d90/mdurl-0.1.2.tar.gz", hash = "sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba", size = 8729, upload-time = "2022-08-14T12:40:10.846Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl", hash = "sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8", size = 9979, upload-time = "2022-08-14T12:40:09.779Z" },
+]
+
+[[package]]
+name = "mfusepy"
+version = "3.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/0d/d2bb9376fceea6199ecf53d4c563d51128f08e730820029ba3b4190740e8/mfusepy-3.2.0.tar.gz", hash = "sha256:5e149ef4ce22516996fce232251da7569c2b6bfd9e28b10a7503eae59d88b0d3", size = 78172, upload-time = "2026-11-25T21:48:40.028Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fd/c8/20e55f544b82799b141107eac7cf29304989549ff429254b0998aee15e30/mfusepy-3.2.0-py3-none-any.whl", hash = "sha256:5cbcb155f8483e27b4bd2ac8d2b4b8c36b84b353847bef616ee8f447475baa6a", size = 40247, upload-time = "2026-11-25T21:48:38.939Z" },
 ]
 
 [[package]]

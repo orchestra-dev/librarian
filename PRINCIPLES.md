@@ -24,6 +24,8 @@ A unit is one check on one subject. Its support includes every fact that can aff
 
 A deterministic file check starts with fresh memory and receives all input bytes. A clean, complete result in this worktree can count again for the same program, runtime, path and bytes. Reordering a batch changes its receipt while preserving individual calls. Verification reconstructs execution stamps from current inputs and private evidence. A missing or changed proof leaves its check unproven.
 
+Each project and check has its own local evidence. Editing a Python test can leave TypeScript lint valid when every input to that invocation still matches. A TypeScript declaration can invalidate lint even when the compiler reports no error. Tools that share one verdict must account for their combined reads, including lookups that returned nothing.
+
 An external tool can also offer a deterministic, read-only operation. Its adapter must mediate every filesystem question and bind the exact program, policy and request. Librarian checks file contents, directory entries and missing paths again before accepting a clean answer. All subjects in a single invocation must present the same [worktree proof](src/librarian/shell/external.py). A new provider, an unknown answer or an incomplete response requires fresh execution.
 
 ## Keep the model honest
