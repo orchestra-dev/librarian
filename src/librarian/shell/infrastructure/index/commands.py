@@ -571,12 +571,13 @@ class ProcessIndexer:
         ):
             with staging_for(part) as folder:
                 destination = folder / "output" / INDEX
-                process = view.process(
+                processes = view.processes(
                     target.arguments(command, workdir=self.workdir),
                     staging=folder,
                     configuration=configuration,
                 )
-                _ = self.start(process)
+                for process in processes:
+                    _ = self.start(process)
                 raised(renamed(destination, to=part) > run)
             return part
         formatted = target.format(

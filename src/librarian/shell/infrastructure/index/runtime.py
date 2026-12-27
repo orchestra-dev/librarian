@@ -168,6 +168,10 @@ class NodeRuntime:
     files: FrozenOrderedDict[PurePosixPath, Path]
     directories: FrozenList[Path]
     environment: FrozenOrderedDict[str, str]
+    aliases: FrozenOrderedDict[PurePosixPath, PurePosixPath] = (
+        FrozenOrderedDict()
+    )
+    probe: FrozenList[str] = FrozenList()
     marker: Path | None = None
     modules: Packages | None = None
 
@@ -201,6 +205,13 @@ class NodeRuntime:
                 invocation, environment=self.environment
             ).encode(),
         )
+        if self.probe:
+            yield (
+                "probe",
+                invocation_digest(
+                    self.probe, environment=self.environment
+                ).encode(),
+            )
         for folder in self.directories:
             yield (
                 str(folder),
@@ -245,6 +256,7 @@ class NodeRuntime:
         return Namespace(
             directory=PurePosixPath(self.root),
             readonly=mounts,
+            aliases=self.aliases,
             executable=PurePosixPath(self.node),
             scratch=Scratch.within(OUTPUT),
         )
@@ -326,19 +338,19 @@ class CommandProjection:
         view = self.runtime.namespace(project=project, controls=controls)
         return replace(view, scratch_source=PurePosixPath(output))
 
-    def process(
+    def processes(
         self,
         arguments: OrderedSequence[str],
         *,
         staging: Path,
         configuration: Controls,
-    ) -> Process:
+    ) -> Iterator[Process]:
         context = self.runtime
         view = raised(self._place(staging, configuration=configuration) > run)
         prefix = view.prefix()
         if prefix is None:
             raise OSError(staging)
-        return Process(
+        indexer = Process(
             arguments=FrozenList((
                 *prefix,
                 str(context.node),
@@ -350,6 +362,11 @@ class CommandProjection:
             inherit=Inherit.NONE,
             output=ProcessOutput.DIAGNOSTIC,
         )
+        if context.probe:
+            yield replace(
+                indexer, arguments=FrozenList((*prefix, *context.probe))
+            )
+        yield indexer
 
 
 def distinct(runtime: NodeRuntime) -> bool:
@@ -369,6 +386,10 @@ def distinct(runtime: NodeRuntime) -> bool:
         and all(
             resolved(path) == path
             for path in (*runtime.directories, *runtime.files.values())
+        )
+        and all(
+            runtime.files.get(target) == resolved(Path(name))
+            for name, target in runtime.aliases.items()
         )
         and resolved(runtime.workdir) == runtime.workdir
         and S_ISREG(program.st_mode)

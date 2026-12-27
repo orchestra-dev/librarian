@@ -4,80 +4,14 @@ from pathlib import Path, PurePosixPath
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
 
-from librarian.core.indexers import (
-    NO_ENVIRONMENT,
-    BuildSources,
-    detected,
-)
-from librarian.core.resync import IndexPolicy
-from librarian.shell.infrastructure.index.commands import ProcessIndexer
+from librarian.core.indexers import BuildSources
 from librarian.shell.infrastructure.index.runtime import (
     CommandProjection,
     Controls,
     NodeRuntime,
     Packages,
-    ProjectedIndex,
-    project_inputs,
 )
-
-
-def _runtime(folder: Path) -> NodeRuntime:
-    node = folder / "node"
-    _ = node.write_bytes(b"program")
-    package = folder / "tool"
-    package.mkdir()
-    program = package / "index.js"
-    _ = program.write_bytes(b"original")
-    marker = folder / "sync"
-    marker.touch()
-    checkout = folder / "project"
-    checkout.mkdir()
-    return NodeRuntime(
-        node=node,
-        program=program,
-        root=checkout,
-        workdir=folder / "settings",
-        files=FrozenOrderedDict(((PurePosixPath(node), node),)),
-        directories=FrozenList((package,)),
-        marker=marker,
-        environment=FrozenOrderedDict[str, str]((("HOME", "/scratch/home"),)),
-    )
-
-
-def _checkout(root: Path) -> BuildSources:
-    (root / "pkg").mkdir()
-    (root / "empty").mkdir()
-    _ = (root / "pkg/provider.json").write_bytes(b"partial")
-    sources = FrozenOrderedDict[str, bytes]((
-        ("pkg/app.py", b"visible"),
-        ("app.ts", b"hidden"),
-    ))
-    settings = FrozenOrderedDict[str, bytes]((("uv.lock", b"lock"),))
-    for name, data in (sources | settings).items():
-        _ = (root / name).write_bytes(data)
-    return BuildSources(
-        commit="project",
-        sources=sources,
-        settings=settings,
-        tracked=FrozenOrderedSet((*sources, *settings, "pkg/provider.json")),
-    )
-
-
-def _projections(
-    runtime: NodeRuntime,
-    *,
-    taken: BuildSources,
-) -> ProjectedIndex | None:
-    plan = detected(
-        FrozenList((*taken.sources, *taken.settings)), project="sample"
-    )
-    inputs = project_inputs(runtime.root, plan=plan, taken=taken)
-    runtimes = ((command, runtime) for command in plan.commands)
-    return (
-        ProjectedIndex.prepare(inputs, runtimes=runtimes)
-        if inputs is not None
-        else None
-    )
+from tests import projections
 
 
 def _project(
@@ -85,7 +19,7 @@ def _project(
     *,
     taken: BuildSources,
 ) -> CommandProjection | None:
-    match _projections(runtime, taken=taken):
+    match projections.prepared(runtime, taken=taken):
         case None:
             return None
         case group:
@@ -110,13 +44,13 @@ def _controls(
 def test_the_projected_process_sees_only_supplied_files_and_configuration(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    view = _project(runtime, taken=_checkout(runtime.root))
+    runtime = projections.fixture_runtime(tmp_path)
+    view = _project(runtime, taken=projections.sources(runtime.root))
     assert view is not None
     staging = tmp_path / "staging"
     staging.mkdir()
     settings = _controls()
-    process = view.process(
+    (process,) = view.processes(
         FrozenList(("index",)), staging=staging, configuration=settings
     )
     assert (staging / "project/pkg/app.py").read_bytes() == b"visible"
@@ -135,11 +69,50 @@ def test_the_projected_process_sees_only_supplied_files_and_configuration(
     assert process.arguments.count("--bind") == 1
 
 
+def test_a_runtime_probe_precedes_indexing_in_the_same_view(
+    tmp_path: Path,
+) -> None:
+    base = projections.fixture_runtime(tmp_path)
+    probe = FrozenList((str(base.node), "--version"))
+    runtime = replace(base, probe=probe)
+    assert raised(runtime.fingerprint()) != raised(base.fingerprint())
+    view = _project(runtime, taken=projections.sources(runtime.root))
+    assert view is not None
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    settings = _controls()
+    check, index = view.processes(
+        FrozenList(("index",)), staging=staging, configuration=settings
+    )
+    assert check.arguments[-2:] == FrozenList(probe)
+    assert check.arguments[:-2] == index.arguments[:-3]
+    assert replace(check, arguments=index.arguments) == index
+
+
+def test_changing_the_interpreter_link_invalidates_the_runtime(
+    tmp_path: Path,
+) -> None:
+    runtime = projections.fixture_runtime(tmp_path)
+    entry = tmp_path / "venv/bin/tool"
+    entry.parent.mkdir(parents=True)
+    entry.symlink_to(runtime.node)
+    link = PurePosixPath(entry)
+    aliases = FrozenOrderedDict(((link, PurePosixPath(runtime.node)),))
+    linked = replace(runtime, aliases=aliases)
+    marker = raised(linked.fingerprint())
+    assert marker != raised(runtime.fingerprint())
+    entry.unlink()
+    entry.symlink_to(runtime.program)
+    assert isinstance(linked.fingerprint(), Err)
+
+
 def test_a_runtime_change_invalidates_a_projected_process(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    group = _projections(runtime, taken=_checkout(runtime.root))
+    runtime = projections.fixture_runtime(tmp_path)
+    group = projections.prepared(
+        runtime, taken=projections.sources(runtime.root)
+    )
     assert group is not None
     assert group.intact()
     _ = runtime.node.write_bytes(b"changed")
@@ -149,16 +122,16 @@ def test_a_runtime_change_invalidates_a_projected_process(
 def test_auxiliary_files_and_empty_import_roots_change_the_context(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    taken = _checkout(runtime.root)
-    initial = _projections(runtime, taken=taken)
+    runtime = projections.fixture_runtime(tmp_path)
+    taken = projections.sources(runtime.root)
+    initial = projections.prepared(runtime, taken=taken)
     assert initial is not None
     assert (
         initial.inputs.captured.settings.get("pkg/provider.json") == b"partial"
     )
     _ = (runtime.root / "pkg/provider.json").write_bytes(b"")
     assert not initial.intact()
-    changed = _projections(runtime, taken=taken)
+    changed = projections.prepared(runtime, taken=taken)
     assert changed is not None
     assert changed.inputs.captured.settings != initial.inputs.captured.settings
     (runtime.root / "empty").rmdir()
@@ -176,8 +149,8 @@ def test_auxiliary_files_and_empty_import_roots_change_the_context(
 def test_the_index_cannot_claim_files_outside_the_tracked_project(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    taken = _checkout(runtime.root)
+    runtime = projections.fixture_runtime(tmp_path)
+    taken = projections.sources(runtime.root)
     extra = runtime.root / "unexpected.json"
     extra.touch()
     assert _project(runtime, taken=taken) is None
@@ -190,8 +163,8 @@ def test_the_index_cannot_claim_files_outside_the_tracked_project(
 def test_the_invocation_covers_the_actual_arguments_and_generated_inputs(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    view = _project(runtime, taken=_checkout(runtime.root))
+    runtime = projections.fixture_runtime(tmp_path)
+    view = _project(runtime, taken=projections.sources(runtime.root))
     assert view is not None
     args = FrozenList(("index", "--target-only"))
     controls = _controls()
@@ -208,9 +181,9 @@ def test_the_invocation_covers_the_actual_arguments_and_generated_inputs(
 def test_unlisted_providers_and_script_links_prevent_a_projection(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    taken = _checkout(runtime.root)
-    initial = _projections(runtime, taken=taken)
+    runtime = projections.fixture_runtime(tmp_path)
+    taken = projections.sources(runtime.root)
+    initial = projections.prepared(runtime, taken=taken)
     assert initial is not None
     provider = runtime.root / "pkg/app.pyi"
     provider.touch()
@@ -228,7 +201,7 @@ def test_unlisted_providers_and_script_links_prevent_a_projection(
 def test_new_providers_empty_directories_and_links_cannot_escape_the_proof(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
+    runtime = projections.fixture_runtime(tmp_path)
     marker = raised(runtime.fingerprint())
     package = runtime.program.parent
     earlier = package / "first"
@@ -244,17 +217,10 @@ def test_new_providers_empty_directories_and_links_cannot_escape_the_proof(
     assert isinstance(runtime.fingerprint(), Err)
 
 
-def _both(tmp_path: Path) -> ProjectedIndex:
-    runtime = _runtime(tmp_path)
-    group = _projections(runtime, taken=_checkout(runtime.root))
-    assert group is not None
-    return group
-
-
 def test_the_second_command_sees_scripts_and_settings_but_no_python(
     tmp_path: Path,
 ) -> None:
-    group = _both(tmp_path)
+    group = projections.both(tmp_path)
     first, second = group.commands.values()
     config = Controls(
         files=FrozenOrderedDict((
@@ -264,7 +230,9 @@ def test_the_second_command_sees_scripts_and_settings_but_no_python(
     staging = tmp_path / "scripts"
     staging.mkdir()
     arguments = FrozenList(("index",))
-    process = second.process(arguments, staging=staging, configuration=config)
+    (process,) = second.processes(
+        arguments, staging=staging, configuration=config
+    )
     assert (staging / "project/app.ts").read_bytes() == b"hidden"
     assert (staging / "project/uv.lock").read_bytes() == b"lock"
     assert (staging / "project/pkg/provider.json").read_bytes() == b"partial"
@@ -279,39 +247,16 @@ def test_the_second_command_sees_scripts_and_settings_but_no_python(
 
 
 def test_publication_checks_both_source_sets(tmp_path: Path) -> None:
-    both = _both(tmp_path)
+    both = projections.both(tmp_path)
     assert both.intact()
     _ = (both.root / "pkg/app.py").write_bytes(b"edited")
     assert not both.intact()
 
 
-def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
-    tmp_path: Path,
-) -> None:
-    previously = _both(tmp_path)
-    taken = previously.inputs.captured
-    names = FrozenList((*taken.sources, *taken.settings))
-    plan = detected(names, project="sample")
-    indexer = ProcessIndexer.beside(
-        tmp_path / "graph.db",
-        installs=tmp_path / "tools",
-        venv=tmp_path / "venv",
-    )
-    reused = replace(indexer, policy=IndexPolicy.LOCAL, projection=previously)
-    (previously.root / "extra.json").touch()
-    current = reused.scoped(
-        previously.root, plan=plan, taken=taken, environment=NO_ENVIRONMENT
-    )
-    assert current.projection is None
-    assert not FrozenList(
-        current.projected_inputs(plan, environment=NO_ENVIRONMENT)
-    )
-
-
 def test_runtime_bytes_are_read_again_even_when_paths_and_stamps_match(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
+    runtime = projections.fixture_runtime(tmp_path)
 
     def first(_source: Path, _stamp: str) -> bytes:
         return b"first"
@@ -324,7 +269,7 @@ def test_runtime_bytes_are_read_again_even_when_paths_and_stamps_match(
 
 
 def _script_tool(tmp_path: Path) -> NodeRuntime:
-    runtime = _runtime(tmp_path)
+    runtime = projections.fixture_runtime(tmp_path)
     modules = tmp_path / "node_modules"
     package = modules / "package"
     package.mkdir(parents=True)
@@ -406,8 +351,8 @@ def test_script_package_links_and_redirected_entry_points_prevent_reuse(
 def test_a_python_only_projection_keeps_all_other_inputs(
     tmp_path: Path,
 ) -> None:
-    runtime = _runtime(tmp_path)
-    mixed = _checkout(runtime.root)
+    runtime = projections.fixture_runtime(tmp_path)
+    mixed = projections.sources(runtime.root)
     (runtime.root / "app.ts").unlink()
     python = replace(
         mixed,
@@ -416,7 +361,7 @@ def test_a_python_only_projection_keeps_all_other_inputs(
         ),
         sources=FrozenOrderedDict((("pkg/app.py", b"visible"),)),
     )
-    projection = _projections(runtime, taken=python)
+    projection = projections.prepared(runtime, taken=python)
     assert projection is not None
     (command,) = projection.commands.values()
     assert command.sources == FrozenOrderedSet(("pkg/app.py",))
@@ -427,4 +372,4 @@ def test_a_python_only_projection_keeps_all_other_inputs(
     assert projection.intact()
     (runtime.root / "app.ts").touch()
     assert not projection.intact()
-    assert _projections(runtime, taken=python) is None
+    assert projections.prepared(runtime, taken=python) is None

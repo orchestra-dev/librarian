@@ -13,6 +13,7 @@ from std.result import raised
 
 from librarian.core.digests import content_digest
 from librarian.core.indexers import (
+    NO_ENVIRONMENT,
     PYTHON_ENVIRONMENT,
     SCIP_PYTHON_PATCH,
     SCIP_PYTHON_TAG,
@@ -24,9 +25,11 @@ from librarian.core.indexers import (
     PythonSourcePath,
     TsconfigPresence,
     UvLockPresence,
+    detected,
     plan,
 )
 from librarian.core.lockfiles import DistributionFile
+from librarian.core.resync import IndexPolicy
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
@@ -60,7 +63,7 @@ from librarian.shell.infrastructure.index.store import (
     DependencyIndexes,
     IndexFiles,
 )
-from tests import index_builds
+from tests import index_builds, projections
 from tests.calls import CallLog, call
 from tests.commands import Command
 from tests.examples import package_files
@@ -774,3 +777,26 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     )
     assert files.last_build() == meta == files.built()
     assert files.store.catalog().failed is None
+
+
+def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
+    tmp_path: Path,
+) -> None:
+    previously = projections.both(tmp_path)
+    taken = previously.inputs.captured
+    names = FrozenList((*taken.sources, *taken.settings))
+    plan = detected(names, project="sample")
+    indexer = ProcessIndexer.beside(
+        tmp_path / "graph.db",
+        installs=tmp_path / "tools",
+        venv=tmp_path / "venv",
+    )
+    reused = replace(indexer, policy=IndexPolicy.LOCAL, projection=previously)
+    (previously.root / "extra.json").touch()
+    current = reused.scoped(
+        previously.root, plan=plan, taken=taken, environment=NO_ENVIRONMENT
+    )
+    assert current.projection is None
+    assert not FrozenList(
+        current.projected_inputs(plan, environment=NO_ENVIRONMENT)
+    )

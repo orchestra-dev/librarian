@@ -2,7 +2,7 @@ from os import pathsep
 from pathlib import Path, PurePosixPath
 from shutil import which
 from subprocess import SubprocessError
-from typing import final
+from typing import Final, final
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record, stateful
@@ -19,6 +19,12 @@ from librarian.shell.infrastructure.index.runtime import (
 from librarian.shell.infrastructure.shared.files import resolved
 lazy from librarian.core.indexers import PythonEnvironment
 lazy from librarian.shell.infrastructure.shared.processes import Start
+
+CHECK_PATHS: Final = (
+    "import sys\n"
+    "if sys.path != sys.argv[1:]:\n"
+    "    raise SystemExit('Isolated Python search paths differ from the prepared environment')"
+)
 
 
 @final
@@ -115,6 +121,18 @@ class PythonTools:
                 ("PYTHONDONTWRITEBYTECODE", "1"),
             )),
             files=native,
+            aliases=FrozenOrderedDict(
+                (PurePosixPath(self.venv) / "bin" / name, PurePosixPath(python))
+                for name in ("python", "python3")
+            ),
+            probe=FrozenList((
+                str(self.venv / "bin/python3"),
+                "-I",
+                "-B",
+                "-c",
+                CHECK_PATHS,
+                *environment.paths,
+            )),
             directories=FrozenList((
                 program.parent,
                 libraries.library,
@@ -141,7 +159,7 @@ def _binaries(
     cfg = venv / "pyvenv.cfg"
     entries = FrozenList((
         (PurePosixPath(node), node),
-        (PurePosixPath(venv) / "bin/python3", python),
+        (PurePosixPath(python), python),
         (PurePosixPath(cfg), cfg),
         *(node_libs | python_libs).items(),
     ))

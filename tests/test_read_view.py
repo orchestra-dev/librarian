@@ -47,3 +47,24 @@ def test_guest_mounts_are_absolute_disjoint_and_restricted(
         replace(namespace, executable=PurePosixPath("/outside")).prefix()
         is None
     )
+
+
+def test_aliases_cannot_shadow_mounts_or_expose_undeclared_paths(
+    view: ReadView,
+) -> None:
+    namespace = view.namespace(
+        directory=PurePosixPath("/project"),
+        program=PurePosixPath("/project/tool"),
+        mount=PurePosixPath("/private"),
+    )
+    for name, target in (
+        ("/project/tool", "/project"),
+        ("/project", "/project"),
+        ("/tools/entry", "/host"),
+        ("/proc/entry", "/project"),
+        ("/../entry", "/project"),
+    ):
+        aliases = FrozenOrderedDict((
+            (PurePosixPath(name), PurePosixPath(target)),
+        ))
+        assert replace(namespace, aliases=aliases).prefix() is None

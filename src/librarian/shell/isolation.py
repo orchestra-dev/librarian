@@ -35,6 +35,9 @@ def _destination(path: PurePosixPath) -> bool:
 class Namespace:
     directory: PurePosixPath
     readonly: FrozenOrderedDict[PurePosixPath, PurePosixPath]
+    aliases: FrozenOrderedDict[PurePosixPath, PurePosixPath] = (
+        FrozenOrderedDict()
+    )
     system: SystemFiles = SystemFiles.MINIMAL
     scratch: Scratch | None = None
     scratch_source: PurePosixPath | None = None
@@ -50,6 +53,8 @@ class Namespace:
             yield from ("--symlink", str(self.executable), "/proc/self/exe")
         for destination, source in self.readonly.items():
             yield from ("--ro-bind", str(source), str(destination))
+        for name, target in self.aliases.items():
+            yield from ("--symlink", str(target), str(name))
         if self.request is not None:
             yield from (
                 "--perms",
@@ -81,23 +86,31 @@ class Namespace:
             and all(
                 not folder.is_relative_to(path)
                 and not path.is_relative_to(folder)
-                for path in self.readonly
+                for path in (*self.readonly, *self.aliases)
             )
         )
 
     def _disjoint(self) -> bool:
         paths = (
             *self.readonly,
+            *self.aliases,
             *((self.request,) if self.request is not None else ()),
         )
-        return (
-            self.request is None
-            or (
-                _destination(self.request)
-                and self.request not in self.readonly
-                and self.scratch is None
-            )
-        ) and all(
+        if self.request is not None and (
+            not _destination(self.request)
+            or self.request in self.readonly
+            or self.request in self.aliases
+            or self.scratch is not None
+        ):
+            return False
+        if any(
+            not _destination(name)
+            or name in self.readonly
+            or target not in self.readonly
+            for name, target in self.aliases.items()
+        ):
+            return False
+        return all(
             parent not in paths for path in paths for parent in path.parents
         )
 
