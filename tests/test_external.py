@@ -194,6 +194,7 @@ def modules(tmp_path: Path, clean: ExternalResult) -> LocalExternal:
         )),
         shared=FrozenList(),
         ambient=FrozenList(),
+        interfaces=FrozenOrderedDict(),
     )
     adapter = ExternalAdapter(
         command=FrozenList(("compiler", str(root))),
@@ -246,6 +247,7 @@ def response(plan: Recheck) -> ExternalResult:
         ),
         shared=FrozenList(),
         ambient=plan.analysis.ambient,
+        interfaces=FrozenOrderedDict(),
     )
     queries = FileQueries(
         files=inputs, directories=FrozenOrderedDict(), missing=FrozenList()
@@ -257,6 +259,158 @@ def response(plan: Recheck) -> ExternalResult:
         outcome=CallOutcome.CLEAN,
         output="",
     )
+
+
+def interfaces(
+    local: LocalExternal,
+    *names: Path,
+) -> FileAnalysis:
+    prior = local.prior()
+    assert isinstance(prior, tuple)
+    result, original = prior
+    assert result.analysis is not None
+    evidence = FrozenOrderedDict(
+        (PurePosixPath(name), content_digest(name.name.encode()))
+        for name in names
+    )
+    updated = replace(result.analysis, interfaces=evidence)
+    saved = local.record(replace(result, analysis=updated))
+    assert saved is not None
+    _, binding = saved
+    assert binding != original
+    return updated
+
+
+def limited(plan: Recheck) -> ExternalResult:
+    assert plan.limited is not None
+    fresh = response(replace(plan, selected=plan.limited.checked))
+    assert fresh.analysis is not None
+    report = replace(fresh.analysis, interfaces=plan.limited.interfaces)
+    return replace(fresh, analysis=report)
+
+
+def test_a_stable_provider_lets_its_consumers_keep_their_pass(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    provider = tmp_path / "provider"
+    initial = interfaces(modules, provider, tmp_path / "other")
+    plan = edited(modules, provider)
+    assert plan.selected == initial.checked[:-1]
+    assert plan.limited is not None
+    assert plan.limited.checked == (provider,)
+    clean = limited(plan)
+    saved = modules.record(clean, recheck=plan)
+    assert saved is not None
+    result, binding = saved
+    assert binding != plan.baseline
+    assert result.analysis == replace(initial, checked=plan.limited.checked)
+    assert modules.prior() == saved
+    _ = provider.write_bytes(b"changed again")
+    assert modules.record(clean, recheck=plan) is None
+
+
+def test_a_provider_must_confirm_its_interface_and_resolved_imports(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    provider = tmp_path / "provider"
+    _ = interfaces(modules, provider)
+    plan = edited(modules, provider)
+    clean = limited(plan)
+    report = clean.analysis
+    assert report is not None
+    name = PurePosixPath(provider)
+    other = PurePosixPath(tmp_path / "other")
+    foreign = FrozenOrderedDict(((other, content_digest(b"other")),))
+    mismatch = FrozenOrderedDict(((name, content_digest(b"different")),))
+    added = FrozenOrderedDict(((name, FrozenList((other,))),))
+    rejected = FrozenList((
+        replace(report, interfaces=FrozenOrderedDict()),
+        replace(report, interfaces=mismatch),
+        replace(report, interfaces=report.interfaces | foreign),
+        replace(report, imports=added),
+        replace(report, shared=report.checked),
+    ))
+    for invalid in rejected:
+        failed = replace(clean, analysis=invalid)
+        assert modules.record(failed, recheck=plan) is None
+    altered = replace(plan, selected=report.checked, limited=None)
+    assert modules.record(clean, recheck=altered) is None
+    assert modules.prior() == plan
+
+
+def test_a_changed_or_unavailable_interface_replaces_the_previous_one(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    provider = tmp_path / "provider"
+    other = tmp_path / "other"
+    _ = interfaces(modules, provider, other)
+    plan = edited(modules, provider)
+    assert plan.limited is not None
+    fresh = response(plan)
+    saved = modules.record(fresh, recheck=plan)
+    assert saved is not None
+    result, _ = saved
+    assert result.analysis is not None
+    assert FrozenList(result.analysis.interfaces) == (other,)
+    _ = provider.write_bytes(b"updated")
+    again = modules.prior()
+    assert isinstance(again, Recheck)
+    assert again.limited is None
+
+
+def test_an_interface_cannot_hide_a_change_reaching_it_through_a_cycle(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    alias = tmp_path / "alias"
+    provider = tmp_path / "provider"
+    _ = interfaces(modules, alias)
+    cyclic = edited(modules, alias)
+    assert cyclic.limited is None
+    upstream = edited(modules, provider)
+    assert upstream.limited is None
+    assert upstream.selected == (tmp_path / "consumer", alias, provider)
+
+
+def test_a_separate_edit_is_checked_even_when_every_file_is_reachable(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    provider = tmp_path / "provider"
+    other = tmp_path / "other"
+    analysis = interfaces(modules, provider)
+    _ = other.write_bytes(b"independent")
+    plan = edited(modules, provider)
+    assert plan.selected == analysis.checked
+    assert plan.limited is not None
+    assert plan.limited.checked == (provider, other)
+    fresh = limited(plan)
+    _ = other.write_bytes(b"drift")
+    assert modules.record(fresh, recheck=plan) is None
+    _ = other.write_bytes(b"independent")
+    assert modules.record(fresh, recheck=plan) is not None
+
+
+def test_an_invalid_interface_cannot_be_attached_to_a_proof(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    prior = modules.prior()
+    assert isinstance(prior, tuple)
+    result, _ = prior
+    assert result.analysis is not None
+    invalid = FrozenList((
+        (PurePosixPath(tmp_path / "config"), content_digest(b"config")),
+        (PurePosixPath(tmp_path / "provider"), Digest("unavailable")),
+    ))
+    for item in invalid:
+        evidence = FrozenOrderedDict((item,))
+        broken = replace(result.analysis, interfaces=evidence)
+        assert modules.record(replace(result, analysis=broken)) is None
+    assert modules.prior() == prior
 
 
 def with_library(modules: LocalExternal, library: PurePosixPath) -> None:
@@ -404,6 +558,7 @@ def test_shared_dependencies_and_unobserved_consumers_need_the_whole_check(
     tmp_path: Path,
     modules: LocalExternal,
 ) -> None:
+    _ = interfaces(modules, tmp_path / "provider")
     prior = modules.prior()
     assert prior is not None
     assert not isinstance(prior, Recheck)

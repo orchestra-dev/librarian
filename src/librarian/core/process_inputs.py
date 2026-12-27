@@ -2,6 +2,7 @@ from dataclasses import replace
 from enum import StrEnum, auto
 from json import dumps
 from pathlib import PurePosixPath
+from re import fullmatch
 from typing import assert_never, final
 lazy from collections.abc import Iterator
 
@@ -218,11 +219,25 @@ class FileQueries:
 
 @final
 @record
+class InterfaceMatch:
+    checked: FrozenList[PurePosixPath]
+    interfaces: FrozenOrderedDict[PurePosixPath, Digest]
+
+    def matches(self, current: OrderedMapping[PurePosixPath, Digest]) -> bool:
+        return bool(self.interfaces) and all(
+            current.get(name) == digest
+            for name, digest in self.interfaces.items()
+        )
+
+
+@final
+@record
 class FileAnalysis:
     checked: FrozenList[PurePosixPath]
     imports: FrozenOrderedDict[PurePosixPath, FrozenList[PurePosixPath]]
     shared: FrozenList[PurePosixPath]
     ambient: FrozenList[PurePosixPath]
+    interfaces: FrozenOrderedDict[PurePosixPath, Digest]
 
     def covered(self) -> bool:
         checked = FrozenOrderedSet(self.checked)
@@ -232,6 +247,10 @@ class FileAnalysis:
             and len(FrozenOrderedSet(self.ambient)) == len(self.ambient)
             and all(path not in self.imports for path in self.ambient)
             and all(path in self.imports for path in (*checked, *self.shared))
+            and all(
+                path in self.imports and fullmatch(r"[0-9a-f]{64}", digest)
+                for path, digest in self.interfaces.items()
+            )
             and all(
                 provider in self.imports
                 for providers in self.imports.values()
@@ -253,6 +272,36 @@ class FileAnalysis:
             return FrozenOrderedSet(self.imports)
         return affected
 
+    def limited(
+        self,
+        changes: OrderedSet[PurePosixPath],
+        *,
+        selected: OrderedSequence[PurePosixPath],
+    ) -> InterfaceMatch | None:
+        if len(selected) == len(changes):
+            return None
+        affected = FrozenOrderedSet(selected)
+        if any(name in affected for name in self.shared):
+            return None
+        guards = FrozenOrderedDict(
+            (name, digest)
+            for name, digest in self.interfaces.items()
+            if name in changes
+            and affected.isdisjoint(self.imports.get(name, ()))
+        )
+        if not guards:
+            return None
+        remaining = FrozenOrderedSet(
+            name for name in changes if name not in guards
+        )
+        required = self.affected(remaining) if remaining else remaining
+        checked = FrozenList(
+            path for path in selected if path in guards or path in required
+        )
+        if checked == selected:
+            return None
+        return InterfaceMatch(checked=checked, interfaces=guards)
+
     def fingerprint(self) -> Digest:
         inputs = (
             FrozenList(map(str, self.checked)),
@@ -262,6 +311,9 @@ class FileAnalysis:
             ),
             sorted(map(str, self.shared)),
             FrozenList(map(str, self.ambient)),
+            sorted(
+                (str(name), digest) for name, digest in self.interfaces.items()
+            ),
         )
         return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
@@ -311,9 +363,34 @@ class Recheck:
     invocation: Digest
     baseline: LocalBinding
     selected: FrozenList[PurePosixPath]
+    limited: InterfaceMatch | None
     queries: FileQueries
     analysis: FileAnalysis
     output: str
+
+    def _covers(self, update: FileAnalysis) -> bool:
+        limit = self.limited
+        return update.checked == self.selected or (
+            limit is not None
+            and update.checked == limit.checked
+            and limit.matches(update.interfaces)
+            and all(
+                self.analysis.imports.get(name) == update.imports.get(name)
+                for name in limit.interfaces
+            )
+        )
+
+    def _reported(self, update: FileAnalysis, *, queries: FileQueries) -> bool:
+        selected = FrozenOrderedSet(update.checked)
+        return (
+            FrozenOrderedSet(update.imports) == selected
+            and all(path in selected for path in update.interfaces)
+            and update.ambient == self.analysis.ambient
+            and all(
+                path in queries.files for path in (*selected, *update.ambient)
+            )
+            and not update.shared
+        )
 
     def complete(self, fresh: ExternalResult) -> ExternalResult | None:
         update = fresh.analysis
@@ -321,27 +398,23 @@ class Recheck:
             fresh.invocation != self.invocation
             or not fresh.outcome.reusable()
             or update is None
-        ):
-            return None
-        selected = FrozenOrderedSet(self.selected)
-        if (
-            update.checked != self.selected
-            or FrozenOrderedSet(update.imports) != selected
-            or update.ambient != self.analysis.ambient
-            or any(
-                path not in fresh.queries.files
-                for path in (*selected, *update.ambient)
-            )
-            or update.shared
+            or not self._covers(update)
+            or not self._reported(update, queries=fresh.queries)
         ):
             return None
         combined = self.queries.merged(fresh.queries)
         if combined is None:
             return None
+        retained = FrozenOrderedDict(
+            (name, digest)
+            for name, digest in self.analysis.interfaces.items()
+            if name not in update.imports
+        )
         analysis = replace(
             self.analysis,
-            checked=self.selected,
+            checked=update.checked,
             imports=self.analysis.imports | update.imports,
+            interfaces=retained | update.interfaces,
         )
         result = replace(fresh, queries=combined, analysis=analysis)
         return result if result.covered() else None

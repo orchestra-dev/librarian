@@ -228,25 +228,56 @@ class ExternalCall:
                 return None
         if not changes:
             return result, binding
+        return self._recheck(result, changes=changes, binding=binding)
+
+    def _recheck(
+        self,
+        result: ExternalResult,
+        *,
+        changes: OrderedMapping[PurePosixPath, Digest],
+        binding: LocalBinding,
+    ) -> Recheck | None:
         changed = FrozenOrderedSet(changes)
         analysis = result.analysis
-        if analysis is None or changed - self.subjects:
+        if not changed or analysis is None or changed - self.subjects:
             return None
         affected = analysis.affected(changed)
-        if affected == self.subjects:
+        selected = FrozenList(
+            path for path in self.subjects if path in affected
+        )
+        limited = analysis.limited(changed, selected=selected)
+        if affected == self.subjects and limited is None:
             return None
         return Recheck(
             invocation=self.invocation,
             baseline=binding,
-            selected=FrozenList(
-                path for path in self.subjects if path in affected
-            ),
+            selected=selected,
+            limited=limited,
             queries=replace(
                 result.queries, files=result.queries.files | changes
             ),
             analysis=analysis,
             output=result.output,
         )
+
+    def complete(
+        self,
+        fresh: ExternalResult,
+        *,
+        earlier: ExternalResult,
+        recheck: Recheck,
+    ) -> ExternalResult | None:
+        changes = FrozenOrderedDict(
+            (name, digest)
+            for name, digest in recheck.queries.files.items()
+            if earlier.queries.files.get(name) != digest
+        )
+        expected = self._recheck(
+            earlier, changes=changes, binding=recheck.baseline
+        )
+        if expected != recheck:
+            return None
+        return recheck.complete(fresh)
 
     def local(
         self,
@@ -286,8 +317,10 @@ class LocalExternal:
                 return result
             return None
         match self.store.external():
-            case (_, binding) if binding == recheck.baseline:
-                return recheck.complete(result)
+            case (earlier, binding) if binding == recheck.baseline:
+                return self.call.complete(
+                    result, earlier=earlier, recheck=recheck
+                )
             case _:
                 return None
 
