@@ -6,10 +6,10 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core import units
+from librarian.core import units, verification
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.digests import blob_id
-from librarian.core.keys import GraphChanged, Snapshot
+from librarian.core.keys import AnalysisScope, GraphChanged, Key, Snapshot
 from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.selection import tree_files
 from librarian.core.units import Unit
@@ -17,7 +17,7 @@ from librarian.shell.application import affected
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import CommandGraph, Keys
-from tests import billing_workspace
+from tests import billing_workspace, unit_plans
 from tests.billing_workspace import (
     AMOUNT,
     BODY_EDIT,
@@ -56,6 +56,119 @@ def test_only_a_local_command_can_share_directory_observations(
     second = CommandGraph(policy=IndexPolicy.LOCAL, marker=tmp_path)
     assert first.directories is not None
     assert first.directories is not second.directories
+
+
+def _workspace_plan(keys: Keys, *, check: units.Check) -> verification.Plan:
+    target = verification.Target(
+        unit=Unit(subject=units.Whole(), check=check),
+        scope=verification.ScopeName("."),
+    )
+    requests = FrozenOrderedDict[str, verification.Request]((
+        ("scan", FrozenList((target,))),
+    ))
+    return keys.plan(requests, part=unit_plans.CHECK_PART)
+
+
+def _configured() -> FakeWorktree:
+    return FakeWorktree(
+        ROOT,
+        FILES
+        | FrozenOrderedDict.of({PYPROJECT: "[tool.ruff]\nline-length = 80\n"}),
+    )
+
+
+def _scan(projected: Keys) -> units.Check:
+    return unit_plans.check(
+        projected,
+        units.RuleTool(id=units.RuleId("scan")),
+        reach=units.Local(inputs=units.Projection(digest=Key("source"))),
+    )
+
+
+def test_a_projected_check_has_the_same_plan_and_no_reusable_key() -> None:
+    worktree = _configured()
+    repo = billing_workspace.librarian(worktree)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    projected = Keys.opened(repo, command=command, view=AnalysisScope.PROJECTED)
+    assert isinstance(projected, Keys)
+    assert projected.session.scope is AnalysisScope.PROJECTED
+    assert not projected.session.graph.symbols
+    assert projected.index_plan is None
+    check = _scan(projected)
+    plan = _workspace_plan(projected, check=check)
+    assert not plan.refusals
+    assert not FrozenList(plan.keys())
+    expected = FrozenList(plan.expected())
+    assert len(expected) == 1
+    complete = Keys.opened(repo, command=command)
+    assert isinstance(complete, Keys)
+    assert complete.session.graph.symbols
+    assert plan == _workspace_plan(complete, check=check)
+
+
+def test_projected_snapshots_recheck_tracked_contents() -> None:
+    worktree = _configured()
+    repo = billing_workspace.librarian(worktree)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    projected = Keys.opened(repo, command=command, view=AnalysisScope.PROJECTED)
+    assert isinstance(projected, Keys)
+    check = _scan(projected)
+    plan = _workspace_plan(projected, check=check)
+    current = projected.refreshed()
+    assert isinstance(current, Keys)
+    assert _workspace_plan(current, check=check) == plan
+    billing_workspace.staged(worktree, BODY_EDIT)
+    assert projected.refreshed() == GraphChanged()
+
+
+def test_projected_snapshots_refuse_semantic_and_reusable_units() -> None:
+    worktree = _configured()
+    repo = billing_workspace.librarian(worktree)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    projected = Keys.opened(repo, command=command, view=AnalysisScope.PROJECTED)
+    assert isinstance(projected, Keys)
+    check = _scan(projected)
+    plan = _workspace_plan(projected, check=check)
+    profile = unit_plans.runner_profile()
+    assert _workspace_plan(
+        projected, check=replace(check, reach=units.Interface())
+    ).refusals
+    assert _workspace_plan(
+        projected, check=replace(check, execution=profile)
+    ).refusals
+    assert _workspace_plan(
+        projected, check=replace(check, reach=units.Local())
+    ).refusals
+    assert (
+        _workspace_plan(
+            projected,
+            check=replace(
+                check,
+                reach=units.Local(inputs=units.Projection(digest=Key("other"))),
+            ),
+        )
+        != plan
+    )
+
+
+def test_mandatory_checks_and_nonlocal_runs_require_symbols() -> None:
+    _, repo = billing_workspace.billing()
+    actual = Keys.opened(
+        repo, view=AnalysisScope.PROJECTED, command=CommandGraph()
+    )
+    assert isinstance(actual, Keys)
+    assert actual.session.scope is AnalysisScope.SEMANTIC
+    worktree = FakeWorktree(
+        ROOT, FILES | FrozenOrderedDict.of({PYPROJECT: MANDATORY})
+    )
+    declared = Keys.opened(
+        billing_workspace.librarian(worktree),
+        command=CommandGraph(policy=IndexPolicy.LOCAL),
+        view=AnalysisScope.PROJECTED,
+    )
+    assert isinstance(declared, Keys)
+    assert declared.session.scope is AnalysisScope.SEMANTIC
+    assert declared.session.declarations.always
 
 
 def test_a_command_shares_the_graph_but_rechecks_inputs_and_rebinds_outcomes(

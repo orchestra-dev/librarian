@@ -50,7 +50,7 @@ from librarian.core.collection import (
     PytestDiscovery,
     fixture_config,
 )
-from librarian.core.declarations import Misdeclared
+from librarian.core.declarations import NO_DECLARATIONS, Misdeclared
 from librarian.core.dependencies import (
     dependencies,
     dependency_refused,
@@ -105,6 +105,7 @@ from librarian.core.inventory import (
 )
 from librarian.core.keys import (
     KEY_FORMAT,
+    AnalysisScope,
     GraphChanged,
     IndexBehind,
     Indexed,
@@ -1078,8 +1079,29 @@ class _Workspace:
                 )
 
 
+def _configurations(
+    digests: OrderedMapping[RepoPath, FileDigest],
+    *,
+    reads: ConfigReads,
+) -> ConfigFiles:
+    return ConfigFiles(
+        settings=FrozenOrderedDict(
+            (
+                path,
+                config_settings(reads.value(path), content=digest.content),
+            )
+            for path, digest in digests.items()
+        ),
+        manifests=FrozenOrderedDict(
+            (path, manifest)
+            for path in digests
+            if (manifest := reads.manifest(path)) is not None
+        ),
+    )
+
+
 @final
-class _Snapshots:
+class _CheckoutInputs:
     def __init__(
         self,
         *,
@@ -1100,6 +1122,144 @@ class _Snapshots:
             reads=self.directories,
         )
 
+    def pins(
+        self,
+        digests: OrderedMapping[RepoPath, FileDigest],
+        *,
+        reads: ConfigReads,
+        built: IndexInfo | None,
+        interpreter: InterpreterEvidence,
+    ) -> Pins:
+        return Pins(
+            key_format=KEY_FORMAT,
+            librarian=VERSION,
+            python=python_pin(reads.data(PYTHON_VERSION)),
+            interpreter=self.repo.tree.interpreter()
+            if LOCKFILE in digests and interpreter is InterpreterEvidence.PROBE
+            else None,
+            indexers=built.indexers if built is not None else FrozenList(),
+            index=_indexed(built),
+        )
+
+    def refused(
+        self,
+        snapshot: Snapshot,
+        *,
+        reads: ConfigReads,
+        index: IndexState | None,
+    ) -> KeyingRefused | None:
+        lock = ProjectLock.of(reads.lock, versions=snapshot.lock)
+        local = self._inventory.packages
+        if lag := interpreter_lags(snapshot.pins):
+            return lag
+        if index is not None:
+            wanted = dependencies(lock.sources, installed=local)
+            if issue := dependency_refused(
+                wanted,
+                indexes=index.dependency_indexes(wanted),
+                files=snapshot.files,
+            ):
+                return issue
+        tested = (
+            self.repo.tree.provenance() if LOCKFILE in snapshot.files else ()
+        )
+        return lock.refused(local) or (lock.refused(tested) if tested else None)
+
+    @catching(InstallationError)
+    def projected(
+        self,
+        reads: ConfigReads,
+    ) -> Snapshot | KeyingRefused | None:
+        if read_declarations(reads.value(PYPROJECT_PATH)) != NO_DECLARATIONS:
+            return None
+        if self.repo.collection_error is not None and uses_python(self.tracked):
+            return self.repo.collection_error
+        match self.repo.tree.synced():
+            case EnvironmentFailed() as failed:
+                return failed
+            case _:
+                pass
+        checkout = self.repo.checkout
+        status = checkout.status()
+        if status.tracked != self.tracked:
+            return GraphChanged()
+        match mounted_tree(self.tracked, mounted=()):
+            case InvalidPath() as invalid:
+                return invalid
+            case tree:
+                pass
+        return self._snapshot(tree, reads=reads, status=status)
+
+    def _snapshot(
+        self,
+        tree: FileTree,
+        *,
+        reads: ConfigReads,
+        status: WorktreeStatus,
+    ) -> Snapshot | KeyingRefused:
+        files = FrozenOrderedDict.of(
+            self.repo.checkout.digests(tree, status=status)
+        )
+        settings = config_digests(files)
+        reads.load(settings)
+        configs = _configurations(settings, reads=reads)
+        match package_graph(
+            configs.manifests.values(),
+            tree=tree,
+            python_roots=_fixtures(reads.collection).python_roots,
+        ):
+            case DuplicatePackage() as duplicate:
+                return duplicate
+            case packages:
+                pass
+        snapshot = Snapshot(
+            tree=tree,
+            files=files,
+            scope=AnalysisScope.PROJECTED,
+            graph=Graph.of(
+                symbols=FrozenList(),
+                edges=FrozenList(),
+                packages=packages,
+                configs=Configs.of(configs.settings),
+            ),
+            pins=self.pins(
+                files,
+                reads=reads,
+                built=None,
+                interpreter=InterpreterEvidence.PROBE,
+            ),
+            manifests=configs.manifests,
+            lock=lock_of(reads.lock.sources),
+        )
+        if issue := self.refused(snapshot, reads=reads, index=None):
+            return issue
+        return _discovered(snapshot, collection=reads.collection, reads=reads)
+
+    @cached_property
+    def environment(self) -> Environment:
+        providers = Providers(distributions=self._inventory.providers)
+        return self.repo.graph.environment(
+            providers.listing(),
+            digest=providers.digest(),
+            scan=providers.environment,
+        )
+
+
+@final
+class _Snapshots:
+    def __init__(
+        self,
+        *,
+        repo: _Repository,
+        tracked: OrderedSet[str],
+        directories: DirectoryReads | None = None,
+    ) -> None:
+        self.repo = repo
+        self.tracked = tracked
+        self.inputs = _CheckoutInputs(
+            repo=repo, tracked=tracked, directories=directories
+        )
+
     def keyed(
         self,
         tree: FileTree,
@@ -1115,7 +1275,7 @@ class _Snapshots:
         new_configs = Configs.of(
             configs.settings,
             imports=third_party_paths(rows.third_party),
-            environment=self._environment,
+            environment=self.inputs.environment,
         )
         return Snapshot(
             tree=tree,
@@ -1147,17 +1307,11 @@ class _Snapshots:
         *,
         sources: _Sources,
     ) -> Pins:
-        built = sources.index.state.built
-        return Pins(
-            key_format=KEY_FORMAT,
-            librarian=VERSION,
-            python=python_pin(sources.reads.data(PYTHON_VERSION)),
-            interpreter=self.repo.tree.interpreter()
-            if LOCKFILE in digests
-            and sources.interpreter is InterpreterEvidence.PROBE
-            else None,
-            indexers=built.indexers if built is not None else FrozenList(),
-            index=_indexed(built),
+        return self.inputs.pins(
+            digests,
+            reads=sources.reads,
+            built=sources.index.state.built,
+            interpreter=sources.interpreter,
         )
 
     def refused(
@@ -1171,24 +1325,10 @@ class _Snapshots:
             snapshot, plan=prepared.plan, view=sources.index
         ):
             return problem
-        lock = ProjectLock.of(sources.reads.lock, versions=snapshot.lock)
-        local = self._inventory.packages
-        wanted = dependencies(lock.sources, installed=local)
-        tested = (
-            self.repo.tree.provenance() if LOCKFILE in snapshot.files else ()
-        )
-        return (
-            interpreter_lags(snapshot.pins)
-            or dependency_refused(
-                wanted,
-                indexes=sources.index.state.dependency_indexes(wanted),
-                files=snapshot.files,
-            )
-            or lock.refused(local)
-            or (lock.refused(tested) if tested else None)
-            or sources.changed(
-                snapshot, collection=_fixtures(prepared.collection)
-            )
+        return self.inputs.refused(
+            snapshot, reads=sources.reads, index=sources.index.state
+        ) or sources.changed(
+            snapshot, collection=_fixtures(prepared.collection)
         )
 
     @catching(InstallationError)
@@ -1323,7 +1463,7 @@ class _Snapshots:
                         indexed_sources=_indexed_sources(built),
                     ),
                     configs=configs,
-                    environment=self._environment,
+                    environment=self.inputs.environment,
                 )
 
     def matches(self, snapshot: Snapshot, *, sources: _Sources) -> bool:
@@ -1335,7 +1475,7 @@ class _Snapshots:
             == FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             )
-            and snapshot.graph.configs.environment == self._environment
+            and snapshot.graph.configs.environment == self.inputs.environment
             and snapshot.lock == lock_of(sources.reads.lock.sources)
         )
 
@@ -1413,29 +1553,7 @@ class _Snapshots:
             digests,
             contents=contents,
         )
-        return ConfigFiles(
-            settings=FrozenOrderedDict(
-                (
-                    path,
-                    config_settings(reads.value(path), content=digest.content),
-                )
-                for path, digest in digests.items()
-            ),
-            manifests=FrozenOrderedDict(
-                (path, manifest)
-                for path in digests
-                if (manifest := reads.manifest(path)) is not None
-            ),
-        )
-
-    @cached_property
-    def _environment(self) -> Environment:
-        providers = Providers(distributions=self._inventory.providers)
-        return self.repo.graph.environment(
-            providers.listing(),
-            digest=providers.digest(),
-            scan=providers.environment,
-        )
+        return _configurations(digests, reads=reads)
 
 
 @final
@@ -1977,6 +2095,17 @@ class Librarian(_Repository):
             ),
             inventory=observed,
         )
+
+    def projected(
+        self,
+        *,
+        directories: DirectoryReads | None,
+    ) -> Snapshot | KeyingRefused | None:
+        reads = self._workspace.config_reads()
+        inputs = _CheckoutInputs(
+            repo=self, tracked=reads.tracked, directories=directories
+        )
+        return _validated(inputs.projected(reads))
 
     @contextmanager
     def verification(

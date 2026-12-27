@@ -220,6 +220,11 @@ class Unlocked:
         return f"{installed} but the lock pins {', '.join(self.locked)}"
 
 
+class AnalysisScope(StrEnum):
+    SEMANTIC = auto()
+    PROJECTED = auto()
+
+
 @final
 @record
 class Snapshot:
@@ -237,6 +242,7 @@ class Snapshot:
     collection: PytestDiscovery = DEFAULT_DISCOVERY
     uncertain_imports: UncertainImports = FrozenOrderedDict()
     name_edges: FrozenOrderedSet[Edge] = FrozenOrderedSet[Edge]()
+    scope: AnalysisScope = AnalysisScope.SEMANTIC
 
     @property
     def project_files(self) -> OrderedMapping[RepoPath, FileDigest]:

@@ -38,6 +38,7 @@ from librarian.core.holds import (
     versioned_reads,
 )
 from librarian.core.indexers import expected_index_input
+from librarian.core.keys import AnalysisScope
 from librarian.core.probes import (
     LOCK_NAMES,
     ImportProbes,
@@ -472,12 +473,26 @@ def _probes(
             )
 
 
+def _projected(unit: Unit) -> bool:
+    check = unit.check
+    return (
+        isinstance(unit.subject, Whole | InPart)
+        and isinstance(check.reach, Local)
+        and isinstance(check.reach.inputs, Projection)
+        and isinstance(check.rule, RuleTool)
+        and check.execution is None
+        and all(isinstance(item.of, Exactly | Under) for item in check.config)
+    )
+
+
 def unit_reads(
     unit: Unit,
     *,
     reach: Reach,
 ) -> FrozenList[Read | Lookup] | Unreached:
     snapshot = reach.snapshot
+    if snapshot.scope is AnalysisScope.PROJECTED and not _projected(unit):
+        return Unsupported(reach=unit.check.reach, subject=unit.subject)
     match _reached(unit, reach=reach):
         case Unsupported() | Untracked() | NotADirectory() as unreached:
             return unreached

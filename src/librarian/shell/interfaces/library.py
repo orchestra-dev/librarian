@@ -52,11 +52,17 @@ from librarian.core.explanations import (
 from librarian.core.graph import test_candidates
 from librarian.core.hermetic import TRACKED_PROCESS, InstallationScope
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
-from librarian.core.keys import Snapshot
+from librarian.core.keys import AnalysisScope, GraphChanged, Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Observed
 from librarian.core.reaches import ReadAnalysis
-from librarian.core.resync import IndexPolicy, Since, resync_paths
+from librarian.core.resync import (
+    IndexPolicy,
+    Since,
+    Synced,
+    SyncedFilePath,
+    resync_paths,
+)
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
 from librarian.shell.application import (
@@ -91,7 +97,6 @@ lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.recordings import Recording
-lazy from librarian.core.resync import Synced
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import File, RepoPath, Untracked
 lazy from librarian.core.units import (
@@ -429,7 +434,7 @@ class Keys(VerificationPlans):
         environment: EnvironmentVariables | None = None,
         open_application: Opener = Librarian.at,
         command: CommandGraph | None = None,
-        view: HistoricalView | None = None,
+        view: HistoricalView | AnalysisScope | None = None,
     ) -> Keys | KeyingRefused | None:
         match open_application(repo, environment=_environment(environment)):
             case None:
@@ -443,17 +448,67 @@ class Keys(VerificationPlans):
         application: Application,
         *,
         command: CommandGraph | None = None,
-        view: HistoricalView | None = None,
+        view: HistoricalView | AnalysisScope | None = None,
     ) -> Keys | KeyingRefused:
+        match view:
+            case AnalysisScope.PROJECTED:
+                result = cls._projected(application, command=command)
+                if result is not None:
+                    return result
+                history = None
+            case AnalysisScope.SEMANTIC:
+                history = None
+            case history:
+                pass
         return cls._prepared(
-            application, previous=None, view=view, command=command
+            application, previous=None, view=history, command=command
         )
+
+    @classmethod
+    def _projected(
+        cls,
+        application: Application,
+        *,
+        command: CommandGraph | None,
+    ) -> Keys | KeyingRefused | None:
+        match application, command:
+            case Librarian(), CommandGraph(policy=IndexPolicy.LOCAL):
+                pass
+            case _:
+                return None
+        match application.projected(directories=command.directories):
+            case Snapshot() as snapshot:
+                return cls(
+                    application=application,
+                    command=command,
+                    session=snapshot,
+                    synced=Synced(
+                        index=None,
+                        files=FrozenOrderedDict(
+                            (SyncedFilePath(str(path)), entry.content)
+                            for path, entry in snapshot.files.items()
+                        ),
+                    ),
+                )
+            case failed:
+                return failed
 
     def refreshed(
         self,
         *,
         view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused:
+        if self.session.scope is AnalysisScope.PROJECTED:
+            if view is not None:
+                return GraphChanged()
+            result = self._projected(self.application, command=self.command)
+            match result:
+                case None:
+                    return GraphChanged()
+                case Keys() if result.session.files != self.session.files:
+                    return GraphChanged()
+                case _:
+                    return result
         return self._prepared(
             self.application, previous=self, view=view, command=self.command
         )
