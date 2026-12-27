@@ -1,10 +1,10 @@
+from dataclasses import replace
 from functools import cache
 from json import dumps
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
 from typing import assert_never, final
 lazy from collections.abc import Callable, Iterator
-lazy from pathlib import PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import Steps, do
@@ -14,7 +14,11 @@ from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import chunks_digest, content_digest, source_chunks
-from librarian.core.process_inputs import ExternalResult, invocation_digest
+from librarian.core.process_inputs import (
+    ExternalResult,
+    Recheck,
+    invocation_digest,
+)
 from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
@@ -77,22 +81,36 @@ def _mode(path: Path) -> int | None:
             raise result.error
 
 
+def _controlled(name: PurePosixPath, *, roots: OrderedSet[Path]) -> Path:
+    if ".." in name.parts or not any(
+        name.is_relative_to(root) for root in roots
+    ):
+        raise ValueError(name)
+    return Path(name)
+
+
 def _answer(
     name: PurePosixPath,
     *,
     queries: FileQueries,
     directory: Callable[[Path], bool],
-) -> bool:
-    path = Path(name)
+    roots: OrderedSet[Path],
+) -> Digest | None:
+    path = _controlled(name, roots=roots)
     if name in queries.directories:
-        return directory(path)
+        if not directory(path):
+            raise NotADirectoryError(path)
+        return None
     mode = _mode(path) if directory(path.parent) else None
     if name not in queries.files:
-        return mode is None
+        if mode is not None:
+            raise FileExistsError(path)
+        return None
     if mode is None or not S_ISREG(mode):
-        return False
+        raise OSError(path)
     data = raised(FILE_BYTES(path))
-    return content_digest(data) == queries.files.get(name)
+    digest = content_digest(data)
+    return digest if digest != queries.files.get(name) else None
 
 
 @catching(OSError, ValueError, RuntimeError)
@@ -100,7 +118,7 @@ def _observed(
     queries: FileQueries,
     *,
     roots: OrderedSet[Path],
-) -> bool:
+) -> FrozenOrderedDict[PurePosixPath, Digest]:
     @cache
     def directory(path: Path) -> bool:
         if path.parent != path and not directory(path.parent):
@@ -112,12 +130,18 @@ def _observed(
             raise NotADirectoryError(path)
         return True
 
-    return all(
-        ".." not in path.parts
-        and any(path.is_relative_to(root) for root in roots)
-        and _answer(path, queries=queries, directory=directory)
-        for path in queries.paths()
-    ) and raised(_listings(queries) > run)
+    def changed() -> Iterator[tuple[PurePosixPath, Digest]]:
+        for name in queries.paths():
+            digest = _answer(
+                name, queries=queries, directory=directory, roots=roots
+            )
+            if digest is not None:
+                yield name, digest
+
+    changes = FrozenOrderedDict(changed())
+    if not raised(_listings(queries) > run):
+        raise ValueError(queries.directories)
+    return changes
 
 
 def _tree(source: InputTree) -> bytes:
@@ -163,17 +187,65 @@ class ExternalCall:
     invocation: Digest
     roots: FrozenOrderedSet[Path]
     required: FrozenOrderedSet[Path]
+    subjects: FrozenOrderedSet[PurePosixPath]
 
     def confirmed(self, queries: FileQueries) -> bool:
-        return all(
-            path in queries.files for path in self.required
-        ) and _observed(queries, roots=self.roots) == Ok(True)
+        if any(path not in queries.files for path in self.required):
+            return False
+        match _observed(queries, roots=self.roots):
+            case Ok(changes):
+                return not changes
+            case _:
+                return False
 
-    def matches(self, result: ExternalResult) -> bool:
+    def _compatible(self, result: ExternalResult) -> bool:
         return (
             result.invocation == self.invocation
             and result.covered()
-            and self.confirmed(result.queries)
+            and (
+                result.analysis is None
+                or FrozenOrderedSet(result.analysis.imports) == self.subjects
+            )
+        )
+
+    def matches(self, result: ExternalResult) -> bool:
+        return self._compatible(result) and self.confirmed(result.queries)
+
+    def plan(
+        self,
+        result: ExternalResult,
+        *,
+        binding: LocalBinding,
+    ) -> tuple[ExternalResult, LocalBinding] | Recheck | None:
+        if not self._compatible(result) or any(
+            path not in result.queries.files for path in self.required
+        ):
+            return None
+        match _observed(result.queries, roots=self.roots):
+            case Ok(changes):
+                pass
+            case _:
+                return None
+        if not changes:
+            return result, binding
+        changed = FrozenOrderedSet(changes)
+        analysis = result.analysis
+        if analysis is None or changed - self.subjects:
+            return None
+        affected = analysis.affected(changed)
+        if affected == self.subjects:
+            return None
+        return Recheck(
+            invocation=self.invocation,
+            baseline=binding,
+            selected=FrozenList(
+                path for path in self.subjects if path in affected
+            ),
+            queries=replace(
+                result.queries, files=result.queries.files | changes
+            ),
+            analysis=analysis,
+            output=result.output,
         )
 
     def local(
@@ -194,19 +266,43 @@ class LocalExternal:
     call: ExternalCall
     store: ProcessStore
 
-    def prior(self) -> tuple[ExternalResult, LocalBinding] | None:
+    def prior(self) -> tuple[ExternalResult, LocalBinding] | Recheck | None:
         match self.store.external():
-            case (result, binding) if self.call.matches(result):
-                return result, binding
+            case (result, binding):
+                return self.call.plan(result, binding=binding)
             case _:
                 return None
 
-    def record(self, result: ExternalResult) -> LocalBinding | None:
-        if not self.call.matches(result):
+    def _complete(
+        self,
+        result: ExternalResult,
+        *,
+        recheck: Recheck | None,
+    ) -> ExternalResult | None:
+        if recheck is None:
+            if result.analysis is None or result.analysis.checked == FrozenList(
+                self.call.subjects
+            ):
+                return result
             return None
-        match self.store.save(FrozenList((result,))):
-            case Ok(binding):
-                return binding
+        match self.store.external():
+            case (_, binding) if binding == recheck.baseline:
+                return recheck.complete(result)
+            case _:
+                return None
+
+    def record(
+        self,
+        result: ExternalResult,
+        *,
+        recheck: Recheck | None = None,
+    ) -> tuple[ExternalResult, LocalBinding] | None:
+        complete = self._complete(result, recheck=recheck)
+        if complete is None or not self.call.matches(complete):
+            return None
+        match self.store.save(FrozenList((complete,))):
+            case Ok(binding) if binding is not None:
+                return complete, binding
             case _:
                 return None
 
@@ -220,6 +316,7 @@ class ExternalAdapter:
     sources: FrozenList[Path | InputTree]
     roots: FrozenOrderedSet[Path]
     required: FrozenOrderedSet[Path]
+    subjects: FrozenOrderedSet[PurePosixPath] = FrozenOrderedSet()
 
     @catching(OSError, ValueError, RuntimeError)
     def call(
@@ -238,6 +335,7 @@ class ExternalAdapter:
         if (
             not self.roots
             or not self.required
+            or any(path not in self.required for path in self.subjects)
             or any(
                 not path.is_absolute() or ".." in path.parts
                 for path in self.roots
@@ -251,9 +349,11 @@ class ExternalAdapter:
             chunks_digest(_runtime(self.sources, reads=reads)),
             FrozenList(map(str, self.roots)),
             FrozenList(map(str, self.required)),
+            FrozenList(map(str, self.subjects)),
         )
         return ExternalCall(
             invocation=content_digest(dumps(inputs).encode()),
             roots=self.roots,
             required=self.required,
+            subjects=self.subjects,
         )

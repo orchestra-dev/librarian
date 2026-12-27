@@ -1,3 +1,4 @@
+from dataclasses import replace
 from enum import StrEnum, auto
 from json import dumps
 from pathlib import PurePosixPath
@@ -6,8 +7,9 @@ lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
+from librarian.core.closures import connected
 from librarian.core.digests import (
     Digest,
     FileDigest,
@@ -15,6 +17,8 @@ from librarian.core.digests import (
     content_digest,
     source_chunks,
 )
+from librarian.core.grouping import group
+lazy from librarian.core.verification import LocalBinding
 
 
 @final
@@ -171,6 +175,36 @@ class FileQueries:
         yield from self.directories
         yield from self.missing
 
+    def covered(self) -> bool:
+        paths = FrozenList(self.paths())
+        return bool(self.files) and len(FrozenOrderedSet(paths)) == len(paths)
+
+    def merged(self, fresh: FileQueries) -> FileQueries | None:
+        if not fresh.covered() or any(
+            path in self.files and self.files.get(path) != digest
+            for path, digest in fresh.files.items()
+        ):
+            return None
+        listings = FrozenOrderedDict(
+            (path, digest)
+            for path, digest in fresh.directories.items()
+            if digest is not None or path not in self.directories
+        )
+        if any(
+            old != digest
+            for path, digest in listings.items()
+            if (old := self.directories.get(path)) is not None
+        ):
+            return None
+        prior = FrozenOrderedSet(self.missing)
+        added = (path for path in fresh.missing if path not in prior)
+        combined = FileQueries(
+            files=self.files | fresh.files,
+            directories=self.directories | listings,
+            missing=FrozenList((*self.missing, *added)),
+        )
+        return combined if combined.covered() else None
+
     def fingerprint(self) -> Digest:
         inputs = (
             sorted((str(name), data) for name, data in self.files.items()),
@@ -184,18 +218,73 @@ class FileQueries:
 
 @final
 @record
+class FileAnalysis:
+    checked: FrozenList[PurePosixPath]
+    imports: FrozenOrderedDict[PurePosixPath, FrozenList[PurePosixPath]]
+    shared: FrozenList[PurePosixPath]
+
+    def covered(self) -> bool:
+        checked = FrozenOrderedSet(self.checked)
+        return (
+            bool(checked)
+            and len(checked) == len(self.checked)
+            and all(path in self.imports for path in (*checked, *self.shared))
+            and all(
+                provider in self.imports
+                for providers in self.imports.values()
+                for provider in providers
+            )
+        )
+
+    def affected(
+        self,
+        changes: OrderedSet[PurePosixPath],
+    ) -> OrderedSet[PurePosixPath]:
+        consumers = group(
+            (provider, subject)
+            for subject, providers in self.imports.items()
+            for provider in providers
+        )
+        affected = connected(changes, edges=consumers)
+        if any(path in affected for path in self.shared):
+            return FrozenOrderedSet(self.imports)
+        return affected
+
+    def fingerprint(self) -> Digest:
+        inputs = (
+            FrozenList(map(str, self.checked)),
+            sorted(
+                (str(path), sorted(map(str, providers)))
+                for path, providers in self.imports.items()
+            ),
+            sorted(map(str, self.shared)),
+        )
+        return content_digest(dumps(inputs, separators=(",", ":")).encode())
+
+
+@final
+@record
 class ExternalResult:
     invocation: Digest
     queries: FileQueries
     outcome: CallOutcome
     output: str
+    analysis: FileAnalysis | None = None
 
     def covered(self) -> bool:
-        paths = FrozenList(self.queries.paths())
         return (
             self.outcome.reusable()
-            and bool(self.queries.files)
-            and len(FrozenOrderedSet(paths)) == len(paths)
+            and self.queries.covered()
+            and (
+                self.analysis is None
+                or (
+                    self.analysis.covered()
+                    and all(
+                        path in self.queries.files
+                        for path in self.analysis.imports
+                    )
+                )
+            )
         )
 
     def fingerprint(self) -> Digest:
@@ -204,8 +293,47 @@ class ExternalResult:
             self.queries.fingerprint(),
             self.outcome,
             self.output,
+            self.analysis.fingerprint() if self.analysis is not None else None,
         )
         return content_digest(dumps(inputs, separators=(",", ":")).encode())
+
+
+@final
+@record
+class Recheck:
+    invocation: Digest
+    baseline: LocalBinding
+    selected: FrozenList[PurePosixPath]
+    queries: FileQueries
+    analysis: FileAnalysis
+    output: str
+
+    def complete(self, fresh: ExternalResult) -> ExternalResult | None:
+        update = fresh.analysis
+        if (
+            fresh.invocation != self.invocation
+            or not fresh.outcome.reusable()
+            or update is None
+        ):
+            return None
+        selected = FrozenOrderedSet(self.selected)
+        if (
+            update.checked != self.selected
+            or FrozenOrderedSet(update.imports) != selected
+            or any(path not in fresh.queries.files for path in selected)
+            or update.shared
+        ):
+            return None
+        combined = self.queries.merged(fresh.queries)
+        if combined is None:
+            return None
+        analysis = FileAnalysis(
+            checked=self.selected,
+            imports=self.analysis.imports | update.imports,
+            shared=self.analysis.shared,
+        )
+        result = replace(fresh, queries=combined, analysis=analysis)
+        return result if result.covered() else None
 
 
 type ExecutionEvidence = ProcessEvidence | Evaluated | ExternalResult
