@@ -222,12 +222,15 @@ class FileAnalysis:
     checked: FrozenList[PurePosixPath]
     imports: FrozenOrderedDict[PurePosixPath, FrozenList[PurePosixPath]]
     shared: FrozenList[PurePosixPath]
+    ambient: FrozenList[PurePosixPath]
 
     def covered(self) -> bool:
         checked = FrozenOrderedSet(self.checked)
         return (
             bool(checked)
             and len(checked) == len(self.checked)
+            and len(FrozenOrderedSet(self.ambient)) == len(self.ambient)
+            and all(path not in self.imports for path in self.ambient)
             and all(path in self.imports for path in (*checked, *self.shared))
             and all(
                 provider in self.imports
@@ -258,6 +261,7 @@ class FileAnalysis:
                 for path, providers in self.imports.items()
             ),
             sorted(map(str, self.shared)),
+            FrozenList(map(str, self.ambient)),
         )
         return content_digest(dumps(inputs, separators=(",", ":")).encode())
 
@@ -281,7 +285,10 @@ class ExternalResult:
                     self.analysis.covered()
                     and all(
                         path in self.queries.files
-                        for path in self.analysis.imports
+                        for path in (
+                            *self.analysis.imports,
+                            *self.analysis.ambient,
+                        )
                     )
                 )
             )
@@ -320,17 +327,21 @@ class Recheck:
         if (
             update.checked != self.selected
             or FrozenOrderedSet(update.imports) != selected
-            or any(path not in fresh.queries.files for path in selected)
+            or update.ambient != self.analysis.ambient
+            or any(
+                path not in fresh.queries.files
+                for path in (*selected, *update.ambient)
+            )
             or update.shared
         ):
             return None
         combined = self.queries.merged(fresh.queries)
         if combined is None:
             return None
-        analysis = FileAnalysis(
+        analysis = replace(
+            self.analysis,
             checked=self.selected,
             imports=self.analysis.imports | update.imports,
-            shared=self.analysis.shared,
         )
         result = replace(fresh, queries=combined, analysis=analysis)
         return result if result.covered() else None

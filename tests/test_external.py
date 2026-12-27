@@ -193,6 +193,7 @@ def modules(tmp_path: Path, clean: ExternalResult) -> LocalExternal:
             (other, FrozenList()),
         )),
         shared=FrozenList(),
+        ambient=FrozenList(),
     )
     adapter = ExternalAdapter(
         command=FrozenList(("compiler", str(root))),
@@ -244,6 +245,7 @@ def response(plan: Recheck) -> ExternalResult:
             if name in plan.selected
         ),
         shared=FrozenList(),
+        ambient=plan.analysis.ambient,
     )
     queries = FileQueries(
         files=inputs, directories=FrozenOrderedDict(), missing=FrozenList()
@@ -255,6 +257,42 @@ def response(plan: Recheck) -> ExternalResult:
         outcome=CallOutcome.CLEAN,
         output="",
     )
+
+
+def with_library(modules: LocalExternal, library: PurePosixPath) -> None:
+    prior = modules.prior()
+    assert isinstance(prior, tuple)
+    result, original = prior
+    assert result.analysis is not None
+    project = replace(result.analysis, ambient=FrozenList((library,)))
+    stored = modules.record(replace(result, analysis=project))
+    assert stored is not None
+    _, current = stored
+    assert current != original
+
+
+def test_a_recheck_needs_the_same_observed_global_declarations(
+    tmp_path: Path,
+    modules: LocalExternal,
+) -> None:
+    module = tmp_path / "src/entry"
+    library = PurePosixPath(module)
+    with_library(modules, library)
+    plan = edited(modules, tmp_path / "other")
+    fresh = response(plan)
+    assert modules.record(fresh, recheck=plan) is None
+    inputs = fresh.queries.files | FrozenOrderedDict((
+        (library, content_digest(b"entry")),
+    ))
+    reads = replace(fresh.queries, files=inputs)
+    complete = replace(fresh, queries=reads)
+    assert complete.analysis is not None
+    missing = replace(complete.analysis, ambient=FrozenList())
+    invalid = replace(complete, analysis=missing)
+    assert modules.record(invalid, recheck=plan) is None
+    assert modules.record(complete, recheck=plan) is not None
+    _ = module.write_bytes(b"new declarations")
+    assert modules.prior() is None
 
 
 def test_rechecks_follow_reexports_and_cycles_in_plan_order(
