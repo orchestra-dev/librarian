@@ -111,12 +111,16 @@ def test_an_incremental_update_checks_columns_against_the_new_source() -> None:
         )
         is None
     )
-    assert refreshed_index(
+    updated = refreshed_index(
         original,
         output=position_index.column_index(15),
         files=files,
         taken=taken,
-    ) == position_index.column_index(15)
+    )
+    assert updated is not None
+    assert updated.data == position_index.column_index(15)
+    (parsed,) = updated.decoded
+    assert parsed.document.relative_path == PROBE
 
 
 def test_both_ends_of_an_implicit_constructor_call_use_byte_columns() -> None:

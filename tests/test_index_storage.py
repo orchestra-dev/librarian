@@ -230,7 +230,7 @@ def test_a_build_records_the_sources_taken_before_it_ran(
     _ = (root / "billing.py").write_text(BILLING, encoding="utf-8")
     _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
     _ = (root / "Cargo.toml").write_bytes(b"[workspace]")
-    meta = files.build(
+    view = files.build(
         root,
         plan=index_builds.plan("index"),
         indexer=EditingIndex(source=root / "billing.py"),
@@ -238,6 +238,7 @@ def test_a_build_records_the_sources_taken_before_it_ran(
             index_builds.taken, root, "billing.py", "unindexed.py", "Cargo.toml"
         ),
     )
+    meta = index_builds.outcome(view)
     assert isinstance(meta, IndexMeta)
     expected = index_meta(
         "abc",
@@ -502,12 +503,13 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
         assert _built(tmp_path, root, chosen, starter) == rust
         return
     files = index_builds.files(tmp_path)
-    build = files.build(
+    view = files.build(
         root,
         plan=chosen,
         indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
+    build = index_builds.outcome(view)
     assert isinstance(
         build,
         FailedBuild,
@@ -553,7 +555,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
             ),
         )),
     )
-    meta = files.build(
+    view = files.build(
         root,
         plan=index_builds.plan(
             "first {project} --output {output}",
@@ -563,6 +565,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
         indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
+    meta = index_builds.outcome(view)
     assert meta is not None
     assert files.built() == meta
     assert index_builds.published(files).read_bytes() == ONE + TWO
@@ -688,12 +691,13 @@ def test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool(
 ) -> None:
     files = index_builds.files(tmp_path)
     starter = index_builds.starter(tmp_path)
-    built = files.build(
+    view = files.build(
         index_builds.project(tmp_path),
         plan=index_builds.plan(setup=("setup",)),
         indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
+    built = index_builds.outcome(view)
     assert built == files.built()
     assert built is not None
     assert not starter.journal.exists()
@@ -719,12 +723,13 @@ def _failing_indexer(tmp_path: Path) -> ProcessIndexer:
 
 def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
     files = index_builds.files(tmp_path)
-    failed = files.build(
+    view = files.build(
         index_builds.project(tmp_path),
         plan=index_builds.plan("false"),
         indexer=_failing_indexer(tmp_path),
         snapshot=index_builds.no_sources,
     )
+    failed = index_builds.outcome(view)
     assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
     assert files.last_build() == failed
     assert files.built() is None
@@ -735,12 +740,13 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
 ) -> None:
     files = index_builds.files(tmp_path)
     _ = index_builds.publish(files, ONE)
-    failed = files.build(
+    view = files.build(
         index_builds.project(tmp_path),
         plan=index_builds.plan("index --output {output}"),
         indexer=_failing_indexer(tmp_path),
         snapshot=index_builds.no_sources,
     )
+    failed = index_builds.outcome(view)
     assert isinstance(failed, FailedBuild)
     assert index_builds.published(files).read_bytes() == ONE
     assert sorted(files.store.path.parent.iterdir()) == sorted((
@@ -769,12 +775,13 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
             ),
         )),
     )
-    meta = files.build(
+    view = files.build(
         root,
         plan=index_builds.plan("index --output {output}"),
         indexer=_indexer(tmp_path, starter),
         snapshot=index_builds.no_sources,
     )
+    meta = index_builds.outcome(view)
     assert files.last_build() == meta == files.built()
     assert files.store.catalog().failed is None
 

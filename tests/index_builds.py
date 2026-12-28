@@ -11,6 +11,7 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest
 from librarian.core.indexers import (
+    Build,
     BuildSources,
     IndexPlan,
     PythonEnvironment,
@@ -27,6 +28,8 @@ from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
+    IndexView,
+    Published,
 )
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
@@ -171,7 +174,7 @@ def published(files: IndexFiles) -> Path:
     return files.store.directory / f"{analysis.entry.generation}.scip"
 
 
-def publish(files: IndexFiles, data: bytes) -> IndexManifest:
+def publication(files: IndexFiles, data: bytes) -> Published:
     meta = index_meta(
         "abc",
         commands=FrozenList(),
@@ -189,6 +192,18 @@ def publish(files: IndexFiles, data: bytes) -> IndexManifest:
         meta=meta,
         dependencies=FrozenList(),
     )
+
+
+def publish(files: IndexFiles, data: bytes) -> IndexManifest:
+    _ = publication(files, data)
+    manifest = files.built()
+    assert manifest is not None
+    return manifest
+
+
+def outcome(view: IndexView | None) -> Build | None:
+    assert view is not None
+    return view.state.last
 
 
 def at_commit(root: Path, *path_names: str, commit: str) -> BuildSources:
@@ -279,11 +294,12 @@ def shop_build(
         if chosen.commands == PYTHON_SHOP.commands
         else ("item.py", "use.py", "ui.ts")
     )
-    result = files.build(
+    view = files.build(
         root,
         indexer=indexer,
         plan=chosen,
         snapshot=partial(at_commit, root, *paths, commit=commit),
     )
+    result = outcome(view)
     assert isinstance(result, IndexMeta)
     return result

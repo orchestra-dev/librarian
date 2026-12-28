@@ -717,6 +717,6 @@ class FakeIndex:
         *,
         snapshot: Callable[[], BuildSources],
         **_options: object,
-    ) -> Build | None:
+    ) -> FakeView:
         self.log.add("build", root, snapshot())
-        return self.last_build()
+        return self.view()

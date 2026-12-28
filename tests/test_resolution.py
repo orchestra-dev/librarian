@@ -1,4 +1,5 @@
 from dataclasses import replace
+from functools import partial
 from typing import Final
 lazy from pathlib import Path
 
@@ -17,7 +18,9 @@ from librarian.shell.infrastructure.index.store import (
 )
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.resolution_nodes import GRAPH
+from tests import index_builds
 from tests.calls import CallLog, call
+from tests.indexer import DISCOUNTED, RecordedIndex
 from tests.scip_fixtures import field_bytes, index, symbol_info
 from tests.support import entry, sample, symbol
 from tests.test_scip_edges import (
@@ -252,9 +255,7 @@ def test_a_new_provider_still_reaches_a_caller_with_an_edited_body(
     assert FrozenList(updated.recomputed) == ("a.py::f",)
 
 
-def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
-    tmp_path: Path,
-) -> None:
+def _mixed_documents() -> bytes:
     rust = document(
         "lib.rs",
         occurrence(CRATE + "Priced#price().", 1, 7, 12, DEFINITION),
@@ -265,7 +266,79 @@ def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
         occurrence("local 0", 0, 13, 14, DEFINITION),
         occurrence("local 0", 1, 22, 23),
     )
-    data = index(rust, script)
+    return index(rust, script)
+
+
+def test_a_fresh_build_resolves_from_the_parsed_inputs(
+    tmp_path: Path,
+) -> None:
+    root = index_builds.project(tmp_path)
+    inputs = FrozenOrderedDict((
+        ("a.py", SOURCE),
+        ("b.py", BASE_SOURCE),
+        ("lib.rs", RUST),
+        ("main.ts", sample("data/web/family.ts").encode()),
+    ))
+    for path, data in inputs.items():
+        _ = (root / path).write_bytes(data)
+    built = index_builds.files(tmp_path).build(
+        root,
+        plan=index_builds.plan("index"),
+        indexer=RecordedIndex(
+            data=index(CALLER, PROVIDER) + _mixed_documents()
+        ),
+        snapshot=partial(index_builds.taken, root, *inputs),
+    )
+    assert built is not None
+    fresh = built.load()
+    reopened = index_builds.files(tmp_path).view()
+    assert built.state == reopened.state
+    assert isinstance(fresh, IndexDocuments)
+    log = CallLog()
+    observed = partial(_observed, fresh, log=log)
+    with connect(tmp_path / "graph.db") as db:
+        store = SQLiteHistory(db=db)
+        current = index_for(store, "new", contents=observed, previous=None)
+        persisted = index_for(
+            store, "saved", contents=reopened.load, previous=None
+        )
+    assert current.index == persisted.index
+    assert current.id == persisted.id
+    assert current.index.files.keys() == inputs.keys()
+    assert observed().contents() == reopened.contents()
+    assert not log.calls
+
+
+def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
+    root = index_builds.project(tmp_path)
+    index_builds.shop(root)
+    files = index_builds.files(tmp_path)
+    indexer = index_builds.ShopIndex()
+    _ = index_builds.shop_build(
+        root, files=files, indexer=indexer, chosen=index_builds.PYTHON_SHOP
+    )
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    updated = files.build(
+        root,
+        indexer=indexer,
+        plan=index_builds.PYTHON_SHOP,
+        snapshot=partial(index_builds.taken, root, "item.py", "use.py"),
+    )
+    assert updated is not None
+    fresh = updated.load()
+    assert isinstance(fresh, IndexDocuments)
+    log = CallLog()
+    assert _observed(fresh, log=log).contents() == files.view().contents()
+    assert log.calls == FrozenList((
+        call("document", "use.py"),
+        call("snapshot", "use.py"),
+    ))
+
+
+def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
+    tmp_path: Path,
+) -> None:
+    data = _mixed_documents()
     source = sample("data/web/family.ts").encode()
     before = _source(data, ("lib.rs", RUST), ("main.ts", source))
     after = _source(

@@ -266,7 +266,7 @@ class _Inputs:
                     version.mounted(decoded)
                     if (version := self.versions.get(path)) is not None
                     else None,
-                    snapshot=source.stored(pair.snapshot).snapshot
+                    snapshot=source.snapshot(pair.snapshot)
                     if pair.snapshot is not None
                     else None,
                 ),
@@ -773,7 +773,7 @@ def analyze(
         analysis = resolved.analysis(source, store=store)
         kept = retained - resolved.files.keys()
     revised = FrozenOrderedDict(
-        (path, FrozenList(source.stored(digest).definitions()))
+        (path, source.definitions(digest))
         for path, key in changed.items()
         if path in kept and (digest := key.snapshot) is not None
     )

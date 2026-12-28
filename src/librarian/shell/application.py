@@ -11,7 +11,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
-from std.result import Err, Ok, catching
+from std.result import Err, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
 
@@ -575,7 +575,7 @@ class Index(Protocol):
         plan: IndexPlan,
         indexer: Indexer,
         snapshot: Callable[[], BuildSources],
-    ) -> Build | None: ...
+    ) -> IndexView | None: ...
 
 
 class Tree(Protocol):
@@ -683,9 +683,9 @@ def _unindexed(
     snapshot: Snapshot,
     *,
     plan: IndexPlan,
-    view: IndexView,
+    index: IndexState,
 ) -> NoIndex | IndexerMissing | IndexBehind | None:
-    built = view.state.built
+    built = index.built
     if built is not None and (
         not compatible_index(built)
         or built.indexers != snapshot.pins.indexers
@@ -695,7 +695,7 @@ def _unindexed(
     return unindexed(
         snapshot.pins.index,
         planned=plan.commands,
-        last=view.state.last,
+        last=index.last,
     ) or (
         index_behind(built, files=snapshot.files) if built is not None else None
     )
@@ -720,6 +720,22 @@ type WorkspaceRead[T] = T | InvalidPath | EnvironmentFailed
 class DependencyCheck(Enum):
     BEFORE_BUILD = "before_build"
     AT_SNAPSHOT = "at_snapshot"
+
+
+@final
+@stateful
+class _PreparedIndex:
+    view: IndexView
+    check: DependencyCheck
+
+
+@final
+@stateful
+class _KeyInputs:
+    reads: ConfigReads
+    plan: IndexPlan
+    index: IndexState | EnvironmentFailed
+    check: DependencyCheck
 
 
 @final
@@ -767,7 +783,7 @@ def _discovered(
 @final
 @stateful
 class _Sources:
-    index: IndexView
+    index: IndexState
     graph: GraphRead
     checkout: Worktree
     reads: ConfigReads
@@ -792,9 +808,7 @@ class _Sources:
         )
 
     def tree(self) -> FileTree | InvalidPath:
-        return mounted_tree(
-            self.reads.tracked, mounted=self.index.state.mounted()
-        )
+        return mounted_tree(self.reads.tracked, mounted=self.index.mounted())
 
     def digests(
         self,
@@ -803,7 +817,7 @@ class _Sources:
         status: WorktreeStatus,
     ) -> OrderedMapping[RepoPath, FileDigest]:
         tracked = self.checkout.digests(tree, status=status)
-        paths = FrozenList(self.index.state.mounted())
+        paths = FrozenList(self.index.mounted())
         if not paths:
             return tracked
         stored = self.graph.root.files
@@ -815,7 +829,7 @@ class _Sources:
         return FrozenOrderedDict.of(tracked) | mounted
 
     def same_files(self, tree: FileTree, *, status: WorktreeStatus) -> bool:
-        mapped = map(str, self.index.state.mounted())
+        mapped = map(str, self.index.mounted())
         present = status.tracked | FrozenOrderedSet(mapped)
         return present == FrozenOrderedSet(
             str(file.path) for file in tree_files(tree)
@@ -840,7 +854,7 @@ class _Sources:
         if root.index is None:
             return None
         if (
-            root.index != self.index.state.stamp
+            root.index != self.index.stamp
             or root.projection is None
             or root.fixture_config != fixture_config(collection)
         ):
@@ -926,14 +940,14 @@ class _Workspace:
     @contextmanager
     def sources(
         self,
-        view: IndexView,
+        index: IndexState,
         *,
         reads: ConfigReads,
         interpreter: InterpreterEvidence = InterpreterEvidence.PROBE,
     ) -> Generator[_Sources]:
         with self.repo.graph.pinned() as graph:
             yield _Sources(
-                index=view,
+                index=index,
                 graph=graph,
                 checkout=self.repo.checkout,
                 reads=reads,
@@ -944,7 +958,7 @@ class _Workspace:
         status = self.repo.checkout.status()
         reads = ConfigReads(self.repo.checkout.contents, tracked=status.tracked)
         _ = self.refreshed(status, view=view, collection=reads.collection)
-        with self.sources(view, reads=reads) as sources:
+        with self.sources(view.state, reads=reads) as sources:
             match sources.tree():
                 case InvalidPath() as invalid:
                     return invalid
@@ -1014,7 +1028,7 @@ class _Workspace:
         reads = self.config_reads()
         plan = _index_plan(self.repo.indexers, reads=reads)
         with self.sources(
-            view, reads=reads, interpreter=InterpreterEvidence.OMIT
+            view.state, reads=reads, interpreter=InterpreterEvidence.OMIT
         ) as sources:
             result = _Snapshots(repo=self.repo, tracked=reads.tracked).opened(
                 sources, status=self.repo.checkout.status()
@@ -1024,7 +1038,7 @@ class _Workspace:
                 pass
             case failure:
                 return replace(codemap, limitations=FrozenList((str(failure),)))
-        problem = _unindexed(opened, plan=plan, view=view)
+        problem = _unindexed(opened, plan=plan, index=view.state)
         match read_declarations(reads.value(PYPROJECT_PATH)):
             case Misdeclared() as invalid:
                 snapshot, declared = opened, invalid
@@ -1270,7 +1284,7 @@ class _Snapshots:
         configs: ConfigFiles,
     ) -> Snapshot:
         rows = sources.graph.file_imports(packages)
-        built = sources.index.state.built
+        built = sources.index.built
         mentions = sources.graph.mentions()
         new_configs = Configs.of(
             configs.settings,
@@ -1310,7 +1324,7 @@ class _Snapshots:
         return self.inputs.pins(
             digests,
             reads=sources.reads,
-            built=sources.index.state.built,
+            built=sources.index.built,
             interpreter=sources.interpreter,
         )
 
@@ -1322,11 +1336,11 @@ class _Snapshots:
         prepared: _Verification,
     ) -> KeyingRefused | None:
         if problem := _unindexed(
-            snapshot, plan=prepared.plan, view=sources.index
+            snapshot, plan=prepared.plan, index=sources.index
         ):
             return problem
         return self.inputs.refused(
-            snapshot, reads=sources.reads, index=sources.index.state
+            snapshot, reads=sources.reads, index=sources.index
         ) or sources.changed(
             snapshot, collection=_fixtures(prepared.collection)
         )
@@ -1415,7 +1429,7 @@ class _Snapshots:
         _ = sources.reads.data(LOCKFILE)
         if not sources.reads.matches(digests):
             return GraphChanged()
-        built = sources.index.state.built
+        built = sources.index.built
         if (
             not changed
             and digests == snapshot.files
@@ -1467,7 +1481,7 @@ class _Snapshots:
                 )
 
     def matches(self, snapshot: Snapshot, *, sources: _Sources) -> bool:
-        built = sources.index.state.built
+        built = sources.index.built
         return (
             snapshot.pins == self.pins(snapshot.files, sources=sources)
             and snapshot.indexed_sources == _indexed_sources(built)
@@ -1547,7 +1561,7 @@ class _Snapshots:
         reads = sources.reads
         contents = partial(
             self.contents,
-            mounted=InstalledFiles(sources.index.state.dependencies),
+            mounted=InstalledFiles(sources.index.dependencies),
         )
         reads.load(
             digests,
@@ -1807,8 +1821,10 @@ class _Indexes:
         reads: ConfigReads,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
         check: DependencyCheck = DependencyCheck.BEFORE_BUILD,
-    ) -> IndexView | EnvironmentFailed | None:
+    ) -> _PreparedIndex | EnvironmentFailed:
         view = self.repo.index.view()
+        if policy is IndexPolicy.EXISTING:
+            return _PreparedIndex(view=view, check=DependencyCheck.BEFORE_BUILD)
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
         if not (
@@ -1821,7 +1837,7 @@ class _Indexes:
             )
             or self.behind(view, reads=reads, check=check)
         ):
-            return view
+            return _PreparedIndex(view=view, check=check)
         with self.repo.tree.indexing(policy=policy) as synced:
             match synced:
                 case EnvironmentFailed():
@@ -1835,13 +1851,48 @@ class _Indexes:
                     )
                 case other:
                     indexer = other
-            _ = self.repo.index.build(
+            updated = self.repo.index.build(
                 synced.root,
                 plan=chosen,
                 indexer=indexer,
                 snapshot=partial(self.build_sources, reads),
             )
-        return None
+        return _PreparedIndex(
+            view=updated if updated is not None else self.repo.index.view(),
+            check=DependencyCheck.BEFORE_BUILD,
+        )
+
+    def key_inputs(
+        self,
+        *,
+        policy: IndexPolicy,
+        check: DependencyCheck,
+        indexing: Callable[[], AbstractContextManager[None]],
+    ) -> _KeyInputs:
+        workspace = _Workspace(repo=self.repo)
+        with indexing():
+            reads = workspace.config_reads()
+            plan = _index_plan(self.repo.indexers, reads=reads)
+            built = self.build_index(
+                plan, reads=reads, policy=policy, check=check
+            )
+        match _validated(built):
+            case EnvironmentFailed() as failure:
+                return _KeyInputs(
+                    reads=reads, plan=plan, index=failure, check=check
+                )
+            case selected:
+                _ = workspace.refreshed(
+                    self.repo.checkout.status(),
+                    view=selected.view,
+                    collection=reads.collection,
+                )
+                return _KeyInputs(
+                    reads=reads,
+                    plan=plan,
+                    index=selected.view.state,
+                    check=selected.check,
+                )
 
 
 class _Repository(ABC):
@@ -1913,7 +1964,9 @@ class _Repository(ABC):
                 return replace(_NOTHING, error=str(invalid))
             case opened:
                 if plan.commands and (
-                    problem := _unindexed(opened.session, plan=plan, view=view)
+                    problem := _unindexed(
+                        opened.session, plan=plan, index=view.state
+                    )
                 ):
                     return replace(_NOTHING, error=str(problem))
                 return self._edits.tested(
@@ -2116,17 +2169,10 @@ class Librarian(_Repository):
         indexing: Callable[[], AbstractContextManager[None]] = nullcontext,
         directories: DirectoryReads | None = None,
     ) -> Generator[KeyView]:
-        with indexing():
-            reads = self._workspace.config_reads()
-            plan = _index_plan(self.indexers, reads=reads)
-            built = (
-                _Indexes(repo=self, directories=directories).build_index(
-                    plan, reads=reads, policy=policy, check=check
-                )
-                if policy is not IndexPolicy.EXISTING
-                else Ok(None)
-            )
-        match _validated(built):
+        inputs = _Indexes(repo=self, directories=directories).key_inputs(
+            policy=policy, check=check, indexing=indexing
+        )
+        match inputs.index:
             case EnvironmentFailed() as failure:
 
                 def unavailable(_since: Since | None) -> EnvironmentFailed:
@@ -2134,25 +2180,21 @@ class Librarian(_Repository):
 
                 yield KeyView(
                     synced=self.graph.synced(),
-                    plan=plan,
-                    check=check,
+                    plan=inputs.plan,
+                    check=inputs.check,
                     snapshot=unavailable,
                 )
                 return
-            case selected:
+            case state:
                 pass
-        prepared = _Verification(plan=plan, collection=reads.collection)
-        view = selected if selected is not None else self.index.view()
-        _ = self._workspace.refreshed(
-            self.checkout.status(), view=view, collection=prepared.collection
+        prepared = _Verification(
+            plan=inputs.plan, collection=inputs.reads.collection
         )
-        with self._workspace.sources(view, reads=reads) as sources:
+        with self._workspace.sources(state, reads=inputs.reads) as sources:
             yield KeyView(
                 synced=sources.graph.root,
                 plan=prepared.plan,
-                check=check
-                if selected is not None
-                else DependencyCheck.BEFORE_BUILD,
+                check=inputs.check,
                 snapshot=partial(
                     self._snapshot,
                     sources=sources,
@@ -2167,7 +2209,8 @@ class Librarian(_Repository):
             plan=_index_plan(self.indexers, reads=reads),
             collection=reads.collection,
         )
-        with self._workspace.sources(self.index.view(), reads=reads) as sources:
+        state = self.index.view().state
+        with self._workspace.sources(state, reads=reads) as sources:
             return self._snapshot(
                 since,
                 sources=sources,

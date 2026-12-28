@@ -44,14 +44,15 @@ from librarian.core.scip import (
     IndexRevision,
     PythonIndexInput,
     ScipPath,
-    decode_index,
-    document,
+    decoded_document,
+    decoded_documents,
     index_fields,
     snapshot,
 )
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.indexers import BuildSources
 lazy from librarian.core.scip import (
+    DecodedDocument,
     Document,
     IndexerPin,
     IndexField,
@@ -254,8 +255,11 @@ def _sources(
 @final
 @record
 class IndexProducts:
-    documents: FrozenList[Document]
+    decoded: FrozenList[DecodedDocument]
     outputs: FrozenList[IndexOutput]
+
+    def documents(self) -> Iterator[Document]:
+        return (item.document for item in self.decoded)
 
 
 def _measured(
@@ -274,11 +278,13 @@ def _measured(
 
 
 def _owned(
-    documents: OrderedSequence[Document],
+    documents: OrderedSequence[DecodedDocument],
     *,
     files: OrderedSequence[str],
 ) -> bool:
-    paths = FrozenOrderedSet[str](doc.relative_path for doc in documents)
+    paths = FrozenOrderedSet[str](
+        item.document.relative_path for item in documents
+    )
     return len(paths) == len(documents) == len(files) and all(
         name in paths for name in files
     )
@@ -290,7 +296,7 @@ def index_products(
     plan: IndexPlan,
     identity: AnalysisIdentity,
 ) -> IndexProducts | None:
-    match collected(map(decode_index, outputs)):
+    match collected(map(decoded_documents, outputs)):
         case Ok(parts):
             pass
         case _:
@@ -325,7 +331,7 @@ def index_products(
                 IndexOutput(size=len(data), complete=None) for data in outputs
             )
     return IndexProducts(
-        documents=FrozenList(chain.from_iterable(parts)),
+        decoded=FrozenList(chain.from_iterable(parts)),
         outputs=evidence,
     )
 
@@ -340,7 +346,7 @@ def revision(
     first = next(iter(products.outputs), None)
     documents = (
         FrozenOrderedDict[str, Document](
-            (doc.relative_path, doc) for doc in products.documents
+            (doc.relative_path, doc) for doc in products.documents()
         )
         if first is not None and first.complete is not None
         else FrozenOrderedDict[str, Document]()
@@ -379,6 +385,7 @@ class IndexChange:
     files: FrozenList[ScipPath]
     data: bytes
     revision: IndexRevision
+    decoded: FrozenList[DecodedDocument]
 
     def meta(
         self,
@@ -421,7 +428,7 @@ class PythonPatch:
             return None
         basis = self.previous.basis
         proofs = FrozenList((
-            IndexOutput(size=len(patched), complete=None),
+            IndexOutput(size=len(patched.data), complete=None),
             *basis.outputs[1:],
         ))
         updated = FrozenOrderedDict(
@@ -431,7 +438,8 @@ class PythonPatch:
         )
         return IndexChange(
             files=FrozenList(map(ScipPath, self.plan.python_files)),
-            data=b"".join((patched, *others)),
+            data=b"".join((patched.data, *others)),
+            decoded=patched.decoded,
             revision=replace(
                 basis, outputs=proofs, python=basis.python | updated
             ),
@@ -468,12 +476,7 @@ class CommandRefresh:
         fresh = _parts(output)
         if fresh is None or not _covers(fresh, files=self.coverage):
             return None
-        checked = FrozenOrderedDict(
-            (path, doc)
-            for path, item in fresh.documents.items()
-            if (source := taken.sources.get(path)) is not None
-            and (doc := _validated(item, source=source)) is not None
-        )
+        checked = FrozenOrderedDict(fresh.checked(taken.sources))
         if len(checked) != len(self.coverage):
             return None
         python, scripts = self.previous.outputs
@@ -491,6 +494,7 @@ class CommandRefresh:
         return IndexChange(
             files=self.files,
             data=b"".join(parts),
+            decoded=FrozenList(checked.values()),
             revision=replace(basis, outputs=proofs, python=inputs),
         )
 
@@ -499,7 +503,7 @@ class CommandRefresh:
         fresh: _Parts,
         *,
         taken: BuildSources,
-        checked: OrderedMapping[str, Document],
+        checked: OrderedMapping[str, DecodedDocument],
     ) -> FrozenOrderedDict[str, PythonIndexInput]:
         existing = self.previous.basis.python
         if not self.plan.python_files:
@@ -517,16 +521,16 @@ class CommandRefresh:
                 python_input(
                     path,
                     source=source,
-                    doc=checked.get(path)
+                    doc=decoded.document
                     if command in self.previous.basis.context.isolated
                     else None,
                 ),
             )
-            for path, item in fresh.documents.items()
+            for path, decoded in checked.items()
             if (
                 path in changed
                 or prior is None
-                or prior.documents.get(path) != item
+                or prior.documents.get(path) != fresh.documents.get(path)
             )
             and (source := taken.sources.get(path)) is not None
         )
@@ -663,21 +667,6 @@ class _Previous:
         )
 
 
-def _source_input(
-    name: str,
-    *,
-    source: bytes,
-    documents: OrderedMapping[str, EncodedDocument],
-) -> PythonIndexInput:
-    encoded = documents.get(name)
-    decoded = document(encoded.payload) if encoded is not None else None
-    return python_input(
-        name,
-        source=source,
-        doc=decoded.value if isinstance(decoded, Ok) else None,
-    )
-
-
 def _changes(
     plan: IndexPlan,
     *,
@@ -716,8 +705,23 @@ def _python_change(
     if len(plan.commands) > 1 and language is None:
         return None
     documents = previous.documents(plan)
+    decoded = FrozenOrderedDict(
+        (str(name), found.value)
+        for name in changed
+        if (encoded := documents.get(name)) is not None
+        and isinstance(found := decoded_document(encoded.payload), Ok)
+    )
     inputs = FrozenOrderedDict(
-        (name, _source_input(name, source=source, documents=documents))
+        (
+            name,
+            python_input(
+                name,
+                source=source,
+                doc=parsed.document
+                if (parsed := decoded.get(name)) is not None
+                else None,
+            ),
+        )
         for name, source in _sources(changed, taken=taken)
     )
     known_python = previous.basis.python
@@ -730,6 +734,7 @@ def _python_change(
         return IndexChange(
             files=FrozenList(map(ScipPath, changed)),
             data=b"".join(previous.outputs),
+            decoded=FrozenList(decoded.values()),
             revision=replace(previous.basis, python=known_python | inputs),
         )
     if any(
@@ -754,6 +759,17 @@ def _python_change(
 class _Parts:
     fields: FrozenList[IndexField]
     documents: FrozenOrderedDict[str, EncodedDocument]
+
+    def checked(
+        self,
+        sources: OrderedMapping[str, bytes],
+    ) -> Iterator[tuple[str, DecodedDocument]]:
+        return (
+            (path, item)
+            for path, encoded in self.documents.items()
+            if (source := sources.get(path)) is not None
+            and (item := _validated(encoded, source=source)) is not None
+        )
 
 
 def _covers(found: _Parts | None, *, files: OrderedSequence[str]) -> bool:
@@ -782,12 +798,16 @@ def _parts(data: bytes) -> _Parts | None:
             assert_never(found)
 
 
-def _validated(item: EncodedDocument, *, source: bytes) -> Document | None:
-    match found := document(item.payload):
+def _validated(
+    item: EncodedDocument,
+    *,
+    source: bytes,
+) -> DecodedDocument | None:
+    match found := decoded_document(item.payload):
         case Err():
             return None
-        case Ok(doc):
-            pass
+        case Ok(decoded):
+            doc = decoded.document
         case _:
             assert_never(found)
     if doc.relative_path != item.path or doc.reports_error:
@@ -798,25 +818,15 @@ def _validated(item: EncodedDocument, *, source: bytes) -> Document | None:
         or doc.encoding is not PositionEncoding.UNSPECIFIED
         or PYTHON_INDEXER.matches(item.path)
     ):
-        return doc
+        return decoded
     return None
 
 
-def _matches(
-    partial: _Parts,
-    *,
-    original: _Parts,
-    changed: OrderedMapping[str, bytes],
-) -> bool:
-    return all(
-        path in partial.documents and path in original.documents
-        for path in changed
-    ) and all(
-        _validated(item, source=source) is not None
-        if (source := changed.get(path)) is not None
-        else original.documents.get(path) == item
-        for path, item in partial.documents.items()
-    )
+@final
+@record
+class PatchedIndex:
+    data: bytes
+    decoded: FrozenList[DecodedDocument]
 
 
 def refreshed_index(
@@ -825,17 +835,29 @@ def refreshed_index(
     output: bytes,
     files: OrderedSequence[PythonSourcePath],
     taken: BuildSources,
-) -> bytes | None:
+) -> PatchedIndex | None:
     changed = FrozenOrderedDict(_sources(files, taken=taken))
+    if len(changed) != len(files):
+        return None
     match _parts(data), _parts(output):
-        case _Parts() as original, _Parts() as update if _matches(
-            update, original=original, changed=changed
-        ):
-            return b"".join(
-                field
-                if isinstance(field, bytes)
-                else update.documents.get(field.path, field).encoded
-                for field in original.fields
-            )
+        case _Parts() as original, _Parts() as update:
+            pass
         case _:
             return None
+    if any(path not in original.documents for path in changed) or any(
+        path not in changed and original.documents.get(path) != item
+        for path, item in update.documents.items()
+    ):
+        return None
+    checked = FrozenList(item for _, item in update.checked(changed))
+    if len(checked) != len(changed):
+        return None
+    return PatchedIndex(
+        data=b"".join(
+            field
+            if isinstance(field, bytes)
+            else update.documents.get(field.path, field).encoded
+            for field in original.fields
+        ),
+        decoded=checked,
+    )

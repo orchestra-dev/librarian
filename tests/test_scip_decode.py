@@ -345,12 +345,35 @@ def test_a_patch_decodes_only_the_changed_documents() -> None:
         commit=None,
         sources=FrozenOrderedDict((("changed.py", b"x = 1"),)),
     )
+    patch = refreshed_index(
+        prefix + untouched + before + suffix,
+        output=index(after),
+        files=FrozenList((PythonSourcePath("changed.py"),)),
+        taken=taken,
+    )
+    assert patch is not None
+    assert patch.data == prefix + untouched + after + suffix
+    (changed,) = patch.decoded
+    assert changed.document.relative_path == "changed.py"
+
+
+def test_a_patch_requires_source_bytes_for_every_requested_file() -> None:
+    files = FrozenList((
+        PythonSourcePath("changed.py"),
+        PythonSourcePath("missing.py"),
+    ))
+    original = index(doc("changed.py"), doc("missing.py"))
+    output = index(doc("changed.py"))
+    taken = BuildSources(
+        commit=None,
+        sources=FrozenOrderedDict((("changed.py", b"x = 1"),)),
+    )
     assert (
         refreshed_index(
-            prefix + untouched + before + suffix,
-            output=index(after),
-            files=FrozenList((PythonSourcePath("changed.py"),)),
+            original,
+            output=output,
+            files=files,
             taken=taken,
         )
-        == prefix + untouched + after + suffix
+        is None
     )

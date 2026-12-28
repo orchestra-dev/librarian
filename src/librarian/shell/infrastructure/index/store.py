@@ -95,10 +95,13 @@ from librarian.shell.file_reads import (
 )
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.index_inputs import (
+    NO_DOCUMENTS,
+    NO_INPUTS,
     DocumentBlob,
     Documents,
     IndexDocuments,
     IndexInput,
+    ParsedInputs,
 )
 from librarian.shell.index_wire import (
     ANALYSIS,
@@ -135,6 +138,7 @@ from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
+lazy from librarian.core.scip import DecodedDocument
 lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
@@ -331,6 +335,7 @@ def index_documents(
     mounted: OrderedSequence[IndexPart] = NO_MOUNTS,
     database: Path | None = None,
     decode: DocumentReader = document,
+    parsed: ParsedInputs = NO_INPUTS,
 ) -> IndexDocuments:
     parts = (local, *mounted)
     versions = FrozenList(
@@ -351,6 +356,7 @@ def index_documents(
         ),
         stored=reader.snapshot,
         read=reader.read,
+        parsed=parsed,
     )
 
 
@@ -438,7 +444,7 @@ def _stored(directory: Path, meta: IndexManifest) -> StoredMeta | None:
     )
 
 
-def _publish_snapshots(directory: Path, meta: IndexUpdate) -> IndexManifest:
+def _publish_snapshots(directory: Path, meta: IndexUpdate) -> EncodedMeta:
     encoded = EncodedMeta.of(meta)
     root = directory / SNAPSHOTS
     if encoded.additions:
@@ -449,7 +455,7 @@ def _publish_snapshots(directory: Path, meta: IndexUpdate) -> IndexManifest:
             raised(item.data >> write(bytes, mode="replace") >> path > run)
     if _stored(directory, encoded.manifest) is None:
         raise InvalidAnalysisError(root)
-    return encoded.manifest
+    return encoded
 
 
 @final
@@ -462,11 +468,19 @@ class _Selected:
 
 @final
 @record
+class Published:
+    entry: Reference
+    parsed: ParsedInputs = NO_INPUTS
+
+
+@final
+@record
 class Analysis:
     entry: Reference
     data: bytes
     stored: StoredMeta
     dependencies: FrozenList[DependencyIndex]
+    parsed: ParsedInputs = NO_INPUTS
 
 
 @final
@@ -553,9 +567,23 @@ class AnalysisStore:
         found = self.selected(catalog)
         return found.stored.meta if found is not None else None
 
-    def selected(self, catalog: Catalog) -> Analysis | None:
+    def selected(
+        self,
+        catalog: Catalog,
+        *,
+        published: Published | None = None,
+    ) -> Analysis | None:
         selected = next(iter(catalog.recent), None)
-        return self.open(selected, commit=catalog.commit) if selected else None
+        if selected is None:
+            return None
+        found = self.open(selected, commit=catalog.commit)
+        if (
+            found is not None
+            and published is not None
+            and found.entry == published.entry
+        ):
+            return replace(found, parsed=published.parsed)
+        return found
 
     def open(self, entry: Reference, *, commit: str | None) -> Analysis | None:
         if not fullmatch(GENERATION, entry.generation):
@@ -587,13 +615,14 @@ class AnalysisStore:
         identity: Digest,
         meta: IndexUpdate,
         dependencies: OrderedSequence[DependencyIndex],
-    ) -> IndexManifest:
+        documents: Documents = NO_DOCUMENTS,
+    ) -> Published:
         if not _matches(staging, digest=meta.data):
             raise InvalidAnalysisError(staging)
         ensure_directory(self.directory)
-        manifest = _publish_snapshots(self.directory, meta)
+        encoded = _publish_snapshots(self.directory, meta)
         payload = analysis_bytes(
-            identity, meta=manifest, dependencies=dependencies
+            identity, meta=encoded.manifest, dependencies=dependencies
         )
         entry = Reference(identity=identity, generation=content_digest(payload))
         target = self.directory / entry.generation
@@ -605,7 +634,12 @@ class AnalysisStore:
             > run
         )
         self.select(entry, commit=meta.commit)
-        return manifest
+        return Published(
+            entry=entry,
+            parsed=ParsedInputs(
+                documents=documents, snapshots=encoded.snapshots
+            ),
+        )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
         catalog = self.catalog()
@@ -690,7 +724,7 @@ class _Mount:
 
 def _publish_dependency(entry: Path, *, work: Path, meta: IndexUpdate) -> None:
     written = work / META_FILE
-    payload = dependency_bytes(_publish_snapshots(entry, meta))
+    payload = dependency_bytes(_publish_snapshots(entry, meta).manifest)
     raised(payload >> write(bytes) >> written > run)
     raised(renamed(work / STAGING, to=entry / INDEX) > run)
     raised(renamed(written, to=entry / META_FILE) > run)
@@ -854,6 +888,7 @@ async def _stage_sources(
 class _Product:
     data: bytes
     meta: IndexUpdate
+    decoded: FrozenList[DecodedDocument]
 
     @classmethod
     def changed(
@@ -863,7 +898,11 @@ class _Product:
         recorded: IndexManifest,
         taken: BuildSources,
     ) -> _Product:
-        return cls(data=change.data, meta=change.meta(recorded, taken=taken))
+        return cls(
+            data=change.data,
+            meta=change.meta(recorded, taken=taken),
+            decoded=change.decoded,
+        )
 
 
 @final
@@ -1040,7 +1079,8 @@ class _Job:
         if products is None:
             return None
         data = b"".join(outputs)
-        indexed = FrozenOrderedSet(indexable(products.documents))
+        documents = FrozenList(products.documents())
+        indexed = FrozenOrderedSet(indexable(documents))
         meta = index_meta(
             self.taken.commit,
             commands=plan.commands,
@@ -1051,9 +1091,9 @@ class _Job:
             ),
             data=data,
         )
-        if not known_columns(products.documents, meta=meta):
+        if not known_columns(documents, meta=meta):
             return None
-        errors = FrozenList(syntax_errors(products.documents))
+        errors = FrozenList(syntax_errors(documents))
         recorded = replace(
             meta,
             syntax_errors=errors,
@@ -1065,7 +1105,11 @@ class _Job:
                 products=products,
             ),
         )
-        return _Product(data=data, meta=recorded)
+        return _Product(
+            data=data,
+            meta=recorded,
+            decoded=products.decoded,
+        )
 
 
 @final
@@ -1168,7 +1212,7 @@ class _IndexBuild:
         plan: IndexPlan,
         indexer: Indexer,
         taken: BuildSources,
-    ) -> Build:
+    ) -> Published | FailedBuild:
         failed = FailedBuild(commit=taken.commit, commands=plan.commands)
         inputs = taken.sources | taken.settings
         if read_all(root, inputs) != inputs:
@@ -1185,7 +1229,7 @@ class _IndexBuild:
             if not job.inputs_intact():
                 return self.owner.store.failure(failed)
             self.owner.store.select(retained.entry, commit=taken.commit)
-            return retained.stored.meta
+            return Published(entry=retained.entry)
         return self._indexed(
             job, candidate=candidate
         ) or self.owner.store.failure(failed)
@@ -1195,7 +1239,7 @@ class _IndexBuild:
         job: _Job,
         *,
         candidate: _Candidate | None,
-    ) -> IndexManifest | None:
+    ) -> Published | None:
         with staging_for(self.owner.store.path) as work:
             staging = work / STAGING
             product = job.analyzed(candidate, staging=staging)
@@ -1211,6 +1255,9 @@ class _IndexBuild:
                 identity=job.identity.exact,
                 meta=product.meta,
                 dependencies=job.mounted,
+                documents=FrozenOrderedDict(
+                    (item.digest, item.document) for item in product.decoded
+                ),
             )
             return published.value if isinstance(published, Ok) else None
 
@@ -1294,8 +1341,16 @@ class IndexFiles:
         *,
         decode: DocumentReader = document,
     ) -> IndexView:
+        return self._view(decode=decode, published=None)
+
+    def _view(
+        self,
+        *,
+        decode: DocumentReader,
+        published: Published | None,
+    ) -> IndexView:
         catalog = self.store.catalog()
-        found = self.store.selected(catalog)
+        found = self.store.selected(catalog, published=published)
         if found is None:
             data = (
                 read_optional(self.supplied)
@@ -1316,7 +1371,12 @@ class IndexFiles:
             )
         mounts = FrozenList(self.cache.mounts(found.dependencies))
         return IndexView(
-            load=partial(self._read_index, found, mounts=mounts, decode=decode),
+            load=partial(
+                self._read_index,
+                found,
+                mounts=mounts,
+                decode=decode,
+            ),
             state=IndexState(
                 stamp=STAMP_SEPARATOR.join((
                     found.entry.generation,
@@ -1400,6 +1460,7 @@ class IndexFiles:
             ),
             database=self.documents_db,
             decode=decode,
+            parsed=analysis.parsed,
         )
 
     def build(
@@ -1409,12 +1470,14 @@ class IndexFiles:
         plan: IndexPlan,
         indexer: Indexer,
         snapshot: Callable[[], BuildSources],
-    ) -> Build | None:
+    ) -> IndexView | None:
         with available(self.store.lock_path) as free:
-            return (
-                self._builder.build(
-                    root, plan=plan, indexer=indexer, taken=snapshot()
-                )
-                if free
-                else None
+            if not free:
+                return None
+            published = self._builder.build(
+                root, plan=plan, indexer=indexer, taken=snapshot()
             )
+        return self._view(
+            decode=document,
+            published=published if isinstance(published, Published) else None,
+        )

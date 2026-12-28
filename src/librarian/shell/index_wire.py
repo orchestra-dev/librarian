@@ -3,7 +3,7 @@ from typing import Final, final
 lazy from collections.abc import Iterator
 
 from std.codec import Json, Utf8
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
@@ -286,9 +286,17 @@ ENVELOPE: Final = Json(Object, preserve_type=False)
 
 @final
 @record
+class _WrittenSnapshot:
+    node: Object
+    source: Snapshot
+
+
+@final
+@record
 class EncodedMeta:
     manifest: IndexManifest
     additions: FrozenList[Object]
+    snapshots: FrozenOrderedDict[Digest, Snapshot]
 
     @classmethod
     def of(cls, meta: IndexUpdate) -> EncodedMeta:
@@ -297,15 +305,17 @@ class EncodedMeta:
             for item in meta.files
         )
         manifest = meta.with_files(FrozenList(ref for ref, _ in encoded))
+        written = FrozenList(item for _, item in encoded if item is not None)
         return cls(
             manifest=manifest,
-            additions=FrozenList(
-                node for _, node in encoded if node is not None
+            additions=FrozenList(item.node for item in written),
+            snapshots=FrozenOrderedDict(
+                (item.node.id, item.source) for item in written
             ),
         )
 
 
-def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
+def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, _WrittenSnapshot]:
     wire = _wire_snapshot(snapshot)
     node = Object.encoded(wire, codec=SNAPSHOT)
     return SnapshotRef(
@@ -313,7 +323,7 @@ def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
         hash=snapshot.hash,
         digest=node.id,
         resolution=wire.resolution(),
-    ), node
+    ), _WrittenSnapshot(node=node, source=snapshot)
 
 
 @final

@@ -565,11 +565,32 @@ def index_fields(data: bytes) -> Steps[FrozenList[IndexField], Malformed]:
     return fields
 
 
+@final
+@record
+class DecodedDocument:
+    digest: Digest
+    document: Document
+
+
+@do
+def decoded_document(blob: bytes) -> Steps[DecodedDocument, Malformed]:
+    decoded = yield from document(blob)
+    return DecodedDocument(digest=content_digest(blob), document=decoded)
+
+
+@do
+def decoded_documents(
+    data: bytes,
+) -> Steps[FrozenList[DecodedDocument], Malformed]:
+    blobs = yield from document_blobs(data)
+    documents = yield from collected(map(decoded_document, blobs))
+    return documents
+
+
 @do
 def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
-    blobs = yield from document_blobs(data)
-    documents = yield from collected(map(document, blobs))
-    return documents
+    decoded = yield from decoded_documents(data)
+    return FrozenList(item.document for item in decoded)
 
 
 def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:

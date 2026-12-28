@@ -92,6 +92,27 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert (files.view().state.stamp, files.built()) == (NO_INDEX, None)
 
 
+def test_only_a_valid_selected_generation_supplies_parsed_inputs(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    store = files.store
+    first = index_builds.publication(files, ONE)
+    selected = store.selected(store.catalog(), published=first)
+    assert selected is not None
+    assert selected.parsed.snapshots
+    assert selected.parsed is first.parsed
+    _ = index_builds.publish(files, TWO)
+    other = store.selected(store.catalog(), published=first)
+    assert other is not None
+    assert not other.parsed.snapshots
+    assert other.data == TWO
+    store.select(first.entry, commit="abc")
+    snapshot = next(iter(first.parsed.snapshots))
+    _ = (store.directory / SNAPSHOTS / snapshot).write_bytes(b"broken")
+    assert store.selected(store.catalog(), published=first) is None
+
+
 def test_a_damaged_snapshot_invalidates_new_reads_and_can_be_repaired(
     tmp_path: Path,
 ) -> None:
@@ -336,7 +357,7 @@ def test_a_build_records_the_files_its_index_reports_errors_in(
     files = index_builds.files(tmp_path)
     root = _billing_project(tmp_path)
     _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
-    built = files.build(
+    view = files.build(
         root,
         plan=index_builds.plan("index"),
         indexer=ReportingIndex(reporting="billing.py"),
@@ -344,6 +365,7 @@ def test_a_build_records_the_files_its_index_reports_errors_in(
             index_builds.taken, root, "billing.py", "unindexed.py"
         ),
     )
+    built = index_builds.outcome(view)
     assert isinstance(built, IndexMeta)
     assert [str(path) for path in built.syntax_errors] == ["billing.py"]
     assert files.built() == built
@@ -356,12 +378,13 @@ def _rebuilt(
     indexer: CountingIndex,
     chosen: IndexPlan | None = None,
 ) -> Build | None:
-    return files.build(
+    view = files.build(
         root,
         plan=chosen or index_builds.plan("index"),
         indexer=indexer,
         snapshot=partial(index_builds.taken, root, "billing.py"),
     )
+    return index_builds.outcome(view)
 
 
 def _billing_project(tmp_path: Path) -> Path:
@@ -379,12 +402,13 @@ def test_the_index_build_rejects_sources_that_changed_after_the_copy(
     changed.mkdir()
     _ = (changed / "billing.py").write_text(f"{BILLING}\nLATE = 1\n")
     indexer = CountingIndex()
-    built = files.build(
+    view = files.build(
         root,
         plan=index_builds.plan("index"),
         indexer=indexer,
         snapshot=partial(index_builds.taken, changed, "billing.py"),
     )
+    built = index_builds.outcome(view)
     assert isinstance(built, FailedBuild)
     assert not indexer.starts()
     assert files.built() is None
@@ -499,7 +523,7 @@ def test_interrupted_publication_keeps_the_previous_selection(
     orphan = files.store.directory / index_builds.published(separate).name
     blocked = orphan.with_suffix(".json")
     blocked.mkdir()
-    failed = files.build(
+    view = files.build(
         root,
         plan=other,
         indexer=indexer,
@@ -507,6 +531,7 @@ def test_interrupted_publication_keeps_the_previous_selection(
             index_builds.taken, root, "item.py", "use.py", "ui.ts"
         ),
     )
+    failed = index_builds.outcome(view)
     assert isinstance(failed, FailedBuild)
     assert orphan.exists()
     assert index_builds.files(tmp_path).built() == original
@@ -969,7 +994,7 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
     root = _billing_project(tmp_path)
     indexer = CountingIndex()
     first = _rebuilt(files, root, indexer=indexer)
-    kept = files.build(
+    view = files.build(
         root,
         plan=index_builds.plan("index"),
         indexer=indexer,
@@ -977,6 +1002,7 @@ def test_a_kept_index_records_the_new_commit(tmp_path: Path) -> None:
             index_builds.at_commit, root, "billing.py", commit="def"
         ),
     )
+    kept = index_builds.outcome(view)
     assert indexer.starts() == 1
     assert isinstance(first, IndexMeta)
     assert kept == files.built() == replace(first, commit="def")

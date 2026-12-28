@@ -161,6 +161,9 @@ def test_a_proven_local_rename_refreshes_only_the_source_snapshot() -> None:
     change = _update(previous, taken=edited, data=data)
     assert isinstance(change, IndexChange)
     assert change.data == data
+    assert FrozenList(
+        item.document.relative_path for item in change.decoded
+    ) == ("item.py",)
     assert change.files == ("item.py",)
     result = change.meta(previous, taken=edited)
     encoded = EncodedMeta.of(result)
@@ -192,6 +195,9 @@ def test_an_edit_replaces_all_typescript_documents_and_external_symbols() -> (
     result = update.apply(fresh, taken=EDIT)
     assert result is not None
     assert result.data == PYTHON + fresh
+    assert FrozenList(
+        item.document.relative_path for item in result.decoded
+    ) == ("view.tsx", "table.ts")
     parts = FrozenList((PYTHON, fresh))
     meta = result.meta(previous, taken=EDIT)
     encoded = EncodedMeta.of(meta)
