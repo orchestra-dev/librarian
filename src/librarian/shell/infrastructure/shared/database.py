@@ -100,10 +100,16 @@ class Schema:
     def set(self, db: Connection, *, key: str, value: str) -> None:
         _ = db.execute(self.write, (key, value))
 
+    def _current(self, db: Connection) -> bool:
+        version = catching(OperationalError)(self.get)(db, key="schema")
+        return version == Ok(self.version)
+
     def ensure(self, path: Path) -> None:
+        with connect(path) as reader:
+            if self._current(reader):
+                return
         with transaction(path) as db:
-            version = catching(OperationalError)(self.get)(db, key="schema")
-            if version == Ok(self.version):
+            if self._current(db):
                 return
             for part in self.reset.split(";"):
                 if statement := part.strip():

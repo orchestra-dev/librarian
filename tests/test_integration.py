@@ -19,7 +19,7 @@ from librarian.core.writes import ALLOWED, BLOCKED, Caller, Notification
 from librarian.shell.application import callers_at, committed_by, worktrees
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
-from librarian.shell.infrastructure.shared.database import connect
+from librarian.shell.infrastructure.shared.database import connect, transaction
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.cli import OK, main
 from librarian.shell.interfaces.mcp import (
@@ -116,6 +116,17 @@ def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
             "SELECT h.agent, e.src FROM graph_edges e JOIN shared.holds h JOIN json_each(h.terms, '$.edits') w ON json_extract(w.value, '$.target.id') = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
         ).fetchall()
     assert rows == [("b", "billing.py::Invoice.amount")]
+
+
+def test_an_indexer_can_open_the_workspace_during_a_graph_update(
+    repo: Path,
+) -> None:
+    found = librarian_at(make_repo(repo))
+    assert isinstance(found.graph, GraphStore)
+    with transaction(holds_path(found)), found.graph.updating():
+        other = librarian_at(repo)
+        assert other.graph == found.graph
+        assert holds_path(other) == holds_path(found)
 
 
 def test_an_older_writer_cannot_replace_an_open_graphs_tables(
