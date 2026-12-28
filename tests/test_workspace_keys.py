@@ -14,12 +14,12 @@ from librarian.core.keys import AnalysisScope, GraphChanged, Key, Snapshot
 from librarian.core.resync import IndexPolicy, Since, resync_paths
 from librarian.core.selection import tree_files
 from librarian.core.units import Unit
-from librarian.shell.application import affected
+from librarian.shell.application import Librarian, affected
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import CommandGraph, Keys
 from librarian.shell.interfaces.verification import ParserEnvironment
-from tests import billing_workspace, unit_plans
+from tests import billing_workspace, index_builds, unit_plans
 from tests.billing_workspace import (
     AMOUNT,
     BODY_EDIT,
@@ -33,6 +33,7 @@ from tests.billing_workspace import (
 from tests.examples import billing_files
 from tests.fakes import FakeOutcomes
 from tests.recorded import recorded_repo
+from tests.scip_fixtures import billing_index
 from tests.stores import FakeIndex, FakeWorktree
 from tests.support import (
     PYTEST,
@@ -224,6 +225,43 @@ def test_a_command_shares_the_graph_but_rechecks_inputs_and_rebinds_outcomes(
     assert edited.session == fresh.session
     assert edited.session.files != before.session.files
     assert edited.session.graph is not before.session.graph
+
+
+def _indexed_workspace(tmp_path: Path) -> Librarian:
+    _, application = billing_workspace.billing()
+    files = index_builds.files(tmp_path)
+    first = index_builds.publication(files, billing_index())
+    files.store.select(first.entry, commit="0")
+    return replace(
+        application,
+        index=files,
+        graph=GraphStore.open(tmp_path / "graph.db"),
+    )
+
+
+def test_local_stages_share_only_the_same_indexes_and_bind_the_latest_outcomes(
+    tmp_path: Path,
+) -> None:
+    first = _indexed_workspace(tmp_path)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    before = Keys.opened(first, command=command)
+    assert isinstance(before, Keys)
+    other = replace(
+        first, index=index_builds.files(tmp_path), outcomes=FakeOutcomes()
+    )
+    repeated = Keys.opened(other, command=command)
+    assert isinstance(repeated, Keys)
+    assert isinstance(repeated.application, Librarian)
+    assert repeated.application.index is first.index
+    assert repeated.application.outcomes is other.outcomes
+    assert repeated.session == before.session
+    assert CommandGraph(policy=IndexPolicy.LOCAL).reopened(other) is other
+    another = replace(other, checkout=FakeWorktree(tmp_path, FILES))
+    assert command.reopened(another) is another
+    separate = replace(other, graph=GraphStore.open(tmp_path / "second.db"))
+    assert command.reopened(separate) is separate
+    different = replace(other, index=index_builds.files(tmp_path / "out"))
+    assert command.reopened(different) is different
 
 
 def test_a_command_does_not_share_graphs_between_roots_or_stores(

@@ -1,7 +1,7 @@
 import os
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
-from dataclasses import field
+from dataclasses import field, replace
 from functools import partial
 from typing import Protocol, final, override
 lazy from collections.abc import Iterable
@@ -106,7 +106,7 @@ lazy from librarian.core.units import (
     TestCase,
     Unit,
 )
-lazy from librarian.shell.application import Tree
+lazy from librarian.shell.application import Index, Tree
 lazy from librarian.shell.history import (
     Advance,
     HistoricalView,
@@ -230,10 +230,14 @@ class _Keying:
 class _Checkpoint:
     root: Path
     store: Recordings
+    index: Index | None
     synced: Synced
     session: Snapshot
     index_plan: IndexPlan
     keying: _Keying
+
+    def matches(self, repo: Librarian) -> bool:
+        return self.root == repo.checkout.root and self.store == repo.graph
 
 
 @final
@@ -252,6 +256,19 @@ class CommandGraph:
         )
         self._latest: _Checkpoint | None = None
 
+    def reopened(self, application: Application) -> Application:
+        match application, self._latest:
+            case Librarian() as repo, _Checkpoint() as latest if (
+                self.policy is IndexPolicy.LOCAL
+                and latest.matches(repo)
+                and latest.index is not None
+                and latest.index == repo.index
+                and latest.index is not repo.index
+            ):
+                return replace(repo, index=latest.index)
+            case _:
+                return application
+
     def previous(
         self,
         application: Application,
@@ -260,9 +277,7 @@ class CommandGraph:
     ) -> _Checkpoint | None:
         match application, self._latest:
             case Librarian() as repo, _Checkpoint() as latest if (
-                repo.checkout.root == latest.root
-                and repo.graph == latest.store
-                and plan == latest.index_plan
+                latest.matches(repo) and plan == latest.index_plan
             ):
                 return latest
             case _:
@@ -274,6 +289,9 @@ class CommandGraph:
                 self._latest = _Checkpoint(
                     root=repo.checkout.root,
                     store=repo.graph,
+                    index=repo.index
+                    if self.policy is IndexPolicy.LOCAL
+                    else None,
                     synced=current.synced,
                     session=current.session,
                     index_plan=plan,
@@ -460,8 +478,13 @@ class Keys(VerificationPlans):
                 history = None
             case history:
                 pass
+        active = (
+            command.reopened(application)
+            if command is not None
+            else application
+        )
         return cls._prepared(
-            application, previous=None, view=history, command=command
+            active, previous=None, view=history, command=command
         )
 
     @classmethod
