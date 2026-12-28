@@ -15,7 +15,6 @@ lazy from collections.abc import Callable, Iterable
 from std.collections import (
     FrozenList,
     FrozenOrderedSet,
-    OrderedMapping,
     OrderedSequence,
 )
 from std.record import record, stateful
@@ -25,11 +24,9 @@ lazy from mcp_types import RequestParamsMeta
 
 from librarian.core.agents import Named, ToolUseId, name_of, session_of
 from librarian.core.claims import (
+    ClaimRequest,
     ClaimResult,
-    Edit,
-    Reading,
-    Terms,
-    UnknownSymbol,
+    SymbolAspect,
     describe,
     parse_owned,
     target_subject,
@@ -256,7 +253,12 @@ class Paths(Protocol):
 
 
 class Coordination(Protocol):
-    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
+    def claim(
+        self,
+        agent: Identity,
+        *,
+        request: ClaimRequest,
+    ) -> ClaimResult: ...
 
     def renew(self, agent: AgentName) -> int: ...
 
@@ -282,11 +284,6 @@ class Application(Coordination, Protocol):
 
     @property
     def checkout(self) -> Paths: ...
-
-    def resolve(
-        self,
-        symbols: Iterable[SymbolId],
-    ) -> WorkspaceRead[OrderedMapping[SymbolId, Target] | UnknownSymbol]: ...
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]: ...
 
@@ -335,6 +332,11 @@ class AspectItem:
     symbol: str
     aspect: Aspect
 
+    def requested(self) -> SymbolAspect:
+        return SymbolAspect(
+            symbol=read_symbol_id(self.symbol), aspect=self.aspect
+        )
+
 
 @final
 class ServerSettingsError(RuntimeError):
@@ -378,12 +380,6 @@ class Acting:
     @property
     def name(self) -> AgentName:
         return name_of(self.agent)
-
-    def resolve(
-        self,
-        symbols: Iterable[str],
-    ) -> WorkspaceRead[OrderedMapping[SymbolId, Target] | UnknownSymbol]:
-        return self.librarian.resolve(_symbol_ids(symbols))
 
 
 @final
@@ -676,32 +672,12 @@ def _claim(
     reads: Iterable[AspectItem],
     intent: str,
 ) -> ClaimView:
-    match acting.resolve(FrozenList(item.symbol for item in (*writes, *reads))):
-        case UnknownSymbol() | InvalidPath() | EnvironmentFailed() as refused:
-            return claim_view(
-                ClaimResult(
-                    granted=FrozenList(),
-                    conflicts=FrozenList(),
-                    error=str(refused),
-                )
-            )
-        case targets:
-            terms = Terms(
-                edits=FrozenOrderedSet(
-                    Edit(target=target, aspect=item.aspect)
-                    for item in writes
-                    if (target := targets.get(read_symbol_id(item.symbol)))
-                    is not None
-                ),
-                reads=FrozenList(
-                    Reading(target=target, aspect=item.aspect)
-                    for item in reads
-                    if (target := targets.get(read_symbol_id(item.symbol)))
-                    is not None
-                ),
-                intent=Stated(text=intent),
-            )
-            return claim_view(acting.librarian.claim(acting.agent, terms=terms))
+    request = ClaimRequest(
+        writes=FrozenList(item.requested() for item in writes),
+        reads=FrozenList(item.requested() for item in reads),
+        intent=Stated(text=intent),
+    )
+    return claim_view(acting.librarian.claim(acting.agent, request=request))
 
 
 def _who_owns(

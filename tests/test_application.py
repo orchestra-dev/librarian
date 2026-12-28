@@ -14,13 +14,13 @@ from std.collections import (
 )
 
 from librarian.core.agents import Named, Session, SessionId, Subagent
-from librarian.core.claims import ClaimResult, Edit, Reading, Terms, describe
+from librarian.core.claims import ClaimResult, describe
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
 from librarian.core.hermetic import EnvironmentFailed
-from librarian.core.holds import AgentName, Aspect, Stated
+from librarian.core.holds import AgentName, Aspect
 from librarian.core.indexers import (
     RUST_ANALYZER,
     RUST_SCIP,
@@ -48,7 +48,7 @@ from librarian.core.writes import (
     WriteRequest,
 )
 from librarian.shell.application import Librarian, RunRecordings, recorded
-from tests import billing_workspace, settings_inputs
+from tests import billing_workspace, program, settings_inputs
 from tests.billing_workspace import (
     AMOUNT,
     BODY_EDIT,
@@ -63,7 +63,13 @@ from tests.billing_workspace import (
 from tests.calls import CallLog, call
 from tests.fakes import TREE_ROOT
 from tests.scip_fixtures import CALLER
-from tests.stores import FakeHolds, FakeIndex, FakeWorktree, IndexPresence
+from tests.stores import (
+    FakeGraph,
+    FakeHolds,
+    FakeIndex,
+    FakeWorktree,
+    IndexPresence,
+)
 from tests.support import BILLING, entry, repo_path, symbol, symbols
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
@@ -158,39 +164,15 @@ def _identity(agent: Identity | str) -> Identity:
             return agent
 
 
-def _claim(
-    found: Librarian,
-    agent: Identity | str,
-    aspect: Aspect,
-    *symbol_ids: SymbolId,
-    reads: Iterable[SymbolId] = (),
-    read_as: Aspect = Aspect.SIGNATURE,
-) -> ClaimResult:
-    targets = found.resolve(FrozenList(symbol_ids))
-    widening = found.resolve(FrozenList(reads))
-    assert isinstance(targets, FrozenOrderedDict)
-    assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenOrderedSet(
-        Edit(target=target, aspect=aspect) for target in targets.values()
-    )
-    terms = Terms(
-        edits=edits,
-        reads=FrozenList(
-            Reading(target=target, aspect=read_as)
-            for target in widening.values()
-        ),
-        intent=Stated(text=""),
-    )
-    return found.claim(_identity(agent), terms=terms)
-
-
 def _read(
     found: Librarian,
     agent: Identity | str,
     *symbol_ids: SymbolId,
     aspect: Aspect = Aspect.SIGNATURE,
 ) -> ClaimResult:
-    return _claim(found, agent, Aspect.BODY, reads=symbol_ids, read_as=aspect)
+    return program.claim(
+        found, agent, Aspect.BODY, reads=symbol_ids, read_as=aspect
+    )
 
 
 def _edit(
@@ -263,7 +245,7 @@ def test_the_hook_and_a_claim_record_the_same_signature_reads() -> None:
     assert _edit(worktree, found, "a", "caller.py", (before, after)).allowed
     (held,) = found.held(AGENT_A)
     assert found.release(AGENT_A) == 1
-    (claimed,) = _claim(found, "a", Aspect.BODY, REPORT).granted
+    (claimed,) = program.claim(found, "a", Aspect.BODY, REPORT).granted
     assert held.fingerprint == claimed.fingerprint
     decision = _edit(worktree, found, "b", P, (SRC, SIG_EDIT))
     assert not decision.allowed
@@ -272,7 +254,7 @@ def test_the_hook_and_a_claim_record_the_same_signature_reads() -> None:
 
 def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:
     _, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.BODY, AMOUNT).ok
+    assert program.claim(found, "a", Aspect.BODY, AMOUNT).ok
     owners = found.who_owns(repo_path(P))
     assert isinstance(owners, FrozenList)
     assert [held.agent for held in owners] == ["a"]
@@ -285,11 +267,11 @@ def test_an_incomplete_installation_preserves_holds_until_repaired(
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(tmp_path, FILES)
     found = billing_workspace.librarian(worktree)
-    (original,) = _claim(found, "a", Aspect.BODY, TOTAL).granted
+    (original,) = program.claim(found, "a", Aspect.BODY, TOTAL).granted
     path = info / "RECORD"
     content = path.read_bytes()
     path.unlink()
-    refused = found.claim(_identity("b"), terms=original.terms)
+    refused = program.claim(found, "b", Aspect.BODY, TOTAL)
     assert refused.error == "could not validate the installed package metadata"
     assert not found.held(AGENT_B)
     assert found.release(AGENT_A, symbols=(TOTAL,)) == 0
@@ -309,7 +291,7 @@ def test_an_incomplete_installation_limits_the_map_to_source_symbols(
     found = billing_workspace.librarian(FakeWorktree(tmp_path, FILES))
     failed = found.build_index()
     assert isinstance(failed, EnvironmentFailed)
-    assert found.resolve((TOTAL,)) == failed
+    assert program.claim(found, "a", Aspect.BODY, TOTAL).error == str(failed)
     assert found.who_owns(TOTAL) == failed
     codemap = found.codemap()
     assert isinstance(codemap, CodeMap)
@@ -327,7 +309,7 @@ def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
     )
     found = billing_workspace.librarian(worktree, index, INDEX)
     worktree.write(P, BODY_EDIT)
-    result = _claim(found, "a", Aspect.SIGNATURE, TOTAL)
+    result = program.claim(found, "a", Aspect.SIGNATURE, TOTAL)
     assert result.error == "the index is behind the checkout at billing.py"
     assert not result.granted
     assert not found.held(AGENT_A)
@@ -340,7 +322,7 @@ def test_an_unavailable_index_cannot_grant_a_claim() -> None:
         failed=FailedBuild(commit="0", commands=INDEX),
     )
     found = billing_workspace.librarian(FakeWorktree(ROOT, FILES), index, INDEX)
-    result = _claim(found, "a", Aspect.BODY, TOTAL)
+    result = program.claim(found, "a", Aspect.BODY, TOTAL)
     assert (
         result.error == "the pinned indexers did not index this checkout: index"
     )
@@ -349,7 +331,7 @@ def test_an_unavailable_index_cannot_grant_a_claim() -> None:
 
 def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
     worktree, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.SIGNATURE, TOTAL).ok
+    assert program.claim(found, "a", Aspect.SIGNATURE, TOTAL).ok
     billing_workspace.staged(worktree, BODY_EDIT)
     assert found.gate(Named(name=AGENT_A), notify=Notification.SKIP).allowed
     assert len(found.held(AGENT_A)) == 1
@@ -367,7 +349,7 @@ def test_held_symbol_blocks_other_agent() -> None:
 
 def test_a_held_file_blocks_another_agents_edit_of_its_function() -> None:
     worktree, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.BODY, MODULE).ok
+    assert program.claim(found, "a", Aspect.BODY, MODULE).ok
     decision = _edit(worktree, found, "b", P, (SRC, BODY_EDIT))
     assert not decision.allowed
     assert "billing.py::total: you write its body, a writes its body" in (
@@ -450,7 +432,7 @@ def test_a_moving_head_keeps_the_prior_hold_base_for_a_stable_read() -> None:
 
 def test_head_moving_notifies_holds_whose_reads_drifted() -> None:
     worktree, found = billing_workspace.billing()
-    assert _claim(found, "b", Aspect.BODY, AMOUNT).ok
+    assert program.claim(found, "b", Aspect.BODY, AMOUNT).ok
     assert not found.notices(AGENT_B)
     billing_workspace.staged(worktree, SIG_EDIT)
     worktree.commit()
@@ -516,7 +498,7 @@ def test_gate_admits_a_commit_over_the_hold_cap() -> None:
 def test_renew_leaves_the_write_hooks_holds_to_expire() -> None:
     worktree, found = billing_workspace.billing()
     assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
-    assert _claim(found, "a", Aspect.BODY, VAT).ok
+    assert program.claim(found, "a", Aspect.BODY, VAT).ok
     assert found.renew(AGENT_A) == 1
 
 
@@ -530,23 +512,23 @@ def test_gate_without_notify_posts_nothing() -> None:
 
 def test_bodies_of_a_caller_and_its_callee_do_not_conflict() -> None:
     _, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.BODY, REPORT).ok
-    assert _claim(found, "b", Aspect.BODY, TOTAL).ok
+    assert program.claim(found, "a", Aspect.BODY, REPORT).ok
+    assert program.claim(found, "b", Aspect.BODY, TOTAL).ok
 
 
 def test_two_body_writes_conflict() -> None:
     _, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.BODY, TOTAL).ok
-    assert _conflicts(_claim(found, "b", Aspect.BODY, TOTAL)) == FrozenList((
-        f"{TOTAL}: you write its body, a writes its body",
-    ))
+    assert program.claim(found, "a", Aspect.BODY, TOTAL).ok
+    assert _conflicts(
+        program.claim(found, "b", Aspect.BODY, TOTAL)
+    ) == FrozenList((f"{TOTAL}: you write its body, a writes its body",))
 
 
 def test_members_clash_with_a_signature_but_not_a_body() -> None:
     _, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.BODY, INVOICE).ok
-    assert _claim(found, "b", Aspect.MEMBERS, INVOICE).ok
-    assert _conflicts(_claim(found, "c", Aspect.SIGNATURE, INVOICE)) == (
+    assert program.claim(found, "a", Aspect.BODY, INVOICE).ok
+    assert program.claim(found, "b", Aspect.MEMBERS, INVOICE).ok
+    assert _conflicts(program.claim(found, "c", Aspect.SIGNATURE, INVOICE)) == (
         FrozenList((
             f"{INVOICE}: you write its signature, a writes its body",
             f"{INVOICE}: you write its signature, b writes its members",
@@ -556,46 +538,82 @@ def test_members_clash_with_a_signature_but_not_a_body() -> None:
 
 def test_a_signature_change_conflicts_with_a_hold_that_uses_it() -> None:
     _, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.BODY, REPORT).ok
-    assert _conflicts(_claim(found, "b", Aspect.SIGNATURE, TOTAL)) == (
+    assert program.claim(found, "a", Aspect.BODY, REPORT).ok
+    assert _conflicts(program.claim(found, "b", Aspect.SIGNATURE, TOTAL)) == (
         FrozenList((f"{TOTAL}: you change its signature, which a reads",))
     )
-    assert _claim(found, "c", Aspect.BODY, AMOUNT).ok
-    assert _conflicts(_claim(found, "d", Aspect.BODY, REPORT)) == FrozenList((
-        f"{REPORT}: you write its body, a writes its body",
-    ))
+    assert program.claim(found, "c", Aspect.BODY, AMOUNT).ok
+    assert _conflicts(
+        program.claim(found, "d", Aspect.BODY, REPORT)
+    ) == FrozenList((f"{REPORT}: you write its body, a writes its body",))
 
 
 def test_widened_reads_conflict_with_signature_writes() -> None:
     _, found = billing_workspace.billing()
     assert _read(found, "a", VAT).ok
-    assert _conflicts(_claim(found, "b", Aspect.SIGNATURE, VAT)) == (
+    assert _conflicts(program.claim(found, "b", Aspect.SIGNATURE, VAT)) == (
         FrozenList((f"{VAT}: you change its signature, which a reads",))
     )
-    assert _claim(found, "b", Aspect.SIGNATURE, TOTAL).ok
-    assert _conflicts(_claim(found, "a", Aspect.BODY, VAT, AMOUNT)) == (
+    assert program.claim(found, "b", Aspect.SIGNATURE, TOTAL).ok
+    assert _conflicts(program.claim(found, "a", Aspect.BODY, VAT, AMOUNT)) == (
         FrozenList((f"{TOTAL}: b changes its signature, which you read",))
     )
 
 
 def test_an_aspect_the_kind_lacks_is_refused() -> None:
     _, found = billing_workspace.billing()
-    assert _claim(found, "a", Aspect.MEMBERS, TOTAL).error == (
+    assert program.claim(found, "a", Aspect.MEMBERS, TOTAL).error == (
         f"{TOTAL} is a function and has no members to write"
     )
-    assert _claim(found, "a", Aspect.SIGNATURE, TOPLEVEL).error == (
+    assert program.claim(found, "a", Aspect.SIGNATURE, TOPLEVEL).error == (
         f"{TOPLEVEL} is a toplevel and has no signature to write"
     )
     assert not found.held(AGENT_A)
 
 
-def test_unknown_symbols_are_refused() -> None:
+def test_claim_resolves_reads_and_writes_in_the_grant_snapshot() -> None:
+    _, found = billing_workspace.billing()
+    graph, index = found.graph, found.index
+    assert isinstance(graph, FakeGraph)
+    assert isinstance(index, FakeIndex)
+    result = program.claim(found, "a", Aspect.BODY, TOTAL, reads=(REPORT,))
+    assert result.ok
+    assert graph.views.calls == (call("pinned"),)
+    assert index.views.calls == (call("view"),)
+    (hold,) = result.granted
+    assert hold.terms.size == 2
+    conflict = program.claim(found, "b", Aspect.SIGNATURE, REPORT)
+    assert conflict.conflicts
+    assert graph.views.calls == (call("pinned"), call("pinned"))
+    assert index.views.calls == (call("view"), call("view"))
+    assert not found.held(AGENT_B)
+
+
+def test_a_read_renamed_during_index_validation_refuses_the_entire_claim() -> (
+    None
+):
+    worktree, found = billing_workspace.billing()
+    worktree.after_digests = partial(
+        worktree.write,
+        "caller.py",
+        CALLER.replace("def report(", "def renamed(").encode(),
+    )
+    refused = program.claim(found, "a", Aspect.BODY, TOTAL, reads=(REPORT,))
+    assert refused.error == (
+        f"{REPORT} is not a symbol; to add it, claim the members of its scope"
+    )
+    assert not refused.granted
+    assert not found.held(AGENT_A)
+
+
+def test_unknown_symbols_are_refused_before_granting_any_writes() -> None:
     missing = symbol("billing.py::missing")
     _, found = billing_workspace.billing()
-    resolve = found.resolve(FrozenList((missing,)))
-    assert str(resolve) == (
+    refused = program.claim(found, "a", Aspect.BODY, TOTAL, reads=(missing,))
+    assert refused.error == (
         f"{missing} is not a symbol; to add it, claim the members of its scope"
     )
+    assert not found.held(AGENT_A)
 
 
 def test_edge_kinds_filter_the_graph() -> None:
@@ -1017,7 +1035,7 @@ def test_a_config_edit_claims_only_the_settings_it_changes() -> None:
     worktree, found = billing_workspace.billing()
     config = b'[tool.ruff]\nline-length = 80\n\n[tool.importlinter]\nroot_package = "billing"\n'
     worktree.write(PYPROJECT, config)
-    assert _claim(
+    assert program.claim(
         found, "a", Aspect.BODY, symbol("pyproject.toml::tool.ruff")
     ).ok
     ruff = config.replace(b"80", b"90")
@@ -1037,7 +1055,7 @@ def test_a_duplicate_package_name_still_grants_claims_and_says_so() -> None:
             (P, BILLING),
         )),
     )
-    result = _claim(
+    result = program.claim(
         billing_workspace.librarian(worktree), "a", Aspect.BODY, TOTAL
     )
     assert result.ok
@@ -1073,7 +1091,7 @@ def test_two_subagents_of_one_session_conflict_across_worktrees() -> None:
 
 def test_a_subagents_claim_is_its_own_and_its_edits_pass() -> None:
     worktree, found = billing_workspace.billing()
-    assert _claim(found, LANE_X, Aspect.BODY, TOTAL).ok
+    assert program.claim(found, LANE_X, Aspect.BODY, TOTAL).ok
     owners = found.who_owns(TOTAL)
     assert isinstance(owners, FrozenList)
     assert [(held.agent, held.holder) for held in owners] == [("s/x", LANE_X)]
@@ -1084,7 +1102,7 @@ def test_a_subagents_claim_is_its_own_and_its_edits_pass() -> None:
 def test_a_claim_named_by_the_committing_session_admits_its_commit() -> None:
     worktree, found = billing_workspace.billing()
     named = Named(name=AgentName("issue-263"), session=SESSION_S)
-    assert _claim(found, named, Aspect.BODY, TOTAL).ok
+    assert program.claim(found, named, Aspect.BODY, TOTAL).ok
     billing_workspace.staged(worktree, BODY_EDIT)
     assert found.gate(Session(id=SESSION_S), notify=Notification.SKIP).allowed
     assert not found.gate(

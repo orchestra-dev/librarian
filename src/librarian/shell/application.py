@@ -34,7 +34,6 @@ from librarian.core.claims import (
     owner_of,
     plan_claim,
     released,
-    resolve,
     touching,
 )
 from librarian.core.codemap import (
@@ -212,11 +211,10 @@ lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import (
     ClaimPlan,
+    ClaimRequest,
     EditSources,
     Held,
     Owned,
-    Target,
-    UnknownSymbol,
 )
 lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed
@@ -727,6 +725,7 @@ class DependencyCheck(Enum):
 @final
 @stateful
 class _PreparedIndex:
+    plan: IndexPlan
     view: IndexView
     check: DependencyCheck
 
@@ -1578,6 +1577,25 @@ class _Snapshots:
 class _Edits:
     repo: _Repository
 
+    def claim(
+        self,
+        agent: Identity,
+        *,
+        terms: Terms,
+        opened: Opened,
+        prepared: _PreparedIndex,
+    ) -> ClaimResult:
+        if prepared.plan.commands and (
+            problem := _unindexed(
+                opened.session, plan=prepared.plan, index=prepared.view.state
+            )
+        ):
+            return replace(_NOTHING, error=str(problem))
+        return self.tested(
+            self.held(agent, terms=terms, opened=opened),
+            snapshot=opened.session,
+        )
+
     def held(
         self,
         agent: Identity,
@@ -1822,7 +1840,9 @@ class _Indexes:
     ) -> _PreparedIndex | EnvironmentFailed:
         view = self.repo.index.view()
         if policy is IndexPolicy.EXISTING:
-            return _PreparedIndex(view=view, check=DependencyCheck.BEFORE_BUILD)
+            return _PreparedIndex(
+                plan=chosen, view=view, check=DependencyCheck.BEFORE_BUILD
+            )
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
         if not (
@@ -1835,7 +1855,7 @@ class _Indexes:
             )
             or self.behind(view, reads=reads, check=check)
         ):
-            return _PreparedIndex(view=view, check=check)
+            return _PreparedIndex(plan=chosen, view=view, check=check)
         with self.repo.tree.indexing(policy=policy) as synced:
             match synced:
                 case EnvironmentFailed():
@@ -1856,6 +1876,7 @@ class _Indexes:
                 snapshot=partial(self.build_sources, reads),
             )
         return _PreparedIndex(
+            plan=chosen,
             view=updated if updated is not None else self.repo.index.view(),
             check=DependencyCheck.BEFORE_BUILD,
         )
@@ -1933,44 +1954,40 @@ class _Repository(ABC):
         return _Indexes(repo=self)
 
     @abstractmethod
-    def build_index(self) -> IndexPlan | EnvironmentFailed: ...
+    def _prepared_index(self) -> _PreparedIndex | EnvironmentFailed: ...
+
+    def build_index(self) -> IndexPlan | EnvironmentFailed:
+        match self._prepared_index():
+            case EnvironmentFailed() as failure:
+                return failure
+            case prepared:
+                return prepared.plan
 
     def refresh(self) -> Refresh:
         return self._workspace.refreshed(
             self.checkout.status(), view=self.index.view()
         )
 
-    def resolve(
-        self,
-        symbols: Iterable[SymbolId],
-    ) -> WorkspaceRead[OrderedMapping[SymbolId, Target] | UnknownSymbol]:
-        match self._workspace.snapshot():
-            case Snapshot() as snapshot:
-                return resolve(FrozenList(symbols), graph=snapshot.graph)
-            case problem:
-                return problem
-
-    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        match plan := self.build_index():
-            case EnvironmentFailed():
-                return replace(_NOTHING, error=str(plan))
-            case _:
-                pass
-        view = self.index.view()
+    def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
+        match self._prepared_index():
+            case EnvironmentFailed() as failure:
+                return replace(_NOTHING, error=str(failure))
+            case prepared:
+                view = prepared.view
         match self._workspace.holding(view):
             case InvalidPath() | EnvironmentFailed() as invalid:
                 return replace(_NOTHING, error=str(invalid))
             case opened:
-                if plan.commands and (
-                    problem := _unindexed(
-                        opened.session, plan=plan, index=view.state
-                    )
-                ):
-                    return replace(_NOTHING, error=str(problem))
-                return self._edits.tested(
-                    self._edits.held(agent, terms=terms, opened=opened),
-                    snapshot=opened.session,
-                )
+                match request.terms(opened.session.graph):
+                    case Err(unknown):
+                        return replace(_NOTHING, error=str(unknown))
+                    case resolved:
+                        return self._edits.claim(
+                            agent,
+                            terms=resolved.value,
+                            opened=opened,
+                            prepared=prepared,
+                        )
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -2282,15 +2299,10 @@ class Librarian(_Repository):
                 return self._workspace.map_relationships(codemap)
 
     @override
-    def build_index(self) -> IndexPlan | EnvironmentFailed:
+    def _prepared_index(self) -> _PreparedIndex | EnvironmentFailed:
         reads = self._workspace.config_reads()
         chosen = _index_plan(self.indexers, reads=reads)
-        built = self._indexes.build_index(chosen, reads=reads)
-        match _validated(built):
-            case EnvironmentFailed() as failure:
-                return failure
-            case _:
-                return chosen
+        return _validated(self._indexes.build_index(chosen, reads=reads))
 
 
 NO_CANDIDATES: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()

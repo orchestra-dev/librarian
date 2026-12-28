@@ -10,6 +10,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+from std.result import Err, Ok, Result, Steps, collected, do
 lazy from std.collections import OrderedSet
 
 from librarian.core.agents import Named, Session, Subagent, name_of, session_of
@@ -270,41 +271,51 @@ def subject_of(symbol: SymbolId) -> Subject:
             return Setting(file=classify(symbol.path), path=path)
 
 
-def _resolved(
-    symbol: SymbolId,
-    *,
-    known: OrderedMapping[SymbolId, Symbol],
-) -> Target | UnknownSymbol:
+def resolve(symbol: SymbolId, *, graph: Graph) -> Result[Target, UnknownSymbol]:
     match subject_of(symbol):
         case Setting() as setting:
-            return setting
+            return Ok(setting)
         case _ if symbol.qualname == MODULE:
-            return Module(path=symbol.path)
+            return Ok(Module(path=symbol.path))
         case _:
-            return known.get(symbol) or UnknownSymbol(symbol=symbol)
+            match graph.by_id.get(symbol):
+                case None:
+                    return Err(UnknownSymbol(symbol=symbol))
+                case target:
+                    return Ok(target)
 
 
-def resolve(
-    symbols: OrderedSequence[SymbolId],
-    *,
-    graph: Graph,
-) -> OrderedMapping[SymbolId, Target] | UnknownSymbol:
-    found = FrozenOrderedDict(
-        (symbol, _resolved(symbol, known=graph.by_id)) for symbol in symbols
-    )
-    match FrozenList(
-        unknown
-        for unknown in found.values()
-        if isinstance(unknown, UnknownSymbol)
-    ):
-        case [first, *_]:
-            return first
-        case _:
-            return FrozenOrderedDict(
-                (symbol, target)
-                for symbol, target in found.items()
-                if not isinstance(target, UnknownSymbol)
-            )
+@final
+@record
+class SymbolAspect:
+    symbol: SymbolId
+    aspect: Aspect
+
+    @do
+    def edit(self, graph: Graph) -> Steps[Edit, UnknownSymbol]:
+        target = yield from resolve(self.symbol, graph=graph)
+        return Edit(target=target, aspect=self.aspect)
+
+    @do
+    def reading(self, graph: Graph) -> Steps[Reading, UnknownSymbol]:
+        target = yield from resolve(self.symbol, graph=graph)
+        return Reading(target=target, aspect=self.aspect)
+
+
+@final
+@record
+class ClaimRequest:
+    writes: FrozenList[SymbolAspect]
+    reads: FrozenList[SymbolAspect]
+    intent: Intent
+
+    @do
+    def terms(self, graph: Graph) -> Steps[Terms, UnknownSymbol]:
+        edits = yield from collected(item.edit(graph) for item in self.writes)
+        reads = yield from collected(item.reading(graph) for item in self.reads)
+        return Terms(
+            edits=FrozenOrderedSet(edits), reads=reads, intent=self.intent
+        )
 
 
 def _selection(target: Target) -> Selection:

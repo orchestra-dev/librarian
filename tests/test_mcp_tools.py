@@ -3,10 +3,15 @@ from pathlib import Path, PurePath
 from typing import Final
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.agents import Named, Session, SessionId
-from librarian.core.claims import Edit, Module, Reading, Terms, UnknownSymbol
+from librarian.core.claims import (
+    ClaimRequest,
+    ClaimResult,
+    SymbolAspect,
+    UnknownSymbol,
+)
 from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
@@ -60,8 +65,8 @@ DESCRIPTIONS: Final = FrozenOrderedDict((
     ("impact", IMPACT),
     ("preview", PREVIEW),
 ))
-NO_TERMS: Final = Terms(
-    edits=FrozenOrderedSet(), reads=FrozenList(), intent=Stated(text="fsum")
+EMPTY_CLAIM: Final = ClaimRequest(
+    writes=FrozenList(), reads=FrozenList(), intent=Stated(text="fsum")
 )
 
 
@@ -107,13 +112,10 @@ def test_tools_without_an_agent_refuse(mcp_callers: FakeCallers) -> None:
     assert not application.log.calls
 
 
-def test_a_claim_resolves_its_writes_and_reads_then_claims(
+def test_a_claim_submits_reads_and_writes_in_one_request(
     mcp_callers: FakeCallers,
 ) -> None:
-    billing, caller = Module(path=TOTAL.path), Module(path=REPORT.path)
-    application = FakeApplication(
-        targets=FrozenOrderedDict(((TOTAL, billing), (REPORT, caller)))
-    )
+    application = FakeApplication()
     claim = _tools(application, mcp_callers, fallback=NAMED_A).claim(
         FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),)),
         reads=FrozenList((
@@ -124,16 +126,15 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims(
     view = _answered(claim)
     assert view.get("ok")
     assert application.log.calls == FrozenList((
-        call("resolve", FrozenList((TOTAL, REPORT))),
         call(
             "claim",
             NAMED_A,
-            Terms(
-                edits=FrozenOrderedSet((
-                    Edit(target=billing, aspect=Aspect.BODY),
+            ClaimRequest(
+                writes=FrozenList((
+                    SymbolAspect(symbol=TOTAL, aspect=Aspect.BODY),
                 )),
                 reads=FrozenList((
-                    Reading(target=caller, aspect=Aspect.SIGNATURE),
+                    SymbolAspect(symbol=REPORT, aspect=Aspect.SIGNATURE),
                 )),
                 intent=Stated(text="fsum"),
             ),
@@ -141,16 +142,21 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims(
     ))
 
 
-def test_an_unresolved_claim_is_refused_without_claiming(
+def test_an_unresolved_claim_preserves_the_error(
     mcp_callers: FakeCallers,
 ) -> None:
-    application = FakeApplication(targets=UnknownSymbol(symbol=TOTAL))
+    error = str(UnknownSymbol(symbol=TOTAL))
+    application = FakeApplication(
+        claimed=ClaimResult(
+            granted=FrozenList(), conflicts=FrozenList(), error=error
+        )
+    )
     claim = _tools(application, mcp_callers, fallback=NAMED_A).claim(
         reads=FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),))
     )
     view = _answered(claim)
-    assert view.get("error") == str(UnknownSymbol(symbol=TOTAL))
-    assert [found.method for found in application.log.calls] == ["resolve"]
+    assert view.get("error") == error
+    assert not view.get("granted")
 
 
 def test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim(
@@ -159,7 +165,12 @@ def test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim(
     failure = EnvironmentFailed(
         command=FrozenList(), reason=PreparationFailure.INVALID_INSTALLATION
     )
-    application = FakeApplication(unverified=failure)
+    application = FakeApplication(
+        unverified=failure,
+        claimed=ClaimResult(
+            granted=FrozenList(), conflicts=FrozenList(), error=str(failure)
+        ),
+    )
     tools = _tools(application, mcp_callers, fallback=NAMED_A)
     write = AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY)
     claim = tools.claim(writes=FrozenList((write,)))
@@ -173,7 +184,6 @@ def test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim(
     assert tools.who_owns(str(TOTAL)) == FrozenOrderedDict((
         ("error", claimed.get("error")),
     ))
-    assert all(found.method != "claim" for found in application.log.calls)
 
 
 def test_explicit_agent_overrides_the_default(mcp_callers: FakeCallers) -> None:
@@ -192,7 +202,7 @@ def test_explicit_agent_overrides_the_default(mcp_callers: FakeCallers) -> None:
         call("held", B),
         call("held", A),
     ))
-    assert call("claim", Named(name=B), NO_TERMS) in application.log.calls
+    assert call("claim", Named(name=B), EMPTY_CLAIM) in application.log.calls
 
 
 def test_a_named_claim_records_the_callers_session(
@@ -203,9 +213,9 @@ def test_a_named_claim_records_the_callers_session(
         application, mcp_callers, fallback=Session(id=SessionId("s"))
     )
     assert _answered(tools.claim(intent="fsum", agent="b")).get("ok")
-    assert call("claim", Named(name=B, session=SessionId("s")), NO_TERMS) in (
-        application.log.calls
-    )
+    assert call(
+        "claim", Named(name=B, session=SessionId("s")), EMPTY_CLAIM
+    ) in (application.log.calls)
 
 
 def test_who_owns_asks_for_the_symbol(mcp_callers: FakeCallers) -> None:

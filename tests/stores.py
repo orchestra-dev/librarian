@@ -482,6 +482,7 @@ class DeferredIndex(Protocol):
 
 class _GraphState(ABC):
     def __init__(self) -> None:
+        self.views: CallLog = CallLog()
         self._collection: PytestDiscovery = DEFAULT_DISCOVERY
         self._stamp: str | None = None
         self._environment: tuple[Digest, Environment] | None = None
@@ -620,6 +621,7 @@ class FakeGraph(_GraphState):
         )
 
     def pinned(self) -> AbstractContextManager[_GraphRead]:
+        self.views.add("pinned")
         return nullcontext(self._reader())
 
     @override
@@ -688,10 +690,12 @@ class FakeIndex:
     stamped: str = INDEX_STAMP
     failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
+    views: CallLog = field(default_factory=CallLog)
     mounted: FrozenList[Dependency] = field(default_factory=FrozenList)
     indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
 
     def view(self) -> FakeView:
+        self.views.add("view")
         return FakeView(
             load=self.contents,
             state=IndexState(

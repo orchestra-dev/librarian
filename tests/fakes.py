@@ -18,7 +18,7 @@ from std.record import record, stateful
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId
 from librarian.core.check import Decision, DecisionStatus
-from librarian.core.claims import ClaimResult, Held, Terms, UnknownSymbol
+from librarian.core.claims import ClaimResult, Held
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest
 from librarian.core.graph import Impact
@@ -32,7 +32,7 @@ from librarian.core.tree import Fault, InvalidPath, InvalidSegment, RepoPath
 from librarian.core.writes import Caller, Notification
 from tests.calls import Call, CallLog
 lazy from librarian.core.agents import Identity
-lazy from librarian.core.claims import Owned, Target
+lazy from librarian.core.claims import ClaimRequest, Owned
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -258,7 +258,6 @@ class _FakeCommands(ABC):
     decision: Decision
     checked: Decision | None
     codemapped: CodeMap | NoMergeBase
-    targets: FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath
     claimed: ClaimResult
     count: int
     holds: FrozenList[Held]
@@ -326,20 +325,6 @@ class _FakeCommands(ABC):
     def checkout(self) -> FakePaths:
         return FakePaths(log=self.log)
 
-    def resolve(
-        self,
-        symbols: Iterable[SymbolId],
-    ) -> (
-        FrozenOrderedDict[SymbolId, Target]
-        | UnknownSymbol
-        | InvalidPath
-        | EnvironmentFailed
-    ):
-        self._called("resolve", FrozenList(symbols))
-        if self.unverified is not None:
-            return self.unverified
-        return self.targets
-
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         self._called("symbols", path_text)
         return self.listed
@@ -360,9 +345,6 @@ class FakeApplication(_FakeCommands):
     decision: Decision = ALLOWED
     checked: Decision | None = ALLOWED
     codemapped: CodeMap | NoMergeBase = EMPTY_MAP
-    targets: (
-        FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath
-    ) = field(default_factory=FrozenOrderedDict[SymbolId, "Target"])
     claimed: ClaimResult = GRANTED
     count: int = 0
     holds: FrozenList[Held] = field(default_factory=FrozenList[Held])
@@ -386,8 +368,8 @@ class FakeApplication(_FakeCommands):
         self._called("build_index")
         return self.plan
 
-    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        self._called("claim", agent, terms)
+    def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
+        self._called("claim", agent, request)
         return self.claimed
 
     def renew(self, agent: AgentName) -> int:
