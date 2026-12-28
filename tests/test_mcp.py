@@ -56,7 +56,6 @@ CALLS: Final = FrozenList[tuple[str, OrderedMapping[str, object]]]((
     ("release", FrozenOrderedDict()),
 ))
 REACHED: Final = FrozenList((
-    "resolve",
     "claim",
     "relative",
     "who_owns",
@@ -180,10 +179,7 @@ def test_a_recorded_caller_acts_in_the_worktree_holding_its_folder(
     assert worktrees.log.calls == FrozenList((
         call("worktree", Path("/repo/wb/src")),
     ))
-    assert FrozenList(found.method for found in wb.log.calls) == FrozenList((
-        "resolve",
-        "claim",
-    ))
+    assert FrozenList(found.method for found in wb.log.calls) == ("claim",)
     assert not application.log.calls
 
 
