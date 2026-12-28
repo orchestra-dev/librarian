@@ -178,6 +178,25 @@ def test_sqlite_exposes_only_complete_writes_from_the_expected_tip(
         _atomic(SQLiteHistory(db=db))
 
 
+def test_a_supplied_object_cannot_hide_damage_in_the_stored_copy(
+    tmp_path: Path,
+) -> None:
+    shared = Object.of(b"shared")
+    left = Update(name="left", expected=None, target=shared.id)
+    right = replace(left, name="right")
+    with connect(tmp_path / "store.db") as db:
+        store = SQLiteHistory(db=db)
+        store.publish((), objects=(shared,))
+        _ = db.execute(
+            "UPDATE history_objects SET data = ? WHERE id = ?",
+            (b"damaged", shared.id),
+        )
+        for supplied in ((), (shared,)):
+            with pytest.raises(HistoryError, match="Damaged"):
+                store.publish((left, right), objects=supplied)
+            assert not store.roots()
+
+
 def test_a_failed_publication_does_not_discard_the_other_writes_in_a_refresh(
     tmp_path: Path,
 ) -> None:

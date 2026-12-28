@@ -188,6 +188,15 @@ class SQLiteHistory:
         finally:
             _ = self.db.execute("RELEASE publication")
 
+    def _put(self, item: Object) -> Digest:
+        inserted = self.db.execute(
+            "INSERT INTO history_objects VALUES (?,?) ON CONFLICT(id) DO NOTHING",
+            (item.id, item.checked()),
+        )
+        if not inserted.rowcount:
+            _ = self.read(item.id)
+        return item.id
+
     def publish(
         self,
         updates: Iterable[Update],
@@ -198,15 +207,12 @@ class SQLiteHistory:
         with self.writing():
             for update in changes:
                 update.check(self.target(update.name))
-            for item in objects:
-                inserted = self.db.execute(
-                    "INSERT INTO history_objects VALUES (?,?) ON CONFLICT(id) DO NOTHING",
-                    (item.id, item.checked()),
-                )
-                if not inserted.rowcount:
-                    _ = self.read(item.id)
-            for change in changes:
-                _ = self.read(change.target)
+            targets = FrozenOrderedSet(change.target for change in changes)
+            verified = FrozenOrderedSet(
+                key for key in map(self._put, objects) if key in targets
+            )
+            for missing in targets - verified:
+                _ = self.read(missing)
             _ = self.db.executemany(
                 "INSERT INTO history_roots VALUES (?,?) ON CONFLICT(name) DO UPDATE SET target=excluded.target",
                 ((change.name, change.target) for change in changes),
