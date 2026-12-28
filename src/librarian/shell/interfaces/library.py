@@ -484,6 +484,7 @@ class Keys(VerificationPlans):
                     session=snapshot,
                     synced=Synced(
                         index=None,
+                        parser=None,
                         files=FrozenOrderedDict(
                             (SyncedFilePath(str(path)), entry.content)
                             for path, entry in snapshot.files.items()

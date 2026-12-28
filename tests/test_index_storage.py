@@ -160,8 +160,8 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
 def _damage_document(database: Path, *, payload: bytes) -> None:
     with closing(connect(database, isolation_level=None)) as cache:
         _ = cache.execute(
-            "UPDATE scip_documents_v4 SET payload = ? WHERE digest = ?",
-            (b"damaged", bytes.fromhex(content_digest(payload))),
+            "UPDATE scip_documents_v5 SET (payload, proof) = (SELECT payload, proof FROM scip_documents_v5 WHERE digest != ? LIMIT 1) WHERE digest = ?",
+            (bytes.fromhex(content_digest(payload)),) * 2,
         )
 
 

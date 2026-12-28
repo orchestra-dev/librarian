@@ -125,7 +125,6 @@ from librarian.shell.infrastructure.index.commands import (
     ProcessIndexer,
     staging_for,
 )
-from librarian.shell.infrastructure.index.syntax import parser_digest
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -139,6 +138,7 @@ from librarian.shell.infrastructure.shared.files import (
 )
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
+from librarian.shell.syntax import parser_digest
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
 lazy from librarian.core.sync import ParsedFiles
@@ -147,12 +147,21 @@ lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
 DOCUMENT: Final = Json(Document, preserve_type=False)
-type Payload = tuple[bytes] | None
-TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v4 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL) WITHOUT ROWID"
+type Payload = tuple[bytes, Digest] | None
+TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v5 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL, proof TEXT NOT NULL) WITHOUT ROWID"
 
 
-def _cached_document(db: Connection, *, digest: bytes) -> Document | None:
-    cached = _validated_document(db, digest=digest)
+def _document_proof(parser: Digest, *, digest: bytes, payload: bytes) -> Digest:
+    return chunks_digest((parser.encode(), digest, payload))
+
+
+def _cached_document(
+    db: Connection,
+    *,
+    digest: bytes,
+    parser: Digest,
+) -> Document | None:
+    cached = _validated_document(db, digest=digest, parser=parser)
     match cached:
         case Ok():
             return cached.value
@@ -170,17 +179,20 @@ def _validated_document(
     db: Connection,
     *,
     digest: bytes,
+    parser: Digest,
 ) -> Steps[Document | None, Malformed]:
     row = yield from selected(
         db.execute(
-            "SELECT payload FROM scip_documents_v4 WHERE digest = ?",
+            "SELECT payload, proof FROM scip_documents_v5 WHERE digest = ?",
             (digest,),
         ),
         schema=Payload,
     )
     if row is None:
         return None
-    (payload,) = row
+    payload, proof = row
+    if proof != _document_proof(parser, digest=digest, payload=payload):
+        return None
     text = yield from Utf8.parse(payload)
     document = yield from DOCUMENT.parse(text)
     return document
@@ -192,15 +204,18 @@ def _read_document(
     db: Connection,
     decode: DocumentReader,
     digest: bytes,
+    parser: Digest,
 ) -> Decoded[Document]:
-    if cached := _cached_document(db, digest=digest):
+    if cached := _cached_document(db, digest=digest, parser=parser):
         return Ok(cached)
     found = decode(data)
     match found:
         case Ok():
+            payload = raised(DOCUMENT.render(found.value)).encode()
+            proof = _document_proof(parser, digest=digest, payload=payload)
             _ = db.execute(
-                "INSERT OR REPLACE INTO scip_documents_v4 VALUES (?, ?)",
-                (digest, raised(DOCUMENT.render(found.value)).encode()),
+                "INSERT OR REPLACE INTO scip_documents_v5 VALUES (?, ?, ?)",
+                (digest, payload, proof),
             )
         case _:
             pass
@@ -277,8 +292,11 @@ class _IndexReader:
                 return raised(SNAPSHOT.parse(text))
 
     def read(self, nodes: OrderedSequence[Object]) -> Documents:
-        if self.database is not None:
-            loaded = self._cached(nodes, database=self.database)
+        if (
+            self.database is not None
+            and (parser := parser_digest()) is not None
+        ):
+            loaded = self._cached(nodes, database=self.database, parser=parser)
             match loaded:
                 case Ok():
                     return loaded.value
@@ -299,6 +317,7 @@ class _IndexReader:
         nodes: OrderedSequence[Object],
         *,
         database: Path,
+        parser: Digest,
     ) -> Documents:
         with transaction(database) as db:
             _ = db.execute(TABLE)
@@ -310,7 +329,7 @@ class _IndexReader:
                 ((bytes.fromhex(key),) for key in self.retained),
             )
             _ = db.execute(
-                "DELETE FROM scip_documents_v4 WHERE digest NOT IN (SELECT digest FROM used)"
+                "DELETE FROM scip_documents_v5 WHERE digest NOT IN (SELECT digest FROM used)"
             )
             documents = ((node, bytes.fromhex(node.id)) for node in nodes)
             return FrozenOrderedDict(
@@ -322,6 +341,7 @@ class _IndexReader:
                             db=db,
                             decode=self.decode,
                             digest=digest,
+                            parser=parser,
                         )
                     ),
                 )
@@ -384,6 +404,7 @@ def _matches(path: Path, *, digest: Digest | None) -> bool:
 class Reference:
     identity: Digest
     generation: Digest
+    parser: Digest | None
 
 
 @final
@@ -506,6 +527,9 @@ def _analysis(request: _AnalysisRead) -> Steps[_Selected | None, Malformed]:
     wire = yield from ANALYSIS.parse(text)
     if wire.identity != entry.identity:
         return None
+    revision = wire.meta.revision
+    if revision is not None and revision.context.parser != entry.parser:
+        return None
     data = read_optional(path.with_suffix(".scip"))
     if data is None or content_digest(data) != wire.meta.data:
         return None
@@ -577,19 +601,29 @@ class AnalysisStore:
         published: Published | None = None,
     ) -> Analysis | None:
         selected = next(iter(catalog.recent), None)
-        if selected is None:
-            return None
-        found = self.open(selected, commit=catalog.commit)
-        if (
-            found is not None
-            and published is not None
-            and found.entry == published.entry
-        ):
-            return replace(found, parsed=published.parsed)
-        return found
+        return (
+            self.open(selected, commit=catalog.commit, published=published)
+            if selected is not None
+            else None
+        )
 
-    def open(self, entry: Reference, *, commit: str | None) -> Analysis | None:
-        if not fullmatch(GENERATION, entry.generation):
+    def open(
+        self,
+        entry: Reference,
+        *,
+        commit: str | None,
+        published: Published | None = None,
+    ) -> Analysis | None:
+        fresh = (
+            published
+            if published is not None and published.entry == entry
+            else None
+        )
+        if (
+            not fullmatch(GENERATION, entry.generation)
+            or entry.parser != parser_digest()
+            or (entry.parser is None and fresh is None)
+        ):
             return None
         path = self.directory / f"{entry.generation}.json"
         stamp = _index_stamp(path.with_suffix(".scip"), path)
@@ -607,6 +641,7 @@ class AnalysisStore:
                     data=selected.data,
                     stored=stored,
                     dependencies=selected.dependencies,
+                    parsed=fresh.parsed if fresh is not None else NO_INPUTS,
                 )
             case _:
                 return None
@@ -627,7 +662,14 @@ class AnalysisStore:
         payload = analysis_bytes(
             identity, meta=encoded.manifest, dependencies=dependencies
         )
-        entry = Reference(identity=identity, generation=content_digest(payload))
+        parser = (
+            meta.revision.context.parser
+            if meta.revision is not None
+            else parser_digest()
+        )
+        entry = Reference(
+            identity=identity, generation=content_digest(payload), parser=parser
+        )
         target = self.directory / entry.generation
         raised(renamed(staging, to=target.with_suffix(".scip")) > run)
         raised(
@@ -823,15 +865,20 @@ class DependencyIndexes:
         dependency: Dependency,
         indexer: Indexer,
         environment: PythonEnvironment,
+        parser: Digest | None,
     ) -> DependencyIndex | None:
         installed = ordered_files(dependency)
         sources = read_all(Path(installed.location), installed.files)
         if len(sources) != len(installed.files):
             return None
+        syntax = source_chunks(
+            "parser", data=parser.encode() if parser is not None else None
+        )
         indexed = DependencyIndex(
             dependency=installed,
             digest=chunks_digest(
                 chain(
+                    syntax,
                     (raised(PACKAGES.render(environment.packages)).encode(),),
                     (
                         chunk
@@ -846,7 +893,9 @@ class DependencyIndexes:
         with waiting(entry / LOCK):
             return (
                 indexed
-                if self._fresh(indexed, sources=sources)
+                if (
+                    parser is not None and self._fresh(indexed, sources=sources)
+                )
                 or self._built(
                     root,
                     indexed=indexed,
@@ -924,8 +973,7 @@ class _Job:
         return view is None or view.inputs.intact(self.root)
 
     def parser_intact(self) -> bool:
-        parser = self.identity.context.parser
-        return parser is None or parser == parser_digest()
+        return self.identity.context.parser == parser_digest()
 
     def compatible(self, analysis: Analysis) -> bool:
         recorded = analysis.stored.meta
@@ -1083,6 +1131,20 @@ class _Job:
         )
 
 
+def _environment(
+    root: Path,
+    *,
+    plan: IndexPlan,
+    indexer: Indexer,
+    taken: BuildSources,
+) -> PythonEnvironment:
+    if plan.environment is not None:
+        return indexer.prepare(root, plan=plan)
+    if taken.dependencies:
+        return indexer.prepare(root, plan=dependency_plan(UNNAMED))
+    return NO_ENVIRONMENT
+
+
 @final
 @stateful
 class _IndexBuild:
@@ -1095,6 +1157,7 @@ class _IndexBuild:
         indexer: Indexer,
         taken: BuildSources,
         environment: PythonEnvironment,
+        parser: Digest | None,
     ) -> Iterator[DependencyIndex]:
         return (
             indexed
@@ -1105,6 +1168,7 @@ class _IndexBuild:
                     dependency=dependency,
                     indexer=indexer,
                     environment=environment,
+                    parser=parser,
                 )
             )
             is not None
@@ -1119,15 +1183,17 @@ class _IndexBuild:
         indexer: Indexer,
         taken: BuildSources,
     ) -> _Job | None:
-        if plan.environment is not None:
-            environment = indexer.prepare(root, plan=plan)
-        elif taken.dependencies:
-            environment = indexer.prepare(root, plan=dependency_plan(UNNAMED))
-        else:
-            environment = NO_ENVIRONMENT
+        environment = _environment(
+            root, plan=plan, indexer=indexer, taken=taken
+        )
+        parser = parser_digest()
         mounted = FrozenList(
             self._mounted(
-                root, indexer=indexer, taken=taken, environment=environment
+                root,
+                indexer=indexer,
+                taken=taken,
+                environment=environment,
+                parser=parser,
             )
         )
         if len(mounted) != len(taken.dependencies):
@@ -1156,7 +1222,7 @@ class _IndexBuild:
             taken=captured,
             environment=AnalysisEnvironment(
                 location=str(root),
-                parser=parser_digest(),
+                parser=parser,
                 version=version,
                 python=raised(ENVIRONMENT.render(environment)).encode(),
                 mounted=dependency_manifest(mounted),

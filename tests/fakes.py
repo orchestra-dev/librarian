@@ -20,6 +20,7 @@ from librarian.core.agents import ToolUseId
 from librarian.core.check import Decision, DecisionStatus
 from librarian.core.claims import ClaimResult, Held, Terms, UnknownSymbol
 from librarian.core.codemap import CodeMap, NoMergeBase
+from librarian.core.digests import Digest
 from librarian.core.graph import Impact
 from librarian.core.hermetic import EnvironmentFailed, TreeSync
 from librarian.core.indexers import Commands, Disabled, IndexPlan
@@ -79,7 +80,9 @@ NO_PLAN: Final = IndexPlan(
     environment=None,
     tsconfig=None,
 )
-NOTHING_SYNCED: Final = Synced(index=None, files=FrozenOrderedDict())
+NOTHING_SYNCED: Final = Synced(
+    index=None, parser=Digest("parser"), files=FrozenOrderedDict()
+)
 UNTRACKED: Final = InvalidPath(
     text="..", segment=InvalidSegment(text="..", fault=Fault.PARENT)
 )

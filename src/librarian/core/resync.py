@@ -32,6 +32,7 @@ SyncedFilePath = NewType("SyncedFilePath", str)
 class Synced:
     index: str | None
     files: FrozenOrderedDict[SyncedFilePath, Digest]
+    parser: Digest | None
     resolutions: FrozenOrderedDict[SyncedFilePath, Digest] = FrozenOrderedDict()
     projection: Digest | None = None
     fixture_config: Digest | None = None
@@ -74,6 +75,8 @@ def resync_paths(
     *,
     after: Synced,
 ) -> FrozenOrderedSet[RepoPath] | Rebuild:
+    if after.parser is None or before.parser != after.parser:
+        return Rebuild()
     if before.files.keys() != after.files.keys():
         return Rebuild()
     if before.index != after.index and (

@@ -624,6 +624,7 @@ class FakeGraph(_GraphState):
     def synced(self) -> Synced:
         return Synced(
             index=self._stamp,
+            parser=Digest("parser"),
             projection=Digest(self._stamp) if self._stamp is not None else None,
             fixture_config=fixture_config(self._collection),
             files=FrozenOrderedDict(

@@ -323,6 +323,7 @@ def test_many_keys_refresh_the_graph_once() -> None:
 def _synced(digest: str) -> Synced:
     return Synced(
         index=None,
+        parser=Digest("parser"),
         files=FrozenOrderedDict((
             (SyncedFilePath("a.py"), Digest(digest)),
             (SyncedFilePath("b.py"), Digest("2b")),
@@ -359,8 +360,8 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
 def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
-    grown = Synced(
-        index=None,
+    grown = replace(
+        keys.synced,
         files=FrozenOrderedDict((
             *_synced("1a").files.items(),
             (SyncedFilePath("c.py"), Digest("3c")),

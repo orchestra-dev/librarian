@@ -28,7 +28,7 @@ from librarian.core.packages import (
     PackageName,
 )
 from librarian.core.recordings import Recording
-from librarian.core.resync import SyncedFilePath, resync_paths
+from librarian.core.resync import Rebuild, SyncedFilePath, resync_paths
 from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, body_of
@@ -247,6 +247,48 @@ def test_rebuilding_the_working_database_projects_existing_nodes(
     assert restored.file_imports(NO_PACKAGES) == imports
     assert restored.stored_symbols() == symbols_before
     assert restored.mentions() == mentions
+
+
+def test_a_parser_change_invalidates_the_working_graph_and_its_retained_rows(
+    tmp_path: Path,
+) -> None:
+    files = billing_files()
+    graph = _indexed(tmp_path, files)
+    original = graph.synced()
+    sources = repo_sources(files)
+    current = present(sources)
+    read = partial(read_files, contents=sources)
+    assert stored(graph, sources).parsed == 0
+    with graph.updating() as writer:
+        other = replace(writer, parser=Digest("different"))
+        assert other.load_index(RECORDED_STAMP, contents=_no_contents)
+        assert other.store(current, read=read).parsed == len(current)
+    assert not graph.is_exact(REPORT)
+    assert resync_paths(original, after=graph.synced()) == Rebuild()
+    with graph.updating() as writer:
+        assert writer.load_index(RECORDED_STAMP, contents=_no_contents)
+        assert writer.store(current, read=read).parsed == 0
+    assert graph.is_exact(REPORT)
+    assert graph.synced() == original
+
+
+def test_an_unknown_parser_cannot_restore_or_publish_a_graph(
+    tmp_path: Path,
+) -> None:
+    sources = FrozenOrderedDict[str, bytes]((("a.py", b"def f(): return 1\n"),))
+    graph = GraphStore.open(tmp_path / "graph.db")
+    current = present(sources)
+    read = partial(read_files, contents=sources)
+    for _ in range(2):
+        with graph.updating() as writer:
+            unproven = replace(writer, parser=None)
+            assert unproven.load_index(RECORDED_STAMP, contents=_no_contents)
+            assert unproven.store(current, read=read).parsed == 1
+            assert not writer.history.roots()
+    synced = graph.synced()
+    assert synced.projection is None
+    assert resync_paths(synced, after=synced) == Rebuild()
+    assert stored(graph, sources).parsed == 1
 
 
 def test_a_move_rebinds_symbols_and_a_return_reuses_the_old_path(

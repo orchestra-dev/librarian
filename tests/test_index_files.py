@@ -13,6 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 lazy from std.collections import OrderedMapping
 
+from librarian.core.digests import Digest
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
     Build,
@@ -111,6 +112,25 @@ def test_only_a_valid_selected_generation_supplies_parsed_inputs(
     snapshot = next(iter(first.parsed.snapshots))
     _ = (store.directory / SNAPSHOTS / snapshot).write_bytes(b"broken")
     assert store.selected(store.catalog(), published=first) is None
+
+
+def test_a_catalog_cannot_select_an_analysis_from_another_parser(
+    tmp_path: Path,
+) -> None:
+    root = index_builds.project(tmp_path)
+    index_builds.shop(root)
+    files = index_builds.files(tmp_path)
+    _ = index_builds.shop_build(root, files=files, indexer=ShopIndex())
+    store = files.store
+    catalog = store.catalog()
+    (entry,) = catalog.recent
+    assert entry.parser is not None
+    for parser in (None, Digest("different")):
+        invalid = replace(entry, parser=parser)
+        store.select(invalid, commit=catalog.commit)
+        assert files.view().state.stamp == NO_INDEX
+    store.select(entry, commit=catalog.commit)
+    assert files.view().state.built is not None
 
 
 def test_a_damaged_snapshot_invalidates_new_reads_and_can_be_repaired(

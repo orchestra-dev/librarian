@@ -168,16 +168,17 @@ def _file(
     *,
     path: RepoPath,
     prepared: ParsedFiles,
+    parser: Digest | None,
 ) -> _File:
     identity = parse_identity(file.path, data=file.data)
-    name = f"parses/1/{identity}"
-    if known := store.target(name):
+    name = f"parses/{parser}/{identity}" if parser is not None else None
+    if name is not None and (known := store.target(name)):
         return _File(
             rows=restored(store, known, codec=FILE),
             id=known,
             addition=None,
         )
-    found = prepared.get(identity)
+    found = prepared.get(identity) if parser is not None else None
     contents = (
         found
         if found is not None
@@ -186,7 +187,10 @@ def _file(
     rows = FileRows.of(path, contents=contents)
     node = Object.encoded(rows, codec=FILE)
     return _File(
-        rows=rows, id=node.id, addition=(name, node), parses=int(found is None)
+        rows=rows,
+        id=node.id,
+        addition=(name, node) if name is not None else None,
+        parses=int(found is None),
     )
 
 
@@ -196,9 +200,13 @@ def files_for(
     *,
     untracked: OrderedSet[str],
     prepared: ParsedFiles,
+    parser: Digest | None,
 ) -> Files:
     found = FrozenOrderedDict(
-        (file.path, _file(store, file, path=path, prepared=prepared))
+        (
+            file.path,
+            _file(store, file, path=path, prepared=prepared, parser=parser),
+        )
         for file in files
         if isinstance(path := parse_path(file.path), RepoPath)
     )
@@ -359,13 +367,13 @@ def _revised(
 
 def index_for(
     store: Store,
-    stamp: str,
+    stamp: str | None,
     *,
     contents: Callable[[], IndexInput],
     previous: str | None,
 ) -> Resolved:
     name = f"indexes/1/{stamp}"
-    if known := store.target(name):
+    if stamp is not None and (known := store.target(name)):
         return Resolved(
             id=known,
             index=restored(store, known, codec=INDEX),
@@ -402,15 +410,16 @@ def index_for(
         files=FrozenOrderedDict(ordered_items),
     )
     root = Object.encoded(index, codec=INDEX)
-    roots = FrozenOrderedDict(selection.roots(stamp, index=root))
-    objects = chain(selection.objects, nodes.values(), roots.values())
-    store.publish(
-        (
-            Update(name=key, expected=None, target=node.id)
-            for key, node in roots.items()
-        ),
-        objects=objects,
-    )
+    if stamp is not None:
+        roots = FrozenOrderedDict(selection.roots(stamp, index=root))
+        objects = chain(selection.objects, nodes.values(), roots.values())
+        store.publish(
+            (
+                Update(name=key, expected=None, target=node.id)
+                for key, node in roots.items()
+            ),
+            objects=objects,
+        )
     return Resolved(
         id=root.id, index=index, loaded=files, recomputed=selection.recomputed
     )

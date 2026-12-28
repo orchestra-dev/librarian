@@ -97,6 +97,7 @@ from librarian.shell.infrastructure.shared.database import (
     selected,
     transaction,
 )
+from librarian.shell.syntax import parser_digest
 from librarian.shell.wire import (
     WireId,
     WirePath,
@@ -214,6 +215,8 @@ class SQLiteHistory:
 
 NO_UNTRACKED: Final = FrozenOrderedSet[str]()
 FIXTURE_NAMES: Final = "fixture_names"
+SOURCE_PARSER: Final = "source_parser"
+INDEX_PARSER: Final = "index_parser"
 SCHEMA: Final = Schema(
     version="30",
     read="SELECT value FROM graph_meta WHERE key = ?",
@@ -1391,13 +1394,23 @@ def _synced(db: Connection) -> Synced:
     files = raised(validated(rows, ProjectionFiles))
     root = SCHEMA.get(db, key="index_root")
     fixtures = SCHEMA.get(db, key=FIXTURE_NAMES)
+    source = SCHEMA.get(db, key=SOURCE_PARSER)
+    parser = (
+        Digest(source)
+        if source
+        and (root is None or source == SCHEMA.get(db, key=INDEX_PARSER))
+        else None
+    )
     return Synced(
         index=SCHEMA.get(db, key="stamp"),
+        parser=parser,
         resolutions=FrozenOrderedDict.of(_resolutions(db)),
         files=FrozenOrderedDict((file.path, file.digest) for file in files),
         fixture_config=Digest(fixtures) if fixtures is not None else None,
-        projection=content_digest(dumps((root, fixtures, files)).encode())
-        if root is not None and fixtures is not None
+        projection=content_digest(
+            dumps((parser, root, fixtures, files)).encode()
+        )
+        if parser is not None and root is not None and fixtures is not None
         else None,
     )
 
@@ -1638,6 +1651,14 @@ class _GraphQueries(ABC):
 class GraphUpdate:
     db: Connection
     history: SQLiteHistory
+    parser: Digest | None
+
+    def _stamp(self, stamp: str | None) -> str | None:
+        return (
+            f"{self.parser}/{stamp}"
+            if self.parser and stamp is not None
+            else None
+        )
 
     def load_index(
         self,
@@ -1646,18 +1667,23 @@ class GraphUpdate:
         contents: Callable[[], IndexInput],
     ) -> bool:
         db = self.db
-        previous = SCHEMA.get(db, key="stamp")
+        previous = (
+            SCHEMA.get(db, key="stamp")
+            if self.parser and self.parser == SCHEMA.get(db, key=INDEX_PARSER)
+            else None
+        )
         if previous == stamp:
             return False
         resolved = index_for(
             self.history,
-            stamp,
+            self._stamp(stamp),
             contents=contents,
-            previous=previous,
+            previous=self._stamp(previous),
         )
         _replace_index(db, store=self.history, resolved=resolved)
         SCHEMA.set(db, key="stamp", value=stamp)
         SCHEMA.set(db, key="index_root", value=resolved.id)
+        SCHEMA.set(db, key=INDEX_PARSER, value=self.parser or "")
         SCHEMA.set(db, key=GRAMMARS, value=resolved.index.grammars)
         _ = db.execute("DELETE FROM graph_meta WHERE key = ?", (FIXTURE_NAMES,))
         return True
@@ -1672,10 +1698,25 @@ class GraphUpdate:
         if not files:
             return 0
         found = files_for(
-            self.history, files, untracked=untracked, prepared=prepared
+            self.history,
+            files,
+            untracked=untracked,
+            prepared=prepared,
+            parser=self.parser,
         )
         _insert(self.db, files=files, found=found)
         return found.parsed
+
+    def _retained(
+        self,
+        prior: OrderedMapping[str, StoredFile],
+    ) -> OrderedMapping[str, StoredFile]:
+        if self.parser and self.parser == SCHEMA.get(
+            self.db, key=SOURCE_PARSER
+        ):
+            return prior
+        SCHEMA.set(self.db, key=SOURCE_PARSER, value=self.parser or "")
+        return FrozenOrderedDict()
 
     def store(
         self,
@@ -1687,20 +1728,28 @@ class GraphUpdate:
         status: WorktreeStatus | None = None,
     ) -> SyncReport:
         db = self.db
-        stored = _stored(db)
-        gone = removed(stored, present=present)
-        stale = to_read(stored, present=present, status=status)
-        incoming = read(stale)
+        prior = _stored(db)
+        gone = removed(prior, present=present)
+        stored = self._retained(prior)
+        incoming = read(to_read(stored, present=present, status=status))
         untracked = status.untracked if status is not None else NO_UNTRACKED
         fresh = changed(stored, read=incoming)
-        paths = FrozenList((*gone, *(file.path for file in fresh)))
+        paths = (
+            FrozenList((*gone, *(file.path for file in fresh)))
+            if stored
+            else FrozenList(prior)
+        )
         before = _fixture_rows(db, path_names=paths)
         _forget(db, path_names=paths)
         _update_stats(db, files=touched(stored, read=incoming))
         parsed_count = self._insert_files(
             files=fresh, untracked=untracked, prepared=prepared
         )
-        reshaped = bool(gone) or any(file.path not in stored for file in fresh)
+        reshaped = (
+            not stored
+            or bool(gone)
+            or any(file.path not in stored for file in fresh)
+        )
         if reshaped:
             _unresolve(db)
         names = fixture_config(collection)
@@ -1732,10 +1781,17 @@ class GraphStore(_GraphQueries):
 
     @contextmanager
     def updating(self) -> Generator[GraphUpdate]:
+        parser = parser_digest()
         with transaction(self.path) as db, connect(self.nodes) as objects:
             history = SQLiteHistory(db=objects)
             with history.writing():
-                yield GraphUpdate(db=db, history=history)
+                try:
+                    yield GraphUpdate(db=db, history=history, parser=parser)
+                finally:
+                    if parser is not None and parser != parser_digest():
+                        raise HistoryError(
+                            reason="Parser changed during graph update"
+                        )
 
     def direct_uses(self, sources: EditSources) -> Graph:
         with connect(self.path) as db, db:
