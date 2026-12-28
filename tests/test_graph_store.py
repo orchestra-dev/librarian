@@ -13,9 +13,12 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
+from std.result import FailureError
+from std.schema import Malformed
 lazy from std.collections import OrderedSequence
 
 from librarian.core.claims import EditSources
+from librarian.core.collection import DEFAULT_COLLECTION, PytestDiscovery
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.holds import Commit
@@ -349,6 +352,22 @@ def test_a_damaged_node_cannot_replace_the_current_edges(
     assert CALLS not in graph.edges_to(TOTAL)
 
 
+def test_a_damaged_symbol_id_aborts_index_replacement(tmp_path: Path) -> None:
+    graph = _indexed(tmp_path, billing_files())
+    with closing(connect(graph.path, isolation_level=None)) as db:
+        _ = db.execute(
+            "UPDATE graph_symbols SET id = ? WHERE id = ?",
+            ("missing-separator", str(REPORT)),
+        )
+    with pytest.raises(FailureError) as failure, graph.updating() as writer:
+        _ = writer.load_index("empty", contents=_no_contents)
+    error = failure.value.error
+    assert isinstance(error, Malformed)
+    assert "missing-separator" in error.message
+    assert graph.synced().index == RECORDED_STAMP
+    assert graph.is_exact(AMOUNT)
+
+
 def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     graph = _indexed(tmp_path, billing_files())
     assert graph.is_exact(REPORT)
@@ -448,6 +467,41 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     )
     assert direct.uses.get(test) == FrozenOrderedSet((use,))
     assert fixture in direct.by_id
+
+
+def test_discovery_changes_relink_unchanged_files(tmp_path: Path) -> None:
+    files = fixtures_files()
+    graph = _indexed(tmp_path, files)
+    fixture = symbol("tests/conftest.py::invoice")
+    assert graph.edges_to(fixture)
+    sources = repo_sources(files)
+    settings = replace(DEFAULT_COLLECTION, functions=FrozenList(("check",)))
+    with graph.updating() as writer:
+        report = writer.store(
+            present(sources),
+            read=partial(read_files, contents=sources),
+            collection=PytestDiscovery.at_root(settings),
+        )
+    assert report.parsed == 0
+    assert not graph.edges_to(fixture)
+    assert stored(graph, sources).parsed == 0
+    assert graph.edges_to(fixture)
+
+
+def test_removing_the_last_request_clears_fixture_links(tmp_path: Path) -> None:
+    sources = FrozenOrderedDict[str, bytes]((
+        (
+            "conftest.py",
+            b"import pytest\n@pytest.fixture\ndef gate(): return True\n",
+        ),
+        ("test_x.py", b"def test_a(gate): assert gate\n"),
+    ))
+    graph = _store(tmp_path / "graph.db", sources)
+    fixture = symbol("conftest.py::gate")
+    assert graph.edges_to(fixture)
+    removed = sources | FrozenOrderedDict((("test_x.py", b""),))
+    _ = stored(graph, removed)
+    assert not graph.edges_to(fixture)
 
 
 def _body(graph: GraphStore, test: str) -> Digest:

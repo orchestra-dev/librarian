@@ -8,13 +8,10 @@ from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.codemap import code_symbols
-from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.scip import (
     IndexContents,
-    SymbolHashes,
     decode_index,
-    exact_symbols,
     index_meta,
     scip_edges,
 )
@@ -36,10 +33,6 @@ from tests.scip_fixtures import (
     symbol_info,
 )
 from tests.support import BILLING, entry, sample, symbol
-
-
-def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:
-    return SymbolHashes(id=sid, signature=Digest(signature), body=Digest(body))
 
 
 def contents(data: bytes, sources: OrderedMapping[str, str]) -> IndexContents:
@@ -231,22 +224,15 @@ def test_a_file_of_a_language_the_index_missed_links_by_name(
     assert entry(found, symbol("late.ts::late")) is Evidence.NAME
 
 
-def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
-    same = _hashes(symbol("a.py::f"), "h", "b")
-    symbols = (
-        same,
-        _hashes(symbol("a.py::g"), "h", "new"),
-        _hashes(symbol("a.py::k"), "new", "b"),
-        _hashes(symbol("b.py::n"), "h", "b"),
+def test_only_the_changed_signature_loses_exactness(tmp_path: Path) -> None:
+    graph = edited_graph(
+        tmp_path,
+        "billing.py",
+        BILLING.replace("def total(items)", "def total(items: list)"),
     )
-    indexed = (
-        same,
-        _hashes(symbol("a.py::g"), "h", "old"),
-        _hashes(symbol("a.py::k"), "old", "b"),
-    )
-    assert exact_symbols(
-        FrozenList(symbols), indexed=FrozenList(indexed)
-    ) == FrozenList((symbol("a.py::f"),))
+    assert not graph.is_exact(symbol("billing.py::total"))
+    assert graph.is_exact(symbol("billing.py::Invoice.amount"))
+    assert graph.is_exact(symbol("caller.py::report"))
 
 
 def test_an_edited_symbol_links_to_no_same_named_symbol_elsewhere(

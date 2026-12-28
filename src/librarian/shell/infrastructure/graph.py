@@ -60,11 +60,7 @@ from librarian.core.languages import Grammar
 from librarian.core.lockfiles import Environment
 from librarian.core.packages import PackageName
 from librarian.core.resync import ChangedRows, Mentions, Synced, SyncedFilePath
-from librarian.core.scip import (
-    SymbolHashes,
-    exact_symbols,
-    links_by_name,
-)
+from librarian.core.scip import links_by_name
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, SymbolKind
 from librarian.core.sync import (
@@ -615,20 +611,6 @@ class FixtureRequestRow:
 
 @final
 @record
-class SymbolHashesRow:
-    id: WireId
-    signature: Digest
-    body: Digest
-
-    @property
-    def hashes(self) -> SymbolHashes:
-        return SymbolHashes(
-            id=self.id, signature=self.signature, body=self.body
-        )
-
-
-@final
-@record
 class RecordedTestRow:
     test: WirePath
     content: Digest
@@ -656,7 +638,7 @@ type FixtureRows = FrozenList[FixtureRow]
 type FixtureRequestRows = FrozenList[FixtureRequestRow]
 type NameUseRows = FrozenList[NameUseRow]
 type StoredFileRows = FrozenList[StoredFile]
-type SymbolHashesRows = FrozenList[SymbolHashesRow]
+type MarkedSymbols = FrozenList[tuple[WireId]]
 type RecordingRows = FrozenList[RecordingRow]
 type RecordedTestRows = FrozenList[RecordedTestRow]
 type CaseRows = FrozenList[CaseRow]
@@ -681,20 +663,6 @@ def _edges(
     return (
         row.edge
         for row in fetch(db, schema=EdgeRows, sql=sql, parameters=parameters)
-    )
-
-
-def _hashes(
-    db: Connection,
-    *,
-    sql: str,
-    parameters: Parameters = (),
-) -> Iterator[SymbolHashes]:
-    return (
-        row.hashes
-        for row in fetch(
-            db, schema=SymbolHashesRows, sql=sql, parameters=parameters
-        )
     )
 
 
@@ -723,8 +691,23 @@ def _by_id(
     return FrozenOrderedDict((symbol.id, symbol) for symbol in found)
 
 
-def _forget(db: Connection, *, path_names: Iterable[str]) -> None:
-    listed = (_paths(path_names),)
+def _replaced_paths(
+    prior: OrderedMapping[str, StoredFile],
+    *,
+    stored: OrderedMapping[str, StoredFile],
+    gone: OrderedSequence[str],
+    fresh: OrderedSequence[ReadFile],
+) -> str | None:
+    paths = (
+        FrozenList((*gone, *(file.path for file in fresh)))
+        if stored
+        else FrozenList(prior)
+    )
+    return _paths(paths) if paths else None
+
+
+def _forget(db: Connection, *, encoded: str) -> None:
+    listed = (encoded,)
     _ = db.execute(
         "DELETE FROM graph_files WHERE path IN (SELECT value FROM json_each(?))",
         listed,
@@ -762,25 +745,22 @@ def _forget(db: Connection, *, path_names: Iterable[str]) -> None:
 
 
 def _mark_exact(db: Connection, *, encoded: str) -> None:
-    symbols = FrozenList(
-        _hashes(
-            db,
-            sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols WHERE path IN (SELECT value FROM json_each(?))",
-            parameters=(encoded,),
-        )
+    rows = db.execute(
+        """
+        UPDATE graph_symbols AS target
+        SET exact = CASE
+            WHEN i.id IS NULL THEN 0
+            WHEN typeof(i.header_hash) = 'text' AND typeof(i.body_hash) = 'text'
+            THEN i.header_hash = s.header_hash AND i.body_hash = s.body_hash
+        END
+        FROM graph_symbols AS s LEFT JOIN graph_indexed AS i ON i.id = s.id
+        WHERE s.path IN (SELECT value FROM json_each(?)) AND target.rowid = s.rowid
+        RETURNING id
+        """,
+        (encoded,),
     )
-    ids = _ids(symbol.id for symbol in symbols)
-    indexed = FrozenList(
-        _hashes(
-            db,
-            sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
-            parameters=(ids,),
-        )
-    )
-    _ = db.execute(
-        "UPDATE graph_symbols SET exact = id IN (SELECT value FROM json_each(?)) WHERE id IN (SELECT value FROM json_each(?))",
-        (_ids(exact_symbols(symbols, indexed=indexed)), ids),
-    )
+    marked = rows.fetchall()
+    _ = raised(validated(marked, MarkedSymbols))
 
 
 def _update_stats(db: Connection, *, files: Iterable[ReadFile]) -> None:
@@ -877,16 +857,18 @@ def _fixture_edges(
     *,
     collection: PytestDiscovery,
 ) -> FrozenList[Edge]:
+    requests = fetch(
+        db,
+        schema=FixtureRequestRows,
+        sql="SELECT requester, name, kind FROM graph_requests",
+    )
+    if not requests:
+        return FrozenList()
     items_stored = FrozenList(_stored(db))
     match parse_paths(items_stored):
         case InvalidPath():
             return FrozenList()
         case paths:
-            requests = fetch(
-                db,
-                schema=FixtureRequestRows,
-                sql="SELECT requester, name, kind FROM graph_requests",
-            )
             fixtures = fetch(
                 db,
                 schema=FixtureRows,
@@ -912,9 +894,9 @@ def _fixture_edges(
 def _fixture_rows(
     db: Connection,
     *,
-    path_names: Iterable[str],
+    encoded: str,
 ) -> tuple[FrozenList[FixtureRow], FrozenList[FixtureRequestRow]]:
-    listed = (_paths(path_names),)
+    listed = (encoded,)
     return (
         fetch(
             db,
@@ -1698,11 +1680,12 @@ class GraphUpdate:
         self,
         *,
         files: OrderedSequence[ReadFile],
-        untracked: OrderedSet[str],
+        status: WorktreeStatus | None,
         prepared: ParsedFiles,
     ) -> int:
         if not files:
             return 0
+        untracked = status.untracked if status is not None else NO_UNTRACKED
         found = files_for(
             self.history,
             files,
@@ -1738,31 +1721,30 @@ class GraphUpdate:
         gone = removed(prior, present=present)
         stored = self._retained(prior)
         incoming = read(to_read(stored, present=present, status=status))
-        untracked = status.untracked if status is not None else NO_UNTRACKED
         fresh = changed(stored, read=incoming)
-        paths = (
-            FrozenList((*gone, *(file.path for file in fresh)))
-            if stored
-            else FrozenList(prior)
-        )
-        before = _fixture_rows(db, path_names=paths)
-        _forget(db, path_names=paths)
-        _update_stats(db, files=touched(stored, read=incoming))
-        parsed_count = self._insert_files(
-            files=fresh, untracked=untracked, prepared=prepared
-        )
+        encoded = _replaced_paths(prior, stored=stored, gone=gone, fresh=fresh)
         reshaped = (
             not stored
             or bool(gone)
             or any(file.path not in stored for file in fresh)
         )
+        names = fixture_config(collection)
+        relink = reshaped or SCHEMA.get(db, key=FIXTURE_NAMES) != names
+        before = (
+            _fixture_rows(db, encoded=encoded)
+            if encoded is not None and not relink
+            else None
+        )
+        if encoded is not None:
+            _forget(db, encoded=encoded)
+        _update_stats(db, files=touched(stored, read=incoming))
+        parsed_count = self._insert_files(
+            files=fresh, status=status, prepared=prepared
+        )
         if reshaped:
             _unresolve(db)
-        names = fixture_config(collection)
-        if (
-            reshaped
-            or SCHEMA.get(db, key=FIXTURE_NAMES) != names
-            or _fixture_rows(db, path_names=paths) != before
+        if relink or (
+            encoded is not None and _fixture_rows(db, encoded=encoded) != before
         ):
             _link_fixtures(db, collection=collection)
             SCHEMA.set(db, key=FIXTURE_NAMES, value=names)

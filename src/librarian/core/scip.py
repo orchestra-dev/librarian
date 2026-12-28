@@ -727,15 +727,6 @@ def links_by_name(path: RepoPath, *, indexed: OrderedSet[Grammar]) -> bool:
     return spec is not None and spec.grammar not in indexed
 
 
-def exact_symbols(
-    symbols: OrderedSequence[SymbolHashes],
-    *,
-    indexed: OrderedSequence[SymbolHashes],
-) -> OrderedSequence[SymbolId]:
-    known = FrozenOrderedSet(indexed)
-    return FrozenList(symbol.id for symbol in symbols if symbol in known)
-
-
 def container_for(snapshot: Snapshot | None) -> Container | None:
     if snapshot is None or spec_for(str(snapshot.path)) is None:
         return None
