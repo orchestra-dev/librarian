@@ -79,6 +79,28 @@ def test_a_column_inside_a_character_cannot_supply_a_binding(
     assert isinstance(files.last_build(), FailedBuild)
 
 
+def test_a_retained_source_cannot_validate_new_incorrect_columns(
+    tmp_path: Path,
+) -> None:
+    source = position_index.probe("🟣", 7).encode()
+    encoding = field_int(6, 2)
+    original = position_index.build(
+        tmp_path,
+        source,
+        plan=given(("first",), project="probe"),
+        data=position_index.column_index(15, encoding),
+    ).built()
+    assert original is not None
+    changed = position_index.build(
+        tmp_path,
+        source,
+        plan=given(("second",), project="probe"),
+        data=position_index.column_index(11, encoding),
+    )
+    assert isinstance(changed.last_build(), FailedBuild)
+    assert changed.built() == original
+
+
 def test_an_index_cannot_claim_utf16_positions_in_undecodable_source(
     tmp_path: Path,
 ) -> None:

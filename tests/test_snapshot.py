@@ -123,7 +123,9 @@ def test_a_project_index_rechecks_the_full_inventory_between_commands() -> None:
     resource = "pkg/schema.json"
     current = SOURCES | FrozenOrderedDict(((resource, b"schema"),))
     revision = IndexRevision(
+        sources=FrozenOrderedDict(),
         context=IndexContext(
+            parser=None,
             digest=blob_id(b"config"),
             isolated=FrozenOrderedSet(INDEXED),
             scripts=FrozenList(),
@@ -156,7 +158,9 @@ def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
 ):
     lock, manifest = "uv.lock", "pyproject.toml"
     revision = IndexRevision(
+        sources=FrozenOrderedDict(),
         context=IndexContext(
+            parser=None,
             digest=blob_id(b"config"),
             isolated=FrozenOrderedSet(),
             scripts=FrozenList(),

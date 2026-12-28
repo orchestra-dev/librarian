@@ -125,6 +125,7 @@ from librarian.shell.infrastructure.index.commands import (
     ProcessIndexer,
     staging_for,
 )
+from librarian.shell.infrastructure.index.syntax import parser_digest
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -800,16 +801,18 @@ class DependencyIndexes:
                     pass
                 case _:
                     return False
-            meta = index_meta(
-                None,
-                commands=dependency_identity(dependency),
-                sources=_mounted_sources(dependency, sources=sources),
-                data=data,
-            )
+            mounted = _mounted_sources(dependency, sources=sources)
+            commands = dependency_identity(dependency)
             valid = known_columns(
-                documents, meta=meta, prefix=dependency.mounted("")
+                documents,
+                commands=commands,
+                sources=mounted,
+                prefix=dependency.mounted(""),
             )
             if valid:
+                meta = index_meta(
+                    None, commands=commands, sources=mounted, data=data
+                )
                 _publish_dependency(entry, work=work, meta=meta)
             return valid
 
@@ -920,10 +923,15 @@ class _Job:
         view = self.projection
         return view is None or view.inputs.intact(self.root)
 
+    def parser_intact(self) -> bool:
+        parser = self.identity.context.parser
+        return parser is None or parser == parser_digest()
+
     def compatible(self, analysis: Analysis) -> bool:
         recorded = analysis.stored.meta
         return (
-            recorded.commands == self.plan.commands
+            self.identity.context.parser is not None
+            and recorded.commands == self.plan.commands
             and compatible_index(recorded)
             and self.identity.matches(recorded)
             and analysis.dependencies == self.mounted
@@ -1041,30 +1049,31 @@ class _Job:
             for path, source in self.taken.sources.items()
             if path in indexed or PurePosixPath(path).name == "Cargo.toml"
         )
+        if not known_columns(
+            documents, commands=plan.commands, sources=sources
+        ):
+            return None
+        current = revision(
+            taken=self.taken,
+            plan=plan,
+            identity=self.identity,
+            products=products,
+        )
         previous = self.previous
         fresh = SourceSnapshots.of(
             sources,
+            revision=current,
             previous=previous.stored.meta if previous is not None else None,
         )
-        meta = IndexMeta(
+        errors = FrozenList(syntax_errors(documents))
+        recorded = IndexMeta(
             commit=self.taken.commit,
             commands=FrozenList(plan.commands),
             files=FrozenList(fresh.files.values()),
             data=content_digest(data),
-        )
-        if not known_columns(documents, meta=meta):
-            return None
-        errors = FrozenList(syntax_errors(documents))
-        recorded = replace(
-            meta,
             syntax_errors=errors,
             indexers=indexer_pins(plan.commands),
-            revision=revision(
-                taken=self.taken,
-                plan=plan,
-                identity=self.identity,
-                products=products,
-            ),
+            revision=current,
         )
         return IndexPublication(
             data=data,
@@ -1147,6 +1156,7 @@ class _IndexBuild:
             taken=captured,
             environment=AnalysisEnvironment(
                 location=str(root),
+                parser=parser_digest(),
                 version=version,
                 python=raised(ENVIRONMENT.render(environment)).encode(),
                 mounted=dependency_manifest(mounted),
@@ -1186,7 +1196,7 @@ class _IndexBuild:
             case _:
                 return self.owner.store.failure(failed)
         if retained := job.retained(self.owner.store):
-            if not job.inputs_intact():
+            if not job.inputs_intact() or not job.parser_intact():
                 return self.owner.store.failure(failed)
             self.owner.store.select(retained.entry, commit=taken.commit)
             return Published(entry=retained.entry)
@@ -1203,7 +1213,7 @@ class _IndexBuild:
         with staging_for(self.owner.store.path) as work:
             staging = work / STAGING
             product = job.analyzed(taken, staging=staging)
-            if product is None:
+            if product is None or not job.parser_intact():
                 return None
             match product.data >> write(bytes) >> staging > run:
                 case Err():

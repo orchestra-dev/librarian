@@ -245,6 +245,7 @@ class Snapshot:
 @record
 class IndexContext:
     digest: Digest
+    parser: Digest | None
     scripts: FrozenList[str]
     isolated: FrozenOrderedSet[str]
 
@@ -267,6 +268,7 @@ class PythonIndexInput:
 @record
 class IndexRevision:
     context: IndexContext
+    sources: FrozenOrderedDict[str, Digest]
     python: FrozenOrderedDict[str, PythonIndexInput]
     settings: FrozenOrderedDict[str, Digest]
     outputs: FrozenList[IndexOutput]
@@ -623,23 +625,25 @@ def _snapshot(
 class ScannedSource:
     snapshot: Snapshot
     parsed: ParsedSource | None
-    data: bytes
+
+    @classmethod
+    def of(cls, path: RepoPath, *, data: bytes) -> ScannedSource:
+        parsed = parsed_source(path, source=data, parsers=parser_for)
+        return cls(
+            snapshot=_snapshot(path, source=data, parsed=parsed),
+            parsed=parsed,
+        )
 
 
-def scanned_sources(
+def source_paths(
     sources: OrderedMapping[str, bytes],
-) -> Iterator[ScannedSource]:
+) -> Iterator[tuple[RepoPath, bytes]]:
     for name, data in sources.items():
         match parse_path(name):
             case InvalidPath():
                 continue
             case path:
-                parsed = parsed_source(path, source=data, parsers=parser_for)
-                yield ScannedSource(
-                    snapshot=_snapshot(path, source=data, parsed=parsed),
-                    parsed=parsed,
-                    data=data,
-                )
+                yield path, data
 
 
 def indexable(documents: OrderedSequence[Document]) -> OrderedSequence[str]:
@@ -670,7 +674,10 @@ def index_meta(
 ) -> IndexMeta:
     return IndexMeta(
         commit=commit,
-        files=FrozenList(item.snapshot for item in scanned_sources(sources)),
+        files=FrozenList(
+            ScannedSource.of(path, data=data).snapshot
+            for path, data in source_paths(sources)
+        ),
         commands=FrozenList(commands),
         data=content_digest(data) if data is not None else None,
     )

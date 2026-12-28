@@ -343,6 +343,37 @@ def test_a_fresh_build_resolves_from_the_parsed_inputs(
     assert not log.calls
 
 
+def test_a_rust_edit_rebuilds_bindings_without_reparsing_unchanged_sources(
+    tmp_path: Path,
+) -> None:
+    original, inputs = _mixed_build(tmp_path)
+    root = tmp_path / "proj"
+    changed = RUST.replace(b"1.0", b"2.0")
+    _ = (root / "lib.rs").write_bytes(changed)
+    caller = document("a.py", occurrence(F, 3, 4, 5, DEFINITION))
+    data = index(caller, PROVIDER) + _mixed_documents()
+    updated = index_builds.files(tmp_path).build(
+        root,
+        plan=index_builds.plan("index"),
+        indexer=RecordedIndex(data=data),
+        snapshot=partial(index_builds.taken, root, *inputs),
+    )
+    assert updated is not None
+    fresh = updated.load()
+    assert isinstance(fresh, IndexDocuments)
+    rebuilt = FrozenList(
+        str(snap.path) for snap in fresh.parsed.snapshots.values()
+    )
+    assert rebuilt == ("lib.rs",)
+    assert len(updated.working) == 1
+    current = index_builds.taken(root, *inputs)
+    independent = _source(data, *current.sources.items()).contents()
+    result = updated.contents()
+    assert result.meta.files == independent.meta.files
+    assert original.contents().edges != result.edges
+    assert result.edges == independent.edges
+
+
 def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
     root = index_builds.project(tmp_path)
     index_builds.shop(root)

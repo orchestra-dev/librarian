@@ -11,6 +11,7 @@ from librarian.core.incremental import (
     CommandRefresh,
     IndexChange,
     PythonPatch,
+    SourceSnapshots,
     analysis_identity,
     index_products,
     project_scripts,
@@ -54,6 +55,7 @@ PLAN: Final = detected(
 )
 ENVIRONMENT: Final = AnalysisEnvironment(
     location="/tree",
+    parser=content_digest(b"parser"),
     version="1",
     python=b"environment",
     mounted=b"mounted",
@@ -175,6 +177,39 @@ def test_a_proven_local_rename_refreshes_only_the_source_snapshot() -> None:
     refresh = _update(encoded.manifest, taken=followup, data=data)
     assert isinstance(refresh, CommandRefresh)
     assert refresh.plan.commands == PLAN.commands[1:]
+
+
+def test_source_reuse_has_to_prove_the_parser_and_each_input() -> None:
+    previous = _manifest()
+    current = previous.revision
+    assert current is not None
+    unchanged = SourceSnapshots.of(
+        SOURCE.sources, revision=current, previous=previous
+    )
+    assert FrozenList(unchanged.files.values()) == previous.files
+    assert not unchanged.working
+    for parser in (None, content_digest(b"other parser")):
+        context = replace(current.context, parser=parser)
+        changed = replace(current, context=context)
+        rebuilt = SourceSnapshots.of(
+            SOURCE.sources, revision=changed, previous=previous
+        )
+        assert len(rebuilt.working) == len(SOURCE.sources)
+    incomplete = replace(
+        current,
+        sources=FrozenOrderedDict(
+            (name, key)
+            for name, key in current.sources.items()
+            if name != "item.py"
+        ),
+    )
+    repaired = SourceSnapshots.of(
+        SOURCE.sources,
+        revision=current,
+        previous=replace(previous, revision=incomplete),
+    )
+    (fresh,) = repaired.working.values()
+    assert all(str(symbol.id.path) == "item.py" for symbol in fresh.symbols)
 
 
 def test_an_edit_replaces_all_typescript_documents_and_external_symbols() -> (

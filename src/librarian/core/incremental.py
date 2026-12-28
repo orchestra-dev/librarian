@@ -43,11 +43,12 @@ from librarian.core.scip import (
     IndexOutput,
     IndexRevision,
     PythonIndexInput,
+    ScannedSource,
     ScipPath,
     decoded_document,
     decoded_documents,
     index_fields,
-    scanned_sources,
+    source_paths,
 )
 from librarian.core.sync import WorktreePath, file_facts, parse_identity
 from librarian.core.tree import RepoPath, parse_path
@@ -61,8 +62,6 @@ lazy from librarian.core.scip import (
     IndexInfo,
     IndexManifest,
     IndexUpdate,
-    ScannedSource,
-    Snapshot,
     SnapshotRef,
 )
 lazy from librarian.core.sync import ParsedFile, ParsedFiles
@@ -93,6 +92,7 @@ class AnalysisIdentity:
 @record
 class AnalysisEnvironment:
     location: str
+    parser: Digest | None
     version: str
     python: bytes
     mounted: bytes
@@ -152,7 +152,11 @@ def analysis_identity(
         part
         for name, data in chain(
             (
-                ("format", b"librarian analysis 9"),
+                ("format", b"librarian analysis 10"),
+                (
+                    "parser",
+                    environment.parser.encode() if environment.parser else None,
+                ),
                 ("location", environment.location.encode()),
                 ("version", environment.version.encode()),
                 ("python", TYPED_PYTHON.encode()),
@@ -202,7 +206,10 @@ def analysis_identity(
     )
     return AnalysisIdentity(
         context=IndexContext(
-            digest=context, scripts=scripts, isolated=isolated
+            digest=context,
+            parser=environment.parser,
+            scripts=scripts,
+            isolated=isolated,
         ),
         exact=exact,
     )
@@ -211,20 +218,21 @@ def analysis_identity(
 def known_columns(
     documents: OrderedSequence[Document],
     *,
-    meta: IndexMeta,
+    commands: OrderedSequence[str],
+    sources: OrderedMapping[str, bytes],
     prefix: str = "",
 ) -> bool:
-    snapshots = meta.snapshots()
-    python = any(command in PYTHON_COMMANDS for command in meta.commands)
+    python = any(command in PYTHON_COMMANDS for command in commands)
     return all(
-        doc.valid_positions(snap.columns)
+        doc.valid_positions(lines)
         and (
-            not snap.columns
+            not lines
             or doc.encoding is not PositionEncoding.UNSPECIFIED
             or (python and PYTHON_INDEXER.matches(doc.relative_path))
         )
         for doc in documents
-        if (snap := snapshots.get(prefix + doc.relative_path)) is not None
+        if (source := sources.get(prefix + doc.relative_path)) is not None
+        for lines in (columns(source),)
     )
 
 
@@ -341,6 +349,15 @@ def index_products(
     )
 
 
+def _parse_keys(
+    sources: OrderedMapping[str, bytes],
+) -> Iterator[tuple[str, Digest]]:
+    return (
+        (name, parse_identity(WorktreePath(name), data=data))
+        for name, data in sources.items()
+    )
+
+
 def revision(
     *,
     taken: BuildSources,
@@ -358,6 +375,7 @@ def revision(
     )
     return IndexRevision(
         context=identity.context,
+        sources=FrozenOrderedDict(_parse_keys(taken.sources)),
         outputs=products.outputs,
         python=FrozenOrderedDict(
             (name, python_input(name, source=source, doc=documents.get(name)))
@@ -384,36 +402,56 @@ def _changed(
     )
 
 
+def _retained(
+    previous: IndexManifest | None,
+    *,
+    current: IndexRevision,
+) -> OrderedMapping[RepoPath, SnapshotRef]:
+    match previous:
+        case IndexMeta(files=files, revision=IndexRevision() as prior) if (
+            prior.context.parser is not None
+            and prior.context.parser == current.context.parser
+        ):
+            return FrozenOrderedDict(
+                (ref.path, ref)
+                for ref in files
+                if (key := prior.sources.get(str(ref.path))) is not None
+                and key == current.sources.get(str(ref.path))
+            )
+        case _:
+            return FrozenOrderedDict()
+
+
 @final
 @record
 class _Source:
-    snapshot: Snapshot
+    snapshot: IndexFile
     working: tuple[Digest, ParsedFile] | None
 
     @classmethod
     def of(
         cls,
-        scanned: ScannedSource,
+        path: RepoPath,
         *,
-        previous: OrderedMapping[str, SnapshotRef],
+        data: bytes,
+        known: SnapshotRef | None,
     ) -> _Source:
-        snap = scanned.snapshot
-        name = WorktreePath(str(snap.path))
-        known = previous.get(name)
-        if scanned.parsed is None or (
-            known is not None and known.hash == snap.hash
-        ):
-            return cls(snapshot=snap, working=None)
-        identity = parse_identity(name, data=scanned.data)
+        if known is not None and known.hash == blob_id(data):
+            return cls(snapshot=known, working=None)
+        scanned = ScannedSource.of(path, data=data)
+        if scanned.parsed is None:
+            return cls(snapshot=scanned.snapshot, working=None)
+        identity = parse_identity(WorktreePath(str(path)), data=data)
         return cls(
-            snapshot=snap, working=(identity, file_facts(scanned.parsed))
+            snapshot=scanned.snapshot,
+            working=(identity, file_facts(scanned.parsed)),
         )
 
 
 @final
 @record
 class SourceSnapshots:
-    files: FrozenOrderedDict[RepoPath, Snapshot]
+    files: FrozenOrderedDict[RepoPath, IndexFile]
     working: ParsedFiles
 
     @classmethod
@@ -421,16 +459,13 @@ class SourceSnapshots:
         cls,
         sources: OrderedMapping[str, bytes],
         *,
+        revision: IndexRevision,
         previous: IndexManifest | None = None,
     ) -> SourceSnapshots:
-        known = (
-            previous.snapshots()
-            if previous is not None
-            else FrozenOrderedDict[str, SnapshotRef]()
-        )
+        kept = _retained(previous, current=revision)
         found = FrozenList(
-            _Source.of(item, previous=known)
-            for item in scanned_sources(sources)
+            _Source.of(path, data=data, known=kept.get(path))
+            for path, data in source_paths(sources)
         )
         return cls(
             files=FrozenOrderedDict(
@@ -466,7 +501,11 @@ class IndexChange:
         taken: BuildSources,
     ) -> IndexPublication:
         changed = FrozenOrderedDict(_sources(self.files, taken=taken))
-        fresh = SourceSnapshots.of(changed)
+        keys = FrozenOrderedDict(_parse_keys(changed))
+        updated_revision = replace(
+            self.revision, sources=self.revision.sources | keys
+        )
+        fresh = SourceSnapshots.of(changed, revision=updated_revision)
         updated = FrozenList[IndexFile](
             fresh.files.get(each.path, each) for each in recorded.files
         )
@@ -474,7 +513,7 @@ class IndexChange:
             recorded.with_files(updated),
             commit=taken.commit,
             data=content_digest(self.data),
-            revision=self.revision,
+            revision=updated_revision,
         )
         return IndexPublication(
             data=self.data,
