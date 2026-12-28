@@ -49,6 +49,7 @@ from librarian.core.sync import (
     FileStat,
     SyncReport,
     WorktreeStatus,
+    parse_identity,
     parsed,
     to_read,
 )
@@ -74,7 +75,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import ParsedFile, ReadChanges, ReadFile
+lazy from librarian.core.sync import ParsedFile, ParsedFiles, ReadChanges, ReadFile
 lazy from librarian.core.tree import FileTree
 
 HEAD: Final = "HEAD"
@@ -512,6 +513,7 @@ class _GraphState(ABC):
         present: OrderedMapping[str, FileStat],
         *,
         read: ReadChanges,
+        prepared: ParsedFiles,
         collection: PytestDiscovery,
         status: WorktreeStatus,
     ) -> SyncReport:
@@ -523,7 +525,12 @@ class _GraphState(ABC):
             for path, file in (self._files | fresh).items()
             if path in present
         )
-        return SyncReport(files=len(present), parsed=len(fresh), removed=0)
+        missing = sum(
+            1
+            for file in fresh.values()
+            if parse_identity(file.path, data=file.data) not in prepared
+        )
+        return SyncReport(files=len(present), parsed=missing, removed=0)
 
     def record(self, _run: str, /, *, recordings: Iterable[Recording]) -> None:
         self._recordings = FrozenOrderedDict((
@@ -659,6 +666,7 @@ class FakeGraph(_GraphState):
 class FakeView:
     state: IndexState
     load: Callable[[], IndexContents]
+    working: ParsedFiles = FrozenOrderedDict()
 
     def contents(self) -> IndexContents:
         return self.load()

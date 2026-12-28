@@ -7,11 +7,12 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
 from librarian.core.scip import IndexMeta, index_meta
+from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
-from librarian.shell.infrastructure.graph import SQLiteHistory
+from librarian.shell.infrastructure.graph import GraphStore, SQLiteHistory
 from librarian.shell.infrastructure.index.store import (
     IndexPart,
     index_documents,
@@ -21,6 +22,7 @@ from librarian.shell.resolution_nodes import GRAPH
 from tests import index_builds
 from tests.calls import CallLog, call
 from tests.indexer import DISCOUNTED, RecordedIndex
+from tests.recorded import present, stored
 from tests.scip_fixtures import field_bytes, index, symbol_info
 from tests.support import entry, sample, symbol
 from tests.test_scip_edges import (
@@ -39,6 +41,7 @@ lazy from librarian.shell.graph_nodes import Resolved
 lazy from librarian.shell.history_objects import Object
 lazy from librarian.shell.index_inputs import Documents
 lazy from librarian.shell.index_wire import WireSnapshot
+lazy from librarian.shell.infrastructure.index.store import IndexView
 
 OTHER: Final = document("other.py", occurrence("local 0", 0, 4, 8, DEFINITION))
 UNRELATED: Final = ("other.py", BASE_SOURCE)
@@ -269,11 +272,11 @@ def _mixed_documents() -> bytes:
     return index(rust, script)
 
 
-def test_a_fresh_build_resolves_from_the_parsed_inputs(
+def _mixed_build(
     tmp_path: Path,
-) -> None:
+) -> tuple[IndexView, FrozenOrderedDict[str, bytes]]:
     root = index_builds.project(tmp_path)
-    inputs = FrozenOrderedDict((
+    inputs = FrozenOrderedDict[str, bytes]((
         ("a.py", SOURCE),
         ("b.py", BASE_SOURCE),
         ("lib.rs", RUST),
@@ -281,7 +284,8 @@ def test_a_fresh_build_resolves_from_the_parsed_inputs(
     ))
     for path, data in inputs.items():
         _ = (root / path).write_bytes(data)
-    built = index_builds.files(tmp_path).build(
+    files = index_builds.files(tmp_path)
+    built = files.build(
         root,
         plan=index_builds.plan("index"),
         indexer=RecordedIndex(
@@ -290,9 +294,39 @@ def test_a_fresh_build_resolves_from_the_parsed_inputs(
         snapshot=partial(index_builds.taken, root, *inputs),
     )
     assert built is not None
+    return built, inputs
+
+
+def test_working_files_reuse_only_the_indexed_path_and_bytes(
+    tmp_path: Path,
+) -> None:
+    built, inputs = _mixed_build(tmp_path)
+    current = inputs | FrozenOrderedDict[str, bytes]((
+        ("a.py", SOURCE.replace(b"def f(", b"def g(")),
+        ("copy.py", BASE_SOURCE),
+    ))
+    graph = GraphStore.open(tmp_path / "working.db")
+    with graph.updating() as writer:
+        assert writer.load_index(built.state.stamp, contents=built.load)
+        report = writer.store(
+            present(current),
+            read=partial(read_files, contents=current),
+            prepared=built.working,
+        )
+    assert report.parsed == 2
+    reference = GraphStore.open(tmp_path / "reference.db")
+    _ = stored(reference, current)
+    assert graph.stored_symbols() == reference.stored_symbols()
+
+
+def test_a_fresh_build_resolves_from_the_parsed_inputs(
+    tmp_path: Path,
+) -> None:
+    built, inputs = _mixed_build(tmp_path)
     fresh = built.load()
     reopened = index_builds.files(tmp_path).view()
     assert built.state == reopened.state
+    assert not reopened.working
     assert isinstance(fresh, IndexDocuments)
     log = CallLog()
     observed = partial(_observed, fresh, log=log)
@@ -325,6 +359,15 @@ def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
         snapshot=partial(index_builds.taken, root, "item.py", "use.py"),
     )
     assert updated is not None
+    inputs = index_builds.taken(root, "item.py", "use.py")
+    graph = GraphStore.open(tmp_path / "graph.db")
+    with graph.updating() as writer:
+        report = writer.store(
+            present(inputs.sources),
+            read=partial(read_files, contents=inputs.sources),
+            prepared=updated.working,
+        )
+    assert report.parsed == 1
     fresh = updated.load()
     assert isinstance(fresh, IndexDocuments)
     log = CallLog()

@@ -8,7 +8,7 @@ from std.record import record
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSet
 
-from librarian.core.digests import Digest, chunks_digest, source_chunks
+from librarian.core.digests import Digest
 from librarian.core.grouping import group
 from librarian.core.imports import UsedBy, WholeModule
 from librarian.core.languages import parser_for
@@ -19,7 +19,7 @@ from librarian.core.scip import (
     indexed_hashes,
     symbol_hashes,
 )
-from librarian.core.sync import parsed
+from librarian.core.sync import parse_identity, parsed
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.history_objects import (
     HistoryError,
@@ -33,7 +33,7 @@ from librarian.shell.wire import WireSymbol, wire_symbol
 lazy from librarian.core.imports import ImportUsers
 lazy from librarian.core.scip import SymbolHashes
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import ReadFile
+lazy from librarian.core.sync import ParsedFile, ParsedFiles, ReadFile
 lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import IndexInput
 
@@ -101,8 +101,7 @@ class FileRows:
     requests: FrozenList[_Request]
 
     @classmethod
-    def of(cls, path: RepoPath, *, data: bytes) -> FileRows:
-        contents = parsed(path, data=data, parsers=parser_for)
+    def of(cls, path: RepoPath, *, contents: ParsedFile) -> FileRows:
         readers = FrozenList(map(str, contents.position_readers))
         return cls(
             path=SyncedFilePath(str(path)),
@@ -149,6 +148,7 @@ class _File:
     rows: FileRows
     id: Digest
     addition: tuple[str, Object] | None
+    parses: int = 0
 
 
 @final
@@ -162,8 +162,14 @@ class Files:
 FILE: Final = Json(FileRows, preserve_type=False)
 
 
-def _file(store: Store, file: ReadFile, *, path: RepoPath) -> _File:
-    identity = chunks_digest(source_chunks(file.path, data=file.data))
+def _file(
+    store: Store,
+    file: ReadFile,
+    *,
+    path: RepoPath,
+    prepared: ParsedFiles,
+) -> _File:
+    identity = parse_identity(file.path, data=file.data)
     name = f"parses/1/{identity}"
     if known := store.target(name):
         return _File(
@@ -171,9 +177,17 @@ def _file(store: Store, file: ReadFile, *, path: RepoPath) -> _File:
             id=known,
             addition=None,
         )
-    rows = FileRows.of(path, data=file.data)
+    found = prepared.get(identity)
+    contents = (
+        found
+        if found is not None
+        else parsed(path, data=file.data, parsers=parser_for)
+    )
+    rows = FileRows.of(path, contents=contents)
     node = Object.encoded(rows, codec=FILE)
-    return _File(rows=rows, id=node.id, addition=(name, node))
+    return _File(
+        rows=rows, id=node.id, addition=(name, node), parses=int(found is None)
+    )
 
 
 def files_for(
@@ -181,9 +195,10 @@ def files_for(
     files: Iterable[ReadFile],
     *,
     untracked: OrderedSet[str],
+    prepared: ParsedFiles,
 ) -> Files:
     found = FrozenOrderedDict(
-        (file.path, _file(store, file, path=path))
+        (file.path, _file(store, file, path=path, prepared=prepared))
         for file in files
         if isinstance(path := parse_path(file.path), RepoPath)
     )
@@ -204,7 +219,7 @@ def files_for(
         nodes=FrozenOrderedDict(
             (str(path), file.id) for path, file in found.items()
         ),
-        parsed=sum(1 for file in found.values() if file.addition is not None),
+        parsed=sum(file.parses for file in found.values()),
     )
 
 

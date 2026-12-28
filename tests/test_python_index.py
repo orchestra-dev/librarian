@@ -165,7 +165,7 @@ def test_a_proven_local_rename_refreshes_only_the_source_snapshot() -> None:
         item.document.relative_path for item in change.decoded
     ) == ("item.py",)
     assert change.files == ("item.py",)
-    result = change.meta(previous, taken=edited)
+    result = change.prepare(previous, taken=edited).meta
     encoded = EncodedMeta.of(result)
     assert len(encoded.additions) == 1
     assert encoded.manifest == _manifest(edited, outputs=outputs)
@@ -199,7 +199,7 @@ def test_an_edit_replaces_all_typescript_documents_and_external_symbols() -> (
         item.document.relative_path for item in result.decoded
     ) == ("view.tsx", "table.ts")
     parts = FrozenList((PYTHON, fresh))
-    meta = result.meta(previous, taken=EDIT)
+    meta = result.prepare(previous, taken=EDIT).meta
     encoded = EncodedMeta.of(meta)
     assert len(encoded.additions) == 1
     assert encoded.manifest == _manifest(EDIT, outputs=parts)
@@ -272,7 +272,7 @@ def test_a_python_patch_is_never_treated_as_whole_command_evidence() -> None:
     item = index(doc("item.py"))
     partial = patch.apply(item, taken=first)
     assert partial is not None
-    result = partial.meta(previous, taken=first)
+    result = partial.prepare(previous, taken=first).meta
     manifest = EncodedMeta.of(result).manifest
     assert _update(manifest, taken=both) is None
     fresh = _manifest(first)
@@ -375,7 +375,7 @@ def test_complete_python_output_supports_the_next_script_edit() -> None:
     result = update.apply(fresh, taken=change)
     assert result is not None
     assert result.data == fresh + SCRIPT
-    encoded = EncodedMeta.of(result.meta(previous, taken=change))
+    encoded = EncodedMeta.of(result.prepare(previous, taken=change).meta)
     assert len(encoded.additions) == 1
     assert encoded.manifest == _manifest(
         change, outputs=FrozenList((fresh, SCRIPT))
@@ -435,7 +435,7 @@ def test_isolated_scripts_can_survive_an_unisolated_python_run() -> None:
     assert _update(previous, environment=environment) is None
     result = update.apply(PYTHON, taken=change)
     assert result is not None
-    meta = result.meta(previous, taken=change)
+    meta = result.prepare(previous, taken=change).meta
     assert meta.revision is not None
     python, script = meta.revision.outputs
     assert python.complete is None
@@ -502,7 +502,7 @@ def test_a_python_only_project_requires_a_complete_isolated_index() -> None:
     assert isinstance(change, IndexChange)
     assert change.data == data
     assert EncodedMeta.of(
-        change.meta(previous, taken=edited)
+        change.prepare(previous, taken=edited).meta
     ).manifest == _manifest(edited, plan=plan, outputs=outputs)
     plain = replace(ENVIRONMENT, projections=FrozenOrderedDict())
     unisolated = _manifest(
@@ -552,7 +552,7 @@ def test_an_unchanged_caller_follows_its_new_compiler_bindings() -> None:
     fresh = _local_output()
     changed = update.apply(fresh, taken=provider)
     assert changed is not None
-    encoded = EncodedMeta.of(changed.meta(previous, taken=provider))
+    encoded = EncodedMeta.of(changed.prepare(previous, taken=provider).meta)
     assert len(encoded.additions) == 1
     outputs = FrozenList((fresh, SCRIPT))
     assert encoded.manifest == _manifest(provider, outputs=outputs)

@@ -51,7 +51,9 @@ from librarian.core.incremental import (
     AnalysisIdentity,
     CommandRefresh,
     IndexChange,
+    IndexPublication,
     PythonPatch,
+    SourceSnapshots,
     analysis_identity,
     covers_inputs,
     index_products,
@@ -76,6 +78,7 @@ from librarian.core.scip import (
     Document,
     IndexContents,
     IndexManifest,
+    IndexMeta,
     IndexUpdate,
     decode_index,
     document,
@@ -95,7 +98,6 @@ from librarian.shell.file_reads import (
 )
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.index_inputs import (
-    NO_DOCUMENTS,
     NO_INPUTS,
     DocumentBlob,
     Documents,
@@ -138,7 +140,7 @@ from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
-lazy from librarian.core.scip import DecodedDocument
+lazy from librarian.core.sync import ParsedFiles
 lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
@@ -615,7 +617,7 @@ class AnalysisStore:
         identity: Digest,
         meta: IndexUpdate,
         dependencies: OrderedSequence[DependencyIndex],
-        documents: Documents = NO_DOCUMENTS,
+        parsed: ParsedInputs = NO_INPUTS,
     ) -> Published:
         if not _matches(staging, digest=meta.data):
             raise InvalidAnalysisError(staging)
@@ -636,9 +638,7 @@ class AnalysisStore:
         self.select(entry, commit=meta.commit)
         return Published(
             entry=entry,
-            parsed=ParsedInputs(
-                documents=documents, snapshots=encoded.snapshots
-            ),
+            parsed=replace(parsed, snapshots=encoded.snapshots),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
@@ -884,59 +884,6 @@ async def _stage_sources(
 
 
 @final
-@record
-class _Product:
-    data: bytes
-    meta: IndexUpdate
-    decoded: FrozenList[DecodedDocument]
-
-    @classmethod
-    def changed(
-        cls,
-        change: IndexChange,
-        *,
-        recorded: IndexManifest,
-        taken: BuildSources,
-    ) -> _Product:
-        return cls(
-            data=change.data,
-            meta=change.meta(recorded, taken=taken),
-            decoded=change.decoded,
-        )
-
-
-@final
-@record
-class _Candidate:
-    previous: Analysis
-    update: PythonPatch | CommandRefresh | _Product
-
-    @classmethod
-    def of(
-        cls,
-        previous: Analysis | None,
-        *,
-        plan: IndexPlan,
-        taken: BuildSources,
-    ) -> _Candidate | None:
-        if previous is None:
-            return None
-        recorded = previous.stored.meta
-        match proposed(
-            plan, taken=taken, recorded=recorded, data=previous.data
-        ):
-            case None:
-                return None
-            case IndexChange() as change:
-                product = _Product.changed(
-                    change, recorded=recorded, taken=taken
-                )
-                return cls(previous=previous, update=product)
-            case update:
-                return cls(previous=previous, update=update)
-
-
-@final
 @stateful
 class _Job:
     root: Path
@@ -946,6 +893,7 @@ class _Job:
     mounted: FrozenList[DependencyIndex]
     identity: AnalysisIdentity
     prepared: PythonEnvironment | None
+    previous: Analysis | None
 
     def _output(
         self,
@@ -1004,18 +952,24 @@ class _Job:
 
     def analyzed(
         self,
-        candidate: _Candidate | None,
+        taken: BuildSources,
         *,
         staging: Path,
-    ) -> _Product | None:
-        if candidate is None or not self.compatible(candidate.previous):
+    ) -> IndexPublication | None:
+        previous = self.previous
+        if previous is None or not self.compatible(previous):
             product = self.complete(staging)
         else:
-            match candidate.update:
-                case _Product() as ready:
+            recorded = previous.stored.meta
+            match proposed(
+                self.plan, taken=taken, recorded=recorded, data=previous.data
+            ):
+                case None:
+                    product = self.complete(staging)
+                case IndexChange() as change:
+                    ready = change.prepare(recorded, taken=taken)
                     return ready if self.inputs_intact() else None
                 case update:
-                    recorded = candidate.previous.stored.meta
                     product = self._changed(
                         update, recorded=recorded, staging=staging
                     )
@@ -1035,7 +989,7 @@ class _Job:
         *,
         recorded: IndexManifest,
         staging: Path,
-    ) -> _Product | None:
+    ) -> IndexPublication | None:
         match self._output(
             update.plan, staging=staging.with_suffix(".partial")
         ):
@@ -1051,9 +1005,7 @@ class _Job:
             case None, _:
                 return self.complete(staging)
             case _:
-                return _Product.changed(
-                    result, recorded=recorded, taken=self.taken
-                )
+                return result.prepare(recorded, taken=self.taken)
 
     def _completed_pair(
         self,
@@ -1061,7 +1013,7 @@ class _Job:
         *,
         output: bytes,
         staging: Path,
-    ) -> _Product | None:
+    ) -> IndexPublication | None:
         match self._output(update.companion, staging=staging):
             case [other]:
                 parts = update.assembled(output, companion=other)
@@ -1069,11 +1021,14 @@ class _Job:
             case _:
                 return None
 
-    def complete(self, staging: Path) -> _Product | None:
+    def complete(self, staging: Path) -> IndexPublication | None:
         fresh = self._output(self.plan, staging=staging)
         return self._product(fresh) if fresh is not None else None
 
-    def _product(self, outputs: OrderedSequence[bytes]) -> _Product | None:
+    def _product(
+        self,
+        outputs: OrderedSequence[bytes],
+    ) -> IndexPublication | None:
         plan = self.plan
         products = index_products(outputs, plan=plan, identity=self.identity)
         if products is None:
@@ -1081,15 +1036,21 @@ class _Job:
         data = b"".join(outputs)
         documents = FrozenList(products.documents())
         indexed = FrozenOrderedSet(indexable(documents))
-        meta = index_meta(
-            self.taken.commit,
-            commands=plan.commands,
-            sources=FrozenOrderedDict(
-                (path, source)
-                for path, source in self.taken.sources.items()
-                if path in indexed or PurePosixPath(path).name == "Cargo.toml"
-            ),
-            data=data,
+        sources = FrozenOrderedDict(
+            (path, source)
+            for path, source in self.taken.sources.items()
+            if path in indexed or PurePosixPath(path).name == "Cargo.toml"
+        )
+        previous = self.previous
+        fresh = SourceSnapshots.of(
+            sources,
+            previous=previous.stored.meta if previous is not None else None,
+        )
+        meta = IndexMeta(
+            commit=self.taken.commit,
+            commands=FrozenList(plan.commands),
+            files=FrozenList(fresh.files.values()),
+            data=content_digest(data),
         )
         if not known_columns(documents, meta=meta):
             return None
@@ -1105,10 +1066,11 @@ class _Job:
                 products=products,
             ),
         )
-        return _Product(
+        return IndexPublication(
             data=data,
             meta=recorded,
             decoded=products.decoded,
+            working=fresh.working,
         )
 
 
@@ -1199,6 +1161,7 @@ class _IndexBuild:
                 indexer=prepared,
                 mounted=mounted,
                 identity=identity,
+                previous=self.owner.store.current(),
                 prepared=environment if plan.environment is not None else None,
             )
             if identity is not None
@@ -1217,9 +1180,6 @@ class _IndexBuild:
         inputs = taken.sources | taken.settings
         if read_all(root, inputs) != inputs:
             return self.owner.store.failure(failed)
-        candidate = _Candidate.of(
-            self.owner.store.current(), plan=plan, taken=taken
-        )
         match self._prepared(root, plan=plan, indexer=indexer, taken=taken):
             case Ok(_Job() as job):
                 pass
@@ -1230,19 +1190,19 @@ class _IndexBuild:
                 return self.owner.store.failure(failed)
             self.owner.store.select(retained.entry, commit=taken.commit)
             return Published(entry=retained.entry)
-        return self._indexed(
-            job, candidate=candidate
-        ) or self.owner.store.failure(failed)
+        return self._indexed(job, taken=taken) or self.owner.store.failure(
+            failed
+        )
 
     def _indexed(
         self,
         job: _Job,
         *,
-        candidate: _Candidate | None,
+        taken: BuildSources,
     ) -> Published | None:
         with staging_for(self.owner.store.path) as work:
             staging = work / STAGING
-            product = job.analyzed(candidate, staging=staging)
+            product = job.analyzed(taken, staging=staging)
             if product is None:
                 return None
             match product.data >> write(bytes) >> staging > run:
@@ -1255,8 +1215,11 @@ class _IndexBuild:
                 identity=job.identity.exact,
                 meta=product.meta,
                 dependencies=job.mounted,
-                documents=FrozenOrderedDict(
-                    (item.digest, item.document) for item in product.decoded
+                parsed=ParsedInputs(
+                    documents=FrozenOrderedDict(
+                        (item.digest, item.document) for item in product.decoded
+                    ),
+                    working=product.working,
                 ),
             )
             return published.value if isinstance(published, Ok) else None
@@ -1267,6 +1230,7 @@ class _IndexBuild:
 class IndexView:
     state: IndexState
     load: Callable[[], IndexInput]
+    working: ParsedFiles = FrozenOrderedDict()
 
     def contents(self) -> IndexContents:
         match self.load():
@@ -1371,6 +1335,7 @@ class IndexFiles:
             )
         mounts = FrozenList(self.cache.mounts(found.dependencies))
         return IndexView(
+            working=found.parsed.working,
             load=partial(
                 self._read_index,
                 found,

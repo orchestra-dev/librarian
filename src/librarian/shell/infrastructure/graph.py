@@ -68,6 +68,7 @@ from librarian.core.scip import (
 from librarian.core.selection import Graph, ImportRows
 from librarian.core.symbols import ID_SEPARATOR, SymbolId, SymbolKind
 from librarian.core.sync import (
+    NO_PARSES,
     StoredFile,
     SyncReport,
     changed,
@@ -113,6 +114,7 @@ lazy from librarian.core.recordings import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import (
     FileStat,
+    ParsedFiles,
     ReadChanges,
     ReadFile,
     WorktreeStatus,
@@ -1665,10 +1667,13 @@ class GraphUpdate:
         *,
         files: OrderedSequence[ReadFile],
         untracked: OrderedSet[str],
+        prepared: ParsedFiles,
     ) -> int:
         if not files:
             return 0
-        found = files_for(self.history, files, untracked=untracked)
+        found = files_for(
+            self.history, files, untracked=untracked, prepared=prepared
+        )
         _insert(self.db, files=files, found=found)
         return found.parsed
 
@@ -1677,6 +1682,7 @@ class GraphUpdate:
         present: OrderedMapping[str, FileStat],
         *,
         read: ReadChanges,
+        prepared: ParsedFiles = NO_PARSES,
         collection: PytestDiscovery = DEFAULT_DISCOVERY,
         status: WorktreeStatus | None = None,
     ) -> SyncReport:
@@ -1691,7 +1697,9 @@ class GraphUpdate:
         before = _fixture_rows(db, path_names=paths)
         _forget(db, path_names=paths)
         _update_stats(db, files=touched(stored, read=incoming))
-        parsed_count = self._insert_files(files=fresh, untracked=untracked)
+        parsed_count = self._insert_files(
+            files=fresh, untracked=untracked, prepared=prepared
+        )
         reshaped = bool(gone) or any(file.path not in stored for file in fresh)
         if reshaped:
             _unresolve(db)

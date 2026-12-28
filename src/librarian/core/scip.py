@@ -71,8 +71,8 @@ from librarian.core.symbols import (
     signature_of,
     whole_file,
 )
-from librarian.core.tree import RepoPath, parse_path
-lazy from librarian.core.symbols import Symbol
+from librarian.core.tree import InvalidPath, RepoPath, parse_path
+lazy from librarian.core.symbols import ParsedSource, Symbol
 
 DECLARATIONS_PER_BLOCK: Final = 16
 DEFINITION: Final = 0x1
@@ -593,8 +593,12 @@ def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
     return FrozenList(item.document for item in decoded)
 
 
-def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
-    parsed = parsed_source(path, source=source, parsers=parser_for)
+def _snapshot(
+    path: RepoPath,
+    *,
+    source: bytes,
+    parsed: ParsedSource | None,
+) -> Snapshot:
     facts = implicit_facts(parsed)
     symbols = (
         FrozenList(parsed.symbols.values())
@@ -612,6 +616,30 @@ def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
         bodies=FrozenList(body_spans(parsed)),
         columns=columns(source),
     )
+
+
+@final
+@stateful
+class ScannedSource:
+    snapshot: Snapshot
+    parsed: ParsedSource | None
+    data: bytes
+
+
+def scanned_sources(
+    sources: OrderedMapping[str, bytes],
+) -> Iterator[ScannedSource]:
+    for name, data in sources.items():
+        match parse_path(name):
+            case InvalidPath():
+                continue
+            case path:
+                parsed = parsed_source(path, source=data, parsers=parser_for)
+                yield ScannedSource(
+                    snapshot=_snapshot(path, source=data, parsed=parsed),
+                    parsed=parsed,
+                    data=data,
+                )
 
 
 def indexable(documents: OrderedSequence[Document]) -> OrderedSequence[str]:
@@ -642,11 +670,7 @@ def index_meta(
 ) -> IndexMeta:
     return IndexMeta(
         commit=commit,
-        files=FrozenList(
-            snapshot(path, source=source)
-            for text, source in sources.items()
-            if isinstance(path := parse_path(text), RepoPath)
-        ),
+        files=FrozenList(item.snapshot for item in scanned_sources(sources)),
         commands=FrozenList(commands),
         data=content_digest(data) if data is not None else None,
     )

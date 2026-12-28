@@ -259,6 +259,7 @@ lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import SettingDigests
 lazy from librarian.core.sync import (
     FileStat,
+    ParsedFiles,
     ReadChanges,
     ReadFile,
     SyncReport,
@@ -505,6 +506,7 @@ class GraphUpdate(Protocol):
         present: OrderedMapping[str, FileStat],
         *,
         read: ReadChanges,
+        prepared: ParsedFiles,
         collection: PytestDiscovery,
         status: WorktreeStatus,
     ) -> SyncReport: ...
@@ -552,6 +554,9 @@ class SymbolGraph(RunStore, Protocol):
 class IndexView(Protocol):
     @property
     def state(self) -> IndexState: ...
+
+    @property
+    def working(self) -> ParsedFiles: ...
 
     def load(self) -> IndexInput: ...
 
@@ -914,6 +919,7 @@ class _Workspace:
                 files=writer.store(
                     present,
                     read=read,
+                    prepared=view.working,
                     collection=_fixtures(selected),
                     status=status,
                 ),

@@ -47,8 +47,9 @@ from librarian.core.scip import (
     decoded_document,
     decoded_documents,
     index_fields,
-    snapshot,
+    scanned_sources,
 )
+from librarian.core.sync import WorktreePath, file_facts, parse_identity
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.indexers import BuildSources
 lazy from librarian.core.scip import (
@@ -59,8 +60,12 @@ lazy from librarian.core.scip import (
     IndexFile,
     IndexInfo,
     IndexManifest,
+    IndexUpdate,
+    ScannedSource,
+    Snapshot,
     SnapshotRef,
 )
+lazy from librarian.core.sync import ParsedFile, ParsedFiles
 
 PLAN: Final = Json(IndexPlan, preserve_type=False)
 PYTHON_COMMANDS: Final = FrozenOrderedSet(
@@ -381,30 +386,101 @@ def _changed(
 
 @final
 @record
+class _Source:
+    snapshot: Snapshot
+    working: tuple[Digest, ParsedFile] | None
+
+    @classmethod
+    def of(
+        cls,
+        scanned: ScannedSource,
+        *,
+        previous: OrderedMapping[str, SnapshotRef],
+    ) -> _Source:
+        snap = scanned.snapshot
+        name = WorktreePath(str(snap.path))
+        known = previous.get(name)
+        if scanned.parsed is None or (
+            known is not None and known.hash == snap.hash
+        ):
+            return cls(snapshot=snap, working=None)
+        identity = parse_identity(name, data=scanned.data)
+        return cls(
+            snapshot=snap, working=(identity, file_facts(scanned.parsed))
+        )
+
+
+@final
+@record
+class SourceSnapshots:
+    files: FrozenOrderedDict[RepoPath, Snapshot]
+    working: ParsedFiles
+
+    @classmethod
+    def of(
+        cls,
+        sources: OrderedMapping[str, bytes],
+        *,
+        previous: IndexManifest | None = None,
+    ) -> SourceSnapshots:
+        known = (
+            previous.snapshots()
+            if previous is not None
+            else FrozenOrderedDict[str, SnapshotRef]()
+        )
+        found = FrozenList(
+            _Source.of(item, previous=known)
+            for item in scanned_sources(sources)
+        )
+        return cls(
+            files=FrozenOrderedDict(
+                (item.snapshot.path, item.snapshot) for item in found
+            ),
+            working=FrozenOrderedDict(
+                item.working for item in found if item.working is not None
+            ),
+        )
+
+
+@final
+@record
+class IndexPublication:
+    data: bytes
+    meta: IndexUpdate
+    decoded: FrozenList[DecodedDocument]
+    working: ParsedFiles
+
+
+@final
+@record
 class IndexChange:
     files: FrozenList[ScipPath]
     data: bytes
     revision: IndexRevision
     decoded: FrozenList[DecodedDocument]
 
-    def meta(
+    def prepare(
         self,
         recorded: IndexManifest,
         *,
         taken: BuildSources,
-    ) -> IndexMeta[IndexFile]:
+    ) -> IndexPublication:
         changed = FrozenOrderedDict(_sources(self.files, taken=taken))
-        updated = FrozenList(
-            snapshot(each.path, source=source)
-            if (source := changed.get(str(each.path))) is not None
-            else each
-            for each in recorded.files
+        fresh = SourceSnapshots.of(changed)
+        updated = FrozenList[IndexFile](
+            fresh.files.get(each.path, each) for each in recorded.files
         )
-        return replace(
+        meta = replace(
             recorded.with_files(updated),
             commit=taken.commit,
             data=content_digest(self.data),
             revision=self.revision,
+        )
+        return IndexPublication(
+            data=self.data,
+            decoded=self.decoded,
+            meta=meta,
+            working=fresh.working,
         )
 
 

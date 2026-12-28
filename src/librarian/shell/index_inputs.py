@@ -17,6 +17,7 @@ from librarian.core.scip import (
 )
 from librarian.shell.history_objects import HistoryError, Object
 lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.sync import ParsedFiles
 lazy from librarian.shell.index_wire import WireSnapshot
 
 
@@ -55,6 +56,7 @@ type ReadDocuments = Callable[[OrderedSequence[Object]], Documents]
 class ParsedInputs:
     documents: Documents = NO_DOCUMENTS
     snapshots: FrozenOrderedDict[Digest, Snapshot] = FrozenOrderedDict()
+    working: ParsedFiles = FrozenOrderedDict()
 
 
 NO_INPUTS: Final = ParsedInputs()
