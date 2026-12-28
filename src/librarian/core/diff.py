@@ -1,5 +1,6 @@
 from operator import attrgetter
 from typing import assert_never, final
+lazy from pathlib import PurePosixPath
 
 from std.collections import (
     FrozenList,
@@ -18,6 +19,14 @@ from librarian.core.symbols import (
 )
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
+
+
+@final
+@record
+class StagedFile:
+    path: PurePosixPath
+    old: bytes | None
+    new: bytes | None
 
 
 @final

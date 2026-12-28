@@ -85,6 +85,28 @@ def _rebased(held: Held, *, snapshot: Snapshot, base: Commit | None) -> Rebased:
 class AgentAt:
     agent: AgentName
     worktree: WorktreeRoot
+    head: Commit | None
+
+    def behind(self, held: Held) -> bool:
+        return (
+            held.agent == self.agent
+            and held.worktree == self.worktree
+            and held.base != self.head
+        )
+
+    def since_base(self, live: Iterable[Held], *, snapshot: Snapshot) -> Drift:
+        considered = FrozenList(filter(self.behind, live))
+        return Drift(
+            messages=FrozenList(
+                _message(moved(self.head), held=held)
+                for held in considered
+                if drifted(hold_of(held, tree=snapshot.tree), snapshot=snapshot)
+            ),
+            rebased=FrozenList(
+                _rebased(held, snapshot=snapshot, base=self.head)
+                for held in considered
+            ),
+        )
 
 
 @final
@@ -93,14 +115,7 @@ class Author:
     agent: AgentName
     owner: Owner
     worktree: WorktreeRoot
-
-
-def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
-    return (
-        held.agent == holder.agent
-        and held.worktree == holder.worktree
-        and held.base != head
-    )
+    base: Commit | None
 
 
 def _touched_by(
@@ -124,7 +139,6 @@ def by_others(
     author: Author,
     terms: Terms,
     snapshot: Snapshot,
-    base: Commit | None,
 ) -> Drift:
     tree = snapshot.tree
     commit = claim_of(
@@ -142,30 +156,8 @@ def by_others(
             and (found := _touched_by(held, writes=writes, snapshot=snapshot))
         ),
         rebased=FrozenList(
-            _rebased(held, snapshot=snapshot, base=base)
+            _rebased(held, snapshot=snapshot, base=author.base)
             for held in listed
             if held.worktree == author.worktree
-        ),
-    )
-
-
-def since_base(
-    live: Iterable[Held],
-    *,
-    holder: AgentAt,
-    snapshot: Snapshot,
-    head: Commit | None,
-) -> Drift:
-    considered = FrozenList(
-        held for held in live if _behind(held, holder=holder, head=head)
-    )
-    return Drift(
-        messages=FrozenList(
-            _message(moved(head), held=held)
-            for held in considered
-            if drifted(hold_of(held, tree=snapshot.tree), snapshot=snapshot)
-        ),
-        rebased=FrozenList(
-            _rebased(held, snapshot=snapshot, base=head) for held in considered
         ),
     )

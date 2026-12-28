@@ -4,7 +4,7 @@ from dataclasses import field, replace
 from enum import Enum
 from hashlib import sha256
 from itertools import chain
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
@@ -32,6 +32,7 @@ from librarian.core.collection import (
     PytestDiscovery,
     fixture_config,
 )
+from librarian.core.diff import StagedFile
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.fixtures import fixture_edges, plugin_imports
 from librarian.core.graph import import_rows
@@ -75,7 +76,12 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import ParsedFile, ParsedFiles, ReadChanges, ReadFile
+lazy from librarian.core.sync import (
+    ParsedFile,
+    ParsedFiles,
+    ReadChanges,
+    ReadFile,
+)
 lazy from librarian.core.tree import FileTree
 
 HEAD: Final = "HEAD"
@@ -133,16 +139,12 @@ class _WorkingCopy(ABC):
     ) -> bytes | None:
         return self._revision(revision).get(path_text)
 
-    def read_staged(self, path_text: str) -> bytes | None:
-        return self._staged.get(path_text)
-
-    def staged_paths(self) -> OrderedSequence[str]:
+    def staged(self) -> Iterator[StagedFile]:
         head = self._revision(HEAD)
-        return FrozenList(
-            path
-            for path, data in self._staged.items()
-            if head.get(path) != data
-        )
+        for path in sorted(head.keys() | self._staged.keys()):
+            old, new = head.get(path), self._staged.get(path)
+            if old != new:
+                yield StagedFile(path=PurePosixPath(path), old=old, new=new)
 
     def head_commit(self) -> str | None:
         return str(len(self._commits) - 1)

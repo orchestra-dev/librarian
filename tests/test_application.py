@@ -60,7 +60,7 @@ from tests.billing_workspace import (
     TOTAL,
     P,
 )
-from tests.calls import call
+from tests.calls import CallLog, call
 from tests.fakes import TREE_ROOT
 from tests.scip_fixtures import CALLER
 from tests.stores import FakeHolds, FakeIndex, FakeWorktree, IndexPresence
@@ -394,10 +394,56 @@ def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
     worktree, found = billing_workspace.billing()
     assert _read(found, "b", MODULE, aspect=Aspect.BODY).ok
     billing_workspace.staged(worktree, BODY_EDIT)
+    snapshots = CallLog()
+    worktree.after_digests = partial(snapshots.add, "snapshot")
     assert found.gate(Named(name=AGENT_A), notify=Notification.SEND).allowed
+    assert snapshots.calls == (call("snapshot"),)
     (notice,) = found.notices(AGENT_B)
     assert notice.message.startswith(
         f"a changed the body of {TOTAL}. Your hold "
+    )
+    assert not found.notices(AGENT_B)
+    assert snapshots.calls == (call("snapshot"),)
+
+
+def test_notice_checks_only_open_a_snapshot_for_local_holds_on_an_older_base() -> (
+    None
+):
+    holds = FakeHolds()
+    worktree, found = _lane(ROOT, holds=holds)
+    _, other = _lane(Path("/lane"), holds=holds)
+    snapshots = CallLog()
+    worktree.after_digests = partial(snapshots.add, "snapshot")
+    assert not found.notices(AGENT_A)
+    assert _read(other, "b", TOTAL).ok
+    worktree.commit()
+    assert not found.notices(AGENT_B)
+    assert not snapshots.calls
+    assert _read(found, "a", MODULE).ok
+    first = snapshots.calls
+    assert not found.notices(AGENT_A)
+    assert snapshots.calls == first
+    worktree.commit()
+    assert not found.notices(AGENT_B)
+    assert snapshots.calls == first
+    assert not found.notices(AGENT_A)
+    assert not found.notices(AGENT_A)
+    assert snapshots.calls == (*first, call("snapshot"))
+
+
+def test_a_moving_head_keeps_the_prior_hold_base_for_a_stable_read() -> None:
+    worktree, found = billing_workspace.billing()
+    assert _read(found, "b", TOTAL).ok
+    (prior,) = found.held(AGENT_B)
+    billing_workspace.staged(worktree, SIG_EDIT)
+    worktree.commit()
+    worktree.after_digests = worktree.commit
+    assert not found.notices(AGENT_B)
+    assert found.held(AGENT_B) == (prior,)
+    worktree.after_digests = None
+    (notice,) = found.notices(AGENT_B)
+    assert notice.message.startswith(
+        f"HEAD moved to {worktree.head_commit()}. "
     )
     assert not found.notices(AGENT_B)
 
@@ -429,6 +475,17 @@ def test_a_signature_read_is_notified_by_a_signature_change_only() -> None:
 
 def test_a_body_read_is_notified_by_a_body_change() -> None:
     assert _notified_after(BODY_EDIT, read=Aspect.BODY)
+
+
+def test_gate_cannot_publish_notices_for_a_moving_head() -> None:
+    worktree, found = billing_workspace.billing()
+    assert _read(found, "b", MODULE, aspect=Aspect.BODY).ok
+    billing_workspace.staged(worktree, BODY_EDIT)
+    worktree.after_digests = worktree.commit
+    decision = found.gate(Named(name=AGENT_A), notify=Notification.SEND)
+    assert not decision.allowed
+    assert "HEAD moved" in decision.message
+    assert not found.holds.notices(AGENT_B)
 
 
 def test_gate_checks_staged_changes() -> None:

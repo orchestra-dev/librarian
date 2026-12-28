@@ -124,7 +124,7 @@ from librarian.core.keys import (
 )
 from librarian.core.languages import spec_for
 from librarian.core.lockfiles import Configs, third_party_paths
-from librarian.core.notices import AgentAt, Author, by_others, since_base
+from librarian.core.notices import AgentAt, Author, by_others
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.resync import (
     Current,
@@ -215,14 +215,13 @@ lazy from librarian.core.claims import (
     EditSources,
     Held,
     Owned,
-    Owner,
     Target,
     UnknownSymbol,
 )
 lazy from librarian.core.declared_reads import misdeclared
 lazy from librarian.core.dependencies import Dependency, Installed
 lazy from librarian.core.dependency_graph import dependency_graph
-lazy from librarian.core.diff import Change
+lazy from librarian.core.diff import Change, StagedFile
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import (
     InstallationScope,
@@ -371,9 +370,7 @@ class Worktree(RevisionHistory, Protocol):
 
     def read(self, path_text: str) -> bytes | None: ...
 
-    def read_staged(self, path_text: str) -> bytes | None: ...
-
-    def staged_paths(self) -> OrderedSequence[str]: ...
+    def staged(self) -> Iterator[StagedFile]: ...
 
     def status(self) -> WorktreeStatus: ...
 
@@ -1662,27 +1659,47 @@ class _Edits:
             result=result,
         )
 
-    def committable(
+    def gate(
         self,
-        author: AgentName,
+        author: Author,
         *,
-        owner: Owner,
         change: Proposed,
-    ) -> ClaimResult:
+        notify: Notification,
+    ) -> Decision:
         if not change.edits:
-            return _NOTHING
-        match _Workspace(repo=self.repo).holding(self.repo.index.view()):
+            return decide(change.changes, result=_NOTHING)
+        workspace = _Workspace(repo=self.repo)
+        match workspace.snapshot():
             case InvalidPath() | EnvironmentFailed() as invalid:
-                return replace(_NOTHING, error=str(invalid))
-            case opened:
-                checked = check_commit(
-                    author,
-                    owner=owner,
-                    terms=change.automatic(),
-                    snapshot=opened.session,
-                    live=self.repo.holds.active(),
-                )
-                return replace(checked, unlinked=opened.unlinked)
+                failed = replace(_NOTHING, error=str(invalid))
+                return decide(change.changes, result=failed)
+            case snapshot:
+                pass
+        terms = change.automatic()
+        checked = check_commit(
+            author.agent,
+            owner=author.owner,
+            terms=terms,
+            snapshot=snapshot,
+            live=self.repo.holds.active(),
+        )
+        if author.base != workspace.base():
+            return decide(
+                change.changes,
+                result=replace(
+                    _NOTHING,
+                    error="HEAD moved while checking staged changes. Retry the commit.",
+                ),
+            )
+        if checked.ok and notify is Notification.SEND and change.changes:
+            notify_others = partial(
+                by_others,
+                author=author,
+                terms=terms,
+                snapshot=snapshot,
+            )
+            _ = self.repo.holds.drift(notify_others)
+        return decide(change.changes, result=checked)
 
     def check_edit(
         self,
@@ -1702,35 +1719,10 @@ class _Edits:
                     change=_proposed(path_text, old=current, new=content),
                 )
 
-    def staged(self, path_names: Iterable[str]) -> Proposed:
-        return combined(
-            FrozenList(
-                _proposed(
-                    path,
-                    old=self.repo.checkout.read_revision(path),
-                    new=self.repo.checkout.read_staged(path),
-                )
-                for path in path_names
-            )
-        )
-
-    def notify(self, author: AgentName, *, owner: Owner, terms: Terms) -> int:
-        match _Workspace(repo=self.repo).snapshot():
-            case InvalidPath() | EnvironmentFailed():
-                return 0
-            case snapshot:
-                operation_by_others = partial(
-                    by_others,
-                    author=Author(
-                        agent=author,
-                        owner=owner,
-                        worktree=_Workspace(repo=self.repo).worktree(),
-                    ),
-                    terms=terms,
-                    snapshot=snapshot,
-                    base=_Workspace(repo=self.repo).base(),
-                )
-                return self.repo.holds.drift(operation_by_others)
+    def staged(self) -> Iterator[tuple[str, Proposed]]:
+        for file in self.repo.checkout.staged():
+            name = file.path.as_posix()
+            yield name, _proposed(name, old=file.old, new=file.new)
 
 
 @final
@@ -2018,19 +2010,19 @@ class _Repository(ABC):
                 return problem
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:
-        match self._workspace.snapshot():
-            case InvalidPath() | EnvironmentFailed():
-                pass
-            case snapshot:
-                operation_since_base = partial(
-                    since_base,
-                    holder=AgentAt(
-                        agent=agent, worktree=self._workspace.worktree()
-                    ),
-                    snapshot=snapshot,
-                    head=self._workspace.base(),
-                )
-                _ = self.holds.drift(operation_since_base)
+        workspace = self._workspace
+        holder = AgentAt(
+            agent=agent, worktree=workspace.worktree(), head=workspace.base()
+        )
+        mine = self.held(agent)
+        if any(map(holder.behind, mine)):
+            match workspace.snapshot():
+                case Snapshot() as snapshot if workspace.base() == holder.head:
+                    _ = self.holds.drift(
+                        partial(holder.since_base, snapshot=snapshot)
+                    )
+                case _:
+                    pass
         return self.holds.notices(agent)
 
     def dependents(
@@ -2241,19 +2233,18 @@ class Librarian(_Repository):
                 return None
 
     def gate(self, committer: Identity, *, notify: Notification) -> Decision:
-        paths = self.checkout.staged_paths()
-        staged = self._edits.staged(paths)
-        author = name_of(committer)
-        owner = owner_of(committer, worktree=self._workspace.worktree())
-        decision = decide(
-            staged.changes,
-            result=self._edits.committable(author, owner=owner, change=staged),
+        worktree = self._workspace.worktree()
+        author = Author(
+            agent=name_of(committer),
+            owner=owner_of(committer, worktree=worktree),
+            worktree=worktree,
+            base=self._workspace.base(),
         )
-        if decision.allowed and notify is Notification.SEND and staged.changes:
-            _ = self._edits.notify(
-                author, owner=owner, terms=staged.automatic()
-            )
-        _ = self._workspace.reindex(paths)
+        staged = FrozenOrderedDict(self._edits.staged())
+        proposals = FrozenList(staged.values())
+        change = combined(proposals)
+        decision = self._edits.gate(author, change=change, notify=notify)
+        _ = self._workspace.reindex(staged)
         return decision
 
     def codemap(
