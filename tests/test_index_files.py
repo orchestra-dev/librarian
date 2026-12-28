@@ -158,6 +158,28 @@ def test_a_damaged_snapshot_invalidates_new_reads_and_can_be_repaired(
     assert files.view().contents() == view.contents()
 
 
+def test_snapshot_reuse_rechecks_each_file_and_rejects_a_link_to_the_same_bytes(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    _ = index_builds.publish(files, billing_index())
+    before = files.store.current()
+    assert before is not None
+    first, second = before.stored.snapshots
+    path = files.store.directory / SNAPSHOTS / first.id
+    saved = tmp_path / "saved"
+    _ = path.rename(saved)
+    path.symlink_to(saved)
+    assert files.store.current() is None
+    path.unlink()
+    _ = saved.rename(path)
+    restored = files.store.current()
+    assert restored is not None and restored == before
+    changed, same = restored.stored.snapshots
+    assert changed is not first
+    assert same is second
+
+
 def test_repeated_reads_decode_unchanged_metadata_once(tmp_path: Path) -> None:
     files = index_builds.files(tmp_path)
     _ = index_builds.publish(files, billing_index())

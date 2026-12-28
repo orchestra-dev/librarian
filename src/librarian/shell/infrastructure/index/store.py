@@ -1,4 +1,4 @@
-from dataclasses import field, replace
+from dataclasses import replace
 from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
@@ -9,7 +9,7 @@ from stat import S_ISREG
 from subprocess import SubprocessError
 from sys import executable
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from sqlite3 import Connection
 
 from std import blocking
@@ -29,7 +29,6 @@ from std.result import (
     Err,
     FailureError,
     Ok,
-    Result,
     Steps,
     catching,
     do,
@@ -434,52 +433,91 @@ class InvalidAnalysisError(OSError):
         super().__init__(f"Missing or invalid index data: {path}")
 
 
-@lru_cache(maxsize=1024)
-def _snapshot_data(path: Path, _stamp: str) -> Object:
-    result = raised(FILE_BYTES(path))
-    node = Object.of(result)
-    if node.id != path.name:
-        raise InvalidAnalysisError(path)
-    return node
+@final
+@record
+class _Verified:
+    stamp: str
+    node: Object
+
+
+type VerifiedFiles = OrderedMapping[str, _Verified]
 
 
 @catching(OSError)
-def _snapshot_file(path: Path) -> Object:
+def _snapshot_file(path: Path, *, previous: VerifiedFiles) -> _Verified:
     found = raised(FILE_LSTAT(path))
     if not S_ISREG(found.st_mode):
         raise InvalidAnalysisError(path)
-    return _snapshot_data(path, file_stamp(found))
+    stamp = file_stamp(found)
+    known = previous.get(path.name)
+    if known is not None and known.stamp == stamp:
+        return known
+    data = raised(FILE_BYTES(path))
+    node = Object.of(data)
+    after = raised(FILE_LSTAT(path))
+    if node.id != path.name or file_stamp(after) != stamp:
+        raise InvalidAnalysisError(path)
+    return _Verified(stamp=stamp, node=node)
 
 
-def _stored(directory: Path, meta: IndexManifest) -> StoredMeta | None:
-    keys = FrozenOrderedSet(ref.digest for ref in meta.files)
-    if not all(fullmatch(GENERATION, key) for key in keys):
-        return None
-    found = read_values(directory / SNAPSHOTS, keys, reader=_snapshot_file)
-    snapshots = FrozenList(
-        node
-        for ref in meta.files
-        if (node := found.get(ref.digest)) is not None
-    )
-    return (
-        StoredMeta(meta=meta, snapshots=snapshots)
-        if len(snapshots) == len(meta.files)
-        else None
-    )
-
-
-def _publish_snapshots(directory: Path, meta: IndexUpdate) -> EncodedMeta:
-    encoded = EncodedMeta.of(meta)
-    root = directory / SNAPSHOTS
-    if encoded.additions:
-        ensure_directory(root)
-    for item in encoded.additions:
+@effect
+async def _write_snapshots(
+    root: Path,
+    additions: OrderedSequence[Object],
+) -> Ok[None]:
+    for item in additions:
         path = root / item.id
-        if read_optional(path) != item.data:
-            raised(item.data >> write(bytes, mode="replace") >> path > run)
-    if _stored(directory, encoded.manifest) is None:
-        raise InvalidAnalysisError(root)
-    return encoded
+        raised(await (item.data >> write(bytes, mode="replace") >> path))
+    return Ok(None)
+
+
+@final
+class _Snapshots:
+    def __init__(self, directory: Path) -> None:
+        self.root = directory / SNAPSHOTS
+        self.previous: VerifiedFiles = FrozenOrderedDict()
+
+    def _observed(self, keys: Iterable[Digest]) -> VerifiedFiles:
+        read_file = partial(_snapshot_file, previous=self.previous)
+        return read_values(self.root, keys, reader=read_file)
+
+    def _required(self, meta: IndexManifest) -> StoredMeta:
+        keys = FrozenOrderedSet(ref.digest for ref in meta.files)
+        if not all(fullmatch(GENERATION, key) for key in keys):
+            raise InvalidAnalysisError(self.root)
+        found = self._observed(keys)
+        self.previous = found
+        snapshots = FrozenList(
+            file.node
+            for ref in meta.files
+            if (file := found.get(ref.digest)) is not None
+        )
+        if len(snapshots) != len(meta.files):
+            raise InvalidAnalysisError(self.root)
+        return StoredMeta(meta=meta, snapshots=snapshots)
+
+    def stored(self, meta: IndexManifest) -> StoredMeta | None:
+        match catching(OSError)(self._required)(meta):
+            case Ok(stored):
+                return stored
+            case _:
+                return None
+
+    def publish(self, meta: IndexUpdate) -> EncodedMeta:
+        encoded = EncodedMeta.of(meta)
+        if encoded.additions:
+            ensure_directory(self.root)
+            additions = FrozenOrderedSet(item.id for item in encoded.additions)
+            found = self._observed(additions)
+            missing = FrozenList(
+                item for item in encoded.additions if item.id not in found
+            )
+            if missing:
+                value(_write_snapshots(self.root, missing) > run)
+            if found:
+                self.previous = FrozenOrderedDict.of(self.previous) | found
+        _ = self._required(encoded.manifest)
+        return encoded
 
 
 @final
@@ -540,34 +578,16 @@ def _analysis(request: _AnalysisRead) -> Steps[_Selected | None, Malformed]:
     )
 
 
-type Reader = Callable[[_AnalysisRead], Result[_Selected | None, Malformed]]
-
-
-def _reader() -> Reader:
-    return lru_cache(maxsize=1)(_analysis)
-
-
 @final
-@stateful
 class AnalysisStore:
-    path: Path
-    _read: Reader = field(default_factory=_reader, init=False, repr=False)
-
-    @property
-    def directory(self) -> Path:
-        return self.path.with_name(f"{self.path.name}.analyses-v5")
-
-    @property
-    def catalog_path(self) -> Path:
-        return self.directory / "catalog.json"
-
-    @property
-    def lock_path(self) -> Path:
-        return self.path.with_name(f"{self.path.name}.lock")
-
-    @property
-    def log_path(self) -> Path:
-        return self.path.with_name(f"{self.path.name}.log")
+    def __init__(self, *, path: Path) -> None:
+        self.path: Final = path
+        self.directory: Final = path.with_name(f"{path.name}.analyses-v5")
+        self.catalog_path: Final = self.directory / "catalog.json"
+        self.lock_path: Final = path.with_name(f"{path.name}.lock")
+        self.log_path: Final = path.with_name(f"{path.name}.log")
+        self._read = lru_cache(maxsize=1)(_analysis)
+        self._snapshots = _Snapshots(self.directory)
 
     def catalog(self) -> Catalog:
         found = self.catalog_path >> read(CATALOG) > run
@@ -633,8 +653,8 @@ class AnalysisStore:
             path=path, entry=entry, commit=commit, stamp=stamp
         )
         match self._read(request):
-            case Ok(_Selected() as selected) if stored := _stored(
-                self.directory, selected.meta
+            case Ok(_Selected() as selected) if (
+                stored := self._snapshots.stored(selected.meta)
             ):
                 return Analysis(
                     entry=entry,
@@ -658,7 +678,7 @@ class AnalysisStore:
         if not _matches(staging, digest=meta.data):
             raise InvalidAnalysisError(staging)
         ensure_directory(self.directory)
-        encoded = _publish_snapshots(self.directory, meta)
+        encoded = self._snapshots.publish(meta)
         payload = analysis_bytes(
             identity, meta=encoded.manifest, dependencies=dependencies
         )
@@ -725,12 +745,24 @@ def _mounted_sources(
     )
 
 
+@final
+@stateful
+class _CachedDependency:
+    node: Object
+    snapshots: _Snapshots
+
+
 @lru_cache(maxsize=1)
 def _dependency_data(
     selected: OrderedMapping[Path, str],
-) -> OrderedMapping[Path, Object]:
+) -> OrderedMapping[Path, _CachedDependency]:
     return FrozenOrderedDict(
-        (entry, Object.of(data))
+        (
+            entry,
+            _CachedDependency(
+                node=Object.of(data), snapshots=_Snapshots(entry)
+            ),
+        )
         for entry, stamp in selected.items()
         if stamp != NO_INDEX
         and (data := read_optional(entry / INDEX)) is not None
@@ -741,18 +773,18 @@ def _dependency_part(
     entry: Path,
     *,
     dependency: Dependency,
-    node: Object | None,
+    cached: _CachedDependency | None,
 ) -> IndexPart | None:
-    if node is None:
+    if cached is None:
         return None
     if (
         (meta := decoded_meta(read_optional(entry / META_FILE)))
-        and meta.data == node.id
+        and meta.data == cached.node.id
         and meta.commands == dependency_identity(dependency)
-        and (stored := _stored(entry, meta))
+        and (stored := cached.snapshots.stored(meta))
     ):
         return IndexPart(
-            stored=stored, data=node.data, prefix=dependency.mounted("")
+            stored=stored, data=cached.node.data, prefix=dependency.mounted("")
         )
     return None
 
@@ -767,7 +799,7 @@ class _Mount:
 
 def _publish_dependency(entry: Path, *, work: Path, meta: IndexUpdate) -> None:
     written = work / META_FILE
-    payload = dependency_bytes(_publish_snapshots(entry, meta).manifest)
+    payload = dependency_bytes(_Snapshots(entry).publish(meta).manifest)
     raised(payload >> write(bytes) >> written > run)
     raised(renamed(work / STAGING, to=entry / INDEX) > run)
     raised(renamed(written, to=entry / META_FILE) > run)
@@ -803,7 +835,7 @@ class DependencyIndexes:
         for entry, indexed in entries.items():
             stamp = selected.get(entry, NO_INDEX)
             part = _dependency_part(
-                entry, dependency=indexed.dependency, node=data.get(entry)
+                entry, dependency=indexed.dependency, cached=data.get(entry)
             )
             yield _Mount(
                 dependency=indexed.dependency,
