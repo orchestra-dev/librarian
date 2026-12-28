@@ -6,7 +6,7 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 from librarian.core import units
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.keys import Snapshot, Version
-from librarian.core.names import position_readers
+from librarian.core.names import name_facts
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -117,7 +117,9 @@ def _snapshot(where: str) -> Snapshot:
         position_readers=FrozenOrderedSet(
             reader
             for path, text in code.items()
-            for reader in position_readers(source_of(path, source=text))
+            for reader in name_facts(
+                source_of(path, source=text)
+            ).position_readers
         ),
     )
 
@@ -157,7 +159,7 @@ def _rekeyed_by_blank_line_before(declared: str) -> OrderedSequence[str]:
 
 def test_symbols_that_name_a_position_source_read_positions() -> None:
     source = source_of(WHERE, source=WHERE_TEXT.encode())
-    found = position_readers(source)
+    found = name_facts(source).position_readers
     assert found == FrozenOrderedSet((
         symbol(f"{WHERE}::LOG"),
         symbol(f"{WHERE}::here"),

@@ -26,7 +26,7 @@ from librarian.core.dependency_graph import (
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import Aspect
 from librarian.core.keys import Snapshot, Version
-from librarian.core.names import literals
+from librarian.core.names import name_facts
 from librarian.core.probes import Presence, Probe
 from librarian.core.reaches import ReadAnalysis, candidates, keying
 from librarian.core.selection import Graph, import_graph
@@ -164,7 +164,9 @@ def _snapshot(
         literals=FrozenOrderedDict(
             each
             for path, text in code.items()
-            for each in literals(source_of(path, source=text)).items()
+            for each in name_facts(
+                source_of(path, source=text)
+            ).literals.items()
         ),
         declarations=declarations,
     )
@@ -204,7 +206,9 @@ def _rekeyed(
 
 def test_literals_belong_to_their_innermost_symbol() -> None:
     source = b'A = "a/b.json"\n\n\ndef f():\n    return f"{A}.x", "c d", "e"\n'
-    assert literals(source_of("m.py", source=source)) == FrozenOrderedDict((
+    assert name_facts(
+        source_of("m.py", source=source)
+    ).literals == FrozenOrderedDict((
         (symbol("m.py::A"), FrozenOrderedSet(("a/b.json",))),
         (symbol("m.py::f"), FrozenOrderedSet(("e",))),
     ))

@@ -15,12 +15,7 @@ from librarian.core.digests import Digest, blob_id, chunks_digest, source_chunks
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
-from librarian.core.names import (
-    Owned,
-    literals,
-    position_readers,
-    references,
-)
+from librarian.core.names import Owned, name_facts
 from librarian.core.symbols import (
     ParsedSource,
     Symbol,
@@ -214,15 +209,16 @@ def touched(
 
 def file_facts(found: ParsedSource) -> ParsedFile:
     sites = fixture_sites(found)
+    facts = name_facts(found)
     return ParsedFile(
         symbols=FrozenList(found.symbols.values()),
         names=FrozenList(
             NameRow(src=src, name=name, path=found.path)
-            for src, names in references(found).items()
+            for src, names in facts.references.items()
             for name in names
         ),
-        literals=literals(found),
-        position_readers=FrozenOrderedSet(position_readers(found)),
+        literals=facts.literals,
+        position_readers=facts.position_readers,
         imports=FrozenList(imported_paths(found)),
         fixtures=sites.fixtures,
         requests=sites.requests,

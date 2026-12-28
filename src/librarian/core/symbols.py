@@ -1,8 +1,9 @@
+from bisect import bisect_right
 from dataclasses import replace
 from enum import StrEnum, auto
 from functools import lru_cache, total_ordering
 from hashlib import sha256
-from itertools import chain, pairwise
+from itertools import accumulate, chain, pairwise
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 
@@ -547,12 +548,94 @@ def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
 
 
 @final
+@record
+class _Boundary:
+    at: Position
+    ranks: FrozenOrderedSet[int]
+
+    def crossed(self, change: _Boundary) -> _Boundary:
+        return _Boundary(at=change.at, ranks=self.ranks ^ change.ranks)
+
+
+@final
+@record
+class _Region:
+    start: Position
+    declaration: Declaration | None
+
+
+def _starts(region: _Region) -> Position:
+    return region.start
+
+
+def _endpoints(span: Span) -> Iterator[Position]:
+    if span.end < span.start:
+        return
+    yield span.start
+    yield Position(line=span.end.line, column=span.end.column + 1)
+
+
+def _boundaries(
+    ranked: OrderedMapping[int, Declaration],
+) -> Iterator[_Boundary]:
+    changes = group(
+        (at, rank)
+        for rank, symbol in ranked.items()
+        for at in _endpoints(symbol.span)
+    )
+    yield from (
+        _Boundary(at=at, ranks=ranks) for at, ranks in sorted(changes.items())
+    )
+
+
+@final
+@record
+class DeclarationIndex:
+    toplevel: SymbolId
+    regions: FrozenList[_Region]
+
+    @classmethod
+    def of(
+        cls,
+        declared: OrderedSequence[Declaration],
+        *,
+        toplevel: SymbolId,
+    ) -> DeclarationIndex:
+        by_size = sorted(declared, key=_size)
+        ranked = FrozenOrderedDict(enumerate(by_size))
+        boundaries = _boundaries(ranked)
+        regions = FrozenList(
+            _Region(
+                start=boundary.at,
+                declaration=ranked.get(min(boundary.ranks))
+                if boundary.ranks
+                else None,
+            )
+            for boundary in accumulate(boundaries, _Boundary.crossed)
+        )
+        return cls(toplevel=toplevel, regions=regions)
+
+    def innermost(self, at: Position) -> Declaration | None:
+        started = bisect_right(self.regions, at, key=_starts)
+        match self.regions[started - 1 : started]:
+            case [region]:
+                return region.declaration
+            case _:
+                return None
+
+    def owner(self, node: Node) -> SymbolId:
+        found = self.innermost(start_of(node))
+        return found.id if found is not None else self.toplevel
+
+
+@final
 @stateful
 class ParsedSource:
     path: RepoPath
     spec: LanguageSpec
     root: Node
     symbols: FrozenOrderedDict[SymbolId, Symbol]
+    owners: DeclarationIndex
 
 
 def parsed_source(
@@ -579,17 +662,18 @@ def parsed_source(
         initializers=FrozenList(_initializers(found, root=root, spec=spec)),
     )
     symbols = keyed((*found.symbols, toplevel))
+    items = FrozenList(symbols.values())
+    owners = DeclarationIndex.of(declarations(items), toplevel=toplevel.id)
     bound = _bound(
         symbols,
-        binds=_bindings_of(
-            root, symbols=symbols, toplevel=toplevel.id, spec=spec
-        ),
+        binds=_bindings_of(root, symbols=symbols, owners=owners, spec=spec),
     )
     return ParsedSource(
         path=path,
         spec=spec,
         root=root,
         symbols=FrozenOrderedDict.of(bound),
+        owners=owners,
     )
 
 
@@ -669,16 +753,6 @@ def _uses_import(
     )
 
 
-def _owner(
-    node: Node,
-    *,
-    declared: OrderedSequence[Declaration],
-    toplevel: SymbolId,
-) -> SymbolId:
-    found = innermost(declared, position=start_of(node))
-    return found.id if found is not None else toplevel
-
-
 def _binds(
     used: OrderedSet[bytes],
     *,
@@ -691,16 +765,16 @@ def _bindings_of(
     root: Node,
     *,
     symbols: OrderedMapping[SymbolId, Symbol],
-    toplevel: SymbolId,
+    owners: DeclarationIndex,
     spec: LanguageSpec,
 ) -> OrderedMapping[SymbolId, Digest]:
     imports = _imports(root, spec=spec)
+    if not imports:
+        return FrozenOrderedDict()
     names = _imported_names(imports, spec=spec)
-    items_values = FrozenList(symbols.values())
-    declared = declarations(items_values)
     used = group(
         FrozenList(
-            (_owner(node, declared=declared, toplevel=toplevel), binding)
+            (owners.owner(node), binding)
             for node in preorder(root)
             if _uses_import(node, names=names, imports=imports, spec=spec)
             for binding in names.get(text(node), ())
@@ -721,6 +795,8 @@ def _bound(
     *,
     binds: OrderedMapping[SymbolId, Digest],
 ) -> OrderedMapping[SymbolId, Symbol]:
+    if not binds:
+        return symbols
     return FrozenOrderedDict(
         (symbol_id, _with_binds(symbol, binds=binds.get(symbol_id)))
         for symbol_id, symbol in symbols.items()
@@ -761,26 +837,10 @@ def extract(
             )
 
 
-def _contains(declaration: Declaration, *, position: Position) -> bool:
-    return declaration.span.start <= position <= declaration.span.end
-
-
 def _size(declaration: Declaration) -> Position:
     start, end = declaration.span.start, declaration.span.end
     return Position(
         line=end.line - start.line, column=end.column - start.column
-    )
-
-
-def innermost(
-    symbols: OrderedSequence[Declaration],
-    *,
-    position: Position,
-) -> Declaration | None:
-    return min(
-        (symbol for symbol in symbols if _contains(symbol, position=position)),
-        key=_size,
-        default=None,
     )
 
 

@@ -3,7 +3,7 @@ from bisect import bisect_right
 from dataclasses import replace
 from enum import Enum, StrEnum, auto
 from functools import partial, reduce
-from itertools import batched, chain
+from itertools import chain
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -56,6 +56,7 @@ from librarian.core.languages import Grammar, parser_for, spec_for
 from librarian.core.symbols import (
     Alias,
     Declaration,
+    DeclarationIndex,
     Position,
     Span,
     SymbolId,
@@ -65,7 +66,6 @@ from librarian.core.symbols import (
     body_spans,
     declarations,
     import_lines,
-    innermost,
     kind_of,
     parsed_source,
     signature_of,
@@ -74,7 +74,6 @@ from librarian.core.symbols import (
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
 lazy from librarian.core.symbols import ParsedSource, Symbol
 
-DECLARATIONS_PER_BLOCK: Final = 16
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
 DOCUMENT: Final = Protobuf(scip_schema.Document)
@@ -368,17 +367,10 @@ class Target:
 
 @final
 @record
-class DeclarationBlock:
-    first: int
-    last: int
-    declarations: FrozenList[Declaration]
-
-
-@final
-@record
 class Container:
     path: RepoPath
-    blocks: FrozenList[DeclarationBlock]
+    declared: DeclarationIndex
+    sharing: FrozenOrderedDict[Span, FrozenOrderedSet[SymbolId]]
     named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
@@ -392,25 +384,12 @@ class Container:
             case _:
                 return Site.SIGNATURE
 
-    def declarations_at(self, at: Position) -> OrderedSequence[Declaration]:
-        return FrozenList(
-            symbol
-            for block in self.blocks
-            if block.first <= at.line <= block.last
-            for symbol in block.declarations
-        )
-
-    def owners(self, at: Position) -> OrderedSequence[SymbolId]:
-        candidates = self.declarations_at(at)
-        match innermost(candidates, position=at):
+    def owners(self, at: Position) -> FrozenList[SymbolId]:
+        match self.declared.innermost(at):
             case None:
                 return FrozenList((self.toplevel.id,))
             case owner:
-                return FrozenList(
-                    symbol.id
-                    for symbol in candidates
-                    if symbol.span == owner.span
-                )
+                return FrozenList(self.sharing.get(owner.span, ()))
 
 
 def _starts(span: Span) -> Position:
@@ -733,19 +712,6 @@ def container_for(snapshot: Snapshot | None) -> Container | None:
     return _container(snapshot)
 
 
-def _blocks(
-    symbols: OrderedSequence[Declaration],
-) -> OrderedSequence[DeclarationBlock]:
-    return FrozenList(
-        DeclarationBlock(
-            first=min(symbol.span.start.line for symbol in block),
-            last=max(symbol.span.end.line for symbol in block),
-            declarations=FrozenList(block),
-        )
-        for block in batched(symbols, DECLARATIONS_PER_BLOCK, strict=False)
-    )
-
-
 def _container(snap: Snapshot) -> Container | None:
     match _toplevel(snap.symbols):
         case TopLevel() as toplevel:
@@ -755,7 +721,10 @@ def _container(snap: Snapshot) -> Container | None:
             )
             return Container(
                 path=snap.path,
-                blocks=FrozenList(_blocks(symbols)),
+                declared=DeclarationIndex.of(symbols, toplevel=toplevel.id),
+                sharing=FrozenOrderedDict.of(
+                    group((symbol.span, symbol.id) for symbol in symbols)
+                ),
                 named=named,
                 toplevel=toplevel,
                 snapshot=snap,
@@ -783,9 +752,7 @@ def _definition_target(container: Container, *, found: Occurrence) -> Target:
     named = container.named.get(found.start)
     if named is not None:
         return Target.of(named, owner=Ownership.EXACT)
-    owner = innermost(
-        container.declarations_at(found.start), position=found.start
-    )
+    owner = container.declared.innermost(found.start)
     return Target.of(owner or container.toplevel, owner=Ownership.ENCLOSING)
 
 
@@ -1546,7 +1513,7 @@ class Use:
 
 def _use(container: Container, *, at: Position, query: Query) -> Use:
     return Use(
-        owners=FrozenList(container.owners(at)),
+        owners=container.owners(at),
         site=container.site(at),
         query=query,
     )

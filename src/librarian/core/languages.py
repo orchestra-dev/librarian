@@ -11,6 +11,8 @@ import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from tree_sitter import Language, Node, Parser, Tree
+lazy from std.collections import OrderedSet
+lazy from tree_sitter import TreeCursor
 
 
 class Grammar(StrEnum):
@@ -244,7 +246,36 @@ def python_parameters(function: Node) -> Iterator[str]:
     )
 
 
-def preorder(node: Node) -> Iterator[Node]:
-    yield node
-    for child in node.children:
-        yield from preorder(child)
+def _advance(
+    cursor: TreeCursor,
+    *,
+    node: Node,
+    named_until: OrderedSet[str] | None,
+) -> bool:
+    descend = named_until is None or (
+        node.is_named and node.type not in named_until
+    )
+    return (
+        (descend and cursor.goto_first_child())
+        or cursor.goto_next_sibling()
+        or any(
+            cursor.goto_parent() and cursor.goto_next_sibling()
+            for _ in range(cursor.depth)
+        )
+    )
+
+
+def preorder(
+    node: Node,
+    *,
+    named_until: OrderedSet[str] | None = None,
+) -> Iterator[Node]:
+    cursor = node.walk()
+    for _ in range(node.descendant_count):
+        current = cursor.node
+        if current is None:
+            return
+        if named_until is None or current.is_named:
+            yield current
+        if not _advance(cursor, node=current, named_until=named_until):
+            return

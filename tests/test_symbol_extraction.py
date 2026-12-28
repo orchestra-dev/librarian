@@ -5,9 +5,10 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.names import references
+from librarian.core.names import name_facts, references
 from librarian.core.symbols import (
     Class,
+    DeclarationIndex,
     File,
     Function,
     Name,
@@ -19,7 +20,6 @@ from librarian.core.symbols import (
     body_of,
     extract,
     import_lines,
-    innermost,
     owner_of,
     parse_symbol_id,
     scope_of,
@@ -179,11 +179,58 @@ def test_a_declaration_contains_both_ends() -> None:
         Position(line=2, column=8),
         (Digest(""), Digest("")),
     )
-    declarations = FrozenList((found,))
-    assert innermost(declarations, position=Position(line=2, column=4)) == found
-    assert innermost(declarations, position=Position(line=5, column=1)) == found
-    assert innermost(declarations, position=Position(line=2, column=3)) is None
-    assert innermost(declarations, position=Position(line=5, column=2)) is None
+    declared = DeclarationIndex.of(
+        FrozenList((found,)), toplevel=symbol("a.py::<toplevel>")
+    )
+    assert declared.innermost(Position(line=2, column=4)) == found
+    assert declared.innermost(Position(line=5, column=1)) == found
+    assert declared.innermost(Position(line=2, column=3)) is None
+    assert declared.innermost(Position(line=5, column=2)) is None
+
+
+def test_crossing_declarations_keep_the_first_tie_and_restore_the_outer_owner() -> (
+    None
+):
+    def declared(name: str, start: int, end: int) -> Function:
+        at = Position(line=1, column=start)
+        return function(
+            name,
+            None,
+            Span(start=at, end=Position(line=1, column=end)),
+            at,
+            (Digest(""), Digest("")),
+        )
+
+    outer = declared("outer", 1, 24)
+    later = declared("later", 6, 13)
+    earlier = declared("earlier", 3, 10)
+    inner = declared("inner", 7, 7)
+    adjacent = declared("adjacent", 14, 19)
+    owners = DeclarationIndex.of(
+        FrozenList((outer, later, earlier, inner, adjacent)),
+        toplevel=symbol("a.py::<toplevel>"),
+    )
+    assert owners.innermost(Position(line=1, column=5)) == earlier
+    assert owners.innermost(Position(line=1, column=6)) == later
+    assert owners.innermost(Position(line=1, column=7)) == inner
+    assert owners.innermost(Position(line=1, column=8)) == later
+    assert owners.innermost(Position(line=1, column=14)) == adjacent
+    assert owners.innermost(Position(line=1, column=20)) == outer
+
+
+def test_calls_literals_and_position_readers_share_the_same_scope() -> None:
+    source = source_of(
+        "a.py",
+        source=b'logging("root")\nclass C:\n    def f(self):\n        inspect(read("a"), "a", f"{self}.py", "b")\n',
+    )
+    names = name_facts(source)
+    owner = symbol("a.py::C.f")
+    top = symbol("a.py::<toplevel>")
+    assert entry(names.references, top) == FrozenOrderedSet(("logging",))
+    assert entry(names.literals, top) == FrozenOrderedSet(("root",))
+    assert FrozenList(entry(names.references, owner)) == ("inspect", "read")
+    assert FrozenList(entry(names.literals, owner)) == ("a", "b")
+    assert names.position_readers == FrozenOrderedSet((owner,))
 
 
 OWNED: Final = """\

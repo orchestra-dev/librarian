@@ -16,6 +16,7 @@ from librarian.core.languages import (
     TYPESCRIPT,
     Grammar,
     LanguageSpec,
+    preorder,
     python_parameters,
     spec_for,
     text,
@@ -27,8 +28,6 @@ from librarian.core.symbols import (
     Class,
     SymbolId,
     bound_name,
-    declarations,
-    innermost,
     lazy_import,
     start_of,
 )
@@ -40,7 +39,7 @@ from librarian.core.tree import (
     normalized,
 )
 lazy from librarian.core.collection import PytestDiscovery
-lazy from librarian.core.symbols import Declaration, ParsedSource
+lazy from librarian.core.symbols import DeclarationIndex, ParsedSource
 
 PYTHON_MODULE: Final = FrozenList(("{}.py", "{}/__init__.py"))
 PYTHON_PACKAGE: Final = FrozenOrderedSet(("__init__.py", "__init__.pyi"))
@@ -526,24 +525,13 @@ def _rust(source_name: str, *, node: Node) -> FrozenList[_Candidate]:
             return FrozenList()
 
 
-@final
-@stateful
-class _Owners:
-    declared: OrderedSequence[Declaration]
-    toplevel: SymbolId
-
-    def of(self, node: Node) -> SymbolId:
-        found = innermost(self.declared, position=start_of(node))
-        return found.id if found is not None else self.toplevel
-
-
 def _executors(
     node: Node,
     *,
-    owners: _Owners,
+    owners: DeclarationIndex,
     spec: LanguageSpec,
 ) -> OrderedSequence[SymbolId]:
-    found = innermost(owners.declared, position=start_of(node))
+    found = owners.innermost(start_of(node))
     if found is None:
         return FrozenList((owners.toplevel,))
     match found:
@@ -596,14 +584,6 @@ class _Read:
 type _Reads = OrderedMapping[str, FrozenOrderedSet[_Read]]
 
 
-def _expressions(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
-    if node.type in spec.import_types:
-        return
-    yield node
-    for child in node.named_children:
-        yield from _expressions(child, spec=spec)
-
-
 def _declares(node: Node) -> bool:
     parent = node.parent
     if parent is None:
@@ -622,7 +602,7 @@ def _executing(
     node: Node,
     *,
     name: str,
-    owners: _Owners,
+    owners: DeclarationIndex,
     spec: LanguageSpec,
 ) -> SymbolId | None:
     parent = node.parent
@@ -632,12 +612,12 @@ def _executing(
         parent.type in spec.function_types
         or parent.type in {"typed_parameter", "typed_default_parameter"}
     ):
-        return owners.of(node)
+        return owners.owner(node)
     if (
         parent.type in spec.function_types
         and parent.child_by_field_name(spec.body_field) == node
     ):
-        return None if name in python_parameters(parent) else owners.of(node)
+        return None if name in python_parameters(parent) else owners.owner(node)
     return _executing(parent, name=name, owners=owners, spec=spec)
 
 
@@ -665,10 +645,10 @@ def _members(
 def _read_by(
     node: Node,
     *,
-    owners: _Owners,
+    owners: DeclarationIndex,
     spec: LanguageSpec,
 ) -> Iterator[_Read]:
-    user = owners.of(node)
+    user = owners.owner(node)
     if spec.grammar is not Grammar.PYTHON:
         yield _Read(owner=user, user=user)
         return
@@ -683,15 +663,17 @@ def _read_by(
 
 
 def _named_uses(
-    root: Node,
+    nodes: OrderedSequence[Node],
     *,
     names: OrderedSet[str],
     spec: LanguageSpec,
-    owners: _Owners,
+    owners: DeclarationIndex,
 ) -> _Reads:
+    if not names:
+        return FrozenOrderedDict()
     return group(
         (text(node), read)
-        for node in _expressions(root, spec=spec)
+        for node in nodes
         if _names_one_of(node, names=names, spec=spec)
         for read in _read_by(node, owners=owners, spec=spec)
     )
@@ -798,14 +780,17 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
             candidates = _rust
         case _:
             assert_never(spec.grammar)
-    items_values = FrozenList(parsed.symbols.values())
-    owners = _Owners(
-        declared=declarations(items_values),
-        toplevel=SymbolId(path=parsed.path, qualname=TOPLEVEL),
+    owners = parsed.owners
+    kinds = spec.import_types | spec.identifier_types
+    nodes = FrozenList(
+        node
+        for node in preorder(parsed.root, named_until=spec.import_types)
+        if node.type in kinds
     )
     found = FrozenList(
         _Statement(owner=owner, paths=candidates(named, node=node), node=node)
-        for node in _import_nodes(parsed.root, types=spec.import_types)
+        for node in nodes
+        if node.type in spec.import_types
         for owner in _executors(node, owners=owners, spec=spec)
     )
     bound = chain.from_iterable(
@@ -814,7 +799,7 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         for each in statement.paths
     )
     uses = _named_uses(
-        parsed.root, names=FrozenOrderedSet(bound), spec=spec, owners=owners
+        nodes, names=FrozenOrderedSet(bound), spec=spec, owners=owners
     )
     sites = chain.from_iterable(
         statement.sites(uses=uses, spec=spec) for statement in found
@@ -836,16 +821,6 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
             users=_joined_users(each),
         )
         for (owner, target, anchor, deferred, member), each in users.items()
-    )
-
-
-def _import_nodes(node: Node, *, types: OrderedSet[str]) -> FrozenList[Node]:
-    if node.type in types:
-        return FrozenList((node,))
-    return FrozenList(
-        chain.from_iterable(
-            _import_nodes(child, types=types) for child in node.named_children
-        )
     )
 
 

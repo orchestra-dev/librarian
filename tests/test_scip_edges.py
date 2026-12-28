@@ -111,6 +111,20 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
     ))
 
 
+def test_one_assignment_links_every_name_sharing_its_span() -> None:
+    source = b"def f(): return 1, 2\nA, B = f()\n"
+    doc = document(
+        "a.py",
+        occurrence(F, 0, 4, 5, DEFINITION),
+        occurrence(F, 1, 7, 8),
+    )
+    found = edges(index(doc), FrozenOrderedDict((("a.py", source),)))
+    assert found == FrozenList((
+        _edge("a.py::A", "a.py::f", EdgeKind.CALL, "a.py", site=Site.BODY),
+        _edge("a.py::B", "a.py::f", EdgeKind.CALL, "a.py", site=Site.BODY),
+    ))
+
+
 ALIASED: Final = (
     b"def read(t):\n    return t\n\n\ntype Id = Annotated[int, read]\n"
 )
