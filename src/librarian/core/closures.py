@@ -1,6 +1,6 @@
-from functools import lru_cache, partial, reduce
+from functools import cache, reduce
 from itertools import accumulate, compress, pairwise, repeat, takewhile
-from typing import Final, final
+from typing import final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import (
@@ -8,118 +8,105 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedMapping,
-    OrderedSequence,
 )
 from std.record import record
-lazy from std.collections import OrderedCollection, OrderedSet
+lazy from std.collections import OrderedCollection, OrderedSequence, OrderedSet
 
 from librarian.core.grouping import group
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
 
-DIRECTIONS: Final = 2
-
 type Links = Callable[[SymbolId], Iterable[SymbolId]]
-type Masks = FrozenOrderedDict[int, int]
+type Trace = Callable[[FrozenList[SymbolId]], int]
+
+
+@final
+class SymbolOrder:
+    def __init__(self, symbols: Iterable[SymbolId]) -> None:
+        self.symbols = FrozenOrderedSet(symbols)
+        self.positions = FrozenOrderedDict(
+            (symbol, bit) for bit, symbol in enumerate(self.symbols)
+        )
+        self.at = FrozenOrderedDict(enumerate(self.symbols))
+
+
+def _mask(positions: Iterable[int]) -> int:
+    def include(mask: int, bit: int) -> int:
+        return mask | (1 << bit)
+
+    return reduce(include, positions, 0)
+
+
+def _traversal(order: SymbolOrder, *, links: Links) -> Trace:
+    def targets(symbol: SymbolId) -> OrderedSequence[int]:
+        return FrozenList(
+            target
+            for linked in links(symbol)
+            if (target := order.positions.get(linked)) is not None
+        )
+
+    @cache
+    def following(bit: int) -> OrderedSequence[int]:
+        match order.at.get(bit):
+            case None:
+                return FrozenList()
+            case symbol:
+                return targets(symbol)
+
+    def roots(seed: SymbolId) -> Iterable[int]:
+        match order.positions.get(seed):
+            case None:
+                return targets(seed)
+            case position:
+                return (position,)
+
+    def advance(
+        layer: tuple[int, FrozenOrderedSet[int]],
+        _: None,
+    ) -> tuple[int, FrozenOrderedSet[int]]:
+        seen, pending = layer
+        fresh = FrozenOrderedSet(
+            target
+            for bit in pending
+            for target in following(bit)
+            if not seen & (1 << target)
+        )
+        return seen | _mask(fresh), fresh
+
+    @cache
+    def trace(seeds: OrderedSequence[SymbolId]) -> int:
+        starts = FrozenOrderedSet(
+            root for seed in seeds for root in roots(seed)
+        )
+        first = _mask(starts), starts
+        layers = accumulate(repeat(None), advance, initial=first)
+        return next(seen for seen, pending in layers if not pending)
+
+    return trace
 
 
 @final
 class Closures:
-    def __init__(
-        self,
-        *,
-        order: OrderedSequence[SymbolId],
-        bits: OrderedMapping[SymbolId, int],
-        masks: OrderedMapping[SymbolId, int],
-        links: Links,
-    ) -> None:
-        self.order = order
-        self.bits = bits
-        self.masks = masks
-        self.links = links
-
-
-def _gathered[K](keys: Iterable[K], *, mask: Callable[[K], int]) -> int:
-    def union(found: int, key: K) -> int:
-        return found | mask(key)
-
-    return reduce(union, keys, 0)
-
-
-def _round(
-    masks: Masks,
-    successors: OrderedMapping[int, FrozenList[int]],
-) -> Masks:
-    def mask(bit: int) -> int:
-        return masks.get(bit, 0)
-
-    return FrozenOrderedDict(
-        (
-            at,
-            masks.get(at, 0) | _gathered(targets, mask=mask),
-        )
-        for at, targets in successors.items()
-    )
+    def __init__(self, order: SymbolOrder, *, links: Links) -> None:
+        self.order = order.symbols
+        self.positions = order.positions
+        self.trace = _traversal(order, links=links)
 
 
 def fixed_point[T](rounds: Iterable[T]) -> T:
     return next(after for before, after in pairwise(rounds) if before == after)
 
 
-@lru_cache(maxsize=DIRECTIONS)
-def _masks(successors: OrderedMapping[int, FrozenList[int]]) -> Masks:
-    start = FrozenOrderedDict((bit, 1 << bit) for bit in successors)
-    sums = accumulate(repeat(successors), _round, initial=start)
-    return fixed_point(sums)
-
-
-def closures(order: OrderedSequence[SymbolId], *, links: Links) -> Closures:
-    at = FrozenOrderedDict((symbol, bit) for bit, symbol in enumerate(order))
-    successors = FrozenOrderedDict(
-        (
-            bit,
-            FrozenList(
-                found
-                for target in links(symbol)
-                if (found := at.get(target)) is not None
-            ),
-        )
-        for symbol, bit in at.items()
-    )
-    masks = _masks(successors)
-    return Closures(
-        order=FrozenList(at),
-        bits=FrozenOrderedDict(
-            (symbol, 1 << bit) for symbol, bit in at.items()
-        ),
-        masks=FrozenOrderedDict(
-            (symbol, masks.get(bit, 0)) for symbol, bit in at.items()
-        ),
-        links=links,
-    )
-
-
-def _reached(seed: SymbolId, *, closures: Closures) -> int:
-    masks = closures.masks
-    found = masks.get(seed)
-    if found is not None:
-        return found
-
-    def mask(target: SymbolId) -> int:
-        return masks.get(target, 0)
-
-    return _gathered(closures.links(seed), mask=mask)
-
-
 def closure(seeds: OrderedCollection[SymbolId], *, closures: Closures) -> int:
-    return _gathered(seeds, mask=partial(_reached, closures=closures))
+    return closures.trace(FrozenList(seeds))
 
 
 def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
-    def mask(symbol: SymbolId) -> int:
-        return closures.bits.get(symbol, 0)
-
-    return _gathered(symbols, mask=mask)
+    return _mask(
+        bit
+        for symbol in symbols
+        if (bit := closures.positions.get(symbol)) is not None
+    )
 
 
 def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
@@ -128,10 +115,11 @@ def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
 
 
 def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
-    grouped = group(FrozenList((each.path, each) for each in closures.order))
+    grouped = group(
+        (each.path, bit) for each, bit in closures.positions.items()
+    )
     return FrozenOrderedDict(
-        (path, own(symbols, closures=closures))
-        for path, symbols in sorted(grouped.items())
+        (path, _mask(bits)) for path, bits in sorted(grouped.items())
     )
 
 

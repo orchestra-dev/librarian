@@ -16,7 +16,13 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.closures import closure, closures, members, reachable
+from librarian.core.closures import (
+    Closures,
+    SymbolOrder,
+    closure,
+    members,
+    reachable,
+)
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
 from librarian.core.grouping import group
@@ -1103,9 +1109,12 @@ def _closure_facts(
             ),
         )
         return
-    items = FrozenList(sorted(found.edges))
-    first = next(iter(walks))
-    reach = closures(items, links=first.links)
+
+    def links(node: SymbolId) -> Iterable[SymbolId]:
+        return found.edges.get(node, ())
+
+    items = SymbolOrder(sorted(found.edges))
+    reach = Closures(items, links=links)
     for walk in walks:
         nodes = members(closure(walk.starts, closures=reach), closures=reach)
         yield (

@@ -767,14 +767,16 @@ def _linked[K](
     return FrozenOrderedSet(linked for key in frontier for linked in links(key))
 
 
-def _step[K](
-    frontier: Iterable[K],
+def _neighbors[K](
+    links: Callable[[K], Iterable[K]],
     *,
     allowed: Callable[[K], bool],
-    links: Callable[[K], Iterable[K]],
-) -> FrozenOrderedSet[K]:
-    matching_allowed = filter(allowed, _linked(frontier, links=links))
-    return FrozenOrderedSet(matching_allowed)
+) -> Neighbors[K]:
+    def following(node: K) -> FrozenOrderedSet[K]:
+        matching = filter(allowed, links(node))
+        return FrozenOrderedSet(matching)
+
+    return following
 
 
 def _closure[K](
@@ -783,10 +785,7 @@ def _closure[K](
     allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
 ) -> OrderedSet[K]:
-    def following(node: K) -> FrozenOrderedSet[K]:
-        matching_allowed = filter(allowed, links(node))
-        return FrozenOrderedSet(matching_allowed)
-
+    following = _neighbors(links, allowed=allowed)
     return FrozenOrderedSet(
         node for node, _ in reachable(starts, links=following)
     )
@@ -799,15 +798,13 @@ def _walk[K](
     allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
 ) -> OrderedSet[K]:
+    matching = filter(allowed, _linked(frontier, links=links))
+    step = FrozenOrderedSet(matching)
     match walk:
         case Closure():
-            return _closure(
-                _step(frontier, allowed=allowed, links=links),
-                allowed=allowed,
-                links=links,
-            )
+            return _closure(step, allowed=allowed, links=links)
         case _:
-            return _step(frontier, allowed=allowed, links=links)
+            return step
 
 
 @final
@@ -1324,8 +1321,10 @@ def _preceded(symbol: SymbolId, *, graph: Graph) -> Iterator[SymbolId]:
         (
             each.id
             for each in graph.defines.get(symbol.path, ())
-            if isinstance(found, TopLevel) and each.id != symbol
-        ),
+            if each.id != symbol
+        )
+        if isinstance(found, TopLevel)
+        else (),
         graph.files.imported_by(symbol.path)
         if isinstance(found, TopLevel)
         else (),
@@ -1395,6 +1394,17 @@ def rooted(selection: Selection) -> Rooted | None:
 type Links = Neighbors[SymbolId]
 
 
+def _stored_links(
+    links: Callable[[SymbolId], Iterable[SymbolId]],
+    *,
+    graph: Graph,
+) -> Links:
+    def stored(symbol: SymbolId) -> bool:
+        return symbol in graph.by_id
+
+    return _neighbors(links, allowed=stored)
+
+
 def relation_links(
     relation: Relation,
     *,
@@ -1403,29 +1413,11 @@ def relation_links(
 ) -> Links:
     match relation:
         case Followed():
-
-            def following(symbol: SymbolId) -> FrozenOrderedSet[SymbolId]:
-                def allowed(found: SymbolId) -> bool:
-                    return found in graph.by_id
-
-                return _step(
-                    (symbol,),
-                    allowed=allowed,
-                    links=partial(_follows, graph=graph),
-                )
-
-            return following
+            return _stored_links(partial(_follows, graph=graph), graph=graph)
         case Over(within=within, kinds=kinds, sites=sites):
             allowed = _symbols_within(within, tree=tree, graph=graph).allows
-
-            def following(symbol: SymbolId) -> FrozenOrderedSet[SymbolId]:
-                return _step(
-                    (symbol,),
-                    allowed=allowed,
-                    links=used_symbols(kinds=kinds, sites=sites, graph=graph),
-                )
-
-            return following
+            links = used_symbols(kinds=kinds, sites=sites, graph=graph)
+            return _neighbors(links, allowed=allowed)
         case _:
             assert_never(relation)
 
@@ -1433,18 +1425,7 @@ def relation_links(
 def digest_links(relation: Relation, *, tree: FileTree, graph: Graph) -> Links:
     match relation:
         case Followed():
-
-            def following(symbol: SymbolId) -> FrozenOrderedSet[SymbolId]:
-                def allowed(found: SymbolId) -> bool:
-                    return found in graph.by_id
-
-                return _step(
-                    (symbol,),
-                    allowed=allowed,
-                    links=partial(_in_module, graph=graph),
-                )
-
-            return following
+            return _stored_links(partial(_in_module, graph=graph), graph=graph)
         case Over():
             return relation_links(relation, tree=tree, graph=graph)
         case _:
@@ -1474,22 +1455,16 @@ def rooted_starts(
 
 
 def preceding(graph: Graph) -> Links:
-    def following(symbol: SymbolId) -> FrozenOrderedSet[SymbolId]:
-        def allowed(found: SymbolId) -> bool:
-            return found in graph.by_id
-
-        return _step(
-            (symbol,),
-            allowed=allowed,
-            links=partial(_preceded, graph=graph),
-        )
-
-    return following
+    return _stored_links(partial(_preceded, graph=graph), graph=graph)
 
 
 def stored_ids(graph: Graph) -> OrderedSet[SymbolId]:
-    stored = _stored_symbols(FrozenOrderedSet(graph.by_id), graph=graph)
-    return FrozenOrderedSet(symbol.id for symbol in stored)
+    return FrozenOrderedSet(
+        symbol.id
+        for path in sorted(graph.defines)
+        for symbol in graph.defines.get(path, ())
+        if symbol.id in graph.by_id
+    )
 
 
 def seeded(

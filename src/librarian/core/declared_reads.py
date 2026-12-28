@@ -13,9 +13,10 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.closures import (
+    Closures,
+    SymbolOrder,
     by_path,
     closure,
-    closures,
     fixed_point,
     members,
     own,
@@ -30,7 +31,6 @@ from librarian.core.tree import (
     normalized,
     parse_path,
 )
-lazy from librarian.core.closures import Closures
 lazy from librarian.core.declarations import Declarations, Target
 lazy from librarian.core.holds import Aspect, Read
 lazy from librarian.core.keys import Snapshot
@@ -236,8 +236,8 @@ class Reach:
         self.snapshot = snapshot
 
     @cached_property
-    def _order(self) -> FrozenList[SymbolId]:
-        return FrozenList(stored_ids(self.snapshot.graph))
+    def _order(self) -> SymbolOrder:
+        return SymbolOrder(stored_ids(self.snapshot.graph))
 
     @cached_property
     def forward(self) -> Closures:
@@ -245,11 +245,11 @@ class Reach:
         links = relation_links(
             Followed(), tree=snapshot.tree, graph=snapshot.graph
         )
-        return closures(self._order, links=links)
+        return Closures(self._order, links=links)
 
     @cached_property
     def backward(self) -> Closures:
-        return closures(self._order, links=preceding(self.snapshot.graph))
+        return Closures(self._order, links=preceding(self.snapshot.graph))
 
     @cached_property
     def paths(self) -> OrderedMapping[RepoPath, int]:
@@ -259,7 +259,9 @@ class Reach:
     def modules(self) -> int:
         return own(
             FrozenList(
-                each for each in self._order if each.qualname == TOPLEVEL
+                each
+                for each in self._order.symbols
+                if each.qualname == TOPLEVEL
             ),
             closures=self.forward,
         )
