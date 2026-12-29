@@ -658,6 +658,41 @@ def test_a_read_renamed_during_index_validation_refuses_the_entire_claim() -> (
     assert not found.held(AGENT_A)
 
 
+def test_a_claim_on_a_module_reaches_its_tests_and_holds_its_definitions() -> (
+    None
+):
+    _, found = billing_workspace.billing()
+    result = program.claim(found, "a", Aspect.BODY, MODULE)
+    assert result.ok
+    assert result.tests == FrozenList((TEST_AMOUNT.path,))
+    assert program.claim(found, "b", Aspect.BODY, AMOUNT).conflicts
+
+
+def test_a_member_read_fingerprints_members_outside_the_direct_calls() -> None:
+    worktree, found = billing_workspace.billing()
+    before = program.claim(
+        found,
+        "a",
+        Aspect.BODY,
+        REPORT,
+        reads=(INVOICE,),
+        read_as=Aspect.MEMBERS,
+    )
+    (original,) = before.granted
+    assert found.release(AGENT_A) == 1
+    worktree.write(P, SRC.replace(b"def vat(", b"def tax("))
+    after = program.claim(
+        found,
+        "a",
+        Aspect.BODY,
+        REPORT,
+        reads=(INVOICE,),
+        read_as=Aspect.MEMBERS,
+    )
+    (changed,) = after.granted
+    assert changed.fingerprint != original.fingerprint
+
+
 def test_unknown_symbols_are_refused_before_granting_any_writes() -> None:
     missing = symbol("billing.py::missing")
     _, found = billing_workspace.billing()

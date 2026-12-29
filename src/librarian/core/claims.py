@@ -309,6 +309,26 @@ class ClaimRequest:
     reads: FrozenList[SymbolAspect]
     intent: Intent
 
+    @property
+    def targets(self) -> EditSources:
+        modules = (
+            item.symbol.path
+            for item in self.writes
+            if item.symbol.qualname == MODULE
+            and item.aspect in {Aspect.BODY, Aspect.SIGNATURE}
+        )
+        members = (
+            item.symbol.path
+            for item in self.reads
+            if item.aspect is Aspect.MEMBERS
+        )
+        return EditSources(
+            symbols=FrozenOrderedSet(
+                item.symbol for item in (*self.writes, *self.reads)
+            ),
+            modules=FrozenOrderedSet((*modules, *members)),
+        )
+
     @do
     def terms(self, graph: Graph) -> Steps[Terms, UnknownSymbol]:
         edits = yield from collected(item.edit(graph) for item in self.writes)
