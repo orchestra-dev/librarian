@@ -2037,12 +2037,21 @@ class _Indexes:
     def prepared(
         self,
         trigger: IndexTrigger,
+        *,
+        policy: IndexPolicy,
     ) -> _PreparedIndex | EnvironmentFailed:
         selected = self.selection(DependencyCheck.BEFORE_BUILD)
-        return _validated(self.build_index(selected, trigger=trigger))
+        return _validated(
+            self.build_index(selected, trigger=trigger, policy=policy)
+        )
 
     def result(self, trigger: IndexTrigger) -> IndexResult:
-        match self.prepared(trigger):
+        policy = (
+            IndexPolicy.CLAIM
+            if trigger is IndexTrigger.RETRY_FAILED
+            else IndexPolicy.BUILD_IF_NEEDED
+        )
+        match self.prepared(trigger, policy=policy):
             case EnvironmentFailed() as failure:
                 return failure
             case prepared:
@@ -2132,7 +2141,9 @@ class _Repository(ABC):
         )
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
-        match self._indexes.prepared(IndexTrigger.AUTOMATIC):
+        match self._indexes.prepared(
+            IndexTrigger.AUTOMATIC, policy=IndexPolicy.CLAIM
+        ):
             case EnvironmentFailed() as failure:
                 return replace(_NOTHING, error=str(failure))
             case prepared:

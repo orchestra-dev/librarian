@@ -57,6 +57,7 @@ from librarian.shell.infrastructure.index.runtime import (
     OUTPUT,
     Controls,
     ProjectedIndex,
+    claim_inputs,
     project_inputs,
 )
 from librarian.shell.infrastructure.index.typescript import TypescriptTools
@@ -181,6 +182,12 @@ class Indexer(Protocol):
 
 
 type Install = Callable[[IndexerPin, Path], None]
+
+
+@final
+class ChangedProjectError(OSError):
+    def __init__(self, root: Path) -> None:
+        super().__init__(f"project inputs changed before compilation in {root}")
 
 
 @final
@@ -356,6 +363,26 @@ class Target:
     project: str
     version: str
 
+    def install_controls(
+        self,
+        controls: OrderedSequence[tuple[str, Controls]],
+        *,
+        workdir: Path,
+        projection: ProjectedIndex | None,
+    ) -> None:
+        installed = FrozenOrderedSet(
+            configuration
+            for command, configuration in controls
+            if configuration.files
+            and (projection is None or command not in projection.commands)
+        )
+        if not installed:
+            return
+        ensure_directory(workdir)
+        checkout = resolved(self.source)
+        for configuration in installed:
+            raised(configuration.place(workdir, checkout=checkout) > run)
+
     def format(
         self,
         command: str,
@@ -474,6 +501,21 @@ def _controls(
         (command, typescript if command in scripts else python)
         for command in plan.commands
     )
+
+
+def _retained(
+    command: str,
+    *,
+    projection: ProjectedIndex | None,
+    root: Path,
+) -> bytes | None:
+    if projection is None:
+        return None
+    if command in projection.commands:
+        return projection.retained.get(command)
+    if not projection.inputs.intact(root):
+        raise ChangedProjectError(root)
+    return None
 
 
 @final
@@ -614,21 +656,31 @@ class ProcessIndexer:
         taken: BuildSources,
         environment: PythonEnvironment,
     ) -> ProcessIndexer:
-        if (
-            self.policy is not IndexPolicy.LOCAL
-            or (venv := self.environment.get(UV_ENVIRONMENT)) is None
-        ):
-            return replace(self, projection=None)
-        inputs = project_inputs(root, taken=taken, plan=plan)
+        fresh = replace(self, projection=None)
+        if (venv := self.environment.get(UV_ENVIRONMENT)) is None:
+            return fresh
+        match self.policy:
+            case IndexPolicy.LOCAL:
+                inputs = project_inputs(root, taken=taken, plan=plan)
+            case IndexPolicy.CLAIM:
+                inputs = claim_inputs(root, taken=taken, plan=plan)
+            case _:
+                return fresh
         if inputs is None:
-            return replace(self, projection=None)
+            return fresh
+        scripts = replace(plan, commands=FrozenList(inputs.selection))
         available = self._runtimes(
-            root, venv=Path(venv), plan=plan, environment=environment
+            root, venv=Path(venv), plan=scripts, environment=environment
         )
         projection = ProjectedIndex.prepare(
             inputs, runtimes=FrozenList(available), reads=self.directories
         )
-        return replace(self, projection=projection)
+        if self.policy is IndexPolicy.CLAIM and (
+            projection is None
+            or projection.commands.keys() != inputs.selection.keys()
+        ):
+            return fresh
+        return replace(fresh, projection=projection)
 
     def _runtimes(
         self,
@@ -685,9 +737,14 @@ class ProcessIndexer:
                     continue
                 case view:
                     arguments = target.arguments(command, workdir=self.workdir)
+                    invocation = view.digest(
+                        arguments, configuration=configuration
+                    )
                     yield (
                         command,
-                        view.digest(arguments, configuration=configuration),
+                        view.complete_digest(invocation)
+                        if self.policy is IndexPolicy.CLAIM
+                        else invocation,
                     )
 
     def _rust_installed(self, root: Path) -> bool:
@@ -741,31 +798,20 @@ class ProcessIndexer:
         target: Target,
         output: Path,
         prepared: PythonEnvironment,
-    ) -> FrozenList[bytes]:
+    ) -> Iterator[bytes]:
         controls = _controls(plan, source=target.source, environment=prepared)
-        if installed := FrozenOrderedSet(
-            configuration
-            for command, configuration in controls
-            if configuration.files
-            and (
-                self.projection is None
-                or command not in self.projection.commands
-            )
-        ):
-            ensure_directory(self.workdir)
-            checkout = resolved(target.source)
-            for configuration in installed:
-                raised(
-                    configuration.place(self.workdir, checkout=checkout) > run
-                )
+        target.install_controls(
+            controls, workdir=self.workdir, projection=self.projection
+        )
+        verified = self.projection if self.policy is IndexPolicy.CLAIM else None
         execute = catching(OSError, SubprocessError, FailureError)(self._run)
 
-        def run_part(
-            number: int,
-            command: str,
-            *,
-            configuration: Controls,
-        ) -> Path:
+        for number, (command, configuration) in enumerate(controls):
+            if (
+                kept := _retained(command, projection=verified, root=root)
+            ) is not None:
+                yield kept
+                continue
             match execute(
                 command,
                 root=root,
@@ -780,16 +826,10 @@ class ProcessIndexer:
                     (pin,) = pins
                     raise IndexerError(pin, problem=error) from error
                 case result:
-                    return result.value
-
-        parts = FrozenList(
-            run_part(number, command, configuration=configuration)
-            for number, (command, configuration) in enumerate(controls)
-        )
-        outputs = FrozenList(part.read_bytes() for part in parts)
-        for part in parts:
-            part.unlink()
-        return outputs
+                    part = result.value
+                    data = part.read_bytes()
+                    part.unlink()
+                    yield data
 
     def index(
         self,
@@ -799,7 +839,7 @@ class ProcessIndexer:
         output: Path,
         prepared: PythonEnvironment,
     ) -> FrozenList[bytes]:
-        return self.index_target(
+        parts = self.index_target(
             root,
             plan=plan,
             prepared=prepared,
@@ -808,6 +848,7 @@ class ProcessIndexer:
             ),
             output=output,
         )
+        return FrozenList(parts)
 
     def index_dependency(
         self,
@@ -818,7 +859,9 @@ class ProcessIndexer:
         environment: PythonEnvironment,
         output: Path,
     ) -> None:
-        parts = replace(self, workdir=output.parent).index_target(
+        parts = replace(
+            self, workdir=output.parent, projection=None
+        ).index_target(
             root,
             plan=dependency_plan(dependency.name),
             prepared=environment,

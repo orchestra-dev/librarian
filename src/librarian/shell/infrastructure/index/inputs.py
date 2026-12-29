@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from typing import final
+lazy from collections.abc import Iterator
 
 from std import effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -25,11 +26,11 @@ class _Tree:
 
 
 @catching(OSError)
-def _tree(root: Path) -> _Tree:
+def _tree(root: Path, *, generated: Path | None = None) -> _Tree:
     found = raised(FILE_LSTAT(root))
     if resolved(root) != root or not S_ISDIR(found.st_mode):
         raise OSError(root)
-    entries = raised(tree_modes(root) > run)
+    entries = raised(tree_modes(root, generated=generated) > run)
     directories = FrozenList(
         sorted(name for name, mode in entries.items() if S_ISDIR(mode))
     )
@@ -56,14 +57,25 @@ class ProjectInputs:
     def intact(self, root: Path) -> bool:
         return _tree(root) == Ok(self.tree)
 
+    def after_cargo(self, root: Path) -> bool:
+        if "target" in self.tree.directories or "target" in self.tree.contents:
+            return self.intact(root)
+        return _tree(root, generated=root / "target") == Ok(self.tree)
+
+    def visible(self, sources: OrderedSet[str]) -> Iterator[tuple[str, bytes]]:
+        return (
+            (name, contents)
+            for name, contents in self.tree.contents.items()
+            if name in sources or name in self.captured.settings
+        )
+
     @effect.catching(OSError)
     async def place(self, root: Path, *, sources: OrderedSet[str]) -> None:
         raised(await (root >> ensured_directory))
         for folder in self.tree.directories:
             raised(await ((root / folder) >> ensured_directory))
-        for name, contents in self.tree.contents.items():
-            if name in sources or name in self.captured.settings:
-                raised(await (contents >> write(bytes) >> (root / name)))
+        for name, contents in self.visible(sources):
+            raised(await (contents >> write(bytes) >> (root / name)))
 
 
 def read_project(
@@ -81,15 +93,18 @@ def read_project(
     extra = FrozenList(name for name in tree.contents if name not in known)
     if (
         taken.tracked != FrozenOrderedSet(tree.contents)
-        or len(known) != len(taken.sources) + len(taken.settings)
-        or any(tree.contents.get(name) != data for name, data in known.items())
+        or any(
+            tree.contents.get(name) != data
+            for group in (taken.sources, taken.settings)
+            for name, data in group.items()
+        )
         or any(indexed(name) or index_setting(name) for name in extra)
     ):
         return None
     settings = FrozenOrderedDict(
         (name, data)
         for name, data in tree.contents.items()
-        if name not in taken.sources
+        if name not in taken.sources or name in taken.settings
     )
     return ProjectInputs(
         tree=tree,
