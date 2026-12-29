@@ -369,6 +369,29 @@ class _GraphRead:
             symbol for file in self.files.values() for symbol in file.symbols
         )
 
+    def definitions(self, targets: EditSources) -> OrderedSequence[Symbol]:
+        return FrozenList(
+            symbol
+            for symbol in self.stored_symbols()
+            if symbol.id in targets.symbols or symbol.id.path in targets.modules
+        )
+
+    def direct_uses(self, sources: EditSources) -> Graph:
+        current = self.definitions(sources)
+        seeds = FrozenOrderedSet(symbol.id for symbol in current)
+        edges = FrozenList(
+            edge for edge in self.symbol_edges() if edge.src in seeds
+        )
+        visible = seeds | FrozenOrderedSet(edge.dst for edge in edges)
+        return Graph.of(
+            symbols=FrozenList(
+                symbol
+                for symbol in self.stored_symbols()
+                if symbol.id in visible
+            ),
+            edges=edges,
+        )
+
     def _fixtures(self) -> FrozenList[Edge]:
         sites = self.files.values()
         tree = file_tree(FrozenList(self.files))
@@ -385,6 +408,17 @@ class _GraphRead:
 
     def symbol_edges(self) -> FrozenList[Edge]:
         return FrozenList((*self.edges, *self._fixtures()))
+
+    def callers(
+        self,
+        targets: OrderedSequence[SymbolId],
+    ) -> OrderedSequence[Edge]:
+        known = FrozenOrderedSet(symbol.id for symbol in self.stored_symbols())
+        return FrozenList(
+            edge
+            for edge in self.symbol_edges()
+            if edge.dst in targets and edge.src in known
+        )
 
     def mentions(self) -> Mentions:
         return Mentions(
@@ -609,16 +643,7 @@ class FakeGraph(_GraphState):
         )
 
     def direct_uses(self, sources: EditSources) -> Graph:
-        reader = self._reader()
-        return Graph.of(
-            symbols=reader.stored_symbols(),
-            edges=FrozenList(
-                edge
-                for edge in reader.symbol_edges()
-                if edge.src in sources.symbols
-                or edge.src.path in sources.modules
-            ),
-        )
+        return self._reader().direct_uses(sources)
 
     def pinned(self) -> AbstractContextManager[_GraphRead]:
         self.views.add("pinned")

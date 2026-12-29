@@ -1,8 +1,10 @@
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSequence
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.agents import Named
@@ -116,6 +118,19 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     )
 
 
+def _callers(
+    targets: OrderedSequence[SymbolId],
+    *,
+    graph: Graph,
+) -> OrderedSequence[Edge]:
+    return FrozenList(
+        edge
+        for target in targets
+        for edge in graph.users.get(target, ())
+        if edge.src in graph.by_id
+    )
+
+
 def _named(
     written: SymbolId,
     *recorded: RecordedTest,
@@ -128,6 +143,8 @@ def _named(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
         snapshot=snapshot,
+        callers=partial(_callers, graph=snapshot.graph),
+        collection=snapshot.collection,
     )
     return FrozenList(map(str, found))
 
@@ -204,11 +221,15 @@ def test_a_hold_follows_callers_through_cycles_and_skips_missing_links() -> (
         FrozenOrderedSet((double, unused)),
         recorded=FrozenList((_recorded("test_double.py"),)),
         snapshot=snapshot,
+        callers=partial(_callers, graph=snapshot.graph),
+        collection=snapshot.collection,
     ) == FrozenList((repo_path("test_static.py"), repo_path("test_triple.py")))
     assert not hold_tests(
         FrozenOrderedSet((unused, symbol("missing.py::removed"))),
         recorded=FrozenList(),
         snapshot=snapshot,
+        callers=partial(_callers, graph=snapshot.graph),
+        collection=snapshot.collection,
     )
 
 
@@ -220,6 +241,8 @@ def test_a_write_to_a_test_needs_a_real_path_back_to_that_test() -> None:
         FrozenOrderedSet((test,)),
         recorded=FrozenList(),
         snapshot=cycle,
+        callers=partial(_callers, graph=cycle.graph),
+        collection=cycle.collection,
     ) == FrozenList((
         repo_path("test_double.py"),
         repo_path("test_static.py"),

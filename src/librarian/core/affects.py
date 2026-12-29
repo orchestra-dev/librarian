@@ -1,4 +1,6 @@
+from itertools import accumulate, repeat
 from typing import final
+lazy from collections.abc import Callable
 
 from std.collections import (
     FrozenList,
@@ -11,22 +13,17 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.claims import hold_of
 from librarian.core.digests import Digest
-from librarian.core.edges import ALL_KINDS
+from librarian.core.graph import Walk, step
 from librarian.core.holds import written
-from librarian.core.selection import (
-    Closure,
-    One,
-    Union,
-    UsedBy,
-    all_symbols,
-    select,
-    symbols_of,
-)
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import File
 lazy from librarian.core.claims import Held
-lazy from librarian.core.keys import Snapshot
+lazy from librarian.core.collection import PytestDiscovery
+lazy from librarian.core.edges import Edge
+lazy from librarian.core.holds import ReadScope
 lazy from librarian.core.tree import RepoPath
+
+type Callers = Callable[[OrderedSequence[SymbolId]], OrderedSequence[Edge]]
 
 
 @final
@@ -40,7 +37,7 @@ class RecordedTest:
 def granted_writes(
     granted: OrderedSequence[Held],
     *,
-    snapshot: Snapshot,
+    snapshot: ReadScope,
 ) -> OrderedSet[SymbolId]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedSet(
@@ -56,44 +53,60 @@ def granted_writes(
 def _using_files(
     writes: OrderedSet[SymbolId],
     *,
-    snapshot: Snapshot,
+    snapshot: ReadScope,
+    callers: Callers,
 ) -> OrderedSet[RepoPath]:
     tree, graph = snapshot.tree, snapshot.graph
     seeds = FrozenList(
-        One(symbol=target)
+        subject
         for subject in writes
-        if (target := graph.by_id.get(subject)) is not None
-        and isinstance(tree.file(subject.path), File)
+        if subject in graph.by_id and isinstance(tree.file(subject.path), File)
     )
-    users = UsedBy(
-        of=Union(parts=seeds), within=all_symbols(tree), kinds=ALL_KINDS
+
+    def advance(walk: Walk, _: None) -> Walk:
+        uses = (
+            edge
+            for edge in callers(walk.frontier)
+            if isinstance(tree.file(edge.src.path), File)
+        )
+        return step(walk, uses=uses, depth=None)
+
+    initial = Walk(
+        frontier=seeds,
+        distance=0,
+        reached=FrozenOrderedDict(),
+        seen=FrozenOrderedSet(),
     )
-    reached = select(Closure(step=users), tree=tree, graph=graph)
-    return FrozenOrderedSet(symbol.id.path for symbol in symbols_of(reached))
+    walks = accumulate(repeat(None), advance, initial=initial)
+    result = next(walk for walk in walks if not walk.frontier)
+    return FrozenOrderedSet(symbol.path for symbol in result.reached)
 
 
 def hold_tests(
     writes: OrderedSet[SymbolId],
     *,
     recorded: OrderedSequence[RecordedTest],
-    snapshot: Snapshot,
+    snapshot: ReadScope,
+    callers: Callers,
+    collection: PytestDiscovery,
 ) -> FrozenList[RepoPath]:
     current = FrozenOrderedDict(
         (each.test, each)
         for each in recorded
-        if snapshot.content(each.test) == each.content
+        if (digest := snapshot.files.get(each.test)) is not None
+        and digest.content == each.content
     )
     ran = (each.test for each in current.values() if each.ran)
     unrecorded = (
         path
-        for path in _using_files(writes, snapshot=snapshot)
+        for path in _using_files(writes, snapshot=snapshot, callers=callers)
         if path not in current
     )
     static = (
         path
         for path in unrecorded
         if isinstance(node := snapshot.tree.file(path), File)
-        and snapshot.collection.includes(node)
+        and collection.includes(node)
     )
     ordered = sorted(FrozenOrderedSet((*ran, *static)))
     return FrozenList(ordered)

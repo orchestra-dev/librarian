@@ -930,6 +930,7 @@ FIXTURE_USES: Final = (
     "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges"
 )
 FIXTURE_USES_TO: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges WHERE dst = ?"
+FIXTURE_CALLERS: Final = "SELECT f.src, f.dst, ? AS kind, f.path, ? AS evidence FROM graph_fixture_edges f JOIN graph_symbols s ON s.id = f.src WHERE f.dst IN (SELECT value FROM json_each(?))"
 
 
 def _stored_symbols(
@@ -937,11 +938,14 @@ def _stored_symbols(
     *,
     within: str | None,
 ) -> FrozenList[Symbol]:
+    query = "SELECT s.payload FROM graph_symbols s"
+    scope = " WHERE s.path IN (SELECT value FROM json_each(?))"
+    order = " ORDER BY s.path, s.start_line, s.start_column, s.id"
     return FrozenList(
         _symbols(
             db,
-            sql="SELECT s.payload FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
-            parameters=(within, within),
+            sql=query + scope + order if within is not None else query + order,
+            parameters=(within,) if within is not None else (),
         )
     )
 
@@ -979,6 +983,7 @@ def _named(
     *,
     paths: Iterable[RepoPath],
     sources: str | None = None,
+    targets: str | None = None,
 ) -> OrderedSequence[Edge]:
     indexed = _grammars(db)
     if all(grammar in indexed for grammar in Grammar):
@@ -990,15 +995,19 @@ def _named(
         return FrozenList()
     scope = _paths(eligible)
     query = NAMED + " AND n.path" + IN_IDS
+    from_sources = " AND n.src" + IN_IDS if sources is not None else ""
+    to_targets = " AND s.id" + IN_IDS if targets is not None else ""
     pairs = fetch(
         db,
         schema=NamePairRows,
-        sql=query + " AND n.src" + IN_IDS if sources is not None else query,
-        parameters=(DECLARATIONS, scope, sources)
-        if sources is not None
-        else (DECLARATIONS, scope),
+        sql=query + from_sources + to_targets,
+        parameters=(
+            item
+            for item in (DECLARATIONS, scope, sources, targets)
+            if item is not None
+        ),
     )
-    targets = _by_id(
+    found = _by_id(
         db,
         symbol_ids=FrozenOrderedSet(pair.target for pair in pairs),
     )
@@ -1006,7 +1015,7 @@ def _named(
         FrozenList(
             NameLink(src=pair.src, target=target)
             for pair in pairs
-            if (target := targets.get(pair.target)) is not None
+            if (target := found.get(pair.target)) is not None
         )
     )
 
@@ -1420,16 +1429,52 @@ class PinnedGraph:
     def stored_symbols(self) -> FrozenList[Symbol]:
         return _stored_symbols(self.db, within=None)
 
+    def definitions(self, targets: EditSources) -> OrderedSequence[Symbol]:
+        symbols = _by_id(self.db, symbol_ids=targets.symbols)
+        if not targets.modules:
+            return FrozenList(symbols.values())
+        within = _paths(map(str, targets.modules))
+        members = _stored_symbols(self.db, within=within)
+        return FrozenList((
+            *members,
+            *(
+                symbol
+                for sid, symbol in symbols.items()
+                if sid.path not in targets.modules
+            ),
+        ))
+
+    def direct_uses(self, sources: EditSources) -> Graph:
+        return _direct_uses(self.db, sources=sources)
+
     def mentions(self) -> Mentions:
         return _mentions(self.db, within=None)
 
-    def _guesses(self) -> OrderedSequence[Edge]:
+    def _guesses(self, *, targets: str | None = None) -> OrderedSequence[Edge]:
         paths = (
             path
             for name in self.root.files
             if isinstance(path := parse_path(name), RepoPath)
         )
-        return _named(self.db, paths=paths)
+        return _named(self.db, paths=paths, targets=targets)
+
+    def callers(
+        self,
+        targets: OrderedSequence[SymbolId],
+    ) -> OrderedSequence[Edge]:
+        ids = _ids(targets)
+        scip = _edges(
+            self.db,
+            sql=SCIP_EDGES + " AND e.dst" + IN_IDS,
+            parameters=(ids,),
+        )
+        fixtures = _edges(
+            self.db,
+            sql=FIXTURE_CALLERS,
+            parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value, ids),
+        )
+        combined = chain(scip, self._guesses(targets=ids), fixtures)
+        return FrozenList(combined)
 
     def symbol_edges(self) -> FrozenList[Edge]:
         db = self.db

@@ -25,7 +25,7 @@ from librarian.core.closures import (
 )
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
-from librarian.core.grouping import group
+from librarian.core.grouping import group, regrouped
 from librarian.core.hermetic import (
     ProcessProfile,
     RunnerProfile,
@@ -121,6 +121,23 @@ class EditScope:
     graph: Graph
     files: FrozenOrderedDict[RepoPath, FileDigest] = FrozenOrderedDict()
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
+
+    def with_uses(self, uses: Graph) -> EditScope:
+        defines = regrouped(
+            uses.defines,
+            removed=(),
+            added=((symbol.id.path, symbol) for symbol in self.graph.symbols),
+        )
+        return replace(
+            self,
+            graph=replace(
+                uses,
+                symbols=uses.symbols | self.graph.symbols,
+                by_id=uses.by_id | self.graph.by_id,
+                defines=defines,
+                configs=self.graph.configs,
+            ),
+        )
 
 
 type ReadScope = Snapshot | EditScope

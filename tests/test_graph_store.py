@@ -153,6 +153,27 @@ def test_a_module_hold_includes_definitions_and_their_named_uses(
     assert direct.uses.get(TEST) == FrozenOrderedSet(graph.edges_from(TEST))
 
 
+def test_claims_read_the_requested_definitions_and_follow_only_their_callers(
+    tmp_path: Path,
+) -> None:
+    graph = _indexed(tmp_path, billing_files())
+    requested = EditSources(
+        symbols=FrozenOrderedSet((REPORT,)), modules=FrozenOrderedSet()
+    )
+    with graph.pinned() as pinned:
+        assert [item.id for item in pinned.definitions(requested)] == [REPORT]
+        uses = pinned.direct_uses(requested)
+        assert uses.uses.get(REPORT) == FrozenOrderedSet((CALLS,))
+        assert TOTAL in uses.by_id
+        assert AMOUNT not in uses.by_id
+        targets = FrozenList((AMOUNT, TOTAL))
+        actual = FrozenOrderedSet(pinned.callers(targets))
+        assert actual == FrozenOrderedSet(
+            edge for edge in graph.symbol_edges() if edge.dst in targets
+        )
+        assert CALLS in actual
+
+
 def test_only_sources_outside_compiler_coverage_use_names(
     tmp_path: Path,
 ) -> None:
@@ -167,11 +188,12 @@ def test_only_sources_outside_compiler_coverage_use_names(
     _ = stored(graph, files)
     later = symbol("later.py::later")
     render = symbol("lib.rs::render")
-    sources = EditSources(
-        symbols=FrozenOrderedSet((later, render)),
-        modules=FrozenOrderedSet(),
+    direct = graph.direct_uses(
+        EditSources(
+            symbols=FrozenOrderedSet((later, render)),
+            modules=FrozenOrderedSet(),
+        )
     )
-    direct = graph.direct_uses(sources)
     assert not graph.edges_from(later)
     assert later not in direct.uses
     expected = Edge(
@@ -186,6 +208,11 @@ def test_only_sources_outside_compiler_coverage_use_names(
     assert expected in edges
     assert expected in entry(direct.uses, render)
     assert not any(edge.src == later for edge in edges)
+    with graph.pinned() as pinned:
+        callers = pinned.callers(FrozenList((TOTAL,)))
+        assert FrozenOrderedSet(callers) == FrozenOrderedSet(
+            edge for edge in edges if edge.dst == TOTAL
+        )
 
 
 def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
@@ -495,6 +522,8 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     )
     assert graph.edges_from(test) == FrozenList((use,))
     assert graph.edges_to(fixture) == FrozenList((use,))
+    with graph.pinned() as pinned:
+        assert pinned.callers(FrozenList((fixture,))) == FrozenList((use,))
     direct = graph.direct_uses(
         EditSources(
             symbols=FrozenOrderedSet((test,)), modules=FrozenOrderedSet()
@@ -628,6 +657,15 @@ def _fresh_imports(
     return _store(tmp_path / "fresh.db", sources).file_imports(packages)
 
 
+def _replace_root(graph: GraphStore) -> None:
+    with graph.updating() as writer:
+        assert writer.load_index("empty", contents=_no_contents)
+    edited = FrozenOrderedDict[str, bytes]((
+        ("caller.py", b'import os\nNEW = "changed.json"\n'),
+    ))
+    _ = stored(graph, edited)
+
+
 def test_an_open_graph_keeps_its_rows_when_another_writer_moves_the_root(
     tmp_path: Path,
 ) -> None:
@@ -637,17 +675,18 @@ def test_an_open_graph_keeps_its_rows_when_another_writer_moves_the_root(
     paths = FrozenOrderedSet((REPORT.path, TOTAL.path))
     with graph.pinned() as pinned:
         assert pinned.root == reference.synced()
-        with graph.updating() as writer:
-            assert writer.load_index("empty", contents=_no_contents)
-        edited = FrozenOrderedDict[str, bytes]((
-            ("caller.py", b'import os\nNEW = "changed.json"\n'),
-        ))
-        _ = stored(graph, edited)
+        _replace_root(graph)
         current = graph.file_imports(NO_PACKAGES)
         assert pinned.root != graph.synced()
         assert pinned.stored_symbols() == reference.stored_symbols()
         assert pinned.mentions() == reference.mentions()
         assert pinned.symbol_edges() == reference.symbol_edges()
+        requested = EditSources(
+            symbols=FrozenOrderedSet((REPORT,)), modules=FrozenOrderedSet()
+        )
+        assert [item.id for item in pinned.definitions(requested)] == [REPORT]
+        assert pinned.direct_uses(requested) == reference.direct_uses(requested)
+        assert CALLS in pinned.callers(FrozenList((TOTAL,)))
         assert pinned.file_imports(NO_PACKAGES) == reference.file_imports(
             NO_PACKAGES
         )
