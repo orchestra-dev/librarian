@@ -7,6 +7,7 @@ lazy from collections.abc import Iterable
 from std.collections import FrozenList
 
 from librarian.core.indexers import IndexPlan
+from librarian.core.resync import IndexPolicy
 from librarian.shell.application import Discovery, Librarian
 lazy from librarian.shell.application import IndexResult
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -19,7 +20,7 @@ NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 
 class Application(Protocol):
-    def build_index(self) -> IndexResult: ...
+    def build_index(self, *, policy: IndexPolicy) -> IndexResult: ...
 
 
 class Opener(Protocol):
@@ -51,7 +52,7 @@ def _rebuild(
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
-            match librarian.build_index():
+            match librarian.build_index(policy=IndexPolicy.CLAIM):
                 case IndexPlan():
                     return OK
                 case failure:

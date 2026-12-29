@@ -2053,12 +2053,12 @@ class _Indexes:
             self.build_index(selected, trigger=trigger, policy=policy)
         )
 
-    def result(self, trigger: IndexTrigger) -> IndexResult:
-        policy = (
-            IndexPolicy.CLAIM
-            if trigger is IndexTrigger.RETRY_FAILED
-            else IndexPolicy.BUILD_IF_NEEDED
-        )
+    def result(
+        self,
+        trigger: IndexTrigger,
+        *,
+        policy: IndexPolicy,
+    ) -> IndexResult:
         match self.prepared(trigger, policy=policy):
             case EnvironmentFailed() as failure:
                 return failure
@@ -2137,11 +2137,17 @@ class _Repository(ABC):
     @abstractmethod
     def _indexes(self) -> _Indexes: ...
 
-    def build_index(self) -> IndexResult:
-        return self._indexes.result(IndexTrigger.AUTOMATIC)
+    def build_index(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> IndexResult:
+        return self._indexes.result(IndexTrigger.AUTOMATIC, policy=policy)
 
     def retry_index(self) -> IndexResult:
-        return self._indexes.result(IndexTrigger.RETRY_FAILED)
+        return self._indexes.result(
+            IndexTrigger.RETRY_FAILED, policy=IndexPolicy.CLAIM
+        )
 
     def refresh(self) -> Refresh:
         return self._workspace.refreshed(

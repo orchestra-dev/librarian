@@ -5,6 +5,7 @@ lazy from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.resync import IndexPolicy
 from librarian.shell.interfaces.rebuild.command import (
     NOT_A_REPOSITORY,
     OK,
@@ -35,7 +36,9 @@ def test_rebuild_builds_the_named_repository(
         == OK
     )
     assert opener.opened == FrozenList((call("open", tmp_path, ENVIRONMENT),))
-    assert application.log.calls == FrozenList((call("build_index"),))
+    assert application.log.calls == FrozenList((
+        call("build_index", IndexPolicy.CLAIM),
+    ))
     assert not capsys.readouterr().err
 
 
