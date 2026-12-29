@@ -6,6 +6,7 @@ lazy from asyncio import Task
 lazy from collections.abc import Callable
 
 import pytest
+from anyio import from_thread
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import CommandFailed
@@ -22,6 +23,7 @@ from librarian.core.index_view import (
     PreparedGraph,
 )
 from librarian.core.indexers import RUST_ANALYZER
+from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_worker import (
     INCOMPLETE,
     MESSAGES,
@@ -130,6 +132,50 @@ def test_a_repeat_claim_shares_the_queued_job_and_returns_before_admission() -> 
     None
 ):
     value(_queued_request() > run(core_limit=1))
+
+
+def _cancel_claim(worker: ClaimWorker) -> None:
+    def stop(_stage: str) -> None:
+        raise CancelledError
+
+    with (
+        observing(IndexProgress(send=stop, check=from_thread.check_cancelled)),
+        pytest.raises(CancelledError),
+    ):
+        _ = worker(Path("worktree"))
+
+
+@effect
+async def _abandoned_request() -> Ok[None]:
+    release = Event()
+    log = CallLog()
+
+    async def prepare(job: GraphPreparation) -> None:
+        job.reply.progress("Running compiler")
+        _ = await release.wait()
+        log.add("published")
+        job.reply.progress(None)
+        log.add("continued")
+
+    async with TaskGroup() as group:
+
+        def schedule(job: GraphPreparation) -> Task[None]:
+            return group.create_task(prepare(job))
+
+        worker = ClaimWorker(
+            environment=FrozenOrderedDict[str, str](), schedule=schedule
+        )
+        cancel = partial(_cancel_claim, worker)
+        try:
+            value(await blocking.call(cancel))
+        finally:
+            release.set()
+    assert log.calls == FrozenList((call("published"),))
+    return Ok(None)
+
+
+def test_cancellation_waits_for_the_next_compiler_checkpoint() -> None:
+    value(_abandoned_request() > run(core_limit=1))
 
 
 def test_the_worker_forwards_stages_and_cancellation_checks() -> None:

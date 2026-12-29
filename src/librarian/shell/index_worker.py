@@ -1,4 +1,4 @@
-from asyncio import Event, Queue
+from asyncio import CancelledError, Event, Queue
 from contextlib import ExitStack
 from dataclasses import field
 from sys import executable
@@ -86,8 +86,11 @@ async def read_preparation(
 class _Reply:
     messages: Queue[Message] = field(default_factory=Queue)
     sent: Event = field(default_factory=Event)
+    abandoned: Event = field(default_factory=Event)
 
     def progress(self, message: str | None) -> None:
+        if self.abandoned.is_set():
+            raise CancelledError
         if not self.sent.is_set():
             self.messages.put_nowait(message)
 
@@ -163,7 +166,7 @@ class ClaimWorker:
                 activity="Preparing this worktree's compiler graph"
             )
         with ExitStack() as cancel:
-            _ = cancel.callback(from_thread.run_sync, task.cancel)
+            _ = cancel.callback(from_thread.run_sync, job.reply.abandoned.set)
             answer = job.reply.receive()
             _ = cancel.pop_all()
             return answer
