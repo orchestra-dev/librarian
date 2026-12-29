@@ -271,6 +271,7 @@ lazy from librarian.shell.infrastructure.callers import (
     callers_path,
 )
 lazy from librarian.shell.infrastructure.inventory import save_inventory
+lazy from librarian.shell.infrastructure.trees import PrepareTree
 lazy from librarian.shell.outcome_request import Publication
 lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
@@ -557,6 +558,8 @@ class IndexView(Protocol):
 
     def contents(self) -> IndexContents: ...
 
+    def superseded(self) -> bool: ...
+
 
 class Index(Protocol):
     def view(self) -> IndexView: ...
@@ -585,7 +588,7 @@ class Tree(Protocol):
         self,
         *,
         policy: IndexPolicy,
-    ) -> AbstractContextManager[TreeSync | EnvironmentFailed]: ...
+    ) -> AbstractContextManager[PrepareTree]: ...
 
     def run(
         self,
@@ -727,6 +730,7 @@ class DependencyCheck(Enum):
 @final
 @stateful
 class _PreparedIndex:
+    reads: ConfigReads
     plan: IndexPlan
     view: IndexView
     check: DependencyCheck
@@ -1839,23 +1843,11 @@ class _Indexes:
             dependencies=FrozenList(self.dependencies(reads)),
         )
 
-    @catching(InstallationError)
-    def build_index(
-        self,
-        chosen: IndexPlan,
-        *,
-        reads: ConfigReads,
-        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
-        check: DependencyCheck = DependencyCheck.BEFORE_BUILD,
-    ) -> _PreparedIndex | EnvironmentFailed:
-        view = self.repo.index.view()
-        if policy is IndexPolicy.EXISTING:
-            return _PreparedIndex(
-                plan=chosen, view=view, check=DependencyCheck.BEFORE_BUILD
-            )
+    def needed(self, selected: _PreparedIndex) -> bool:
+        view, chosen = selected.view, selected.plan
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
-        if not (
+        return (
             empty
             or _index_stale(
                 self.repo.checkout,
@@ -1863,14 +1855,40 @@ class _Indexes:
                 plan=chosen,
                 staged=(),
             )
-            or self.behind(view, reads=reads, check=check)
-        ):
-            return _PreparedIndex(plan=chosen, view=view, check=check)
-        with self.repo.tree.indexing(policy=policy) as synced:
-            match synced:
-                case EnvironmentFailed():
-                    return synced
-                case _:
+            or self.behind(view, reads=selected.reads, check=selected.check)
+        )
+
+    def selection(self, check: DependencyCheck) -> _PreparedIndex:
+        reads = _Workspace(repo=self.repo).config_reads()
+        return _PreparedIndex(
+            reads=reads,
+            plan=_index_plan(self.repo.indexers, reads=reads),
+            view=self.repo.index.view(),
+            check=check,
+        )
+
+    @catching(InstallationError)
+    def build_index(
+        self,
+        initial: _PreparedIndex,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> _PreparedIndex | EnvironmentFailed:
+        if policy is IndexPolicy.EXISTING:
+            return replace(initial, check=DependencyCheck.BEFORE_BUILD)
+        if not self.needed(initial):
+            return initial
+        with self.repo.tree.indexing(policy=policy) as prepare:
+            if initial.view.superseded():
+                selected = self.selection(initial.check)
+                if not self.needed(selected):
+                    return selected
+            else:
+                selected = initial
+            match prepare():
+                case EnvironmentFailed() as failure:
+                    return failure
+                case synced:
                     pass
             match self.repo.indexer:
                 case ProcessIndexer() as process:
@@ -1881,12 +1899,12 @@ class _Indexes:
                     indexer = other
             updated = self.repo.index.build(
                 synced.root,
-                plan=chosen,
+                plan=selected.plan,
                 indexer=indexer,
-                snapshot=partial(self.build_sources, reads),
+                snapshot=partial(self.build_sources, selected.reads),
             )
-        return _PreparedIndex(
-            plan=chosen,
+        return replace(
+            selected,
             view=updated if updated is not None else self.repo.index.view(),
             check=DependencyCheck.BEFORE_BUILD,
         )
@@ -1900,25 +1918,25 @@ class _Indexes:
     ) -> _KeyInputs:
         workspace = _Workspace(repo=self.repo)
         with indexing():
-            reads = workspace.config_reads()
-            plan = _index_plan(self.repo.indexers, reads=reads)
-            built = self.build_index(
-                plan, reads=reads, policy=policy, check=check
-            )
+            initial = self.selection(check)
+            built = self.build_index(initial, policy=policy)
         match _validated(built):
             case EnvironmentFailed() as failure:
                 return _KeyInputs(
-                    reads=reads, plan=plan, index=failure, check=check
+                    reads=initial.reads,
+                    plan=initial.plan,
+                    index=failure,
+                    check=check,
                 )
             case selected:
                 _ = workspace.refreshed(
                     self.repo.checkout.status(),
                     view=selected.view,
-                    collection=reads.collection,
+                    collection=selected.reads.collection,
                 )
                 return _KeyInputs(
-                    reads=reads,
-                    plan=plan,
+                    reads=selected.reads,
+                    plan=selected.plan,
                     index=selected.view.state,
                     check=selected.check,
                 )
@@ -2311,9 +2329,9 @@ class Librarian(_Repository):
 
     @override
     def _prepared_index(self) -> _PreparedIndex | EnvironmentFailed:
-        reads = self._workspace.config_reads()
-        chosen = _index_plan(self.indexers, reads=reads)
-        return _validated(self._indexes.build_index(chosen, reads=reads))
+        indexes = self._indexes
+        selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
+        return _validated(indexes.build_index(selected))
 
 
 NO_CANDIDATES: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()

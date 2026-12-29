@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Final, final, override
 lazy from collections.abc import Callable, Iterable
@@ -13,7 +14,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, stateful
+from std.record import stateful
 
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId
@@ -187,12 +188,14 @@ UNSYNCED: Final = EnvironmentFailed(command=FrozenList())
 
 
 @final
-@record
+@stateful
 class FakeTree:
     root: PurePosixPath
     tested: FrozenList[Installed] = field(default_factory=FrozenList)
     resolved: Interpreter | None = None
     failed: EnvironmentFailed = UNSYNCED
+    on_indexing: Callable[[], None] | None = None
+    preparations: CallLog = field(default_factory=CallLog)
 
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
@@ -201,9 +204,16 @@ class FakeTree:
         self,
         *,
         policy: IndexPolicy,
-    ) -> AbstractContextManager[TreeSync | EnvironmentFailed]:
+    ) -> AbstractContextManager[Callable[[], TreeSync]]:
         _ = policy
-        return nullcontext(self.synced())
+        if self.on_indexing is not None:
+            self.on_indexing()
+
+        def prepare() -> TreeSync:
+            self.preparations.add("prepare")
+            return self.synced()
+
+        return nullcontext(prepare)
 
     def run(
         self,
@@ -361,7 +371,7 @@ class FakeApplication(_FakeCommands):
     )
     notes: FakeNotes = field(default_factory=FakeNotes)
     outcomes: FakeOutcomes = field(default_factory=FakeOutcomes)
-    tree: FakeTree = FakeTree(root=TREE_ROOT)
+    tree: FakeTree = field(default_factory=partial(FakeTree, root=TREE_ROOT))
 
     @override
     def build_index(self) -> IndexPlan:

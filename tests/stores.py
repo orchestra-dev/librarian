@@ -676,6 +676,10 @@ class FakeView:
     def contents(self) -> IndexContents:
         return self.load()
 
+    @staticmethod
+    def superseded() -> bool:
+        return False
+
 
 class IndexPresence(Enum):
     PRESENT = "present"
