@@ -8,6 +8,7 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
+from std.command import Exited
 from std.record import record
 from std.result import raised
 
@@ -64,9 +65,10 @@ from librarian.shell.infrastructure.index.store import (
     DependencyIndexes,
     IndexFiles,
 )
+from librarian.shell.infrastructure.shared.processes import Process
 from tests import index_builds, projections
 from tests.calls import CallLog, call
-from tests.commands import Command
+from tests.commands import Command, Invocation
 from tests.examples import package_files
 from tests.index_builds import (
     IN_VENV,
@@ -436,6 +438,103 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     assert not (root / "tsconfig.json").exists()
 
 
+def _rust_probe(root: Path) -> Invocation:
+    query = index_builds.process(
+        root,
+        "rustup",
+        "component",
+        "list",
+        "--toolchain",
+        "1.100.0",
+        "--installed",
+        "--quiet",
+        output="CAPTURE",
+    )
+    settings = FrozenOrderedDict((("RUSTUP_AUTO_INSTALL", "0"),))
+    return replace(query, environment=IN_VENV | settings)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), FrozenList(((1, 23), (-9, -9)))
+)
+def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
+    tmp_path: Path,
+    status: int,
+    expected: int,
+) -> None:
+    root = index_builds.project(tmp_path)
+    chosen = detected(FrozenList(("Cargo.toml",)), project="app")
+    probe = _rust_probe(root)
+    (setup,) = chosen.setup
+    install = FrozenList(split(setup))
+
+    def unavailable(process: Process) -> str:
+        if Invocation.capture(process) == probe:
+            code = status
+        else:
+            assert process.arguments == install
+            code = 23
+        stopped = Exited(
+            argv=process.arguments, status=code, stdout=b"\xff", stderr=b""
+        )
+        return process.checked_output(stopped)
+
+    indexer = replace(_indexer(tmp_path), start=unavailable)
+    files = index_builds.files(tmp_path)
+    view = files.build(
+        root,
+        plan=chosen,
+        indexer=indexer,
+        snapshot=index_builds.no_sources,
+    )
+    assert view is not None
+    assert view.state.failure == IndexFailure(
+        stage=IndexStage.COMMAND, status=expected
+    )
+    assert files.built() is None
+
+
+@pytest.mark.parametrize(
+    "components",
+    FrozenList((
+        "",
+        "rustc-host\ncargo-host\nrust-std-host\nrust-analyzer-host",
+        "rustc-host\ncargo-host\nrust-std-host\nrust-src",
+        "rustc-host\ncargo-host\nrust-std-other\nrust-analyzer-host\nrust-src",
+    )),
+)
+def test_incomplete_rust_components_require_the_pinned_install(
+    tmp_path: Path,
+    components: str,
+) -> None:
+    root = index_builds.project(tmp_path)
+    chosen = detected(FrozenList(("Cargo.toml",)), project="app")
+    install = index_builds.process(
+        root,
+        "rustup",
+        "toolchain",
+        "install",
+        "1.100.0",
+        "--profile",
+        "minimal",
+        "--component",
+        "rust-analyzer",
+        "--component",
+        "rust-src",
+        "--no-self-update",
+    )
+    starter = index_builds.starter(
+        tmp_path,
+        FrozenOrderedDict((
+            (_rust_probe(root), Reply(stdout=components)),
+            (install, Reply()),
+        )),
+    )
+    indexer = _indexer(tmp_path, starter)
+    assert indexer.prepare(root, plan=chosen) == NO_ENVIRONMENT
+    assert index_builds.all_started(starter)
+
+
 @pytest.mark.parametrize(
     "version",
     FrozenList(("1.100.0 (0ef1bc3 2026-11-09)", "1.100.0 (unrecognized)")),
@@ -446,32 +545,14 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
 ) -> None:
     root = index_builds.project(tmp_path)
     rust = index(doc("src/lib.rs"))
-    chosen = plan(
-        ("Cargo.toml",),
-        project="app",
-        has_tsconfig=TsconfigPresence.ABSENT,
-        has_uv_lock=UvLockPresence.ABSENT,
+    chosen = detected(FrozenList(("Cargo.toml",)), project="app")
+    installed = (
+        "rustc-host\ncargo-host\nrust-std-host\nrust-analyzer-host\nrust-src\n"
     )
     starter = index_builds.starter(
         tmp_path,
         FrozenOrderedDict((
-            (
-                index_builds.process(
-                    root,
-                    "rustup",
-                    "toolchain",
-                    "install",
-                    "1.100.0",
-                    "--profile",
-                    "minimal",
-                    "--component",
-                    "rust-analyzer",
-                    "--component",
-                    "rust-src",
-                    "--no-self-update",
-                ),
-                Reply(),
-            ),
+            (_rust_probe(root), Reply(stdout=installed)),
             (
                 index_builds.process(
                     root,
