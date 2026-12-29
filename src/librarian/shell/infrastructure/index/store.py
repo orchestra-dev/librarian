@@ -60,6 +60,7 @@ from librarian.core.incremental import (
     proposed,
     revision,
 )
+from librarian.core.index_parts import CommandProofs
 from librarian.core.index_view import (
     IndexFailure,
     IndexStage,
@@ -76,6 +77,7 @@ from librarian.core.indexers import (
     dependency_plan,
     indexer_pins,
 )
+from librarian.core.resync import IndexPolicy
 from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
@@ -125,6 +127,7 @@ from librarian.shell.infrastructure.index.commands import (
     ENVIRONMENT,
     INDEX,
     PACKAGES,
+    ChangedProjectError,
     Indexer,
     IndexerError,
     ProcessIndexer,
@@ -614,6 +617,7 @@ class AnalysisStore:
         self.log_path: Final = path.with_name(f"{path.name}.log")
         self._read = lru_cache(maxsize=1)(_analysis)
         self._snapshots = _Snapshots(self.directory)
+        self.commands: CommandProofs | None = None
 
     def catalog(self) -> Catalog:
         found = self.catalog_path >> read(CATALOG) > run
@@ -1047,6 +1051,8 @@ def _failure(
     error: OSError | SubprocessError | FailureError,
 ) -> IndexFailure:
     match error:
+        case ChangedProjectError():
+            return IndexFailure(stage=IndexStage.INPUTS)
         case IndexerError(pin=pin, problem=problem):
             return replace(_failure(stage, problem), indexer=pin)
         case CalledProcessError(returncode=status):
@@ -1071,6 +1077,7 @@ class _Job:
     identity: AnalysisIdentity
     prepared: PythonEnvironment | None
     previous: Analysis | None
+    proofs: FrozenOrderedDict[str, Digest]
 
     def _output(
         self,
@@ -1111,6 +1118,27 @@ class _Job:
     def inputs_intact(self) -> bool:
         view = self.projection
         return view is None or view.inputs.intact(self.root)
+
+    def _unchanged(self) -> bool:
+        match self.indexer:
+            case ProcessIndexer(
+                projection=view, directories=reads, policy=policy
+            ) if view is not None:
+                if policy is IndexPolicy.CLAIM:
+                    return view.inputs.after_cargo(
+                        self.root
+                    ) and view.runtimes_intact(reads=reads)
+                return view.intact(reads=reads)
+            case _:
+                return True
+
+    @property
+    def claim_projection(self) -> ProjectedIndex | None:
+        match self.indexer:
+            case ProcessIndexer(policy=IndexPolicy.CLAIM, projection=view):
+                return view
+            case _:
+                return None
 
     def parser_intact(self) -> bool:
         return self.identity.context.parser == parser_digest()
@@ -1178,15 +1206,13 @@ class _Job:
                     product = self._changed(
                         update, recorded=recorded, staging=staging
                     )
-        match product, self.indexer:
-            case IndexFailure(), _:
+        match product:
+            case IndexFailure():
                 return product
-            case _, ProcessIndexer(projection=view, directories=reads) if (
-                view is not None and not view.intact(reads=reads)
-            ):
-                return IndexFailure(stage=IndexStage.INPUTS)
+            case _ if self._unchanged():
+                return product
             case _:
-                return product
+                return IndexFailure(stage=IndexStage.INPUTS)
 
     def _changed(
         self,
@@ -1287,6 +1313,23 @@ class _Job:
         )
 
 
+def _validated_inputs(
+    root: Path,
+    *,
+    taken: BuildSources,
+    indexer: Indexer,
+) -> Digest | IndexFailure | None:
+    inputs = taken.sources | taken.settings
+    if read_all(root, inputs) != inputs:
+        return IndexFailure(stage=IndexStage.SOURCES)
+    parser = parser_digest()
+    match indexer:
+        case ProcessIndexer(policy=IndexPolicy.CLAIM) if parser is None:
+            return IndexFailure(stage=IndexStage.PARSER)
+        case _:
+            return parser
+
+
 def _environment(
     root: Path,
     *,
@@ -1330,6 +1373,31 @@ class _IndexBuild:
             is not None
         )
 
+    def _retained(
+        self,
+        prepared: Indexer,
+        *,
+        previous: Analysis | None,
+        proofs: OrderedMapping[str, Digest],
+        mounted: OrderedSequence[DependencyIndex],
+        parser: Digest | None,
+    ) -> Indexer:
+        match prepared, previous, self.owner.store.commands:
+            case ProcessIndexer(
+                policy=IndexPolicy.CLAIM, projection=view
+            ), Analysis(), CommandProofs() as remembered if (
+                view is not None
+                and parser is not None
+                and previous.dependencies == mounted
+            ):
+                parts = remembered.matching(
+                    previous.entry.generation, data=previous.data, inputs=proofs
+                )
+                retained = replace(view, retained=FrozenOrderedDict(parts))
+                return replace(prepared, projection=retained)
+            case _:
+                return prepared
+
     @catching(OSError, SubprocessError, FailureError)
     def _prepared(
         self,
@@ -1338,11 +1406,11 @@ class _IndexBuild:
         plan: IndexPlan,
         indexer: Indexer,
         taken: BuildSources,
+        parser: Digest | None,
     ) -> _Job | IndexFailure:
         environment = _environment(
             root, plan=plan, indexer=indexer, taken=taken
         )
-        parser = parser_digest()
         mounted = FrozenList(
             self._mounted(
                 root,
@@ -1387,14 +1455,23 @@ class _IndexBuild:
         )
         if identity is None:
             return IndexFailure(stage=IndexStage.IDENTITY)
+        previous = self.owner.store.current()
+        commands = self._retained(
+            prepared,
+            previous=previous,
+            proofs=proofs,
+            mounted=mounted,
+            parser=parser,
+        )
         return _Job(
             root=root,
             plan=plan,
             taken=captured,
-            indexer=prepared,
+            indexer=commands,
             mounted=mounted,
             identity=identity,
-            previous=self.owner.store.current(),
+            previous=previous,
+            proofs=proofs,
             prepared=environment if plan.environment is not None else None,
         )
 
@@ -1406,10 +1483,14 @@ class _IndexBuild:
         indexer: Indexer,
         taken: BuildSources,
     ) -> Published | IndexFailure:
-        inputs = taken.sources | taken.settings
-        if read_all(root, inputs) != inputs:
-            return IndexFailure(stage=IndexStage.SOURCES)
-        match self._prepared(root, plan=plan, indexer=indexer, taken=taken):
+        match _validated_inputs(root, taken=taken, indexer=indexer):
+            case IndexFailure() as failure:
+                return failure
+            case parser:
+                pass
+        match self._prepared(
+            root, plan=plan, indexer=indexer, taken=taken, parser=parser
+        ):
             case Err(error):
                 return _failure(IndexStage.PREPARATION, error)
             case ready:
@@ -1461,6 +1542,13 @@ class _IndexBuild:
                 case Err():
                     return IndexFailure(stage=IndexStage.PUBLICATION)
                 case published:
+                    if (view := job.claim_projection) is not None:
+                        self.owner.store.commands = CommandProofs.published(
+                            published.value.entry.generation,
+                            product=product,
+                            selection=view.inputs.selection,
+                            inputs=job.proofs,
+                        )
                     return published.value
 
 

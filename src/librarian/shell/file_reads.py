@@ -443,21 +443,51 @@ def _unreadable(error: OSError) -> Never:
     raise error
 
 
+def _entry_mode(path: Path) -> int:
+    found = raised(FILE_LSTAT(path))
+    if not S_ISDIR(found.st_mode) and (
+        not (S_ISREG(found.st_mode) or S_ISLNK(found.st_mode))
+        or found.st_nlink != 1
+    ):
+        raise OSError(path)
+    return found.st_mode
+
+
+def _generated_directory(
+    folder: Path,
+    *,
+    directories: Iterable[str],
+    generated: Path | None,
+) -> str | None:
+    if (
+        generated is None
+        or generated.parent != folder
+        or generated.name not in directories
+    ):
+        return None
+    if not S_ISDIR(_entry_mode(generated)):
+        raise OSError(generated)
+    return generated.name
+
+
 @effect.catching(OSError)
-async def tree_modes(root: Path) -> FrozenOrderedDict[str, int]:
+async def tree_modes(
+    root: Path,
+    *,
+    generated: Path | None = None,
+) -> FrozenOrderedDict[str, int]:
     walk = root.walk
 
     def entries() -> Iterator[tuple[str, int]]:
         for folder, directories, names in walk(on_error=_unreadable):
+            output = _generated_directory(
+                folder, directories=directories, generated=generated
+            )
+            if output is not None:
+                directories.remove(output)
             for name in (*directories, *names):
                 path = folder / name
-                found = raised(FILE_LSTAT(path))
-                if not S_ISDIR(found.st_mode) and (
-                    not (S_ISREG(found.st_mode) or S_ISLNK(found.st_mode))
-                    or found.st_nlink != 1
-                ):
-                    raise OSError(path)
-                yield path.relative_to(root).as_posix(), found.st_mode
+                yield path.relative_to(root).as_posix(), _entry_mode(path)
 
     def inspect() -> FrozenOrderedDict[str, int]:
         return FrozenOrderedDict(entries())

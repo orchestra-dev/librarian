@@ -1,5 +1,6 @@
 from dataclasses import replace
 from functools import cache, partial
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import Final, final
@@ -16,6 +17,15 @@ lazy from std.collections import OrderedSequence
 from librarian.core.digests import Digest, chunks_digest, source_chunks
 from librarian.core.hermetic import LOCALE, Scratch
 from librarian.core.incremental import project_scripts
+from librarian.core.indexers import (
+    INDEXERS,
+    RUST_ANALYZER,
+    SCIP_PYTHON,
+    SCIP_TYPESCRIPT,
+    TYPESCRIPT_SUFFIXES,
+    detected,
+    indexer_pins,
+)
 from librarian.core.native import shared_objects
 from librarian.core.process_inputs import invocation_digest
 from librarian.shell.file_reads import (
@@ -279,6 +289,45 @@ def project_inputs(
     return read_project(root, taken=taken, selection=selection)
 
 
+def claim_inputs(
+    root: Path,
+    *,
+    taken: BuildSources,
+    plan: IndexPlan,
+) -> ProjectInputs | None:
+    if not plan.python_files or plan.environment is None:
+        return None
+    pins = indexer_pins(plan.commands)
+    supported = (
+        (SCIP_PYTHON, RUST_ANALYZER),
+        (SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_ANALYZER),
+    )
+    if pins not in supported:
+        return None
+    expected = detected(FrozenList(taken.tracked), project=plan.project)
+    if plan != replace(expected, python_roots=plan.python_roots):
+        return None
+    python, *others, _rust = plan.commands
+    script_tool = next(tool for tool in INDEXERS if tool.pin == SCIP_TYPESCRIPT)
+    scripts = FrozenOrderedSet(
+        path for path in taken.sources if script_tool.matches(path)
+    )
+    if (
+        (others and (not scripts or plan.tsconfig is None))
+        or any(
+            PurePosixPath(path).suffix not in TYPESCRIPT_SUFFIXES
+            for path in scripts
+        )
+        or any(path not in taken.sources for path in plan.python_files)
+    ):
+        return None
+    selection = FrozenOrderedDict((
+        (python, FrozenOrderedSet[str](plan.python_files)),
+        *((command, scripts) for command in others),
+    ))
+    return read_project(root, taken=taken, selection=selection)
+
+
 @final
 @record
 class CommandProjection:
@@ -286,6 +335,16 @@ class CommandProjection:
     runtime_digest: Digest
     inputs: ProjectInputs
     sources: FrozenOrderedSet[str]
+
+    def complete_digest(self, invocation: Digest) -> Digest:
+        visible = self.inputs.visible(self.sources)
+        return chunks_digest(
+            chunk
+            for name, data in chain(
+                (("process", invocation.encode()),), visible
+            )
+            for chunk in source_chunks(name, data=data)
+        )
 
     def digest(
         self,
@@ -401,6 +460,7 @@ def distinct(runtime: NodeRuntime) -> bool:
 class ProjectedIndex:
     inputs: ProjectInputs
     commands: FrozenOrderedDict[str, CommandProjection]
+    retained: FrozenOrderedDict[str, bytes] = FrozenOrderedDict()
 
     @classmethod
     def prepare(
@@ -429,13 +489,18 @@ class ProjectedIndex:
         )
         return cls(inputs=inputs, commands=commands) if commands else None
 
-    def intact(self, *, reads: DirectoryReads | None = None) -> bool:
+    def runtimes_intact(self, *, reads: DirectoryReads | None = None) -> bool:
         read = _reader(reads)
         return all(
             command.runtime.fingerprint(read=read, reads=reads)
             == Ok(command.runtime_digest)
             for command in self.commands.values()
-        ) and self.inputs.intact(self.root)
+        )
+
+    def intact(self, *, reads: DirectoryReads | None = None) -> bool:
+        return self.runtimes_intact(reads=reads) and self.inputs.intact(
+            self.root
+        )
 
     @property
     def root(self) -> Path:
