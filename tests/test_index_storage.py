@@ -489,7 +489,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
     )
     assert view is not None
     assert view.state.failure == IndexFailure(
-        stage=IndexStage.COMMAND, status=expected
+        stage=IndexStage.PREPARATION, status=expected
     )
     assert files.built() is None
 

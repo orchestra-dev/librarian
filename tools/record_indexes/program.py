@@ -93,11 +93,13 @@ def _record(repo: Path, *, scratch: Path) -> None:
     _committed(root)
     chosen = recording_plan(sources, project=repo.name)
     output = scratch / "index.scip"
-    outputs = ProcessIndexer.beside(
+    indexer = ProcessIndexer.beside(
         scratch / "graph.db",
         installs=indexer_cache(environ),
         venv=scratch / "venv",
-    ).index(root, plan=chosen, output=output)
+    )
+    prepared = indexer.prepare(root, plan=chosen)
+    outputs = indexer.index(root, plan=chosen, output=output, prepared=prepared)
     index = b"".join(outputs)
     indexers = FrozenList(_tools(index))
     if not chosen.commands or len(chosen.commands) != len(indexers):
