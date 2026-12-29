@@ -128,8 +128,10 @@ def _server_application(
         case Librarian() as application:
             return replace(
                 application,
-                claim_worker=ClaimWorker(
-                    environment=environment, schedule=schedule
+                claim_worker=ClaimWorker.for_indexer(
+                    application.indexer,
+                    environment=environment,
+                    schedule=schedule,
                 ),
                 claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
             )

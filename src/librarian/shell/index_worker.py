@@ -2,7 +2,8 @@ from asyncio import CancelledError, Event, Queue
 from contextlib import ExitStack
 from dataclasses import field
 from sys import executable
-from typing import Final, final
+from time import time
+from typing import Final, Protocol, final
 lazy from asyncio import Task
 lazy from collections.abc import Callable
 lazy from pathlib import Path
@@ -20,22 +21,32 @@ lazy from std.stream import Stream
 
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.index_view import (
+    IndexActivity,
     IndexFailure,
     IndexPending,
     IndexStage,
     PreparedGraph,
 )
 from librarian.shell.index_progress import observer
+from librarian.shell.infrastructure.index.commands import (
+    Indexer,
+    ProcessIndexer,
+)
 from librarian.shell.infrastructure.index.store import REBUILD
+from librarian.shell.infrastructure.shared.files import writer_active
 lazy from librarian.shell.process_environment import ProcessEnvironment
 
 type Preparation = PreparedGraph | EnvironmentFailed | IndexFailure
-type PrepareGraph = Callable[[Path], Preparation | IndexPending]
 type Message = Preparation | IndexPending | str | None
 MESSAGES: Final = Json(Message, preserve_type=False)
 FOREGROUND: Final = "--claim"
 INCOMPLETE: Final = IndexFailure(stage=IndexStage.WORKER)
+STARTING: Final = "Starting this worktree's compiler graph preparation"
 type StreamFailure = CommandFailed | LineTooLong | OSError
+
+
+class PrepareGraph(Protocol):
+    def __call__(self, root: Path, /) -> Preparation | IndexPending: ...
 
 
 def _interrupted(line: Result[str, StreamFailure]) -> Ok[Preparation]:
@@ -139,32 +150,68 @@ class GraphPreparation:
 
 
 @final
-@stateful
 class ClaimWorker:
-    environment: ProcessEnvironment
-    schedule: Callable[[GraphPreparation], Task[None]]
-    active: Event = field(default_factory=Event)
+    def __init__(
+        self,
+        *,
+        environment: ProcessEnvironment,
+        schedule: Callable[[GraphPreparation], Task[None]],
+        compiler_lock: Path | None = None,
+        clock: Callable[[], float] = time,
+    ) -> None:
+        self.environment: Final = environment
+        self.schedule: Final = schedule
+        self.compiler_lock: Final = compiler_lock
+        self.clock: Final = clock
+        self.activity: IndexActivity | None = None
 
-    def _start(self, job: GraphPreparation) -> Task[None] | None:
-        if self.active.is_set():
-            return None
+    @classmethod
+    def for_indexer(
+        cls,
+        indexer: Indexer,
+        *,
+        environment: ProcessEnvironment,
+        schedule: Callable[[GraphPreparation], Task[None]],
+    ) -> ClaimWorker:
+        match indexer:
+            case ProcessIndexer(claim_lock=lock):
+                compiler = lock
+            case _:
+                compiler = None
+        return cls(
+            environment=environment, schedule=schedule, compiler_lock=compiler
+        )
+
+    def _start(
+        self,
+        job: GraphPreparation,
+        notice: IndexPending | None,
+    ) -> None:
+        if self.activity is not None:
+            job.reply.finish(IndexPending(activity=self.activity.stage))
+            return
 
         def done(_task: Task[None]) -> None:
-            self.active.clear()
+            self.activity = None
             job.reply.finish(INCOMPLETE)
 
         work = self.schedule(job)
-        self.active.set()
+        stage = notice.activity if notice is not None else STARTING
+        self.activity = IndexActivity(stage=stage, started_at=self.clock())
         work.add_done_callback(done)
-        return work
+        if notice is not None:
+            job.reply.finish(notice)
+
+    def _notice(self) -> IndexPending | None:
+        if self.compiler_lock is not None and writer_active(self.compiler_lock):
+            return IndexPending(
+                activity="Starting index preparation while rust-analyzer is busy"
+            )
+        return None
 
     def __call__(self, root: Path) -> Preparation | IndexPending:
         job = GraphPreparation(environment=self.environment, root=root)
-        task = from_thread.run_sync(self._start, job)
-        if task is None:
-            return IndexPending(
-                activity="Preparing this worktree's compiler graph"
-            )
+        from_thread.run_sync(self._start, job, self._notice())
         with ExitStack() as cancel:
             _ = cancel.callback(from_thread.run_sync, job.reply.abandoned.set)
             answer = job.reply.receive()
