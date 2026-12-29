@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from sys import implementation, modules, version
 from typing import Final, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -72,6 +72,9 @@ def _inputs(data: OrderedMapping[str, bytes]) -> Iterator[bytes]:
 
 
 type ParserFiles = FrozenOrderedDict[str, tuple[Path, str]]
+type ReadParser = Callable[
+    [OrderedMapping[str, Path]], OrderedMapping[str, bytes]
+]
 
 
 def _source(name: str) -> Path:
@@ -86,7 +89,7 @@ def _source(name: str) -> Path:
 
 def _stamped(files: OrderedMapping[str, Path]) -> ParserFiles:
     stats = stat_paths(files)
-    if len(stats) != len(files):
+    if stats.keys() != files.keys():
         raise OSError
     return FrozenOrderedDict(
         (name, (path, file_stamp(found)))
@@ -96,12 +99,15 @@ def _stamped(files: OrderedMapping[str, Path]) -> ParserFiles:
 
 
 @lru_cache(maxsize=1)
-def _fingerprint(sources: ParserFiles) -> Digest:
+def _fingerprint(sources: ParserFiles, *, read: ReadParser) -> Digest:
     files = FrozenOrderedDict(
         (name, path) for name, (path, _) in sources.items()
     )
-    data = read_paths(files)
-    if len(data) != len(files) or _stamped(files) != sources:
+    data = read(files)
+    if data.keys() != files.keys():
+        raise OSError
+    after = _stamped(files)
+    if after != sources and (read(files) != data or _stamped(files) != after):
         raise OSError
     return chunks_digest(_inputs(data))
 
@@ -113,10 +119,15 @@ class ParserIdentity:
     digest: Digest
 
     @classmethod
-    def read(cls, files: OrderedMapping[str, Path]) -> ParserIdentity:
+    def read(
+        cls,
+        files: OrderedMapping[str, Path],
+        *,
+        reader: ReadParser = read_paths,
+    ) -> ParserIdentity:
         sources = _stamped(files)
         paths = FrozenList(files.values())
-        return cls(paths=paths, digest=_fingerprint(sources))
+        return cls(paths=paths, digest=_fingerprint(sources, read=reader))
 
     def current(self, files: OrderedMapping[str, Path]) -> Digest | None:
         return self.digest if self == ParserIdentity.read(files) else None
