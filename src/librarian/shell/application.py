@@ -194,6 +194,7 @@ from librarian.shell.environment import (
 )
 from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.claim_sources import ClaimSources
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index.commands import (
@@ -2434,6 +2435,131 @@ class _Repository(ABC):
 
 @final
 @stateful
+class _ClaimGraph:
+    repo: Librarian
+
+    def _claim_sources(self, status: WorktreeStatus) -> ClaimSources | None:
+        match self.repo.graph, self.repo.holds, self.repo.index:
+            case GraphStore() as graph, HoldStore() as holds, IndexFiles(
+                supplied=None
+            ) if (
+                graph.path.parent != holds.path.parent
+                and not status.untracked
+                and status.unchanged.keys() == status.tracked
+                and next(self.repo.checkout.staged(), None) is None
+                and (commit := self.repo.checkout.head_commit()) is not None
+            ):
+                return ClaimSources(
+                    path=holds.path.with_name("claim-sources.zst"),
+                    nodes=graph.nodes,
+                    commit=commit,
+                )
+            case _:
+                return None
+
+    def _claim_workspace(
+        self,
+        status: WorktreeStatus,
+        *,
+        view: IndexView,
+    ) -> _Workspace:
+        match self.repo.graph, self._claim_sources(status):
+            case GraphStore() as graph, ClaimSources() as shared if (
+                not view.state.dependencies
+            ):
+                pass
+            case _:
+                return _Workspace(repo=self.repo)
+        match view.state.built:
+            case (
+                IndexMeta(
+                    commit=str() as commit, revision=IndexRevision() as revision
+                ) as built
+            ):
+                pass
+            case _:
+                return _Workspace(repo=self.repo)
+        if (
+            commit != shared.commit
+            or any(
+                status.unchanged.get(str(ref.path)) != ref.hash
+                for ref in built.files
+            )
+            or any(
+                status.unchanged.get(path) != digest
+                for path, digest in revision.settings.items()
+            )
+        ):
+            return _Workspace(repo=self.repo)
+        path = shared.path.with_name("claim-resolution.zst")
+        cached = replace(graph, claim_cache=path)
+        return _Workspace(repo=replace(self.repo, graph=cached))
+
+    def _repository(self, index: IndexFiles) -> Librarian:
+        match self.repo.indexer:
+            case ProcessIndexer() if (
+                self.repo.indexers == Detect()
+                and not index.store.catalog().recent
+            ):
+                cache = self._claim_sources(self.repo.checkout.status())
+            case _:
+                return self.repo
+        if cache is None:
+            return self.repo
+        return replace(self.repo, index=replace(index, claim_sources=cache))
+
+    def prepare(self) -> Preparation:
+        match self.repo.index:
+            case IndexFiles() as index:
+                with index.store.monitor.recording():
+                    return _ClaimGraph(repo=self._repository(index)).build()
+            case _:
+                return self.build()
+
+    def _remember(self, workspace: _Workspace, *, view: IndexView) -> None:
+        match workspace.repo.graph, self.repo.index:
+            case GraphStore(claim_cache=Path()), IndexFiles(
+                claim_sources=ClaimSources() as cache
+            ) as index if view.working:
+                current = index.store.current()
+            case _:
+                return
+        if (
+            current is not None
+            and current.entry.generation == view.state.stamp
+            and not current.dependencies
+        ):
+            _ = cache.save(current.stored)
+
+    def build(self) -> Preparation:
+        indexes = _Indexes(repo=self.repo)
+        selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
+        built = indexes.build_index(selected, policy=IndexPolicy.CLAIM)
+        match _validated(built):
+            case EnvironmentFailed() as failure:
+                return failure
+            case prepared:
+                view = prepared.view
+        if view.state.failure is not None:
+            return view.state.failure
+        if view.state.built is None or view.superseded():
+            return IndexFailure(stage=IndexStage.PUBLICATION)
+        report("Preparing the compiler graph for the claim")
+        status = self.repo.checkout.status()
+        workspace = self._claim_workspace(status, view=view)
+        _ = workspace.refreshed(
+            status,
+            view=view,
+            collection=prepared.reads.collection,
+        )
+        if view.superseded():
+            return IndexFailure(stage=IndexStage.INPUTS)
+        self._remember(workspace, view=view)
+        return PreparedGraph(stamp=view.state.stamp)
+
+
+@final
+@stateful
 class Librarian(_Repository):
     checkout: Worktree
     holds: Holds
@@ -2499,82 +2625,8 @@ class Librarian(_Repository):
             tree=tree,
         )
 
-    def _claim_workspace(
-        self,
-        status: WorktreeStatus,
-        *,
-        view: IndexView,
-    ) -> _Workspace:
-        match self.graph, self.holds, self.index:
-            case GraphStore() as graph, HoldStore() as holds, IndexFiles(
-                supplied=None
-            ) if (
-                graph.path.parent != holds.path.parent
-                and not view.state.dependencies
-                and not status.untracked
-            ):
-                pass
-            case _:
-                return self._workspace
-        match view.state.built:
-            case (
-                IndexMeta(
-                    commit=str() as commit, revision=IndexRevision() as revision
-                ) as built
-            ):
-                pass
-            case _:
-                return self._workspace
-        if (
-            commit != self.checkout.head_commit()
-            or status.unchanged.keys() != status.tracked
-            or any(
-                status.unchanged.get(str(ref.path)) != ref.hash
-                for ref in built.files
-            )
-            or any(
-                status.unchanged.get(path) != digest
-                for path, digest in revision.settings.items()
-            )
-            or next(self.checkout.staged(), None) is not None
-        ):
-            return self._workspace
-        path = holds.path.with_name("claim-resolution.zst")
-        cached = replace(graph, claim_cache=path)
-        return _Workspace(repo=replace(self, graph=cached))
-
     def prepare_claim_graph(self) -> Preparation:
-        match self.index:
-            case IndexFiles() as index:
-                with index.store.monitor.recording():
-                    return self._prepare_claim_graph()
-            case _:
-                return self._prepare_claim_graph()
-
-    def _prepare_claim_graph(self) -> Preparation:
-        indexes = _Indexes(repo=self)
-        selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
-        built = indexes.build_index(selected, policy=IndexPolicy.CLAIM)
-        match _validated(built):
-            case EnvironmentFailed() as failure:
-                return failure
-            case prepared:
-                view = prepared.view
-        if view.state.failure is not None:
-            return view.state.failure
-        if view.state.built is None or view.superseded():
-            return IndexFailure(stage=IndexStage.PUBLICATION)
-        report("Preparing the compiler graph for the claim")
-        status = self.checkout.status()
-        workspace = self._claim_workspace(status, view=view)
-        _ = workspace.refreshed(
-            status,
-            view=view,
-            collection=prepared.reads.collection,
-        )
-        if view.superseded():
-            return IndexFailure(stage=IndexStage.INPUTS)
-        return PreparedGraph(stamp=view.state.stamp)
+        return _ClaimGraph(repo=self).prepare()
 
     def index_status(self) -> IndexStatus:
         return self.index.status()
