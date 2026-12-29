@@ -1,20 +1,32 @@
-from asyncio import CancelledError
+from asyncio import CancelledError, Event, TaskGroup
+from functools import partial
+from pathlib import Path
 from typing import Final
+lazy from asyncio import Task
 lazy from collections.abc import Callable
 
 import pytest
-from std.collections import FrozenList
+from std import blocking
+from std.collections import FrozenList, FrozenOrderedDict
 from std.command import CommandFailed
-from std.result import Err, raised, value
+from std.effect import effect
+from std.result import Err, Ok, raised, value
 from std.runtime import run
 from std.stream import streamed
 
 from librarian.core.hermetic import EnvironmentFailed
-from librarian.core.index_view import IndexFailure, IndexStage, PreparedGraph
+from librarian.core.index_view import (
+    IndexFailure,
+    IndexPending,
+    IndexStage,
+    PreparedGraph,
+)
 from librarian.core.indexers import RUST_ANALYZER
 from librarian.shell.index_worker import (
     INCOMPLETE,
     MESSAGES,
+    ClaimWorker,
+    GraphPreparation,
     read_preparation,
 )
 from tests.calls import CallLog, call
@@ -55,6 +67,69 @@ def test_a_failed_exit_invalidates_the_reported_generation() -> None:
     assert value(job > run(core_limit=1)) == IndexFailure(
         stage=IndexStage.WORKER, status=7
     )
+
+
+def test_queue_status_can_answer_before_the_worker_finishes() -> None:
+    received = CallLog()
+    notice = IndexPending(activity="Waiting for compiler admission")
+
+    def queued(message: IndexPending) -> None:
+        received.add("queued", message.activity)
+
+    encoded = raised(MESSAGES.render(notice))
+    lines = streamed((encoded, "null", TERMINAL))
+    job = read_preparation(lines, progress=None, pending=queued)
+    assert value(job > run(core_limit=1)) == PreparedGraph(stamp="generated")
+    assert received.calls == FrozenList((call("queued", notice.activity),))
+    assert _read(encoded) == INCOMPLETE
+
+
+async def _repeat(
+    worker: ClaimWorker,
+    notice: IndexPending,
+    log: CallLog,
+) -> None:
+    claim = partial(worker, Path("worktree"))
+    earlier = value(await blocking.call(claim))
+    assert earlier == notice
+    repeated = value(await blocking.call(claim))
+    assert isinstance(repeated, IndexPending)
+    assert log.calls == FrozenList((call("start"),))
+
+
+@effect
+async def _queued_request() -> Ok[None]:
+    notice = IndexPending(activity="Waiting for compiler admission")
+    release = Event()
+    log = CallLog()
+
+    async def prepare(job: GraphPreparation) -> None:
+        log.add("start")
+        job.reply.finish(notice)
+        _ = await release.wait()
+        log.add("finish")
+        job.reply.finish(PreparedGraph(stamp="published"))
+
+    async with TaskGroup() as group:
+
+        def schedule(job: GraphPreparation) -> Task[None]:
+            return group.create_task(prepare(job))
+
+        worker = ClaimWorker(
+            environment=FrozenOrderedDict[str, str](), schedule=schedule
+        )
+        try:
+            await _repeat(worker, notice, log)
+        finally:
+            release.set()
+    assert log.calls == FrozenList((call("start"), call("finish")))
+    return Ok(None)
+
+
+def test_a_repeat_claim_shares_the_queued_job_and_returns_before_admission() -> (
+    None
+):
+    value(_queued_request() > run(core_limit=1))
 
 
 def test_the_worker_forwards_stages_and_cancellation_checks() -> None:

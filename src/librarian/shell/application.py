@@ -85,6 +85,7 @@ from librarian.core.holds import (
 from librarian.core.imports import uncertain_targets
 from librarian.core.index_view import (
     IndexFailure,
+    IndexPending,
     IndexStage,
     IndexState,
     IndexStatus,
@@ -766,7 +767,7 @@ def _validated[T](
 
 
 type WorkspaceRead[T] = T | InvalidPath | EnvironmentFailed
-type IndexProblem = NoIndex | IndexerMissing | IndexFailure
+type IndexProblem = NoIndex | IndexerMissing | IndexFailure | IndexPending
 type IndexResult = IndexPlan | EnvironmentFailed | IndexProblem
 
 
@@ -789,12 +790,8 @@ class _PreparedIndex:
     check: DependencyCheck
     warning: str | None = None
 
-    def cold_rust(self) -> bool:
-        return (
-            self.view.state.last is None
-            and self.view.state.built is None
-            and RUST_ANALYZER in indexer_pins(self.plan.commands)
-        )
+    def uses_rust(self) -> bool:
+        return RUST_ANALYZER in indexer_pins(self.plan.commands)
 
     def unavailable(self) -> IndexProblem | None:
         state = self.view.state
@@ -2120,16 +2117,31 @@ class _Indexes:
         trigger: IndexTrigger,
         *,
         policy: IndexPolicy,
-    ) -> _PreparedIndex | EnvironmentFailed | IndexFailure:
+    ) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
         report("Checking the worktree's compiler index")
+        if (
+            self.worker is not None
+            and policy is IndexPolicy.CLAIM
+            and (active := self.repo.index.status().activity)
+        ):
+            return IndexPending(activity=active.stage)
         selected = self.selection(DependencyCheck.BEFORE_BUILD)
         if (
             self.worker is not None
             and trigger is IndexTrigger.AUTOMATIC
             and policy is IndexPolicy.CLAIM
             and self.repo.indexers == Detect()
-            and selected.cold_rust()
+            and selected.uses_rust()
         ):
+            match _validated(
+                catching(InstallationError)(self.needed)(selected)
+            ):
+                case EnvironmentFailed() as problem:
+                    return problem
+                case False:
+                    return selected
+                case _:
+                    pass
             match self.worker(self.repo.checkout.root):
                 case PreparedGraph() as answer:
                     return _validated(
@@ -2231,7 +2243,9 @@ class _Indexes:
         policy: IndexPolicy,
     ) -> IndexResult:
         match self.prepared(trigger, policy=policy):
-            case (EnvironmentFailed() | IndexFailure()) as failure:
+            case (
+                EnvironmentFailed() | IndexFailure() | IndexPending()
+            ) as failure:
                 return failure
             case prepared:
                 return prepared.unavailable() or prepared.plan
@@ -2330,6 +2344,8 @@ class _Repository(ABC):
             case _PreparedIndex() as prepared:
                 if prepared.warning:
                     report(prepared.warning)
+            case IndexPending() as pending:
+                return replace(_NOTHING, pending=pending, error=str(pending))
             case failure:
                 return replace(_NOTHING, error=str(failure))
         report("Resolving the claim against the current graph and holds")
@@ -2528,6 +2544,14 @@ class Librarian(_Repository):
         return _Workspace(repo=replace(self, graph=cached))
 
     def prepare_claim_graph(self) -> Preparation:
+        match self.index:
+            case IndexFiles() as index:
+                with index.store.monitor.recording():
+                    return self._prepare_claim_graph()
+            case _:
+                return self._prepare_claim_graph()
+
+    def _prepare_claim_graph(self) -> Preparation:
         indexes = _Indexes(repo=self)
         selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
         built = indexes.build_index(selected, policy=IndexPolicy.CLAIM)

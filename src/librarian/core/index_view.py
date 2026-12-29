@@ -61,6 +61,20 @@ class PreparedGraph:
 
 @final
 @record
+class IndexPending:
+    activity: str
+
+    @override
+    def __str__(self) -> str:
+        return (
+            f"{self.activity}. Index preparation continues. No new hold was granted. "
+            "Check index_status and repeat claim when activity clears. "
+            "Renew any existing holds while you work."
+        )
+
+
+@final
+@record
 class IndexActivity:
     stage: str
     started_at: float

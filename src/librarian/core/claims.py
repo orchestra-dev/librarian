@@ -67,6 +67,7 @@ lazy from librarian.core.holds import (
     WorktreeRoot,
     Written,
 )
+lazy from librarian.core.index_view import IndexPending
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.packages import DuplicatePackage
 lazy from librarian.core.selection import Graph, Selection
@@ -250,10 +251,13 @@ class ClaimResult:
     tests: FrozenList[RepoPath] = field(default_factory=FrozenList)
     unlinked: DuplicatePackage | None = None
     warning: str | None = None
+    pending: IndexPending | None = None
 
     @property
     def ok(self) -> bool:
-        return not self.conflicts and self.error is None
+        return (
+            not self.conflicts and self.error is None and self.pending is None
+        )
 
 
 def target_subject(target: Target) -> Subject:

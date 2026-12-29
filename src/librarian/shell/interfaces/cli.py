@@ -1,11 +1,14 @@
 import os
 import sys
+from asyncio import TaskGroup
+from contextvars import copy_context
 from dataclasses import replace
 from enum import Enum
 from functools import partial
 from pathlib import Path
 from time import time
 from typing import Annotated, Final, Literal, Protocol, final
+lazy from asyncio import Task
 lazy from collections.abc import Callable, Iterable
 lazy from typing import IO
 
@@ -14,7 +17,6 @@ from standards_cli.schema import Flag, Help, Positional
 from std.effect import effect
 from std.record import record, stateful
 from std.result import Err, Ok, catching, value
-lazy from mcp.server.mcpserver import MCPServer
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
 from librarian.core.indexers import IndexPlan
@@ -30,11 +32,12 @@ from librarian.shell.application import (
     worktrees,
 )
 from librarian.shell.file_reads import absolute
-from librarian.shell.index_worker import prepare_graph
+from librarian.shell.index_worker import ClaimWorker
 from librarian.shell.runtime import run
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.codemap import NoMergeBase, summary
 lazy from librarian.core.observations import Refused
+lazy from librarian.shell.index_worker import GraphPreparation
 lazy from librarian.shell.interfaces import hook, mcp
 lazy from librarian.shell.interfaces.map.render import page
 lazy from librarian.shell.outcome_request import (
@@ -119,13 +122,15 @@ def _server_application(
     *,
     environment: ProcessEnvironment,
     open_application: Opener,
+    schedule: Callable[[GraphPreparation], Task[None]],
 ) -> mcp.Application | None:
     match open_application(start, environment=environment):
         case Librarian() as application:
-            worker = partial(prepare_graph, environment=environment)
             return replace(
                 application,
-                claim_worker=worker,
+                claim_worker=ClaimWorker(
+                    environment=environment, schedule=schedule
+                ),
                 claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
             )
         case other:
@@ -143,24 +148,42 @@ class McpCommand:
         environment: ProcessEnvironment,
         open_application: Opener,
     ) -> int:
+        start = absolute(Path(self.repo))
+        serving = _serve(
+            start, environment=environment, open_application=open_application
+        )
+        return value(serving > run)
+
+
+@effect
+async def _serve(
+    start: Path,
+    *,
+    environment: ProcessEnvironment,
+    open_application: Opener,
+) -> Ok[int]:
+    session = copy_context()
+    async with TaskGroup() as group:
+
+        def schedule(job: GraphPreparation) -> Task[None]:
+            return group.create_task(job.execute(), context=session.copy())
+
         opener = partial(
             _server_application,
             environment=environment,
             open_application=open_application,
+            schedule=schedule,
         )
-        start = absolute(Path(self.repo))
         server = mcp.build_server(
             callers_at(environment),
             fallback=_fallback(environment),
             start=start,
             worktree=worktrees(opener, environment=environment),
         )
-        return value(_serve(server) > run)
-
-
-@effect
-async def _serve(server: MCPServer) -> Ok[int]:
-    await server.run_stdio_async()
+        try:
+            await server.run_stdio_async()
+        finally:
+            group.cancel()
     return Ok(OK)
 
 
