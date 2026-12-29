@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from itertools import chain
 from json import dumps
-from sqlite3 import Connection
+from sqlite3 import Connection, DatabaseError
 from typing import (
     Final,
     Literal,
@@ -17,7 +17,7 @@ lazy from pathlib import Path
 from std.codec import Json, json, validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
-from std.result import raised
+from std.result import FailureError, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.collection import (
@@ -92,7 +92,9 @@ from librarian.shell.infrastructure.shared.database import (
     connect,
     fetch,
     one,
+    read_only,
     selected,
+    snapshot_stamp,
     transaction,
 )
 from librarian.shell.syntax import parser_digest
@@ -1912,6 +1914,24 @@ class GraphStore(_GraphQueries):
         with connect(self.path) as db:
             _ = db.execute("BEGIN")
             yield PinnedGraph(db=db, path=self.path, root=_synced(db))
+
+    def snapshot_stamp(self) -> str | None:
+        return snapshot_stamp(self.path)
+
+    @catching(DatabaseError, FailureError, OSError, ValueError)
+    def read_snapshot(
+        self,
+        session: ExitStack,
+        *,
+        stamp: str,
+    ) -> PinnedGraph | None:
+        if self.snapshot_stamp() != stamp:
+            return None
+        db = session.enter_context(read_only(self.path))
+        root = _synced(db)
+        if self.snapshot_stamp() != stamp:
+            return None
+        return PinnedGraph(db=db, path=self.path, root=root)
 
     def synced(self) -> Synced:
         with self.pinned() as graph:

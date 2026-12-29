@@ -29,7 +29,7 @@ from librarian.shell.application import (
     local_claim_policy,
     worktrees,
 )
-from librarian.shell.graph_nodes import project_parses
+from librarian.shell.claim_graph.pending import project_graphs
 from librarian.shell.index_worker import ClaimWorker, GraphPreparation
 from librarian.shell.interfaces import mcp
 from librarian.shell.interfaces.project.jobs import launched
@@ -184,7 +184,7 @@ async def _project(endpoint: str) -> Ok[int]:
             start.close()
             with (
                 fromfd(descriptor, AF_UNIX, SOCK_SEQPACKET) as listener,
-                project_parses(),
+                project_graphs(),
             ):
                 await _Host().listen(listener)
     return Ok(0)

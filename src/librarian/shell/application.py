@@ -1,5 +1,10 @@
 from abc import ABC, abstractmethod
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import (
+    AbstractContextManager,
+    ExitStack,
+    contextmanager,
+    nullcontext,
+)
 from dataclasses import replace
 from enum import Enum
 from functools import cache, cached_property, partial
@@ -186,6 +191,7 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.core.writes import Notification, WriteRequest, new_content
+from librarian.shell.claim_graph.pending import pending_graph
 from librarian.shell.claim_graph.sources import ClaimSources
 from librarian.shell.environment import (
     VENV,
@@ -801,6 +807,7 @@ class _SupersededClaimError(RuntimeError):
 @final
 @stateful
 class _FirstIndex:
+    graph: GraphStore
     index: IndexFiles
     worker: PrepareGraph
     state: IndexState
@@ -812,6 +819,7 @@ class _FirstIndex:
             and status.last_generation is None
             and status.last_error is None
             and first_compilation(self.index, state=self.state)
+            and self.graph.index_stamp() in {None, NO_INDEX}
         )
 
 
@@ -912,6 +920,7 @@ class _Sources:
     checkout: Worktree
     reads: ConfigReads
     interpreter: InterpreterEvidence = InterpreterEvidence.PROBE
+    untracked: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
 
     def uncertain_imports(self, snapshot: Snapshot) -> UncertainImports:
         targets = FrozenOrderedDict(
@@ -990,6 +999,28 @@ class _Sources:
         ):
             return GraphChanged()
         return None
+
+
+def _claim_sources(
+    repo: _Repository, *, status: WorktreeStatus
+) -> ClaimSources | None:
+    match repo.graph, repo.holds, repo.index:
+        case GraphStore() as graph, HoldStore() as holds, IndexFiles(
+            supplied=None
+        ) if (
+            graph.path.parent != holds.path.parent
+            and not status.untracked
+            and status.unchanged.keys() == status.tracked
+            and next(repo.checkout.staged(), None) is None
+            and (commit := repo.checkout.head_commit()) is not None
+        ):
+            return ClaimSources(
+                path=holds.path.with_name("claim-sources.zst"),
+                nodes=graph.nodes,
+                commit=commit,
+            )
+        case _:
+            return None
 
 
 @final
@@ -1082,6 +1113,39 @@ class _Workspace:
                 interpreter=interpreter,
             )
 
+    def _editing_graph(
+        self,
+        session: ExitStack,
+        status: WorktreeStatus,
+        *,
+        view: IndexView,
+        claim: _PreparedIndex | None,
+        collection: PytestDiscovery | Miscollected,
+    ) -> GraphRead:
+        shared = (
+            _claim_sources(self.repo, status=status)
+            if claim is not None and claim.pending is not None
+            else None
+        )
+        with pending_graph(
+            shared, status=status, collection=_fixtures(collection)
+        ) as pending:
+            if pending is not None and claim is not None:
+                if claim.superseded():
+                    raise _SupersededClaimError
+                if borrowed := pending.read(session):
+                    return borrowed
+            _ = self.refreshed(
+                status, view=view, collection=collection, claim=claim
+            )
+            graph = session.enter_context(self.repo.graph.pinned())
+            match self.repo.graph:
+                case GraphStore() as store if pending is not None:
+                    pending.remember(store, root=graph.root)
+                case _:
+                    pass
+            return graph
+
     @contextmanager
     def editing(
         self,
@@ -1091,13 +1155,25 @@ class _Workspace:
     ) -> Generator[tuple[_Sources, WorktreeStatus]]:
         status = self.repo.checkout.status()
         reads = ConfigReads(self.repo.checkout.contents, tracked=status.tracked)
-        _ = self.refreshed(
-            status, view=view, collection=reads.collection, claim=claim
-        )
-        with self.sources(
-            view.state, reads=reads, interpreter=InterpreterEvidence.OMIT
-        ) as sources:
-            yield sources, status
+        with ExitStack() as session:
+            graph = self._editing_graph(
+                session,
+                status,
+                view=view,
+                claim=claim,
+                collection=reads.collection,
+            )
+            yield (
+                _Sources(
+                    index=view.state,
+                    graph=graph,
+                    checkout=self.repo.checkout,
+                    reads=reads,
+                    interpreter=InterpreterEvidence.OMIT,
+                    untracked=status.untracked,
+                ),
+                status,
+            )
 
     def snapshot(self) -> WorkspaceRead[Snapshot]:
         with self.editing(self.repo.index.view()) as (sources, status):
@@ -2115,7 +2191,10 @@ def _first_rust_index(
             index, state=selected.view.state
         ) and graph.index_stamp() in {None, NO_INDEX}:
             return _FirstIndex(
-                index=index, worker=indexes.worker, state=selected.view.state
+                graph=graph,
+                index=index,
+                worker=indexes.worker,
+                state=selected.view.state,
             )
         case _:
             return None
@@ -2155,9 +2234,11 @@ def _recheck_sources(
     scope: EditScope,
 ) -> GraphChanged | None:
     status = sources.checkout.status()
-    if not sources.same_files(
-        scope.tree, status=status
-    ) or not _complete_inputs(scope):
+    if (
+        sources.untracked != status.untracked
+        or not sources.same_files(scope.tree, status=status)
+        or not _complete_inputs(scope)
+    ):
         return GraphChanged()
     if (
         not sources.reads.matches(scope.files)
@@ -2736,32 +2817,16 @@ class _ClaimGraph:
     repo: Librarian
     trigger: IndexTrigger = IndexTrigger.AUTOMATIC
 
-    def _claim_sources(self, status: WorktreeStatus) -> ClaimSources | None:
-        match self.repo.graph, self.repo.holds, self.repo.index:
-            case GraphStore() as graph, HoldStore() as holds, IndexFiles(
-                supplied=None
-            ) if (
-                graph.path.parent != holds.path.parent
-                and not status.untracked
-                and status.unchanged.keys() == status.tracked
-                and next(self.repo.checkout.staged(), None) is None
-                and (commit := self.repo.checkout.head_commit()) is not None
-            ):
-                return ClaimSources(
-                    path=holds.path.with_name("claim-sources.zst"),
-                    nodes=graph.nodes,
-                    commit=commit,
-                )
-            case _:
-                return None
-
     def _claim_workspace(
         self,
         status: WorktreeStatus,
         *,
         view: IndexView,
     ) -> _Workspace:
-        match self.repo.graph, self._claim_sources(status):
+        match (
+            self.repo.graph,
+            _claim_sources(self.repo, status=status),
+        ):
             case GraphStore() as graph, ClaimSources() as shared if (
                 not view.state.dependencies
             ):
@@ -2799,7 +2864,9 @@ class _ClaimGraph:
                 self.repo.indexers == Detect()
                 and not index.store.catalog().recent
             ):
-                cache = self._claim_sources(self.repo.checkout.status())
+                cache = _claim_sources(
+                    self.repo, status=self.repo.checkout.status()
+                )
             case _:
                 return self.repo
         if cache is None:
