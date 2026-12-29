@@ -291,7 +291,12 @@ def _matches(root: Path, *, snapshot: Snapshot) -> bool:
     )
 
 
-def _complete(root: Path, *, known: OrderedMapping[str, str]) -> bool:
+def _clean_projection(
+    root: Path,
+    *,
+    known: OrderedMapping[str, str],
+    current: OrderedMapping[str, stat_result],
+) -> bool:
     match FILE_LSTAT(root):
         case Ok(found) if S_ISDIR(found.st_mode):
             pass
@@ -302,6 +307,20 @@ def _complete(root: Path, *, known: OrderedMapping[str, str]) -> bool:
         for name in known
         for folder in PurePosixPath(name).parents[:-1]
     )
+    output = root / "target"
+    if output.name not in parents and output.name not in known:
+        match FILE_LSTAT(output):
+            case Ok(found) if S_ISDIR(found.st_mode):
+                if any(
+                    name == output.name or name.startswith(f"{output.name}/")
+                    for name in current
+                ):
+                    return False
+                remove_tree(output, mode=Removal.REQUIRED)
+            case Err(FileNotFoundError()):
+                pass
+            case _:
+                return False
     match tree_modes(root) > run:
         case Ok(listed):
             return (
@@ -449,7 +468,9 @@ class _Projection:
         current: OrderedMapping[str, stat_result],
     ) -> OrderedMapping[str, str]:
         known = self.known()
-        if not known or not _complete(self.owner.root, known=known):
+        if not known or not _clean_projection(
+            self.owner.root, known=known, current=current
+        ):
             return FrozenOrderedDict()
         paths = parse_paths(
             name
@@ -768,6 +789,8 @@ class TrackedTree:
 
     def _ensure_state(self) -> None:
         git_dir = resolved(Path(self.repository.path))
+        if resolved(self.path) != self.path:
+            raise PermissionError(self.path)
         worktree_state(
             Path(self.repository.workdir),
             git_dir=git_dir,
@@ -801,7 +824,7 @@ class TrackedTree:
         with admission:
             mode = (
                 ProjectionMode.VERIFY
-                if policy is IndexPolicy.LOCAL
+                if policy in {IndexPolicy.LOCAL, IndexPolicy.CLAIM}
                 else ProjectionMode.REBUILD
             )
             yield partial(self._projection.synced, None, mode=mode)
