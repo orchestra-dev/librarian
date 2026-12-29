@@ -1,5 +1,5 @@
 from asyncio import CancelledError
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 from functools import partial
@@ -7,6 +7,7 @@ from pathlib import Path
 from shlex import split
 from sqlite3 import connect
 from typing import Final, final
+lazy from collections.abc import Generator
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -61,6 +62,7 @@ from librarian.core.scip import (
 from librarian.core.sync import WorktreeStatus, read_files
 from librarian.shell import version
 from librarian.shell.application import ClaimPolicy, Librarian
+from librarian.shell.claim_graph.pending import project_graphs
 from librarian.shell.claim_graph.sources import ClaimSources
 from librarian.shell.file_reads import DirectoryReads
 from librarian.shell.graph_nodes import project_parses
@@ -124,6 +126,7 @@ from tests.scip_fixtures import (
 )
 from tests.support import (
     BILLING,
+    add_worktree,
     commit,
     init,
     repo_path,
@@ -1275,6 +1278,133 @@ def test_only_an_active_first_rust_index_allows_a_warned_hold(
     assert idle.pending
     assert not idle.granted
     assert not server.held(AGENT_A)
+
+
+def _linked_queue(root: Path, name: str) -> Librarian:
+    linked = root.parent / name
+    add_worktree(root, name, linked)
+    server = Librarian.at(linked, environment=FrozenOrderedDict[str, str]())
+    assert server is not None
+    return replace(
+        server,
+        claim_worker=_waiting,
+        claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS,
+    )
+
+
+def _source_store(server: Librarian) -> GraphStore:
+    assert isinstance(server.graph, GraphStore)
+    return server.graph
+
+
+@contextmanager
+def _linked_queues(tmp_path: Path) -> Generator[tuple[Librarian, Librarian]]:
+    root = tmp_path / "root"
+    _ = _queued(root)
+    one = _linked_queue(root, "one")
+    two = _linked_queue(root, "two")
+    with (
+        project_graphs(),
+        _index_files(one).store.monitor.recording(),
+        _index_files(two).store.monitor.recording(),
+    ):
+        yield one, two
+
+
+def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
+    tmp_path: Path,
+) -> None:
+    with _linked_queues(tmp_path) as (one, two):
+        first = program.claim(one, "a", Aspect.BODY, TARGET)
+        assert first.warning
+        (mine,) = first.granted
+        conflict = program.claim(two, "b", Aspect.SIGNATURE, TARGET)
+        assert conflict.conflicts
+        assert not conflict.granted
+        assert one.release(AGENT_A) == 1
+        second = program.claim(two, "b", Aspect.BODY, TARGET)
+        assert second.warning == first.warning
+        (other,) = second.granted
+        assert other.terms == mine.terms
+        assert other.worktree != mine.worktree
+        assert second.tests == first.tests
+        assert not _source_store(two).synced().files
+        assert not _source_store(two).nodes.exists()
+        assert two.index_status().last_generation is None
+        assert two.release(AGENT_B) == 1
+
+
+def _opened_graph(one: Librarian) -> Path:
+    assert program.claim(one, "a", Aspect.BODY, TARGET).ok
+    assert one.release(AGENT_A) == 1
+    return _source_store(one).path
+
+
+def test_a_linked_first_claim_ignores_a_changed_graph_at_the_same_path(
+    tmp_path: Path,
+) -> None:
+    with _linked_queues(tmp_path) as (one, two):
+        path = _opened_graph(one)
+        with closing(connect(path)) as db, db:
+            _ = db.execute("DELETE FROM graph_symbols")
+        assert program.claim(two, "b", Aspect.BODY, TARGET).ok
+        assert _source_store(two).synced().files
+        assert two.release(AGENT_B) == 1
+
+
+def test_a_missing_linked_graph_is_left_alone_and_rebuilt_locally(
+    tmp_path: Path,
+) -> None:
+    with _linked_queues(tmp_path) as (one, two):
+        path = _opened_graph(one)
+        path.unlink()
+        assert program.claim(two, "b", Aspect.BODY, TARGET).ok
+        assert _source_store(two).synced().files
+        assert not path.exists()
+        assert two.release(AGENT_B) == 1
+
+
+@pytest.mark.parametrize("file_name", FrozenList((LIB, "untracked.rs")))
+def test_an_edit_while_the_linked_graph_opens_blocks_the_hold(
+    tmp_path: Path,
+    file_name: str,
+) -> None:
+    with _linked_queues(tmp_path) as (one, two):
+        _ = _opened_graph(one)
+
+        def edit(message: str) -> None:
+            if message.startswith("Using the matching source graph"):
+                write_file(two.checkout.root, file_name, EDITED)
+
+        with tracking(edit):
+            stale = program.claim(two, "b", Aspect.BODY, TARGET)
+        assert stale.error
+        assert not two.held(AGENT_B)
+        assert not _source_store(two).synced().files
+        assert program.claim(two, "b", Aspect.BODY, TARGET).ok
+        assert _source_store(two).synced().files
+        assert two.release(AGENT_B) == 1
+
+
+def test_a_linked_graph_does_not_hide_a_changed_local_index(
+    tmp_path: Path,
+) -> None:
+    with _linked_queues(tmp_path) as (one, two):
+        _ = _opened_graph(one)
+        local = _source_store(two)
+
+        def published(message: str) -> None:
+            if message.startswith("Using the matching source graph"):
+                with closing(connect(local.path)) as db, db:
+                    _ = db.execute(
+                        "INSERT INTO graph_meta VALUES ('stamp', 'new-index')"
+                    )
+
+        with tracking(published):
+            result = program.claim(two, "b", Aspect.BODY, TARGET)
+        assert not result.granted
+        assert not two.held(AGENT_B)
+        assert local.index_stamp() == "new-index"
 
 
 def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:

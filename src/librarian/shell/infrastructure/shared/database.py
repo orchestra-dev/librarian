@@ -2,6 +2,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from functools import partial
 from sqlite3 import Connection, OperationalError, Row
+from stat import S_ISREG
 from typing import Final, TypeForm, final
 lazy from collections.abc import Generator, Iterable
 lazy from pathlib import Path
@@ -9,8 +10,10 @@ lazy from pathlib import Path
 from std.codec import validated
 from std.collections import FrozenList
 from std.record import record
-from std.result import Ok, Result, catching, raised
+from std.result import Err, Ok, Result, catching, raised
 from std.schema import Malformed
+
+from librarian.shell.file_reads import FILE_LSTAT, file_stamp
 
 type Parameters = Iterable[str | int | float | None]
 TIMEOUT: Final = 60
@@ -22,6 +25,35 @@ def connect(path: Path) -> Generator[Connection]:
         sqlite3.connect(path, isolation_level=None, timeout=TIMEOUT)
     ) as db:
         _ = db.execute("PRAGMA journal_mode=WAL").fetchall()
+        yield db
+
+
+def snapshot_stamp(path: Path) -> str | None:
+    match FILE_LSTAT(path):
+        case Ok(found) if S_ISREG(found.st_mode) and found.st_nlink == 1:
+            pass
+        case _:
+            return None
+    match FILE_LSTAT(path.with_name(f"{path.name}-wal")):
+        case Err(FileNotFoundError()):
+            return file_stamp(found)
+        case Ok(log) if S_ISREG(log.st_mode) and not log.st_size:
+            return file_stamp(found)
+        case _:
+            return None
+
+
+@contextmanager
+def read_only(path: Path) -> Generator[Connection]:
+    with closing(
+        sqlite3.connect(
+            f"{path.as_uri()}?mode=ro",
+            uri=True,
+            isolation_level=None,
+            timeout=0,
+        )
+    ) as db:
+        _ = db.execute("BEGIN")
         yield db
 
 
