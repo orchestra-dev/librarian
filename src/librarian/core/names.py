@@ -1,5 +1,4 @@
 from typing import Final, final
-lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -9,8 +8,6 @@ from librarian.core.grouping import group
 from librarian.core.languages import (
     RUST,
     LanguageSpec,
-    preorder,
-    rust_macro_invocations,
     text,
 )
 from librarian.core.symbols import Position, start_of
@@ -61,7 +58,8 @@ def macro_sites(source: ParsedSource | None) -> FrozenList[Position]:
     return FrozenList(
         sorted(
             start_of(name)
-            for call in rust_macro_invocations(source.root)
+            for call in source.sites.calls
+            if call.type == "macro_invocation"
             if (name := callee(call, spec=RUST)) is not None
         )
     )
@@ -70,19 +68,13 @@ def macro_sites(source: ParsedSource | None) -> FrozenList[Position]:
 type Owned = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
 
 
-def _calls(nodes: Iterable[Node], *, source: ParsedSource) -> Owned:
-    spec = source.spec
+def references(parsed: ParsedSource) -> Owned:
     pairs = (
-        (source.owners.owner(node), name)
-        for node in nodes
-        if node.type in spec.call_fields
-        and (name := callee_name(node, spec=spec))
+        (parsed.owners.owner(node), name)
+        for node in parsed.sites.calls
+        if (name := callee_name(node, spec=parsed.spec))
     )
     return FrozenOrderedDict.of(group(pairs))
-
-
-def references(parsed: ParsedSource) -> Owned:
-    return _calls(preorder(parsed.root), source=parsed)
 
 
 def _literal(node: Node) -> str | None:
@@ -102,29 +94,20 @@ class NameFacts:
     position_readers: FrozenOrderedSet[SymbolId]
 
 
-def _reads_position(node: Node, *, spec: LanguageSpec) -> bool:
-    return node.type in spec.identifier_types and text(node) in POSITION_SOURCES
-
-
 def name_facts(parsed: ParsedSource) -> NameFacts:
-    spec = parsed.spec
-    kinds = spec.identifier_types | spec.literal_types | spec.call_fields.keys()
-    nodes = FrozenList(
-        node for node in preorder(parsed.root) if node.type in kinds
-    )
     literals = group(
         (parsed.owners.owner(node), value)
-        for node in nodes
-        if node.type in spec.literal_types and (value := _literal(node))
+        for node in parsed.sites.literals
+        if (value := _literal(node))
     )
     readers = FrozenOrderedSet(
         owner
-        for node in nodes
-        if _reads_position(node, spec=spec)
+        for node in parsed.sites.identifiers
+        if text(node) in POSITION_SOURCES
         and (owner := parsed.owners.owner(node)) != parsed.owners.toplevel
     )
     return NameFacts(
-        references=_calls(nodes, source=parsed),
+        references=references(parsed),
         literals=FrozenOrderedDict.of(literals),
         position_readers=readers,
     )
