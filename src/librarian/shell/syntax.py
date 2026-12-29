@@ -1,4 +1,4 @@
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 from sys import implementation, modules, version
 from typing import Final, final
@@ -7,7 +7,7 @@ lazy from collections.abc import Callable, Iterator
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 from std.result import Ok, catching
-lazy from std.collections import OrderedMapping
+lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import languages
 from librarian.core.digests import Digest, chunks_digest, source_chunks
@@ -98,7 +98,7 @@ def _stamped(files: OrderedMapping[str, Path]) -> ParserFiles:
     )
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
 def _fingerprint(sources: ParserFiles, *, read: ReadParser) -> Digest:
     files = FrozenOrderedDict(
         (name, path) for name, (path, _) in sources.items()
@@ -133,23 +133,28 @@ class ParserIdentity:
         return self.digest if self == ParserIdentity.read(files) else None
 
 
-def _paths() -> OrderedMapping[str, Path]:
-    return FrozenOrderedDict((name, _source(name)) for name in MODULES)
+def _paths(names: OrderedSequence[str] = MODULES) -> OrderedMapping[str, Path]:
+    return FrozenOrderedDict((name, _source(name)) for name in names)
 
 
-@lru_cache(maxsize=1)
-def _loaded() -> ParserIdentity:
-    return ParserIdentity.read(_paths())
+@cache
+def _loaded(names: OrderedSequence[str]) -> ParserIdentity:
+    return ParserIdentity.read(_paths(names))
 
 
 @catching(OSError, ValueError)
-def _current() -> Digest | None:
-    return _loaded().current(_paths())
+def _current(names: OrderedSequence[str]) -> Digest | None:
+    selected = FrozenList(names)
+    return _loaded(selected).current(_paths(selected))
 
 
-def parser_digest() -> Digest | None:
-    match _current():
+def implementation_digest(names: OrderedSequence[str]) -> Digest | None:
+    match _current(names):
         case Ok(digest):
             return digest
         case _:
             return None
+
+
+def parser_digest() -> Digest | None:
+    return implementation_digest(MODULES)

@@ -144,6 +144,11 @@ from librarian.shell.infrastructure.index.payload import (
     PayloadVersion,
     open_payload,
 )
+from librarian.shell.infrastructure.index.proofs import (
+    GENERATION,
+    PROOF_SUFFIX,
+    CommandStore,
+)
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -460,7 +465,6 @@ RETAINED: Final = 4
 CATALOG: Final = Json(Catalog, preserve_type=False)
 FAILURE_REPORT: Final = Json(_FailureReport, preserve_type=False)
 FAILED_INPUTS: Final = Json(_FailedInputs, preserve_type=False)
-GENERATION: Final = r"[a-f0-9]{64}"
 SNAPSHOTS: Final = "snapshots"
 
 
@@ -638,7 +642,6 @@ class AnalysisStore:
         self._read = lru_cache(maxsize=1)(_analysis)
         self._verified: PayloadVersion | None = None
         self._snapshots = _Snapshots(self.directory)
-        self.commands: CommandProofs | None = None
 
     def catalog(self) -> Catalog:
         found = self.catalog_path >> read(CATALOG) > run
@@ -836,7 +839,7 @@ class AnalysisStore:
         retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
         for path in value(glob_paths(self.directory, "*") > run):
             if (
-                path.suffix in {".json", ".scip"}
+                path.suffix in {".json", ".scip", PROOF_SUFFIX}
                 and path.stem not in retained
                 and fullmatch(GENERATION, path.stem)
             ):
@@ -1109,6 +1112,7 @@ class _Job:
     prepared: PythonEnvironment | None
     previous: Analysis | None
     proofs: FrozenOrderedDict[str, Digest]
+    commands: CommandStore | None
 
     def _output(
         self,
@@ -1156,6 +1160,10 @@ class _Job:
                 projection=view, directories=reads, policy=policy
             ) if view is not None:
                 if policy is IndexPolicy.CLAIM:
+                    if view.retained and (
+                        self.commands is None or not self.commands.current()
+                    ):
+                        return False
                     return view.inputs.after_cargo(
                         self.root
                     ) and view.runtimes_intact(reads=reads)
@@ -1163,13 +1171,27 @@ class _Job:
             case _:
                 return True
 
-    @property
-    def claim_projection(self) -> ProjectedIndex | None:
-        match self.indexer:
-            case ProcessIndexer(policy=IndexPolicy.CLAIM, projection=view):
-                return view
+    def with_retained_commands(self) -> _Job:
+        match self.indexer, self.previous, self.commands:
+            case (
+                ProcessIndexer(
+                    policy=IndexPolicy.CLAIM, projection=view
+                ) as indexer,
+                Analysis() as previous,
+                CommandStore() as commands,
+            ) if view is not None and previous.dependencies == self.mounted:
+                pass
             case _:
-                return None
+                return self
+        generation = previous.entry.generation
+        remembered = commands.load(generation)
+        if remembered is None:
+            return self
+        parts = remembered.matching(
+            generation, read=previous.payload.region, inputs=self.proofs
+        )
+        retained = replace(view, retained=FrozenOrderedDict(parts))
+        return replace(self, indexer=replace(indexer, projection=retained))
 
     def parser_intact(self) -> bool:
         return self.identity.context.parser == parser_digest()
@@ -1427,33 +1449,6 @@ class _IndexBuild:
             is not None
         )
 
-    def _retained(
-        self,
-        prepared: Indexer,
-        *,
-        previous: Analysis | None,
-        proofs: OrderedMapping[str, Digest],
-        mounted: OrderedSequence[DependencyIndex],
-        parser: Digest | None,
-    ) -> Indexer:
-        match prepared, previous, self.owner.store.commands:
-            case ProcessIndexer(
-                policy=IndexPolicy.CLAIM, projection=view
-            ), Analysis(), CommandProofs() as remembered if (
-                view is not None
-                and parser is not None
-                and previous.dependencies == mounted
-            ):
-                parts = remembered.matching(
-                    previous.entry.generation,
-                    read=previous.payload.region,
-                    inputs=proofs,
-                )
-                retained = replace(view, retained=FrozenOrderedDict(parts))
-                return replace(prepared, projection=retained)
-            case _:
-                return prepared
-
     @catching(OSError, SubprocessError, FailureError)
     def _prepared(
         self,
@@ -1512,23 +1507,24 @@ class _IndexBuild:
         )
         if identity is None:
             return IndexFailure(stage=IndexStage.IDENTITY)
-        previous = self.owner.store.current()
-        commands = self._retained(
-            prepared,
-            previous=previous,
-            proofs=proofs,
-            mounted=mounted,
-            parser=parser,
+        commands = (
+            CommandStore.at(self.owner.store.directory)
+            if proofs
+            and parser is not None
+            and isinstance(prepared, ProcessIndexer)
+            and prepared.policy is IndexPolicy.CLAIM
+            else None
         )
         return _Job(
             root=root,
             plan=plan,
             taken=captured,
-            indexer=commands,
+            indexer=prepared,
             mounted=mounted,
             identity=identity,
-            previous=previous,
+            previous=self.owner.store.current(),
             proofs=proofs,
+            commands=commands,
             prepared=environment if plan.environment is not None else None,
         )
 
@@ -1561,7 +1557,7 @@ class _IndexBuild:
                 return changed
             self.owner.store.select(retained.entry, commit=taken.commit)
             return Published(entry=retained.entry)
-        return self._indexed(job, taken=taken)
+        return self._indexed(job.with_retained_commands(), taken=taken)
 
     def _indexed(
         self,
@@ -1600,13 +1596,18 @@ class _IndexBuild:
                 case Err():
                     return IndexFailure(stage=IndexStage.PUBLICATION)
                 case published:
-                    if (view := job.claim_projection) is not None:
-                        self.owner.store.commands = CommandProofs.published(
+                    if (
+                        job.commands is not None
+                        and (view := job.projection) is not None
+                    ):
+                        proofs = CommandProofs.published(
                             published.value.entry.generation,
                             product=product,
                             selection=view.inputs.selection,
                             inputs=job.proofs,
                         )
+                        if proofs is not None:
+                            job.commands.save(proofs)
                     return published.value
 
 

@@ -64,6 +64,7 @@ from librarian.shell.infrastructure.index.commands import (
     TsconfigOptions,
 )
 from librarian.shell.infrastructure.index.payload import InvalidAnalysisError
+from librarian.shell.infrastructure.index.proofs import PROOF_SUFFIX
 from librarian.shell.infrastructure.index.runtime import Packages
 from librarian.shell.infrastructure.index.store import (
     RETAINED,
@@ -271,6 +272,8 @@ def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
     original = index_builds.shop_build(root, files=files, indexer=indexer)
     view = files.view()
     first = index_builds.published(files)
+    commands = first.with_suffix(PROOF_SUFFIX)
+    commands.touch()
     for number in range(RETAINED):
         _ = index_builds.shop_build(
             root,
@@ -280,6 +283,7 @@ def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
         )
     assert not first.exists()
     assert not first.with_suffix(".json").exists()
+    assert not commands.exists()
     assert len(files.store.catalog().recent) == RETAINED
     assert EncodedMeta.of(view.contents().meta).manifest == original
     assert view.state.stamp != files.view().state.stamp
