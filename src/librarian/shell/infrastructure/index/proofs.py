@@ -106,7 +106,7 @@ class CommandStore:
     def save(self, commands: CommandProofs) -> None:
         generation = commands.generation
         if (
-            not commands.regions
+            not (commands.regions or commands.documents)
             or not fullmatch(GENERATION, generation)
             or not self.current()
         ):
