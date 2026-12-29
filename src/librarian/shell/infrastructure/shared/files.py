@@ -233,6 +233,7 @@ def interruptible(
     *,
     blocked: Callable[[], None],
     check: Callable[[], None],
+    resumed: Callable[[], None] | None = None,
 ) -> Generator[int]:
     with _descriptor(lock) as descriptor:
         with _queued(lock, descriptor=descriptor) as attempt:
@@ -243,6 +244,8 @@ def interruptible(
                     while isinstance(attempt > run, Err):
                         sleep(LOCK_POLL_SECONDS)
                         check()
+                    if resumed is not None:
+                        resumed()
                 case _:
                     pass
         check()

@@ -1945,6 +1945,7 @@ class _Indexes:
     directories: DirectoryReads | None = None
     worker: PrepareGraph | None = None
     claim_policy: ClaimPolicy = ClaimPolicy.REQUIRE_INDEX
+    recheck: Callable[[BuildSources], None] | None = None
 
     def behind(self, selected: _PreparedIndex) -> bool:
         view = selected.view
@@ -2060,6 +2061,39 @@ class _Indexes:
             check=check,
         )
 
+    def _build(
+        self,
+        root: Path,
+        *,
+        selected: _PreparedIndex,
+        policy: IndexPolicy,
+    ) -> IndexView | None:
+        capture = partial(self.build_sources, selected.reads)
+        snapshot = cache(capture) if self.recheck is not None else capture
+
+        def resumed() -> None:
+            if self.recheck is None:
+                return
+            report("Rechecking compiler inputs after waiting")
+            self.recheck(snapshot())
+
+        match self.repo.indexer:
+            case ProcessIndexer() as process:
+                indexer = replace(
+                    process,
+                    policy=policy,
+                    directories=self.directories,
+                    resumed=resumed if self.recheck is not None else None,
+                )
+            case other:
+                indexer = other
+        return self.repo.index.build(
+            root,
+            plan=selected.plan,
+            indexer=indexer,
+            snapshot=snapshot,
+        )
+
     @catching(InstallationError)
     def build_index(
         self,
@@ -2085,20 +2119,9 @@ class _Indexes:
                 case EnvironmentFailed() as failure:
                     return failure
                 case synced:
-                    pass
-            match self.repo.indexer:
-                case ProcessIndexer() as process:
-                    indexer = replace(
-                        process, policy=policy, directories=self.directories
+                    updated = self._build(
+                        synced.root, selected=selected, policy=policy
                     )
-                case other:
-                    indexer = other
-            updated = self.repo.index.build(
-                synced.root,
-                plan=selected.plan,
-                indexer=indexer,
-                snapshot=partial(self.build_sources, selected.reads),
-            )
         return replace(
             selected,
             view=updated if updated is not None else self.repo.index.view(),
@@ -2451,6 +2474,12 @@ class _Repository(ABC):
 
 
 @final
+class _SupersededClaimError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Compiler inputs changed while the claim was queued")
+
+
+@final
 @stateful
 class _ClaimGraph:
     repo: Librarian
@@ -2529,9 +2558,40 @@ class _ClaimGraph:
         match self.repo.index:
             case IndexFiles() as index:
                 with index.store.monitor.recording():
-                    return _ClaimGraph(repo=self._repository(index)).build()
+                    return self._prepare_current(index)
             case _:
                 return self.build()
+
+    def _prepare_current(self, index: IndexFiles) -> Preparation:
+        match self._attempt(index):
+            case Err():
+                report("Refreshing compiler inputs changed while queued")
+            case initial:
+                return initial.value
+        match self._attempt(index):
+            case Err():
+                return IndexFailure(stage=IndexStage.INPUTS)
+            case current:
+                return current.value
+
+    @catching(_SupersededClaimError)
+    def _attempt(self, index: IndexFiles) -> Preparation:
+        return _ClaimGraph(repo=self._repository(index)).build()
+
+    def _recheck(self, taken: BuildSources) -> None:
+        checkout = self.repo.checkout
+        if (
+            taken.commit != checkout.head_commit()
+            or taken.tracked != FrozenOrderedSet(checkout.tracked_files())
+        ):
+            raise _SupersededClaimError
+        paths = (
+            name
+            for name in taken.tracked
+            if indexed(name) or index_setting(name)
+        )
+        if checkout.contents(paths) != (taken.sources | taken.settings):
+            raise _SupersededClaimError
 
     def _remember(self, workspace: _Workspace, *, view: IndexView) -> None:
         match workspace.repo.graph, self.repo.index:
@@ -2549,7 +2609,7 @@ class _ClaimGraph:
             _ = cache.save(current.stored)
 
     def build(self) -> Preparation:
-        indexes = _Indexes(repo=self.repo)
+        indexes = _Indexes(repo=self.repo, recheck=self._recheck)
         selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
         built = indexes.build_index(selected, policy=IndexPolicy.CLAIM)
         match _validated(built):

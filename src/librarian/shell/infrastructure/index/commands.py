@@ -531,14 +531,22 @@ def _completed_part(part: Path) -> bytes:
 
 
 @contextmanager
-def _admission(command: str, *, claim_lock: Path | None) -> Generator[None]:
+def _admission(
+    command: str,
+    *,
+    claim_lock: Path | None,
+    resumed: Callable[[], None] | None,
+) -> Generator[None]:
     pins = indexer_pins((command,))
     if claim_lock is None or pins != (RUST_ANALYZER,):
         yield
         return
     message = "Waiting for rust-analyzer in another worktree of this repository"
     with interruptible(
-        claim_lock, blocked=partial(queued, message), check=check_request
+        claim_lock,
+        blocked=partial(queued, message),
+        check=check_request,
+        resumed=resumed,
     ):
         yield
 
@@ -556,6 +564,7 @@ class ProcessIndexer:
     projection: ProjectedIndex | None = None
     directories: DirectoryReads | None = None
     claim_lock: Path | None = None
+    resumed: Callable[[], None] | None = None
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -570,6 +579,7 @@ class ProcessIndexer:
             and self.policy is other.policy
             and self.projection == other.projection
             and self.claim_lock == other.claim_lock
+            and self.resumed == other.resumed
         )
 
     @override
@@ -584,6 +594,7 @@ class ProcessIndexer:
             self.policy,
             self.projection,
             self.claim_lock,
+            self.resumed,
         ))
 
     @classmethod
@@ -846,7 +857,7 @@ class ProcessIndexer:
             ) is not None:
                 yield kept
                 continue
-            with _admission(command, claim_lock=lock):
+            with _admission(command, claim_lock=lock, resumed=self.resumed):
                 result = execute(
                     command,
                     root=root,
