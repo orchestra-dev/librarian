@@ -52,7 +52,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.resync import IndexPolicy
 from librarian.core.scip import IndexerPin
-from librarian.shell.index_progress import check_request, report
+from librarian.shell.index_progress import check_request, queued, report
 from librarian.shell.infrastructure.index.python import PythonTools
 from librarian.shell.infrastructure.index.runtime import (
     OUTPUT,
@@ -538,7 +538,7 @@ def _admission(command: str, *, claim_lock: Path | None) -> Generator[None]:
         return
     message = "Waiting for rust-analyzer in another worktree of this repository"
     with interruptible(
-        claim_lock, blocked=partial(report, message), check=check_request
+        claim_lock, blocked=partial(queued, message), check=check_request
     ):
         yield
 

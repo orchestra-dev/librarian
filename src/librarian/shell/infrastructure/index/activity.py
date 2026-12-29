@@ -49,10 +49,10 @@ class IndexMonitor:
 
     @contextmanager
     def recording(self) -> Generator[None]:
-        self._update("Reading compiler inputs")
         with ExitStack() as stack:
             match catching(OSError)(stack.enter_context)(available(self._lock)):
                 case Ok(True):
+                    self._update("Reading compiler inputs")
                     _ = stack.enter_context(tracking(self._update))
                 case _:
                     pass

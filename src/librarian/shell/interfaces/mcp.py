@@ -73,13 +73,11 @@ lazy from librarian.shell.application import IndexResult, WorkspaceRead
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. If a first index fails, a source-only claim carries a warning. Name matching can miss aliases and flag unrelated symbols. Declare extra reads explicitly. Inspect compiler failures with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. A pending reply grants nothing. Keep the server open and work on independent tasks. Check index_status and repeat claim when activity clears. A grant expires at expires_at in Unix seconds. Use renew every few minutes while working. If a first index fails, a source-only claim carries a warning. Name matching can miss aliases and flag unrelated symbols. Declare extra reads explicitly. Inspect compiler failures with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
 INDEX_STATUS: Final = "Inspect the active compiler stage for a claim or background refresh, its start time in Unix seconds, the last recorded generation and any indexing failure. This does not run a build, establish freshness or take a hold."
 RETRY_INDEX: Final = "After fixing a compiler indexing failure, retry the remembered build once in this checkout. This can run project code. It takes no holds. Submit the claim again to check dependencies and conflicts."
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
-RELEASE: Final = (
-    "Release your holds on the given symbols, or all of them when you finish."
-)
+RELEASE: Final = "Release your holds on the given symbols, or all of them when you finish. Zero means no active hold matched. Check my_holds if you expected a match."
 WHO_OWNS: Final = "Which holds write or read a symbol, or any symbol in a file, by whom and why. Pass a symbol id (path/to/file.py::Class.method) or a file path (path/to/file.py)."
 OWNED_FORM: Final = "expected a file path such as 'src/pkg/mod.py' or a symbol id such as 'src/pkg/mod.py::Class.method'"
 MY_HOLDS: Final = "Everything you currently hold."
@@ -116,6 +114,7 @@ class HoldView(TypedDict, closed=True):
 
 class ClaimView(TypedDict, closed=True):
     ok: bool
+    pending: str | None
     granted: ToolItems[HoldView]
     conflicts: FrozenList[str]
     error: str | None
@@ -199,6 +198,7 @@ def hold_views(holds: Iterable[Held]) -> ToolItems[HoldView]:
 def claim_view(result: ClaimResult) -> ClaimView:
     return ClaimView(
         ok=result.ok,
+        pending=result.pending.activity if result.pending else None,
         granted=hold_views(result.granted),
         conflicts=FrozenList(map(describe, result.conflicts)),
         error=result.error,

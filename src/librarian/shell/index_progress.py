@@ -6,12 +6,15 @@ lazy from collections.abc import Generator
 
 from std.record import stateful
 
+from librarian.core.index_view import IndexPending
+
 
 @final
 @stateful
 class IndexProgress:
     send: Callable[[str], None]
     check: Callable[[], None]
+    pending: Callable[[IndexPending], None] | None = None
 
     def __call__(self, stage: str | None) -> None:
         self.check()
@@ -53,6 +56,15 @@ def report(message: str) -> None:
     if (progress := observer()) is None:
         return
     progress(message)
+
+
+def queued(message: str) -> None:
+    report(message)
+    match observer():
+        case IndexProgress(pending=send) if send is not None:
+            send(IndexPending(activity=message))
+        case _:
+            pass
 
 
 def check_request() -> None:

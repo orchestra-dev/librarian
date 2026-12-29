@@ -21,7 +21,12 @@ from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import AgentName, Aspect
-from librarian.core.index_view import IndexFailure, IndexStage, PreparedGraph
+from librarian.core.index_view import (
+    IndexFailure,
+    IndexPending,
+    IndexStage,
+    PreparedGraph,
+)
 from librarian.core.indexers import (
     RUST_ANALYZER,
     RUST_SCIP,
@@ -344,10 +349,11 @@ def _prepared(root: Path) -> PreparedGraph:
     worker = replace(
         program.librarian_at(root), indexers=Detect(), indexer=RECORDED
     )
+    existing = worker.held(AGENT_A)
     result = worker.prepare_claim_graph()
     assert isinstance(result, PreparedGraph)
     assert TARGET in worker.graph.symbols_by_id((TARGET,))
-    assert not worker.held(AgentName("a"))
+    assert worker.held(AGENT_A) == existing
     return result
 
 
@@ -386,7 +392,7 @@ def test_a_dirty_linked_claim_keeps_its_graph_private(tmp_path: Path) -> None:
     assert not (repo / ".git/librarian/claim-resolution.zst").exists()
 
 
-def test_only_the_cold_rust_claim_needs_a_worker(tmp_path: Path) -> None:
+def test_only_rust_claims_needing_a_build_use_a_worker(tmp_path: Path) -> None:
     log = CallLog()
 
     def prepare(root: Path) -> PreparedGraph:
@@ -399,10 +405,42 @@ def test_only_the_cold_rust_claim_needs_a_worker(tmp_path: Path) -> None:
     assert not updated.reindexed
     assert updated.files.parsed == 0
     assert program.claim(found, "b", Aspect.SIGNATURE, TARGET).conflicts
-    write_file(tmp_path, "src/lib.rs", CONTENT.replace("1", "2"))
-    changed = replace(found, indexer=RECORDED)
-    assert program.claim(changed, "b", Aspect.SIGNATURE, TARGET).conflicts
     assert log.calls == FrozenList((call("prepare", tmp_path),))
+    write_file(tmp_path, "src/lib.rs", CONTENT.replace("1", "2"))
+    assert program.claim(found, "b", Aspect.SIGNATURE, TARGET).conflicts
+    assert log.calls == FrozenList((
+        call("prepare", tmp_path),
+        call("prepare", tmp_path),
+    ))
+
+
+def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
+    tmp_path: Path,
+) -> None:
+    waiting = IndexPending(activity="Waiting for rust-analyzer")
+
+    def busy(_root: Path) -> IndexPending:
+        return waiting
+
+    found = replace(
+        _checkout(tmp_path),
+        claim_worker=busy,
+        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+    )
+    pending = program.claim(found, "a", Aspect.BODY, TARGET)
+    assert not pending.ok
+    assert pending.pending == waiting
+    assert pending.error == str(waiting)
+    assert not pending.warning
+    assert not found.held(AGENT_A)
+    assert not found.index_status().last_error
+    _ = _prepared(tmp_path)
+    assert not found.held(AGENT_A)
+    assert program.claim(found, "b", Aspect.SIGNATURE, TARGET).ok
+    retry = program.claim(found, "a", Aspect.BODY, TARGET)
+    assert retry.conflicts
+    assert retry.pending is None
+    assert not found.held(AGENT_A)
 
 
 def test_a_worker_result_requires_an_index_in_this_checkout(
