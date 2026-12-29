@@ -76,6 +76,7 @@ from librarian.core.tree import (
     InvalidPath,
     RepoPath,
     file_tree,
+    parse_path,
     parse_paths,
 )
 from librarian.shell.graph_nodes import (
@@ -976,21 +977,26 @@ def _grammars(db: Connection) -> OrderedSet[Grammar]:
 def _named(
     db: Connection,
     *,
+    paths: Iterable[RepoPath],
     sources: str | None = None,
 ) -> OrderedSequence[Edge]:
     indexed = _grammars(db)
-    sql = NAMED + " AND n.src" + IN_IDS if sources is not None else NAMED
-    pairs = FrozenList(
-        pair
-        for pair in fetch(
-            db,
-            schema=NamePairRows,
-            sql=sql,
-            parameters=(DECLARATIONS, sources)
-            if sources is not None
-            else (DECLARATIONS,),
-        )
-        if links_by_name(pair.src.path, indexed=indexed)
+    if all(grammar in indexed for grammar in Grammar):
+        return FrozenList()
+    eligible = FrozenOrderedSet(
+        str(path) for path in paths if links_by_name(path, indexed=indexed)
+    )
+    if not eligible:
+        return FrozenList()
+    scope = _paths(eligible)
+    query = NAMED + " AND n.path" + IN_IDS
+    pairs = fetch(
+        db,
+        schema=NamePairRows,
+        sql=query + " AND n.src" + IN_IDS if sources is not None else query,
+        parameters=(DECLARATIONS, scope, sources)
+        if sources is not None
+        else (DECLARATIONS, scope),
     )
     targets = _by_id(
         db,
@@ -1066,7 +1072,8 @@ def _direct_uses(db: Connection, *, sources: EditSources) -> Graph:
         sql=FIXTURE_USES + " WHERE src" + IN_IDS,
         parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value, ids),
     )
-    combined_scip = chain(scip, _named(db, sources=ids), fixtures)
+    names = _named(db, paths=(seed.path for seed in seeds), sources=ids)
+    combined_scip = chain(scip, names, fixtures)
     edges = FrozenList(combined_scip)
     found = _by_id(db, symbol_ids=chain(seeds, (edge.dst for edge in edges)))
     symbols = FrozenList(found.values())
@@ -1082,7 +1089,7 @@ def _file_imports(
     names = fetch(
         db,
         schema=SymbolImportRows,
-        sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND n.path IN (SELECT value FROM json_each(?))",
+        sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.path = n.path AND s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND n.path IN (SELECT value FROM json_each(?))",
         parameters=(DECLARATIONS, within),
     )
     items_imported = FrozenList(_imported(db, within=within))
@@ -1416,10 +1423,18 @@ class PinnedGraph:
     def mentions(self) -> Mentions:
         return _mentions(self.db, within=None)
 
+    def _guesses(self) -> OrderedSequence[Edge]:
+        paths = (
+            path
+            for name in self.root.files
+            if isinstance(path := parse_path(name), RepoPath)
+        )
+        return _named(self.db, paths=paths)
+
     def symbol_edges(self) -> FrozenList[Edge]:
         db = self.db
         combined_touching = chain(
-            _touching(db, within=None), _named(db), _fixture_uses(db)
+            _touching(db, within=None), self._guesses(), _fixture_uses(db)
         )
         return FrozenList(combined_touching)
 
@@ -1480,7 +1495,7 @@ class PinnedGraph:
             mentions=_mentions(db, within=within),
             touching=_touching(db, within=within),
             fixtures=_fixture_uses(db),
-            guesses=FrozenOrderedSet(_named(db)),
+            guesses=FrozenOrderedSet(self._guesses()),
         )
 
 

@@ -13,15 +13,7 @@ lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.collection import collected_name
 from librarian.core.digests import Digest
-from librarian.core.edges import ALL_KINDS, EdgeKind, of_kinds
-from librarian.core.holds import Aspect, Read
-from librarian.core.selection import (
-    Closure,
-    Defines,
-    Exactly,
-    Uses,
-    all_symbols,
-)
+from librarian.core.edges import EdgeKind, of_kinds
 from librarian.core.symbols import (
     TOPLEVEL,
     Class,
@@ -33,12 +25,11 @@ from librarian.core.symbols import (
     body_of,
     declarations,
 )
-from librarian.core.tree import File, RepoPath
+from librarian.core.tree import RepoPath
 lazy from librarian.core.collection import CollectionSettings
 lazy from librarian.core.holds import Commit
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import FileTree
 lazy from librarian.core.units import UnknownTest
 
 CONSTRUCTOR: Final = Name("__init__")
@@ -284,18 +275,6 @@ def ran_by(by: Started, *, starts: OrderedSet[Start]) -> OrderedSet[SymbolId]:
             else ModuleVisit.REPEATED,
         )
     )
-
-
-def static_reads(test: File, *, tree: FileTree) -> FrozenList[Read]:
-    uses = Uses(
-        kinds=ALL_KINDS,
-        of=Defines(of=Exactly(file=test)),
-        within=all_symbols(tree),
-    )
-    return FrozenList((
-        Read(selection=Exactly(file=test), aspect=Aspect.BODY),
-        Read(selection=Closure(step=uses), aspect=Aspect.BODY),
-    ))
 
 
 def _in_classes(
