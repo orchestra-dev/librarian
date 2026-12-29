@@ -326,6 +326,9 @@ def test_an_unavailable_index_cannot_grant_a_claim() -> None:
     assert (
         result.error == "the pinned indexers did not index this checkout: index"
     )
+    assert isinstance(found.graph, FakeGraph)
+    assert not found.graph.views.calls
+    assert not index.log.calls
     assert not found.held(AGENT_A)
 
 

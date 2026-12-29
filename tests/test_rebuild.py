@@ -14,6 +14,8 @@ from librarian.shell.interfaces.rebuild.command import (
 from tests import settings_inputs
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeOpener
+from tests.indexer import RecordedIndex
+from tests.program import InProcessLaunch
 
 ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
 
@@ -70,6 +72,30 @@ def test_rebuild_reports_an_incomplete_installation(repo: Path) -> None:
     assert (
         stopped.value.code
         == "librarian: could not validate the installed package metadata"
+    )
+
+
+def test_rebuild_reports_undecodable_output_without_repeating_the_build(
+    repo: Path,
+) -> None:
+    launcher = InProcessLaunch(
+        indexer=RecordedIndex(data=b"\xff"), commands=FrozenList(("index",))
+    )
+
+    def refusal() -> str:
+        with pytest.raises(SystemExit) as stopped:
+            _ = main(
+                FrozenList(("rebuild", str(repo))),
+                environment=FrozenOrderedDict[str, str](),
+                open_application=launcher.opened,
+            )
+        return str(stopped.value.code)
+
+    assert refusal() == (
+        "librarian: compiler indexing failed during index output decoding"
+    )
+    assert refusal() == (
+        "librarian: the pinned indexers did not index this checkout: index"
     )
 
 

@@ -1,5 +1,6 @@
 from dataclasses import replace
-from typing import final
+from enum import Enum
+from typing import final, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -18,6 +19,36 @@ def ordered_files(dependency: Dependency) -> Dependency:
     return replace(dependency, files=files)
 
 
+class IndexStage(Enum):
+    SOURCES = "source validation"
+    PREPARATION = "toolchain preparation"
+    DEPENDENCIES = "dependency indexing"
+    IDENTITY = "input identification"
+    VERSION = "analyzer version validation"
+    COMMAND = "indexer execution"
+    OUTPUT = "index output decoding"
+    COLUMNS = "source position validation"
+    INPUTS = "input revalidation"
+    PARSER = "parser revalidation"
+    PUBLICATION = "index publication"
+
+
+@final
+@record
+class IndexFailure:
+    stage: IndexStage
+    status: int | None = None
+
+    @override
+    def __str__(self) -> str:
+        message = f"compiler indexing failed during {self.stage.value}"
+        if self.status is None:
+            return message
+        if self.status < 0:
+            return f"{message} (signal {-self.status})"
+        return f"{message} (exit status {self.status})"
+
+
 @final
 @record
 class IndexState:
@@ -26,6 +57,7 @@ class IndexState:
     built: IndexInfo | None
     last: Build | None
     indexed: IndexedDependencies = FrozenOrderedDict()
+    failure: IndexFailure | None = None
 
     def mounted(self) -> Iterator[RepoPath]:
         for dependency in self.dependencies:

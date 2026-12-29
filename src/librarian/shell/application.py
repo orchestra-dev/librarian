@@ -76,7 +76,7 @@ from librarian.core.holds import (
     WorktreeRoot,
 )
 from librarian.core.imports import uncertain_targets
-from librarian.core.index_view import IndexState
+from librarian.core.index_view import IndexFailure, IndexState
 from librarian.core.indexers import (
     BuildSources,
     Commands,
@@ -715,6 +715,8 @@ def _validated[T](
 
 
 type WorkspaceRead[T] = T | InvalidPath | EnvironmentFailed
+type IndexProblem = NoIndex | IndexerMissing | IndexFailure
+type IndexResult = IndexPlan | EnvironmentFailed | IndexProblem
 
 
 class DependencyCheck(Enum):
@@ -728,6 +730,14 @@ class _PreparedIndex:
     plan: IndexPlan
     view: IndexView
     check: DependencyCheck
+
+    def unavailable(self) -> IndexProblem | None:
+        state = self.view.state
+        if state.failure is not None:
+            return state.failure
+        if state.built is not None or not self.plan.commands:
+            return None
+        return unindexed(NoIndex(), planned=self.plan.commands, last=state.last)
 
 
 @final
@@ -1956,12 +1966,12 @@ class _Repository(ABC):
     @abstractmethod
     def _prepared_index(self) -> _PreparedIndex | EnvironmentFailed: ...
 
-    def build_index(self) -> IndexPlan | EnvironmentFailed:
+    def build_index(self) -> IndexResult:
         match self._prepared_index():
             case EnvironmentFailed() as failure:
                 return failure
             case prepared:
-                return prepared.plan
+                return prepared.unavailable() or prepared.plan
 
     def refresh(self) -> Refresh:
         return self._workspace.refreshed(
@@ -1973,8 +1983,9 @@ class _Repository(ABC):
             case EnvironmentFailed() as failure:
                 return replace(_NOTHING, error=str(failure))
             case prepared:
-                view = prepared.view
-        match self._workspace.holding(view):
+                if missing := prepared.unavailable():
+                    return replace(_NOTHING, error=str(missing))
+        match self._workspace.holding(prepared.view):
             case InvalidPath() | EnvironmentFailed() as invalid:
                 return replace(_NOTHING, error=str(invalid))
             case opened:
