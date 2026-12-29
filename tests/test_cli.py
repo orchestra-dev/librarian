@@ -9,6 +9,7 @@ from librarian.core.agents import Named, Session, SessionId
 from librarian.core.check import Decision, DecisionStatus
 from librarian.core.codemap import CodeMap, NoMergeBase, summary
 from librarian.core.holds import AgentName
+from librarian.core.resync import IndexPolicy
 from librarian.core.writes import Notification
 from librarian.shell.interfaces.cli import (
     NO_AGENT,
@@ -221,7 +222,7 @@ def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--build-index", "--summary") == OK
     assert application.log.calls == FrozenList((
-        call("build_index"),
+        call("build_index", IndexPolicy.BUILD_IF_NEEDED),
         call("codemap", None, "default"),
     ))
 

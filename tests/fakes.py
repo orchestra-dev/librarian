@@ -206,12 +206,11 @@ class FakeTree:
         *,
         policy: IndexPolicy,
     ) -> AbstractContextManager[Callable[[], TreeSync]]:
-        _ = policy
         if self.on_indexing is not None:
             self.on_indexing()
 
         def prepare() -> TreeSync:
-            self.preparations.add("prepare")
+            self.preparations.add("prepare", policy)
             return self.synced()
 
         return nullcontext(prepare)
@@ -375,8 +374,12 @@ class FakeApplication(_FakeCommands):
     tree: FakeTree = field(default_factory=partial(FakeTree, root=TREE_ROOT))
 
     @override
-    def build_index(self) -> IndexPlan:
-        self._called("build_index")
+    def build_index(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> IndexPlan:
+        self._called("build_index", policy)
         return self.plan
 
     def index_status(self) -> IndexStatus:

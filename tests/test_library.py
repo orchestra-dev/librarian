@@ -35,7 +35,7 @@ from librarian.core.outcomes import (
     Passed,
 )
 from librarian.core.recordings import Recording
-from librarian.core.resync import Since, Synced, SyncedFilePath
+from librarian.core.resync import IndexPolicy, Since, Synced, SyncedFilePath
 from librarian.core.selection import (
     ByPath,
     Closure,
@@ -273,7 +273,7 @@ def test_a_bad_directory_name_comes_back_as_a_value() -> None:
 
 
 OPENING: Final = FrozenList((
-    call("build_index"),
+    call("build_index", IndexPolicy.BUILD_IF_NEEDED),
     call("refresh"),
     call("synced"),
     call("keys", None),
@@ -340,7 +340,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     ).refreshed()
     assert application.log.calls == FrozenList((
         *OPENING,
-        call("build_index"),
+        call("build_index", IndexPolicy.BUILD_IF_NEEDED),
         call("refresh"),
         call("synced"),
         call(

@@ -32,6 +32,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.keys import GraphChanged, IndexerMissing, NoIndex
 from librarian.core.recordings import UnknownModule, UnparsableTest
+from librarian.core.resync import IndexPolicy
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -846,6 +847,22 @@ def _planned(librarian: Librarian) -> IndexPlan:
     return built
 
 
+def test_a_background_build_prepares_the_claim_index_once_without_a_hold(
+    repo: Path,
+) -> None:
+    launcher = program.InProcessLaunch(
+        indexer=RecordedIndex(data=index(doc(P))), commands=INDEX
+    )
+    tree = FakeTree(root=PurePosixPath(repo))
+    opened = launcher.wired(program.librarian_at(repo))
+    found = replace(opened, tree=tree)
+    prepared = found.build_index(policy=IndexPolicy.CLAIM)
+    assert isinstance(prepared, IndexPlan)
+    assert not found.held(AGENT_A)
+    assert program.claim(found, "a", Aspect.BODY, TOTAL).ok
+    assert tree.preparations.calls == (call("prepare", IndexPolicy.CLAIM),)
+
+
 @pytest.mark.parametrize("edit", FrozenList((None, BODY_EDIT)))
 def test_a_queued_build_validates_the_published_index_before_copying(
     repo: Path,
@@ -866,7 +883,9 @@ def test_a_queued_build_validates_the_published_index_before_copying(
     waiting = replace(queued, tree=tree)
     assert _planned(waiting).commands == INDEX
     assert tree.preparations.calls == (
-        (call("prepare"),) if edit is not None else ()
+        (call("prepare", IndexPolicy.BUILD_IF_NEEDED),)
+        if edit is not None
+        else ()
     )
     assert _planned(queued).commands == INDEX
 
