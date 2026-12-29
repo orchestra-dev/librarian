@@ -138,6 +138,12 @@ from librarian.shell.infrastructure.index.commands import (
     staging_for,
 )
 from librarian.shell.infrastructure.index.inputs import stage_dependency
+from librarian.shell.infrastructure.index.payload import (
+    IndexPayload,
+    InvalidAnalysisError,
+    PayloadVersion,
+    open_payload,
+)
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -459,12 +465,6 @@ SNAPSHOTS: Final = "snapshots"
 
 
 @final
-class InvalidAnalysisError(OSError):
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"Missing or invalid index data: {path}")
-
-
-@final
 @record
 class _Verified:
     stamp: str
@@ -554,7 +554,6 @@ class _Snapshots:
 @final
 @record
 class _Selected:
-    data: bytes
     meta: IndexManifest
     dependencies: FrozenList[DependencyIndex]
 
@@ -567,13 +566,31 @@ class Published:
 
 
 @final
-@record
+@stateful
 class Analysis:
     entry: Reference
-    data: bytes
+    payload: IndexPayload
     stored: StoredMeta
     dependencies: FrozenList[DependencyIndex]
     parsed: ParsedInputs = NO_INPUTS
+
+    @property
+    def data(self) -> bytes:
+        return raised(self.payload.validated() > run)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, Analysis)
+            and self.entry == other.entry
+            and self.stored == other.stored
+            and self.dependencies == other.dependencies
+            and self.parsed == other.parsed
+        )
+
+    @override
+    def __hash__(self) -> int:
+        return hash(self.entry)
 
 
 @final
@@ -599,11 +616,7 @@ def _analysis(request: _AnalysisRead) -> Steps[_Selected | None, Malformed]:
     revision = wire.meta.revision
     if revision is not None and revision.context.parser != entry.parser:
         return None
-    data = read_optional(path.with_suffix(".scip"))
-    if data is None or content_digest(data) != wire.meta.data:
-        return None
     return _Selected(
-        data=data,
         meta=replace(wire.meta, commit=request.commit),
         dependencies=FrozenList(each.indexed for each in wire.dependencies),
     )
@@ -623,6 +636,7 @@ class AnalysisStore:
             path=path.with_name(f"{path.name}.claim.json")
         )
         self._read = lru_cache(maxsize=1)(_analysis)
+        self._verified: PayloadVersion | None = None
         self._snapshots = _Snapshots(self.directory)
         self.commands: CommandProofs | None = None
 
@@ -729,22 +743,46 @@ class AnalysisStore:
         ):
             return None
         path = self.directory / f"{entry.generation}.json"
-        stamp = _index_stamp(path.with_suffix(".scip"), path)
-        if stamp == NO_INDEX:
+        found = stat_optional(path)
+        if found is None or not S_ISREG(found.st_mode):
             return None
         request = _AnalysisRead(
-            path=path, entry=entry, commit=commit, stamp=stamp
+            path=path, entry=entry, commit=commit, stamp=file_stamp(found)
         )
         match self._read(request):
-            case Ok(_Selected() as selected) if (
-                stored := self._snapshots.stored(selected.meta)
-            ):
+            case Ok(_Selected() as selected):
+                return self._opened(
+                    request,
+                    selected,
+                    parsed=fresh.parsed if fresh is not None else NO_INPUTS,
+                )
+            case _:
+                return None
+
+    def _opened(
+        self,
+        request: _AnalysisRead,
+        selected: _Selected,
+        *,
+        parsed: ParsedInputs,
+    ) -> Analysis | None:
+        digest = selected.meta.data
+        if digest is None:
+            return None
+        attempt = open_payload(
+            request.path.with_suffix(".scip"),
+            digest=digest,
+            previous=self._verified,
+        )
+        match attempt > run:
+            case Ok(payload) if stored := self._snapshots.stored(selected.meta):
+                self._verified = payload.version
                 return Analysis(
-                    entry=entry,
-                    data=selected.data,
+                    entry=request.entry,
+                    payload=payload,
                     stored=stored,
                     dependencies=selected.dependencies,
-                    parsed=fresh.parsed if fresh is not None else NO_INPUTS,
+                    parsed=parsed,
                 )
             case _:
                 return None
@@ -1185,9 +1223,7 @@ class _Job:
             product = self.complete(staging)
         else:
             recorded = previous.stored.meta
-            match proposed(
-                self.plan, taken=taken, recorded=recorded, data=previous.data
-            ):
+            match self._proposal(previous, taken=taken):
                 case None:
                     product = self.complete(staging)
                 case IndexChange() as change:
@@ -1206,6 +1242,23 @@ class _Job:
                 return product
             case _:
                 return IndexFailure(stage=IndexStage.INPUTS)
+
+    def _proposal(
+        self,
+        previous: Analysis,
+        *,
+        taken: BuildSources,
+    ) -> PythonPatch | CommandRefresh | IndexChange | None:
+        match previous.payload.validated() > run:
+            case Ok(data):
+                return proposed(
+                    self.plan,
+                    taken=taken,
+                    recorded=previous.stored.meta,
+                    data=data,
+                )
+            case _:
+                return None
 
     def _changed(
         self,
@@ -1392,7 +1445,9 @@ class _IndexBuild:
                 and previous.dependencies == mounted
             ):
                 parts = remembered.matching(
-                    previous.entry.generation, data=previous.data, inputs=proofs
+                    previous.entry.generation,
+                    read=previous.payload.region,
+                    inputs=proofs,
                 )
                 retained = replace(view, retained=FrozenOrderedDict(parts))
                 return replace(prepared, projection=retained)

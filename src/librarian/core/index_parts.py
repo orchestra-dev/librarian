@@ -1,6 +1,6 @@
 from itertools import accumulate, pairwise
 from typing import final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -12,6 +12,8 @@ from librarian.core.scip import EncodedDocument, index_fields
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.incremental import IndexPublication
 lazy from librarian.core.scip import IndexRevision
+
+type ReadRegion = Callable[[int, int], bytes | None]
 
 
 def _complete(data: bytes, *, expected: OrderedSet[str]) -> bool:
@@ -38,9 +40,11 @@ class _Region:
     stop: int
     digest: Digest
 
-    def verified(self, data: bytes) -> bytes | None:
-        part = data[self.start : self.stop]
-        return part if content_digest(part) == self.digest else None
+    def verified(self, read: ReadRegion) -> bytes | None:
+        data = read(self.start, self.stop)
+        if data is None or len(data) != self.stop - self.start:
+            return None
+        return data if content_digest(data) == self.digest else None
 
 
 @final
@@ -53,7 +57,7 @@ class CommandProofs:
         self,
         generation: Digest,
         *,
-        data: bytes,
+        read: ReadRegion,
         inputs: OrderedMapping[str, Digest],
     ) -> Iterator[tuple[str, bytes]]:
         if generation != self.generation:
@@ -63,7 +67,7 @@ class CommandProofs:
             if (
                 region is not None
                 and region.command == command
-                and (part := region.verified(data)) is not None
+                and (part := region.verified(read)) is not None
             ):
                 yield command, part
 
