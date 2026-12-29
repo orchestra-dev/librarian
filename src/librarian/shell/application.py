@@ -82,7 +82,9 @@ from librarian.core.indexers import (
     Commands,
     Detect,
     Disabled,
+    FailedBuild,
     IndexSource,
+    IndexTrigger,
     compatible_index,
     given,
     index_setting,
@@ -1843,8 +1845,15 @@ class _Indexes:
             dependencies=FrozenList(self.dependencies(reads)),
         )
 
-    def needed(self, selected: _PreparedIndex) -> bool:
+    def needed(
+        self,
+        selected: _PreparedIndex,
+        *,
+        trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
+    ) -> bool:
         view, chosen = selected.view, selected.plan
+        if trigger is IndexTrigger.RETRY_FAILED:
+            return isinstance(view.state.last, FailedBuild)
         built = view.state.built
         empty = not chosen.commands and (built is None or bool(built.commands))
         return (
@@ -1873,10 +1882,11 @@ class _Indexes:
         initial: _PreparedIndex,
         *,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+        trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
     ) -> _PreparedIndex | EnvironmentFailed:
         if policy is IndexPolicy.EXISTING:
             return replace(initial, check=DependencyCheck.BEFORE_BUILD)
-        if not self.needed(initial):
+        if not self.needed(initial, trigger=trigger):
             return initial
         with self.repo.tree.indexing(policy=policy) as prepare:
             if initial.view.superseded():
@@ -1908,6 +1918,20 @@ class _Indexes:
             view=updated if updated is not None else self.repo.index.view(),
             check=DependencyCheck.BEFORE_BUILD,
         )
+
+    def prepared(
+        self,
+        trigger: IndexTrigger,
+    ) -> _PreparedIndex | EnvironmentFailed:
+        selected = self.selection(DependencyCheck.BEFORE_BUILD)
+        return _validated(self.build_index(selected, trigger=trigger))
+
+    def result(self, trigger: IndexTrigger) -> IndexResult:
+        match self.prepared(trigger):
+            case EnvironmentFailed() as failure:
+                return failure
+            case prepared:
+                return prepared.unavailable() or prepared.plan
 
     def key_inputs(
         self,
@@ -1978,18 +2002,14 @@ class _Repository(ABC):
         return _Edits(repo=self)
 
     @property
-    def _indexes(self) -> _Indexes:
-        return _Indexes(repo=self)
-
     @abstractmethod
-    def _prepared_index(self) -> _PreparedIndex | EnvironmentFailed: ...
+    def _indexes(self) -> _Indexes: ...
 
     def build_index(self) -> IndexResult:
-        match self._prepared_index():
-            case EnvironmentFailed() as failure:
-                return failure
-            case prepared:
-                return prepared.unavailable() or prepared.plan
+        return self._indexes.result(IndexTrigger.AUTOMATIC)
+
+    def retry_index(self) -> IndexResult:
+        return self._indexes.result(IndexTrigger.RETRY_FAILED)
 
     def refresh(self) -> Refresh:
         return self._workspace.refreshed(
@@ -1997,7 +2017,7 @@ class _Repository(ABC):
         )
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
-        match self._prepared_index():
+        match self._indexes.prepared(IndexTrigger.AUTOMATIC):
             case EnvironmentFailed() as failure:
                 return replace(_NOTHING, error=str(failure))
             case prepared:
@@ -2327,11 +2347,10 @@ class Librarian(_Repository):
                 )
                 return self._workspace.map_relationships(codemap)
 
+    @property
     @override
-    def _prepared_index(self) -> _PreparedIndex | EnvironmentFailed:
-        indexes = self._indexes
-        selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
-        return _validated(indexes.build_index(selected))
+    def _indexes(self) -> _Indexes:
+        return _Indexes(repo=self)
 
 
 NO_CANDIDATES: Final[FrozenOrderedSet[SymbolId]] = FrozenOrderedSet()

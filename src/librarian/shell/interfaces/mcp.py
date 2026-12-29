@@ -36,6 +36,7 @@ from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import Aspect, Stated
+from librarian.core.indexers import IndexPlan
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.symbols import (
     ID_SEPARATOR,
@@ -67,7 +68,8 @@ lazy from librarian.shell.application import IndexResult, WorkspaceRead
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. If a compiler build failed, fix the cause and call retry_index once before claiming again.'
+RETRY_INDEX: Final = "After fixing a compiler indexing failure, retry the remembered build once in this checkout. This can run project code. It takes no holds. Submit the claim again to check dependencies and conflicts."
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
 RELEASE: Final = (
     "Release your holds on the given symbols, or all of them when you finish."
@@ -116,6 +118,10 @@ class ClaimView(TypedDict, closed=True):
 
 class Refused(TypedDict, closed=True):
     error: str
+
+
+class RetryView(TypedDict, closed=True):
+    error: str | None
 
 
 class Renewed(TypedDict, closed=True):
@@ -280,6 +286,8 @@ class Coordination(Protocol):
 
 class Application(Coordination, Protocol):
     def build_index(self) -> IndexResult: ...
+
+    def retry_index(self) -> IndexResult: ...
 
     @property
     def checkout(self) -> Paths: ...
@@ -501,6 +509,20 @@ class Tools:
             act=partial(_claim, writes=writes, reads=reads, intent=intent),
         )
 
+    def retry_index(
+        self,
+        *,
+        context: Context | None = None,
+    ) -> RetryView | OutsideRepository:
+        def retry(librarian: Application) -> RetryView:
+            match librarian.retry_index():
+                case IndexPlan():
+                    return RetryView(error=None)
+                case failure:
+                    return RetryView(error=str(failure))
+
+        return self._context.answer(context, answer=retry)
+
     def renew(
         self,
         agent: str | None = None,
@@ -720,6 +742,7 @@ def build_server(
         callers=callers, fallback=fallback, start=start, worktree=worktree
     )
     server.add_tool(tools.claim, description=CLAIM)
+    server.add_tool(tools.retry_index, description=RETRY_INDEX)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)
     server.add_tool(tools.who_owns, description=WHO_OWNS)

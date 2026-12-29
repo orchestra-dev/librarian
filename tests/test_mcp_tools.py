@@ -30,6 +30,7 @@ from librarian.shell.interfaces.mcp import (
     PREVIEW,
     RELEASE,
     RENEW,
+    RETRY_INDEX,
     SYMBOLS,
     WHO_OWNS,
     AspectItem,
@@ -54,6 +55,7 @@ NAMED_A: Final = Named(name=A)
 START: Final = Path("/repo")
 DESCRIPTIONS: Final = FrozenOrderedDict((
     ("claim", CLAIM),
+    ("retry_index", RETRY_INDEX),
     ("renew", RENEW),
     ("release", RELEASE),
     ("who_owns", WHO_OWNS),
@@ -103,6 +105,19 @@ def test_server_names_itself_and_describes_every_tool(
         FrozenOrderedDict((tool.name, tool.description) for tool in listed)
         == DESCRIPTIONS
     )
+
+
+def test_retry_reports_the_build_failure_without_claiming(
+    mcp_callers: FakeCallers,
+) -> None:
+    failure = EnvironmentFailed(
+        command=FrozenList(), reason=PreparationFailure.INVALID_INSTALLATION
+    )
+    application = FakeApplication(unverified=failure)
+    tools = _tools(application, mcp_callers, fallback=NAMED_A)
+    response = _answered(tools.retry_index())
+    assert response.get("error") == str(failure)
+    assert application.log.calls == FrozenList((call("retry_index"),))
 
 
 def test_tools_without_an_agent_refuse(mcp_callers: FakeCallers) -> None:

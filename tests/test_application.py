@@ -29,7 +29,7 @@ from librarian.core.indexers import (
     FailedBuild,
     IndexPlan,
 )
-from librarian.core.keys import GraphChanged, IndexerMissing
+from librarian.core.keys import GraphChanged, IndexerMissing, NoIndex
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -331,6 +331,31 @@ def test_an_unavailable_index_cannot_grant_a_claim() -> None:
     assert not found.graph.views.calls
     assert not index.log.calls
     assert not found.held(AGENT_A)
+
+
+def test_a_claim_can_retry_a_failed_index_on_the_same_checkout(
+    repo: Path,
+) -> None:
+    first = program.InProcessLaunch(
+        indexer=RecordedIndex(data=b"\xff"), commands=INDEX
+    ).wired(program.librarian_at(repo))
+    assert isinstance(first.retry_index(), NoIndex)
+    assert not program.claim(first, "a", Aspect.BODY, TOTAL).ok
+    assert not first.held(AGENT_A)
+    data = index(doc(P))
+    working = replace(first, indexer=RecordedIndex(data=data))
+    assert not program.claim(working, "a", Aspect.BODY, TOTAL).ok
+    recovered = working.retry_index()
+    assert isinstance(recovered, IndexPlan)
+    assert not working.held(AGENT_A)
+    granted = program.claim(working, "a", Aspect.BODY, TOTAL)
+    assert granted.ok
+    assert working.held(AGENT_A) == granted.granted
+    assert first.retry_index() == recovered
+    other = program.claim(first, "b", Aspect.BODY, TOTAL)
+    assert other.conflicts
+    assert not other.error
+    assert not first.held(AGENT_B)
 
 
 def test_an_edit_the_writer_holds_claims_nothing_more() -> None:

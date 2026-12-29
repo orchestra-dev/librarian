@@ -378,6 +378,10 @@ class FakeApplication(_FakeCommands):
         self._called("build_index")
         return self.plan
 
+    def retry_index(self) -> IndexPlan | EnvironmentFailed:
+        self._called("retry_index")
+        return self.unverified or self.plan
+
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
         self._called("claim", agent, request)
         return self.claimed
