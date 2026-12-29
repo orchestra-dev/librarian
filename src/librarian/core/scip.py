@@ -53,6 +53,7 @@ from librarian.core.implicit import (
     implicit_facts,
 )
 from librarian.core.languages import Grammar, parser_for, spec_for
+from librarian.core.names import macro_sites
 from librarian.core.symbols import (
     Alias,
     Declaration,
@@ -234,6 +235,7 @@ class Snapshot:
     symbols: FrozenList[Symbol]
     imports: FrozenList[int]
     module_names: FrozenList[TypeRef]
+    macro_sites: FrozenList[Position]
     implicit: FrozenList[ImplicitCall]
     dispatch: Dispatch
     bodies: FrozenList[Span]
@@ -363,6 +365,13 @@ class Target:
     @property
     def reference(self) -> EdgeKind:
         return self.kind if self.owner is Ownership.EXACT else EdgeKind.MEMBER
+
+    @property
+    def named_definition(self) -> bool:
+        return (
+            self.owner is Ownership.EXACT
+            and self.category is not SymbolKind.TOPLEVEL
+        )
 
 
 @final
@@ -592,6 +601,7 @@ def _snapshot(
         symbols=symbols,
         imports=FrozenList(import_lines(parsed)),
         module_names=facts.module_names,
+        macro_sites=macro_sites(parsed),
         implicit=facts.calls,
         dispatch=facts.dispatch,
         bodies=FrozenList(body_spans(parsed)),
@@ -932,10 +942,12 @@ def _references(
     container: Container,
 ) -> OrderedSequence[Occurrence]:
     imports = FrozenOrderedSet(container.snapshot.imports)
+    macros = FrozenOrderedSet(container.snapshot.macro_sites)
     return FrozenList(
         found
         for found in doc.occurrences
         if _is_reference(found, imports=imports)
+        and not (found.start in macros and found.symbol.endswith(METHOD_SUFFIX))
     )
 
 

@@ -32,11 +32,9 @@ from librarian.core.resolution import (
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
-    Ownership,
     ScipPath,
     resolved_edges,
 )
-from librarian.core.symbols import SymbolKind
 from librarian.core.tree import DEPENDENCIES, SEPARATOR, Language, language_of
 from librarian.shell.history_objects import Object, restored
 lazy from librarian.core.edges import Edge
@@ -470,8 +468,7 @@ def _exact_declarations(bindings: Bindings) -> Iterator[SymbolId]:
     return (
         target.id
         for target in bindings.defined.values()
-        if target.owner is Ownership.EXACT
-        and target.category is not SymbolKind.TOPLEVEL
+        if target.named_definition and not target.id.rust_macro
     )
 
 

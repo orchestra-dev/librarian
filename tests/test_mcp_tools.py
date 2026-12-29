@@ -13,7 +13,7 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.diff import BodyChanged
-from librarian.core.edges import EdgeKind
+from librarian.core.edges import Edge, EdgeKind
 from librarian.core.graph import Impact
 from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
 from librarian.core.holds import Aspect, HoldId, Stated
@@ -41,6 +41,7 @@ from librarian.shell.interfaces.mcp import (
     OutsideRepository,
     Tools,
     build_server,
+    edge_views,
     impact_view,
 )
 from tests.calls import call
@@ -312,6 +313,25 @@ def test_symbols_are_listed_for_the_relative_path(
         call("relative", PurePath("/repo/billing.py")),
         call("symbols", "billing.py"),
     ))
+
+
+def test_an_enclosing_scip_member_is_not_an_exact_target() -> None:
+    caller = symbol("lib.rs::caller")
+    generated = Edge(
+        src=caller,
+        dst=symbol("lib.rs::<toplevel>"),
+        kind=EdgeKind.MEMBER,
+        path=caller.path,
+    )
+    macro = Edge(
+        src=caller,
+        dst=symbol("lib.rs::plus!"),
+        kind=EdgeKind.CALL,
+        path=caller.path,
+    )
+    enclosing, direct = edge_views((generated, macro))
+    assert enclosing.get("exact") is False
+    assert direct.get("exact") is True
 
 
 def test_edge_kinds_pass_to_the_graph(mcp_callers: FakeCallers) -> None:

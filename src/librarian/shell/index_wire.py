@@ -32,7 +32,7 @@ from librarian.core.scip import (
     Snapshot,
     SnapshotRef,
 )
-from librarian.core.symbols import NO_DIGEST, Span
+from librarian.core.symbols import NO_DIGEST, Position, Span
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.wire import (
     WireClass,
@@ -167,6 +167,7 @@ def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
 class _Sites:
     imports: FrozenList[int]
     module_names: FrozenList[TypeRef]
+    macro_sites: FrozenList[Position]
     implicit: FrozenList[ImplicitCall]
     dispatch: WireDispatch
     bodies: FrozenList[Span]
@@ -201,6 +202,7 @@ class WireSnapshot:
             symbols=FrozenList(self.definitions()),
             imports=sites.imports,
             module_names=sites.module_names,
+            macro_sites=sites.macro_sites,
             implicit=sites.implicit,
             dispatch=sites.dispatch.dispatch,
             bodies=sites.bodies,
@@ -220,6 +222,7 @@ def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
     sites = _Sites(
         imports=snapshot.imports,
         module_names=snapshot.module_names,
+        macro_sites=snapshot.macro_sites,
         implicit=snapshot.implicit,
         dispatch=wire_dispatch(snapshot.dispatch),
         bodies=snapshot.bodies,

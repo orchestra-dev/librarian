@@ -113,6 +113,7 @@ from tests.indexer import fixture_environment
 from tests.recorded import present, stored
 from tests.scip_fixtures import (
     RUST_RUN,
+    OccurrenceRole,
     Range,
     billing_index,
     doc,
@@ -1297,6 +1298,50 @@ def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:
         assert not server.held(AGENT_B)
 
 
+def test_rust_macro_release_keeps_the_body_until_the_last_definition(
+    tmp_path: Path,
+) -> None:
+    server = _queued(tmp_path)
+    write_file(
+        tmp_path,
+        LIB,
+        """\
+mod local {
+    macro_rules! one { () => { 1 }; }
+    macro_rules! two { () => { 2 }; }
+}
+""",
+    )
+    one = symbol("lib.rs::local.one!")
+    two = symbol("lib.rs::local.two!")
+    scope = symbol("lib.rs::local")
+    with _index_files(server).store.monitor.recording():
+        result = program.claim(server, "a", Aspect.SIGNATURE, one, two)
+        assert result.granted
+        assert server.release(AGENT_A, symbols=(scope,)) == 0
+        assert server.release(AGENT_A, symbols=(one,)) == 1
+        assert program.claim(server, "b", Aspect.BODY, scope).conflicts
+        assert server.release(AGENT_A, symbols=(two,)) == 1
+        assert not server.held(AGENT_A)
+        assert program.claim(server, "b", Aspect.BODY, scope).granted
+
+
+def test_rust_macro_holds_survive_release_of_an_independent_body_hold(
+    tmp_path: Path,
+) -> None:
+    server = _queued(tmp_path)
+    write_file(tmp_path, LIB, "macro_rules! one { () => { 1 }; }\n")
+    scope = symbol("lib.rs::<toplevel>")
+    name = symbol("lib.rs::one!")
+    with _index_files(server).store.monitor.recording():
+        assert program.claim(server, "a", Aspect.BODY, scope).granted
+        assert program.claim(server, "a", Aspect.SIGNATURE, name).granted
+        assert server.release(AGENT_A, symbols=(scope,)) == 1
+        assert program.claim(server, "b", Aspect.BODY, scope).conflicts
+        assert server.release(AGENT_A, symbols=(name,)) == 1
+        assert not server.held(AGENT_A)
+
+
 def test_a_stale_graph_never_authorizes_a_pending_hold(tmp_path: Path) -> None:
     server = _queued(tmp_path)
     assert isinstance(server.prepare_claim_graph(), PreparedGraph)
@@ -1353,6 +1398,67 @@ def test_uncovered_rust_calls_still_protect_both_claim_directions(
     assert not precise.warning
     assert program.claim(server, "a", Aspect.BODY, spare).conflicts
     assert not server.held(AGENT_A)
+
+
+def _macro_worker(tmp_path: Path) -> Librarian:
+    namespace = "rust-analyzer cargo sample 0.1.0 "
+    macro = namespace + "run!"
+    sample = doc(
+        LIB,
+        RUST_RUN,
+        occ(
+            macro,
+            Range(line=1, start=13, end=16),
+            role=OccurrenceRole.DEFINITION,
+        ),
+        occ(
+            namespace + "active().",
+            Range(line=3, start=7, end=13),
+            role=OccurrenceRole.DEFINITION,
+        ),
+        occ(macro, Range(line=3, start=27, end=32)),
+        occ(namespace + "run().", Range(line=5, start=26, end=29)),
+    )
+    worker = _queued_worker(tmp_path, observed=CallLog(), data=index(sample))
+    write_file(
+        tmp_path,
+        LIB,
+        QUEUED
+        + """\
+macro_rules! run { () => { 2 }; }
+use run as alias;
+pub fn active() -> usize { alias!() }
+#[cfg(any())]
+pub fn spare() -> usize { run!() }
+""",
+    )
+    assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
+    return worker
+
+
+def test_rust_macro_targets_protect_aliases_without_certifying_expansion(
+    tmp_path: Path,
+) -> None:
+    worker = _macro_worker(tmp_path)
+    name = symbol("lib.rs::run!")
+    active = symbol("lib.rs::active")
+    spare = symbol("lib.rs::spare")
+    (edge,) = worker.graph.edges_from(active)
+    assert edge.dst == name
+    assert edge.evidence is Evidence.SCIP
+    denied = program.claim(worker, "a", Aspect.SIGNATURE, name)
+    assert denied.error
+    assert "generated" in denied.error
+    server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    hold = program.claim(server, "a", Aspect.SIGNATURE, name)
+    assert hold.granted
+    assert hold.warning
+    assert "generated" in hold.warning
+    assert program.claim(server, "b", Aspect.BODY, active).conflicts
+    assert program.claim(server, "b", Aspect.BODY, spare).conflicts
+    assert server.release(AGENT_A) == 1
+    assert program.claim(server, "a", Aspect.SIGNATURE, TARGET).granted
+    assert program.claim(server, "b", Aspect.BODY, spare).granted
 
 
 def test_a_rust_diagnostic_preserves_positive_alias_conflicts(

@@ -6,7 +6,14 @@ from std.record import record
 from tree_sitter import Node
 
 from librarian.core.grouping import group
-from librarian.core.languages import LanguageSpec, preorder, text
+from librarian.core.languages import (
+    RUST,
+    LanguageSpec,
+    preorder,
+    rust_macro_invocations,
+    text,
+)
+from librarian.core.symbols import Position, start_of
 lazy from librarian.core.symbols import ParsedSource, SymbolId
 
 CONTENTS: Final = FrozenOrderedSet(("string_content", "string_fragment"))
@@ -45,7 +52,19 @@ def callee(call: Node, *, spec: LanguageSpec) -> Node | None:
 
 def callee_name(call: Node, *, spec: LanguageSpec) -> str | None:
     found = callee(call, spec=spec)
-    return text(found) if found is not None else None
+    return spec.symbol_name(found, owner=call) if found is not None else None
+
+
+def macro_sites(source: ParsedSource | None) -> FrozenList[Position]:
+    if source is None or source.spec is not RUST:
+        return FrozenList()
+    return FrozenList(
+        sorted(
+            start_of(name)
+            for call in rust_macro_invocations(source.root)
+            if (name := callee(call, spec=RUST)) is not None
+        )
+    )
 
 
 type Owned = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]

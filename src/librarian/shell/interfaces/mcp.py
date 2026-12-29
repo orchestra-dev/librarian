@@ -70,11 +70,11 @@ lazy from librarian.shell.interfaces.project.transport import Server
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. A pending reply grants nothing. Keep the server open and work on independent tasks. Check index_status and repeat claim when activity clears. A grant expires at expires_at in Unix seconds. Use renew every few minutes while working. A warning means the hold relies on source names. MCP can use these after a first build fails. Some repositories also allow this during the first Rust build or when a current Rust index lacks a requested definition. Keep the server open for indexing. Name matching can miss aliases and flag unrelated symbols. Declare extra reads explicitly. Inspect compiler failures with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. A Rust macro signature (for example "src/lib.rs::m!") also reserves the body of its enclosing scope. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. A pending reply grants nothing. Keep the server open and work on independent tasks. Check index_status and repeat claim when activity clears. A grant expires at expires_at in Unix seconds. Use renew every few minutes while working. A warning means the hold relies on source names. MCP can use these after a first build fails. Some repositories also allow this during the first Rust build or when a current Rust index lacks a requested definition. Keep the server open for indexing. Name matching can miss aliases and flag unrelated symbols. Declare extra reads explicitly. Inspect compiler failures with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
 INDEX_STATUS: Final = "Inspect the active compiler stage for a claim or background refresh, its start time in Unix seconds, the last recorded generation and any indexing failure. This does not run a build, establish freshness or take a hold."
 RETRY_INDEX: Final = "After fixing a compiler indexing failure, retry the remembered build once in this checkout. This can run project code. It takes no holds. Submit the claim again to check dependencies and conflicts."
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
-RELEASE: Final = "Release your holds on the given symbols, or all of them when you finish. Zero means no active hold matched. Check my_holds if you expected a match."
+RELEASE: Final = "Release your holds on the given symbols, or all of them when you finish. A Rust macro group keeps its enclosing body until you release the last macro in that claim. Zero means no active hold changed. Check my_holds if you expected a match."
 WHO_OWNS: Final = "Which holds write or read a symbol, or any symbol in a file, by whom and why. Pass a symbol id (path/to/file.py::Class.method) or a file path (path/to/file.py)."
 OWNED_FORM: Final = "expected a file path such as 'src/pkg/mod.py' or a symbol id such as 'src/pkg/mod.py::Class.method'"
 MY_HOLDS: Final = "Everything you currently hold."
@@ -82,8 +82,8 @@ NOTICES: Final = (
     "Changes by other agents to code your holds read. Check before finishing."
 )
 SYMBOLS: Final = "List the symbols in a file with their ids, kinds and line ranges. Pass a repository-relative or absolute file name."
-DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. The exact flag marks SCIP edges. Name matches and fixture links are inexact. The compiler can omit inactive code."
-DEPENDENCIES: Final = "List direct dependencies. The exact flag marks SCIP edges. An empty list can mean the compiler omitted this code."
+DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. Exact links resolve to a specific compiler target. Name matches, enclosing members and fixture links are inexact. The compiler can omit inactive and generated code."
+DEPENDENCIES: Final = "List direct dependencies. Exact links resolve to a specific compiler target. The compiler can omit inactive and generated code, even when the list is empty."
 IMPACT: Final = "Follow symbol references back to dependents, confirmed tests and test candidates. The collection report describes the saved pytest invocation. Check keys also account for inputs such as data and configuration."
 PREVIEW: Final = "Show which symbols changed against HEAD and need a hold. Pass a repository-relative or absolute file name."
 
@@ -222,7 +222,8 @@ def edge_views(edges: Iterable[Edge]) -> ToolItems[EdgeView]:
             src=str(edge.src),
             dst=str(edge.dst),
             kind=edge.kind.value,
-            exact=edge.evidence is Evidence.SCIP,
+            exact=edge.evidence is Evidence.SCIP
+            and edge.kind.identifies_target,
         )
         for edge in edges
     )

@@ -10,7 +10,7 @@ import tree_sitter_rust
 import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-from tree_sitter import Language, Node, Parser, Tree
+from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 lazy from std.collections import OrderedSet
 lazy from tree_sitter import TreeCursor
 
@@ -61,6 +61,10 @@ class LanguageSpec:
     body_field: str = "body"
     name_field: str = "name"
     value_field: str = "value"
+    name_suffixes: FrozenOrderedDict[str, str] = NO_FIELDS
+
+    def symbol_name(self, node: Node, *, owner: Node) -> str:
+        return text(node) + self.name_suffixes.get(owner.type, "")
 
 
 PYTHON: Final = LanguageSpec(
@@ -157,11 +161,17 @@ RUST: Final = LanguageSpec(
         "enum_item",
         "union_item",
         "type_item",
+        "macro_definition",
+    )),
+    name_suffixes=FrozenOrderedDict((
+        ("macro_definition", "!"),
+        ("macro_invocation", "!"),
     )),
     leading_types=FrozenOrderedSet(("attribute_item",)),
     call_fields=FrozenOrderedDict((
         ("call_expression", "function"),
         ("struct_expression", "name"),
+        ("macro_invocation", "macro"),
     )),
     member_fields=FrozenOrderedDict((
         ("field_expression", "field"),
@@ -207,6 +217,17 @@ def parser_for(grammar: Grammar) -> Parser:
         case _:
             assert_never(grammar)
     return Parser(Language(language))
+
+
+@cache
+def _macro_invocations() -> Query:
+    rust = Language(tree_sitter_rust.language())
+    return Query(rust, "(macro_invocation) @call")
+
+
+def rust_macro_invocations(root: Node) -> Iterator[Node]:
+    captures = QueryCursor(_macro_invocations()).captures(root)
+    yield from captures.get("call", ())
 
 
 type Parsers = Callable[[Grammar], Parser]

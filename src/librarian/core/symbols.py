@@ -23,6 +23,7 @@ from librarian.core.digests import Digest
 from librarian.core.grouping import group
 from librarian.core.languages import (
     PYTHON,
+    RUST,
     LanguageSpec,
     Naming,
     Parsers,
@@ -31,7 +32,13 @@ from librarian.core.languages import (
     spec_for,
     text,
 )
-from librarian.core.tree import InvalidPath, RepoPath, parse_path
+from librarian.core.tree import (
+    InvalidPath,
+    Language,
+    RepoPath,
+    language_of,
+    parse_path,
+)
 
 Name = NewType("Name", str)
 
@@ -150,6 +157,12 @@ class SymbolId:
     @property
     def name(self) -> Name:
         return self.qualname.name
+
+    @property
+    def rust_macro(self) -> bool:
+        return (
+            self.name.endswith("!") and language_of(self.path) is Language.RUST
+        )
 
     def encloses(self, inner: SymbolId) -> bool:
         return self.path == inner.path and self.qualname.encloses(
@@ -948,6 +961,29 @@ def _runs(
     ), FrozenList(children[next(reversed(ends), 0) :])
 
 
+def _rust_item(run: Run, *, source: bytes) -> bytes:
+    node = run.node
+    if node.type == "macro_definition":
+        first = next(iter(run.lead), node)
+        return source[first.start_byte : node.end_byte]
+    if name := node.child_by_field_name(RUST.name_field):
+        return _bytes(name, source=source)
+    return node.type.encode()
+
+
+def _textual_scope(
+    runs: OrderedSequence[Run],
+    *,
+    spec: LanguageSpec,
+    source: bytes,
+) -> Iterator[bytes]:
+    if spec is not RUST or not any(
+        run.node.type == "macro_definition" for run in runs
+    ):
+        return
+    yield from (_rust_item(run, source=source) for run in runs)
+
+
 def _scope(
     scope: Scope,
     *,
@@ -967,6 +1003,7 @@ def _scope(
         loose=FrozenList((
             *chain.from_iterable(part.loose for part in found),
             *(_bytes(node, source=source) for node in trailing),
+            *_textual_scope(runs, spec=spec, source=source),
         )),
     )
 
@@ -1164,6 +1201,8 @@ def _declared(
 
 
 def _signature(declaring: Declaring, *, end: int) -> Digest:
+    if declaring.id.rust_macro:
+        return _hash(declaring.source[declaring.start.start_byte : end])
     return _hash(
         _normalized(
             declaring.syntax.node,
@@ -1390,12 +1429,14 @@ def _named(
     spec: LanguageSpec,
     name_node: Node | None,
 ) -> DeclarationSyntax | None:
-    names = _custom_names(definition, spec=spec) or (
-        (text(name_node), text(name_node)) if name_node is not None else None
-    )
-    if names is None:
+    names = _custom_names(definition, spec=spec)
+    if names is not None:
+        name, child_prefix = names
+    elif name_node is None:
         return None
-    name, child_prefix = names
+    else:
+        name = spec.symbol_name(name_node, owner=definition)
+        child_prefix = name
     return DeclarationSyntax(
         name=Name(name),
         child_prefix=Name(child_prefix),
