@@ -153,6 +153,41 @@ def test_a_module_hold_includes_definitions_and_their_named_uses(
     assert direct.uses.get(TEST) == FrozenOrderedSet(graph.edges_from(TEST))
 
 
+def test_only_sources_outside_compiler_coverage_use_names(
+    tmp_path: Path,
+) -> None:
+    billing = billing_files()
+    graph = _indexed(tmp_path, billing)
+    added = FrozenOrderedDict((
+        ("later.py", b"def later():\n    return total([])\n"),
+        ("lib.rs", b"fn render() { total(); }\n"),
+    ))
+    original = repo_sources(billing)
+    files = FrozenOrderedDict.of(original) | added
+    _ = stored(graph, files)
+    later = symbol("later.py::later")
+    render = symbol("lib.rs::render")
+    sources = EditSources(
+        symbols=FrozenOrderedSet((later, render)),
+        modules=FrozenOrderedSet(),
+    )
+    direct = graph.direct_uses(sources)
+    assert not graph.edges_from(later)
+    assert later not in direct.uses
+    expected = Edge(
+        src=render,
+        dst=TOTAL,
+        kind=EdgeKind.CALL,
+        path=render.path,
+        evidence=Evidence.NAME,
+    )
+    assert expected in graph.edges_to(TOTAL)
+    edges = graph.symbol_edges()
+    assert expected in edges
+    assert expected in entry(direct.uses, render)
+    assert not any(edge.src == later for edge in edges)
+
+
 def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     tmp_path: Path,
 ) -> None:
