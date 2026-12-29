@@ -1,6 +1,7 @@
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
+import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import Err, raised
 
@@ -67,6 +68,31 @@ def test_the_projected_process_sees_only_supplied_files_and_configuration(
         str(staging / "project"),
     )
     assert process.arguments.count("--bind") == 1
+
+
+def test_a_projected_command_refuses_an_existing_or_redirected_view(
+    tmp_path: Path,
+) -> None:
+    group = projections.both(tmp_path)
+    first, second = group.commands.values()
+    args = FrozenList(("index",))
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    controls = _controls()
+    _ = next(first.processes(args, staging=staging, configuration=controls))
+    with pytest.raises(FileExistsError):
+        _ = next(
+            second.processes(args, staging=staging, configuration=controls)
+        )
+    original = staging / "project"
+    assert not (original / "app.ts").exists()
+    saved = original.rename(tmp_path / "saved")
+    original.symlink_to(saved, target_is_directory=True)
+    with pytest.raises(FileExistsError):
+        _ = next(
+            second.processes(args, staging=staging, configuration=controls)
+        )
+    assert not (saved / "app.ts").exists()
 
 
 def test_a_runtime_probe_precedes_indexing_in_the_same_view(

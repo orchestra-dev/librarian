@@ -1,15 +1,16 @@
 from dataclasses import replace
-from pathlib import Path
+from errno import EIO
+from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
 from typing import final
 lazy from collections.abc import Iterator
 
-from std import effect
+from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import ensured_directory, write
 from std.record import record
 from std.result import Ok, catching, raised
-lazy from std.collections import OrderedMapping, OrderedSet
+lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
+lazy from std.effect import Effect
 
 from librarian.core.indexers import index_setting, indexed
 from librarian.shell.file_reads import FILE_LSTAT, read_all, tree_modes
@@ -23,6 +24,45 @@ lazy from librarian.core.indexers import BuildSources
 class _Tree:
     directories: FrozenList[str]
     contents: FrozenOrderedDict[str, bytes]
+
+
+def _stage_inputs(
+    root: Path,
+    *,
+    directories: OrderedSequence[str],
+    contents: OrderedMapping[str, bytes],
+) -> Effect[None, OSError]:
+    create = Path.mkdir
+    write = Path.write_bytes
+
+    def place() -> None:
+        for entry in (*directories, *contents):
+            path = PurePosixPath(entry)
+            if path.is_absolute() or ".." in path.parts:
+                raise OSError(entry)
+        create(root)
+        for folder in directories:
+            create(root / folder)
+        for name, data in contents.items():
+            target = root / name
+            if write(target, data) != len(data):
+                raise OSError(EIO, "short compiler input write", target)
+
+    return blocking.call(place, catching=OSError)
+
+
+def stage_dependency(
+    root: Path,
+    *,
+    sources: OrderedMapping[str, bytes],
+) -> Effect[None, OSError]:
+    parents = FrozenOrderedSet(
+        str(parent)
+        for name in sources
+        for parent in PurePosixPath(name).parents[:-1]
+    )
+    directories = FrozenList(sorted(parents))
+    return _stage_inputs(root, directories=directories, contents=sources)
 
 
 @catching(OSError)
@@ -69,13 +109,16 @@ class ProjectInputs:
             if name in sources or name in self.captured.settings
         )
 
-    @effect.catching(OSError)
-    async def place(self, root: Path, *, sources: OrderedSet[str]) -> None:
-        raised(await (root >> ensured_directory))
-        for folder in self.tree.directories:
-            raised(await ((root / folder) >> ensured_directory))
-        for name, contents in self.visible(sources):
-            raised(await (contents >> write(bytes) >> (root / name)))
+    def place(
+        self,
+        root: Path,
+        *,
+        sources: OrderedSet[str],
+    ) -> Effect[None, OSError]:
+        contents = FrozenOrderedDict(self.visible(sources))
+        return _stage_inputs(
+            root, directories=self.tree.directories, contents=contents
+        )
 
 
 def read_project(

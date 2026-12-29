@@ -15,7 +15,7 @@ from librarian.core.resync import IndexPolicy
 from tests import tracked_trees
 from tests.calls import CallLog, call
 from tests.commands import Invocation
-from tests.support import init, write_file
+from tests.support import init, stage, write_file
 from tests.tracked_trees import (
     TRACKED,
     UV_SYNC,
@@ -46,6 +46,26 @@ def test_a_sync_copies_only_the_tracked_files(tmp_path: Path) -> None:
     assert (tree.root / "link.py").readlink() == Path("a.py")
     assert (tree.root / "run.sh").stat().st_mode & 0o777 == 0o755
     assert (tree.root / "a.py").stat().st_mode & 0o777 == 0o644
+
+
+def test_a_batch_replaces_a_stale_staging_link_before_copying_siblings(
+    tmp_path: Path,
+) -> None:
+    root = tracked_trees.repo(tmp_path)
+    tree = tracked_trees.tree(root)
+    _ = tracked_trees.synced(tree)
+    staging = tree.path / "staging"
+    saved = tree.root / "a.py"
+    staging.symlink_to(saved)
+    write_file(root, "pkg/deep/a.py", "A = 2\n")
+    write_file(root, "pkg/deep/b.py", "B = 3\n")
+    stage(root, "pkg/deep/a.py", "pkg/deep/b.py")
+    assert tracked_trees.synced(tree).copied == 2
+    assert not staging.is_symlink()
+    assert not staging.exists()
+    assert saved.read_text() == "A = 1\n"
+    assert (tree.root / "pkg/deep/a.py").read_text() == "A = 2\n"
+    assert (tree.root / "pkg/deep/b.py").read_text() == "B = 3\n"
 
 
 def test_a_sync_after_one_edit_copies_that_file_alone(tmp_path: Path) -> None:
