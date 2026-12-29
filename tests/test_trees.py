@@ -1,6 +1,8 @@
 from dataclasses import replace
+from os import utime
 from pathlib import Path, PurePosixPath
 
+import pytest
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
 
@@ -169,6 +171,86 @@ def test_indexing_checks_directories_link_targets_and_modes(
     with tree.indexing(policy=IndexPolicy.LOCAL) as prepare:
         _ = prepare()
         assert link.readlink() == Path("a.py")
+
+
+def test_a_rust_claim_keeps_the_verified_editable_package_and_drops_build_output(
+    tmp_path: Path,
+) -> None:
+    root = tracked_trees.repo(tmp_path)
+    write_file(root, "tools/pyproject.toml", "[project]\n")
+    write_file(root, "src/lib.rs", "fn first() {}\n")
+    stage(root, "tools/pyproject.toml", "src/lib.rs")
+    tree = tracked_trees.tree(root)
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == TreeSync(root=tree.root, copied=7, removed=0)
+    config = tree.root / "tools/pyproject.toml"
+    before = config.stat()
+    write_file(tree.root, "target/debug/build/generated.rs", "")
+    write_file(root, "src/lib.rs", "fn second() {}\n")
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == TreeSync(root=tree.root, copied=1, removed=0)
+        assert not (tree.root / "target").exists()
+        assert (tree.root / "src/lib.rs").read_text() == "fn second() {}\n"
+        assert config.stat().st_ino == before.st_ino
+        assert config.stat().st_mtime_ns == before.st_mtime_ns
+
+
+def test_a_claim_rebuilds_a_changed_projection_with_its_original_timestamp(
+    tmp_path: Path,
+) -> None:
+    tree = tracked_trees.tree(tracked_trees.repo(tmp_path))
+    initial = tracked_trees.synced(tree)
+    config = tree.root / "a.py"
+    before = config.stat()
+    _ = config.write_text("A = 9\n")
+    utime(config, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == initial
+        assert config.read_text() == "A = 1\n"
+
+
+def test_a_claim_keeps_tracked_target_files_and_rejects_extra_inputs(
+    tmp_path: Path,
+) -> None:
+    root = tracked_trees.repo(tmp_path)
+    write_file(root, "target/source.rs", "fn kept() {}\n")
+    stage(root, "target/source.rs")
+    tree = tracked_trees.tree(root)
+    initial = tracked_trees.synced(tree)
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == TreeSync(root=tree.root, copied=0, removed=0)
+    write_file(tree.root, "target/unknown.rs", "")
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == initial
+        assert (tree.root / "target/source.rs").read_text() == "fn kept() {}\n"
+        assert not (tree.root / "target/unknown.rs").exists()
+
+
+def test_a_claim_never_clears_output_through_redirected_directories(
+    tmp_path: Path,
+) -> None:
+    tree = tracked_trees.tree(tracked_trees.repo(tmp_path))
+    initial = tracked_trees.synced(tree)
+    outside = tmp_path / "outside"
+    write_file(outside, "target/kept.rs", "fn kept() {}\n")
+    (tree.root / "target").symlink_to(outside / "target")
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == initial
+        assert not (tree.root / "target").is_symlink()
+    _ = tree.root.rename(tree.path / "saved")
+    tree.root.symlink_to(outside)
+    with tree.indexing(policy=IndexPolicy.CLAIM) as prepare:
+        assert prepare() == initial
+        assert not tree.root.is_symlink()
+    _ = tree.path.rename(tree.path.with_name("original"))
+    tree.path.symlink_to(outside)
+    with (
+        pytest.raises(PermissionError),
+        tree.indexing(policy=IndexPolicy.CLAIM) as prepare,
+    ):
+        _ = prepare()
+    assert (outside / "target/kept.rs").read_text() == "fn kept() {}\n"
+    assert not (outside / "tree.lock").exists()
 
 
 def test_a_tree_without_an_environment_resolves_no_interpreter(
