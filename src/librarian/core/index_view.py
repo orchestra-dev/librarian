@@ -32,6 +32,7 @@ class IndexStage(Enum):
     INPUTS = "input revalidation"
     PARSER = "parser revalidation"
     PUBLICATION = "index publication"
+    WORKER = "compiler graph preparation"
 
 
 @final
@@ -50,6 +51,12 @@ class IndexFailure:
         if self.status < 0:
             return f"{message} (signal {-self.status})"
         return f"{message} (exit status {self.status})"
+
+
+@final
+@record
+class PreparedGraph:
+    stamp: str
 
 
 @final

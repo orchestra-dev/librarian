@@ -73,7 +73,7 @@ lazy from librarian.shell.application import IndexResult, WorkspaceRead
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. Inspect a pending compiler build with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. If a first index fails, a source-only claim carries a warning. Name matching can miss aliases and flag unrelated symbols. Declare extra reads explicitly. Inspect compiler failures with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
 INDEX_STATUS: Final = "Inspect the active compiler stage for a claim or background refresh, its start time in Unix seconds, the last recorded generation and any indexing failure. This does not run a build, establish freshness or take a hold."
 RETRY_INDEX: Final = "After fixing a compiler indexing failure, retry the remembered build once in this checkout. This can run project code. It takes no holds. Submit the claim again to check dependencies and conflicts."
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
@@ -111,6 +111,7 @@ class HoldView(TypedDict, closed=True):
     intent: WireIntent
     base: str | None
     expires_at: float
+    warning: str | None
 
 
 class ClaimView(TypedDict, closed=True):
@@ -120,6 +121,7 @@ class ClaimView(TypedDict, closed=True):
     error: str | None
     tests: FrozenList[str]
     unlinked: str | None
+    warning: str | None
 
 
 class Refused(TypedDict, closed=True):
@@ -188,6 +190,7 @@ def hold_views(holds: Iterable[Held]) -> ToolItems[HoldView]:
             intent=wire_intent(held.terms.intent),
             base=held.base,
             expires_at=held.expires_at,
+            warning=held.warning,
         )
         for held in holds
     )
@@ -199,6 +202,7 @@ def claim_view(result: ClaimResult) -> ClaimView:
         granted=hold_views(result.granted),
         conflicts=FrozenList(map(describe, result.conflicts)),
         error=result.error,
+        warning=result.warning,
         tests=FrozenList(map(str, result.tests)),
         unlinked=f"{result.unlinked}; holds see no package edges"
         if result.unlinked is not None
@@ -292,6 +296,8 @@ class Coordination(Protocol):
 
 class Application(Coordination, Protocol):
     def index_status(self) -> IndexStatus: ...
+
+    def build_index(self) -> IndexResult: ...
 
     def retry_index(self) -> IndexResult: ...
 
