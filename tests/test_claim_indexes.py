@@ -17,6 +17,10 @@ from librarian.core.scip import (
     IndexRevision,
     Snapshot,
 )
+from librarian.shell.infrastructure.index.proofs import (
+    PROOF_SUFFIX,
+    CommandStore,
+)
 from librarian.shell.infrastructure.index.runtime import (
     Controls,
     ProjectedIndex,
@@ -111,6 +115,23 @@ def _product(
     )
 
 
+def _store(directory: Path) -> CommandStore:
+    store = CommandStore.at(directory)
+    assert store is not None
+    return store
+
+
+def _published(view: ProjectedIndex) -> CommandProofs:
+    proofs = CommandProofs.published(
+        GENERATION,
+        product=_product(view),
+        selection=view.inputs.selection,
+        inputs=_proofs(view),
+    )
+    assert proofs is not None
+    return proofs
+
+
 def test_rust_edits_keep_only_the_two_isolated_index_commands(
     tmp_path: Path,
 ) -> None:
@@ -118,35 +139,92 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
     taken = _project(runtime.root)
     first = _view(runtime, taken)
     product = _product(first)
-    original = _proofs(first)
-    proofs = CommandProofs.published(
-        GENERATION,
-        product=product,
-        selection=first.inputs.selection,
-        inputs=original,
-    )
-    assert proofs is not None
+    _store(tmp_path).save(_published(first))
     rust = b"pub fn main() {}"
     _ = (runtime.root / "main.rs").write_bytes(rust)
     edited = replace(
         taken, sources=taken.sources | FrozenOrderedDict((("main.rs", rust),))
     )
     current = _proofs(_view(runtime, edited))
-    assert current == original
+    assert current == _proofs(first)
     reads = CallLog()
 
     def read(start: int, stop: int) -> bytes:
         reads.add("read", start, stop)
         return product.data[start:stop]
 
+    reopened = _store(tmp_path).load(GENERATION)
+    assert reopened is not None
     kept = FrozenOrderedDict(
-        proofs.matching(GENERATION, read=read, inputs=current)
+        reopened.matching(GENERATION, read=read, inputs=current)
     )
     assert reads.calls == (
         call("read", 0, len(PYTHON)),
         call("read", len(PYTHON), len(PYTHON) + len(SCRIPT)),
     )
     assert FrozenList(kept.values()) == (PYTHON, SCRIPT)
+
+
+def _local_proofs(tmp_path: Path) -> CommandProofs:
+    runtime = projections.fixture_runtime(tmp_path)
+    view = _view(runtime, _project(runtime.root))
+    return _published(view)
+
+
+def test_saved_commands_require_the_same_worktree_generation_and_implementation(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    assert store.load(GENERATION) is None
+    proofs = _local_proofs(tmp_path)
+    store.save(proofs)
+    original = tmp_path / f"{GENERATION}{PROOF_SUFFIX}"
+    data = original.read_bytes()
+    other = content_digest(b"a different analysis")
+    _ = (tmp_path / f"{other}{PROOF_SUFFIX}").write_bytes(data)
+    assert store.load(other) is None
+    checkout = tmp_path / "other"
+    checkout.mkdir()
+    _ = (checkout / original.name).write_bytes(data)
+    assert _store(checkout).load(GENERATION) is None
+    changed = replace(store, implementation=other)
+    assert changed.load(GENERATION) is None
+    changed.save(proofs)
+    assert store.load(GENERATION) == proofs
+
+
+def test_damaged_or_missing_command_evidence_requires_fresh_work(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    proofs = _local_proofs(tmp_path)
+    path = tmp_path / f"{GENERATION}{PROOF_SUFFIX}"
+    path.mkdir()
+    store.save(proofs)
+    assert store.load(GENERATION) is None
+    path.rmdir()
+    store.save(proofs)
+    data = path.read_bytes()
+    key = next(iter(proofs.regions))
+    altered = data.replace(key.encode(), content_digest(b"edit").encode())
+    assert altered != data
+    _ = path.write_bytes(altered)
+    assert store.load(GENERATION) is None
+    _ = path.write_bytes(b"{")
+    assert store.load(GENERATION) is None
+
+
+def test_links_cannot_supply_command_proofs(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.save(_local_proofs(tmp_path))
+    path = tmp_path / f"{GENERATION}{PROOF_SUFFIX}"
+    copy = tmp_path / "copy"
+    _ = path.rename(copy)
+    path.symlink_to(copy)
+    assert store.load(GENERATION) is None
+    path.unlink()
+    path.hardlink_to(copy)
+    assert store.load(GENERATION) is None
 
 
 def test_command_proofs_bind_the_generation_command_and_output(
