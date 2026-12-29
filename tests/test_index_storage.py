@@ -63,6 +63,7 @@ from librarian.shell.infrastructure.index.commands import (
     TsconfigFile,
     TsconfigOptions,
 )
+from librarian.shell.infrastructure.index.payload import InvalidAnalysisError
 from librarian.shell.infrastructure.index.runtime import Packages
 from librarian.shell.infrastructure.index.store import (
     RETAINED,
@@ -286,6 +287,43 @@ def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
         index_builds.shop_build(root, files=files, indexer=indexer) == original
     )
     assert len(indexer.log.calls) == RETAINED + REBUILT
+
+
+def test_a_warm_view_reads_its_own_generation_after_replacement(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    payload = billing_index()
+    _ = index_builds.publish(files, payload)
+    assert files.built() is not None
+    view = files.view()
+    path = index_builds.published(files)
+    replacement = tmp_path / "other.scip"
+    _ = replacement.write_bytes(TWO)
+    _ = replacement.replace(path)
+    assert files.built() is None
+    assert view.contents().edges
+
+
+def test_a_warm_view_refuses_damaged_bytes_on_first_use(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    _ = index_builds.publish(files, ONE)
+    assert files.built() is not None
+    view = files.view()
+    path = index_builds.published(files)
+    damaged = bytes(len(ONE))
+    _ = path.write_bytes(damaged)
+    with pytest.raises(InvalidAnalysisError):
+        _ = view.load()
+    assert files.built() is None
+    _ = path.write_bytes(ONE)
+    assert files.built() is not None
+    link = tmp_path / "saved.scip"
+    _ = path.rename(link)
+    path.symlink_to(link)
+    assert files.built() is None
 
 
 def _built(

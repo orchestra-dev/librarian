@@ -1,4 +1,5 @@
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Final
 
@@ -22,6 +23,7 @@ from librarian.shell.infrastructure.index.runtime import (
     claim_inputs,
 )
 from tests import projections
+from tests.calls import CallLog, call
 from tests.scip_fixtures import doc, index
 from tests.support import repo_path
 lazy from librarian.shell.infrastructure.index.runtime import NodeRuntime
@@ -30,6 +32,10 @@ GENERATION: Final = content_digest(b"one analysis")
 PYTHON: Final = index(doc("pkg/app.py"))
 SCRIPT: Final = index(doc("app.ts"))
 RUST: Final = index(doc("main.rs"))
+
+
+def _section(data: bytes, start: int, stop: int) -> bytes:
+    return data[start:stop]
 
 
 def _project(root: Path) -> BuildSources:
@@ -127,8 +133,18 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
     )
     current = _proofs(_view(runtime, edited))
     assert current == original
+    reads = CallLog()
+
+    def read(start: int, stop: int) -> bytes:
+        reads.add("read", start, stop)
+        return product.data[start:stop]
+
     kept = FrozenOrderedDict(
-        proofs.matching(GENERATION, data=product.data, inputs=current)
+        proofs.matching(GENERATION, read=read, inputs=current)
+    )
+    assert reads.calls == (
+        call("read", 0, len(PYTHON)),
+        call("read", len(PYTHON), len(PYTHON) + len(SCRIPT)),
     )
     assert FrozenList(kept.values()) == (PYTHON, SCRIPT)
 
@@ -148,17 +164,29 @@ def test_command_proofs_bind_the_generation_command_and_output(
     )
     assert proofs is not None
     other = content_digest(b"other")
-    assert not FrozenList(
-        proofs.matching(other, data=product.data, inputs=current)
-    )
+    reads = CallLog()
+    replaced = b"x" + product.data[1:]
+
+    def read(start: int, stop: int) -> bytes:
+        reads.add("read", start, stop)
+        return replaced[start:stop]
+
+    assert not FrozenList(proofs.matching(other, read=read, inputs=current))
     (python, one), (typescript, two) = current.items()
     swapped = FrozenOrderedDict(((python, two), (typescript, one)))
     assert not FrozenList(
-        proofs.matching(GENERATION, data=product.data, inputs=swapped)
+        proofs.matching(GENERATION, read=read, inputs=swapped)
     )
-    replaced = b"x" + product.data[1:]
-    found = proofs.matching(GENERATION, data=replaced, inputs=current)
+    assert not reads.calls
+    found = proofs.matching(GENERATION, read=read, inputs=current)
     assert FrozenList(data for _, data in found) == (SCRIPT,)
+
+    def unreadable(_start: int, _stop: int) -> None:
+        return None
+
+    assert not FrozenList(
+        proofs.matching(GENERATION, read=unreadable, inputs=current)
+    )
 
 
 def test_script_edit_invalidates_its_analyzer_and_common_inputs_invalidate_both(
@@ -200,7 +228,9 @@ def test_missing_duplicate_and_unexpected_documents_cannot_supply_a_command(
             inputs=inputs,
         )
         assert proofs is not None
-        found = proofs.matching(GENERATION, data=product.data, inputs=inputs)
+        found = proofs.matching(
+            GENERATION, read=partial(_section, product.data), inputs=inputs
+        )
         assert FrozenList(kept for _, kept in found) == (SCRIPT,)
     diagnosed = replace(
         product.meta, syntax_errors=FrozenList((repo_path("app.ts"),))
