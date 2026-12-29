@@ -6,9 +6,9 @@ lazy from collections.abc import Iterable
 
 from std.collections import FrozenList
 
-from librarian.core.hermetic import EnvironmentFailed
+from librarian.core.indexers import IndexPlan
 from librarian.shell.application import Discovery, Librarian
-lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.shell.application import IndexResult
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 OK: Final = 0
@@ -19,7 +19,7 @@ NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 
 class Application(Protocol):
-    def build_index(self) -> IndexPlan | EnvironmentFailed: ...
+    def build_index(self) -> IndexResult: ...
 
 
 class Opener(Protocol):
@@ -52,11 +52,11 @@ def _rebuild(
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
             match librarian.build_index():
-                case EnvironmentFailed() as failure:
+                case IndexPlan():
+                    return OK
+                case failure:
                     message = f"librarian: {failure}"
                     raise SystemExit(message)
-                case _:
-                    return OK
 
 
 def main(

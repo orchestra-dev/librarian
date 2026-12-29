@@ -58,12 +58,11 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.holds import AgentName
-lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.inventory import InventoryReport
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.writes import Notification
-lazy from librarian.shell.application import WorkspaceRead
+lazy from librarian.shell.application import IndexResult, WorkspaceRead
 
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
@@ -280,7 +279,7 @@ class Coordination(Protocol):
 
 
 class Application(Coordination, Protocol):
-    def build_index(self) -> IndexPlan | EnvironmentFailed: ...
+    def build_index(self) -> IndexResult: ...
 
     @property
     def checkout(self) -> Paths: ...

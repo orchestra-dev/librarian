@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from re import fullmatch
 from sqlite3 import DatabaseError
 from stat import S_ISREG
-from subprocess import SubprocessError
+from subprocess import CalledProcessError, SubprocessError
 from sys import executable
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
@@ -60,7 +60,12 @@ from librarian.core.incremental import (
     proposed,
     revision,
 )
-from librarian.core.index_view import IndexState, ordered_files
+from librarian.core.index_view import (
+    IndexFailure,
+    IndexStage,
+    IndexState,
+    ordered_files,
+)
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
     UNNAMED,
@@ -122,6 +127,7 @@ from librarian.shell.infrastructure.index.commands import (
     PACKAGES,
     Indexer,
     ProcessIndexer,
+    RustAnalyzerVersionError,
     staging_for,
 )
 from librarian.shell.infrastructure.shared.database import selected, transaction
@@ -593,11 +599,10 @@ class AnalysisStore:
         found = self.catalog_path >> read(CATALOG) > run
         return found.value if isinstance(found, Ok) else Catalog()
 
-    def failure(self, failed: FailedBuild) -> FailedBuild:
+    def failure(self, failed: FailedBuild) -> None:
         ensure_directory(self.directory)
         revised_catalog = replace(self.catalog(), failed=failed)
         self._save(revised_catalog)
-        return failed
 
     def _save(self, catalog: Catalog) -> None:
         raised(
@@ -967,6 +972,22 @@ async def _stage_sources(
     return Ok(None)
 
 
+def _failure(
+    stage: IndexStage,
+    error: OSError | SubprocessError | FailureError,
+) -> IndexFailure:
+    match error:
+        case CalledProcessError(returncode=status):
+            return IndexFailure(stage=stage, status=status)
+        case RustAnalyzerVersionError():
+            return IndexFailure(stage=IndexStage.VERSION)
+        case _:
+            return IndexFailure(stage=stage)
+
+
+type Product = IndexPublication | IndexFailure
+
+
 @final
 @stateful
 class _Job:
@@ -984,13 +1005,19 @@ class _Job:
         plan: IndexPlan,
         *,
         staging: Path,
-    ) -> FrozenList[bytes] | None:
+    ) -> FrozenList[bytes] | IndexFailure:
         if not plan.commands:
             return FrozenList()
-        attempted = catching(OSError, SubprocessError)(self.indexer.index)(
-            self.root, plan=plan, output=staging, prepared=self.prepared
+        execute = catching(OSError, SubprocessError, FailureError)(
+            self.indexer.index
         )
-        return attempted.value if isinstance(attempted, Ok) else None
+        match execute(
+            self.root, plan=plan, output=staging, prepared=self.prepared
+        ):
+            case Err(error):
+                return _failure(IndexStage.COMMAND, error)
+            case attempted:
+                return attempted.value
 
     @property
     def projection(self) -> ProjectedIndex | None:
@@ -1006,6 +1033,13 @@ class _Job:
 
     def parser_intact(self) -> bool:
         return self.identity.context.parser == parser_digest()
+
+    def invalidated(self) -> IndexFailure | None:
+        if not self.inputs_intact():
+            return IndexFailure(stage=IndexStage.INPUTS)
+        if not self.parser_intact():
+            return IndexFailure(stage=IndexStage.PARSER)
+        return None
 
     def compatible(self, analysis: Analysis) -> bool:
         recorded = analysis.stored.meta
@@ -1043,7 +1077,7 @@ class _Job:
         taken: BuildSources,
         *,
         staging: Path,
-    ) -> IndexPublication | None:
+    ) -> Product:
         previous = self.previous
         if previous is None or not self.compatible(previous):
             product = self.complete(staging)
@@ -1056,18 +1090,20 @@ class _Job:
                     product = self.complete(staging)
                 case IndexChange() as change:
                     ready = change.prepare(recorded, taken=taken)
-                    return ready if self.inputs_intact() else None
+                    if not self.inputs_intact():
+                        return IndexFailure(stage=IndexStage.INPUTS)
+                    return ready
                 case update:
                     product = self._changed(
                         update, recorded=recorded, staging=staging
                     )
-        if product is None:
-            return None
-        match self.indexer:
-            case ProcessIndexer(projection=view, directories=reads) if (
-                view is not None
+        match product, self.indexer:
+            case IndexFailure(), _:
+                return product
+            case _, ProcessIndexer(projection=view, directories=reads) if (
+                view is not None and not view.intact(reads=reads)
             ):
-                return product if view.intact(reads=reads) else None
+                return IndexFailure(stage=IndexStage.INPUTS)
             case _:
                 return product
 
@@ -1077,14 +1113,16 @@ class _Job:
         *,
         recorded: IndexManifest,
         staging: Path,
-    ) -> IndexPublication | None:
+    ) -> Product:
         match self._output(
             update.plan, staging=staging.with_suffix(".partial")
         ):
+            case IndexFailure() as failure:
+                return failure
             case [patch]:
                 result = update.apply(patch, taken=self.taken)
             case _:
-                return None
+                return IndexFailure(stage=IndexStage.OUTPUT)
         match result, update:
             case None, CommandRefresh():
                 return self._completed_pair(
@@ -1101,26 +1139,31 @@ class _Job:
         *,
         output: bytes,
         staging: Path,
-    ) -> IndexPublication | None:
+    ) -> Product:
         match self._output(update.companion, staging=staging):
+            case IndexFailure() as failure:
+                return failure
             case [other]:
                 parts = update.assembled(output, companion=other)
                 return self._product(parts)
             case _:
-                return None
+                return IndexFailure(stage=IndexStage.OUTPUT)
 
-    def complete(self, staging: Path) -> IndexPublication | None:
-        fresh = self._output(self.plan, staging=staging)
-        return self._product(fresh) if fresh is not None else None
+    def complete(self, staging: Path) -> Product:
+        match self._output(self.plan, staging=staging):
+            case IndexFailure() as failure:
+                return failure
+            case fresh:
+                return self._product(fresh)
 
     def _product(
         self,
         outputs: OrderedSequence[bytes],
-    ) -> IndexPublication | None:
+    ) -> Product:
         plan = self.plan
         products = index_products(outputs, plan=plan, identity=self.identity)
         if products is None:
-            return None
+            return IndexFailure(stage=IndexStage.OUTPUT)
         data = b"".join(outputs)
         documents = FrozenList(products.documents())
         indexed = FrozenOrderedSet(indexable(documents))
@@ -1132,7 +1175,7 @@ class _Job:
         if not known_columns(
             documents, commands=plan.commands, sources=sources
         ):
-            return None
+            return IndexFailure(stage=IndexStage.COLUMNS)
         current = revision(
             taken=self.taken,
             plan=plan,
@@ -1214,7 +1257,7 @@ class _IndexBuild:
         plan: IndexPlan,
         indexer: Indexer,
         taken: BuildSources,
-    ) -> _Job | None:
+    ) -> _Job | IndexFailure:
         environment = _environment(
             root, plan=plan, indexer=indexer, taken=taken
         )
@@ -1229,7 +1272,7 @@ class _IndexBuild:
             )
         )
         if len(mounted) != len(taken.dependencies):
-            return None
+            return IndexFailure(stage=IndexStage.DEPENDENCIES)
         match indexer:
             case ProcessIndexer():
                 prepared = indexer.scoped(
@@ -1261,19 +1304,17 @@ class _IndexBuild:
                 projections=proofs,
             ),
         )
-        return (
-            _Job(
-                root=root,
-                plan=plan,
-                taken=captured,
-                indexer=prepared,
-                mounted=mounted,
-                identity=identity,
-                previous=self.owner.store.current(),
-                prepared=environment if plan.environment is not None else None,
-            )
-            if identity is not None
-            else None
+        if identity is None:
+            return IndexFailure(stage=IndexStage.IDENTITY)
+        return _Job(
+            root=root,
+            plan=plan,
+            taken=captured,
+            indexer=prepared,
+            mounted=mounted,
+            identity=identity,
+            previous=self.owner.store.current(),
+            prepared=environment if plan.environment is not None else None,
         )
 
     def build(
@@ -1283,42 +1324,48 @@ class _IndexBuild:
         plan: IndexPlan,
         indexer: Indexer,
         taken: BuildSources,
-    ) -> Published | FailedBuild:
-        failed = FailedBuild(commit=taken.commit, commands=plan.commands)
+    ) -> Published | IndexFailure:
         inputs = taken.sources | taken.settings
         if read_all(root, inputs) != inputs:
-            return self.owner.store.failure(failed)
+            return IndexFailure(stage=IndexStage.SOURCES)
         match self._prepared(root, plan=plan, indexer=indexer, taken=taken):
-            case Ok(_Job() as job):
-                pass
-            case _:
-                return self.owner.store.failure(failed)
+            case Err(error):
+                return _failure(IndexStage.PREPARATION, error)
+            case ready:
+                match ready.value:
+                    case IndexFailure() as failure:
+                        return failure
+                    case job:
+                        pass
         if retained := job.retained(self.owner.store):
-            if not job.inputs_intact() or not job.parser_intact():
-                return self.owner.store.failure(failed)
+            if changed := job.invalidated():
+                return changed
             self.owner.store.select(retained.entry, commit=taken.commit)
             return Published(entry=retained.entry)
-        return self._indexed(job, taken=taken) or self.owner.store.failure(
-            failed
-        )
+        return self._indexed(job, taken=taken)
 
     def _indexed(
         self,
         job: _Job,
         *,
         taken: BuildSources,
-    ) -> Published | None:
+    ) -> Published | IndexFailure:
         with staging_for(self.owner.store.path) as work:
             staging = work / STAGING
-            product = job.analyzed(taken, staging=staging)
-            if product is None or not job.parser_intact():
-                return None
+            match job.analyzed(taken, staging=staging):
+                case IndexFailure() as failure:
+                    return failure
+                case product:
+                    pass
+            if not job.parser_intact():
+                return IndexFailure(stage=IndexStage.PARSER)
             match product.data >> write(bytes) >> staging > run:
                 case Err():
-                    return None
+                    return IndexFailure(stage=IndexStage.PUBLICATION)
                 case _:
                     pass
-            published = catching(OSError)(self.owner.store.publish)(
+            publish = catching(OSError, FailureError)(self.owner.store.publish)
+            match publish(
                 staging,
                 identity=job.identity.exact,
                 meta=product.meta,
@@ -1329,8 +1376,11 @@ class _IndexBuild:
                     ),
                     working=product.working,
                 ),
-            )
-            return published.value if isinstance(published, Ok) else None
+            ):
+                case Err():
+                    return IndexFailure(stage=IndexStage.PUBLICATION)
+                case published:
+                    return published.value
 
 
 @final
@@ -1420,6 +1470,7 @@ class IndexFiles:
         *,
         decode: DocumentReader,
         published: Published | None,
+        failure: IndexFailure | None = None,
     ) -> IndexView:
         catalog = self.store.catalog()
         found = self.store.selected(catalog, published=published)
@@ -1439,6 +1490,7 @@ class IndexFiles:
                     dependencies=FrozenList(),
                     built=None,
                     last=catalog.failed,
+                    failure=failure,
                 ),
             )
         mounts = FrozenList(self.cache.mounts(found.dependencies))
@@ -1458,6 +1510,7 @@ class IndexFiles:
                 dependencies=FrozenList(mount.dependency for mount in mounts),
                 built=found.stored.meta,
                 last=catalog.failed or found.stored.meta,
+                failure=failure,
                 indexed=FrozenOrderedDict(
                     (mount.dependency.name, mount.part.stored.meta)
                     for mount in mounts
@@ -1547,10 +1600,16 @@ class IndexFiles:
         with available(self.store.lock_path) as free:
             if not free:
                 return None
-            published = self._builder.build(
-                root, plan=plan, indexer=indexer, taken=snapshot()
-            )
-        return self._view(
-            decode=document,
-            published=published if isinstance(published, Published) else None,
-        )
+            taken = snapshot()
+            match self._builder.build(
+                root, plan=plan, indexer=indexer, taken=taken
+            ):
+                case IndexFailure() as failure:
+                    self.store.failure(
+                        FailedBuild(commit=taken.commit, commands=plan.commands)
+                    )
+                    getLogger(__name__).warning("%s", failure)
+                    published = None
+                case published:
+                    failure = None
+        return self._view(decode=document, published=published, failure=failure)

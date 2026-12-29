@@ -12,6 +12,7 @@ from std.record import record
 from std.result import raised
 
 from librarian.core.digests import content_digest
+from librarian.core.index_view import IndexFailure, IndexStage
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
     PYTHON_ENVIRONMENT,
@@ -514,6 +515,8 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
         build,
         FailedBuild,
     )
+    assert view is not None
+    assert view.state.failure == IndexFailure(stage=IndexStage.VERSION)
     assert files.built() is None
 
 
@@ -721,7 +724,10 @@ def _failing_indexer(tmp_path: Path) -> ProcessIndexer:
     )
 
 
-def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
+def test_a_failing_command_records_the_failed_build(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     files = index_builds.files(tmp_path)
     view = files.build(
         index_builds.project(tmp_path),
@@ -731,6 +737,12 @@ def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
     )
     failed = index_builds.outcome(view)
     assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
+    assert view is not None
+    assert view.state.failure == IndexFailure(stage=IndexStage.COMMAND)
+    assert caplog.messages == [
+        "compiler indexing failed during indexer execution"
+    ]
+    assert files.view().state.failure is None
     assert files.last_build() == failed
     assert files.built() is None
 
@@ -748,6 +760,9 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
     )
     failed = index_builds.outcome(view)
     assert isinstance(failed, FailedBuild)
+    assert view is not None
+    assert view.state.built is not None
+    assert view.state.failure is not None
     assert index_builds.published(files).read_bytes() == ONE
     assert sorted(files.store.path.parent.iterdir()) == sorted((
         files.store.directory,
@@ -784,6 +799,8 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     meta = index_builds.outcome(view)
     assert files.last_build() == meta == files.built()
     assert files.store.catalog().failed is None
+    assert view is not None
+    assert view.state.failure is None
 
 
 def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
