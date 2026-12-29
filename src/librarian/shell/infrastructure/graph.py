@@ -85,6 +85,7 @@ from librarian.shell.graph_nodes import (
     stored_users,
 )
 from librarian.shell.history_objects import HistoryError, Object, Roots
+from librarian.shell.infrastructure.claim_resolution import ClaimResolution
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
     Schema,
@@ -1700,6 +1701,7 @@ class GraphUpdate:
     db: Connection
     history: SQLiteHistory
     parser: Digest | None
+    claim_cache: Path | None = None
 
     def _stamp(self, stamp: str | None) -> str | None:
         return (
@@ -1722,12 +1724,24 @@ class GraphUpdate:
         )
         if previous == stamp:
             return False
-        resolved = index_for(
-            self.history,
-            self._stamp(stamp),
-            contents=contents,
-            previous=self._stamp(previous),
-        )
+        current = self._stamp(stamp)
+        if (
+            previous is None
+            and self.claim_cache is not None
+            and self.parser is not None
+            and current is not None
+        ):
+            cache = ClaimResolution(path=self.claim_cache, parser=self.parser)
+            resolved = cache.resolve(
+                self.history, stamp=current, source=contents()
+            )
+        else:
+            resolved = index_for(
+                self.history,
+                current,
+                contents=contents,
+                previous=self._stamp(previous),
+            )
         _replace_index(db, store=self.history, resolved=resolved)
         SCHEMA.set(db, key="stamp", value=stamp)
         SCHEMA.set(db, key="index_root", value=resolved.id)
@@ -1818,6 +1832,7 @@ class GraphUpdate:
 class GraphStore(_GraphQueries):
     path: Path
     nodes: Path
+    claim_cache: Path | None = None
 
     @classmethod
     def open(cls, path: Path) -> GraphStore:
@@ -1834,7 +1849,12 @@ class GraphStore(_GraphQueries):
             history = SQLiteHistory(db=objects)
             with history.writing():
                 try:
-                    yield GraphUpdate(db=db, history=history, parser=parser)
+                    yield GraphUpdate(
+                        db=db,
+                        history=history,
+                        parser=parser,
+                        claim_cache=self.claim_cache,
+                    )
                 finally:
                     if parser is not None and parser != parser_digest():
                         raise HistoryError(

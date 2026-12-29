@@ -80,6 +80,7 @@ from tests.stores import (
 )
 from tests.support import (
     BILLING,
+    add_worktree,
     commit,
     entry,
     init,
@@ -348,6 +349,41 @@ def _prepared(root: Path) -> PreparedGraph:
     assert TARGET in worker.graph.symbols_by_id((TARGET,))
     assert not worker.held(AgentName("a"))
     return result
+
+
+def test_linked_claims_reuse_resolution_only_after_their_own_build(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    _ = _checkout(repo)
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    add_worktree(repo, "first", first)
+    add_worktree(repo, "second", second)
+    earlier = _prepared(first)
+    cache = repo / ".git/librarian/claim-resolution.zst"
+    previous = cache.stat()
+    assert program.librarian_at(second).index_status().last_generation is None
+    later = _prepared(second)
+    assert earlier.stamp != later.stamp
+    assert cache.stat().st_ino == previous.st_ino
+    assert cache.stat().st_mtime_ns == previous.st_mtime_ns
+
+
+def test_a_dirty_linked_claim_keeps_its_graph_private(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _ = _checkout(repo)
+    linked = tmp_path / "linked"
+    add_worktree(repo, "linked", linked)
+    write_file(linked, "src/lib.rs", CONTENT.replace("1", "2"))
+    _ = _prepared(linked)
+    assert not (repo / ".git/librarian/claim-resolution.zst").exists()
+    staged = tmp_path / "staged"
+    add_worktree(repo, "staged", staged)
+    write_file(staged, "src/lib.rs", CONTENT.replace("1", "3"))
+    stage(staged)
+    _ = _prepared(staged)
+    assert not (repo / ".git/librarian/claim-resolution.zst").exists()
 
 
 def test_only_the_cold_rust_claim_needs_a_worker(tmp_path: Path) -> None:
