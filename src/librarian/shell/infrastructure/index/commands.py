@@ -157,7 +157,7 @@ class Indexer(Protocol):
         *,
         plan: IndexPlan,
         output: Path,
-        prepared: PythonEnvironment | None,
+        prepared: PythonEnvironment,
     ) -> FrozenList[bytes]: ...
 
     def prepare(
@@ -727,12 +727,9 @@ class ProcessIndexer:
         plan: IndexPlan,
         target: Target,
         output: Path,
-        prepared: PythonEnvironment | None = None,
+        prepared: PythonEnvironment,
     ) -> FrozenList[bytes]:
-        environment = prepared or self.prepare(root, plan=plan)
-        controls = _controls(
-            plan, source=target.source, environment=environment
-        )
+        controls = _controls(plan, source=target.source, environment=prepared)
         if installed := FrozenOrderedSet(
             configuration
             for command, configuration in controls
@@ -769,7 +766,7 @@ class ProcessIndexer:
         *,
         plan: IndexPlan,
         output: Path,
-        prepared: PythonEnvironment | None = None,
+        prepared: PythonEnvironment,
     ) -> FrozenList[bytes]:
         return self.index_target(
             root,

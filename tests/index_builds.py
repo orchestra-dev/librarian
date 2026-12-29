@@ -245,7 +245,7 @@ class ShopIndex:
         /,
         *,
         plan: IndexPlan,
-        prepared: PythonEnvironment | None,
+        prepared: PythonEnvironment,
         **_options: object,
     ) -> FrozenList[bytes]:
         _ = prepared

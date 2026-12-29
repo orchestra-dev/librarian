@@ -8,6 +8,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core.indexers import (
+    NO_ENVIRONMENT,
     SCIP_PYTHON,
     SCIP_PYTHON_PATCH,
     SCIP_PYTHON_TAG,
@@ -181,6 +182,7 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
         (root / ".git" / "librarian").mkdir(parents=True)
         outputs = _repo_indexer(tmp_path, name, installer).index(
             root,
+            prepared=NO_ENVIRONMENT,
             plan=IndexPlan(
                 project="app",
                 setup=FrozenList(),

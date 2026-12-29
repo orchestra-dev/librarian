@@ -1011,12 +1011,21 @@ class _Job:
     ) -> FrozenList[bytes] | IndexFailure:
         if not plan.commands:
             return FrozenList()
+        if self.prepared is not None:
+            prepared = self.prepared
+        else:
+            prepare = catching(OSError, SubprocessError, FailureError)(
+                self.indexer.prepare
+            )
+            match prepare(self.root, plan=plan):
+                case Err(error):
+                    return _failure(IndexStage.PREPARATION, error)
+                case ready:
+                    prepared = ready.value
         execute = catching(OSError, SubprocessError, FailureError)(
             self.indexer.index
         )
-        match execute(
-            self.root, plan=plan, output=staging, prepared=self.prepared
-        ):
+        match execute(self.root, plan=plan, output=staging, prepared=prepared):
             case Err(error):
                 return _failure(IndexStage.COMMAND, error)
             case attempted:
