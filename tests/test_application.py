@@ -13,14 +13,15 @@ from std.collections import (
     OrderedSequence,
 )
 
-from librarian.core.agents import Named, Session, SessionId, Subagent
+from librarian.core.agents import AgentName, Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, describe
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
 from librarian.core.hermetic import EnvironmentFailed
-from librarian.core.holds import AgentName, Aspect
+from librarian.core.holds import Aspect
+from librarian.core.index_request import Analysis, IndexTrigger
 from librarian.core.index_view import (
     IndexFailure,
     IndexPending,
@@ -75,7 +76,7 @@ from tests.billing_workspace import (
 from tests.calls import CallLog, call
 from tests.fakes import TREE_ROOT, FakeTree
 from tests.indexer import RecordedIndex
-from tests.scip_fixtures import CALLER, doc, index
+from tests.scip_fixtures import CALLER, RUST_RUN, doc, index
 from tests.stores import (
     FakeGraph,
     FakeHolds,
@@ -326,7 +327,7 @@ def test_an_incomplete_installation_limits_the_map_to_source_symbols(
 
 TARGET: Final = symbol("src/lib.rs::run")
 CONTENT: Final = "pub fn run() -> usize { 1 }\n"
-RECORDED: Final = RecordedIndex(data=index(doc("src/lib.rs")))
+RECORDED: Final = RecordedIndex(data=index(doc("src/lib.rs", RUST_RUN)))
 BROKEN: Final = RecordedIndex(data=b"\xff")
 DONE: Final = PreparedGraph(stamp="generated")
 INTERRUPTED: Final = IndexFailure(stage=IndexStage.WORKER)
@@ -392,10 +393,22 @@ def test_a_dirty_linked_claim_keeps_its_graph_private(tmp_path: Path) -> None:
     assert not (repo / ".git/librarian/claim-resolution.zst").exists()
 
 
-def test_only_rust_claims_needing_a_build_use_a_worker(tmp_path: Path) -> None:
+def _automatic(request: Analysis, compiler_lock: Path | None) -> Path:
+    assert compiler_lock is None
+    assert request.trigger is IndexTrigger.AUTOMATIC
+    return request.root
+
+
+def test_only_claims_needing_a_build_use_a_worker(tmp_path: Path) -> None:
     log = CallLog()
 
-    def prepare(root: Path) -> PreparedGraph:
+    def prepare(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> PreparedGraph:
+        root = _automatic(request, compiler_lock)
         log.add("prepare", root)
         return _prepared(root)
 
@@ -419,7 +432,13 @@ def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
 ) -> None:
     waiting = IndexPending(activity="Waiting for rust-analyzer")
 
-    def busy(_root: Path) -> IndexPending:
+    def busy(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> IndexPending:
+        assert _automatic(request, compiler_lock) == tmp_path
         return waiting
 
     found = replace(
@@ -446,7 +465,13 @@ def test_a_pending_claim_is_neither_a_grant_nor_an_index_failure(
 def test_a_worker_result_requires_an_index_in_this_checkout(
     tmp_path: Path,
 ) -> None:
-    def absent(_root: Path) -> PreparedGraph:
+    def absent(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> PreparedGraph:
+        assert _automatic(request, compiler_lock) == tmp_path
         return DONE
 
     found = replace(_checkout(tmp_path), claim_worker=absent)
@@ -459,7 +484,13 @@ def test_a_worker_result_requires_an_index_in_this_checkout(
 def test_a_different_generation_cannot_authorize_a_claim(
     tmp_path: Path,
 ) -> None:
-    def changed(root: Path) -> PreparedGraph:
+    def changed(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> PreparedGraph:
+        root = _automatic(request, compiler_lock)
         _ = _prepared(root)
         return DONE
 
@@ -472,7 +503,13 @@ def test_a_different_generation_cannot_authorize_a_claim(
 def test_the_parent_rechecks_files_changed_since_publication(
     tmp_path: Path,
 ) -> None:
-    def edit(root: Path) -> PreparedGraph:
+    def edit(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> PreparedGraph:
+        root = _automatic(request, compiler_lock)
         prepared = _prepared(root)
         write_file(root, "src/lib.rs", CONTENT.replace("1", "2"))
         return prepared
@@ -486,7 +523,13 @@ def test_the_parent_rechecks_files_changed_since_publication(
 def test_a_worker_failure_is_returned_without_a_second_build(
     tmp_path: Path,
 ) -> None:
-    def failed(_root: Path) -> IndexFailure:
+    def failed(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> IndexFailure:
+        assert _automatic(request, compiler_lock) == tmp_path
         return INTERRUPTED
 
     found = replace(
@@ -506,8 +549,13 @@ def test_a_failed_first_index_allows_only_warned_coordination(
 ) -> None:
     strict = _checkout(tmp_path)
 
-    def worker(root: Path) -> IndexFailure:
-        assert root == tmp_path
+    def worker(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> IndexFailure:
+        assert _automatic(request, compiler_lock) == tmp_path
         result = strict.prepare_claim_graph()
         assert isinstance(result, IndexFailure)
         return result
@@ -531,6 +579,32 @@ def test_a_failed_first_index_allows_only_warned_coordination(
     assert isinstance(server.keys(), IndexerMissing)
     assert server.renew(AGENT_A) == 1
     assert strict.release(AGENT_A) == 1
+
+
+def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
+    tmp_path: Path,
+) -> None:
+    initial = _checkout(tmp_path)
+    assert isinstance(initial.prepare_claim_graph(), IndexFailure)
+
+    def recover(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> PreparedGraph:
+        assert compiler_lock is None
+        assert request == Analysis(
+            root=tmp_path, trigger=IndexTrigger.RETRY_FAILED
+        )
+        working = replace(initial, indexer=RECORDED)
+        result = working.prepare_claim_graph(IndexTrigger.RETRY_FAILED)
+        assert isinstance(result, PreparedGraph)
+        return result
+
+    server = replace(initial, claim_worker=recover)
+    assert isinstance(server.retry_index(), IndexPlan)
+    assert program.claim(server, "a", Aspect.BODY, TARGET).ok
 
 
 def test_a_recovered_index_ends_source_only_claims(repo: Path) -> None:
@@ -573,7 +647,13 @@ def test_the_failed_attempt_must_still_describe_the_checkout(
 ) -> None:
     found = _checkout(tmp_path)
 
-    def changed(root: Path) -> IndexFailure:
+    def changed(
+        request: Analysis,
+        /,
+        *,
+        compiler_lock: Path | None,
+    ) -> IndexFailure:
+        root = _automatic(request, compiler_lock)
         failure = found.prepare_claim_graph()
         assert isinstance(failure, IndexFailure)
         write_file(root, "src/lib.rs", CONTENT.replace("1", "2"))

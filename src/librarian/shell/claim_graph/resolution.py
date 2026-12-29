@@ -10,10 +10,10 @@ from std.result import FailureError, Ok, catching
 
 from librarian.core.digests import Digest
 from librarian.core.scip import IndexManifest, IndexMeta, IndexRevision
+from librarian.shell.claim_graph.object_archive import ObjectArchive
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import Object, Roots, Update
 from librarian.shell.index_inputs import IndexDocuments
-from librarian.shell.infrastructure.object_archive import ObjectArchive
 from librarian.shell.syntax import implementation_digest
 lazy from librarian.shell.graph_nodes import Resolved
 lazy from librarian.shell.history_objects import Store

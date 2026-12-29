@@ -131,11 +131,6 @@ PythonSourcePath = NewType("PythonSourcePath", str)
 PythonSearchPath = NewType("PythonSearchPath", str)
 
 
-class IndexTrigger(Enum):
-    AUTOMATIC = auto()
-    RETRY_FAILED = auto()
-
-
 class TsconfigPresence(Enum):
     PRESENT = auto()
     ABSENT = auto()

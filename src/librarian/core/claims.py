@@ -13,10 +13,16 @@ from std.record import record
 from std.result import Err, Ok, Result, Steps, collected, do
 lazy from std.collections import OrderedSet
 
-from librarian.core.agents import Named, Session, Subagent, name_of, session_of
+from librarian.core.agents import (
+    AgentName,
+    Named,
+    Session,
+    Subagent,
+    name_of,
+    session_of,
+)
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Auto,
     BothWrite,

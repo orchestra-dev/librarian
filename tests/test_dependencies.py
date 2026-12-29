@@ -16,6 +16,7 @@ from std.collections import (
 from std.record import stateful
 
 from librarian.core import agents, units
+from librarian.core.agents import AgentName
 from librarian.core.dependencies import (
     Dependency,
     DependencyBehind,
@@ -26,7 +27,7 @@ from librarian.core.dependencies import (
 )
 from librarian.core.edges import ALL_KINDS
 from librarian.core.hermetic import EnvironmentFailed, TreeRun
-from librarian.core.holds import AgentName, Aspect, Read, read_digests
+from librarian.core.holds import Aspect, Read, read_digests
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
     IndexPlan,

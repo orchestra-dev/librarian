@@ -8,11 +8,13 @@ lazy from collections.abc import Iterable
 from std.collections import FrozenList
 from std.result import raised
 
+from librarian.core.index_request import IndexTrigger
 from librarian.core.indexers import IndexPlan
 from librarian.core.resync import IndexPolicy
 from librarian.shell.application import Discovery, Librarian
+from librarian.shell.index_command import FOREGROUND, RETRY
 from librarian.shell.index_progress import IndexProgress, observing
-from librarian.shell.index_worker import FOREGROUND, MESSAGES
+from librarian.shell.index_worker import MESSAGES
 lazy from librarian.shell.application import IndexResult
 lazy from librarian.shell.index_worker import Message
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -71,7 +73,12 @@ def _emit(item: Message) -> None:
     _ = sys.stdout.flush()
 
 
-def _claim(root: Path, *, environment: EnvironmentVariables) -> int:
+def _claim(
+    root: Path,
+    *,
+    trigger: IndexTrigger,
+    environment: EnvironmentVariables,
+) -> int:
     librarian = Librarian.at(
         root, environment=environment, discovery=Discovery.ROOT
     )
@@ -81,7 +88,7 @@ def _claim(root: Path, *, environment: EnvironmentVariables) -> int:
         send=_emit, check=partial(_emit, None), pending=_emit, release=_emit
     )
     with observing(progress):
-        result = librarian.prepare_claim_graph()
+        result = librarian.prepare_claim_graph(trigger)
     _emit(result)
     return OK
 
@@ -94,7 +101,17 @@ def main(
 ) -> int:
     match FrozenList(arguments if arguments is not None else sys.argv):
         case [_, mode, root] if mode == FOREGROUND:
-            return _claim(Path(root), environment=environment)
+            return _claim(
+                Path(root),
+                trigger=IndexTrigger.AUTOMATIC,
+                environment=environment,
+            )
+        case [_, mode, root] if mode == RETRY:
+            return _claim(
+                Path(root),
+                trigger=IndexTrigger.RETRY_FAILED,
+                environment=environment,
+            )
         case [_, root]:
             return _rebuild(
                 Path(root),

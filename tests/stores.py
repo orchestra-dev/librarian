@@ -64,11 +64,11 @@ from librarian.core.tree import (
 )
 from tests.calls import CallLog
 from tests.fakes import recorded_tests_for
-lazy from librarian.core.agents import Identity
+lazy from librarian.core.agents import AgentName, Identity
 lazy from librarian.core.claims import ClaimPlan, EditSources
 lazy from librarian.core.dependencies import Dependency, IndexedDependencies
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
+lazy from librarian.core.holds import Commit, WorktreeRoot
 lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.notices import Drift
@@ -363,6 +363,7 @@ class _GraphRead:
     files: FrozenOrderedDict[RepoPath, ParsedFile]
     edges: FrozenList[Edge]
     collection: PytestDiscovery
+    indexed: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
 
     def stored_symbols(self) -> OrderedSequence[Symbol]:
         return FrozenList(
@@ -375,6 +376,9 @@ class _GraphRead:
             for symbol in self.stored_symbols()
             if symbol.id in targets.symbols or symbol.id.path in targets.modules
         )
+
+    def covered(self, targets: OrderedSet[SymbolId]) -> OrderedSet[SymbolId]:
+        return self.indexed & targets
 
     def direct_uses(self, sources: EditSources) -> Graph:
         current = self.definitions(sources)

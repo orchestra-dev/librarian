@@ -9,7 +9,7 @@ from sqlite3 import DatabaseError
 from stat import S_ISREG
 from subprocess import CalledProcessError, SubprocessError
 from sys import executable
-from typing import Final, assert_never, final, override
+from typing import Final, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from sqlite3 import Connection
 
@@ -36,6 +36,7 @@ from std.result import (
     value,
 )
 from std.schema import Malformed
+lazy from std.result import Result
 
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
@@ -109,6 +110,7 @@ from librarian.shell.file_reads import (
     read_values,
 )
 from librarian.shell.history_objects import HistoryError, Object
+from librarian.shell.index_command import REBUILD
 from librarian.shell.index_inputs import (
     NO_INPUTS,
     DocumentBlob,
@@ -173,7 +175,6 @@ from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
 lazy from librarian.core.scip import IndexRevision
 lazy from librarian.core.sync import ParsedFiles
-lazy from librarian.shell.infrastructure.claim_sources import ClaimSources
 lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
@@ -254,7 +255,6 @@ def _read_document(
     return found
 
 
-REBUILD: Final = "librarian.shell.interfaces.rebuild"
 SOURCE: Final = "source"
 STAMP_SEPARATOR: Final = ";"
 META_FILE: Final = "index.scip.json"
@@ -867,6 +867,27 @@ def _index_stamp(path: Path, meta: Path) -> str:
         if found is not None and S_ISREG(found.st_mode)
         else NO_INDEX
     )
+
+
+def first_compilation(index: IndexFiles, *, state: IndexState) -> bool:
+    empty = IndexState(
+        stamp=NO_INDEX, dependencies=FrozenList(), built=None, last=None
+    )
+    if index.supplied is not None or state != empty:
+        return False
+    store = index.store
+    for path in (
+        store.catalog_path,
+        store.failure_path,
+        store.inputs_path,
+        store.path,
+    ):
+        match FILE_LSTAT(path):
+            case Err(FileNotFoundError()):
+                pass
+            case _:
+                return False
+    return True
 
 
 def dependency_cache(environment: EnvironmentVariables) -> Path:
@@ -1704,6 +1725,18 @@ class IndexView:
                 return documents.contents()
 
 
+class SourceHistory(Protocol):
+    @property
+    def commit(self) -> str: ...
+
+    def restore(
+        self,
+        revision: IndexRevision,
+        *,
+        install: Callable[[OrderedSequence[Object]], None],
+    ) -> Result[IndexManifest | None, Exception]: ...
+
+
 @final
 @stateful
 class IndexFiles:
@@ -1712,7 +1745,7 @@ class IndexFiles:
     launch: Launch = launch_detached
     documents_db: Path | None = None
     supplied: Path | None = None
-    claim_sources: ClaimSources | None = None
+    claim_sources: SourceHistory | None = None
 
     @override
     def __eq__(self, other: object) -> bool:

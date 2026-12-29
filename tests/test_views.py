@@ -2,7 +2,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.agents import Named
+from librarian.core.agents import AgentName, Named
 from librarian.core.claims import (
     ClaimResult,
     Edit,
@@ -17,7 +17,6 @@ from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     BothWrite,
     Claim,

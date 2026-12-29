@@ -32,14 +32,16 @@ from librarian.core.resolution import (
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
+    Ownership,
     ScipPath,
     resolved_edges,
 )
-from librarian.core.tree import DEPENDENCIES, SEPARATOR
+from librarian.core.symbols import SymbolKind
+from librarian.core.tree import DEPENDENCIES, SEPARATOR, Language, language_of
 from librarian.shell.history_objects import Object, restored
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.scip import Query, Snapshot, Use
-lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.scip import Bindings, Query, Snapshot, Use
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import (
     DocumentBlob,
@@ -438,6 +440,7 @@ def _stored(file: _File) -> _Stored:
 @record
 class Analysis:
     contents: IndexContents
+    rust_definitions: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
     revised: FrozenOrderedDict[str, FrozenList[Symbol]] = FrozenOrderedDict()
     graph: Object | None = None
     objects: FrozenList[Object] = FrozenList()
@@ -461,6 +464,24 @@ class _Step:
     files: FrozenOrderedDict[ScipPath, _File]
     remaining: FrozenOrderedSet[str]
     seen: FrozenOrderedSet[str] = FrozenOrderedSet()
+
+
+def _exact_declarations(bindings: Bindings) -> Iterator[SymbolId]:
+    return (
+        target.id
+        for target in bindings.defined.values()
+        if target.owner is Ownership.EXACT
+        and target.category is not SymbolKind.TOPLEVEL
+    )
+
+
+def _reliable(document: Source, *, source: IndexDocuments) -> bool:
+    return (
+        document.doc is not None
+        and document.snapshot is not None
+        and document.snapshot.path not in source.meta.syntax_errors
+        and not document.doc.reports_error
+    )
 
 
 @final
@@ -641,6 +662,20 @@ class _Refresh:
             if document is not None and document.snapshot is not None:
                 yield document.snapshot
 
+    def rust_definitions(self, source: IndexDocuments) -> Iterator[SymbolId]:
+        for snapshot in self.snapshots(source):
+            if language_of(snapshot.path) is not Language.RUST:
+                continue
+            path = str(snapshot.path)
+            document = self.inputs.documents.get(path)
+            if document is None or not _reliable(document, source=source):
+                continue
+            facts = self.resolution.facts.get(path)
+            bindings = (
+                facts.symbols if facts is not None else document.bindings()
+            )
+            yield from _exact_declarations(bindings)
+
     def contents(self, source: IndexDocuments) -> IndexContents:
         implementations = self.resolution.context.implementations
         items_snapshots = FrozenList(self.snapshots(source))
@@ -706,6 +741,7 @@ class _Refresh:
         )
         return Analysis(
             contents=self.contents(source),
+            rust_definitions=FrozenOrderedSet(self.rust_definitions(source)),
             graph=Object.encoded(graph, codec=GRAPH),
             objects=FrozenList(combined_values),
             recomputed=FrozenOrderedSet(

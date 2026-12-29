@@ -11,11 +11,11 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
-from std.result import Err, catching
+from std.result import Err, Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
 
-from librarian.core.agents import Session, name_of
+from librarian.core.agents import AgentName, Session, name_of
 from librarian.core.check import (
     Decision,
     Proposed,
@@ -77,12 +77,12 @@ from librarian.core.hermetic import (
     TreeSync,
 )
 from librarian.core.holds import (
-    AgentName,
     Commit,
     EditScope,
     WorktreeRoot,
 )
 from librarian.core.imports import uncertain_targets
+from librarian.core.index_request import Analysis, IndexTrigger
 from librarian.core.index_view import (
     IndexFailure,
     IndexPending,
@@ -99,7 +99,6 @@ from librarian.core.indexers import (
     Disabled,
     FailedBuild,
     IndexSource,
-    IndexTrigger,
     compatible_index,
     given,
     index_setting,
@@ -187,6 +186,7 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.core.writes import Notification, WriteRequest, new_content
+from librarian.shell.claim_graph.sources import ClaimSources
 from librarian.shell.environment import (
     VENV,
     ProjectLock,
@@ -194,7 +194,6 @@ from librarian.shell.environment import (
 )
 from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.checkout import Checkout
-from librarian.shell.infrastructure.claim_sources import ClaimSources
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index.commands import (
@@ -205,6 +204,7 @@ from librarian.shell.infrastructure.index.commands import (
 from librarian.shell.infrastructure.index.store import (
     IndexFiles,
     dependency_cache,
+    first_compilation,
 )
 from librarian.shell.infrastructure.installed import InstalledFiles
 from librarian.shell.infrastructure.inventory import read_inventory
@@ -484,6 +484,11 @@ class GraphRead(Protocol):
     def stored_symbols(self) -> OrderedSequence[Symbol]: ...
 
     def definitions(self, targets: EditSources) -> OrderedSequence[Symbol]: ...
+
+    def covered(
+        self,
+        targets: OrderedSet[SymbolId],
+    ) -> OrderedSet[SymbolId]: ...
 
     def direct_uses(self, sources: EditSources) -> Graph: ...
 
@@ -784,6 +789,30 @@ class DependencyCheck(Enum):
 class ClaimPolicy(Enum):
     REQUIRE_INDEX = "require_index"
     WARN_ON_FIRST_FAILURE = "warn_on_first_failure"
+    WARN_ON_RUST_GAPS = "warn_on_rust_gaps"
+
+
+@final
+class _SupersededClaimError(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Compiler inputs changed while the claim was queued")
+
+
+@final
+@stateful
+class _FirstIndex:
+    index: IndexFiles
+    worker: PrepareGraph
+    state: IndexState
+
+    def active(self) -> bool:
+        status = _claim_status(self.index, worker=self.worker)
+        return (
+            status.activity is not None
+            and status.last_generation is None
+            and status.last_error is None
+            and first_compilation(self.index, state=self.state)
+        )
 
 
 @final
@@ -793,10 +822,14 @@ class _PreparedIndex:
     plan: IndexPlan
     view: IndexView
     check: DependencyCheck
+    policy: ClaimPolicy
     warning: str | None = None
+    pending: _FirstIndex | None = None
 
-    def uses_rust(self) -> bool:
-        return RUST_ANALYZER in indexer_pins(self.plan.commands)
+    def superseded(self) -> bool:
+        return self.view.superseded() or (
+            self.pending is not None and not self.pending.active()
+        )
 
     def unavailable(self) -> IndexProblem | None:
         state = self.view.state
@@ -976,6 +1009,7 @@ class _Workspace:
         *,
         view: IndexView,
         collection: PytestDiscovery | Miscollected | None = None,
+        claim: _PreparedIndex | None = None,
     ) -> Refresh:
         checkout = self.repo.checkout
         mounted = InstalledFiles(view.state.dependencies)
@@ -1000,6 +1034,8 @@ class _Workspace:
             return read_files(stale, contents=contents)
 
         with self.repo.graph.updating() as writer:
+            if claim is not None and claim.superseded():
+                raise _SupersededClaimError
             reindexed = writer.load_index(view.state.stamp, contents=view.load)
             return Refresh(
                 files=writer.store(
@@ -1050,10 +1086,14 @@ class _Workspace:
     def editing(
         self,
         view: IndexView,
+        *,
+        claim: _PreparedIndex | None = None,
     ) -> Generator[tuple[_Sources, WorktreeStatus]]:
         status = self.repo.checkout.status()
         reads = ConfigReads(self.repo.checkout.contents, tracked=status.tracked)
-        _ = self.refreshed(status, view=view, collection=reads.collection)
+        _ = self.refreshed(
+            status, view=view, collection=reads.collection, claim=claim
+        )
         with self.sources(
             view.state, reads=reads, interpreter=InterpreterEvidence.OMIT
         ) as sources:
@@ -1101,12 +1141,13 @@ class _Workspace:
 
     def reindex(self, staged: Iterable[str]) -> bool:
         reads = self.config_reads()
+        plan = _index_plan(self.repo.indexers, reads=reads)
         return _index_stale(
             self.repo.checkout,
             built=self.repo.index.last_build(),
-            plan=_index_plan(self.repo.indexers, reads=reads),
+            plan=plan,
             staged=staged,
-        ) and self.repo.index.rebuild(self.repo.checkout.root)
+        ) and _refresh_in_background(self.repo, plan=plan)
 
     def _committed_changes(
         self,
@@ -1715,10 +1756,79 @@ class _Snapshots:
         return _configurations(digests, reads=reads)
 
 
+def _coverage_gap(
+    request: ClaimRequest,
+    *,
+    sources: _Sources,
+) -> str | None:
+    built = sources.index.built
+    if built is None or RUST_ANALYZER not in built.indexers:
+        return None
+    targets = FrozenOrderedSet(
+        item
+        for item in request.targets.symbols
+        if language_of(item.path) is Language.RUST
+    )
+    if not targets:
+        return None
+    missing = targets - sources.graph.covered(targets)
+    if not missing:
+        return None
+    first = min(missing)
+    return f"Rust index lacks a confirmed definition for {first}."
+
+
+def _confirm_definitions(
+    prepared: _PreparedIndex,
+    *,
+    request: ClaimRequest,
+    sources: _Sources,
+    scope: EditScope,
+) -> Result[_PreparedIndex, str]:
+    gap = _coverage_gap(request, sources=sources)
+    if gap is None:
+        return Ok(prepared)
+    if prepared.policy is not ClaimPolicy.WARN_ON_RUST_GAPS:
+        return Err(gap)
+    if changed := _recheck_sources(prepared, sources=sources, scope=scope):
+        return Err(str(changed))
+    warning = (
+        f"{gap} Using source names for uncovered declarations. "
+        "Name matching can miss aliases or flag unrelated symbols. "
+        "Declare critical reads explicitly."
+    )
+    return Ok(replace(prepared, warning=warning))
+
+
 @final
 @stateful
 class _Edits:
     repo: _Repository
+
+    def confirmed(
+        self,
+        prepared: _PreparedIndex,
+        *,
+        request: ClaimRequest,
+        sources: _Sources,
+        opened: _HoldView,
+    ) -> Result[_PreparedIndex, str]:
+        if prepared.warning is not None:
+            indexes = _Indexes(repo=self.repo)
+            problem = indexes.changed_attempt(
+                prepared, sources=sources, scope=opened.scope
+            )
+            return Err(str(problem)) if problem else Ok(prepared)
+        if not prepared.plan.commands:
+            return Ok(prepared)
+        collection = _fixtures(sources.reads.collection)
+        if stale := sources.changed(
+            opened.scope, collection=collection
+        ) or _unindexed(opened, plan=prepared.plan, index=sources.index):
+            return Err(str(stale))
+        return _confirm_definitions(
+            prepared, request=request, sources=sources, scope=opened.scope
+        )
 
     def claim(
         self,
@@ -1749,18 +1859,13 @@ class _Edits:
                 return replace(_NOTHING, error=str(unknown))
             case resolved:
                 terms = resolved.value
-        if prepared.warning is not None:
-            indexes = _Indexes(repo=self.repo)
-            if problem := indexes.changed_attempt(
-                prepared, sources=sources, scope=opened.scope
-            ):
-                return replace(_NOTHING, error=str(problem))
-        elif prepared.plan.commands and (
-            problem := _unindexed(
-                opened, plan=prepared.plan, index=sources.index
-            )
+        match self.confirmed(
+            prepared, request=request, sources=sources, opened=opened
         ):
-            return replace(_NOTHING, error=str(problem))
+            case Err(error):
+                return replace(_NOTHING, error=error)
+            case accepted:
+                checked = accepted.value
 
         def scope(needed: EditSources) -> EditScope:
             return opened.scope.with_uses(sources.graph.direct_uses(needed))
@@ -1769,7 +1874,7 @@ class _Edits:
             agent,
             terms=terms,
             scope=scope,
-            source=prepared if prepared.warning else None,
+            source=checked,
         )
         return self.tested(
             replace(result, unlinked=opened.unlinked),
@@ -1796,7 +1901,7 @@ class _Edits:
             check_request()
             if source is None:
                 return planned
-            if source.view.superseded():
+            if source.superseded():
                 problem = IndexFailure(stage=IndexStage.INPUTS)
                 return replace(planned, grant=None, error=str(problem))
             return replace(planned, warning=source.warning)
@@ -1938,6 +2043,128 @@ def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
             return current
 
 
+def _compiler_lock(indexer: Indexer, plan: IndexPlan) -> Path | None:
+    match indexer:
+        case ProcessIndexer(claim_lock=lock) if RUST_ANALYZER in indexer_pins(
+            plan.commands
+        ):
+            return lock
+        case _:
+            return None
+
+
+def _refresh_in_background(repo: _Repository, *, plan: IndexPlan) -> bool:
+    root = repo.checkout.root
+    match repo:
+        case Librarian(claim_worker=ClaimWorker() as worker):
+            if _claim_status(repo.index, worker=worker).activity is not None:
+                return False
+            worker.background(
+                root, compiler_lock=_compiler_lock(repo.indexer, plan)
+            )
+            return True
+        case _:
+            return repo.index.rebuild(root)
+
+
+def _prepare_claim(
+    indexes: _Indexes,
+    worker: PrepareGraph,
+    *,
+    selected: _PreparedIndex,
+    trigger: IndexTrigger,
+) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
+    request = Analysis(root=indexes.repo.checkout.root, trigger=trigger)
+    lock = _compiler_lock(indexes.repo.indexer, selected.plan)
+    match worker:
+        case ClaimWorker() if (
+            trigger is IndexTrigger.AUTOMATIC
+            and lock is not None
+            and _first_rust_index(indexes, selected) is not None
+        ):
+            worker.background(request.root, compiler_lock=lock)
+            return IndexPending(activity="Preparing the first Rust index")
+        case _:
+            pass
+    match worker(request, compiler_lock=lock):
+        case PreparedGraph() as answer:
+            return _validated(indexes.reopened(answer, plan=selected.plan))
+        case failure:
+            return failure
+
+
+def _first_rust_index(
+    indexes: _Indexes,
+    selected: _PreparedIndex,
+) -> _FirstIndex | None:
+    if indexes.claim_policy is not ClaimPolicy.WARN_ON_RUST_GAPS:
+        return None
+    repo = indexes.repo
+    if (
+        indexes.worker is None
+        or repo.indexers != Detect()
+        or RUST_ANALYZER not in indexer_pins(selected.plan.commands)
+    ):
+        return None
+    match repo.index, repo.graph:
+        case IndexFiles() as index, GraphStore() as graph if first_compilation(
+            index, state=selected.view.state
+        ) and graph.index_stamp() in {None, NO_INDEX}:
+            return _FirstIndex(
+                index=index, worker=indexes.worker, state=selected.view.state
+            )
+        case _:
+            return None
+
+
+def _pending_claim(
+    indexes: _Indexes,
+    waiting: IndexPending,
+) -> _PreparedIndex | IndexPending:
+    selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
+    pending = _first_rust_index(indexes, selected)
+    if pending is None or not pending.active() or selected.view.superseded():
+        return waiting
+    warning = (
+        "Source-only claim while the first Rust index is pending. "
+        "Name matching can miss aliases or flag unrelated symbols. "
+        "Declare critical reads explicitly. Keep this session open for indexing."
+    )
+    return replace(selected, pending=pending, warning=warning)
+
+
+def _complete_inputs(scope: EditScope) -> bool:
+    for file in tree_files(scope.tree):
+        path = str(file.path)
+        if not (indexed(path) or index_setting(path)):
+            continue
+        digest = scope.files.get(file.path)
+        if digest is None or digest.mode is Mode.SYMLINK:
+            return False
+    return True
+
+
+def _recheck_sources(
+    prepared: _PreparedIndex,
+    *,
+    sources: _Sources,
+    scope: EditScope,
+) -> GraphChanged | None:
+    status = sources.checkout.status()
+    if not sources.same_files(
+        scope.tree, status=status
+    ) or not _complete_inputs(scope):
+        return GraphChanged()
+    if (
+        not sources.reads.matches(scope.files)
+        or not prepared.reads.matches(scope.files)
+        or sources.digests(scope.tree, status=status) != scope.files
+        or prepared.superseded()
+    ):
+        return GraphChanged()
+    return None
+
+
 @final
 @stateful
 class _Indexes:
@@ -2059,6 +2286,7 @@ class _Indexes:
             plan=_index_plan(self.repo.indexers, reads=reads),
             view=self.repo.index.view(),
             check=check,
+            policy=self.claim_policy,
         )
 
     def _build(
@@ -2129,7 +2357,7 @@ class _Indexes:
         )
 
     @catching(InstallationError)
-    def _reopened(
+    def reopened(
         self,
         answer: PreparedGraph,
         *,
@@ -2149,7 +2377,7 @@ class _Indexes:
             return IndexFailure(stage=IndexStage.INPUTS)
         return current
 
-    def prepared(
+    def _prepared(
         self,
         trigger: IndexTrigger,
         *,
@@ -2169,13 +2397,14 @@ class _Indexes:
         selected = self.selection(DependencyCheck.BEFORE_BUILD)
         if (
             self.worker is not None
-            and trigger is IndexTrigger.AUTOMATIC
             and policy is IndexPolicy.CLAIM
             and self.repo.indexers == Detect()
-            and selected.uses_rust()
+            and selected.plan.commands
         ):
             match _validated(
-                catching(InstallationError)(self.needed)(selected)
+                catching(InstallationError)(self.needed)(
+                    selected, trigger=trigger
+                )
             ):
                 case EnvironmentFailed() as problem:
                     return problem
@@ -2183,19 +2412,15 @@ class _Indexes:
                     return selected
                 case _:
                     pass
-            match self.worker(self.repo.checkout.root):
-                case PreparedGraph() as answer:
-                    return _validated(
-                        self._reopened(answer, plan=selected.plan)
-                    )
-                case failure:
-                    return failure
+            return _prepare_claim(
+                self, self.worker, selected=selected, trigger=trigger
+            )
         return _validated(
             self.build_index(selected, trigger=trigger, policy=policy)
         )
 
     def for_claim(self) -> _PreparedIndex | EnvironmentFailed | IndexProblem:
-        match self.prepared(IndexTrigger.AUTOMATIC, policy=IndexPolicy.CLAIM):
+        match self._prepared(IndexTrigger.AUTOMATIC, policy=IndexPolicy.CLAIM):
             case _PreparedIndex() as selected:
                 missing = selected.unavailable()
                 if missing is None:
@@ -2209,8 +2434,12 @@ class _Indexes:
                 | IndexStage.COMMAND
                 | IndexStage.OUTPUT
                 | IndexStage.COLUMNS
-            ) if self.claim_policy is ClaimPolicy.WARN_ON_FIRST_FAILURE:
+            ) if self.claim_policy is not ClaimPolicy.REQUIRE_INDEX:
                 return self._source_claim(problem)
+            case IndexPending() if (
+                self.claim_policy is ClaimPolicy.WARN_ON_RUST_GAPS
+            ):
+                return _pending_claim(self, problem)
             case _:
                 return problem
 
@@ -2264,11 +2493,13 @@ class _Indexes:
             return GraphChanged()
         current = self.selection(DependencyCheck.BEFORE_BUILD)
         if (
-            prepared.view.superseded()
+            prepared.superseded()
             or current.plan != prepared.plan
             or current.view.state != prepared.view.state
         ):
             return IndexFailure(stage=IndexStage.INPUTS)
+        if prepared.pending is not None:
+            return _recheck_sources(prepared, sources=sources, scope=scope)
         match _validated(catching(InstallationError)(self.needed)(current)):
             case EnvironmentFailed() as failure:
                 return failure
@@ -2283,7 +2514,7 @@ class _Indexes:
         *,
         policy: IndexPolicy,
     ) -> IndexResult:
-        match self.prepared(trigger, policy=policy):
+        match self._prepared(trigger, policy=policy):
             case (
                 EnvironmentFailed() | IndexFailure() | IndexPending()
             ) as failure:
@@ -2322,6 +2553,25 @@ class _Indexes:
                     index=selected.view.state,
                     check=selected.check,
                 )
+
+
+@catching(_SupersededClaimError)
+def _resolve_claim(
+    repo: _Repository,
+    agent: Identity,
+    *,
+    request: ClaimRequest,
+    prepared: _PreparedIndex,
+) -> ClaimResult:
+    workspace = _Workspace(repo=repo)
+    with workspace.editing(prepared.view, claim=prepared) as (sources, status):
+        return _Edits(repo=repo).claim(
+            agent,
+            request=request,
+            prepared=prepared,
+            sources=sources,
+            status=status,
+        )
 
 
 class _Repository(ABC):
@@ -2381,23 +2631,26 @@ class _Repository(ABC):
         )
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
-        match self._indexes.for_claim():
-            case _PreparedIndex() as prepared:
-                if prepared.warning:
-                    report(prepared.warning)
-            case IndexPending() as pending:
-                return replace(_NOTHING, pending=pending, error=str(pending))
-            case failure:
-                return replace(_NOTHING, error=str(failure))
-        report("Resolving the claim against the current graph and holds")
-        with self._workspace.editing(prepared.view) as (sources, status):
-            return self._edits.claim(
-                agent,
-                request=request,
-                prepared=prepared,
-                sources=sources,
-                status=status,
-            )
+        for _ in range(2):
+            match self._indexes.for_claim():
+                case _PreparedIndex() as prepared:
+                    if prepared.warning:
+                        report(prepared.warning)
+                case IndexPending() as pending:
+                    return replace(
+                        _NOTHING, pending=pending, error=str(pending)
+                    )
+                case failure:
+                    return replace(_NOTHING, error=str(failure))
+            report("Resolving the claim against the current graph and holds")
+            match _resolve_claim(
+                self, agent, request=request, prepared=prepared
+            ):
+                case Err():
+                    report("The compiler index changed. Checking the new index")
+                case result:
+                    return result.value
+        return replace(_NOTHING, error=str(GraphChanged()))
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -2474,15 +2727,10 @@ class _Repository(ABC):
 
 
 @final
-class _SupersededClaimError(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__("Compiler inputs changed while the claim was queued")
-
-
-@final
 @stateful
 class _ClaimGraph:
     repo: Librarian
+    trigger: IndexTrigger = IndexTrigger.AUTOMATIC
 
     def _claim_sources(self, status: WorktreeStatus) -> ClaimSources | None:
         match self.repo.graph, self.repo.holds, self.repo.index:
@@ -2576,7 +2824,7 @@ class _ClaimGraph:
 
     @catching(_SupersededClaimError)
     def _attempt(self, index: IndexFiles) -> Preparation:
-        return _ClaimGraph(repo=self._repository(index)).build()
+        return replace(self, repo=self._repository(index)).build()
 
     def _recheck(self, taken: BuildSources) -> None:
         checkout = self.repo.checkout
@@ -2611,7 +2859,9 @@ class _ClaimGraph:
     def build(self) -> Preparation:
         indexes = _Indexes(repo=self.repo, recheck=self._recheck)
         selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
-        built = indexes.build_index(selected, policy=IndexPolicy.CLAIM)
+        built = indexes.build_index(
+            selected, policy=IndexPolicy.CLAIM, trigger=self.trigger
+        )
         match _validated(built):
             case EnvironmentFailed() as failure:
                 return failure
@@ -2702,8 +2952,11 @@ class Librarian(_Repository):
             tree=tree,
         )
 
-    def prepare_claim_graph(self) -> Preparation:
-        return _ClaimGraph(repo=self).prepare()
+    def prepare_claim_graph(
+        self,
+        trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
+    ) -> Preparation:
+        return _ClaimGraph(repo=self, trigger=trigger).prepare()
 
     def index_status(self) -> IndexStatus:
         return _claim_status(self.index, worker=self.claim_worker)
@@ -3077,6 +3330,21 @@ def committed_by(
                 ),
                 session,
             )
+
+
+def local_claim_policy(
+    repo: Librarian,
+    *,
+    environment: EnvironmentVariables,
+    pending: str | None,
+) -> ClaimPolicy:
+    if not pending or environment.get(DB_ENV) or environment.get(INDEX_ENV):
+        return ClaimPolicy.WARN_ON_FIRST_FAILURE
+    match repo.checkout:
+        case Checkout() as checkout if checkout.shared_dir() == Path(pending):
+            return ClaimPolicy.WARN_ON_RUST_GAPS
+        case _:
+            return ClaimPolicy.WARN_ON_FIRST_FAILURE
 
 
 def worktrees[T](

@@ -5,6 +5,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
 lazy from std.collections import OrderedSequence
 
+from librarian.core.agents import AgentName
 from librarian.core.check import Proposed, config_proposed
 from librarian.core.claims import (
     Edit,
@@ -18,7 +19,6 @@ from librarian.core.claims import (
 from librarian.core.digests import Digest
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Commit,

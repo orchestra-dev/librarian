@@ -12,6 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.result import raised
 
 from librarian.core.agents import (
+    AgentName,
     Committer,
     Named,
     Session,
@@ -19,7 +20,6 @@ from librarian.core.agents import (
     Subagent,
     ToolUseId,
 )
-from librarian.core.holds import AgentName
 from librarian.core.writes import Caller
 from librarian.shell.interfaces.mcp import TOOL_USE, AspectView, build_server
 from tests.calls import call

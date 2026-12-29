@@ -76,6 +76,13 @@ def index(*docs: bytes) -> bytes:
     return field_bytes(1, b"") + b"".join(docs)
 
 
+RUST_RUN: Final = occ(
+    "rust-analyzer cargo sample 0.1.0 run().",
+    Range(line=0, start=7, end=10),
+    role=OccurrenceRole.DEFINITION,
+)
+
+
 TOTAL, INVOICE, AMOUNT = (
     "py . shop billing/total().",
     "py . shop billing/Invoice#",

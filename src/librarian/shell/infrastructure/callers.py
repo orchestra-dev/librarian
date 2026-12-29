@@ -7,8 +7,7 @@ lazy from collections.abc import Callable, Iterator
 from std.collections import FrozenList
 from std.record import record, stateful
 
-from librarian.core.agents import Named, Session, Subagent
-from librarian.core.holds import AgentName
+from librarian.core.agents import AgentName, Named, Session, Subagent
 from librarian.core.writes import Caller
 from librarian.shell.infrastructure.shared.database import (
     connect,

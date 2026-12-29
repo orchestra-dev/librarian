@@ -16,6 +16,7 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.agents import AgentName
 from librarian.core.closures import (
     Closures,
     SymbolOrder,
@@ -104,7 +105,6 @@ lazy from librarian.core.units import (
     Whole,
 )
 
-AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)

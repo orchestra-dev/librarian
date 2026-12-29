@@ -5,9 +5,8 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.agents import Named
+from librarian.core.agents import AgentName, Named
 from librarian.core.check import Decision, DecisionStatus
-from librarian.core.holds import AgentName
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,

@@ -33,7 +33,6 @@ from librarian.core.scip import (
     document,
 )
 from librarian.shell.infrastructure.index.store import (
-    REBUILD,
     SNAPSHOTS,
     Detached,
     IndexFiles,
@@ -1058,7 +1057,12 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
     marker = tmp_path / "launched"
     launcher = FakeLauncher(
         expected=Detached(
-            arguments=FrozenList((executable, "-m", REBUILD, str(root))),
+            arguments=FrozenList((
+                executable,
+                "-m",
+                "librarian.shell.interfaces.rebuild",
+                str(root),
+            )),
             log=files.store.log_path,
         ),
         marker=marker,

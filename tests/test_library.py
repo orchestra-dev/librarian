@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols, units
+from librarian.core.agents import AgentName
 from librarian.core.codebase import CoverageEvidence
 from librarian.core.codemap import summary
 from librarian.core.dependency_graph import DependencyKind
@@ -15,7 +16,6 @@ from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.explanations import UnchangedKey, UnitPair
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Commit,

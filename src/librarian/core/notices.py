@@ -7,9 +7,9 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.claims import Terms, claim_of, hold_of, owns, part_of
 from librarian.core.holds import drifted, fingerprint, touched, written
+lazy from librarian.core.agents import AgentName
 lazy from librarian.core.claims import Held, Owner
 lazy from librarian.core.holds import (
-    AgentName,
     Commit,
     HoldId,
     WorktreeRoot,
