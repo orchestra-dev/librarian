@@ -16,11 +16,18 @@ from std.result import raised
 lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest
-from librarian.core.index_view import IndexFailure, IndexStage, IndexStatus
+from librarian.core.holds import AgentName, Aspect
+from librarian.core.index_view import (
+    IndexFailure,
+    IndexStage,
+    IndexStatus,
+    PreparedGraph,
+)
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
     PYTHON_ENVIRONMENT,
     RUST_ANALYZER,
+    RUST_COMPONENTS,
     RUST_SCIP,
     SCIP_PYTHON_PATCH,
     SCIP_PYTHON_TAG,
@@ -48,6 +55,7 @@ from librarian.core.scip import (
     index_meta,
 )
 from librarian.shell import version
+from librarian.shell.application import Librarian
 from librarian.shell.file_reads import DirectoryReads
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_progress import IndexProgress, observing
@@ -78,7 +86,7 @@ from librarian.shell.infrastructure.index.store import (
     IndexView,
 )
 from librarian.shell.infrastructure.shared.processes import Process
-from tests import index_builds, projections
+from tests import index_builds, program, projections
 from tests.calls import CallLog, call
 from tests.commands import Command, Invocation
 from tests.examples import package_files
@@ -104,8 +112,17 @@ from tests.scip_fixtures import (
     field_int,
     index,
 )
-from tests.support import BILLING, repo_path
+from tests.support import (
+    BILLING,
+    commit,
+    init,
+    repo_path,
+    stage,
+    symbol,
+    write_file,
+)
 from tools.recordings import recorded
+lazy from librarian.shell.index_worker import Preparation
 
 TYPESCRIPT: Final = index(doc("app.ts"))
 
@@ -1174,6 +1191,91 @@ def _rust_output(process: Process, *, data: bytes) -> str:
     assert output is not None
     _ = output.write_bytes(data)
     return ""
+
+
+QUEUED: Final = "pub fn run() -> usize { 1 }\n"
+EDITED: Final = QUEUED.replace("1", "2")
+
+
+def _queued_worker(root: Path, *, observed: CallLog) -> Librarian:
+    init(root)
+    write_file(
+        root, "Cargo.toml", '[package]\nname = "sample"\nversion = "0.1.0"\n'
+    )
+    write_file(root, LIB, QUEUED)
+    stage(root)
+    commit(root, "sample")
+    worker = Librarian.at(root, environment=FrozenOrderedDict[str, str]())
+    assert worker is not None
+    assert isinstance(worker.indexer, ProcessIndexer)
+    data = index(doc(LIB))
+
+    def start(process: Process) -> str:
+        if process.arguments == RUST_COMPONENTS:
+            observed.add("prepare")
+            return "rustc-host\ncargo-host\nrust-std-host\nrust-analyzer-host\nrust-src"
+        if "scip" in process.arguments:
+            observed.add("scip", (process.cwd / LIB).read_text())
+        return _rust_output(process, data=data)
+
+    return replace(worker, indexer=replace(worker.indexer, start=start))
+
+
+def _edit_while_waiting(
+    worker: Librarian,
+    edits: OrderedSequence[str],
+) -> Preparation:
+    assert isinstance(worker.indexer, ProcessIndexer)
+    lock = worker.indexer.claim_lock
+    assert lock is not None
+    changes = iter(edits)
+    with lock.open("ab") as other:
+        flock(other, LOCK_EX)
+
+        def progress(message: str) -> None:
+            if (
+                message.startswith("Refreshing compiler inputs")
+                and len(edits) > 1
+            ):
+                flock(other, LOCK_EX | LOCK_NB)
+            if not message.startswith("Waiting for rust-analyzer"):
+                return
+            write_file(worker.checkout.root, LIB, next(changes))
+            flock(other, LOCK_UN)
+
+        with observing(IndexProgress(send=progress, check=_continue)):
+            prepared = worker.prepare_claim_graph()
+        flock(other, LOCK_EX | LOCK_NB)
+    assert next(changes, None) is None
+    return prepared
+
+
+@pytest.mark.parametrize(
+    "edits", FrozenList(((QUEUED,), (EDITED,), (EDITED, QUEUED)))
+)
+def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
+    tmp_path: Path,
+    edits: OrderedSequence[str],
+) -> None:
+    observed = CallLog()
+    worker = _queued_worker(tmp_path, observed=observed)
+    prepared = _edit_while_waiting(worker, edits)
+    assert not worker.held(AgentName("a"))
+    assert not worker.index_status().last_error
+    if len(edits) > 1:
+        assert prepared == IndexFailure(stage=IndexStage.INPUTS)
+        assert worker.index_status() == IndexStatus()
+        assert observed.calls == FrozenList((call("prepare"), call("prepare")))
+        return
+    assert isinstance(prepared, PreparedGraph)
+    assert program.claim(worker, "a", Aspect.BODY, symbol("lib.rs::run")).ok
+    (current,) = edits
+    preparations = (
+        (call("prepare"),)
+        if current == QUEUED
+        else (call("prepare"), call("prepare"))
+    )
+    assert observed.calls == FrozenList((*preparations, call("scip", current)))
 
 
 def _rust_build(
