@@ -1,4 +1,5 @@
 from asyncio import CancelledError, Event, TaskGroup
+from fcntl import LOCK_EX, flock
 from functools import partial
 from pathlib import Path
 from typing import Final
@@ -132,6 +133,50 @@ def test_a_repeat_claim_shares_the_queued_job_and_returns_before_admission() -> 
     None
 ):
     value(_queued_request() > run(core_limit=1))
+
+
+@effect
+async def _before_preparation(lock: Path) -> Ok[None]:
+    release = Event()
+    launched = CallLog()
+
+    async def prepare(job: GraphPreparation) -> None:
+        job.reply.finish(IndexPending(activity="Waiting after worker startup"))
+        _ = await release.wait()
+        job.reply.finish(PreparedGraph(stamp="published"))
+
+    async with TaskGroup() as group:
+
+        def schedule(job: GraphPreparation) -> Task[None]:
+            launched.add("start")
+            return group.create_task(prepare(job))
+
+        worker = ClaimWorker(
+            environment=FrozenOrderedDict[str, str](),
+            schedule=schedule,
+            compiler_lock=lock,
+        )
+        try:
+            notice = IndexPending(
+                activity="Starting index preparation while rust-analyzer is busy"
+            )
+            await _repeat(worker, notice, launched)
+            assert worker.activity is not None
+            assert worker.activity.stage == notice.activity
+        finally:
+            release.set()
+    assert worker.activity is None
+    return Ok(None)
+
+
+def test_a_busy_analyzer_answers_before_the_worker_reports_progress(
+    tmp_path: Path,
+) -> None:
+    lock = tmp_path / "analyzer.lock"
+    with lock.open("ab") as holder:
+        flock(holder, LOCK_EX)
+        value(_before_preparation(lock) > run(core_limit=1))
+    assert not lock.with_name("analyzer.lock.queue").exists()
 
 
 def _cancel_claim(worker: ClaimWorker) -> None:

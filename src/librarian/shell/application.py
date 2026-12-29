@@ -292,7 +292,11 @@ lazy from librarian.core.tree import FileTree
 lazy from librarian.core.units import UnknownTest
 lazy from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.shell.index_inputs import IndexInput
-lazy from librarian.shell.index_worker import Preparation, PrepareGraph
+lazy from librarian.shell.index_worker import (
+    ClaimWorker,
+    Preparation,
+    PrepareGraph,
+)
 lazy from librarian.shell.infrastructure.callers import (
     CallerStore,
     callers_path,
@@ -1925,6 +1929,15 @@ class _Edits:
             yield name, _proposed(name, old=file.old, new=file.new)
 
 
+def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
+    current = index.status()
+    match worker:
+        case ClaimWorker() if current.activity is None:
+            return replace(current, activity=worker.activity)
+        case _:
+            return current
+
+
 @final
 @stateful
 class _Indexes:
@@ -2123,7 +2136,11 @@ class _Indexes:
         if (
             self.worker is not None
             and policy is IndexPolicy.CLAIM
-            and (active := self.repo.index.status().activity)
+            and (
+                active := _claim_status(
+                    self.repo.index, worker=self.worker
+                ).activity
+            )
         ):
             return IndexPending(activity=active.stage)
         selected = self.selection(DependencyCheck.BEFORE_BUILD)
@@ -2629,7 +2646,7 @@ class Librarian(_Repository):
         return _ClaimGraph(repo=self).prepare()
 
     def index_status(self) -> IndexStatus:
-        return self.index.status()
+        return _claim_status(self.index, worker=self.claim_worker)
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         match parse_path(path_text), self.checkout.read(path_text):
