@@ -1,5 +1,6 @@
 import os
 import sys
+from dataclasses import replace
 from enum import Enum
 from functools import partial
 from pathlib import Path
@@ -20,6 +21,7 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.writes import Notification, report
 from librarian.shell.application import (
+    ClaimPolicy,
     Librarian,
     callers_at,
     committed_by,
@@ -28,6 +30,7 @@ from librarian.shell.application import (
     worktrees,
 )
 from librarian.shell.file_reads import absolute
+from librarian.shell.index_worker import prepare_graph
 from librarian.shell.runtime import run
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.codemap import NoMergeBase, summary
@@ -111,6 +114,24 @@ class GateCommand:
         return OK if decision.allowed else REFUSED
 
 
+def _server_application(
+    start: Path,
+    *,
+    environment: ProcessEnvironment,
+    open_application: Opener,
+) -> mcp.Application | None:
+    match open_application(start, environment=environment):
+        case Librarian() as application:
+            worker = partial(prepare_graph, environment=environment)
+            return replace(
+                application,
+                claim_worker=worker,
+                claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+            )
+        case other:
+            return other
+
+
 @final
 @record
 class McpCommand:
@@ -119,10 +140,14 @@ class McpCommand:
     def run(
         self,
         *,
-        environment: EnvironmentVariables,
+        environment: ProcessEnvironment,
         open_application: Opener,
     ) -> int:
-        opener = partial(open_application, environment=environment)
+        opener = partial(
+            _server_application,
+            environment=environment,
+            open_application=open_application,
+        )
         start = absolute(Path(self.repo))
         server = mcp.build_server(
             callers_at(environment),

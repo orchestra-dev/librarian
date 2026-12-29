@@ -21,7 +21,7 @@ from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import AgentName, Aspect
-from librarian.core.index_view import IndexFailure, IndexStage
+from librarian.core.index_view import IndexFailure, IndexStage, PreparedGraph
 from librarian.core.indexers import (
     RUST_ANALYZER,
     RUST_SCIP,
@@ -49,7 +49,12 @@ from librarian.core.writes import (
     ToolInput,
     WriteRequest,
 )
-from librarian.shell.application import Librarian, RunRecordings, recorded
+from librarian.shell.application import (
+    ClaimPolicy,
+    Librarian,
+    RunRecordings,
+    recorded,
+)
 from tests import billing_workspace, program, settings_inputs
 from tests.billing_workspace import (
     AMOUNT,
@@ -73,7 +78,17 @@ from tests.stores import (
     FakeWorktree,
     IndexPresence,
 )
-from tests.support import BILLING, entry, repo_path, symbol, symbols
+from tests.support import (
+    BILLING,
+    commit,
+    entry,
+    init,
+    repo_path,
+    stage,
+    symbol,
+    symbols,
+    write_file,
+)
 lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
 lazy from librarian.core.recordings import CaseRecording
@@ -301,6 +316,219 @@ def test_an_incomplete_installation_limits_the_map_to_source_symbols(
     assert TOTAL in FrozenOrderedSet(symbol.id for symbol in codemap.symbols)
     assert codemap.limitations == FrozenList((str(failed),))
     assert not codemap.relationships
+
+
+TARGET: Final = symbol("src/lib.rs::run")
+CONTENT: Final = "pub fn run() -> usize { 1 }\n"
+RECORDED: Final = RecordedIndex(data=index(doc("src/lib.rs")))
+BROKEN: Final = RecordedIndex(data=b"\xff")
+DONE: Final = PreparedGraph(stamp="generated")
+INTERRUPTED: Final = IndexFailure(stage=IndexStage.WORKER)
+
+
+def _checkout(root: Path) -> Librarian:
+    init(root)
+    write_file(
+        root, "Cargo.toml", '[package]\nname = "sample"\nversion = "0.1.0"\n'
+    )
+    write_file(root, "src/lib.rs", CONTENT)
+    stage(root)
+    commit(root, "sample")
+    return replace(
+        program.librarian_at(root), indexers=Detect(), indexer=BROKEN
+    )
+
+
+def _prepared(root: Path) -> PreparedGraph:
+    worker = replace(
+        program.librarian_at(root), indexers=Detect(), indexer=RECORDED
+    )
+    result = worker.prepare_claim_graph()
+    assert isinstance(result, PreparedGraph)
+    assert TARGET in worker.graph.symbols_by_id((TARGET,))
+    assert not worker.held(AgentName("a"))
+    return result
+
+
+def test_only_the_cold_rust_claim_needs_a_worker(tmp_path: Path) -> None:
+    log = CallLog()
+
+    def prepare(root: Path) -> PreparedGraph:
+        log.add("prepare", root)
+        return _prepared(root)
+
+    found = replace(_checkout(tmp_path), claim_worker=prepare)
+    assert program.claim(found, "a", Aspect.BODY, TARGET).ok
+    updated = found.refresh()
+    assert not updated.reindexed
+    assert updated.files.parsed == 0
+    assert program.claim(found, "b", Aspect.SIGNATURE, TARGET).conflicts
+    write_file(tmp_path, "src/lib.rs", CONTENT.replace("1", "2"))
+    changed = replace(found, indexer=RECORDED)
+    assert program.claim(changed, "b", Aspect.SIGNATURE, TARGET).conflicts
+    assert log.calls == FrozenList((call("prepare", tmp_path),))
+
+
+def test_a_worker_result_requires_an_index_in_this_checkout(
+    tmp_path: Path,
+) -> None:
+    def absent(_root: Path) -> PreparedGraph:
+        return DONE
+
+    found = replace(_checkout(tmp_path), claim_worker=absent)
+    result = program.claim(found, "a", Aspect.BODY, TARGET)
+    assert result.error == str(IndexFailure(stage=IndexStage.PUBLICATION))
+    assert not found.index_status().last_error
+    assert not found.held(AgentName("a"))
+
+
+def test_a_different_generation_cannot_authorize_a_claim(
+    tmp_path: Path,
+) -> None:
+    def changed(root: Path) -> PreparedGraph:
+        _ = _prepared(root)
+        return DONE
+
+    found = replace(_checkout(tmp_path), claim_worker=changed)
+    result = program.claim(found, "a", Aspect.BODY, TARGET)
+    assert result.error == str(IndexFailure(stage=IndexStage.PUBLICATION))
+    assert not found.held(AgentName("a"))
+
+
+def test_the_parent_rechecks_files_changed_since_publication(
+    tmp_path: Path,
+) -> None:
+    def edit(root: Path) -> PreparedGraph:
+        prepared = _prepared(root)
+        write_file(root, "src/lib.rs", CONTENT.replace("1", "2"))
+        return prepared
+
+    found = replace(_checkout(tmp_path), claim_worker=edit)
+    result = program.claim(found, "a", Aspect.BODY, TARGET)
+    assert result.error == str(IndexFailure(stage=IndexStage.INPUTS))
+    assert not found.held(AgentName("a"))
+
+
+def test_a_worker_failure_is_returned_without_a_second_build(
+    tmp_path: Path,
+) -> None:
+    def failed(_root: Path) -> IndexFailure:
+        return INTERRUPTED
+
+    found = replace(
+        _checkout(tmp_path),
+        claim_worker=failed,
+        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+    )
+    assert program.claim(found, "a", Aspect.BODY, TARGET).error == str(
+        INTERRUPTED
+    )
+    assert not found.index_status().last_error
+    assert not found.held(AgentName("a"))
+
+
+def test_a_failed_first_index_allows_only_warned_coordination(
+    tmp_path: Path,
+) -> None:
+    strict = _checkout(tmp_path)
+
+    def worker(root: Path) -> IndexFailure:
+        assert root == tmp_path
+        result = strict.prepare_claim_graph()
+        assert isinstance(result, IndexFailure)
+        return result
+
+    server = replace(
+        strict,
+        claim_worker=worker,
+        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+    )
+    result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert result.ok
+    assert result.warning
+    assert "Name matching" in result.warning
+    (held,) = strict.held(AGENT_A)
+    assert held.warning == result.warning
+    assert result.granted == FrozenList((held,))
+    conflict = program.claim(server, "b", Aspect.BODY, TARGET)
+    assert conflict.conflicts
+    assert conflict.warning == result.warning
+    assert not program.claim(strict, "b", Aspect.BODY, TARGET).ok
+    assert isinstance(server.keys(), IndexerMissing)
+    assert server.renew(AGENT_A) == 1
+    assert strict.release(AGENT_A) == 1
+
+
+def test_a_recovered_index_ends_source_only_claims(repo: Path) -> None:
+    launcher = program.InProcessLaunch(indexer=BROKEN, commands=INDEX)
+    found = launcher.wired(program.librarian_at(repo))
+    server = replace(found, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    first = program.claim(server, "a", Aspect.BODY, TOTAL)
+    assert first.ok
+    assert first.warning
+    assert program.claim(server, "b", Aspect.SIGNATURE, TOTAL).conflicts
+    assert server.release(AGENT_A) == 1
+    data = index(doc(P))
+    working = replace(server, indexer=RecordedIndex(data=data))
+    assert isinstance(working.retry_index(), IndexPlan)
+    granted = program.claim(working, "b", Aspect.BODY, TOTAL)
+    assert granted.ok
+    assert granted.warning is None
+    (hold,) = granted.granted
+    assert hold.warning is None
+    assert not working.index_status().last_error
+
+
+def test_a_failed_rebuild_cannot_replace_a_prior_index_with_names(
+    tmp_path: Path,
+) -> None:
+    found = _checkout(tmp_path)
+    _ = _prepared(tmp_path)
+    write_file(tmp_path, "src/lib.rs", CONTENT.replace("1", "2"))
+    server = replace(found, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert result.error
+    assert not result.granted
+    assert result.warning is None
+    assert server.index_status().last_generation
+    assert not found.held(AGENT_A)
+
+
+def test_the_failed_attempt_must_still_describe_the_checkout(
+    tmp_path: Path,
+) -> None:
+    found = _checkout(tmp_path)
+
+    def changed(root: Path) -> IndexFailure:
+        failure = found.prepare_claim_graph()
+        assert isinstance(failure, IndexFailure)
+        write_file(root, "src/lib.rs", CONTENT.replace("1", "2"))
+        return failure
+
+    server = replace(
+        found,
+        claim_worker=changed,
+        claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE,
+    )
+    result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert result.error == str(IndexFailure(stage=IndexStage.INPUTS))
+    assert not found.held(AGENT_A)
+
+
+def test_a_bad_installation_cannot_authorize_source_only_claims(
+    tmp_path: Path,
+) -> None:
+    found = _checkout(tmp_path)
+    write_file(tmp_path, "billing.py", BILLING)
+    stage(tmp_path, "billing.py")
+    commit(tmp_path, "include a Python package")
+    assert isinstance(found.prepare_claim_graph(), IndexFailure)
+    info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    server = replace(found, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert result.error == "could not validate the installed package metadata"
+    assert not found.held(AGENT_A)
 
 
 def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:

@@ -1,15 +1,20 @@
 import os
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Final, Protocol
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList
+from std.result import raised
 
 from librarian.core.indexers import IndexPlan
 from librarian.core.resync import IndexPolicy
 from librarian.shell.application import Discovery, Librarian
+from librarian.shell.index_progress import IndexProgress, observing
+from librarian.shell.index_worker import FOREGROUND, MESSAGES
 lazy from librarian.shell.application import IndexResult
+lazy from librarian.shell.index_worker import Message
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 OK: Final = 0
@@ -60,6 +65,24 @@ def _rebuild(
                     raise SystemExit(message)
 
 
+def _emit(item: Message) -> None:
+    text = raised(MESSAGES.render(item))
+    _ = sys.stdout.write(f"{text}\n")
+    _ = sys.stdout.flush()
+
+
+def _claim(root: Path, *, environment: EnvironmentVariables) -> int:
+    librarian = Librarian.at(
+        root, environment=environment, discovery=Discovery.ROOT
+    )
+    if librarian is None:
+        raise SystemExit(NOT_A_REPOSITORY)
+    with observing(IndexProgress(send=_emit, check=partial(_emit, None))):
+        result = librarian.prepare_claim_graph()
+    _emit(result)
+    return OK
+
+
 def main(
     arguments: Iterable[str] | None = None,
     *,
@@ -67,6 +90,8 @@ def main(
     open_application: Opener = _at_root,
 ) -> int:
     match FrozenList(arguments if arguments is not None else sys.argv):
+        case [_, mode, root] if mode == FOREGROUND:
+            return _claim(Path(root), environment=environment)
         case [_, root]:
             return _rebuild(
                 Path(root),

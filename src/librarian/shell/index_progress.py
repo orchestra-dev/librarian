@@ -13,6 +13,11 @@ class IndexProgress:
     send: Callable[[str], None]
     check: Callable[[], None]
 
+    def __call__(self, stage: str | None) -> None:
+        self.check()
+        if stage is not None:
+            self.send(stage)
+
 
 _OBSERVER: Final = ContextVar[IndexProgress | None](
     "librarian_index_progress", default=None
@@ -20,6 +25,10 @@ _OBSERVER: Final = ContextVar[IndexProgress | None](
 _ACTIVITY: Final = ContextVar[Callable[[str], None] | None](
     "librarian_index_activity", default=None
 )
+
+
+def observer() -> IndexProgress | None:
+    return _OBSERVER.get()
 
 
 @contextmanager
@@ -41,12 +50,11 @@ def record_stage(message: str) -> None:
 
 def report(message: str) -> None:
     record_stage(message)
-    if (progress := _OBSERVER.get()) is None:
+    if (progress := observer()) is None:
         return
-    progress.check()
-    progress.send(message)
+    progress(message)
 
 
 def check_request() -> None:
-    if (progress := _OBSERVER.get()) is not None:
+    if (progress := observer()) is not None:
         progress.check()

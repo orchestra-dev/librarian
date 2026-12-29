@@ -122,6 +122,7 @@ class Held:
     base: Commit | None
     worktree: WorktreeRoot
     expires_at: float
+    warning: str | None = None
 
     @property
     def agent(self) -> AgentName:
@@ -237,6 +238,7 @@ class ClaimPlan:
     grant: Grant | None
     conflicts: FrozenList[Conflict]
     error: str | None
+    warning: str | None = None
 
 
 @final
@@ -247,6 +249,7 @@ class ClaimResult:
     error: str | None
     tests: FrozenList[RepoPath] = field(default_factory=FrozenList)
     unlinked: DuplicatePackage | None = None
+    warning: str | None = None
 
     @property
     def ok(self) -> bool:
