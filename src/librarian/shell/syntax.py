@@ -1,10 +1,11 @@
 from functools import lru_cache
 from pathlib import Path
 from sys import implementation, modules, version
-from typing import Final
+from typing import Final, final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
 from std.result import Ok, catching
 lazy from std.collections import OrderedMapping
 
@@ -83,9 +84,10 @@ def _source(name: str) -> Path:
     return Path(root.__file__).parent / relative
 
 
-def _files() -> ParserFiles:
-    files = FrozenOrderedDict((name, _source(name)) for name in MODULES)
+def _stamped(files: OrderedMapping[str, Path]) -> ParserFiles:
     stats = stat_paths(files)
+    if len(stats) != len(files):
+        raise OSError
     return FrozenOrderedDict(
         (name, (path, file_stamp(found)))
         for name, path in files.items()
@@ -94,21 +96,44 @@ def _files() -> ParserFiles:
 
 
 @lru_cache(maxsize=1)
-def _loaded() -> tuple[ParserFiles, Digest]:
-    sources = _files()
+def _fingerprint(sources: ParserFiles) -> Digest:
     files = FrozenOrderedDict(
         (name, path) for name, (path, _) in sources.items()
     )
     data = read_paths(files)
-    if len(data) != len(MODULES) or _files() != sources:
+    if len(data) != len(files) or _stamped(files) != sources:
         raise OSError
-    return sources, chunks_digest(_inputs(data))
+    return chunks_digest(_inputs(data))
+
+
+@final
+@record
+class ParserIdentity:
+    paths: FrozenList[Path]
+    digest: Digest
+
+    @classmethod
+    def read(cls, files: OrderedMapping[str, Path]) -> ParserIdentity:
+        sources = _stamped(files)
+        paths = FrozenList(files.values())
+        return cls(paths=paths, digest=_fingerprint(sources))
+
+    def current(self, files: OrderedMapping[str, Path]) -> Digest | None:
+        return self.digest if self == ParserIdentity.read(files) else None
+
+
+def _paths() -> OrderedMapping[str, Path]:
+    return FrozenOrderedDict((name, _source(name)) for name in MODULES)
+
+
+@lru_cache(maxsize=1)
+def _loaded() -> ParserIdentity:
+    return ParserIdentity.read(_paths())
 
 
 @catching(OSError, ValueError)
 def _current() -> Digest | None:
-    sources, digest = _loaded()
-    return digest if sources == _files() else None
+    return _loaded().current(_paths())
 
 
 def parser_digest() -> Digest | None:
