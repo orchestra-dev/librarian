@@ -5,7 +5,7 @@ lazy from std.collections import OrderedMapping
 
 from librarian.core.edges import Edge, EdgeKind, Site
 from librarian.core.scip import decode_index, index_meta, scip_edges
-from librarian.shell.infrastructure.index import unwrapped
+from librarian.shell.infrastructure.index.store import unwrapped
 from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
 from tests.support import repo_path, symbol
 
@@ -108,6 +108,20 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
             site=Site.BODY,
         ),
         _edge("a.py::<toplevel>", "a.py::C", EdgeKind.TYPE, "a.py"),
+    ))
+
+
+def test_one_assignment_links_every_name_sharing_its_span() -> None:
+    source = b"def f(): return 1, 2\nA, B = f()\n"
+    doc = document(
+        "a.py",
+        occurrence(F, 0, 4, 5, DEFINITION),
+        occurrence(F, 1, 7, 8),
+    )
+    found = edges(index(doc), FrozenOrderedDict((("a.py", source),)))
+    assert found == FrozenList((
+        _edge("a.py::A", "a.py::f", EdgeKind.CALL, "a.py", site=Site.BODY),
+        _edge("a.py::B", "a.py::f", EdgeKind.CALL, "a.py", site=Site.BODY),
     ))
 
 
@@ -282,6 +296,56 @@ def test_an_implementation_flag_of_zero_is_no_implementation() -> None:
 
 RUST: Final = b"pub trait Priced {\n    fn price(&self) -> f64;\n    fn cost(&self) -> f64;\n}\n\nimpl Priced for Item {\n    fn price(&self) -> f64 {\n        1.0\n    }\n}\n"
 CRATE: Final = "rust-analyzer cargo shop 0.1.0 "
+
+
+def test_rust_scip_separates_a_macro_alias_from_a_same_named_function() -> None:
+    source = b"""\
+macro_rules! plus { () => { 1 }; }
+fn plus() {}
+use plus as increment;
+fn direct() { plus!(); }
+fn aliased() { increment!(); }
+fn regular() { plus(); }
+#[cfg(any())]
+fn disabled() { crate::plus!(); }
+"""
+    macro = CRATE + "plus!"
+    function = CRATE + "plus()."
+    source_document = document(
+        "lib.rs",
+        occurrence(macro, 0, 13, 17, DEFINITION),
+        occurrence(function, 1, 3, 7, DEFINITION),
+        occurrence(macro, 3, 14, 18),
+        occurrence(macro, 4, 15, 24),
+        occurrence(function, 5, 15, 19),
+        occurrence(function, 7, 23, 27),
+    )
+    result = edges(
+        index(source_document), FrozenOrderedDict((("lib.rs", source),))
+    )
+    assert result == FrozenList((
+        _edge(
+            "lib.rs::direct",
+            "lib.rs::plus!",
+            EdgeKind.CALL,
+            "lib.rs",
+            site=Site.BODY,
+        ),
+        _edge(
+            "lib.rs::aliased",
+            "lib.rs::plus!",
+            EdgeKind.CALL,
+            "lib.rs",
+            site=Site.BODY,
+        ),
+        _edge(
+            "lib.rs::regular",
+            "lib.rs::plus",
+            EdgeKind.CALL,
+            "lib.rs",
+            site=Site.BODY,
+        ),
+    ))
 
 
 def test_rust_impl_methods_implement_the_same_named_trait_method() -> None:

@@ -8,7 +8,7 @@ from std.collections import FrozenList
 
 from librarian.core.hermetic import Scratch, tree_run
 from librarian.shell.infrastructure.checkout import Checkout
-from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.index.store import IndexFiles
 from librarian.shell.infrastructure.trees import TrackedTree
 from tests import checkout_fixture
 from tests.support import add_worktree

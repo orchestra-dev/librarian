@@ -8,10 +8,10 @@ from std.record import record
 from tree_sitter import Node
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
+from librarian.core.languages import PYTHON, preorder, text
 from librarian.core.names import callee
 from librarian.core.symbols import Position, Span, end_of, start_of
-lazy from librarian.core.tree import RepoPath
+lazy from librarian.core.symbols import ParsedSource
 
 SPREAD_ARGUMENTS: Final = FrozenOrderedSet((
     "keyword_argument",
@@ -438,20 +438,6 @@ def _annotated(node: Node) -> OrderedSequence[ImplicitCall]:
             return FrozenList()
 
 
-def implicit_calls(
-    path: RepoPath,
-    *,
-    source: bytes,
-) -> OrderedSequence[ImplicitCall]:
-    if spec_for(str(path)) is not PYTHON:
-        return FrozenList()
-    return FrozenList(
-        call
-        for node in preorder(parse(PYTHON, source=source).root_node)
-        for call in _site(node)
-    )
-
-
 def _type_ref(node: Node | None) -> TypeRef | None:
     match node:
         case Node(type="identifier"):
@@ -778,11 +764,28 @@ NO_DISPATCH: Final = Dispatch(
 )
 
 
-def dispatch(path: RepoPath, *, source: bytes) -> Dispatch:
-    if spec_for(str(path)) is not PYTHON:
-        return NO_DISPATCH
-    input_preorder = preorder(parse(PYTHON, source=source).root_node)
-    nodes = FrozenList(input_preorder)
+@final
+@record
+class ImplicitFacts:
+    calls: FrozenList[ImplicitCall]
+    dispatch: Dispatch
+    module_names: FrozenList[TypeRef]
+
+
+def implicit_facts(source: ParsedSource | None) -> ImplicitFacts:
+    if source is None or source.spec is not PYTHON:
+        return ImplicitFacts(
+            calls=FrozenList(), dispatch=NO_DISPATCH, module_names=FrozenList()
+        )
+    nodes = FrozenList(preorder(source.root))
+    return ImplicitFacts(
+        calls=FrozenList(call for node in nodes for call in _site(node)),
+        dispatch=_dispatch(nodes),
+        module_names=_module_names(source.root),
+    )
+
+
+def _dispatch(nodes: OrderedSequence[Node]) -> Dispatch:
     return Dispatch(
         declared=FrozenList(
             found
@@ -853,10 +856,7 @@ def _alias_names(node: Node) -> FrozenList[Node]:
             return FrozenList()
 
 
-def module_names(path: RepoPath, *, source: bytes) -> FrozenList[TypeRef]:
-    if spec_for(str(path)) is not PYTHON:
-        return FrozenList()
-    root = parse(PYTHON, source=source).root_node
+def _module_names(root: Node) -> FrozenList[TypeRef]:
     bound = FrozenOrderedDict(
         pair for node in root.children for pair in _bound_names(node)
     )

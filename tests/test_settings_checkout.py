@@ -5,6 +5,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.collection import Miscollected
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.indexers import Commands
 from librarian.core.keys import (
     IndexBehind,
@@ -17,8 +18,7 @@ from librarian.core.keys import (
     Version,
 )
 from librarian.core.scip import NO_CONTENTS, index_meta
-from librarian.shell.application import Librarian
-from tests import configured_workspace
+from tests import configured_workspace, settings_inputs
 from tests.configured_workspace import (
     LOCKED,
     RESOLVED,
@@ -27,7 +27,7 @@ from tests.configured_workspace import (
 from tests.fakes import TREE_ROOT, FakeTree
 from tests.settings_inputs import PYPROJECT
 from tests.stores import FakeIndex, FakeWorktree, IndexPresence
-from tests.support import init, repo_path
+from tests.support import repo_path
 
 
 def test_keying_ignores_untracked_librarian_settings_until_staged() -> None:
@@ -107,8 +107,8 @@ def test_a_checkout_without_an_index_refuses_to_key() -> None:
 def test_keying_refuses_an_installed_package_the_lock_doesnt_list(
     tmp_path: Path,
 ) -> None:
-    _ = configured_workspace.installed(tmp_path, "ruff", top_level="ruff\n")
-    _ = configured_workspace.installed(tmp_path, "extra", top_level="extra\n")
+    _ = settings_inputs.installed(tmp_path, "ruff", top_level="ruff\n")
+    _ = settings_inputs.installed(tmp_path, "extra", top_level="extra\n")
     worktree = FakeWorktree(
         tmp_path,
         FrozenOrderedDict((("a.py", "import ruff\n"), ("uv.lock", LOCKED))),
@@ -116,6 +116,26 @@ def test_keying_refuses_an_installed_package_the_lock_doesnt_list(
     refused = configured_workspace.librarian(worktree).keys()
     assert isinstance(refused, Unlocked)
     assert str(refused) == "extra 1.0 is installed but the lock doesn't list it"
+
+
+def test_a_second_snapshot_rechecks_the_installation_in_the_same_view(
+    tmp_path: Path,
+) -> None:
+    info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
+    worktree = FakeWorktree(
+        tmp_path,
+        FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
+    )
+    app = configured_workspace.librarian(worktree)
+    path = info / "RECORD"
+    with app.verification() as view:
+        before = view.snapshot(None)
+        assert isinstance(before, Snapshot)
+        content = path.read_bytes()
+        path.unlink()
+        assert isinstance(view.snapshot(None), EnvironmentFailed)
+        _ = path.write_bytes(content)
+        assert view.snapshot(None) == before
 
 
 def test_keying_refuses_an_index_built_from_older_files() -> None:
@@ -149,22 +169,6 @@ def test_keying_refuses_an_index_built_from_older_files() -> None:
     assert isinstance(
         replace(librarian, index=FakeIndex(stored=current)).keys(), Snapshot
     )
-
-
-def test_pytest_options_from_the_environment_refuse_keying(
-    tmp_path: Path,
-) -> None:
-    init(tmp_path)
-    instance = Librarian.at(
-        tmp_path,
-        environment=FrozenOrderedDict[str, str]((
-            ("PYTEST_ADDOPTS", "--ignore=spec"),
-        )),
-    )
-    assert instance is not None
-    refused = instance.keys()
-    assert isinstance(refused, Miscollected)
-    assert "PYTEST_ADDOPTS" in refused.reason
 
 
 @pytest.mark.parametrize(

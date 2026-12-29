@@ -1,4 +1,6 @@
+from compression.zstd import compress, decompress
 from dataclasses import replace
+from functools import partial
 from typing import Final
 lazy from pathlib import Path
 
@@ -6,17 +8,24 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
 from librarian.core.scip import IndexMeta, index_meta
+from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
 from librarian.shell.history_objects import restored
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_wire import EncodedMeta, StoredMeta
-from librarian.shell.infrastructure.graph import SQLiteHistory
-from librarian.shell.infrastructure.index import IndexPart, index_documents
+from librarian.shell.infrastructure.graph import GraphStore, SQLiteHistory
+from librarian.shell.infrastructure.index.store import (
+    IndexPart,
+    index_documents,
+)
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.resolution_nodes import GRAPH
+from tests import index_builds
 from tests.calls import CallLog, call
+from tests.indexer import DISCOUNTED, RecordedIndex
+from tests.recorded import present, stored
 from tests.scip_fixtures import field_bytes, index, symbol_info
-from tests.support import entry, symbol
+from tests.support import entry, sample, symbol
 from tests.test_scip_edges import (
     BASE,
     BASE_SOURCE,
@@ -29,10 +38,11 @@ from tests.test_scip_edges import (
     occurrence,
 )
 lazy from librarian.core.digests import Digest
-lazy from librarian.core.scip import Snapshot
 lazy from librarian.shell.graph_nodes import Resolved
 lazy from librarian.shell.history_objects import Object
 lazy from librarian.shell.index_inputs import Documents
+lazy from librarian.shell.index_wire import WireSnapshot
+lazy from librarian.shell.infrastructure.index.store import IndexView
 
 OTHER: Final = document("other.py", occurrence("local 0", 0, 4, 8, DEFINITION))
 UNRELATED: Final = ("other.py", BASE_SOURCE)
@@ -68,12 +78,12 @@ def _observed(source: IndexDocuments, *, log: CallLog) -> IndexDocuments:
             log.add("document", doc.relative_path)
         return found
 
-    def snapshot(key: Digest) -> Snapshot:
-        found = source.snapshot(key)
+    def snapshot(key: Digest) -> WireSnapshot:
+        found = source.stored(key)
         log.add("snapshot", str(found.path))
         return found
 
-    return replace(source, read=read, snapshot=snapshot)
+    return replace(source, read=read, stored=snapshot)
 
 
 def _refresh(
@@ -100,7 +110,7 @@ def _refresh(
     with connect(database) as reopened:
         store = SQLiteHistory(db=reopened)
         if unread is not None:
-            key = entry(store.roots(), "analysis/4/before")
+            key = entry(store.roots(), "analysis/5/before")
             graph = restored(store, key, codec=GRAPH)
             with reopened:
                 _ = reopened.execute(
@@ -223,9 +233,337 @@ def test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers(
         ("user.py", BASE_SOURCE),
         UNRELATED,
     )
-    updated = _refresh(tmp_path, original, after=after)
+    log = CallLog()
+    updated = _refresh(tmp_path, original, after=after, unread="b.py", log=log)
     assert FrozenList(updated.loaded) == ("b.py",)
     assert not updated.recomputed
+    assert log.calls == FrozenList((call("snapshot", "b.py"),))
+
+
+def test_a_new_provider_still_reaches_a_caller_with_an_edited_body(
+    tmp_path: Path,
+) -> None:
+    body = SOURCE.replace(b"ff(x)", b"ff(1)")
+    before = _source(index(CALLER, OTHER), ("a.py", SOURCE), UNRELATED)
+    after = _source(
+        index(CALLER, PROVIDER, OTHER),
+        ("a.py", body),
+        ("b.py", BASE_SOURCE),
+        UNRELATED,
+    )
+    updated = _refresh(tmp_path, before, after=after)
+    assert FrozenOrderedSet(updated.loaded) == FrozenOrderedSet((
+        "a.py",
+        "b.py",
+    ))
+    assert FrozenList(updated.recomputed) == ("a.py::f",)
+
+
+def _mixed_documents() -> bytes:
+    rust = document(
+        "lib.rs",
+        occurrence(CRATE + "Priced#price().", 1, 7, 12, DEFINITION),
+        occurrence(CRATE + "impl#[Item][Priced]price().", 6, 7, 12, DEFINITION),
+    )
+    script = document(
+        "main.ts",
+        occurrence("local 0", 0, 13, 14, DEFINITION),
+        occurrence("local 0", 1, 22, 23),
+    )
+    return index(rust, script)
+
+
+def _mixed_sources() -> FrozenOrderedDict[str, bytes]:
+    return FrozenOrderedDict[str, bytes]((
+        ("a.py", SOURCE),
+        ("b.py", BASE_SOURCE),
+        ("lib.rs", RUST),
+        ("main.ts", sample("data/web/family.ts").encode()),
+    ))
+
+
+def _mixed_build(
+    tmp_path: Path,
+) -> tuple[IndexView, FrozenOrderedDict[str, bytes]]:
+    root = index_builds.project(tmp_path)
+    inputs = _mixed_sources()
+    for path, data in inputs.items():
+        _ = (root / path).write_bytes(data)
+    files = index_builds.files(tmp_path)
+    built = files.build(
+        root,
+        plan=index_builds.plan("index"),
+        indexer=RecordedIndex(
+            data=index(CALLER, PROVIDER) + _mixed_documents()
+        ),
+        snapshot=partial(index_builds.taken, root, *inputs),
+    )
+    assert built is not None
+    return built, inputs
+
+
+def _resolved_claim(
+    root: Path,
+    *,
+    source: IndexDocuments,
+    stamp: str,
+    log: CallLog,
+) -> GraphStore:
+    graph = replace(
+        GraphStore.open(root / f"{stamp}.db"),
+        claim_cache=root / "claim-resolution.zst",
+    )
+    observed = partial(_observed, source, log=log)
+    with graph.updating() as writer:
+        assert writer.load_index(stamp, contents=observed)
+    _ = stored(graph, _mixed_sources())
+    assert graph.synced().index == stamp
+    return graph
+
+
+def _compiler_outputs(root: Path) -> IndexDocuments:
+    _ = _mixed_build(root)
+    source = index_builds.files(root).view().load()
+    assert isinstance(source, IndexDocuments)
+    return source
+
+
+def test_identical_compiler_documents_can_resolve_under_a_new_generation(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    fresh = CallLog()
+    prior = _resolved_claim(tmp_path, source=source, stamp="first", log=fresh)
+    assert fresh.calls
+    restored_log = CallLog()
+    current = _resolved_claim(
+        tmp_path, source=source, stamp="second", log=restored_log
+    )
+    assert not restored_log.calls
+    assert prior.synced().projection == current.synced().projection
+    assert prior.symbol_edges() == current.symbol_edges()
+    assert prior.symbol_edges()
+
+
+def test_a_truncated_resolution_is_discarded_before_resolving_again(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    prior = _resolved_claim(
+        tmp_path, source=source, stamp="first", log=CallLog()
+    )
+    path = tmp_path / "claim-resolution.zst"
+    saved = path.read_bytes()
+    _ = path.write_bytes(saved[:-6])
+    rebuilt = CallLog()
+    current = _resolved_claim(
+        tmp_path, source=source, stamp="second", log=rebuilt
+    )
+    assert rebuilt.calls
+    assert prior.symbol_edges() == current.symbol_edges()
+    retry = CallLog()
+    _ = _resolved_claim(tmp_path, source=source, stamp="third", log=retry)
+    assert not retry.calls
+
+
+def test_a_damaged_object_discards_the_entire_resolution(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    prior = _resolved_claim(
+        tmp_path, source=source, stamp="first", log=CallLog()
+    )
+    path = tmp_path / "claim-resolution.zst"
+    raw = decompress(path.read_bytes())
+    damaged = raw[:-1] + b"!"
+    _ = path.write_bytes(compress(damaged))
+    rebuilt = CallLog()
+    current = _resolved_claim(
+        tmp_path, source=source, stamp="second", log=rebuilt
+    )
+    assert rebuilt.calls
+    assert prior.symbol_edges() == current.symbol_edges()
+
+
+def test_a_redirected_archive_stays_untouched(tmp_path: Path) -> None:
+    source = _compiler_outputs(tmp_path)
+    _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
+    path = tmp_path / "claim-resolution.zst"
+    other = path.rename(tmp_path / "other")
+    previous = other.stat()
+    path.symlink_to(other)
+    log = CallLog()
+    _ = _resolved_claim(tmp_path, source=source, stamp="second", log=log)
+    assert log.calls
+    assert path.is_symlink()
+    assert other.stat() == previous
+
+
+def test_same_compiler_documents_with_different_snapshot_inputs_resolve_again(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
+    changed = replace(source, meta=replace(source.meta, commit="a" * 40))
+    log = CallLog()
+    _ = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
+    assert log.calls
+
+
+def test_a_changed_compiler_document_invalidates_the_saved_resolution(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    prior = _resolved_claim(
+        tmp_path, source=source, stamp="first", log=CallLog()
+    )
+    data = index(document("a.py"), PROVIDER) + _mixed_documents()
+    alternate = _source(data, *_mixed_sources().items())
+    changed = replace(source, versions=alternate.versions)
+    log = CallLog()
+    current = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
+    assert log.calls
+    assert prior.symbol_edges() != current.symbol_edges()
+    reference = GraphStore.open(tmp_path / "fresh.db")
+    with reference.updating() as writer:
+        assert writer.load_index("independent", contents=changed.contents)
+    _ = stored(reference, _mixed_sources())
+    assert current.symbol_edges() == reference.symbol_edges()
+
+
+def test_working_files_reuse_only_the_indexed_path_and_bytes(
+    tmp_path: Path,
+) -> None:
+    built, inputs = _mixed_build(tmp_path)
+    current = inputs | FrozenOrderedDict[str, bytes]((
+        ("a.py", SOURCE.replace(b"def f(", b"def g(")),
+        ("copy.py", BASE_SOURCE),
+    ))
+    graph = GraphStore.open(tmp_path / "working.db")
+    with graph.updating() as writer:
+        assert writer.load_index(built.state.stamp, contents=built.load)
+        report = writer.store(
+            present(current),
+            read=partial(read_files, contents=current),
+            prepared=built.working,
+        )
+    assert report.parsed == 2
+    reference = GraphStore.open(tmp_path / "reference.db")
+    _ = stored(reference, current)
+    assert graph.stored_symbols() == reference.stored_symbols()
+
+
+def test_a_fresh_build_resolves_from_the_parsed_inputs(
+    tmp_path: Path,
+) -> None:
+    built, inputs = _mixed_build(tmp_path)
+    fresh = built.load()
+    reopened = index_builds.files(tmp_path).view()
+    assert built.state == reopened.state
+    assert not reopened.working
+    assert isinstance(fresh, IndexDocuments)
+    log = CallLog()
+    observed = partial(_observed, fresh, log=log)
+    with connect(tmp_path / "graph.db") as db:
+        store = SQLiteHistory(db=db)
+        current = index_for(store, "new", contents=observed, previous=None)
+        persisted = index_for(
+            store, "saved", contents=reopened.load, previous=None
+        )
+    assert current.index == persisted.index
+    assert current.id == persisted.id
+    assert current.index.files.keys() == inputs.keys()
+    assert observed().contents() == reopened.contents()
+    assert not log.calls
+
+
+def test_a_rust_edit_rebuilds_bindings_without_reparsing_unchanged_sources(
+    tmp_path: Path,
+) -> None:
+    original, inputs = _mixed_build(tmp_path)
+    root = tmp_path / "proj"
+    changed = RUST.replace(b"1.0", b"2.0")
+    _ = (root / "lib.rs").write_bytes(changed)
+    caller = document("a.py", occurrence(F, 3, 4, 5, DEFINITION))
+    data = index(caller, PROVIDER) + _mixed_documents()
+    updated = index_builds.files(tmp_path).build(
+        root,
+        plan=index_builds.plan("index"),
+        indexer=RecordedIndex(data=data),
+        snapshot=partial(index_builds.taken, root, *inputs),
+    )
+    assert updated is not None
+    fresh = updated.load()
+    assert isinstance(fresh, IndexDocuments)
+    rebuilt = FrozenList(
+        str(snap.path) for snap in fresh.parsed.snapshots.values()
+    )
+    assert rebuilt == ("lib.rs",)
+    assert len(updated.working) == 1
+    current = index_builds.taken(root, *inputs)
+    independent = _source(data, *current.sources.items()).contents()
+    result = updated.contents()
+    assert result.meta.files == independent.meta.files
+    assert original.contents().edges != result.edges
+    assert result.edges == independent.edges
+
+
+def test_a_partial_build_reads_only_the_retained_inputs(tmp_path: Path) -> None:
+    root = index_builds.project(tmp_path)
+    index_builds.shop(root)
+    files = index_builds.files(tmp_path)
+    indexer = index_builds.ShopIndex()
+    _ = index_builds.shop_build(
+        root, files=files, indexer=indexer, chosen=index_builds.PYTHON_SHOP
+    )
+    _ = (root / "item.py").write_text(DISCOUNTED)
+    updated = files.build(
+        root,
+        indexer=indexer,
+        plan=index_builds.PYTHON_SHOP,
+        snapshot=partial(index_builds.taken, root, "item.py", "use.py"),
+    )
+    assert updated is not None
+    inputs = index_builds.taken(root, "item.py", "use.py")
+    graph = GraphStore.open(tmp_path / "graph.db")
+    with graph.updating() as writer:
+        report = writer.store(
+            present(inputs.sources),
+            read=partial(read_files, contents=inputs.sources),
+            prepared=updated.working,
+        )
+    assert report.parsed == 1
+    fresh = updated.load()
+    assert isinstance(fresh, IndexDocuments)
+    log = CallLog()
+    assert _observed(fresh, log=log).contents() == files.view().contents()
+    assert log.calls == FrozenList((
+        call("document", "use.py"),
+        call("snapshot", "use.py"),
+    ))
+
+
+def test_rust_and_typescript_body_changes_keep_their_compiler_bindings(
+    tmp_path: Path,
+) -> None:
+    data = _mixed_documents()
+    source = sample("data/web/family.ts").encode()
+    before = _source(data, ("lib.rs", RUST), ("main.ts", source))
+    after = _source(
+        data,
+        ("lib.rs", RUST.replace(b"1.0", b"2.0")),
+        ("main.ts", source.replace(b"1", b"2")),
+    )
+    log = CallLog()
+    updated = _refresh(tmp_path, before, after=after, unread="lib.rs", log=log)
+    assert FrozenList(updated.loaded) == ("lib.rs", "main.ts")
+    assert not updated.recomputed
+    assert log.calls == FrozenList((
+        call("snapshot", "lib.rs"),
+        call("snapshot", "main.ts"),
+    ))
+    assert after.contents().edges == before.contents().edges
+    assert after.contents().edges
 
 
 def test_a_new_inherited_constructor_reaches_an_unchanged_call(

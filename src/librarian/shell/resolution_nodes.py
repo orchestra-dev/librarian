@@ -30,14 +30,16 @@ from librarian.core.resolution import (
     scope_for,
 )
 from librarian.core.scip import (
+    NO_CONTENTS,
     IndexContents,
     ScipPath,
     resolved_edges,
 )
-from librarian.core.tree import DEPENDENCIES, SEPARATOR
+from librarian.core.tree import DEPENDENCIES, SEPARATOR, Language, language_of
 from librarian.shell.history_objects import Object, restored
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.scip import Query, Snapshot, Use
+lazy from librarian.core.scip import Bindings, Query, Snapshot, Use
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import (
     DocumentBlob,
@@ -110,7 +112,17 @@ class _Directory:
 class _Input:
     document: Digest | None
     snapshot: Digest | None
+    resolution: Digest | None
     prefix: str = ""
+
+    def same_bindings(self, previous: _Input | None) -> bool:
+        return (
+            previous is not None
+            and self.resolution is not None
+            and self.resolution == previous.resolution
+            and self.document == previous.document
+            and self.prefix == previous.prefix
+        )
 
 
 @final
@@ -125,7 +137,7 @@ class _Graph:
 
     @classmethod
     def load(cls, store: Store, *, stamp: str | None) -> _Graph:
-        if stamp is not None and (root := store.target(f"analysis/4/{stamp}")):
+        if stamp is not None and (root := store.target(f"analysis/5/{stamp}")):
             return restored(store, root, codec=GRAPH)
         return cls()
 
@@ -223,6 +235,7 @@ class _Inputs:
                         snapshot=ref.digest
                         if (ref := snapshots.get(path)) is not None
                         else None,
+                        resolution=ref.resolution if ref is not None else None,
                     ),
                 )
                 for path in paths
@@ -425,6 +438,8 @@ def _stored(file: _File) -> _Stored:
 @record
 class Analysis:
     contents: IndexContents
+    rust_definitions: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
+    revised: FrozenOrderedDict[str, FrozenList[Symbol]] = FrozenOrderedDict()
     graph: Object | None = None
     objects: FrozenList[Object] = FrozenList()
     recomputed: FrozenOrderedSet[str] = FrozenOrderedSet()
@@ -437,7 +452,7 @@ class Analysis:
     ) -> Iterator[tuple[str, Object]]:
         yield f"indexes/1/{stamp}", index
         if self.graph is not None:
-            yield f"analysis/4/{stamp}", self.graph
+            yield f"analysis/5/{stamp}", self.graph
 
 
 @final
@@ -447,6 +462,23 @@ class _Step:
     files: FrozenOrderedDict[ScipPath, _File]
     remaining: FrozenOrderedSet[str]
     seen: FrozenOrderedSet[str] = FrozenOrderedSet()
+
+
+def _exact_declarations(bindings: Bindings) -> Iterator[SymbolId]:
+    return (
+        target.id
+        for target in bindings.defined.values()
+        if target.named_definition and not target.id.rust_macro
+    )
+
+
+def _reliable(document: Source, *, source: IndexDocuments) -> bool:
+    return (
+        document.doc is not None
+        and document.snapshot is not None
+        and document.snapshot.path not in source.meta.syntax_errors
+        and not document.doc.reports_error
+    )
 
 
 @final
@@ -627,6 +659,20 @@ class _Refresh:
             if document is not None and document.snapshot is not None:
                 yield document.snapshot
 
+    def rust_definitions(self, source: IndexDocuments) -> Iterator[SymbolId]:
+        for snapshot in self.snapshots(source):
+            if language_of(snapshot.path) is not Language.RUST:
+                continue
+            path = str(snapshot.path)
+            document = self.inputs.documents.get(path)
+            if document is None or not _reliable(document, source=source):
+                continue
+            facts = self.resolution.facts.get(path)
+            bindings = (
+                facts.symbols if facts is not None else document.bindings()
+            )
+            yield from _exact_declarations(bindings)
+
     def contents(self, source: IndexDocuments) -> IndexContents:
         implementations = self.resolution.context.implementations
         items_snapshots = FrozenList(self.snapshots(source))
@@ -692,6 +738,7 @@ class _Refresh:
         )
         return Analysis(
             contents=self.contents(source),
+            rust_definitions=FrozenOrderedSet(self.rust_definitions(source)),
             graph=Object.encoded(graph, codec=GRAPH),
             objects=FrozenList(combined_values),
             recomputed=FrozenOrderedSet(
@@ -729,13 +776,38 @@ def analyze(
             return Analysis(contents=inputs)
         case _:
             pass
-    edited = FrozenOrderedSet(
-        path
+    changed = FrozenOrderedDict(
+        (path, key)
         for path, key in inputs.fingerprints.items()
         if graph.inputs.get(path) != key
     )
-    refresh = _Refresh.of(
-        store, source, graph=graph, inputs=inputs, edited=edited
+    retained = FrozenOrderedSet(
+        path
+        for path, key in changed.items()
+        if key.same_bindings(graph.inputs.get(path))
     )
-    selected = refresh.selected(store, source, edited=edited)
-    return selected.complete(store).analysis(source, store=store)
+    edited = changed.keys() - retained
+    if (
+        not edited
+        and graph.context is not None
+        and FrozenList(graph.inputs) == FrozenList(inputs.fingerprints)
+    ):
+        current = replace(graph, inputs=inputs.fingerprints)
+        analysis = Analysis(
+            contents=NO_CONTENTS, graph=Object.encoded(current, codec=GRAPH)
+        )
+        kept = retained
+    else:
+        refresh = _Refresh.of(
+            store, source, graph=graph, inputs=inputs, edited=edited
+        )
+        selected = refresh.selected(store, source, edited=edited)
+        resolved = selected.complete(store)
+        analysis = resolved.analysis(source, store=store)
+        kept = retained - resolved.files.keys()
+    revised = FrozenOrderedDict(
+        (path, source.definitions(digest))
+        for path, key in changed.items()
+        if path in kept and (digest := key.snapshot) is not None
+    )
+    return replace(analysis, revised=revised)

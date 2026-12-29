@@ -1,5 +1,6 @@
 from enum import Enum, auto
-from typing import NewType, final
+from typing import Final, NewType, final
+lazy from collections.abc import Callable
 
 from std.collections import (
     FrozenList,
@@ -10,22 +11,17 @@ from std.collections import (
 )
 from std.record import record
 
-from librarian.core.digests import Digest, blob_id
+from librarian.core.digests import Digest, blob_id, chunks_digest, source_chunks
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
-from librarian.core.names import (
-    Owned,
-    literals,
-    position_readers,
-    references,
-)
+from librarian.core.names import Owned, name_facts
 from librarian.core.symbols import (
     ParsedSource,
     Symbol,
     SymbolId,
-    extract,
     parsed_source,
+    whole_file,
 )
 lazy from librarian.core.languages import Parsers
 lazy from librarian.core.tree import RepoPath
@@ -93,6 +89,11 @@ class ReadFile:
         )
 
 
+type ReadChanges = Callable[
+    [OrderedMapping[str, FileStat]], OrderedSequence[ReadFile]
+]
+
+
 @final
 @record
 class NameRow:
@@ -111,6 +112,14 @@ class ParsedFile:
     imports: FrozenList[ImportedPath]
     fixtures: FrozenList[Fixture]
     requests: FrozenList[FixtureRequest]
+
+
+type ParsedFiles = FrozenOrderedDict[Digest, ParsedFile]
+NO_PARSES: Final[ParsedFiles] = FrozenOrderedDict()
+
+
+def parse_identity(path: WorktreePath, *, data: bytes) -> Digest:
+    return chunks_digest(source_chunks(path, data=data))
 
 
 @final
@@ -198,17 +207,18 @@ def touched(
     )
 
 
-def _parsed(found: ParsedSource) -> ParsedFile:
+def file_facts(found: ParsedSource) -> ParsedFile:
     sites = fixture_sites(found)
+    facts = name_facts(found)
     return ParsedFile(
         symbols=FrozenList(found.symbols.values()),
         names=FrozenList(
             NameRow(src=src, name=name, path=found.path)
-            for src, names in references(found).items()
+            for src, names in facts.references.items()
             for name in names
         ),
-        literals=literals(found),
-        position_readers=FrozenOrderedSet(position_readers(found)),
+        literals=facts.literals,
+        position_readers=facts.position_readers,
         imports=FrozenList(imported_paths(found)),
         fixtures=sites.fixtures,
         requests=sites.requests,
@@ -218,10 +228,10 @@ def _parsed(found: ParsedSource) -> ParsedFile:
 def parsed(path: RepoPath, *, data: bytes, parsers: Parsers) -> ParsedFile:
     match parsed_source(path, source=data, parsers=parsers):
         case ParsedSource() as found:
-            return _parsed(found)
+            return file_facts(found)
         case None:
             return ParsedFile(
-                symbols=FrozenList(extract(path, source=data).values()),
+                symbols=FrozenList((whole_file(path, source=data),)),
                 names=FrozenList(),
                 literals=FrozenOrderedDict(),
                 position_readers=FrozenOrderedSet(),

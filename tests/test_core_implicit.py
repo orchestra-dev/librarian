@@ -31,8 +31,7 @@ from librarian.core.implicit import (
     Rendering,
     TypeAlias,
     TypeRef,
-    dispatch,
-    implicit_calls,
+    implicit_facts,
 )
 from librarian.core.scip import (
     Classes,
@@ -59,7 +58,7 @@ from librarian.shell.index_wire import (
     WireDispatch,
     wire_dispatch,
 )
-from tests.support import class_named, function_named, repo_path, symbols
+from tests.support import class_named, function_named, source_of, symbols
 
 
 def span(line: int, start: int, end: int) -> Span:
@@ -69,18 +68,19 @@ def span(line: int, start: int, end: int) -> Span:
     )
 
 
+def calls_in(source: bytes) -> OrderedSequence[ImplicitCall]:
+    parsed = source_of("a.py", source=source)
+    return implicit_facts(parsed).calls
+
+
 def conversions(source: bytes) -> OrderedSequence[ImplicitCall]:
     return FrozenList(
-        call
-        for call in implicit_calls(repo_path("a.py"), source=source)
-        if isinstance(call, Conversion)
+        call for call in calls_in(source) if isinstance(call, Conversion)
     )
 
 
 def test_a_call_is_a_construction_at_its_callee_name() -> None:
-    assert implicit_calls(
-        repo_path("a.py"), source=b"C(1)\nm.D(2)\n"
-    ) == FrozenList((
+    assert calls_in(b"C(1)\nm.D(2)\n") == FrozenList((
         Construction(callee=span(1, 0, 1)),
         Construction(callee=span(2, 2, 3)),
     ))
@@ -142,7 +142,7 @@ def test_an_attribute_receiver_is_named_by_its_attribute() -> None:
 
 def test_raising_a_name_constructs_it_and_its_cause() -> None:
     source = b"raise C\nraise m.D from E\nraise\nraise F from None\n"
-    assert implicit_calls(repo_path("a.py"), source=source) == FrozenList((
+    assert calls_in(source) == FrozenList((
         Construction(callee=span(1, 6, 7)),
         Construction(callee=span(2, 8, 9)),
         Construction(callee=span(2, 15, 16)),
@@ -151,16 +151,14 @@ def test_raising_a_name_constructs_it_and_its_cause() -> None:
 
 
 def test_raising_a_call_constructs_only_its_callee() -> None:
-    assert implicit_calls(
-        repo_path("a.py"), source=b"raise C()\n"
-    ) == FrozenList((Construction(callee=span(1, 6, 7)),))
+    assert calls_in(b"raise C()\n") == FrozenList((
+        Construction(callee=span(1, 6, 7)),
+    ))
 
 
 def test_only_python_records_implicit_calls() -> None:
-    assert (
-        implicit_calls(repo_path("a.rs"), source=b"fn f() { C(1); }\n")
-        == FrozenList()
-    )
+    parsed = source_of("a.rs", source=b"fn f() { C(1); }\n")
+    assert not implicit_facts(parsed).calls
 
 
 PACKAGE: Final = "scip-python python pkg 0.1.0 "
@@ -326,7 +324,8 @@ def test_a_python_class_symbol_has_its_dotted_name(
 
 
 def dispatch_of(source: bytes) -> Dispatch:
-    return dispatch(repo_path("a.py"), source=source)
+    parsed = source_of("a.py", source=source)
+    return implicit_facts(parsed).dispatch
 
 
 def naming(*members: TypeRef) -> DeclaredType:
@@ -559,7 +558,8 @@ def test_an_access_pairs_the_receiver_name_with_the_member() -> None:
 
 
 def test_only_python_records_dispatch() -> None:
-    assert dispatch(repo_path("a.rs"), source=b"fn f(a: A) {}\n") == NO_DISPATCH
+    parsed = source_of("a.rs", source=b"fn f(a: A) {}\n")
+    assert implicit_facts(parsed).dispatch == NO_DISPATCH
 
 
 RUNNER: Final = f"{SOURCE_MODULE}Runner#"

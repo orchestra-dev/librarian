@@ -1,39 +1,47 @@
 from functools import lru_cache, partial
+from itertools import chain
 from os import fsencode, readlink
 from pathlib import Path
 from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
-from typing import Final, Never
+from typing import Final, Never, final
 lazy from collections.abc import Iterable, Iterator
 lazy from os import stat_result
 
 from pygit2 import GitError, hashfile
 from std import blocking
-from std.collections import FrozenOrderedDict, FrozenOrderedSet
+from std.codec import Json
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
+from std.record import record
 from std.result import Ok, Result, Steps, catching, do, value
 lazy from std.collections import OrderedMapping
 
-from librarian.core.digests import Digest, FileDigest, Mode, SourceFile, blob_id
+from librarian.core.dependencies import Dependency
+from librarian.core.digests import (
+    Digest,
+    FileDigest,
+    Mode,
+    SourceFile,
+    blob_id,
+    chunks_digest,
+    source_chunks,
+)
+from librarian.core.index_view import ordered_files
+from librarian.core.indexers import IndexPlan
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.file_reads import (
     FILE_BYTES,
+    file_stamp,
     lstat_all,
     read_all,
     read_values,
 )
 from librarian.shell.history_objects import HistoryError
 from librarian.shell.runtime import run
-lazy from librarian.core.dependencies import Dependency
+lazy from librarian.core.indexers import BuildSources
 
 NO_BLOBS: Final = FrozenOrderedDict[str, Digest]()
 RECENT_FILES: Final = 65536
-
-
-def file_stamp(found: stat_result) -> str:
-    return (
-        f"{found.st_mode}:{found.st_mtime_ns}:{found.st_ctime_ns}"
-        f":{found.st_size}:{found.st_ino}:{found.st_dev}"
-    )
 
 
 @catching(GitError, OSError)
@@ -110,6 +118,39 @@ def mounted_digests(
         (path, content)
         for path, name in mounts.items()
         if (content := digests.get(name)) is not None
+    )
+
+
+@final
+@record
+class _Attempt:
+    plan: IndexPlan
+    dependencies: FrozenList[Dependency]
+
+
+_ATTEMPT: Final = Json(_Attempt, preserve_type=False)
+
+
+def attempted_inputs(taken: BuildSources, *, plan: IndexPlan) -> Digest | None:
+    installed = FrozenList(map(ordered_files, taken.dependencies))
+    attempt = _Attempt(plan=plan, dependencies=installed)
+    match _ATTEMPT.render(attempt):
+        case Ok(encoded):
+            pass
+        case _:
+            return None
+    files = taken.sources | taken.settings
+    inputs = chain(
+        (("attempt", encoded.encode()),),
+        ((f"file/{name}", data) for name, data in sorted(files.items())),
+        (
+            (f"mounted/{path}", digest.encode())
+            for dependency in installed
+            for path, digest in mounted_digests(dependency)
+        ),
+    )
+    return chunks_digest(
+        part for name, data in inputs for part in source_chunks(name, data=data)
     )
 
 

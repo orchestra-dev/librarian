@@ -6,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
+from librarian.core.agents import AgentName
 from librarian.core.declarations import Declarations
 from librarian.core.dependency_graph import (
     Annotations,
@@ -29,7 +30,6 @@ from librarian.core.explanations import (
 )
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Commit,

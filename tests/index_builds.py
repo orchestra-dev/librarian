@@ -11,6 +11,7 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest
 from librarian.core.indexers import (
+    Build,
     BuildSources,
     IndexPlan,
     PythonEnvironment,
@@ -18,22 +19,21 @@ from librarian.core.indexers import (
 )
 from librarian.core.keys import Version
 from librarian.core.scip import (
-    IndexerPin,
     IndexInfo,
     IndexManifest,
     IndexMeta,
     index_meta,
 )
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
-    ProcessIndexer,
-    SharedInstalls,
+    IndexView,
+    Published,
 )
 from tests.calls import CallLog
 from tests.commands import Command, Invocation
-from tests.indexer import fixture_environment
+from tests.indexer import DISCOUNTED, PRICE, fixture_environment
 from tests.scip_fixtures import CALLER, Range, doc, index, occ
 from tests.support import BILLING, entry, sample
 
@@ -133,23 +133,6 @@ def all_started(starter: FakeStarter) -> bool:
     )
 
 
-def indexer(
-    tmp_path: Path,
-    start: FakeStarter | None = None,
-) -> ProcessIndexer:
-    return ProcessIndexer(
-        installs=SharedInstalls(path=tmp_path / "shared", install=installed),
-        workdir=tmp_path / "work",
-        version=VERSION,
-        environment=IN_VENV,
-        start=start or starter(tmp_path),
-    )
-
-
-def installed(spec: IndexerPin, into: Path) -> None:
-    _ = (spec, into)
-
-
 def project(tmp_path: Path) -> Path:
     root = tmp_path / "proj"
     root.mkdir()
@@ -191,7 +174,7 @@ def published(files: IndexFiles) -> Path:
     return files.store.directory / f"{analysis.entry.generation}.scip"
 
 
-def publish(files: IndexFiles, data: bytes) -> IndexManifest:
+def publication(files: IndexFiles, data: bytes) -> Published:
     meta = index_meta(
         "abc",
         commands=FrozenList(),
@@ -211,6 +194,18 @@ def publish(files: IndexFiles, data: bytes) -> IndexManifest:
     )
 
 
+def publish(files: IndexFiles, data: bytes) -> IndexManifest:
+    _ = publication(files, data)
+    manifest = files.built()
+    assert manifest is not None
+    return manifest
+
+
+def outcome(view: IndexView | None) -> Build | None:
+    assert view is not None
+    return view.state.last
+
+
 def at_commit(root: Path, *path_names: str, commit: str) -> BuildSources:
     return replace(taken(root, *path_names), commit=commit)
 
@@ -224,15 +219,10 @@ def taken(root: Path, *path_names: str) -> BuildSources:
     )
 
 
-PRICE: Final = "def price(x: int) -> int:\n    return x + 1\n"
-
-
-DISCOUNTED: Final = PRICE.replace("x + 1", "x - 1")
-
-
 SHOP: Final = detected(
     FrozenList(("item.py", "use.py", "ui.ts")), project="shop"
 )
+PYTHON_SHOP: Final = detected(FrozenList(("item.py", "use.py")), project="shop")
 
 
 USE: Final = doc("use.py")
@@ -254,10 +244,10 @@ class ShopIndex:
         root: Path,
         /,
         *,
-        output: Path,
         plan: IndexPlan,
-        prepared: PythonEnvironment | None,
-    ) -> None:
+        prepared: PythonEnvironment,
+        **_options: object,
+    ) -> FrozenList[bytes]:
         _ = prepared
         self.log.add("index", plan.python_files, plan.commands)
         item = (
@@ -266,12 +256,12 @@ class ShopIndex:
             else doc("item.py")
         )
         if plan.python_files == SHOP.python_files:
-            data = index(USE, item) + index(UI)
-        elif self.partial_output is not None:
-            data = self.partial_output
-        else:
-            data = index(item, USE)
-        _ = output.write_bytes(data)
+            if plan.commands == PYTHON_SHOP.commands:
+                return FrozenList((index(USE, item),))
+            return FrozenList((index(USE, item), index(UI)))
+        if self.partial_output is not None:
+            return FrozenList((self.partial_output,))
+        return FrozenList((index(item, USE),))
 
     def index_dependency(
         self,
@@ -299,13 +289,17 @@ def shop_build(
     chosen: IndexPlan = SHOP,
     commit: str = "abc",
 ) -> IndexInfo:
-    result = files.build(
+    paths = (
+        ("item.py", "use.py")
+        if chosen.commands == PYTHON_SHOP.commands
+        else ("item.py", "use.py", "ui.ts")
+    )
+    view = files.build(
         root,
         indexer=indexer,
         plan=chosen,
-        snapshot=partial(
-            at_commit, root, "item.py", "use.py", "ui.ts", commit=commit
-        ),
+        snapshot=partial(at_commit, root, *paths, commit=commit),
     )
+    result = outcome(view)
     assert isinstance(result, IndexMeta)
     return result

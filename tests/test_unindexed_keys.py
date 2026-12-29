@@ -83,10 +83,11 @@ def _file_units(file: File, *, snapshot: Snapshot) -> Iterator[Unit]:
 def _snapshot(db: Path, sources: OrderedMapping[str, bytes]) -> Snapshot:
     graph = GraphStore.open(db)
     contents = partial(recorded_contents, billing_files(), sources)
-    _ = graph.load_index(
-        RECORDED_STAMP,
-        contents=contents,
-    )
+    with graph.updating() as writer:
+        _ = writer.load_index(
+            RECORDED_STAMP,
+            contents=contents,
+        )
     _ = stored(graph, sources)
     tree = file_tree(
         FrozenList(

@@ -16,6 +16,7 @@ from std.collections import (
 from std.record import stateful
 
 from librarian.core import agents, units
+from librarian.core.agents import AgentName
 from librarian.core.dependencies import (
     Dependency,
     DependencyBehind,
@@ -26,8 +27,13 @@ from librarian.core.dependencies import (
 )
 from librarian.core.edges import ALL_KINDS
 from librarian.core.hermetic import EnvironmentFailed, TreeRun
-from librarian.core.holds import AgentName, Aspect, Read, read_digests
-from librarian.core.indexers import NO_ENVIRONMENT, Package, PythonEnvironment
+from librarian.core.holds import Aspect, Read, read_digests
+from librarian.core.indexers import (
+    NO_ENVIRONMENT,
+    IndexPlan,
+    Package,
+    PythonEnvironment,
+)
 from librarian.core.keys import (
     NO_VERSIONS,
     IndexBehind,
@@ -39,6 +45,7 @@ from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
 from librarian.core.probes import Probe, lookup_presences
 from librarian.core.python_bindings import ModuleName
+from librarian.core.resync import IndexPolicy
 from librarian.core.scip import index_meta
 from librarian.core.selection import (
     Closure,
@@ -60,14 +67,15 @@ from librarian.core.writes import WRITE, HookPath, ToolInput, WriteRequest
 from librarian.shell.application import DB_ENV, Librarian
 from librarian.shell.history import Advance, History, RevisionInfo
 from librarian.shell.index_wire import EncodedMeta, dependency_bytes
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.store import (
     DEPENDENCY_CACHE,
     META_FILE,
     SNAPSHOTS,
 )
 from librarian.shell.infrastructure.shared.files import CACHE_ENV, read_optional
 from librarian.shell.infrastructure.trees import TrackedTree
-from librarian.shell.interfaces.library import Keys
+from librarian.shell.installations import Inventory, PackageDetails
+from librarian.shell.interfaces.library import CommandGraph, Keys
 from tests import locked_checkout
 from tests.calls import CallLog, call
 from tests.fakes import TREE_ROOT, FakeTree
@@ -84,7 +92,6 @@ from tests.support import (
     tracked_file,
     write_file,
 )
-lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.shell.infrastructure.shared.processes import Process
@@ -231,17 +238,16 @@ MOUNTED_SIZE: Final = symbol("@deps/std/std/collections.py::size")
 class DependencyIndexer:
     environment: PythonEnvironment = NO_ENVIRONMENT
     log: CallLog = field(default_factory=CallLog)
+    data: bytes = REPO_INDEX
 
     def index(
         self,
         _root: Path,
         /,
-        *,
-        output: Path,
         **_options: object,
-    ) -> None:
+    ) -> FrozenList[bytes]:
         self.log.add("index")
-        _ = output.write_bytes(REPO_INDEX)
+        return FrozenList((self.data,))
 
     def index_runs(self) -> int:
         return sum(1 for each in self.log.calls if each.method == "index")
@@ -735,6 +741,90 @@ def test_another_environment_indexes_the_dependency_apart(
     assert indexer.dependency_runs() == TWO
 
 
+def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
+    tmp_path: Path,
+) -> None:
+    info = f"{SITE}/demo-0.1.0.dist-info"
+    _install(tmp_path, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
+    write_file(tmp_path, f"{info}/RECORD", 'demo/a.py,,\n"demo/b,c.py",,\n')
+    (first,) = Inventory.at(
+        tmp_path / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    assert first.files == FrozenList((DistributionFile("demo/a.py"),))
+    (tmp_path / SITE / "demo/a.py").unlink()
+    write_file(tmp_path, f"{SITE}/demo/b,c.py", "")
+    (second,) = Inventory.at(
+        tmp_path / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    assert second.files == FrozenList((DistributionFile("demo/b,c.py"),))
+    write_file(tmp_path, f"{info}/RECORD", "demo/a.py,,\n")
+    write_file(tmp_path, f"{info}/METADATA", "Name: demo\nVersion: 0.2.0\n")
+    write_file(tmp_path, f"{info}/direct_url.json", _vcs(COMMIT))
+    (third,) = Inventory.at(
+        tmp_path / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    assert not third.files
+    assert third.version == "0.2.0"
+    assert third.source != second.source
+
+
+def test_a_failed_first_index_waits_for_new_inputs_or_a_retry(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    cache = tmp_path / "cache"
+    failed = DependencyIndexer(data=b"\xff")
+    first = _opened(root, cache=cache, indexer=failed)
+    refused = claim(first, "a", Aspect.BODY, MAKE)
+    assert (
+        refused.error == "compiler indexing failed during index output decoding"
+    )
+    assert not first.holds.active()
+    working = replace(failed, data=REPO_INDEX)
+    reopened = _opened(root, cache=cache, indexer=working)
+    assert claim(reopened, "b", Aspect.BODY, MAKE).error == refused.error
+    assert not reopened.holds.active()
+    assert (working.index_runs(), working.dependency_runs()) == (1, 1)
+    assert isinstance(reopened.retry_index(), IndexPlan)
+    assert not reopened.holds.active()
+    assert claim(reopened, "b", Aspect.BODY, MAKE).ok
+    assert (working.index_runs(), working.dependency_runs()) == (TWO, 1)
+
+
+def test_an_uncommitted_correction_retries_the_failed_first_index(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    cache = tmp_path / "cache"
+    write_file(root, "app.py", f"{APP}\nBROKEN = 1\n")
+    failed = DependencyIndexer(data=b"\xff")
+    first = _opened(root, cache=cache, indexer=failed)
+    assert not claim(first, "a", Aspect.BODY, MAKE).ok
+    assert failed.index_runs() == 1
+    write_file(root, "app.py", APP)
+    working = replace(failed, data=REPO_INDEX)
+    opened = replace(first, indexer=working)
+    assert claim(opened, "a", Aspect.BODY, MAKE).ok
+    assert (working.index_runs(), working.dependency_runs()) == (TWO, 1)
+
+
+def test_a_dependency_correction_retries_the_failed_first_index(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    failed = DependencyIndexer(data=b"\xff")
+    first = _opened(root, cache=tmp_path / "cache", indexer=failed)
+    working = replace(failed, data=REPO_INDEX)
+    reopened = replace(first, indexer=working)
+    write_file(root, "README.md", "Notes\n")
+    stage(root)
+    assert not claim(reopened, "a", Aspect.BODY, MAKE).ok
+    assert working.index_runs() == 1
+    _edited(root, old="len(items)", new="sum(items)")
+    assert claim(reopened, "a", Aspect.BODY, MAKE).ok
+    assert (working.index_runs(), working.dependency_runs()) == (TWO, TWO)
+
+
 def test_refreshing_an_unchanged_repository_indexes_it_once(
     tmp_path: Path,
 ) -> None:
@@ -752,6 +842,102 @@ def test_refreshing_an_unchanged_repository_indexes_it_once(
     assert (indexer.index_runs(), indexer.dependency_runs()) == (1, 1)
     assert MOUNTED_LIST in _uses(MAKE, snapshot=again.session)
     assert _closure(MAKE, snapshot=again.session) == first
+
+
+def test_a_local_command_follows_a_change_in_provider_ownership(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    app = _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    before = Keys.opened(app, command=command)
+    assert isinstance(before, Keys)
+    after = before.refreshed()
+    assert isinstance(after, Keys)
+    assert indexer.dependency_runs() == 1
+    assert after.session.graph is before.session.graph
+    write_file(
+        root,
+        f"{SITE}/pydantic-0.1.0.dist-info/RECORD",
+        "external/__init__.py,,\n",
+    )
+    changed = Keys.opened(app, command=command)
+    assert isinstance(changed, Keys)
+    assert indexer.dependency_runs() == TWO
+    assert changed.synced.index != before.synced.index
+    assert changed.session == _snapshot(app)
+
+
+def test_a_local_refresh_rechecks_the_source_of_an_unchanged_distribution(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    app = _opened(root, cache=tmp_path / "cache", indexer=DependencyIndexer())
+    before = Keys.opened(app, command=CommandGraph(policy=IndexPolicy.LOCAL))
+    assert isinstance(before, Keys)
+    origin = root / STD_ORIGIN
+    stamp = origin.stat()
+    write_file(root, STD_ORIGIN, _vcs(BUMPED))
+    utime(origin, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert isinstance(before.refreshed(), Reinstalled)
+    write_file(root, STD_ORIGIN, _vcs(COMMIT))
+    after = before.refreshed()
+    assert isinstance(after, Keys)
+    assert after.session == before.session
+
+
+def test_a_local_refresh_checks_mounted_bytes_even_with_unchanged_stats(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    indexer = DependencyIndexer()
+    app = _opened(root, cache=tmp_path / "cache", indexer=indexer)
+    command = CommandGraph(policy=IndexPolicy.LOCAL)
+    before = Keys.opened(app, command=command)
+    assert isinstance(before, Keys)
+    path = root / SITE / "std/collections.py"
+    stat = path.stat()
+    _edited(root, old="len(items)", new="sum(items)")
+    utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    refreshed = before.refreshed()
+    assert isinstance(refreshed, Keys)
+    assert indexer.dependency_runs() == TWO
+    assert _checked(OTHER, snapshot=refreshed.session) != _checked(
+        OTHER, snapshot=before.session
+    )
+    assert refreshed.session == _snapshot(app)
+
+
+def test_the_same_record_resolves_files_in_each_environment(
+    tmp_path: Path,
+) -> None:
+    first, other = tmp_path / "first", tmp_path / "other"
+    info = f"{SITE}/demo-0.1.0.dist-info"
+    for root in (first, other):
+        _install(root, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
+        write_file(root, f"{info}/RECORD", "demo/b.py,,\ndemo/a.py,,\n")
+    target = other / SITE / "demo/a.py"
+    (other / SITE / "demo/b.py").symlink_to(target)
+    (left,) = Inventory.at(
+        first / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    (right,) = Inventory.at(
+        other / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    assert left.files == FrozenList((DistributionFile("demo/a.py"),))
+    assert right.files == FrozenList((
+        DistributionFile("demo/b.py"),
+        DistributionFile("demo/a.py"),
+    ))
+    target.unlink()
+    (removed,) = Inventory.at(
+        other / ".venv", details=PackageDetails.CONTENTS
+    ).packages
+    assert not removed.files
+    assert Inventory.at(
+        first / ".venv", details=PackageDetails.CONTENTS
+    ).packages == FrozenList((left,))
 
 
 def test_index_freshness_is_independent_of_the_working_graph(

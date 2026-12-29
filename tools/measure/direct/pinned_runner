@@ -1,0 +1,178 @@
+from dataclasses import replace
+from functools import partial, reduce
+from os import environ
+from pathlib import Path
+from sys import argv, stderr
+from time import monotonic
+from typing import Final, Literal, final
+
+from checks import cli
+from checks.base.pins import Pins
+from checks.plan.declaration import Finished, Invocation
+from checks.plan.host import Shell, Write
+from checks.plan.parts import Part, failures
+from checks.plan.selection import Declaration, Selection, Stage, selection_errors, stages_of
+from checks.runtime import runner
+from checks.runtime.cache import workers
+from checks.runtime.installed_tools import selected, standards
+from checks.runtime.package import languages
+from checks.runtime.process import SUBPROCESSES
+from checks.runtime.units import Opened, file_ids, test_scopes, warmed
+from librarian.core import execution, verification
+from librarian.shell.execution import Output, Task
+
+from std.codec import Json
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.effect import Effect
+from std.record import record
+from std.result import raised
+
+
+@final
+@record
+class InvocationRecord:
+    record: Literal["invocation"]
+    argv: FrozenList[str]
+    cwd: str
+    check: str | None
+    output: str | None
+
+
+@final
+@record
+class SelectionRecord:
+    record: Literal["selection"]
+    project: str
+    language: str
+    stage: str
+    check: str
+    scopes: FrozenList[str]
+    files: FrozenList[str]
+    cases: FrozenList[str]
+
+
+TRACE: Final = Json(InvocationRecord | SelectionRecord, preserve_type=False)
+
+
+def trace(
+    invocation: Invocation, /, *, write: Write, check: str | None = None
+) -> Effect[Finished]:
+    event = InvocationRecord(
+        record="invocation",
+        argv=invocation.argv,
+        cwd=invocation.cwd,
+        check=check,
+        output=invocation.output,
+    )
+    _ = write(raised(TRACE.render(event)) + "\n")
+    return SUBPROCESSES.run(invocation)
+
+
+def run_ready(found: runner.Prepared) -> int:
+    session, project = found.session, found.project
+    errors = FrozenList((found.input_error,)) if found.input_error is not None else FrozenList()
+    invalid = selection_errors(
+        session.run.selection, project=project, checks=session.declared.checks
+    )
+    state = runner.initial(session, project=project, errors=errors + invalid)
+    match state.library, state.program:
+        case Opened() as library, execution.Program() as program if not state.errors:
+            choices = verification.decisions(
+                program.plan, purpose=verification.Execute(), noted=FrozenOrderedDict()
+            )
+            selections = execution.selected(program, decisions=choices)
+            completed = reduce(
+                partial(run_selection, session=session, library=library), selections, state
+            )
+        case _:
+            completed = replace(state, errors=state.errors + FrozenList(("Direct QA requires the complete planned inventory",)))
+    return runner.finished(session, state=completed)
+
+
+def run_selection(
+    state: runner.State,
+    selection: execution.Selection[Declaration],
+    *,
+    session: runner.Session,
+    library: Opened,
+) -> runner.State:
+    event = SelectionRecord(
+        record="selection",
+        project=str(session.run.project),
+        language=session.run.package.language,
+        stage=session.run.selection.stage,
+        check=selection.name,
+        scopes=FrozenList(str(work.scope) for work in selection.pending),
+        files=FrozenList(file_ids(selection.pending, part=library.part)),
+        cases=FrozenList(test_scopes(selection.pending, part=library.part)),
+    )
+    _ = session.host.tell(raised(TRACE.render(event)) + "\n")
+    presented = runner.presented(state, selection, session=session, library=library)
+    if not selection.pending:
+        return presented
+    traced = replace(
+        presented.project.context.tools,
+        run=partial(trace, write=stderr.write, check=selection.name),
+    )
+    context = replace(presented.project.context, tools=traced)
+    placed = replace(presented, project=replace(presented.project, context=context))
+    result = runner.executed_selection(placed, selection, session=session).state
+    return replace(result, project=presented.project)
+
+
+def part_checked(
+    stage: Stage,
+    output: Output,
+    *,
+    part: Part,
+    shell: Shell,
+    pins: Pins,
+) -> int:
+    placed = replace(shell, write=output.write, tell=output.tell)
+    package = cli.package_at(part, shell=placed)
+    if package is None:
+        return 2
+    selection = Selection(mode="run", checks=part.checks or None, stage=stage)
+    started = cli.started_run(package, part=part, selection=selection, shell=placed, pins=pins)
+    host = replace(cli.host(placed, pins=pins), journal=None)
+    ready = runner.prepared(started, host=host)
+    return 2 if cli.blocked(ready, part=part, shell=placed) else run_ready(ready)
+
+
+def checked(shell: Shell, *, given: FrozenList[str]) -> int:
+    parts = cli.declared_parts(shell, given=given)
+    pins = cli.pinned("run", shell=shell)
+    if parts is None or pins is None:
+        return 2
+    placed = replace(shell, environment=shell.environment | selected(pins))
+    warmed(placed.folder)
+    tasks = FrozenOrderedDict[str, Task[Stage]](
+        (str(part.path), partial(part_checked, part=part, shell=placed, pins=pins))
+        for part in parts
+    )
+    statuses = workers(placed.environment).run(
+        tasks,
+        stages=stages_of("run"),
+        output=Output(write=placed.write, tell=placed.tell),
+        last=FrozenOrderedSet(str(part.path) for part in parts if not part.path.parts),
+    )
+    cli.complain(failures("run", statuses=statuses))
+    return max(statuses.values(), default=0)
+
+
+def main() -> int:
+    shell = Shell(
+        folder=Path.cwd(),
+        environment=FrozenOrderedDict.of(environ),
+        tools=replace(SUBPROCESSES, run=partial(trace, write=stderr.write)),
+        home=standards(),
+        languages=FrozenOrderedDict.of(languages()),
+        clock=monotonic,
+        write=cli.told,
+        tell=stderr.write,
+    )
+    return cli.owning(shell, work=partial(checked, given=FrozenList(argv[1:])))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -16,7 +16,10 @@ lazy from std.collections import (
 
 from librarian.core.receipts import Started
 from librarian.shell.infrastructure import workers
-from librarian.shell.infrastructure.index import SharedInstalls, indexer_cache
+from librarian.shell.infrastructure.index.commands import (
+    SharedInstalls,
+    indexer_cache,
+)
 from librarian.shell.infrastructure.receipts import Journal, Ledger
 lazy from librarian.core.receipts import (
     Checkout,

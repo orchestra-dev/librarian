@@ -4,10 +4,10 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
+from librarian.core.agents import AgentName
 from librarian.core.digests import Digest
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Read,

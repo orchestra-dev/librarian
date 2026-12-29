@@ -36,7 +36,7 @@ from librarian.core.mutants import (
 from librarian.core.outcomes import Finding, NonDeterministic, Observed, Passed
 from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.probes import ImportProbes, Presence, Probe
-from librarian.core.reaches import candidates, keyed_units, keying
+from librarian.core.reaches import ReadAnalysis, candidates, keying
 from librarian.core.selection import (
     Exactly,
     Graph,
@@ -980,7 +980,9 @@ def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
             test=entry(snapshot.graph.by_id, symbol(LEDGER)), case=None
         ),
     )
-    reads = entry(keyed_units((unit,), snapshot=snapshot).plan.found, unit)
+    analysis = ReadAnalysis(snapshot)
+    plan = analysis.plan(FrozenOrderedSet((unit,)))
+    reads = entry(plan.found, unit)
     assert isinstance(reads, FrozenList)
     probed = FrozenOrderedSet(
         str(path)
@@ -1134,7 +1136,8 @@ def _triple_unit(snapshot: Snapshot) -> Unit:
 
 
 def _static_mutant(unit: Unit, *, snapshot: Snapshot) -> MutantKeys:
-    keyed = keyed_units((unit,), snapshot=snapshot)
+    analysis = ReadAnalysis(snapshot)
+    keyed = analysis.key((unit,))
     keys = entry(keyed_mutants(keyed, units=(unit,), pins=snapshot.pins), unit)
     assert isinstance(keys, MutantKeys)
     return keys

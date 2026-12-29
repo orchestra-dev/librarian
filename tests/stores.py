@@ -4,7 +4,7 @@ from dataclasses import field, replace
 from enum import Enum
 from hashlib import sha256
 from itertools import chain
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
@@ -32,12 +32,13 @@ from librarian.core.collection import (
     PytestDiscovery,
     fixture_config,
 )
+from librarian.core.diff import StagedFile
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.fixtures import fixture_edges, plugin_imports
 from librarian.core.graph import import_rows
 from librarian.core.holds import HoldId
 from librarian.core.imports import Anchor
-from librarian.core.index_view import IndexState
+from librarian.core.index_view import IndexState, IndexStatus
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
@@ -49,6 +50,7 @@ from librarian.core.sync import (
     FileStat,
     SyncReport,
     WorktreeStatus,
+    parse_identity,
     parsed,
     to_read,
 )
@@ -62,11 +64,11 @@ from librarian.core.tree import (
 )
 from tests.calls import CallLog
 from tests.fakes import recorded_tests_for
-lazy from librarian.core.agents import Identity
+lazy from librarian.core.agents import AgentName, Identity
 lazy from librarian.core.claims import ClaimPlan, EditSources
 lazy from librarian.core.dependencies import Dependency, IndexedDependencies
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
+lazy from librarian.core.holds import Commit, WorktreeRoot
 lazy from librarian.core.imports import ImportedPath
 lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.notices import Drift
@@ -74,7 +76,12 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.sync import ParsedFile, ReadFile
+lazy from librarian.core.sync import (
+    ParsedFile,
+    ParsedFiles,
+    ReadChanges,
+    ReadFile,
+)
 lazy from librarian.core.tree import FileTree
 
 HEAD: Final = "HEAD"
@@ -132,16 +139,12 @@ class _WorkingCopy(ABC):
     ) -> bytes | None:
         return self._revision(revision).get(path_text)
 
-    def read_staged(self, path_text: str) -> bytes | None:
-        return self._staged.get(path_text)
-
-    def staged_paths(self) -> OrderedSequence[str]:
+    def staged(self) -> Iterator[StagedFile]:
         head = self._revision(HEAD)
-        return FrozenList(
-            path
-            for path, data in self._staged.items()
-            if head.get(path) != data
-        )
+        for path in sorted(head.keys() | self._staged.keys()):
+            old, new = head.get(path), self._staged.get(path)
+            if old != new:
+                yield StagedFile(path=PurePosixPath(path), old=old, new=new)
 
     def head_commit(self) -> str | None:
         return str(len(self._commits) - 1)
@@ -360,10 +363,37 @@ class _GraphRead:
     files: FrozenOrderedDict[RepoPath, ParsedFile]
     edges: FrozenList[Edge]
     collection: PytestDiscovery
+    indexed: FrozenOrderedSet[SymbolId] = FrozenOrderedSet()
 
     def stored_symbols(self) -> OrderedSequence[Symbol]:
         return FrozenList(
             symbol for file in self.files.values() for symbol in file.symbols
+        )
+
+    def definitions(self, targets: EditSources) -> OrderedSequence[Symbol]:
+        return FrozenList(
+            symbol
+            for symbol in self.stored_symbols()
+            if symbol.id in targets.symbols or symbol.id.path in targets.modules
+        )
+
+    def covered(self, targets: OrderedSet[SymbolId]) -> OrderedSet[SymbolId]:
+        return self.indexed & targets
+
+    def direct_uses(self, sources: EditSources) -> Graph:
+        current = self.definitions(sources)
+        seeds = FrozenOrderedSet(symbol.id for symbol in current)
+        edges = FrozenList(
+            edge for edge in self.symbol_edges() if edge.src in seeds
+        )
+        visible = seeds | FrozenOrderedSet(edge.dst for edge in edges)
+        return Graph.of(
+            symbols=FrozenList(
+                symbol
+                for symbol in self.stored_symbols()
+                if symbol.id in visible
+            ),
+            edges=edges,
         )
 
     def _fixtures(self) -> FrozenList[Edge]:
@@ -382,6 +412,17 @@ class _GraphRead:
 
     def symbol_edges(self) -> FrozenList[Edge]:
         return FrozenList((*self.edges, *self._fixtures()))
+
+    def callers(
+        self,
+        targets: OrderedSequence[SymbolId],
+    ) -> OrderedSequence[Edge]:
+        known = FrozenOrderedSet(symbol.id for symbol in self.stored_symbols())
+        return FrozenList(
+            edge
+            for edge in self.symbol_edges()
+            if edge.dst in targets and edge.src in known
+        )
 
     def mentions(self) -> Mentions:
         return Mentions(
@@ -479,6 +520,7 @@ class DeferredIndex(Protocol):
 
 class _GraphState(ABC):
     def __init__(self) -> None:
+        self.views: CallLog = CallLog()
         self._collection: PytestDiscovery = DEFAULT_DISCOVERY
         self._stamp: str | None = None
         self._environment: tuple[Digest, Environment] | None = None
@@ -487,6 +529,9 @@ class _GraphState(ABC):
         self._recordings: FrozenOrderedDict[RepoPath, Recording] = (
             FrozenOrderedDict()
         )
+
+    def updating(self) -> AbstractContextManager[_GraphState]:
+        return nullcontext(self)
 
     def load_index(
         self,
@@ -504,31 +549,29 @@ class _GraphState(ABC):
                 self._edges = documents.contents().edges
         return True
 
-    def stale(
-        self,
-        present: OrderedMapping[str, FileStat],
-        *,
-        status: WorktreeStatus,
-    ) -> OrderedMapping[str, FileStat]:
-        return to_read(self._files, present=present, status=status)
-
     def store(
         self,
         present: OrderedMapping[str, FileStat],
         *,
-        read: Iterable[ReadFile],
+        read: ReadChanges,
+        prepared: ParsedFiles,
         collection: PytestDiscovery,
-        untracked: OrderedSet[str],
+        status: WorktreeStatus,
     ) -> SyncReport:
-        _ = untracked
         self._collection = collection
-        fresh = FrozenOrderedDict((file.path, file) for file in read)
+        stale = to_read(self._files, present=present, status=status)
+        fresh = FrozenOrderedDict((file.path, file) for file in read(stale))
         self._files = FrozenOrderedDict(
             (path, file)
             for path, file in (self._files | fresh).items()
             if path in present
         )
-        return SyncReport(files=len(present), parsed=len(fresh), removed=0)
+        missing = sum(
+            1
+            for file in fresh.values()
+            if parse_identity(file.path, data=file.data) not in prepared
+        )
+        return SyncReport(files=len(present), parsed=missing, removed=0)
 
     def record(self, _run: str, /, *, recordings: Iterable[Recording]) -> None:
         self._recordings = FrozenOrderedDict((
@@ -604,24 +647,17 @@ class FakeGraph(_GraphState):
         )
 
     def direct_uses(self, sources: EditSources) -> Graph:
-        reader = self._reader()
-        return Graph.of(
-            symbols=reader.stored_symbols(),
-            edges=FrozenList(
-                edge
-                for edge in reader.symbol_edges()
-                if edge.src in sources.symbols
-                or edge.src.path in sources.modules
-            ),
-        )
+        return self._reader().direct_uses(sources)
 
     def pinned(self) -> AbstractContextManager[_GraphRead]:
+        self.views.add("pinned")
         return nullcontext(self._reader())
 
     @override
     def synced(self) -> Synced:
         return Synced(
             index=self._stamp,
+            parser=Digest("parser"),
             projection=Digest(self._stamp) if self._stamp is not None else None,
             fixture_config=fixture_config(self._collection),
             files=FrozenOrderedDict(
@@ -664,9 +700,14 @@ class FakeGraph(_GraphState):
 class FakeView:
     state: IndexState
     load: Callable[[], IndexContents]
+    working: ParsedFiles = FrozenOrderedDict()
 
     def contents(self) -> IndexContents:
         return self.load()
+
+    @staticmethod
+    def superseded() -> bool:
+        return False
 
 
 class IndexPresence(Enum):
@@ -682,10 +723,16 @@ class FakeIndex:
     stamped: str = INDEX_STAMP
     failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
+    views: CallLog = field(default_factory=CallLog)
     mounted: FrozenList[Dependency] = field(default_factory=FrozenList)
     indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
 
+    @staticmethod
+    def status() -> IndexStatus:
+        return IndexStatus()
+
     def view(self) -> FakeView:
+        self.views.add("view")
         return FakeView(
             load=self.contents,
             state=IndexState(
@@ -722,6 +769,6 @@ class FakeIndex:
         *,
         snapshot: Callable[[], BuildSources],
         **_options: object,
-    ) -> Build | None:
+    ) -> FakeView:
         self.log.add("build", root, snapshot())
-        return self.last_build()
+        return self.view()

@@ -66,7 +66,7 @@ from librarian.core.units import (
     Unit,
 )
 from librarian.shell.file_reads import glob_paths
-from librarian.shell.infrastructure.index import unwrapped
+from librarian.shell.infrastructure.index.store import unwrapped
 from librarian.shell.runtime import run
 
 FIXTURE: Final = Path("tests/data/cargo-reuse")

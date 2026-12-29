@@ -1,7 +1,8 @@
 import os
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
-from dataclasses import field
+from dataclasses import field, replace
+from functools import partial
 from typing import Protocol, final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
@@ -32,7 +33,7 @@ from librarian.core.codemap import (
     removed_check,
     review_relationships,
 )
-from librarian.core.declared_reads import Reach
+from librarian.core.dependencies import DependencyBehind, DependencyUnindexed
 from librarian.core.dependency_graph import (
     NO_ANNOTATIONS,
     Annotations,
@@ -49,17 +50,28 @@ from librarian.core.explanations import (
     support_changes,
 )
 from librarian.core.graph import test_candidates
-from librarian.core.hermetic import TRACKED_PYTEST
-from librarian.core.holds import NO_READ_VERSIONS
+from librarian.core.hermetic import TRACKED_PROCESS, InstallationScope
 from librarian.core.inventory import DEFAULT_INVENTORY, NO_INVENTORY
-from librarian.core.keys import Snapshot
+from librarian.core.keys import AnalysisScope, GraphChanged, Snapshot
 from librarian.core.mutants import kept, keyed_mutants, noting
 from librarian.core.outcomes import Observed
-from librarian.core.reaches import keyed_units
-from librarian.core.resync import IndexPolicy, Since, resync_paths
+from librarian.core.reaches import ReadAnalysis
+from librarian.core.resync import (
+    IndexPolicy,
+    Since,
+    Synced,
+    SyncedFilePath,
+    resync_paths,
+)
 from librarian.core.tree import FileTree
 from librarian.shell import pytest_audit
-from librarian.shell.application import Librarian, affected, saved_inventory
+from librarian.shell.application import (
+    DependencyCheck,
+    Librarian,
+    affected,
+    saved_inventory,
+)
+from librarian.shell.file_reads import DirectoryReads
 lazy from librarian.core.capabilities import LanguageCapability
 lazy from librarian.core.cargo import CargoBuild
 lazy from librarian.core.declarations import AlwaysRuns
@@ -72,20 +84,19 @@ lazy from librarian.core.explanations import (
     SupportChanges,
 )
 lazy from librarian.core.hermetic import (
-    PytestProfile,
+    ProcessProfile,
     PytestResult,
     RunnerProfile,
     TreeRun,
     Unrunnable,
 )
-lazy from librarian.core.holds import Commit, ReadVersions
+lazy from librarian.core.holds import Commit
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.keys import KeyingRefused
 lazy from librarian.core.mutants import Fate, Kept, MutantKeys
 lazy from librarian.core.outcomes import Noted
 lazy from librarian.core.reaches import Keyed, UnitKey, Unkeyable
 lazy from librarian.core.recordings import Recording
-lazy from librarian.core.resync import Synced
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import File, RepoPath, Untracked
 lazy from librarian.core.units import (
@@ -95,7 +106,7 @@ lazy from librarian.core.units import (
     TestCase,
     Unit,
 )
-lazy from librarian.shell.application import Tree
+lazy from librarian.shell.application import Index, Tree
 lazy from librarian.shell.history import (
     Advance,
     HistoricalView,
@@ -197,22 +208,103 @@ def _compared(
 
 @final
 class _Keying:
-    def __init__(self, previous: ReadVersions = NO_READ_VERSIONS) -> None:
-        self._versions = previous
+    def __init__(self, current: ReadAnalysis | None = None) -> None:
+        self._current = current
 
     def fork(self) -> _Keying:
-        return _Keying(self._versions)
+        return _Keying(self._current)
 
-    def key(self, units: Iterable[Unit], *, snapshot: Snapshot) -> Keyed:
-        keyed = keyed_units(units, snapshot=snapshot, previous=self._versions)
-        self._versions = keyed.versions
-        return keyed
+    def at(self, snapshot: Snapshot) -> ReadAnalysis:
+        current = self._current
+        found = (
+            current.refreshed(snapshot)
+            if current is not None
+            else ReadAnalysis(snapshot)
+        )
+        self._current = found
+        return found
+
+
+@final
+@stateful
+class _Checkpoint:
+    root: Path
+    store: Recordings
+    index: Index | None
+    synced: Synced
+    session: Snapshot
+    index_plan: IndexPlan
+    keying: _Keying
+
+    def matches(self, repo: Librarian) -> bool:
+        return self.root == repo.checkout.root and self.store == repo.graph
+
+
+@final
+class CommandGraph:
+    def __init__(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+        marker: Path | None = None,
+    ) -> None:
+        self.policy = policy
+        self.directories = (
+            DirectoryReads(marker)
+            if marker is not None and policy is IndexPolicy.LOCAL
+            else None
+        )
+        self._latest: _Checkpoint | None = None
+
+    def reopened(self, application: Application) -> Application:
+        match application, self._latest:
+            case Librarian() as repo, _Checkpoint() as latest if (
+                self.policy is IndexPolicy.LOCAL
+                and latest.matches(repo)
+                and latest.index is not None
+                and latest.index == repo.index
+                and latest.index is not repo.index
+            ):
+                return replace(repo, index=latest.index)
+            case _:
+                return application
+
+    def previous(
+        self,
+        application: Application,
+        *,
+        plan: IndexPlan,
+    ) -> _Checkpoint | None:
+        match application, self._latest:
+            case Librarian() as repo, _Checkpoint() as latest if (
+                latest.matches(repo) and plan == latest.index_plan
+            ):
+                return latest
+            case _:
+                return None
+
+    def remember(self, current: Keys) -> None:
+        match current.application, current.index_plan:
+            case Librarian() as repo, plan if plan is not None:
+                self._latest = _Checkpoint(
+                    root=repo.checkout.root,
+                    store=repo.graph,
+                    index=repo.index
+                    if self.policy is IndexPolicy.LOCAL
+                    else None,
+                    synced=current.synced,
+                    session=current.session,
+                    index_plan=plan,
+                    keying=current.keying,
+                )
+            case _:
+                pass
 
 
 def _since(
     synced: Synced,
     *,
-    previous: Keys | None,
+    previous: Keys | _Checkpoint | None,
     view: HistoricalView | None,
     plan: IndexPlan,
 ) -> Since | None:
@@ -239,6 +331,10 @@ class VerificationPlans(ABC):
     index_plan: IndexPlan | None
     keying: _Keying
 
+    @property
+    def reads(self) -> ReadAnalysis:
+        return self.keying.at(self.session)
+
     def outcomes(
         self,
         wanted: Iterable[keys.Key],
@@ -257,9 +353,7 @@ class VerificationPlans(ABC):
     ) -> verification.Plan:
         profiles = FrozenOrderedSet(enforced)
         work = verification.targets(requests, part=part, enforced=profiles)
-        keyed = self.keying.key(
-            verification.required(work), snapshot=self.session
-        )
+        keyed = self.reads.key(verification.required(work))
         resolved = verification.Resolution(
             part=part,
             pins=self.session.pins,
@@ -290,7 +384,7 @@ class VerificationPlans(ABC):
         *,
         enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, UnitKey]:
-        keyed = self.keying.key(units, snapshot=self.session)
+        keyed = self.reads.key(units)
         return _eligible(
             keyed.keys,
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -302,7 +396,7 @@ class VerificationPlans(ABC):
         *,
         enforced: Iterable[RunnerProfile] = (),
     ) -> OrderedMapping[Unit, MutantKeys | Unkeyable]:
-        keyed = self.keying.key(units, snapshot=self.session)
+        keyed = self.reads.key(units)
         return _eligible(
             keyed_mutants(keyed, units=keyed.keys, pins=self.session.pins),
             blocked=self.analysis.restrictions(keyed, enforced=enforced),
@@ -348,6 +442,7 @@ class Keys(VerificationPlans):
     application: Application
     index_plan: IndexPlan | None = None
     keying: _Keying = field(default_factory=_Keying, repr=False)
+    command: CommandGraph | None = field(default=None, repr=False)
 
     @classmethod
     def at(
@@ -356,29 +451,91 @@ class Keys(VerificationPlans):
         *,
         environment: EnvironmentVariables | None = None,
         open_application: Opener = Librarian.at,
-        view: HistoricalView | None = None,
+        command: CommandGraph | None = None,
+        view: HistoricalView | AnalysisScope | None = None,
     ) -> Keys | KeyingRefused | None:
         match open_application(repo, environment=_environment(environment)):
             case None:
                 return None
             case application:
-                return cls.opened(application, view=view)
+                return cls.opened(application, view=view, command=command)
 
     @classmethod
     def opened(
         cls,
         application: Application,
         *,
-        view: HistoricalView | None = None,
+        command: CommandGraph | None = None,
+        view: HistoricalView | AnalysisScope | None = None,
     ) -> Keys | KeyingRefused:
-        return cls._prepared(application, previous=None, view=view)
+        match view:
+            case AnalysisScope.PROJECTED:
+                result = cls._projected(application, command=command)
+                if result is not None:
+                    return result
+                history = None
+            case AnalysisScope.SEMANTIC:
+                history = None
+            case history:
+                pass
+        active = (
+            command.reopened(application)
+            if command is not None
+            else application
+        )
+        return cls._prepared(
+            active, previous=None, view=history, command=command
+        )
+
+    @classmethod
+    def _projected(
+        cls,
+        application: Application,
+        *,
+        command: CommandGraph | None,
+    ) -> Keys | KeyingRefused | None:
+        match application, command:
+            case Librarian(), CommandGraph(policy=IndexPolicy.LOCAL):
+                pass
+            case _:
+                return None
+        match application.projected(directories=command.directories):
+            case Snapshot() as snapshot:
+                return cls(
+                    application=application,
+                    command=command,
+                    session=snapshot,
+                    synced=Synced(
+                        index=None,
+                        parser=None,
+                        files=FrozenOrderedDict(
+                            (SyncedFilePath(str(path)), entry.content)
+                            for path, entry in snapshot.files.items()
+                        ),
+                    ),
+                )
+            case failed:
+                return failed
 
     def refreshed(
         self,
         *,
         view: HistoricalView | None = None,
     ) -> Keys | KeyingRefused:
-        return self._prepared(self.application, previous=self, view=view)
+        if self.session.scope is AnalysisScope.PROJECTED:
+            if view is not None:
+                return GraphChanged()
+            result = self._projected(self.application, command=self.command)
+            match result:
+                case None:
+                    return GraphChanged()
+                case Keys() if result.session.files != self.session.files:
+                    return GraphChanged()
+                case _:
+                    return result
+        return self._prepared(
+            self.application, previous=self, view=view, command=self.command
+        )
 
     @classmethod
     def _prepared(
@@ -386,27 +543,82 @@ class Keys(VerificationPlans):
         application: Application,
         *,
         previous: Keys | None,
+        command: CommandGraph | None,
         view: HistoricalView | None,
     ) -> Keys | KeyingRefused:
-        with application.verification(
-            policy=IndexPolicy.BUILD_IF_NEEDED
-        ) as current:
-            synced = current.synced
-            since = _since(
-                synced, previous=previous, view=view, plan=current.plan
-            )
-            result = current.snapshot(since)
-        match result:
+        policy = (
+            command.policy
+            if command is not None
+            else IndexPolicy.BUILD_IF_NEEDED
+        )
+        checked = partial(
+            cls._checked,
+            application=application,
+            previous=previous,
+            command=command,
+            view=view,
+        )
+        match application:
+            case Librarian() if (
+                command is not None and policy is IndexPolicy.LOCAL
+            ):
+                with application.verification(
+                    policy=policy,
+                    check=DependencyCheck.AT_SNAPSHOT,
+                    directories=command.directories,
+                ) as candidate:
+                    result = checked(candidate)
+                match result:
+                    case DependencyBehind() | DependencyUnindexed() if (
+                        candidate.check is DependencyCheck.AT_SNAPSHOT
+                    ):
+                        pass
+                    case decided:
+                        return decided
+                with application.verification(
+                    policy=policy, directories=command.directories
+                ) as rebuilt:
+                    return checked(rebuilt)
+            case _:
+                pass
+        with application.verification(policy=policy) as current:
+            return checked(current)
+
+    @classmethod
+    def _checked(
+        cls,
+        current: KeyView,
+        *,
+        application: Application,
+        previous: Keys | None,
+        command: CommandGraph | None,
+        view: HistoricalView | None,
+    ) -> Keys | KeyingRefused:
+        synced = current.synced
+        prior = (
+            command.previous(application, plan=current.plan)
+            if command is not None and previous is None
+            else previous
+        )
+        since = _since(synced, previous=prior, view=view, plan=current.plan)
+        match current.snapshot(since):
             case Snapshot() as snapshot:
-                return cls(
-                    session=keys.without_names(snapshot),
+                prepared = cls(
+                    command=command,
+                    session=snapshot
+                    if prior is not None
+                    and snapshot.graph is prior.session.graph
+                    else keys.without_names(snapshot),
                     synced=synced,
                     application=application,
                     index_plan=current.plan,
-                    keying=previous.keying.fork()
-                    if previous is not None
+                    keying=prior.keying.fork()
+                    if prior is not None
                     else _Keying(),
                 )
+                if command is not None:
+                    command.remember(prepared)
+                return prepared
             case failed:
                 return failed
 
@@ -434,9 +646,12 @@ class Keys(VerificationPlans):
     def tree_run(
         self,
         *,
-        profile: PytestProfile = TRACKED_PYTEST,
+        profile: ProcessProfile = TRACKED_PROCESS,
+        installation: InstallationScope = InstallationScope.RUN,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
-        return self.application.tree.run(self.session, profile=profile)
+        return self.application.tree.run(
+            self.session, profile=profile, installation=installation
+        )
 
     @property
     def tree(self) -> FileTree:
@@ -468,7 +683,8 @@ class CheckAnalysis:
     keys: Keys
 
     def warm_reachability(self) -> None:
-        _ = Reach(self.keys.session)
+        reach = self.keys.reads.reach
+        _ = reach.forward, reach.backward
 
     def test_coverage(
         self,
@@ -525,7 +741,7 @@ class CheckAnalysis:
         self,
         units: Iterable[Unit],
     ) -> FrozenOrderedDict[Unit, UnitKey]:
-        return self.keys.keying.key(units, snapshot=self.keys.session).keys
+        return self.keys.reads.key(units).keys
 
     def language_capability(
         self,
@@ -635,7 +851,7 @@ class PytestRunner:
         self,
         arguments: Iterable[str],
         *,
-        profile: PytestProfile = TRACKED_PYTEST,
+        profile: ProcessProfile = TRACKED_PROCESS,
     ) -> PytestResult | Unrunnable:
         return self.keys.application.tree.pytest(
             self.keys.session, arguments, profile=profile

@@ -1,21 +1,20 @@
-from functools import partial
-from typing import Final
-lazy from collections.abc import Callable
+from typing import Final, final
+lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 from tree_sitter import Node
-lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
-from librarian.core.languages import LanguageSpec, preorder, text
-from librarian.core.symbols import (
-    TOPLEVEL,
-    SymbolId,
-    declarations,
-    innermost,
-    start_of,
+from librarian.core.languages import (
+    RUST,
+    LanguageSpec,
+    preorder,
+    rust_macro_invocations,
+    text,
 )
-lazy from librarian.core.symbols import ParsedSource
+from librarian.core.symbols import Position, start_of
+lazy from librarian.core.symbols import ParsedSource, SymbolId
 
 CONTENTS: Final = FrozenOrderedSet(("string_content", "string_fragment"))
 POSITION_SOURCES: Final = FrozenOrderedSet((
@@ -53,44 +52,41 @@ def callee(call: Node, *, spec: LanguageSpec) -> Node | None:
 
 def callee_name(call: Node, *, spec: LanguageSpec) -> str | None:
     found = callee(call, spec=spec)
-    return text(found) if found is not None else None
+    return spec.symbol_name(found, owner=call) if found is not None else None
+
+
+def macro_sites(source: ParsedSource | None) -> FrozenList[Position]:
+    if source is None or source.spec is not RUST:
+        return FrozenList()
+    return FrozenList(
+        sorted(
+            start_of(name)
+            for call in rust_macro_invocations(source.root)
+            if (name := callee(call, spec=RUST)) is not None
+        )
+    )
 
 
 type Owned = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]
 
 
-def _owned(
-    parsed: ParsedSource,
-    *,
-    found: Callable[[Node], str | None],
-) -> Owned:
-    items_values = FrozenList(parsed.symbols.values())
-    symbols = declarations(items_values)
-    toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
-    pairs = FrozenList(
-        (owner.id if owner else toplevel, value)
-        for node in preorder(parsed.root)
-        if (value := found(node))
-        for owner in (innermost(symbols, position=start_of(node)),)
+def _calls(nodes: Iterable[Node], *, source: ParsedSource) -> Owned:
+    spec = source.spec
+    pairs = (
+        (source.owners.owner(node), name)
+        for node in nodes
+        if node.type in spec.call_fields
+        and (name := callee_name(node, spec=spec))
     )
     return FrozenOrderedDict.of(group(pairs))
 
 
-def _called(node: Node, *, spec: LanguageSpec) -> str | None:
-    if node.type not in spec.call_fields:
-        return None
-    return callee_name(node, spec=spec)
-
-
 def references(parsed: ParsedSource) -> Owned:
-    return _owned(parsed, found=partial(_called, spec=parsed.spec))
+    return _calls(preorder(parsed.root), source=parsed)
 
 
-def _literal(node: Node, *, spec: LanguageSpec) -> str | None:
-    if node.type not in spec.literal_types:
-        return None
-    kinds = FrozenOrderedSet(child.type for child in node.children)
-    if not kinds.isdisjoint(SUBSTITUTIONS):
+def _literal(node: Node) -> str | None:
+    if any(child.type in SUBSTITUTIONS for child in node.children):
         return None
     found = "".join(
         text(child) for child in node.children if child.type in CONTENTS
@@ -98,18 +94,37 @@ def _literal(node: Node, *, spec: LanguageSpec) -> str | None:
     return found if found.split() == [found] else None
 
 
-def literals(parsed: ParsedSource) -> Owned:
-    return _owned(parsed, found=partial(_literal, spec=parsed.spec))
+@final
+@record
+class NameFacts:
+    references: Owned
+    literals: Owned
+    position_readers: FrozenOrderedSet[SymbolId]
 
 
-def _position_source(node: Node, *, spec: LanguageSpec) -> str | None:
-    if node.type not in spec.identifier_types:
-        return None
-    found = text(node)
-    return found if found in POSITION_SOURCES else None
+def _reads_position(node: Node, *, spec: LanguageSpec) -> bool:
+    return node.type in spec.identifier_types and text(node) in POSITION_SOURCES
 
 
-def position_readers(parsed: ParsedSource) -> OrderedSet[SymbolId]:
-    toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
-    found = _owned(parsed, found=partial(_position_source, spec=parsed.spec))
-    return FrozenOrderedSet(src for src in found if src != toplevel)
+def name_facts(parsed: ParsedSource) -> NameFacts:
+    spec = parsed.spec
+    kinds = spec.identifier_types | spec.literal_types | spec.call_fields.keys()
+    nodes = FrozenList(
+        node for node in preorder(parsed.root) if node.type in kinds
+    )
+    literals = group(
+        (parsed.owners.owner(node), value)
+        for node in nodes
+        if node.type in spec.literal_types and (value := _literal(node))
+    )
+    readers = FrozenOrderedSet(
+        owner
+        for node in nodes
+        if _reads_position(node, spec=spec)
+        and (owner := parsed.owners.owner(node)) != parsed.owners.toplevel
+    )
+    return NameFacts(
+        references=_calls(nodes, source=parsed),
+        literals=FrozenOrderedDict.of(literals),
+        position_readers=readers,
+    )

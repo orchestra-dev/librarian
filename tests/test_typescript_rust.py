@@ -171,6 +171,66 @@ def test_rust_struct_field_is_a_contract_change() -> None:
     ))
 
 
+MACROS: Final = """\
+#[macro_export]
+macro_rules! plus { ($n:expr) => { $n + 1 }; }
+fn plus() {}
+fn both() { crate::plus!(1); plus(); }
+mod nested {
+    macro_rules! names { ($id:ident) => { fn $id() {} }; }
+    names!(published);
+}
+"""
+
+
+def test_rust_macros_and_functions_keep_distinct_names() -> None:
+    parsed = source_of("lib.rs", source=MACROS.encode())
+    declaration = entry(parsed.symbols, symbol("lib.rs::plus!"))
+    assert isinstance(declaration, Contract)
+    assert symbol("lib.rs::plus") in parsed.symbols
+    assert symbol("lib.rs::nested.names!") in parsed.symbols
+    assert symbol("lib.rs::nested.published") not in parsed.symbols
+    refs = references(parsed)
+    assert entry(refs, symbol("lib.rs::both")) == FrozenOrderedSet((
+        "plus!",
+        "plus",
+    ))
+    assert entry(refs, symbol("lib.rs::nested")) == FrozenOrderedSet((
+        "names!",
+    ))
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    FrozenList((("+ 1", "+ 2"), ("#[macro_export]\n", ""), ("+ 1", "+1"))),
+)
+def test_rust_macro_changes_affect_the_contract(
+    before: str,
+    after: str,
+) -> None:
+    assert kinds(
+        "lib.rs", MACROS, MACROS.replace(before, after)
+    ) == FrozenOrderedDict((
+        (symbol("lib.rs::<toplevel>"), BodyChanged),
+        (symbol("lib.rs::plus!"), SignatureChanged),
+    ))
+
+
+def test_rust_macro_textual_order_belongs_to_its_enclosing_scope() -> None:
+    first = "macro_rules! m { () => { 1 }; }"
+    second = "macro_rules! m { () => { 2 }; }"
+    use = "fn a() -> usize { m!() }"
+    before = f"mod inner {{ {first} {use} {second} }}"
+    after = f"mod inner {{ {first} {second} {use} }}"
+    assert kinds("lib.rs", before, after) == FrozenOrderedDict((
+        (symbol("lib.rs::inner"), BodyChanged),
+    ))
+    changed = before.replace("m!()", "m!() + 1")
+    assert kinds("lib.rs", before, changed) == FrozenOrderedDict((
+        (symbol("lib.rs::inner.a"), BodyChanged),
+    ))
+
+
 def test_rust_derive_attribute_is_part_of_the_struct() -> None:
     new = RS.replace("#[derive(Debug, Clone)]", "#[derive(Debug)]")
     assert kinds("lib.rs", RS, new) == FrozenOrderedDict((

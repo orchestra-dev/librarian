@@ -1,10 +1,11 @@
+from itertools import accumulate, repeat
 from typing import final
+lazy from collections.abc import Callable
 
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    OrderedMapping,
     OrderedSequence,
 )
 from std.record import record
@@ -12,14 +13,17 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.claims import hold_of
 from librarian.core.digests import Digest
+from librarian.core.graph import Walk, step
 from librarian.core.holds import written
-from librarian.core.recordings import static_reads
-from librarian.core.selection import select, symbols_of
 from librarian.core.symbols import SymbolId
 from librarian.core.tree import File
 lazy from librarian.core.claims import Held
-lazy from librarian.core.keys import Snapshot
-lazy from librarian.core.tree import Directory, RepoPath
+lazy from librarian.core.collection import PytestDiscovery
+lazy from librarian.core.edges import Edge
+lazy from librarian.core.holds import ReadScope
+lazy from librarian.core.tree import RepoPath
+
+type Callers = Callable[[OrderedSequence[SymbolId]], OrderedSequence[Edge]]
 
 
 @final
@@ -33,7 +37,7 @@ class RecordedTest:
 def granted_writes(
     granted: OrderedSequence[Held],
     *,
-    snapshot: Snapshot,
+    snapshot: ReadScope,
 ) -> OrderedSet[SymbolId]:
     tree, graph = snapshot.tree, snapshot.graph
     return FrozenOrderedSet(
@@ -46,54 +50,63 @@ def granted_writes(
     )
 
 
-def _static_test(
-    node: File | Directory,
-    *,
-    recorded: OrderedMapping[RepoPath, RecordedTest],
+def _using_files(
     writes: OrderedSet[SymbolId],
-    snapshot: Snapshot,
-) -> bool:
-    match node:
-        case File(path=path) if (
-            path not in recorded and snapshot.collection.includes(node)
-        ):
-            return _reaches(node, writes=writes, snapshot=snapshot)
-        case _:
-            return False
-
-
-def _reaches(
-    test: File,
     *,
-    writes: OrderedSet[SymbolId],
-    snapshot: Snapshot,
-) -> bool:
+    snapshot: ReadScope,
+    callers: Callers,
+) -> OrderedSet[RepoPath]:
     tree, graph = snapshot.tree, snapshot.graph
-    return any(
-        symbol.id in writes
-        for read in static_reads(test, tree=tree)
-        for symbol in symbols_of(select(read.selection, tree=tree, graph=graph))
+    seeds = FrozenList(
+        subject
+        for subject in writes
+        if subject in graph.by_id and isinstance(tree.file(subject.path), File)
     )
+
+    def advance(walk: Walk, _: None) -> Walk:
+        uses = (
+            edge
+            for edge in callers(walk.frontier)
+            if isinstance(tree.file(edge.src.path), File)
+        )
+        return step(walk, uses=uses, depth=None)
+
+    initial = Walk(
+        frontier=seeds,
+        distance=0,
+        reached=FrozenOrderedDict(),
+        seen=FrozenOrderedSet(),
+    )
+    walks = accumulate(repeat(None), advance, initial=initial)
+    result = next(walk for walk in walks if not walk.frontier)
+    return FrozenOrderedSet(symbol.path for symbol in result.reached)
 
 
 def hold_tests(
     writes: OrderedSet[SymbolId],
     *,
     recorded: OrderedSequence[RecordedTest],
-    snapshot: Snapshot,
+    snapshot: ReadScope,
+    callers: Callers,
+    collection: PytestDiscovery,
 ) -> FrozenList[RepoPath]:
     current = FrozenOrderedDict(
         (each.test, each)
         for each in recorded
-        if snapshot.content(each.test) == each.content
+        if (digest := snapshot.files.get(each.test)) is not None
+        and digest.content == each.content
     )
     ran = (each.test for each in current.values() if each.ran)
+    unrecorded = (
+        path
+        for path in _using_files(writes, snapshot=snapshot, callers=callers)
+        if path not in current
+    )
     static = (
-        node.path
-        for node in snapshot.tree.nodes.values()
-        if _static_test(
-            node, recorded=current, writes=writes, snapshot=snapshot
-        )
+        path
+        for path in unrecorded
+        if isinstance(node := snapshot.tree.file(path), File)
+        and collection.includes(node)
     )
     ordered = sorted(FrozenOrderedSet((*ran, *static)))
     return FrozenList(ordered)

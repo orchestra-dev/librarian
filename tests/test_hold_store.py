@@ -12,30 +12,29 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
+from std.result import raised
 
-from librarian.core.agents import Named, SessionId, Subagent, name_of
+from librarian.core.agents import AgentName, Named, SessionId, Subagent, name_of
 from librarian.core.claims import (
     ClaimPlan,
     ClaimResult,
-    Edit,
     Module,
     Reading,
-    Terms,
     describe,
     dropped,
     plan_claim,
     released,
-    resolve,
     subject_of,
     touching,
 )
-from librarian.core.holds import AgentName, Aspect, Auto, Stated, WorktreeRoot
+from librarian.core.holds import Aspect, Auto, Stated, WorktreeRoot
 from librarian.core.keys import Snapshot
 from librarian.core.notices import Drift, Message
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
+from tests.program import claim_request
 from tests.support import (
     BILLING,
     PINS,
@@ -91,21 +90,8 @@ def _claim(
     reads: Iterable[SymbolId] = (),
     intent: Intent = STATED,
 ) -> ClaimResult:
-    targets = resolve(FrozenList(symbol_ids), graph=SNAPSHOT.graph)
-    widening = resolve(FrozenList(reads), graph=SNAPSHOT.graph)
-    assert isinstance(targets, FrozenOrderedDict)
-    assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenOrderedSet(
-        Edit(target=target, aspect=aspect) for target in targets.values()
-    )
-    terms = Terms(
-        edits=edits,
-        reads=FrozenList(
-            Reading(target=target, aspect=Aspect.SIGNATURE)
-            for target in widening.values()
-        ),
-        intent=intent,
-    )
+    request = claim_request(aspect, *symbol_ids, reads=reads, intent=intent)
+    terms = raised(request.terms(SNAPSHOT.graph))
     who = Named(name=AgentName(agent)) if isinstance(agent, str) else agent
     name = name_of(who)
 

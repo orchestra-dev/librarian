@@ -21,6 +21,7 @@ lazy from librarian.core.receipts import Coverage
 lazy from librarian.core.units import Unit
 lazy from librarian.core.verification import (
     Decision,
+    LocalBinding,
     Plan,
     Planned,
     Refusal,
@@ -108,6 +109,7 @@ def selected[T](
 class Completion:
     scope: ScopeName
     outcome: Outcome | None
+    local: LocalBinding | None = None
 
 
 @final
@@ -207,11 +209,27 @@ def _unambiguous(
     )
 
 
-def accepted[T](
+def _passed[T](
+    selections: OrderedSequence[Selection[T]],
+    *,
+    reports: OrderedSequence[Report],
+) -> bool:
+    return all(
+        isinstance(choice.result, Passed)
+        for selection in selections
+        for choice in selection.settled
+    ) and all(
+        isinstance(done.outcome, Passed)
+        for report in reports
+        for done in report.completed
+    )
+
+
+def accepted[T, S](
     plan: Plan,
     *,
     current: Plan,
-    commit: Commit,
+    rechecked: Rechecked[S],
     selections: OrderedSequence[Selection[T]],
     reports: OrderedSequence[Report],
 ) -> Evidence:
@@ -224,10 +242,14 @@ def accepted[T](
         )
     if errors or plan.refusals or current.refusals:
         return Evidence(refusals=plan.refusals + current.refusals + errors)
+    if problem_found := _local_problem(
+        reports, plan=plan, local=rechecked.local
+    ):
+        return Evidence(refusals=problem(problem_found))
     entries = FrozenList(
         entry
         for report in reports
-        for entry in report.observed(current=current, commit=commit)
+        for entry in report.observed(current=current, commit=rechecked.commit)
     )
     changed = (
         problem("the verification plan changed during execution")
@@ -238,27 +260,43 @@ def accepted[T](
     refused = changed + FrozenList(
         reason for report in reports for reason in report.declined()
     )
-    complete = (
-        not refused
-        and all(
-            isinstance(choice.result, Passed)
-            for selection in selections
-            for choice in selection.settled
-        )
-        and all(
-            isinstance(done.outcome, Passed)
-            for report in reports
-            for done in report.completed
-        )
-    )
+    complete = not refused and _passed(selections, reports=reports)
     return Evidence(
         auditable=FrozenOrderedSet()
         if changed
         else FrozenOrderedSet(plan.audited_keys()),
         observed=FrozenOrderedDict(_unambiguous(entries)),
-        coverage=plan.coverage() if complete else None,
+        coverage=plan.coverage(local=rechecked.local) if complete else None,
         refusals=refused,
     )
+
+
+def _local_problem(
+    reports: OrderedSequence[Report],
+    *,
+    plan: Plan,
+    local: OrderedMapping[str, LocalBinding],
+) -> str | None:
+    observed = FrozenOrderedSet(
+        report.check
+        for report in reports
+        if any(done.local is not None for done in report.completed)
+    )
+    if observed != FrozenOrderedSet(local):
+        return "checkout evidence changed during execution"
+    for report in reports:
+        match local.get(report.check):
+            case None:
+                continue
+            case binding:
+                pass
+        if any(done.local != binding for done in report.completed):
+            return "checkout evidence changed during execution"
+        if report.pending != plan.checks.get(report.check) or any(
+            item.key is not None for item in report.pending
+        ):
+            return "checkout evidence requires the entire unshared check"
+    return None
 
 
 @final
@@ -274,6 +312,7 @@ class Rechecked[S]:
     state: S
     requests: FrozenOrderedDict[str, verification.Request] | None
     commit: Commit
+    local: OrderedMapping[str, LocalBinding] = verification.NO_LOCAL_BINDINGS
 
 
 @final

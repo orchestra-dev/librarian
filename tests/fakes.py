@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Final, final, override
 lazy from collections.abc import Callable, Iterable
@@ -13,15 +14,17 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, stateful
+from std.record import stateful
 
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId
 from librarian.core.check import Decision, DecisionStatus
-from librarian.core.claims import ClaimResult, Held, Terms, UnknownSymbol
+from librarian.core.claims import ClaimResult, Held
 from librarian.core.codemap import CodeMap, NoMergeBase
+from librarian.core.digests import Digest
 from librarian.core.graph import Impact
 from librarian.core.hermetic import EnvironmentFailed, TreeSync
+from librarian.core.index_view import IndexStatus
 from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.notices import Notice
 from librarian.core.outcomes import OutcomeValues, agreed
@@ -30,18 +33,18 @@ from librarian.core.symbols import SymbolId
 from librarian.core.tree import Fault, InvalidPath, InvalidSegment, RepoPath
 from librarian.core.writes import Caller, Notification
 from tests.calls import Call, CallLog
-lazy from librarian.core.agents import Identity
-lazy from librarian.core.claims import Owned, Target
+lazy from librarian.core.agents import AgentName, Identity
+lazy from librarian.core.claims import ClaimRequest, Owned
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.hermetic import (
-    PytestProfile,
+    InstallationScope,
+    ProcessProfile,
     PytestResult,
     TreeRun,
     Unrunnable,
 )
-lazy from librarian.core.holds import AgentName
 lazy from librarian.core.keys import Interpreter, Key, Snapshot
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import Recording
@@ -78,7 +81,9 @@ NO_PLAN: Final = IndexPlan(
     environment=None,
     tsconfig=None,
 )
-NOTHING_SYNCED: Final = Synced(index=None, files=FrozenOrderedDict())
+NOTHING_SYNCED: Final = Synced(
+    index=None, parser=Digest("parser"), files=FrozenOrderedDict()
+)
 UNTRACKED: Final = InvalidPath(
     text="..", segment=InvalidSegment(text="..", fault=Fault.PARENT)
 )
@@ -183,27 +188,41 @@ UNSYNCED: Final = EnvironmentFailed(command=FrozenList())
 
 
 @final
-@record
+@stateful
 class FakeTree:
     root: PurePosixPath
     tested: FrozenList[Installed] = field(default_factory=FrozenList)
     resolved: Interpreter | None = None
     failed: EnvironmentFailed = UNSYNCED
+    on_indexing: Callable[[], None] | None = None
+    preparations: CallLog = field(default_factory=CallLog)
 
     def synced(self) -> TreeSync:
         return TreeSync(root=Path(self.root), copied=0, removed=0)
 
-    def indexing(self) -> AbstractContextManager[TreeSync | EnvironmentFailed]:
-        return nullcontext(self.synced())
+    def indexing(
+        self,
+        *,
+        policy: IndexPolicy,
+    ) -> AbstractContextManager[Callable[[], TreeSync]]:
+        if self.on_indexing is not None:
+            self.on_indexing()
+
+        def prepare() -> TreeSync:
+            self.preparations.add("prepare", policy)
+            return self.synced()
+
+        return nullcontext(prepare)
 
     def run(
         self,
         _snapshot: Snapshot,
         /,
         *,
-        profile: PytestProfile,
+        profile: ProcessProfile,
+        installation: InstallationScope,
     ) -> AbstractContextManager[TreeRun | Unrunnable]:
-        _ = profile
+        _ = profile, installation
         return nullcontext(self.failed)
 
     def pytest(
@@ -212,12 +231,12 @@ class FakeTree:
         arguments: Iterable[str],
         /,
         *,
-        profile: PytestProfile,
+        profile: ProcessProfile,
     ) -> PytestResult | Unrunnable:
         _ = arguments, profile
         return self.failed
 
-    def installed(self) -> FrozenList[Installed]:
+    def provenance(self) -> FrozenList[Installed]:
         return self.tested
 
     def interpreter(self) -> Interpreter | None:
@@ -244,10 +263,10 @@ class FakeKeyView:
 
 class _FakeCommands(ABC):
     log: CallLog
+    unverified: EnvironmentFailed | None
     decision: Decision
     checked: Decision | None
     codemapped: CodeMap | NoMergeBase
-    targets: FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath
     claimed: ClaimResult
     count: int
     holds: FrozenList[Held]
@@ -280,7 +299,7 @@ class _FakeCommands(ABC):
     ) -> AbstractContextManager[FakeKeyView]:
         plan = (
             self.build_index()
-            if policy is IndexPolicy.BUILD_IF_NEEDED
+            if policy is not IndexPolicy.EXISTING
             else self.plan
         )
         self._called("refresh")
@@ -315,13 +334,6 @@ class _FakeCommands(ABC):
     def checkout(self) -> FakePaths:
         return FakePaths(log=self.log)
 
-    def resolve(
-        self,
-        symbols: Iterable[SymbolId],
-    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
-        self._called("resolve", FrozenList(symbols))
-        return self.targets
-
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         self._called("symbols", path_text)
         return self.listed
@@ -338,12 +350,10 @@ class _FakeCommands(ABC):
 @stateful
 class FakeApplication(_FakeCommands):
     log: CallLog = field(default_factory=CallLog)
+    unverified: EnvironmentFailed | None = None
     decision: Decision = ALLOWED
     checked: Decision | None = ALLOWED
     codemapped: CodeMap | NoMergeBase = EMPTY_MAP
-    targets: (
-        FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath
-    ) = field(default_factory=FrozenOrderedDict[SymbolId, "Target"])
     claimed: ClaimResult = GRANTED
     count: int = 0
     holds: FrozenList[Held] = field(default_factory=FrozenList[Held])
@@ -360,15 +370,27 @@ class FakeApplication(_FakeCommands):
     )
     notes: FakeNotes = field(default_factory=FakeNotes)
     outcomes: FakeOutcomes = field(default_factory=FakeOutcomes)
-    tree: FakeTree = FakeTree(root=TREE_ROOT)
+    tree: FakeTree = field(default_factory=partial(FakeTree, root=TREE_ROOT))
 
     @override
-    def build_index(self) -> IndexPlan:
-        self._called("build_index")
+    def build_index(
+        self,
+        *,
+        policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
+    ) -> IndexPlan:
+        self._called("build_index", policy)
         return self.plan
 
-    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        self._called("claim", agent, terms)
+    def index_status(self) -> IndexStatus:
+        self._called("index_status")
+        return IndexStatus()
+
+    def retry_index(self) -> IndexPlan | EnvironmentFailed:
+        self._called("retry_index")
+        return self.unverified or self.plan
+
+    def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
+        self._called("claim", agent, request)
         return self.claimed
 
     def renew(self, agent: AgentName) -> int:
@@ -383,8 +405,10 @@ class FakeApplication(_FakeCommands):
         self._called("held", agent)
         return self.holds
 
-    def who_owns(self, owned: Owned) -> FrozenList[Held]:
+    def who_owns(self, owned: Owned) -> FrozenList[Held] | EnvironmentFailed:
         self._called("who_owns", owned)
+        if self.unverified is not None:
+            return self.unverified
         return self.holds
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:

@@ -2,7 +2,7 @@ from dataclasses import field, replace
 from enum import Enum, auto
 from itertools import chain
 from json import dumps
-from typing import NewType, assert_never, final
+from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Iterator
 
 from std.collections import (
@@ -42,6 +42,9 @@ lazy from librarian.core.tree import File, FileTree, RepoPath
 lazy from librarian.core.units import Check, RuleEntry, RuleId
 
 ScopeName = NewType("ScopeName", str)
+LocalCheck = NewType("LocalCheck", str)
+LocalBinding = NewType("LocalBinding", str)
+NO_LOCAL_BINDINGS: Final = FrozenOrderedDict[str, LocalBinding]()
 
 
 @final
@@ -215,26 +218,39 @@ class Plan:
             if item.key is not None and isinstance(item.unit.subject, TestCase)
         )
 
-    def expected(self) -> Iterator[str]:
+    def expected(
+        self,
+        *,
+        local: OrderedMapping[str, LocalBinding] = NO_LOCAL_BINDINGS,
+    ) -> Iterator[str]:
         if self.refusals:
             return
         yield from (
             stamp
             for name, work in self.checks.items()
-            if (stamp := _execution(self.part, name=name, work=work))
+            if (
+                stamp := _execution(
+                    self.part, name=name, work=work, local=local.get(name)
+                )
+            )
             is not None
         )
 
-    def coverage(self) -> Coverage:
+    def coverage(
+        self,
+        *,
+        local: OrderedMapping[str, LocalBinding] = NO_LOCAL_BINDINGS,
+    ) -> Coverage:
         if self.refusals:
             return Coverage()
-        bindings = FrozenList(
+        shared = (
             _binding(self.part, name=name, work=work)
             for name, work in self.checks.items()
             if any(item.key is not None for item in work)
         )
         return Coverage(
-            executions=FrozenList(self.expected()), bindings=bindings
+            executions=FrozenList(self.expected(local=local)),
+            bindings=FrozenList(shared),
         )
 
 
@@ -254,12 +270,15 @@ def _execution(
     *,
     name: str,
     work: OrderedSequence[Planned],
+    local: LocalBinding | None,
 ) -> str | None:
-    return (
-        _binding(part, name=name, work=work)
-        if any(item.required is not None for item in work)
-        else None
-    )
+    if not any(item.required is not None for item in work):
+        return None
+    stamp = _binding(part, name=name, work=work)
+    if local is None:
+        return stamp
+    document = dumps(("checkout", stamp, local), separators=(",", ":"))
+    return content_digest(document.encode())
 
 
 def _required(unit: Unit, *, part: Part) -> Requirement | None:
@@ -462,6 +481,7 @@ class Execute: ...
 @record
 class Verify:
     executions: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
+    local: FrozenOrderedDict[str, LocalBinding] = NO_LOCAL_BINDINGS
 
 
 type Purpose = Execute | Verify
@@ -548,7 +568,9 @@ def decisions(
         )
         for name, work in plan.checks.items()
         for stamp in (
-            _execution(plan.part, name=name, work=work)
+            _execution(
+                plan.part, name=name, work=work, local=purpose.local.get(name)
+            )
             if isinstance(purpose, Verify)
             else None,
         )

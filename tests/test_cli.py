@@ -5,10 +5,10 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 
-from librarian.core.agents import Named, Session, SessionId
+from librarian.core.agents import AgentName, Named, Session, SessionId
 from librarian.core.check import Decision, DecisionStatus
 from librarian.core.codemap import CodeMap, NoMergeBase, summary
-from librarian.core.holds import AgentName
+from librarian.core.resync import IndexPolicy
 from librarian.core.writes import Notification
 from librarian.shell.interfaces.cli import (
     NO_AGENT,
@@ -23,7 +23,7 @@ from librarian.shell.interfaces.cli import (
     main,
     parse,
 )
-from tests import session_environment
+from tests import session_environment, settings_inputs
 from tests.calls import call
 from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener
 from tests.session_environment import NOTIFY
@@ -221,9 +221,23 @@ def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--build-index", "--summary") == OK
     assert application.log.calls == FrozenList((
-        call("build_index"),
+        call("build_index", IndexPolicy.BUILD_IF_NEEDED),
         call("codemap", None, "default"),
     ))
+
+
+def test_map_refuses_an_explicit_build_when_the_installation_is_unverified(
+    repo: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    info = settings_inputs.installed(repo, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    arguments = ("--repo", str(repo), "map", "--build-index", "--summary")
+    assert main(arguments, environment=QUIET) == REFUSED
+    assert capsys.readouterr() == (
+        "",
+        "librarian: could not validate the installed package metadata\n",
+    )
 
 
 def test_map_marks_changes_since_the_base() -> None:

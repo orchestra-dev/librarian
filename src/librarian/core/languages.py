@@ -10,7 +10,9 @@ import tree_sitter_rust
 import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-from tree_sitter import Language, Node, Parser, Tree
+from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
+lazy from std.collections import OrderedSet
+lazy from tree_sitter import TreeCursor
 
 
 class Grammar(StrEnum):
@@ -59,6 +61,10 @@ class LanguageSpec:
     body_field: str = "body"
     name_field: str = "name"
     value_field: str = "value"
+    name_suffixes: FrozenOrderedDict[str, str] = NO_FIELDS
+
+    def symbol_name(self, node: Node, *, owner: Node) -> str:
+        return text(node) + self.name_suffixes.get(owner.type, "")
 
 
 PYTHON: Final = LanguageSpec(
@@ -155,11 +161,17 @@ RUST: Final = LanguageSpec(
         "enum_item",
         "union_item",
         "type_item",
+        "macro_definition",
+    )),
+    name_suffixes=FrozenOrderedDict((
+        ("macro_definition", "!"),
+        ("macro_invocation", "!"),
     )),
     leading_types=FrozenOrderedSet(("attribute_item",)),
     call_fields=FrozenOrderedDict((
         ("call_expression", "function"),
         ("struct_expression", "name"),
+        ("macro_invocation", "macro"),
     )),
     member_fields=FrozenOrderedDict((
         ("field_expression", "field"),
@@ -207,6 +219,17 @@ def parser_for(grammar: Grammar) -> Parser:
     return Parser(Language(language))
 
 
+@cache
+def _macro_invocations() -> Query:
+    rust = Language(tree_sitter_rust.language())
+    return Query(rust, "(macro_invocation) @call")
+
+
+def rust_macro_invocations(root: Node) -> Iterator[Node]:
+    captures = QueryCursor(_macro_invocations()).captures(root)
+    yield from captures.get("call", ())
+
+
 type Parsers = Callable[[Grammar], Parser]
 
 
@@ -244,7 +267,36 @@ def python_parameters(function: Node) -> Iterator[str]:
     )
 
 
-def preorder(node: Node) -> Iterator[Node]:
-    yield node
-    for child in node.children:
-        yield from preorder(child)
+def _advance(
+    cursor: TreeCursor,
+    *,
+    node: Node,
+    named_until: OrderedSet[str] | None,
+) -> bool:
+    descend = named_until is None or (
+        node.is_named and node.type not in named_until
+    )
+    return (
+        (descend and cursor.goto_first_child())
+        or cursor.goto_next_sibling()
+        or any(
+            cursor.goto_parent() and cursor.goto_next_sibling()
+            for _ in range(cursor.depth)
+        )
+    )
+
+
+def preorder(
+    node: Node,
+    *,
+    named_until: OrderedSet[str] | None = None,
+) -> Iterator[Node]:
+    cursor = node.walk()
+    for _ in range(node.descendant_count):
+        current = cursor.node
+        if current is None:
+            return
+        if named_until is None or current.is_named:
+            yield current
+        if not _advance(cursor, node=current, named_until=named_until):
+            return

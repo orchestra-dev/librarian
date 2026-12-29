@@ -1,17 +1,31 @@
+import asyncio
 import os
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum, auto
-from fcntl import LOCK_EX, LOCK_NB, flock
+from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN, flock
 from functools import partial
-from os import O_APPEND, O_CREAT, O_WRONLY, close
+from os import (
+    O_APPEND,
+    O_CREAT,
+    O_DIRECTORY,
+    O_EXCL,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    O_RDONLY,
+    O_WRONLY,
+    close,
+    listdir,
+    unlink,
+)
 from pathlib import Path
 from shutil import rmtree
+from time import sleep
 from typing import Final, final
-lazy from collections.abc import Generator
+lazy from collections.abc import Callable, Generator
 lazy from os import stat_result
 
-from std import blocking
-from std.effect import effect
+from std import blocking, effect
+from std.collections import FrozenList
 from std.files import (
     allocate_directory,
     ensured_directory,
@@ -19,7 +33,10 @@ from std.files import (
     read,
     resolved_path,
 )
-from std.result import Ok, catching, raised, value
+from std.record import stateful
+from std.result import Err, Ok, catching, raised, value
+lazy from std.collections import OrderedSequence
+lazy from std.effect import Effect
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -27,6 +44,7 @@ lazy from librarian.shell.process_environment import EnvironmentVariables
 CACHE_ENV: Final = "XDG_CACHE_HOME"
 HOME_CACHE: Final = ".cache"
 STATE_DIR: Final = "librarian"
+LOCK_POLL_SECONDS: Final = 0.25
 
 
 def read_optional(path: Path) -> bytes | None:
@@ -60,7 +78,7 @@ def ensure_parents(path: Path) -> None:
     raised(path >> ensured_directory > run)
 
 
-@effect
+@effect.effect
 async def directories_below(root: Path, target: Path) -> Ok[None]:
     relative = target.relative_to(root)
     for parent in reversed(relative.parents[:-1]):
@@ -69,7 +87,7 @@ async def directories_below(root: Path, target: Path) -> Ok[None]:
     return Ok(None)
 
 
-@effect
+@effect.effect
 async def _worktree_state(
     workdir: Path,
     *,
@@ -91,7 +109,7 @@ class Removal(Enum):
     BEST_EFFORT = auto()
 
 
-@effect
+@effect.effect
 async def _removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
     _ = await blocking.call(
         partial(rmtree, path, ignore_errors=mode is Removal.BEST_EFFORT)
@@ -117,18 +135,174 @@ def scratch_directory(
 
 
 @contextmanager
-def _locked(lock: Path, *, mode: int) -> Generator[int]:
-    opening = partial(os.open, lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
+def _descriptor(
+    lock: Path,
+    *,
+    flags: int = O_WRONLY | O_APPEND | O_CREAT,
+) -> Generator[int]:
+    opening = partial(os.open, lock, flags, 0o666)
     descriptor = value(blocking.call(opening) > run)
     try:
-        value(blocking.call(partial(flock, descriptor, mode)) > run)
         yield descriptor
     finally:
         value(blocking.call(partial(close, descriptor)) > run)
 
 
+@contextmanager
+def _locked(
+    lock: Path,
+    *,
+    mode: int,
+    flags: int = O_WRONLY | O_APPEND | O_CREAT,
+) -> Generator[int]:
+    with _descriptor(lock, flags=flags) as descriptor:
+        value(blocking.call(partial(flock, descriptor, mode)) > run)
+        yield descriptor
+
+
+@effect.effect
+async def _register(
+    directory: int,
+    *,
+    lifetime: ExitStack,
+) -> Ok[OrderedSequence[str]]:
+    _ = await blocking.call(partial(flock, directory, LOCK_EX))
+    try:
+        earlier = FrozenList(
+            int(name) for name in listdir(directory) if name.isdecimal()
+        )
+        name = str(max(earlier, default=0) + 1)
+        ticket = os.open(
+            name,
+            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        _ = lifetime.callback(close, ticket)
+        _ = lifetime.callback(unlink, name, dir_fd=directory)
+        _ = await blocking.call(partial(flock, ticket, LOCK_EX | LOCK_NB))
+        return Ok(
+            FrozenList(str(item) for item in sorted(earlier, reverse=True))
+        )
+    finally:
+        _ = await blocking.call(partial(flock, directory, LOCK_UN))
+
+
+@effect.catching(FileNotFoundError)
+async def _discard_abandoned(directory: int, *, name: str) -> None:
+    ticket = os.open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK, dir_fd=directory)
+    try:
+        _ = await blocking.call(partial(flock, ticket, LOCK_EX | LOCK_NB))
+        unlink(name, dir_fd=directory)
+    finally:
+        close(ticket)
+
+
+@effect.catching(BlockingIOError)
+async def _acquire(
+    descriptor: int,
+    *,
+    directory: int,
+    earlier: OrderedSequence[str],
+) -> None:
+    for name in earlier:
+        _ = await _discard_abandoned(directory, name=name)
+    _ = await blocking.call(partial(flock, descriptor, LOCK_EX | LOCK_NB))
+
+
+@final
+@stateful
+class _Turn:
+    descriptor: int
+    attempt: Effect[None, BlockingIOError]
+
+
+@effect.effect
+async def _queued(
+    lock: Path,
+    *,
+    owner: ExitStack,
+    waiter: ExitStack,
+) -> Ok[_Turn]:
+    flags = O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK
+    descriptor = os.open(lock, flags, 0o666)
+    _ = owner.callback(close, descriptor)
+    queue = lock.with_name(f"{lock.name}.queue")
+    value(await directories_below(queue.parent, queue))
+    directory = os.open(queue, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    _ = waiter.callback(close, directory)
+    earlier = value(await _register(directory, lifetime=waiter))
+    return Ok(
+        _Turn(
+            descriptor=descriptor,
+            attempt=_acquire(descriptor, directory=directory, earlier=earlier),
+        )
+    )
+
+
+@effect.catching(OSError)
+async def reserve(
+    lock: Path,
+    *,
+    owner: ExitStack,
+    blocked: Callable[[], None],
+) -> None:
+    with ExitStack() as waiter:
+        turn = value(await _queued(lock, owner=owner, waiter=waiter))
+        match await turn.attempt:
+            case Ok():
+                return
+            case _:
+                blocked()
+        while True:
+            await asyncio.sleep(LOCK_POLL_SECONDS)
+            match await turn.attempt:
+                case Ok():
+                    return
+                case _:
+                    pass
+
+
+@contextmanager
+def interruptible(
+    lock: Path,
+    *,
+    blocked: Callable[[], None],
+    check: Callable[[], None],
+    resumed: Callable[[], None] | None = None,
+) -> Generator[int]:
+    with ExitStack() as owner:
+        with ExitStack() as waiter:
+            turn = value(_queued(lock, owner=owner, waiter=waiter) > run)
+            match turn.attempt > run:
+                case Err():
+                    blocked()
+                    check()
+                    while isinstance(turn.attempt > run, Err):
+                        sleep(LOCK_POLL_SECONDS)
+                        check()
+                    if resumed is not None:
+                        resumed()
+                case _:
+                    pass
+        check()
+        yield turn.descriptor
+
+
 def waiting(lock: Path) -> AbstractContextManager[int]:
     return _locked(lock, mode=LOCK_EX)
+
+
+def writer_active(lock: Path) -> bool:
+    with ExitStack() as stack:
+        probe = _locked(
+            lock, mode=LOCK_SH | LOCK_NB, flags=O_RDONLY | O_NOFOLLOW
+        )
+        match catching(OSError)(stack.enter_context)(probe):
+            case Err(BlockingIOError()):
+                return True
+            case _:
+                return False
 
 
 @contextmanager

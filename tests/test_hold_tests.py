@@ -1,11 +1,13 @@
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSequence
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
-from librarian.core.agents import Named
+from librarian.core.agents import AgentName, Named
 from librarian.core.claims import Edit, Held, Terms
 from librarian.core.collection import (
     DEFAULT_COLLECTION,
@@ -14,7 +16,7 @@ from librarian.core.collection import (
 )
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
-from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
+from librarian.core.holds import Aspect, HoldId, Stated, WorktreeRoot
 from librarian.core.keys import Key, Snapshot
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
@@ -78,7 +80,7 @@ def _digest(text: str) -> Digest:
     return Digest(sha256(text.encode()).hexdigest())
 
 
-def _snapshot() -> Snapshot:
+def _snapshot(*extra: tuple[str, str]) -> Snapshot:
     parsed = FrozenOrderedDict(
         (repo_path(text), source) for text, source in SOURCES.items()
     )
@@ -95,7 +97,7 @@ def _snapshot() -> Snapshot:
             kind=EdgeKind.CALL,
             path=symbol(src).path,
         )
-        for src, dst in CALLS
+        for src, dst in (*CALLS, *extra)
     )
     imports = import_graph(FrozenList(), tree=tree)
     return Snapshot(
@@ -116,6 +118,19 @@ def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     )
 
 
+def _callers(
+    targets: OrderedSequence[SymbolId],
+    *,
+    graph: Graph,
+) -> OrderedSequence[Edge]:
+    return FrozenList(
+        edge
+        for target in targets
+        for edge in graph.users.get(target, ())
+        if edge.src in graph.by_id
+    )
+
+
 def _named(
     written: SymbolId,
     *recorded: RecordedTest,
@@ -128,6 +143,8 @@ def _named(
         FrozenOrderedSet((written,)),
         recorded=FrozenList(recorded),
         snapshot=snapshot,
+        callers=partial(_callers, graph=snapshot.graph),
+        collection=snapshot.collection,
     )
     return FrozenList(map(str, found))
 
@@ -187,3 +204,47 @@ def test_a_hold_on_a_symbol_no_test_runs_names_no_recorded_test() -> None:
 
 def test_a_hold_names_no_test_under_test_data() -> None:
     assert "tests/data/test_static.py" not in _named(symbol("calc.py::triple"))
+
+
+def test_a_hold_follows_callers_through_cycles_and_skips_missing_links() -> (
+    None
+):
+    snapshot = _snapshot(
+        ("calc.py::double", "calc.py::triple"),
+        ("calc.py::triple", "calc.py::double"),
+        ("test_static.py::test_static", "missing.py::removed"),
+        ("missing.py::removed", "calc.py::unused"),
+    )
+    double = symbol("calc.py::double")
+    unused = symbol("calc.py::unused")
+    assert hold_tests(
+        FrozenOrderedSet((double, unused)),
+        recorded=FrozenList((_recorded("test_double.py"),)),
+        snapshot=snapshot,
+        callers=partial(_callers, graph=snapshot.graph),
+        collection=snapshot.collection,
+    ) == FrozenList((repo_path("test_static.py"), repo_path("test_triple.py")))
+    assert not hold_tests(
+        FrozenOrderedSet((unused, symbol("missing.py::removed"))),
+        recorded=FrozenList(),
+        snapshot=snapshot,
+        callers=partial(_callers, graph=snapshot.graph),
+        collection=snapshot.collection,
+    )
+
+
+def test_a_write_to_a_test_needs_a_real_path_back_to_that_test() -> None:
+    test = symbol("test_static.py::test_static")
+    assert not _named(test)
+    cycle = _snapshot(("calc.py::triple", str(test)))
+    assert hold_tests(
+        FrozenOrderedSet((test,)),
+        recorded=FrozenList(),
+        snapshot=cycle,
+        callers=partial(_callers, graph=cycle.graph),
+        collection=cycle.collection,
+    ) == FrozenList((
+        repo_path("test_double.py"),
+        repo_path("test_static.py"),
+        repo_path("test_triple.py"),
+    ))

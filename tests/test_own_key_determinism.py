@@ -19,7 +19,10 @@ from librarian.core.indexers import SCIP_PYTHON
 from librarian.core.units import EveryMutation, InFile, Mutant, Unit
 from librarian.shell.application import Librarian
 from librarian.shell.environment import VENV
-from librarian.shell.infrastructure.index import SharedInstalls, indexer_cache
+from librarian.shell.infrastructure.index.commands import (
+    SharedInstalls,
+    indexer_cache,
+)
 from librarian.shell.infrastructure.shared.files import waiting
 from librarian.shell.interfaces.library import Keys
 from tests.support import (

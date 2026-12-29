@@ -3,7 +3,7 @@ from bisect import bisect_right
 from dataclasses import replace
 from enum import Enum, StrEnum, auto
 from functools import partial, reduce
-from itertools import batched, chain
+from itertools import chain
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -50,14 +50,14 @@ from librarian.core.implicit import (
     TypeAlias,
     Typed,
     TypeRef,
-    dispatch,
-    implicit_calls,
-    module_names,
+    implicit_facts,
 )
-from librarian.core.languages import Grammar, spec_for
+from librarian.core.languages import Grammar, parser_for, spec_for
+from librarian.core.names import macro_sites
 from librarian.core.symbols import (
     Alias,
     Declaration,
+    DeclarationIndex,
     Position,
     Span,
     SymbolId,
@@ -66,16 +66,15 @@ from librarian.core.symbols import (
     body_of,
     body_spans,
     declarations,
-    extract,
     import_lines,
-    innermost,
     kind_of,
+    parsed_source,
     signature_of,
+    whole_file,
 )
-from librarian.core.tree import RepoPath, parse_path
-lazy from librarian.core.symbols import Symbol
+from librarian.core.tree import InvalidPath, RepoPath, parse_path
+lazy from librarian.core.symbols import ParsedSource, Symbol
 
-DECLARATIONS_PER_BLOCK: Final = 16
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
 DOCUMENT: Final = Protobuf(scip_schema.Document)
@@ -236,6 +235,7 @@ class Snapshot:
     symbols: FrozenList[Symbol]
     imports: FrozenList[int]
     module_names: FrozenList[TypeRef]
+    macro_sites: FrozenList[Position]
     implicit: FrozenList[ImplicitCall]
     dispatch: Dispatch
     bodies: FrozenList[Span]
@@ -244,10 +244,35 @@ class Snapshot:
 
 @final
 @record
+class IndexContext:
+    digest: Digest
+    parser: Digest | None
+    scripts: FrozenList[str]
+    isolated: FrozenOrderedSet[str]
+
+
+@final
+@record
+class IndexOutput:
+    size: int
+    complete: Digest | None
+
+
+@final
+@record
+class PythonIndexInput:
+    interface: Digest
+    bindings: Digest | None
+
+
+@final
+@record
 class IndexRevision:
-    context: Digest
-    interfaces: FrozenOrderedDict[str, Digest]
+    context: IndexContext
+    sources: FrozenOrderedDict[str, Digest]
+    python: FrozenOrderedDict[str, PythonIndexInput]
     settings: FrozenOrderedDict[str, Digest]
+    outputs: FrozenList[IndexOutput]
 
 
 @final
@@ -267,6 +292,7 @@ class SnapshotRef:
     path: RepoPath
     hash: str
     digest: Digest
+    resolution: Digest
 
 
 type IndexFile = Snapshot | SnapshotRef
@@ -340,20 +366,20 @@ class Target:
     def reference(self) -> EdgeKind:
         return self.kind if self.owner is Ownership.EXACT else EdgeKind.MEMBER
 
-
-@final
-@record
-class DeclarationBlock:
-    first: int
-    last: int
-    declarations: FrozenList[Declaration]
+    @property
+    def named_definition(self) -> bool:
+        return (
+            self.owner is Ownership.EXACT
+            and self.category is not SymbolKind.TOPLEVEL
+        )
 
 
 @final
 @record
 class Container:
     path: RepoPath
-    blocks: FrozenList[DeclarationBlock]
+    declared: DeclarationIndex
+    sharing: FrozenOrderedDict[Span, FrozenOrderedSet[SymbolId]]
     named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
@@ -367,25 +393,12 @@ class Container:
             case _:
                 return Site.SIGNATURE
 
-    def declarations_at(self, at: Position) -> OrderedSequence[Declaration]:
-        return FrozenList(
-            symbol
-            for block in self.blocks
-            if block.first <= at.line <= block.last
-            for symbol in block.declarations
-        )
-
-    def owners(self, at: Position) -> OrderedSequence[SymbolId]:
-        candidates = self.declarations_at(at)
-        match innermost(candidates, position=at):
+    def owners(self, at: Position) -> FrozenList[SymbolId]:
+        match self.declared.innermost(at):
             case None:
                 return FrozenList((self.toplevel.id,))
             case owner:
-                return FrozenList(
-                    symbol.id
-                    for symbol in candidates
-                    if symbol.span == owner.span
-                )
+                return FrozenList(self.sharing.get(owner.span, ()))
 
 
 def _starts(span: Span) -> Position:
@@ -542,25 +555,84 @@ def index_fields(data: bytes) -> Steps[FrozenList[IndexField], Malformed]:
     return fields
 
 
+@final
+@record
+class DecodedDocument:
+    digest: Digest
+    document: Document
+
+
 @do
-def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
+def decoded_document(blob: bytes) -> Steps[DecodedDocument, Malformed]:
+    decoded = yield from document(blob)
+    return DecodedDocument(digest=content_digest(blob), document=decoded)
+
+
+@do
+def decoded_documents(
+    data: bytes,
+) -> Steps[FrozenList[DecodedDocument], Malformed]:
     blobs = yield from document_blobs(data)
-    documents = yield from collected(map(document, blobs))
+    documents = yield from collected(map(decoded_document, blobs))
     return documents
 
 
-def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
+@do
+def decode_index(data: bytes) -> Steps[FrozenList[Document], Malformed]:
+    decoded = yield from decoded_documents(data)
+    return FrozenList(item.document for item in decoded)
+
+
+def _snapshot(
+    path: RepoPath,
+    *,
+    source: bytes,
+    parsed: ParsedSource | None,
+) -> Snapshot:
+    facts = implicit_facts(parsed)
+    symbols = (
+        FrozenList(parsed.symbols.values())
+        if parsed is not None
+        else FrozenList((whole_file(path, source=source),))
+    )
     return Snapshot(
         path=path,
         hash=blob_id(source),
-        symbols=FrozenList(extract(path, source=source).values()),
-        imports=FrozenList(import_lines(path, source=source)),
-        module_names=FrozenList(module_names(path, source=source)),
-        implicit=FrozenList(implicit_calls(path, source=source)),
-        dispatch=dispatch(path, source=source),
-        bodies=FrozenList(body_spans(path, source=source)),
+        symbols=symbols,
+        imports=FrozenList(import_lines(parsed)),
+        module_names=facts.module_names,
+        macro_sites=macro_sites(parsed),
+        implicit=facts.calls,
+        dispatch=facts.dispatch,
+        bodies=FrozenList(body_spans(parsed)),
         columns=columns(source),
     )
+
+
+@final
+@stateful
+class ScannedSource:
+    snapshot: Snapshot
+    parsed: ParsedSource | None
+
+    @classmethod
+    def of(cls, path: RepoPath, *, data: bytes) -> ScannedSource:
+        parsed = parsed_source(path, source=data, parsers=parser_for)
+        return cls(
+            snapshot=_snapshot(path, source=data, parsed=parsed),
+            parsed=parsed,
+        )
+
+
+def source_paths(
+    sources: OrderedMapping[str, bytes],
+) -> Iterator[tuple[RepoPath, bytes]]:
+    for name, data in sources.items():
+        match parse_path(name):
+            case InvalidPath():
+                continue
+            case path:
+                yield path, data
 
 
 def indexable(documents: OrderedSequence[Document]) -> OrderedSequence[str]:
@@ -592,9 +664,8 @@ def index_meta(
     return IndexMeta(
         commit=commit,
         files=FrozenList(
-            snapshot(path, source=source)
-            for text, source in sources.items()
-            if isinstance(path := parse_path(text), RepoPath)
+            ScannedSource.of(path, data=data).snapshot
+            for path, data in source_paths(sources)
         ),
         commands=FrozenList(commands),
         data=content_digest(data) if data is not None else None,
@@ -642,35 +713,15 @@ def indexed_grammars(meta: IndexInfo) -> OrderedSet[Grammar]:
 
 def links_by_name(path: RepoPath, *, indexed: OrderedSet[Grammar]) -> bool:
     spec = spec_for(str(path))
-    return spec is not None and spec.grammar not in indexed
-
-
-def exact_symbols(
-    symbols: OrderedSequence[SymbolHashes],
-    *,
-    indexed: OrderedSequence[SymbolHashes],
-) -> OrderedSequence[SymbolId]:
-    known = FrozenOrderedSet(indexed)
-    return FrozenList(symbol.id for symbol in symbols if symbol in known)
+    return spec is not None and (
+        spec.grammar is Grammar.RUST or spec.grammar not in indexed
+    )
 
 
 def container_for(snapshot: Snapshot | None) -> Container | None:
     if snapshot is None or spec_for(str(snapshot.path)) is None:
         return None
     return _container(snapshot)
-
-
-def _blocks(
-    symbols: OrderedSequence[Declaration],
-) -> OrderedSequence[DeclarationBlock]:
-    return FrozenList(
-        DeclarationBlock(
-            first=min(symbol.span.start.line for symbol in block),
-            last=max(symbol.span.end.line for symbol in block),
-            declarations=FrozenList(block),
-        )
-        for block in batched(symbols, DECLARATIONS_PER_BLOCK, strict=False)
-    )
 
 
 def _container(snap: Snapshot) -> Container | None:
@@ -682,7 +733,10 @@ def _container(snap: Snapshot) -> Container | None:
             )
             return Container(
                 path=snap.path,
-                blocks=FrozenList(_blocks(symbols)),
+                declared=DeclarationIndex.of(symbols, toplevel=toplevel.id),
+                sharing=FrozenOrderedDict.of(
+                    group((symbol.span, symbol.id) for symbol in symbols)
+                ),
                 named=named,
                 toplevel=toplevel,
                 snapshot=snap,
@@ -710,9 +764,7 @@ def _definition_target(container: Container, *, found: Occurrence) -> Target:
     named = container.named.get(found.start)
     if named is not None:
         return Target.of(named, owner=Ownership.EXACT)
-    owner = innermost(
-        container.declarations_at(found.start), position=found.start
-    )
+    owner = container.declared.innermost(found.start)
     return Target.of(owner or container.toplevel, owner=Ownership.ENCLOSING)
 
 
@@ -890,10 +942,12 @@ def _references(
     container: Container,
 ) -> OrderedSequence[Occurrence]:
     imports = FrozenOrderedSet(container.snapshot.imports)
+    macros = FrozenOrderedSet(container.snapshot.macro_sites)
     return FrozenList(
         found
         for found in doc.occurrences
         if _is_reference(found, imports=imports)
+        and not (found.start in macros and found.symbol.endswith(METHOD_SUFFIX))
     )
 
 
@@ -1473,7 +1527,7 @@ class Use:
 
 def _use(container: Container, *, at: Position, query: Query) -> Use:
     return Use(
-        owners=FrozenList(container.owners(at)),
+        owners=container.owners(at),
         site=container.site(at),
         query=query,
     )

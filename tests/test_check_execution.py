@@ -1,6 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.result import raised
@@ -9,6 +9,8 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 from librarian.core import execution, verification
 from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
+from librarian.core.receipts import Coverage
+from librarian.core.units import InFile, Unit
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.verification import Checks, Driver, Reply
 from librarian.shell.pytest_audit import PytestAudit, PytestRun
@@ -26,6 +28,7 @@ from tests.unit_plans import (
     CHECK_PART,
     TEST_HELPER,
 )
+lazy from librarian.core.outcomes import Outcome
 
 
 def _running() -> Keys:
@@ -53,6 +56,9 @@ def _driver(
     reply: OrderedSequence[execution.Completion] | None = None,
     audit: PytestRun | None = None,
     on_present: Callable[[], None] | None = None,
+    local: OrderedMapping[
+        str, verification.LocalBinding
+    ] = verification.NO_LOCAL_BINDINGS,
 ) -> Driver[str, _Events]:
     def present(
         state: _Events,
@@ -100,6 +106,7 @@ def _driver(
             if requests is not None
             else None,
             commit=Commit("after"),
+            local=FrozenOrderedDict.of(local),
         )
 
     return Driver(present=present, execute=execute, recheck=recheck)
@@ -107,6 +114,147 @@ def _driver(
 
 def _fresh_requests(keys: Keys) -> FrozenOrderedDict[str, verification.Request]:
     return FrozenOrderedDict(((CHECK_NAME, unit_plans.file_scan(keys)),))
+
+
+def test_checkout_binding_must_survive_the_recheck_and_stays_private() -> None:
+    keys = _running()
+    requests = _fresh_requests(keys)
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    binding = verification.LocalBinding("proof")
+    local = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, binding),
+    ))
+    reply = FrozenList((
+        execution.Completion(
+            scope=verification.ScopeName("."),
+            outcome=Passed(),
+            local=binding,
+        ),
+    ))
+    store = FakeOutcomes()
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        store=store,
+        driver=_driver(requests=requests, reply=reply, local=local),
+    )
+    assert done.coverage == program.plan.coverage(local=local)
+    assert done.coverage is not None
+    assert not done.coverage.bindings
+    assert done.coverage.executions != program.plan.coverage().executions
+    assert not done.written
+    assert not done.refusals
+    changed = session.execute(
+        program,
+        initial=FrozenList[str](),
+        store=store,
+        driver=_driver(requests=requests, reply=reply),
+    )
+    assert changed.coverage is None
+    assert not changed.written
+    assert changed.refusals == execution.problem(
+        "checkout evidence changed during execution"
+    )
+
+
+def _file_targets(keys: Keys) -> Iterator[verification.Target]:
+    scan = unit_plans.file_scan(keys)
+    return (
+        verification.Target(
+            scope=verification.ScopeName(str(file.path)),
+            unit=Unit(check=scan.check, subject=InFile(file=file)),
+        )
+        for file in scan.files
+    )
+
+
+def test_one_local_invocation_covers_all_files_with_the_same_proof() -> None:
+    keys = _running()
+    targets = FrozenList(_file_targets(keys))
+    requests = FrozenOrderedDict[str, verification.Request]((
+        (CHECK_NAME, targets),
+    ))
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    proof = verification.LocalBinding("one invocation")
+    local = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, proof),
+    ))
+    reply = FrozenList(
+        execution.Completion(scope=target.scope, outcome=Passed(), local=proof)
+        for target in targets
+    )
+
+    def coverage(
+        results: OrderedSequence[execution.Completion],
+    ) -> Coverage | None:
+        done = session.execute(
+            program,
+            initial=FrozenList[str](),
+            store=FakeOutcomes(),
+            driver=_driver(requests=requests, reply=results, local=local),
+        )
+        assert not done.written
+        return done.coverage
+
+    assert len(reply) > 1
+    assert coverage(reply) == program.plan.coverage(local=local)
+    first, *rest = reply
+    assert coverage(FrozenList(rest)) is None
+    for other in (None, verification.LocalBinding("other")):
+        changed = replace(first, local=other)
+        assert coverage(FrozenList((changed, *rest))) is None
+
+
+def test_checkout_evidence_is_part_of_each_individual_execution() -> None:
+    keys = _running()
+    scan = unit_plans.file_scan(keys)
+    requests = FrozenOrderedDict[str, verification.Request]((
+        (CHECK_NAME, scan),
+        ("another", scan),
+    ))
+    session = Checks(keys=keys)
+    program = session.prepare(_definitions(requests), part=CHECK_PART)
+    digest = verification.LocalBinding("inputs")
+    original = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, digest),
+    ))
+    receipt = program.plan.coverage(local=original)
+    recorded = FrozenOrderedSet(receipt.executions)
+    assert len(recorded) == 2
+
+    def results(
+        current: OrderedMapping[str, verification.LocalBinding],
+    ) -> OrderedSequence[
+        Outcome | verification.Execute | verification.Unproven
+    ]:
+        proof = verification.Verify(
+            executions=recorded, local=FrozenOrderedDict.of(current)
+        )
+        checked = session.verify(program, proof=proof)
+        return FrozenList(
+            choice.result
+            for selection in checked.selections
+            for choice in selection.settled
+        )
+
+    changed = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, verification.LocalBinding("changed")),
+    ))
+    unrelated = FrozenOrderedDict[str, verification.LocalBinding]((
+        ("another", digest),
+    ))
+    assert results(original) == (Passed(), Passed())
+    assert results(verification.NO_LOCAL_BINDINGS) == (
+        verification.Unproven(),
+        Passed(),
+    )
+    assert results(changed) == (verification.Unproven(), Passed())
+    assert results(unrelated) == (
+        verification.Unproven(),
+        verification.Unproven(),
+    )
 
 
 def test_execution_requests_one_scan_and_verification_has_no_executor() -> None:
@@ -568,3 +716,34 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
         keys, program.plan, verification.Verify()
     )
     assert decision.result == Passed()
+
+
+def test_local_evidence_cannot_be_reported_for_shareable_results() -> None:
+    keys = _running()
+    profile = unit_plans.runner_profile()
+    requests = unit_plans.controlled_requests(keys, profile)
+    session = Checks(keys=keys)
+    program = session.prepare(
+        _definitions(requests), part=CHECK_PART, enforced=(profile,)
+    )
+    binding = verification.LocalBinding("checkout")
+    local = FrozenOrderedDict[str, verification.LocalBinding]((
+        (CHECK_NAME, binding),
+    ))
+    reply = FrozenList(
+        execution.Completion(scope=item.scope, outcome=Passed(), local=binding)
+        for items in program.plan.checks.values()
+        for item in items
+    )
+    store = FakeOutcomes()
+    done = session.execute(
+        program,
+        initial=FrozenList[str](),
+        store=store,
+        driver=_driver(requests=requests, reply=reply, local=local),
+    )
+    assert not done.written
+    assert done.coverage is None
+    assert done.refusals == execution.problem(
+        "checkout evidence requires the entire unshared check"
+    )

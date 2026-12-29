@@ -16,6 +16,9 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.shell.history_objects import HistoryError, Object
+lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.sync import ParsedFiles
+lazy from librarian.shell.index_wire import WireSnapshot
 
 
 @final
@@ -49,18 +52,44 @@ type ReadDocuments = Callable[[OrderedSequence[Object]], Documents]
 
 
 @final
+@record
+class ParsedInputs:
+    documents: Documents = NO_DOCUMENTS
+    snapshots: FrozenOrderedDict[Digest, Snapshot] = FrozenOrderedDict()
+    working: ParsedFiles = FrozenOrderedDict()
+
+
+NO_INPUTS: Final = ParsedInputs()
+
+
+@final
 @stateful
 class IndexDocuments:
     versions: FrozenList[DocumentBlob]
     meta: IndexManifest
-    snapshot: Callable[[Digest], Snapshot]
+    stored: Callable[[Digest], WireSnapshot]
     read: ReadDocuments
+    parsed: ParsedInputs = NO_INPUTS
+
+    def snapshot(self, digest: Digest) -> Snapshot:
+        match self.parsed.snapshots.get(digest):
+            case None:
+                return self.stored(digest).snapshot
+            case snapshot:
+                return snapshot
+
+    def definitions(self, digest: Digest) -> FrozenList[Symbol]:
+        match self.parsed.snapshots.get(digest):
+            case None:
+                return FrozenList(self.stored(digest).definitions())
+            case snapshot:
+                return snapshot.symbols
 
     def documents(
         self,
         versions: OrderedSequence[DocumentBlob],
         *,
-        known: OrderedMapping[Digest, Document] = NO_DOCUMENTS,
+        known: Documents = NO_DOCUMENTS,
     ) -> Documents:
         needed = FrozenOrderedDict(
             (version.node.id, version.node)
@@ -68,14 +97,18 @@ class IndexDocuments:
             if version.node.id not in known
         )
         if not needed:
-            return FrozenOrderedDict.of(known)
-        items_values = FrozenList(needed.values())
-        return FrozenOrderedDict.of(known) | self.read(items_values)
+            return known
+        parsed = self.parsed.documents
+        missing = FrozenList(
+            node for digest, node in needed.items() if digest not in parsed
+        )
+        available = known if len(missing) == len(needed) else known | parsed
+        return available | self.read(missing) if missing else available
 
     def contents(
         self,
         *,
-        known: OrderedMapping[Digest, Document] = NO_DOCUMENTS,
+        known: Documents = NO_DOCUMENTS,
     ) -> IndexContents:
         loaded = self.documents(self.versions, known=known)
         documents = FrozenList(

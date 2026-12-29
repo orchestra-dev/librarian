@@ -11,6 +11,7 @@ from std.command import CAPTURE, DISCARD, INHERIT, PARENT_STDERR, executed
 from std.effect import effect
 from std.record import record
 from std.result import Ok, raised, value
+lazy from std.command import Exited
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import ProcessEnvironment
@@ -73,6 +74,21 @@ class Process:
             CAPTURE if self.output is ProcessOutput.CAPTURE else PARENT_STDERR
         )
 
+    def checked_output(self, child: Exited) -> str:
+        captured = self.output is ProcessOutput.CAPTURE
+        if status := child.status:
+            output = child.stdout if captured else None
+            raise CalledProcessError(status, self.arguments, output=output)
+        if not captured:
+            return ""
+        encoding = (
+            "utf-8"
+            if self.inherit is Inherit.NONE
+            else getpreferredencoding(do_setlocale=False)
+        )
+        text = child.stdout.decode(encoding)
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
 
 type Start = Callable[[Process], str]
 
@@ -89,18 +105,7 @@ async def _start(process: Process, *, inherited: ProcessEnvironment) -> Ok[str]:
         env=process.variables(inherited),
     )
     child = raised(await launch)
-    stdout = child.stdout
-    output = (
-        stdout
-        .decode("utf-8" if exact else getpreferredencoding(do_setlocale=False))
-        .replace("\r\n", "\n")
-        .replace("\r", "\n")
-        if process.output is ProcessOutput.CAPTURE
-        else None
-    )
-    if status := child.status:
-        raise CalledProcessError(status, process.arguments, output=output)
-    return Ok(output or "")
+    return Ok(process.checked_output(child))
 
 
 def start_process(

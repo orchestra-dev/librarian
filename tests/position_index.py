@@ -4,7 +4,7 @@ lazy from pathlib import Path
 from std.collections import FrozenOrderedDict
 
 from librarian.core.indexers import BuildSources, IndexPlan
-from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.index.store import IndexFiles
 from tests.indexer import RecordedIndex
 from tests.scip_fixtures import index
 from tests.test_scip_edges import DEFINITION, document, occurrence

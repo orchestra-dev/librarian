@@ -1,5 +1,7 @@
+from asyncio import CancelledError
 from enum import Enum
 from functools import partial
+from itertools import count
 from pathlib import Path, PurePath
 from typing import (
     Annotated,
@@ -15,21 +17,19 @@ lazy from collections.abc import Callable, Iterable
 from std.collections import (
     FrozenList,
     FrozenOrderedSet,
-    OrderedMapping,
     OrderedSequence,
 )
 from std.record import record, stateful
 from std.result import Err, Ok, catching
-lazy from mcp.server.mcpserver import Context, MCPServer
+lazy from anyio import BrokenResourceError, ClosedResourceError, from_thread
+lazy from mcp.server.mcpserver import Context
 lazy from mcp_types import RequestParamsMeta
 
 from librarian.core.agents import Named, ToolUseId, name_of, session_of
 from librarian.core.claims import (
+    ClaimRequest,
     ClaimResult,
-    Edit,
-    Reading,
-    Terms,
-    UnknownSymbol,
+    SymbolAspect,
     describe,
     parse_owned,
     target_subject,
@@ -37,7 +37,10 @@ from librarian.core.claims import (
 from librarian.core.diff import change_line
 from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
+from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import Aspect, Stated
+from librarian.core.index_view import IndexStatus
+from librarian.core.indexers import IndexPlan
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.symbols import (
     ID_SEPARATOR,
@@ -47,33 +50,31 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import InvalidPath
 from librarian.core.writes import Caller
+from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.wire import (
     WireIntent,
     read_symbol_id,
     wire_intent,
 )
-lazy from librarian.core.agents import Committer, Identity, SessionId
-lazy from librarian.core.check import Decision
+lazy from librarian.core.agents import AgentName, Committer, Identity, SessionId
 lazy from librarian.core.claims import Held, Owned, Target
-lazy from librarian.core.codemap import CodeMap, NoMergeBase
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.graph import Impact
-lazy from librarian.core.holds import AgentName
-lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.inventory import InventoryReport
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.writes import Notification
+lazy from librarian.shell.application import IndexResult, WorkspaceRead
+lazy from librarian.shell.interfaces.project.transport import Server
 
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. A Rust macro signature (for example "src/lib.rs::m!") also reserves the body of its enclosing scope. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. A pending reply grants nothing. Keep the server open and work on independent tasks. Check index_status and repeat claim when activity clears. A grant expires at expires_at in Unix seconds. Use renew every few minutes while working. A warning means the hold relies on source names. MCP can use these after a first build fails. Some repositories also allow this during the first Rust build or when a current Rust index lacks a requested definition. Keep the server open for indexing. Name matching can miss aliases and flag unrelated symbols. Declare extra reads explicitly. Inspect compiler failures with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
+INDEX_STATUS: Final = "Inspect the active compiler stage for a claim or background refresh, its start time in Unix seconds, the last recorded generation and any indexing failure. This does not run a build, establish freshness or take a hold."
+RETRY_INDEX: Final = "After fixing a compiler indexing failure, retry the remembered build once in this checkout. This can run project code. It takes no holds. Submit the claim again to check dependencies and conflicts."
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
-RELEASE: Final = (
-    "Release your holds on the given symbols, or all of them when you finish."
-)
+RELEASE: Final = "Release your holds on the given symbols, or all of them when you finish. A Rust macro group keeps its enclosing body until you release the last macro in that claim. Zero means no active hold changed. Check my_holds if you expected a match."
 WHO_OWNS: Final = "Which holds write or read a symbol, or any symbol in a file, by whom and why. Pass a symbol id (path/to/file.py::Class.method) or a file path (path/to/file.py)."
 OWNED_FORM: Final = "expected a file path such as 'src/pkg/mod.py' or a symbol id such as 'src/pkg/mod.py::Class.method'"
 MY_HOLDS: Final = "Everything you currently hold."
@@ -81,10 +82,8 @@ NOTICES: Final = (
     "Changes by other agents to code your holds read. Check before finishing."
 )
 SYMBOLS: Final = "List the symbols in a file with their ids, kinds and line ranges. Pass a repository-relative or absolute file name."
-DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. The exact flag marks SCIP edges. Other edges include name matches and fixture links."
-DEPENDENCIES: Final = (
-    "List the symbols this symbol uses directly and the kind of each reference."
-)
+DEPENDENTS: Final = "List direct users of a symbol and the kind of each reference. Exact links resolve to a specific compiler target. Name matches, enclosing members and fixture links are inexact. The compiler can omit inactive and generated code."
+DEPENDENCIES: Final = "List direct dependencies. Exact links resolve to a specific compiler target. The compiler can omit inactive and generated code, even when the list is empty."
 IMPACT: Final = "Follow symbol references back to dependents, confirmed tests and test candidates. The collection report describes the saved pytest invocation. Check keys also account for inputs such as data and configuration."
 PREVIEW: Final = "Show which symbols changed against HEAD and need a hold. Pass a repository-relative or absolute file name."
 
@@ -105,19 +104,26 @@ class HoldView(TypedDict, closed=True):
     intent: WireIntent
     base: str | None
     expires_at: float
+    warning: str | None
 
 
 class ClaimView(TypedDict, closed=True):
     ok: bool
+    pending: str | None
     granted: ToolItems[HoldView]
     conflicts: FrozenList[str]
     error: str | None
     tests: FrozenList[str]
     unlinked: str | None
+    warning: str | None
 
 
 class Refused(TypedDict, closed=True):
     error: str
+
+
+class RetryView(TypedDict, closed=True):
+    error: str | None
 
 
 class Renewed(TypedDict, closed=True):
@@ -178,6 +184,7 @@ def hold_views(holds: Iterable[Held]) -> ToolItems[HoldView]:
             intent=wire_intent(held.terms.intent),
             base=held.base,
             expires_at=held.expires_at,
+            warning=held.warning,
         )
         for held in holds
     )
@@ -186,9 +193,11 @@ def hold_views(holds: Iterable[Held]) -> ToolItems[HoldView]:
 def claim_view(result: ClaimResult) -> ClaimView:
     return ClaimView(
         ok=result.ok,
+        pending=result.pending.activity if result.pending else None,
         granted=hold_views(result.granted),
         conflicts=FrozenList(map(describe, result.conflicts)),
         error=result.error,
+        warning=result.warning,
         tests=FrozenList(map(str, result.tests)),
         unlinked=f"{result.unlinked}; holds see no package edges"
         if result.unlinked is not None
@@ -213,7 +222,8 @@ def edge_views(edges: Iterable[Edge]) -> ToolItems[EdgeView]:
             src=str(edge.src),
             dst=str(edge.dst),
             kind=edge.kind.value,
-            exact=edge.evidence is Evidence.SCIP,
+            exact=edge.evidence is Evidence.SCIP
+            and edge.kind.identifies_target,
         )
         for edge in edges
     )
@@ -254,7 +264,12 @@ class Paths(Protocol):
 
 
 class Coordination(Protocol):
-    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
+    def claim(
+        self,
+        agent: Identity,
+        *,
+        request: ClaimRequest,
+    ) -> ClaimResult: ...
 
     def renew(self, agent: AgentName) -> int: ...
 
@@ -267,21 +282,21 @@ class Coordination(Protocol):
 
     def held(self, agent: AgentName) -> OrderedSequence[Held]: ...
 
-    def who_owns(self, owned: Owned) -> OrderedSequence[Held]: ...
+    def who_owns(
+        self,
+        owned: Owned,
+    ) -> WorkspaceRead[OrderedSequence[Held]]: ...
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
 
 class Application(Coordination, Protocol):
-    def build_index(self) -> IndexPlan: ...
+    def index_status(self) -> IndexStatus: ...
+
+    def retry_index(self) -> IndexResult: ...
 
     @property
     def checkout(self) -> Paths: ...
-
-    def resolve(
-        self,
-        symbols: Iterable[SymbolId],
-    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]: ...
 
@@ -309,26 +324,17 @@ class Application(Coordination, Protocol):
 
     def diff(self, path_text: str) -> FrozenList[Change]: ...
 
-    def gate(
-        self,
-        committer: Identity,
-        *,
-        notify: Notification,
-    ) -> Decision: ...
-
-    def codemap(
-        self,
-        base: str | None,
-        *,
-        inventory: str,
-    ) -> CodeMap | NoMergeBase: ...
-
 
 @final
 @record
 class AspectItem:
     symbol: str
     aspect: Aspect
+
+    def requested(self) -> SymbolAspect:
+        return SymbolAspect(
+            symbol=read_symbol_id(self.symbol), aspect=self.aspect
+        )
 
 
 @final
@@ -346,6 +352,30 @@ class MissingAgentError(ValueError):
 @catching(ValueError)
 def _request_meta(context: Context) -> RequestParamsMeta | None:
     return context.request_context.meta
+
+
+def _progress(context: Context | None) -> IndexProgress | None:
+    if context is None:
+        return None
+    match _request_meta(context):
+        case Err():
+            return None
+        case _:
+            pass
+    stages = count(1)
+
+    @catching(OSError, BrokenResourceError, ClosedResourceError)
+    def notify(message: str) -> None:
+        from_thread.run(context.report_progress, next(stages), None, message)
+
+    def send(message: str) -> None:
+        match notify(message):
+            case Err(error):
+                raise CancelledError from error
+            case _:
+                pass
+
+    return IndexProgress(send=send, check=from_thread.check_cancelled)
 
 
 def _tool_use(context: Context | None) -> ToolUseId | None:
@@ -373,12 +403,6 @@ class Acting:
     @property
     def name(self) -> AgentName:
         return name_of(self.agent)
-
-    def resolve(
-        self,
-        symbols: Iterable[str],
-    ) -> OrderedMapping[SymbolId, Target] | UnknownSymbol | InvalidPath:
-        return self.librarian.resolve(_symbol_ids(symbols))
 
 
 @final
@@ -476,11 +500,46 @@ class _RequestContext:
 
 @final
 @stateful
+class IndexTools:
+    request: _RequestContext
+
+    def retry_index(
+        self,
+        *,
+        context: Context | None = None,
+    ) -> RetryView | OutsideRepository:
+        def retry(librarian: Application) -> RetryView:
+            match librarian.retry_index():
+                case IndexPlan():
+                    return RetryView(error=None)
+                case failure:
+                    return RetryView(error=str(failure))
+
+        with observing(_progress(context)):
+            return self.request.answer(context, answer=retry)
+
+    def index_status(
+        self,
+        *,
+        context: Context | None = None,
+    ) -> IndexStatus | OutsideRepository:
+        def status(librarian: Application) -> IndexStatus:
+            return librarian.index_status()
+
+        return self.request.answer(context, answer=status)
+
+
+@final
+@stateful
 class Tools:
     callers: Callers
     fallback: Committer | None
     start: Path
     worktree: Callable[[Path], Application | None]
+
+    @property
+    def indexing(self) -> IndexTools:
+        return IndexTools(request=self._context)
 
     @property
     def _context(self) -> _RequestContext:
@@ -495,11 +554,12 @@ class Tools:
         agent: str | None = None,
         context: Context | None = None,
     ) -> ClaimView | OutsideRepository:
-        return self._context.act(
-            agent,
-            context=context,
-            act=partial(_claim, writes=writes, reads=reads, intent=intent),
-        )
+        with observing(_progress(context)):
+            return self._context.act(
+                agent,
+                context=context,
+                act=partial(_claim, writes=writes, reads=reads, intent=intent),
+            )
 
     def renew(
         self,
@@ -671,32 +731,12 @@ def _claim(
     reads: Iterable[AspectItem],
     intent: str,
 ) -> ClaimView:
-    match acting.resolve(FrozenList(item.symbol for item in (*writes, *reads))):
-        case UnknownSymbol() | InvalidPath() as refused:
-            return claim_view(
-                ClaimResult(
-                    granted=FrozenList(),
-                    conflicts=FrozenList(),
-                    error=str(refused),
-                )
-            )
-        case targets:
-            terms = Terms(
-                edits=FrozenOrderedSet(
-                    Edit(target=target, aspect=item.aspect)
-                    for item in writes
-                    if (target := targets.get(read_symbol_id(item.symbol)))
-                    is not None
-                ),
-                reads=FrozenList(
-                    Reading(target=target, aspect=item.aspect)
-                    for item in reads
-                    if (target := targets.get(read_symbol_id(item.symbol)))
-                    is not None
-                ),
-                intent=Stated(text=intent),
-            )
-            return claim_view(acting.librarian.claim(acting.agent, terms=terms))
+    request = ClaimRequest(
+        writes=FrozenList(item.requested() for item in writes),
+        reads=FrozenList(item.requested() for item in reads),
+        intent=Stated(text=intent),
+    )
+    return claim_view(acting.librarian.claim(acting.agent, request=request))
 
 
 def _who_owns(
@@ -712,12 +752,16 @@ def _who_owns(
         case InvalidSymbolId() | InvalidPath() as refused:
             return Refused(error=f"{refused}; {OWNED_FORM}")
         case owned:
-            return hold_views(librarian.who_owns(owned))
+            match librarian.who_owns(owned):
+                case InvalidPath() | EnvironmentFailed() as refusal:
+                    return Refused(error=str(refusal))
+                case holds:
+                    return hold_views(holds)
 
 
 @catching(ValueError)
-def _server() -> MCPServer:
-    return MCPServer("librarian")
+def _server() -> Server:
+    return Server("librarian")
 
 
 def build_server(
@@ -726,7 +770,7 @@ def build_server(
     fallback: Committer | None,
     start: Path,
     worktree: Callable[[Path], Application | None],
-) -> MCPServer:
+) -> Server:
     match _server():
         case Err(error):
             raise ServerSettingsError(error) from error
@@ -736,6 +780,8 @@ def build_server(
         callers=callers, fallback=fallback, start=start, worktree=worktree
     )
     server.add_tool(tools.claim, description=CLAIM)
+    server.add_tool(tools.indexing.index_status, description=INDEX_STATUS)
+    server.add_tool(tools.indexing.retry_index, description=RETRY_INDEX)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)
     server.add_tool(tools.who_owns, description=WHO_OWNS)

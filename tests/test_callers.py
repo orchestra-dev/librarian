@@ -3,8 +3,7 @@ from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.agents import Identity, Named, Session, SessionId
-from librarian.core.holds import AgentName
+from librarian.core.agents import AgentName, Identity, Named, Session, SessionId
 from librarian.core.writes import Caller
 from librarian.shell.infrastructure.callers import CallerStore, callers_path
 from tests.caller_identities import LANE, TOOL_USE

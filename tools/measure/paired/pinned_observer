@@ -1,0 +1,112 @@
+from ast import Module
+from collections.abc import Iterator
+from dataclasses import replace
+from hashlib import sha256
+from json import dumps
+from os import environ
+from pathlib import Path, PurePath, PurePosixPath
+
+from checks.base.items import ItemName
+from checks.runtime.git import resolved
+from checks.runtime.keying import tracked_snapshot
+from librarian.core.symbol_kinds import SymbolKinds
+from standards_python.languages.python import bool_rules_judged, sides_of
+from standards_python.rules import bool_rules
+from standards_python.rules.source import Finding, rule_of
+from standards_python.rules.type_applications import IndexSymbols
+from standards_testkit.shells import context
+from std.collections import FrozenList, OrderedSet
+from std.result import raised
+
+
+def diagnostic(
+    path: PurePosixPath, finding: Finding
+) -> dict[str, str | int | None]:
+    return {
+        "path": str(path),
+        "rule": rule_of(finding),
+        "item": finding.item.dotted()
+        if isinstance(finding.item, ItemName)
+        else None,
+        "line": finding.line,
+        "column": finding.column,
+        "message": finding.message,
+    }
+
+
+def line(**fields: object) -> str:
+    return dumps(fields, separators=(",", ":")) + "\n"
+
+
+def main() -> None:
+    root = Path.cwd()
+    folder = Path(environ["LIBRARIAN_PAIRED_EVIDENCE"])
+    runner = environ["LIBRARIAN_PAIRED_RUNNER_REVISION"]
+    snapshot = tracked_snapshot(root)
+    head = resolved(root, revision="HEAD")
+    given = replace(context(root, logs=folder), snapshot=snapshot)
+    files = sides_of(given).files()
+    inventory = FrozenList(
+        {"path": str(path), "sha256": sha256((root / path).read_bytes()).hexdigest()}
+        for path in files
+    )
+    rows = [
+        line(
+            record="begin",
+            head=head,
+            tree=raised(snapshot).tree,
+            runner_revision=runner,
+            inventory=inventory,
+        )
+    ]
+    scan = bool_rules.file_findings
+
+    def observed(
+        root: PurePath,
+        *,
+        path: PurePosixPath,
+        text: str,
+        index: IndexSymbols,
+        excluded: OrderedSet[bool_rules.RecordForm],
+    ) -> Iterator[Finding]:
+        status = "unparsed"
+
+        def visit(tree: Module, path: PurePosixPath) -> SymbolKinds:
+            nonlocal status
+            status = "parsed"
+            return index(tree, path)
+
+        found = FrozenList(
+            scan(root, path=path, text=text, index=visit, excluded=excluded)
+        )
+        rows.append(
+            line(
+                record="visit",
+                path=str(path),
+                reason="fresh",
+                parse=status,
+                proof=None,
+                findings=FrozenList(diagnostic(path, item) for item in found),
+            )
+        )
+        return iter(found)
+
+    bool_rules.file_findings = observed
+    try:
+        outcome = raised(bool_rules_judged(given, files=files))
+    finally:
+        bool_rules.file_findings = scan
+    if tracked_snapshot(root) != snapshot or head != resolved(root, revision="HEAD"):
+        raise RuntimeError("The baseline checkout changed during observation")
+    if len(rows) != len(files) + 1:
+        raise RuntimeError("Incomplete baseline coverage")
+    rows.append(line(record="end", validation_seconds=0.0))
+    with (folder / "boolean.jsonl").open("x", encoding="utf-8") as stream:
+        stream.writelines(rows)
+    print("Fresh verdict", outcome.status, "files", len(files))
+    for message in outcome.lines:
+        print(message)
+
+
+if __name__ == "__main__":
+    main()

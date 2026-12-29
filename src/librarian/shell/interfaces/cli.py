@@ -1,7 +1,6 @@
 import os
 import sys
 from enum import Enum
-from functools import partial
 from pathlib import Path
 from time import time
 from typing import Annotated, Final, Literal, Protocol, final
@@ -10,29 +9,28 @@ lazy from typing import IO
 
 from standards_cli.arguments import build
 from standards_cli.schema import Flag, Help, Positional
-from std.effect import effect
 from std.record import record, stateful
-from std.result import Err, Ok, catching, value
-lazy from mcp.server.mcpserver import MCPServer
+from std.result import Err, catching
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.writes import Notification, report
-from librarian.shell.application import (
+lazy from librarian.core.agents import Committer, Identity
+lazy from librarian.core.check import Decision
+lazy from librarian.core.codemap import CodeMap, NoMergeBase, summary
+lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.observations import Refused
+lazy from librarian.shell.application import (
+    IndexResult,
     Librarian,
     callers_at,
     committed_by,
     publish_notes,
     sync_notes,
-    worktrees,
 )
-from librarian.shell.file_reads import absolute
-from librarian.shell.runtime import run
-lazy from librarian.core.agents import Committer, Identity
-lazy from librarian.core.codemap import NoMergeBase, summary
-lazy from librarian.core.observations import Refused
-lazy from librarian.shell.interfaces import hook, mcp
+lazy from librarian.shell.interfaces import hook
 lazy from librarian.shell.interfaces.map.render import page
+lazy from librarian.shell.interfaces.project.client import connect
 lazy from librarian.shell.outcome_request import (
     MainPublication,
     PromotedPublication,
@@ -50,13 +48,31 @@ REFUSED: Final = 1
 DAY_SECONDS: Final = 86_400
 
 
+class Application(Protocol):
+    def build_index(self) -> IndexResult: ...
+
+    def gate(
+        self,
+        committer: Identity,
+        *,
+        notify: Notification,
+    ) -> Decision: ...
+
+    def codemap(
+        self,
+        base: str | None,
+        *,
+        inventory: str,
+    ) -> CodeMap | NoMergeBase: ...
+
+
 class Opener(Protocol):
     def __call__(
         self,
         start: Path,
         *,
         environment: EnvironmentVariables,
-    ) -> mcp.Application | None: ...
+    ) -> Application | None: ...
 
 
 def _committer(value: str | None, *, fallback: Identity | None) -> Identity:
@@ -75,7 +91,7 @@ def _fallback(environment: EnvironmentVariables) -> Committer | None:
 @final
 @stateful
 class Invocation:
-    librarian: mcp.Application
+    librarian: Application
     fallback: Identity | None
 
 
@@ -115,27 +131,8 @@ class GateCommand:
 class McpCommand:
     repo: str
 
-    def run(
-        self,
-        *,
-        environment: EnvironmentVariables,
-        open_application: Opener,
-    ) -> int:
-        opener = partial(open_application, environment=environment)
-        start = absolute(Path(self.repo))
-        server = mcp.build_server(
-            callers_at(environment),
-            fallback=_fallback(environment),
-            start=start,
-            worktree=worktrees(opener, environment=environment),
-        )
-        return value(_serve(server) > run)
-
-
-@effect
-async def _serve(server: MCPServer) -> Ok[int]:
-    await server.run_stdio_async()
-    return Ok(OK)
+    def run(self, *, environment: ProcessEnvironment) -> int:
+        return connect(Path(self.repo).absolute(), environment=environment)
 
 
 class MapIndex(Enum):
@@ -165,7 +162,12 @@ class MapCommand:
 
     def run(self, invocation: Invocation) -> int:
         if self.index is MapIndex.BUILD:
-            _ = invocation.librarian.build_index()
+            match invocation.librarian.build_index():
+                case IndexPlan():
+                    pass
+                case failure:
+                    _ = sys.stderr.write(f"librarian: {failure}\n")
+                    return REFUSED
         match invocation.librarian.codemap(
             self.base if isinstance(self.base, str) else None,
             inventory=self.inventory,
@@ -472,11 +474,19 @@ def parse(argv: Iterable[str] | None) -> Command:
     return parser.parse(argv if argv is not None else sys.argv[1:]).parsed()
 
 
+def _open(
+    start: Path,
+    *,
+    environment: EnvironmentVariables,
+) -> Librarian | None:
+    return Librarian.at(start, environment=environment)
+
+
 def main(
     argv: Iterable[str] | None = None,
     *,
     environment: ProcessEnvironment = os.environ,
-    open_application: Opener = Librarian.at,
+    open_application: Opener = _open,
     stdin: IO[str] = sys.stdin,
 ) -> int:
     match parse(argv):
@@ -490,9 +500,7 @@ def main(
         case OutcomeCommand() as notes:
             return notes.run(environment=environment)
         case McpCommand() as served:
-            return served.run(
-                environment=environment, open_application=open_application
-            )
+            return served.run(environment=environment)
         case command:
             return _in_repository(
                 command,

@@ -1,16 +1,24 @@
+from itertools import pairwise
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    tally,
+)
 
 from librarian.core.closures import (
+    Closures,
+    SymbolOrder,
     by_path,
     closure,
-    closures,
     members,
     own,
     routes,
 )
 from librarian.core.symbols import SymbolId
+from tests.calls import CallLog, call
 from tests.support import repo_path, symbol, symbols
 
 ORDER: Final = symbols("a.py::f", "a.py::g", "b.py::h", "b.py::k")
@@ -26,7 +34,8 @@ def _links(each: SymbolId) -> FrozenList[SymbolId]:
     return LINKS.get(each, FrozenList())
 
 
-CLOSURES: Final = closures(ORDER, links=_links)
+POSITIONS: Final = SymbolOrder(ORDER)
+CLOSURES: Final = Closures(POSITIONS, links=_links)
 
 
 def _reached(*seeds: str) -> FrozenList[SymbolId]:
@@ -72,7 +81,7 @@ def test_a_changed_edge_changes_reach_for_the_same_symbol_order() -> None:
     def changed_links(each: SymbolId) -> FrozenList[SymbolId]:
         return links.get(each, FrozenList())
 
-    changed = closures(ORDER, links=changed_links)
+    changed = Closures(POSITIONS, links=changed_links)
     input_closure = closure(symbols("b.py::h"), closures=changed)
     assert members(input_closure, closures=changed) == symbols(
         "b.py::h", "b.py::k"
@@ -99,3 +108,50 @@ def test_paths_mark_the_symbols_each_file_defines() -> None:
         (repo_path("b.py"), symbols("b.py::h", "b.py::k")),
     ))
     assert FrozenOrderedSet(found) == FrozenOrderedSet(sorted(found, key=str))
+
+
+def test_only_requested_dependencies_are_expanded_once_per_graph() -> None:
+    visited = CallLog()
+
+    def observed(symbol_id: SymbolId) -> FrozenList[SymbolId]:
+        visited.add("links", symbol_id)
+        return _links(symbol_id)
+
+    view = Closures(POSITIONS, links=observed)
+    seeds = symbols("a.py::f")
+    assert own(seeds, closures=view)
+    assert not visited.calls
+    mask = closure(seeds, closures=view)
+    assert members(mask, closures=view) == symbols(
+        "a.py::f", "a.py::g", "b.py::k"
+    )
+    _ = closure(symbols("a.py::g"), closures=view)
+    assert tally(visited.calls) == tally(
+        call("links", each) for each in symbols("a.py::f", "a.py::g", "b.py::k")
+    )
+
+
+def test_an_outside_link_cannot_bridge_missing_symbols() -> None:
+    def leaving(each: SymbolId) -> FrozenList[SymbolId]:
+        if each == symbol("a.py::f"):
+            return symbols("c.py::outside")
+        return _links(each)
+
+    view = Closures(POSITIONS, links=leaving)
+    starts = symbols("a.py::f", "b.py::k")
+    assert members(closure(starts, closures=view), closures=view) == starts
+    outside = closure(symbols("c.py::outside"), closures=view)
+    assert members(outside, closures=view) == symbols("a.py::f", "b.py::h")
+
+
+def test_reaching_the_end_of_a_deep_chain_does_not_require_recursion() -> None:
+    chain = FrozenList(symbol(f"a.py::f{index}") for index in range(1500))
+    successors = FrozenOrderedDict(pairwise(chain))
+
+    def links(node: SymbolId) -> FrozenList[SymbolId]:
+        found = successors.get(node)
+        return FrozenList((found,)) if found is not None else FrozenList()
+
+    view = Closures(SymbolOrder(chain), links=links)
+    mask = closure(symbols("a.py::f0"), closures=view)
+    assert members(mask, closures=view) == chain

@@ -19,7 +19,7 @@ lazy from mcp_types import CallToolResult, RequestParamsMeta
 from librarian.core.digests import Digest, FileDigest, Mode, blob_id
 from librarian.core.keys import KEY_FORMAT, NoIndex, Pins, Version
 from librarian.core.languages import parser_for
-from librarian.core.reaches import keyed_units
+from librarian.core.reaches import ReadAnalysis
 from librarian.core.recordings import CaseRecording, ModuleRecording
 from librarian.core.scip import IndexerPin
 from librarian.core.settings import SettingDigests, config_settings
@@ -88,7 +88,8 @@ def unit_keys(
     *,
     snapshot: Snapshot,
 ) -> FrozenOrderedDict[Unit, UnitKey]:
-    return keyed_units(units, snapshot=snapshot).keys
+    analysis = ReadAnalysis(snapshot)
+    return analysis.key(units).keys
 
 
 def sample(file_name: str) -> str:

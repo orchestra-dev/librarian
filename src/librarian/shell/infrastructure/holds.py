@@ -39,11 +39,17 @@ from librarian.shell.wire import (
     wire_intent,
     wire_symbol,
 )
-lazy from librarian.core.agents import Identity, SessionId
+lazy from librarian.core.agents import AgentName, Identity, SessionId
 lazy from librarian.core.claims import ClaimPlan, Target
-lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
+lazy from librarian.core.holds import Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
+
+WARNING: Final = "claim-warning/"
+HELD: Final = """
+SELECT id, holder, terms, fingerprint, base, worktree, expires_at,
+       (SELECT value FROM hold_meta WHERE key = ? || holds.id) AS warning
+FROM holds"""
 
 SCHEMA: Final = Schema(
     version="11",
@@ -237,6 +243,7 @@ class HeldRow:
     base: Commit | None
     worktree: WorktreeRoot
     expires_at: float
+    warning: str | None
 
     @property
     def held(self) -> Held:
@@ -248,6 +255,7 @@ class HeldRow:
             base=self.base,
             worktree=self.worktree,
             expires_at=self.expires_at,
+            warning=self.warning,
         )
 
 
@@ -275,6 +283,10 @@ def _holds(
 def _purge(db: Connection, *, now: float) -> None:
     _ = db.execute("DELETE FROM holds WHERE expires_at <= ?", (now,))
     _ = db.execute(
+        "DELETE FROM hold_meta WHERE key GLOB ? AND key NOT IN (SELECT ? || id FROM holds)",
+        (f"{WARNING}*", WARNING),
+    )
+    _ = db.execute(
         "DELETE FROM notices WHERE hold NOT IN (SELECT id FROM holds)"
     )
 
@@ -288,6 +300,11 @@ def _revise(db: Connection, *, old: Held, new: Held | None) -> bool:
     match new:
         case None:
             _ = db.execute("DELETE FROM holds WHERE id = ?", (old.id,))
+            if old.warning is not None:
+                _ = db.execute(
+                    "DELETE FROM hold_meta WHERE key = ?",
+                    (f"{WARNING}{old.id}",),
+                )
             return True
         case _ if new != old:
             _ = db.execute(
@@ -323,7 +340,8 @@ class HoldStore:
             _purge(db, now=now)
             live = _holds(
                 db,
-                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
+                sql=HELD,
+                parameters=(WARNING,),
             )
             planned = plan(FrozenList(live), self.max_per_agent)
             match planned.grant:
@@ -332,11 +350,12 @@ class HoldStore:
                         granted=FrozenList(),
                         conflicts=planned.conflicts,
                         error=planned.error,
+                        warning=planned.warning,
                     )
                 case grant:
-                    granted = _holds(
+                    (granted,) = _holds(
                         db,
-                        sql="INSERT INTO holds(agent, holder, terms, fingerprint, base, worktree, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, holder, terms, fingerprint, base, worktree, expires_at",
+                        sql="INSERT INTO holds(agent, holder, terms, fingerprint, base, worktree, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, holder, terms, fingerprint, base, worktree, expires_at, ? AS warning",
                         parameters=(
                             name_of(agent),
                             _holder(agent),
@@ -346,12 +365,20 @@ class HoldStore:
                             worktree,
                             now,
                             now + self.ttl,
+                            planned.warning,
                         ),
                     )
+                    if planned.warning is not None:
+                        SCHEMA.set(
+                            db,
+                            key=f"{WARNING}{granted.id}",
+                            value=planned.warning,
+                        )
                     return ClaimResult(
-                        granted=FrozenList(granted),
+                        granted=FrozenList((granted,)),
                         conflicts=FrozenList(),
                         error=None,
+                        warning=planned.warning,
                     )
 
     def renew(
@@ -365,8 +392,8 @@ class HoldStore:
             _purge(db, now=now)
             mine = _holds(
                 db,
-                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
-                parameters=(agent,),
+                sql=HELD + " WHERE agent = ?",
+                parameters=(WARNING, agent),
             )
             extended = FrozenList(held.id for held in mine if renewable(held))
             _ = db.executemany(
@@ -385,8 +412,8 @@ class HoldStore:
             _purge(db, now=self.clock())
             mine = _holds(
                 db,
-                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
-                parameters=(agent,),
+                sql=HELD + " WHERE agent = ?",
+                parameters=(WARNING, agent),
             )
             return sum(_revise(db, old=held, new=revise(held)) for held in mine)
 
@@ -396,8 +423,8 @@ class HoldStore:
             return FrozenList(
                 _holds(
                     db,
-                    sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ? ORDER BY id",
-                    parameters=(agent,),
+                    sql=HELD + " WHERE agent = ? ORDER BY id",
+                    parameters=(WARNING, agent),
                 )
             )
 
@@ -407,7 +434,8 @@ class HoldStore:
             return FrozenList(
                 _holds(
                     db,
-                    sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds ORDER BY agent, id",
+                    sql=HELD + " ORDER BY agent, id",
+                    parameters=(WARNING,),
                 )
             )
 
@@ -418,7 +446,8 @@ class HoldStore:
             items_holds = FrozenList(
                 _holds(
                     db,
-                    sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
+                    sql=HELD,
+                    parameters=(WARNING,),
                 )
             )
             found = plan(items_holds)

@@ -101,8 +101,6 @@ def locked_project(root: Path, version: str) -> None:
 
 
 def installed_tool(venv: Path, version: str) -> None:
-    write_file(
-        venv,
-        "lib/python3.15/site-packages/tool.dist-info/METADATA",
-        f"Name: tool\nVersion: {version}\n",
-    )
+    info = venv / "lib/python3.15/site-packages/tool.dist-info"
+    write_file(info, "METADATA", f"Name: tool\nVersion: {version}\n")
+    write_file(info, "RECORD", "tool.dist-info/METADATA,,\n")

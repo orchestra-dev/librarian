@@ -13,13 +13,13 @@ from ast import (
 )
 from dataclasses import replace
 from enum import Enum, auto
-from functools import cache, partial
 from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
-from std.collections import FrozenOrderedSet, OrderedSet
+from std.collections import FrozenOrderedDict, FrozenOrderedSet, OrderedSet
 from std.record import record, stateful
+lazy from std.collections import OrderedMapping
 
 from librarian.core.python_bindings import (
     Binding,
@@ -27,20 +27,23 @@ from librarian.core.python_bindings import (
     Declaration,
     Defined,
     EnumMembers,
+    FoundModule,
     Frame,
     Imported,
+    MissingModule,
     ModuleBindings,
+    ModuleEvidence,
     ModuleName,
     ModuleOrigin,
     ModuleSource,
     Point,
     SymbolFact,
-    indexed,
+    UnknownModule,
     point,
     site,
 )
 from librarian.core.symbols import SymbolKind
-lazy from librarian.core.python_bindings import Directive, Located
+lazy from librarian.core.python_bindings import Directive, Located, ModuleLookup
 
 TYPE_FACTORIES: Final = FrozenOrderedSet((
     "TypeVar",
@@ -50,7 +53,7 @@ TYPE_FACTORIES: Final = FrozenOrderedSet((
 TYPE_ALIAS_FORMS: Final = FrozenOrderedSet(("TypeAlias", "_SpecialForm"))
 TYPE_MODULES: Final = FrozenOrderedSet(("typing", "typing_extensions"))
 DEFERRED: Final = (FunctionDef, AsyncFunctionDef, Lambda)
-type ReadModule = Callable[[str], ModuleSource | None]
+type ReadModule = Callable[[str], ModuleLookup]
 type Visited = FrozenOrderedSet[Imported | SymbolFact]
 type Resolved = SymbolFact | Imported
 
@@ -77,9 +80,36 @@ def _available(
     )
 
 
-def _resolved_module(name: str, *, read: ReadModule) -> ModuleBindings | None:
-    source = read(name)
-    return indexed(source) if source is not None else None
+@final
+@stateful
+class _Lookup:
+    evidence: ModuleEvidence
+    index: ModuleBindings | None = None
+
+
+def _resolved_module(found: ModuleLookup) -> _Lookup:
+    match found:
+        case FoundModule(source=source, search=search):
+            return _Lookup(
+                evidence=ModuleEvidence(search=search, selected=source.file),
+                index=source.bindings,
+            )
+        case MissingModule(search=search):
+            return _Lookup(evidence=ModuleEvidence(search=search))
+        case UnknownModule(
+            search=search, path=path, reason=reason, source=source
+        ):
+            return _Lookup(
+                evidence=ModuleEvidence(
+                    search=search,
+                    selected=source.file if source is not None else None,
+                    failed_at=path,
+                    failure=reason,
+                ),
+                index=source.bindings if source is not None else None,
+            )
+        case _:
+            assert_never(found)
 
 
 def _member_name(name: str) -> bool:
@@ -121,6 +151,7 @@ class Evaluation(Enum):
 @stateful
 class _Bindings:
     owner: SymbolKinds
+    lookup: Callable[[str], ModuleBindings | None]
 
     def binding(
         self,
@@ -167,7 +198,7 @@ class _Bindings:
     ) -> Resolved | None:
         match binding:
             case Imported(module=module):
-                index = self.owner.module(module)
+                index = self.lookup(module)
                 if index is not None and index.exports(name):
                     return self.imported(
                         Imported(module=module, name=name), seen=seen
@@ -182,7 +213,7 @@ class _Bindings:
         if target in seen:
             return None
         visited = seen | FrozenOrderedSet((target,))
-        if (index := self.owner.module(target.module)) and (
+        if (index := self.lookup(target.module)) and (
             found := self.binding(
                 target.name, index.root, index=index, at=None, seen=visited
             )
@@ -191,7 +222,7 @@ class _Bindings:
         child = f"{target.module}.{target.name}"
         return (
             Imported(module=ModuleName(child))
-            if self.owner.module(child) is not None
+            if self.lookup(child) is not None
             else None
         )
 
@@ -296,19 +327,94 @@ class _Bindings:
 
 
 @final
+class ModuleReads:
+    def __init__(self) -> None:
+        self._whole = FrozenOrderedSet[str]()
+        self._lines = FrozenOrderedDict[str, FrozenOrderedSet[int]]()
+
+    def whole(self, name: str) -> None:
+        self._whole |= FrozenOrderedSet((name,))
+
+    def at(self, name: str, *, line: int) -> None:
+        lines = self._lines.get(name, FrozenOrderedSet())
+        if line in lines:
+            return
+        changed = lines | FrozenOrderedSet((line,))
+        self._lines |= FrozenOrderedDict(((name, changed),))
+
+    def lines(self, name: str) -> OrderedSet[int] | None:
+        return (
+            None
+            if name in self._whole
+            else self._lines.get(name, FrozenOrderedSet())
+        )
+
+
+@final
+class _Modules:
+    def __init__(
+        self,
+        index: ModuleBindings,
+        *,
+        read: ReadModule,
+        reads: ModuleReads | None,
+    ) -> None:
+        self._index = index
+        self._read = read
+        self._reads = reads
+        self._external = FrozenOrderedDict[str, _Lookup]()
+
+    @property
+    def evidence(self) -> OrderedMapping[str, ModuleEvidence]:
+        if self._reads is not None:
+            for name in self._external:
+                self._reads.whole(name)
+        return FrozenOrderedDict(
+            (name, lookup.evidence) for name, lookup in self._external.items()
+        )
+
+    def whole(self, name: str) -> ModuleBindings | None:
+        if self._reads is not None:
+            self._reads.whole(name)
+        return self.imported(name)
+
+    def at(self, name: str, *, line: int) -> ModuleBindings | None:
+        if self._reads is not None and name != self._index.source.module:
+            self._reads.at(name, line=line)
+        return self.imported(name)
+
+    def imported(self, name: str) -> ModuleBindings | None:
+        if name == self._index.source.module:
+            return self._index
+        if (lookup := self._external.get(name)) is not None:
+            return lookup.index
+        resolved = _resolved_module(self._read(name))
+        self._external |= FrozenOrderedDict(((name, resolved),))
+        return resolved.index
+
+
+@final
 class SymbolKinds:
     @property
     def _bindings(self) -> _Bindings:
-        return _Bindings(owner=self)
+        return _Bindings(owner=self, lookup=self._modules.imported)
 
-    def __init__(self, source: ModuleSource, *, read: ReadModule) -> None:
-        self._index = indexed(source)
-        self._external = cache(partial(_resolved_module, read=read))
+    def __init__(
+        self,
+        source: ModuleSource,
+        *,
+        read: ReadModule,
+        reads: ModuleReads | None = None,
+    ) -> None:
+        self._index = source.bindings
+        self._modules = _Modules(self._index, read=read, reads=reads)
+
+    @property
+    def module_evidence(self) -> OrderedMapping[str, ModuleEvidence]:
+        return self._modules.evidence
 
     def module(self, name: str) -> ModuleBindings | None:
-        if name == self._index.source.module:
-            return self._index
-        return self._external(name)
+        return self._modules.whole(name)
 
     def _lexical(
         self,
@@ -391,7 +497,7 @@ class SymbolKinds:
         *,
         seen: Visited,
     ) -> Resolved | None:
-        if index := self.module(owner.module):
+        if index := self._modules.at(owner.module, line=owner.line):
             body = index.classes.get((owner.line, owner.column))
             if body is not None and (
                 found := self._bindings.binding(
@@ -448,7 +554,11 @@ class SymbolKinds:
         *,
         module: str | None = None,
     ) -> SymbolFact | None:
-        index = self.module(module) if module is not None else self._index
+        index = (
+            self._modules.at(module, line=node.lineno)
+            if module is not None
+            else self._index
+        )
         if index is not None and (use := index.uses.get(site(node))):
             resolved = self.expression(
                 use.node, use.frame, index=index, seen=FrozenOrderedSet()
@@ -465,7 +575,7 @@ class SymbolKinds:
         return None
 
     def definition(self, fact: SymbolFact) -> Defined | None:
-        index = self.module(fact.module)
+        index = self._modules.at(fact.module, line=fact.line)
         if index is None or index.source.file != fact.file:
             return None
         match index.definitions.get((fact.line, fact.column)):
@@ -481,7 +591,7 @@ class SymbolKinds:
         *,
         owner: SymbolFact,
     ) -> SymbolFact | None:
-        index = self.module(owner.module)
+        index = self._modules.at(owner.module, line=owner.line)
         if index is None or index.source.file != owner.file:
             return None
         declaration = index.definitions.get((owner.line, owner.column))

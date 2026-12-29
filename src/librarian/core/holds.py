@@ -16,11 +16,22 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.closures import closure, closures, members, reachable
+from librarian.core.agents import AgentName
+from librarian.core.closures import (
+    Closures,
+    SymbolOrder,
+    closure,
+    members,
+    reachable,
+)
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
-from librarian.core.grouping import group
-from librarian.core.hermetic import PytestProfile, RunnerProfile, VersionedInput
+from librarian.core.grouping import group, regrouped
+from librarian.core.hermetic import (
+    ProcessProfile,
+    RunnerProfile,
+    VersionedInput,
+)
 from librarian.core.keys import NO_READERS, AnalyzerInputs, Invocation, Key
 from librarian.core.selection import (
     Exactly,
@@ -94,7 +105,6 @@ lazy from librarian.core.units import (
     Whole,
 )
 
-AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)
@@ -111,6 +121,23 @@ class EditScope:
     graph: Graph
     files: FrozenOrderedDict[RepoPath, FileDigest] = FrozenOrderedDict()
     position_readers: FrozenOrderedSet[SymbolId] = NO_READERS
+
+    def with_uses(self, uses: Graph) -> EditScope:
+        defines = regrouped(
+            uses.defines,
+            removed=(),
+            added=((symbol.id.path, symbol) for symbol in self.graph.symbols),
+        )
+        return replace(
+            self,
+            graph=replace(
+                uses,
+                symbols=uses.symbols | self.graph.symbols,
+                by_id=uses.by_id | self.graph.by_id,
+                defines=defines,
+                configs=self.graph.configs,
+            ),
+        )
 
 
 type ReadScope = Snapshot | EditScope
@@ -553,7 +580,7 @@ def _execution(
     match profile:
         case None:
             return None
-        case PytestProfile(isolation=isolation):
+        case ProcessProfile(isolation=isolation):
             return isolation
         case RunnerProfile(recipe=recipe, inputs=inputs):
             return _RunnerDocument(
@@ -1099,9 +1126,12 @@ def _closure_facts(
             ),
         )
         return
-    items = FrozenList(sorted(found.edges))
-    first = next(iter(walks))
-    reach = closures(items, links=first.links)
+
+    def links(node: SymbolId) -> Iterable[SymbolId]:
+        return found.edges.get(node, ())
+
+    items = SymbolOrder(sorted(found.edges))
+    reach = Closures(items, links=links)
     for walk in walks:
         nodes = members(closure(walk.starts, closures=reach), closures=reach)
         yield (

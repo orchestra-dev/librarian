@@ -16,7 +16,7 @@ from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
-from librarian.core.reaches import keyed_units
+from librarian.core.reaches import ReadAnalysis
 from librarian.core.read_audit import uncovered
 from librarian.core.tree import DEPENDENCIES
 from librarian.core.units import Check, Recorded, TestCase, Tool, Unit
@@ -118,10 +118,8 @@ def prepare(
 ) -> PytestAudit:
     session = token_hex(16)
     trail = directory.absolute() / f"librarian-reads-{session}.json"
-    keyed = keyed_units(
-        (unit for unit in units if _identity(unit) is not None),
-        snapshot=snapshot,
-    )
+    analysis = ReadAnalysis(snapshot)
+    keyed = analysis.key(unit for unit in units if _identity(unit) is not None)
     inputs = AuditInputs(
         session=session,
         files=FrozenList(snapshot.project_files.items()),

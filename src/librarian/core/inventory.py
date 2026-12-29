@@ -11,8 +11,7 @@ from std.collections import (
 from std.record import record
 
 from librarian.core.digests import Digest
-from librarian.core.symbols import Function
-lazy from librarian.core.symbols import Symbol, SymbolId
+lazy from librarian.core.symbols import Function, Symbol, SymbolId
 
 
 class InventoryStatus(StrEnum):

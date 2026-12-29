@@ -7,6 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols, units
+from librarian.core.agents import AgentName
 from librarian.core.codebase import CoverageEvidence
 from librarian.core.codemap import summary
 from librarian.core.dependency_graph import DependencyKind
@@ -15,7 +16,6 @@ from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.explanations import UnchangedKey, UnitPair
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Commit,
@@ -35,7 +35,7 @@ from librarian.core.outcomes import (
     Passed,
 )
 from librarian.core.recordings import Recording
-from librarian.core.resync import Since, Synced, SyncedFilePath
+from librarian.core.resync import IndexPolicy, Since, Synced, SyncedFilePath
 from librarian.core.selection import (
     ByPath,
     Closure,
@@ -273,7 +273,7 @@ def test_a_bad_directory_name_comes_back_as_a_value() -> None:
 
 
 OPENING: Final = FrozenList((
-    call("build_index"),
+    call("build_index", IndexPolicy.BUILD_IF_NEEDED),
     call("refresh"),
     call("synced"),
     call("keys", None),
@@ -323,6 +323,7 @@ def test_many_keys_refresh_the_graph_once() -> None:
 def _synced(digest: str) -> Synced:
     return Synced(
         index=None,
+        parser=Digest("parser"),
         files=FrozenOrderedDict((
             (SyncedFilePath("a.py"), Digest(digest)),
             (SyncedFilePath("b.py"), Digest("2b")),
@@ -339,7 +340,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     ).refreshed()
     assert application.log.calls == FrozenList((
         *OPENING,
-        call("build_index"),
+        call("build_index", IndexPolicy.BUILD_IF_NEEDED),
         call("refresh"),
         call("synced"),
         call(
@@ -359,8 +360,8 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
 def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
-    grown = Synced(
-        index=None,
+    grown = replace(
+        keys.synced,
         files=FrozenOrderedDict((
             *_synced("1a").files.items(),
             (SyncedFilePath("c.py"), Digest("3c")),

@@ -88,11 +88,24 @@ UNNAMED: Final = "project"
 SCIP_TYPESCRIPT: Final = IndexerPin(
     name="@sourcegraph/scip-typescript", version="0.6.2"
 )
-DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 5"
+DEPENDENCY_INDEX_FORMAT: Final = "librarian dependency index 6"
 RUST_TOOLCHAIN: Final = "1.100.0"
 RUST_ANALYZER: Final = IndexerPin(
     name="rust-analyzer", version=f"{RUST_TOOLCHAIN} (0ef1bc3 2026-11-09)"
 )
+RUST_INSTALL: Final = (
+    f"rustup toolchain install {RUST_TOOLCHAIN} --profile minimal"
+    f" --component {RUST_ANALYZER.name} --component rust-src --no-self-update"
+)
+RUST_COMPONENTS: Final = FrozenList((
+    "rustup",
+    "component",
+    "list",
+    "--toolchain",
+    RUST_TOOLCHAIN,
+    "--installed",
+    "--quiet",
+))
 RUST_ANALYZER_VERSION: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer --version"
 )
@@ -248,9 +261,7 @@ INDEXERS: Final = FrozenList((
     Indexer(
         language="rust",
         pin=RUST_ANALYZER,
-        setup=FrozenList((
-            f"rustup toolchain install {RUST_TOOLCHAIN} --profile minimal --component rust-analyzer --component rust-src --no-self-update",
-        )),
+        setup=FrozenList((RUST_INSTALL,)),
         command=RUST_SCIP,
         suffixes=FrozenOrderedSet((".rs",)),
         names=FrozenOrderedSet(("Cargo.toml",)),
@@ -259,6 +270,19 @@ INDEXERS: Final = FrozenList((
         resolution=CARGO_RESOLUTION,
     ),
 ))
+
+
+def rust_installed(output: str) -> bool:
+    components = FrozenOrderedSet(output.splitlines())
+    prefix = RUST_ANALYZER.name + "-"
+    return "rust-src" in components and any(
+        f"cargo-{host}" in components
+        and f"rustc-{host}" in components
+        and f"rust-std-{host}" in components
+        for component in components
+        if component.startswith(prefix)
+        and (host := component.removeprefix(prefix))
+    )
 
 
 def wanted(files: OrderedSequence[str]) -> OrderedSequence[Indexer]:
@@ -477,12 +501,27 @@ def indexed(file_name: str) -> bool:
     return any(indexer.matches(file_name) for indexer in INDEXERS)
 
 
-def index_setting(file_name: str) -> bool:
+def _python_setting(path: PurePosixPath) -> bool:
+    return path.name in PYTEST_CONFIGS or path.name in ENVIRONMENT_INPUTS
+
+
+def _python_input(file_name: str) -> bool:
     pure = PurePosixPath(file_name)
     return (
-        pure.name in PYTEST_CONFIGS
-        or pure.name in ENVIRONMENT_INPUTS
-        or any(indexer.resolves(pure) for indexer in INDEXERS)
+        pure.suffix in PYTHON_INDEXER.suffixes
+        or _python_setting(pure)
+        or PYTHON_INDEXER.resolves(pure)
+    )
+
+
+def uses_python(tracked: Iterable[str]) -> bool:
+    return any(map(_python_input, tracked))
+
+
+def index_setting(file_name: str) -> bool:
+    pure = PurePosixPath(file_name)
+    return _python_setting(pure) or any(
+        indexer.resolves(pure) for indexer in INDEXERS
     )
 
 
@@ -501,6 +540,7 @@ class BuildSources:
     sources: FrozenOrderedDict[str, bytes]
     dependencies: FrozenList[Dependency] = FrozenList()
     settings: FrozenOrderedDict[str, bytes] = FrozenOrderedDict()
+    tracked: FrozenOrderedSet[str] = FrozenOrderedSet[str]()
 
 
 @final

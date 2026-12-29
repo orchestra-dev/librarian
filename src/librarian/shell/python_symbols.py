@@ -11,7 +11,7 @@ from librarian.core.python_bindings import ModuleImports, module_imports
 from librarian.core.symbol_kinds import SymbolKinds
 from librarian.shell.file_reads import glob_paths
 from librarian.shell.infrastructure import python_sources
-lazy from librarian.core.symbol_kinds import ReadModule
+lazy from librarian.core.symbol_kinds import ModuleReads, ReadModule
 
 
 @final
@@ -35,11 +35,13 @@ def symbol_kinds(
     file: Path,
     root: Path,
     read: ReadModule | None = None,
+    reads: ModuleReads | None = None,
 ) -> SymbolKinds:
     absolute = root.absolute()
     return SymbolKinds(
         python_sources.source_at(tree, file=absolute / file, root=absolute),
         read=read if read is not None else source_reader(absolute),
+        reads=reads,
     )
 
 

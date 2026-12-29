@@ -1,8 +1,9 @@
 from dataclasses import replace
 from typing import Final, final
+lazy from collections.abc import Iterator
 
 from std.codec import Json, Utf8
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
@@ -31,9 +32,18 @@ from librarian.core.scip import (
     Snapshot,
     SnapshotRef,
 )
-from librarian.core.symbols import Span
+from librarian.core.symbols import NO_DIGEST, Position, Span
 from librarian.shell.history_objects import HistoryError, Object
-from librarian.shell.wire import WirePath, WireSymbol, wire_symbol
+from librarian.shell.wire import (
+    WireClass,
+    WireConstant,
+    WireFunction,
+    WirePath,
+    WireSymbol,
+    WireTopLevel,
+    wire_symbol,
+)
+lazy from librarian.core.symbols import Symbol
 
 
 @final
@@ -154,43 +164,75 @@ def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
 
 @final
 @record
-class WireSnapshot:
-    path: WirePath
-    hash: str
-    symbols: FrozenList[WireSymbol]
+class _Sites:
     imports: FrozenList[int]
     module_names: FrozenList[TypeRef]
+    macro_sites: FrozenList[Position]
     implicit: FrozenList[ImplicitCall]
     dispatch: WireDispatch
     bodies: FrozenList[Span]
     columns: Columns | None
 
+
+SITES: Final = Json(_Sites, preserve_type=False)
+
+
+@final
+@record
+class WireSnapshot:
+    path: WirePath
+    hash: str
+    symbols: FrozenList[WireSymbol]
+    sites: str
+
+    def resolution(self) -> Digest:
+        symbols = FrozenList(map(_binding, self.symbols))
+        inputs = replace(self, hash="", symbols=symbols)
+        return Object.encoded(inputs, codec=SNAPSHOT).id
+
+    def definitions(self) -> Iterator[Symbol]:
+        return (each.symbol for each in self.symbols)
+
     @property
     def snapshot(self) -> Snapshot:
+        sites = raised(SITES.parse(self.sites))
         return Snapshot(
             path=self.path,
             hash=self.hash,
-            symbols=FrozenList(each.symbol for each in self.symbols),
-            imports=self.imports,
-            module_names=self.module_names,
-            implicit=self.implicit,
-            dispatch=self.dispatch.dispatch,
-            bodies=self.bodies,
-            columns=self.columns,
+            symbols=FrozenList(self.definitions()),
+            imports=sites.imports,
+            module_names=sites.module_names,
+            macro_sites=sites.macro_sites,
+            implicit=sites.implicit,
+            dispatch=sites.dispatch.dispatch,
+            bodies=sites.bodies,
+            columns=sites.columns,
         )
 
 
+def _binding(symbol: WireSymbol) -> WireSymbol:
+    match symbol:
+        case WireFunction() | WireClass() | WireConstant() | WireTopLevel():
+            return replace(symbol, body=NO_DIGEST)
+        case _:
+            return symbol
+
+
 def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
-    return WireSnapshot(
-        path=snapshot.path,
-        hash=snapshot.hash,
-        symbols=FrozenList(map(wire_symbol, snapshot.symbols)),
+    sites = _Sites(
         imports=snapshot.imports,
         module_names=snapshot.module_names,
+        macro_sites=snapshot.macro_sites,
         implicit=snapshot.implicit,
         dispatch=wire_dispatch(snapshot.dispatch),
         bodies=snapshot.bodies,
         columns=snapshot.columns,
+    )
+    return WireSnapshot(
+        path=snapshot.path,
+        hash=snapshot.hash,
+        symbols=FrozenList(map(wire_symbol, snapshot.symbols)),
+        sites=raised(SITES.render(sites)),
     )
 
 
@@ -247,9 +289,17 @@ ENVELOPE: Final = Json(Object, preserve_type=False)
 
 @final
 @record
+class _WrittenSnapshot:
+    node: Object
+    source: Snapshot
+
+
+@final
+@record
 class EncodedMeta:
     manifest: IndexManifest
     additions: FrozenList[Object]
+    snapshots: FrozenOrderedDict[Digest, Snapshot]
 
     @classmethod
     def of(cls, meta: IndexUpdate) -> EncodedMeta:
@@ -258,19 +308,25 @@ class EncodedMeta:
             for item in meta.files
         )
         manifest = meta.with_files(FrozenList(ref for ref, _ in encoded))
+        written = FrozenList(item for _, item in encoded if item is not None)
         return cls(
             manifest=manifest,
-            additions=FrozenList(
-                node for _, node in encoded if node is not None
+            additions=FrozenList(item.node for item in written),
+            snapshots=FrozenOrderedDict(
+                (item.node.id, item.source) for item in written
             ),
         )
 
 
-def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, Object]:
-    node = Object.encoded(_wire_snapshot(snapshot), codec=SNAPSHOT)
+def _encoded(snapshot: Snapshot) -> tuple[SnapshotRef, _WrittenSnapshot]:
+    wire = _wire_snapshot(snapshot)
+    node = Object.encoded(wire, codec=SNAPSHOT)
     return SnapshotRef(
-        path=snapshot.path, hash=snapshot.hash, digest=node.id
-    ), node
+        path=snapshot.path,
+        hash=snapshot.hash,
+        digest=node.id,
+        resolution=wire.resolution(),
+    ), _WrittenSnapshot(node=node, source=snapshot)
 
 
 @final

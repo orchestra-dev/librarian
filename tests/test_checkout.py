@@ -1,8 +1,9 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from std.collections import FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import NoMergeBase
+from librarian.core.diff import StagedFile
 from librarian.core.digests import blob_id
 from librarian.core.tree import FileTree
 from tests import checkout_fixture
@@ -98,3 +99,31 @@ def test_the_checkout_keys_the_bytes_before_git_normalizes_line_endings(
     digest = digests.get(repo_path("rates.json"))
     assert digest is not None
     assert digest.content == blob_id(b"1.25\r\n")
+
+
+def test_staged_uses_one_diff_between_head_and_index_even_after_worktree_edits(
+    tmp_path: Path,
+) -> None:
+    init(tmp_path)
+    checkout = checkout_fixture.checkout(tmp_path)
+    write_file(tmp_path, "kept.py", "x = 1\n")
+    write_file(tmp_path, "old.py", "y = 1\n")
+    stage(tmp_path)
+    assert FrozenList(checkout.staged()) == (
+        StagedFile(path=PurePosixPath("kept.py"), old=None, new=b"x = 1\n"),
+        StagedFile(path=PurePosixPath("old.py"), old=None, new=b"y = 1\n"),
+    )
+    commit(tmp_path, "initial")
+    assert not FrozenList(checkout.staged())
+    write_file(tmp_path, "kept.py", "x = 2\n")
+    write_file(tmp_path, "new.py", "z = 1\n")
+    (tmp_path / "old.py").unlink()
+    stage(tmp_path)
+    write_file(tmp_path, "kept.py", "x = 3\n")
+    assert FrozenList(checkout.staged()) == (
+        StagedFile(
+            path=PurePosixPath("kept.py"), old=b"x = 1\n", new=b"x = 2\n"
+        ),
+        StagedFile(path=PurePosixPath("new.py"), old=None, new=b"z = 1\n"),
+        StagedFile(path=PurePosixPath("old.py"), old=b"y = 1\n", new=None),
+    )

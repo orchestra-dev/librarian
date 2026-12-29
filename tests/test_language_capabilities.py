@@ -52,7 +52,7 @@ from librarian.core.keys import (
     without_names,
 )
 from librarian.core.packages import NO_PACKAGES, PackageName
-from librarian.core.reaches import keyed_units
+from librarian.core.reaches import ReadAnalysis
 from librarian.core.scip import index_meta
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract, signature_of
@@ -532,7 +532,8 @@ def test_the_key_inputs_use_the_effective_pins_and_resolution_context() -> None:
     anonymous = without_names(_snapshot(rust_edge=Evidence.SCIP))
     snapshot = _rust_repinned(anonymous)
     unit = _interface(snapshot, APP)
-    before = keyed_units((unit,), snapshot=snapshot)
+    analysis = ReadAnalysis(snapshot)
+    before = analysis.key((unit,))
     inputs = entry(before.plan.scopes, unit).inputs
     assert inputs.index == Indexed.by(PLAN.commands)
     assert FrozenOrderedSet(inputs.indexers) == FrozenOrderedSet((
@@ -670,7 +671,8 @@ def test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads() -> None:
     pins = replace(original.pins, index=Indexed.by(commands))
     snapshot = replace(original, pins=pins)
     unit = _interface(snapshot, APP)
-    keyed = keyed_units((unit,), snapshot=snapshot)
+    analysis = ReadAnalysis(snapshot)
+    keyed = analysis.key((unit,))
     assert entry(keyed.plan.scopes, unit).inputs.index == Indexed.by(commands)
     actual = entry(keyed.keys, unit)
     assert actual != entry(unit_keys((unit,), snapshot=original), unit)

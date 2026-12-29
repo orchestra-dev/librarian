@@ -23,7 +23,7 @@ from librarian.core.indexers import (
     stale,
 )
 from librarian.core.scip import IndexMeta
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
@@ -37,7 +37,7 @@ BUILT: Final[IndexMeta] = IndexMeta(
 )
 FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
 ENVIRONMENT: Final = AnalysisEnvironment(
-    location="/repo", version="1", python=b"", mounted=b""
+    location="/repo", version="1", parser=None, python=b"", mounted=b""
 )
 
 

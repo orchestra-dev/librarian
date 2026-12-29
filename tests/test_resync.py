@@ -58,6 +58,7 @@ NO_FIXTURES: Final = b"import pytest\n"
 
 SYNCED: Final = Synced(
     index="stamp",
+    parser=Digest("parser"),
     files=FrozenOrderedDict((
         (SyncedFilePath("a.py"), Digest("1a")),
         (SyncedFilePath("b.py"), Digest("2b")),
@@ -286,8 +287,8 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
 
 
 def test_resync_lists_the_files_whose_content_changed() -> None:
-    edited = Synced(
-        index="stamp",
+    edited = replace(
+        SYNCED,
         files=FrozenOrderedDict((
             (SyncedFilePath("a.py"), Digest("9z")),
             (SyncedFilePath("b.py"), Digest("2b")),
@@ -299,9 +300,9 @@ def test_resync_lists_the_files_whose_content_changed() -> None:
 
 
 def test_a_new_index_or_a_changed_file_set_rebuilds() -> None:
-    reindexed = Synced(index="other", files=SYNCED.files)
-    added = Synced(
-        index="stamp",
+    reindexed = replace(SYNCED, index="other")
+    added = replace(
+        SYNCED,
         files=FrozenOrderedDict((
             *SYNCED.files.items(),
             (SyncedFilePath("c.py"), Digest("3c")),

@@ -28,7 +28,7 @@ from librarian.core.keys import (
     unindexed,
     without_names,
 )
-from librarian.core.reaches import execution_required, read_plan
+from librarian.core.reaches import ReadAnalysis, execution_required
 from librarian.core.scip import IndexInfo, IndexMeta
 from librarian.core.selection import CONFTESTS, node_path, select
 from librarian.core.tree import CODE, File, Language, language_of
@@ -437,7 +437,8 @@ def language_capability(
         snapshot=snapshot,
     )
     verified = without_names(snapshot)
-    inputs = read_plan(FrozenOrderedSet((unit,)), snapshot=verified)
+    planner = ReadAnalysis(verified)
+    inputs = planner.plan(FrozenOrderedSet((unit,)))
     reads = _reads(inputs)
     subject = subject_path(unit.subject)
     selections = (

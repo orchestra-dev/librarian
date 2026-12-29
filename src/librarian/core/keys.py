@@ -14,7 +14,7 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 from librarian.core import symbols
 from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.declarations import NO_DECLARATIONS, NO_LITERALS
-from librarian.core.digests import tree_ids
+from librarian.core.digests import Mode, tree_ids
 from librarian.core.edges import Edge, Evidence
 from librarian.core.grouping import group
 from librarian.core.indexers import (
@@ -220,6 +220,11 @@ class Unlocked:
         return f"{installed} but the lock pins {', '.join(self.locked)}"
 
 
+class AnalysisScope(StrEnum):
+    SEMANTIC = auto()
+    PROJECTED = auto()
+
+
 @final
 @record
 class Snapshot:
@@ -237,6 +242,7 @@ class Snapshot:
     collection: PytestDiscovery = DEFAULT_DISCOVERY
     uncertain_imports: UncertainImports = FrozenOrderedDict()
     name_edges: FrozenOrderedSet[Edge] = FrozenOrderedSet[Edge]()
+    scope: AnalysisScope = AnalysisScope.SEMANTIC
 
     @property
     def project_files(self) -> OrderedMapping[RepoPath, FileDigest]:
@@ -316,9 +322,14 @@ def without_names(snapshot: Snapshot) -> Snapshot:
     )
 
 
+def _whole_project(built: IndexInfo) -> bool:
+    return built.revision is not None and bool(built.revision.context.isolated)
+
+
 def _indexed(path: RepoPath, *, built: IndexInfo) -> bool:
     return DEPENDENCIES not in path.parts[:1] and (
-        expected_index_input(str(path))
+        _whole_project(built)
+        or expected_index_input(str(path))
         or (built.revision is not None and index_setting(str(path)))
     )
 
@@ -348,12 +359,16 @@ def index_behind(
     wanted = FrozenOrderedSet(
         path for path in files if _indexed(path, built=built)
     ) | FrozenOrderedSet(hashes)
-    behind = FrozenList(
-        path
-        for path in wanted
-        if (digest := files.get(path)) is None
-        or hashes.get(path) != digest.content
-    )
+
+    def changed(path: RepoPath) -> bool:
+        digest = files.get(path)
+        return (
+            digest is None
+            or hashes.get(path) != digest.content
+            or (digest.mode is Mode.SYMLINK and _whole_project(built))
+        )
+
+    behind = FrozenList(filter(changed, wanted))
     return IndexBehind(paths=behind) if behind else None
 
 

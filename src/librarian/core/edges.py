@@ -25,6 +25,10 @@ class EdgeKind(StrEnum):
     IMPLEMENTS = auto()
     REF = auto()
 
+    @property
+    def identifies_target(self) -> bool:
+        return self is not EdgeKind.MEMBER
+
 
 ALL_KINDS: Final = FrozenOrderedSet(EdgeKind)
 
@@ -57,6 +61,8 @@ class Edge:
 def kind_for_target(target: Symbol | None) -> EdgeKind:
     match target:
         case Function():
+            return EdgeKind.CALL
+        case Contract(id=key) if key.rust_macro:
             return EdgeKind.CALL
         case Class() | Contract() | Alias():
             return EdgeKind.TYPE

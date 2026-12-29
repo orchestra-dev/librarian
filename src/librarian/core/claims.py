@@ -1,6 +1,6 @@
 from dataclasses import field, replace
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -10,12 +10,19 @@ from std.collections import (
     OrderedSequence,
 )
 from std.record import record
+from std.result import Err, Ok, Result, Steps, collected, do
 lazy from std.collections import OrderedSet
 
-from librarian.core.agents import Named, Session, Subagent, name_of, session_of
+from librarian.core.agents import (
+    AgentName,
+    Named,
+    Session,
+    Subagent,
+    name_of,
+    session_of,
+)
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Auto,
     BothWrite,
@@ -41,12 +48,14 @@ from librarian.core.settings import (
 from librarian.core.symbols import (
     ID_SEPARATOR,
     MODULE,
+    TOPLEVEL,
     Alias,
     Class,
     Constant,
     Contract,
     File,
     Function,
+    SymbolId,
     TopLevel,
     kind_of,
     module_id,
@@ -66,10 +75,11 @@ lazy from librarian.core.holds import (
     WorktreeRoot,
     Written,
 )
+lazy from librarian.core.index_view import IndexPending
 lazy from librarian.core.keys import Key, Snapshot
 lazy from librarian.core.packages import DuplicatePackage
 lazy from librarian.core.selection import Graph, Selection
-lazy from librarian.core.symbols import InvalidSymbolId, Symbol, SymbolId
+lazy from librarian.core.symbols import InvalidSymbolId, Symbol
 lazy from librarian.core.tree import FileTree, InvalidPath
 
 DEFAULT_TTL: Final = 15 * 60
@@ -90,6 +100,20 @@ type Target = Symbol | Module | Setting
 class Edit:
     target: Target
     aspect: Aspect
+
+    @property
+    def lexical_scope(self) -> SymbolId | None:
+        match self.target:
+            case Contract(id=key, parent=parent) if key.rust_macro:
+                return parent or SymbolId(path=key.path, qualname=TOPLEVEL)
+            case _:
+                return None
+
+
+def _scopes(edits: Iterable[Edit]) -> Iterator[SymbolId]:
+    return (
+        scope for edit in edits if (scope := edit.lexical_scope) is not None
+    )
 
 
 @final
@@ -121,6 +145,7 @@ class Held:
     base: Commit | None
     worktree: WorktreeRoot
     expires_at: float
+    warning: str | None = None
 
     @property
     def agent(self) -> AgentName:
@@ -236,6 +261,7 @@ class ClaimPlan:
     grant: Grant | None
     conflicts: FrozenList[Conflict]
     error: str | None
+    warning: str | None = None
 
 
 @final
@@ -246,10 +272,14 @@ class ClaimResult:
     error: str | None
     tests: FrozenList[RepoPath] = field(default_factory=FrozenList)
     unlinked: DuplicatePackage | None = None
+    warning: str | None = None
+    pending: IndexPending | None = None
 
     @property
     def ok(self) -> bool:
-        return not self.conflicts and self.error is None
+        return (
+            not self.conflicts and self.error is None and self.pending is None
+        )
 
 
 def target_subject(target: Target) -> Subject:
@@ -270,41 +300,80 @@ def subject_of(symbol: SymbolId) -> Subject:
             return Setting(file=classify(symbol.path), path=path)
 
 
-def _resolved(
-    symbol: SymbolId,
-    *,
-    known: OrderedMapping[SymbolId, Symbol],
-) -> Target | UnknownSymbol:
+def resolve(symbol: SymbolId, *, graph: Graph) -> Result[Target, UnknownSymbol]:
     match subject_of(symbol):
         case Setting() as setting:
-            return setting
+            return Ok(setting)
         case _ if symbol.qualname == MODULE:
-            return Module(path=symbol.path)
+            return Ok(Module(path=symbol.path))
         case _:
-            return known.get(symbol) or UnknownSymbol(symbol=symbol)
+            match graph.by_id.get(symbol):
+                case None:
+                    return Err(UnknownSymbol(symbol=symbol))
+                case target:
+                    return Ok(target)
 
 
-def resolve(
-    symbols: OrderedSequence[SymbolId],
-    *,
-    graph: Graph,
-) -> OrderedMapping[SymbolId, Target] | UnknownSymbol:
-    found = FrozenOrderedDict(
-        (symbol, _resolved(symbol, known=graph.by_id)) for symbol in symbols
-    )
-    match FrozenList(
-        unknown
-        for unknown in found.values()
-        if isinstance(unknown, UnknownSymbol)
-    ):
-        case [first, *_]:
-            return first
-        case _:
-            return FrozenOrderedDict(
-                (symbol, target)
-                for symbol, target in found.items()
-                if not isinstance(target, UnknownSymbol)
-            )
+@final
+@record
+class SymbolAspect:
+    symbol: SymbolId
+    aspect: Aspect
+
+    @do
+    def edit(self, graph: Graph) -> Steps[Edit, UnknownSymbol]:
+        target = yield from resolve(self.symbol, graph=graph)
+        return Edit(target=target, aspect=self.aspect)
+
+    @do
+    def reading(self, graph: Graph) -> Steps[Reading, UnknownSymbol]:
+        target = yield from resolve(self.symbol, graph=graph)
+        return Reading(target=target, aspect=self.aspect)
+
+
+@final
+@record
+class ClaimRequest:
+    writes: FrozenList[SymbolAspect]
+    reads: FrozenList[SymbolAspect]
+    intent: Intent
+
+    @property
+    def targets(self) -> EditSources:
+        modules = (
+            item.symbol.path
+            for item in self.writes
+            if item.symbol.qualname == MODULE
+            and item.aspect in {Aspect.BODY, Aspect.SIGNATURE}
+        )
+        members = (
+            item.symbol.path
+            for item in self.reads
+            if item.aspect is Aspect.MEMBERS
+        )
+        macro_files = (
+            item.symbol.path for item in self.writes if item.symbol.rust_macro
+        )
+        return EditSources(
+            symbols=FrozenOrderedSet(
+                item.symbol for item in (*self.writes, *self.reads)
+            ),
+            modules=FrozenOrderedSet((*modules, *members, *macro_files)),
+        )
+
+    @do
+    def terms(self, graph: Graph) -> Steps[Terms, UnknownSymbol]:
+        edits = yield from collected(item.edit(graph) for item in self.writes)
+        reads = yield from collected(item.reading(graph) for item in self.reads)
+        scopes = yield from collected(
+            resolve(scope, graph=graph) for scope in _scopes(edits)
+        )
+        bodies = (Edit(target=scope, aspect=Aspect.BODY) for scope in scopes)
+        return Terms(
+            edits=FrozenOrderedSet((*edits, *bodies)),
+            reads=reads,
+            intent=self.intent,
+        )
 
 
 def _selection(target: Target) -> Selection:
@@ -495,12 +564,11 @@ def _granted(
         if hold.claim.holder.name == agent
         for write in subjects.writes
     )
-    asked = replace(
-        terms,
-        edits=FrozenOrderedSet(
-            edit for edit in terms.edits if not _covered(edit, mine=mine)
-        ),
+    pending = FrozenOrderedSet(
+        edit for edit in terms.edits if not _covered(edit, mine=mine)
     )
+    protected = _protected(terms.edits, pending=pending)
+    asked = replace(terms, edits=FrozenOrderedSet(protected))
     if not asked.size:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
     claim = claim_of(agent, terms=asked, tree=snapshot.tree)
@@ -535,6 +603,27 @@ def plan_claim(
             return ClaimPlan(grant=None, conflicts=FrozenList(), error=error)
 
 
+def _protected(
+    edits: OrderedSet[Edit],
+    *,
+    pending: OrderedSet[Edit],
+) -> Iterator[Edit]:
+    if edits == pending or not pending:
+        return iter(pending)
+    scopes = FrozenOrderedSet(_scopes(edits))
+    if not scopes:
+        return iter(pending)
+    needed = FrozenOrderedSet(_scopes(pending))
+
+    def keep(edit: Edit) -> bool:
+        subject = target_subject(edit.target)
+        if edit.aspect is Aspect.BODY and subject in scopes:
+            return subject in needed
+        return edit in pending
+
+    return filter(keep, edits)
+
+
 def released(
     held: Held,
     *,
@@ -542,13 +631,14 @@ def released(
     snapshot: Snapshot,
 ) -> Held | None:
     subjects = FrozenOrderedSet(map(subject_of, symbols))
+    edits = held.terms.edits
+    pending = FrozenOrderedSet(
+        edit for edit in edits if target_subject(edit.target) not in subjects
+    )
+    protected = _protected(edits, pending=pending)
     terms = replace(
         held.terms,
-        edits=FrozenOrderedSet(
-            edit
-            for edit in held.terms.edits
-            if target_subject(edit.target) not in subjects
-        ),
+        edits=FrozenOrderedSet(protected),
         reads=FrozenList(
             reading
             for reading in held.terms.reads

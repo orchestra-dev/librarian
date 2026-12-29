@@ -2,7 +2,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.agents import Named
+from librarian.core.agents import AgentName, Named
 from librarian.core.claims import (
     ClaimResult,
     Edit,
@@ -17,7 +17,6 @@ from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     BothWrite,
     Claim,
@@ -85,6 +84,7 @@ def test_a_claim_view_carries_the_result() -> None:
         ("error", "capped"),
         ("tests", FrozenList()),
         ("unlinked", None),
+        ("warning", None),
     ))
 
 
@@ -108,6 +108,7 @@ def test_a_hold_view_names_every_field() -> None:
             intent=intent,
             base="abc",
             expires_at=5.0,
+            warning=None,
         ),
     ))
 

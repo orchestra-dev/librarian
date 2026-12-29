@@ -1,25 +1,43 @@
-from asyncio import run
+from asyncio import CancelledError, TaskGroup, run
 from functools import partial
 from io import StringIO
 from json import dumps
 from pathlib import Path
+from socket import AF_UNIX, SOCK_SEQPACKET, fromfd, socketpair
 from typing import Final, final
+lazy from socket import socket
 
+import pytest
+from anyio import wait_readable
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, RequestParamsMeta
+from std import runtime
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import effect
 from std.record import record
+from std.result import Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
-from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
-from librarian.core.holds import AgentName, Aspect
+from librarian.core.agents import (
+    AgentName,
+    Named,
+    Session,
+    SessionId,
+    Subagent,
+    ToolUseId,
+)
+from librarian.core.holds import Aspect
+from librarian.core.index_request import Analysis
+from librarian.core.index_view import IndexFailure, IndexStage, PreparedGraph
 from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller, Notification
 from librarian.shell.application import callers_at, committed_by, worktrees
+from librarian.shell.index_progress import IndexProgress, observing, tracking
+from librarian.shell.index_worker import INCOMPLETE, MESSAGES, PreparationReader
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
-from librarian.shell.infrastructure.shared.database import connect
+from librarian.shell.infrastructure.shared.database import connect, transaction
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.cli import OK, main
 from librarian.shell.interfaces.mcp import (
@@ -30,9 +48,17 @@ from librarian.shell.interfaces.mcp import (
     SymbolView,
     build_server,
 )
+from librarian.shell.interfaces.project.jobs import launched
+from librarian.shell.project_protocol import (
+    ANALYZE,
+    RESULT,
+    Exit,
+    Output,
+    receive,
+)
 from tests import caller_identities
 from tests.caller_identities import LANE
-from tests.calls import call
+from tests.calls import CallLog, call
 from tests.fakes import FakeApplication, FakeOpener
 from tests.hook_paths import nowhere
 from tests.indexer import EMPTY_INDEX, RecordedIndex
@@ -60,6 +86,7 @@ from tests.support import (
     symbol,
     write_file,
 )
+lazy from librarian.shell.index_worker import Preparation
 
 TOTAL: Final = symbol("billing.py::total")
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
@@ -118,6 +145,17 @@ def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
     assert rows == [("b", "billing.py::Invoice.amount")]
 
 
+def test_an_indexer_can_open_the_workspace_during_a_graph_update(
+    repo: Path,
+) -> None:
+    found = librarian_at(make_repo(repo))
+    assert isinstance(found.graph, GraphStore)
+    with transaction(holds_path(found)), found.graph.updating():
+        other = librarian_at(repo)
+        assert other.graph == found.graph
+        assert holds_path(other) == holds_path(found)
+
+
 def test_an_older_writer_cannot_replace_an_open_graphs_tables(
     repo: Path,
 ) -> None:
@@ -151,7 +189,9 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     assert TOTAL in graph.graph.symbols_by_id((TOTAL,))
     with connect(path) as db:
         assert SCHEMA.get(db, key="schema") == SCHEMA.version
-    (held,) = found.who_owns(TOTAL)
+    owners = found.who_owns(TOTAL)
+    assert isinstance(owners, FrozenList)
+    (held,) = owners
     assert held.agent == "a"
 
 
@@ -235,6 +275,38 @@ def _shop(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     add_worktree(repo, "wa", wa)
     add_worktree(repo, "wb", wb)
     return wa, wb
+
+
+def test_a_cancelled_claim_keeps_completed_index_work_without_a_hold(
+    repo: Path,
+) -> None:
+    commands = FrozenList(("index",))
+    completed = CallLog()
+
+    def stage(message: str) -> None:
+        if message.startswith("Validating compiler documents"):
+            completed.add("compiled")
+
+    def check() -> None:
+        if completed.calls:
+            raise CancelledError
+
+    launcher = InProcessLaunch(
+        indexer=RecordedIndex(data=index(doc("billing.py"))), commands=commands
+    )
+    first = launcher.wired(librarian_at(repo))
+    with (
+        tracking(stage),
+        observing(IndexProgress(send=stage, check=check)),
+        pytest.raises(CancelledError),
+    ):
+        _ = claim(first, "a", Aspect.BODY, TOTAL)
+    assert not first.held(AS_A.name)
+    assert first.index_status().last_generation
+    other = InProcessLaunch(
+        indexer=RecordedIndex(data=b"\xff"), commands=commands
+    ).wired(librarian_at(repo))
+    assert claim(other, "b", Aspect.BODY, TOTAL).ok
 
 
 def test_a_claim_reads_a_call_added_since_the_last_index(repo: Path) -> None:
@@ -671,3 +743,49 @@ def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
         agent=Session(id=SessionId("s")),
     )
     assert not opener.opened
+
+
+REQUEST: Final = Analysis(root=Path("checkout"))
+GENERATION: Final = PreparedGraph(stamp="published")
+
+
+def _packet(message: Output | Exit) -> bytes:
+    return raised(RESULT.render(message)).encode()
+
+
+TERMINAL: Final = raised(MESSAGES.render(GENERATION))
+REPORTED: Final = _packet(Output(line=TERMINAL))
+SUCCESS: Final = _packet(Exit(status=0))
+
+
+async def _answer(client: socket, *packets: bytes) -> None:
+    await wait_readable(client)
+    with receive(client, schema=ANALYZE) as request:
+        assert request is not None
+        analysis, descriptor = request
+        assert analysis == REQUEST
+        with fromfd(descriptor, AF_UNIX, SOCK_SEQPACKET) as reply:
+            for packet in packets:
+                reply.sendall(packet)
+
+
+@effect
+async def _prepared(*packets: bytes) -> Ok[Preparation]:
+    client, host = socketpair(AF_UNIX, SOCK_SEQPACKET)
+    with client, host:
+        async with TaskGroup() as group:
+            _ = group.create_task(_answer(client, *packets))
+            result = await launched(REQUEST, PreparationReader(), channel=host)
+    return Ok(result)
+
+
+def test_only_a_complete_worker_exit_confirms_its_report() -> None:
+    execute = runtime.run(core_limit=1)
+    assert value(_prepared(REPORTED, SUCCESS) > execute) == GENERATION
+    assert value(_prepared(REPORTED) > execute) == INCOMPLETE
+    assert value(_prepared(REPORTED, b"\xff") > execute) == INCOMPLETE
+    assert value(_prepared(REPORTED, SUCCESS, REPORTED) > execute) == INCOMPLETE
+    failed = _packet(Exit(status=7))
+    assert value(_prepared(REPORTED, failed) > execute) == IndexFailure(
+        stage=IndexStage.WORKER, status=7
+    )

@@ -12,6 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.result import raised
 
 from librarian.core.agents import (
+    AgentName,
     Committer,
     Named,
     Session,
@@ -19,7 +20,6 @@ from librarian.core.agents import (
     Subagent,
     ToolUseId,
 )
-from librarian.core.holds import AgentName
 from librarian.core.writes import Caller
 from librarian.shell.interfaces.mcp import TOOL_USE, AspectView, build_server
 from tests.calls import call
@@ -56,7 +56,6 @@ CALLS: Final = FrozenList[tuple[str, OrderedMapping[str, object]]]((
     ("release", FrozenOrderedDict()),
 ))
 REACHED: Final = FrozenList((
-    "resolve",
     "claim",
     "relative",
     "who_owns",
@@ -180,10 +179,7 @@ def test_a_recorded_caller_acts_in_the_worktree_holding_its_folder(
     assert worktrees.log.calls == FrozenList((
         call("worktree", Path("/repo/wb/src")),
     ))
-    assert FrozenList(found.method for found in wb.log.calls) == FrozenList((
-        "resolve",
-        "claim",
-    ))
+    assert FrozenList(found.method for found in wb.log.calls) == ("claim",)
     assert not application.log.calls
 
 

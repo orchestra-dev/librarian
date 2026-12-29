@@ -20,7 +20,7 @@ from librarian.core.dependencies import (
     dependency_refused,
     reinstalled,
 )
-from librarian.core.digests import FileDigest, blob_id
+from librarian.core.digests import FileDigest, Mode, blob_id
 from librarian.core.indexers import FailedBuild
 from librarian.core.keys import (
     KEY_FORMAT,
@@ -46,7 +46,7 @@ from librarian.core.keys import (
 )
 from librarian.core.lockfiles import DistributionFile
 from librarian.core.packages import PackageName
-from librarian.core.scip import IndexRevision, index_meta
+from librarian.core.scip import IndexContext, IndexRevision, index_meta
 from librarian.core.tree import RepoPath, Segment
 from librarian.shell.index_wire import EncodedMeta
 from tests.support import regular, repo_path
@@ -119,14 +119,55 @@ def test_an_index_of_the_same_files_is_current() -> None:
     assert index_behind(built, files=_files(SOURCES)) is None
 
 
+def test_a_project_index_rechecks_the_full_inventory_between_commands() -> None:
+    resource = "pkg/schema.json"
+    current = SOURCES | FrozenOrderedDict(((resource, b"schema"),))
+    revision = IndexRevision(
+        sources=FrozenOrderedDict(),
+        context=IndexContext(
+            parser=None,
+            digest=blob_id(b"config"),
+            isolated=FrozenOrderedSet(INDEXED),
+            scripts=FrozenList(),
+        ),
+        python=FrozenOrderedDict(),
+        settings=FrozenOrderedDict(((resource, blob_id(b"schema")),)),
+        outputs=FrozenList(),
+    )
+    base = index_meta(None, commands=FrozenList(INDEXED), sources=SOURCES)
+    built = replace(base, revision=revision)
+    assert index_behind(built, files=_files(current)) is None
+    path = repo_path(resource)
+    behind = IndexBehind(paths=FrozenList((path,)))
+    assert index_behind(built, files=_files(SOURCES)) == behind
+    edited = current | FrozenOrderedDict(((resource, b"other"),))
+    assert index_behind(built, files=_files(edited)) == behind
+    link = FileDigest(content=blob_id(b"schema"), mode=Mode.SYMLINK)
+    redirected = FrozenOrderedDict.of(_files(current)) | FrozenOrderedDict((
+        (path, link),
+    ))
+    assert index_behind(built, files=redirected) == behind
+    added = current | FrozenOrderedDict((("new.bin", b""),))
+    assert index_behind(built, files=_files(added)) == IndexBehind(
+        paths=FrozenList((repo_path("new.bin"),))
+    )
+
+
 def test_an_incremental_index_detects_edited_added_and_removed_settings() -> (
     None
 ):
     lock, manifest = "uv.lock", "pyproject.toml"
     revision = IndexRevision(
-        context=blob_id(b"config"),
-        interfaces=FrozenOrderedDict(),
+        sources=FrozenOrderedDict(),
+        context=IndexContext(
+            parser=None,
+            digest=blob_id(b"config"),
+            isolated=FrozenOrderedSet(),
+            scripts=FrozenList(),
+        ),
+        python=FrozenOrderedDict(),
         settings=FrozenOrderedDict(((lock, blob_id(b"original")),)),
+        outputs=FrozenList(),
     )
     input_index_meta = index_meta(
         None, commands=FrozenList(INDEXED), sources=SOURCES

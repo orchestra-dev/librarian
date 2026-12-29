@@ -1,7 +1,7 @@
-from functools import reduce
+from functools import cached_property, reduce
 from itertools import accumulate, repeat
 from typing import assert_never, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
     FrozenList,
@@ -13,9 +13,10 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.closures import (
+    Closures,
+    SymbolOrder,
     by_path,
     closure,
-    closures,
     fixed_point,
     members,
     own,
@@ -30,7 +31,6 @@ from librarian.core.tree import (
     normalized,
     parse_path,
 )
-lazy from librarian.core.closures import Closures
 lazy from librarian.core.declarations import Declarations, Target
 lazy from librarian.core.holds import Aspect, Read
 lazy from librarian.core.keys import Snapshot
@@ -124,6 +124,16 @@ def _seeds(target: Target, *, snapshot: Snapshot) -> FrozenList[Selection]:
                 case _:
                     pass
             return FrozenList()
+
+
+def _target_seeds(
+    targets: OrderedSet[Target],
+    *,
+    snapshot: Snapshot,
+) -> Iterator[Selection]:
+    return (
+        seed for target in targets for seed in _seeds(target, snapshot=snapshot)
+    )
 
 
 def _paths(target: Target, *, snapshot: Snapshot) -> FrozenList[RepoPath]:
@@ -223,51 +233,78 @@ def _probed(
 @final
 class Reach:
     def __init__(self, snapshot: Snapshot) -> None:
-        tree, graph = snapshot.tree, snapshot.graph
-        order = FrozenList(stored_ids(graph))
-        forward = closures(
-            order, links=relation_links(Followed(), tree=tree, graph=graph)
-        )
-        data = declared_data_paths(snapshot)
-        declared = snapshot.declarations.reads
         self.snapshot = snapshot
-        self.forward = forward
-        self.backward = closures(order, links=preceding(graph))
-        self.paths = by_path(forward)
+
+    @cached_property
+    def _order(self) -> SymbolOrder:
+        return SymbolOrder(stored_ids(self.snapshot.graph))
+
+    @cached_property
+    def forward(self) -> Closures:
+        snapshot = self.snapshot
+        links = relation_links(
+            Followed(), tree=snapshot.tree, graph=snapshot.graph
+        )
+        return Closures(self._order, links=links)
+
+    @cached_property
+    def backward(self) -> Closures:
+        return Closures(self._order, links=preceding(self.snapshot.graph))
+
+    @cached_property
+    def paths(self) -> OrderedMapping[RepoPath, int]:
+        return by_path(self.forward)
+
+    @cached_property
+    def modules(self) -> int:
+        return own(
+            FrozenList(
+                each
+                for each in self._order.symbols
+                if each.qualname == TOPLEVEL
+            ),
+            closures=self.forward,
+        )
+
+    @cached_property
+    def to_readers(self) -> OrderedSequence[_Link]:
+        return FrozenList(
+            _Link(
+                trigger=_covered(target, closures=self.forward),
+                includes=closure(FrozenList((reader,)), closures=self.backward),
+            )
+            for reader, targets in self.snapshot.declarations.reads.items()
+            for target in targets
+        )
+
+    @cached_property
+    def tests(self) -> _TestInputs:
+        return _TestInputs(self)
+
+
+@final
+class _TestInputs:
+    def __init__(self, reach: Reach) -> None:
+        snapshot = reach.snapshot
+        graph = snapshot.graph
+        forward = reach.forward
+        self.data = declared_data_paths(snapshot)
+        declared = snapshot.declarations.reads
         self.importers = own(
             FrozenList((*graph.files.owners(), *snapshot.uncertain_imports)),
             closures=forward,
         )
-        self.data = data
-        self.declaring = own(declared, closures=forward)
-        self.quoting = own(data, closures=forward)
         self.locks = FrozenOrderedDict(
             (path, config_probe(path.parent, names=LOCK_NAMES))
             for path in graph.configs.imports
         )
-        pairs = FrozenList(
-            (reader, target)
-            for reader, targets in declared.items()
-            for target in targets
-        )
         self.to_targets = FrozenList(
             _Link(
                 trigger=own(FrozenList((reader,)), closures=forward),
-                includes=closed(seed, reach=self),
+                includes=closed(seed, reach=reach),
             )
-            for reader, target in pairs
-            for seed in _seeds(target, snapshot=snapshot)
-        )
-        self.to_readers = FrozenList(
-            _Link(
-                trigger=_covered(target, closures=forward),
-                includes=closure(FrozenList((reader,)), closures=self.backward),
-            )
-            for reader, target in pairs
-        )
-        self.modules = own(
-            FrozenList(each for each in order if each.qualname == TOPLEVEL),
-            closures=forward,
+            for reader, targets in declared.items()
+            for seed in _target_seeds(targets, snapshot=snapshot)
         )
         self.running = own(
             FrozenList(
@@ -277,6 +314,8 @@ class Reach:
             ),
             closures=forward,
         )
+        self.declaring = own(declared, closures=forward)
+        self.quoting = own(self.data, closures=forward)
 
 
 def _covered(target: Target, *, closures: Closures) -> int:
@@ -308,28 +347,29 @@ def test_reads(
 ) -> FrozenList[Read | ImportProbes | Probe]:
     snapshot = reach.snapshot
     initial = closed(Union(parts=FrozenList(seeds)), reach=reach)
-    mask = _expanded(initial, links=reach.to_targets)
-    declaring = members(mask & reach.declaring, closures=reach.forward)
+    tests = reach.tests
+    mask = _expanded(initial, links=tests.to_targets)
+    declaring = members(mask & tests.declaring, closures=reach.forward)
     targets = _declared_targets(declaring, snapshot=snapshot)
     grown = FrozenOrderedSet(seeds) | FrozenOrderedSet(
-        seed for target in targets for seed in _seeds(target, snapshot=snapshot)
+        _target_seeds(targets, snapshot=snapshot)
     )
     declared = (
         path for target in targets for path in _paths(target, snapshot=snapshot)
     )
     named = FrozenOrderedSet(
         path
-        for symbol in members(mask & reach.quoting, closures=reach.forward)
-        for path in reach.data.get(symbol, ())
+        for symbol in members(mask & tests.quoting, closures=reach.forward)
+        for path in tests.data.get(symbol, ())
     )
     nodes = snapshot.tree.nodes
     by_id = snapshot.graph.by_id
     modules = FrozenList(
         One(symbol=found)
-        for each in members(mask & reach.running, closures=reach.forward)
+        for each in members(mask & tests.running, closures=reach.forward)
         if (found := by_id.get(each)) is not None
     )
-    silent = reach.modules & ~reach.running
+    silent = reach.modules & ~tests.running
     observed = closure_paths(mask & ~silent, reach=reach)
     return FrozenList((
         Read(
@@ -338,7 +378,7 @@ def test_reads(
         ),
         ImportProbes(
             importers=FrozenOrderedSet(
-                members(mask & reach.importers, closures=reach.forward)
+                members(mask & tests.importers, closures=reach.forward)
             ),
             observed=FrozenOrderedSet(observed),
         ),
@@ -346,7 +386,7 @@ def test_reads(
         *FrozenOrderedSet(
             probe
             for path in observed
-            if (probe := reach.locks.get(path)) is not None
+            if (probe := tests.locks.get(path)) is not None
         ),
         *(
             _node_read(node)

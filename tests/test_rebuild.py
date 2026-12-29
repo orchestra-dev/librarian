@@ -5,14 +5,18 @@ lazy from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.resync import IndexPolicy
 from librarian.shell.interfaces.rebuild.command import (
     NOT_A_REPOSITORY,
     OK,
     USAGE,
     main,
 )
+from tests import settings_inputs
 from tests.calls import call
 from tests.fakes import FakeApplication, FakeOpener
+from tests.indexer import RecordedIndex
+from tests.program import InProcessLaunch
 
 ENVIRONMENT: Final = FrozenOrderedDict[str, str]((("LIBRARIAN_DB", "x"),))
 
@@ -32,7 +36,9 @@ def test_rebuild_builds_the_named_repository(
         == OK
     )
     assert opener.opened == FrozenList((call("open", tmp_path, ENVIRONMENT),))
-    assert application.log.calls == FrozenList((call("build_index"),))
+    assert application.log.calls == FrozenList((
+        call("build_index", IndexPolicy.CLAIM),
+    ))
     assert not capsys.readouterr().err
 
 
@@ -56,6 +62,44 @@ def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
             open_application=FakeOpener(application=None),
         )
     assert stopped.value.code == NOT_A_REPOSITORY
+
+
+def test_rebuild_reports_an_incomplete_installation(repo: Path) -> None:
+    info = settings_inputs.installed(repo, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    with pytest.raises(SystemExit) as stopped:
+        _ = main(
+            FrozenList(("rebuild", str(repo))),
+            environment=FrozenOrderedDict[str, str](),
+        )
+    assert (
+        stopped.value.code
+        == "librarian: could not validate the installed package metadata"
+    )
+
+
+def test_rebuild_reports_undecodable_output_without_repeating_the_build(
+    repo: Path,
+) -> None:
+    launcher = InProcessLaunch(
+        indexer=RecordedIndex(data=b"\xff"), commands=FrozenList(("index",))
+    )
+
+    def refusal() -> str:
+        with pytest.raises(SystemExit) as stopped:
+            _ = main(
+                FrozenList(("rebuild", str(repo))),
+                environment=FrozenOrderedDict[str, str](),
+                open_application=launcher.opened,
+            )
+        return str(stopped.value.code)
+
+    failure = refusal()
+    assert (
+        failure
+        == "librarian: compiler indexing failed during index output decoding"
+    )
+    assert refusal() == failure
 
 
 def test_delayed_rebuild_cannot_fall_back_to_the_parent_project(

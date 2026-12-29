@@ -12,22 +12,25 @@ from std.collections import (
 )
 from std.record import stateful
 
-from librarian.core.agents import Named
-from librarian.core.claims import ClaimResult, Edit, Reading, Terms
+from librarian.core.agents import AgentName, Named
+from librarian.core.claims import ClaimRequest, ClaimResult, SymbolAspect
 from librarian.core.digests import content_digest
-from librarian.core.holds import AgentName, Aspect, Stated
+from librarian.core.holds import Aspect, Stated
 from librarian.core.scip import decode_index, index_meta, indexable
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
-from librarian.shell.infrastructure.index import IndexFiles, unwrapped
+from librarian.shell.infrastructure.index.store import IndexFiles, unwrapped
 from librarian.shell.interfaces.rebuild.command import main
 from tests.calls import CallLog
 from tests.fakes import configured
 from tests.indexer import EMPTY_INDEX
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import TESTS, stage
+lazy from librarian.core.agents import Identity
+lazy from librarian.core.holds import Intent
 lazy from librarian.core.symbols import SymbolId
-lazy from librarian.shell.infrastructure.index import Detached, Indexer
+lazy from librarian.shell.infrastructure.index.commands import Indexer
+lazy from librarian.shell.infrastructure.index.store import Detached
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 NO_COMMANDS: Final = FrozenList[str]()
@@ -67,30 +70,41 @@ class InProcessLaunch:
         )
 
 
+def claim_request(
+    aspect: Aspect,
+    *symbol_ids: SymbolId,
+    reads: Iterable[SymbolId],
+    read_as: Aspect = Aspect.SIGNATURE,
+    intent: Intent,
+) -> ClaimRequest:
+    return ClaimRequest(
+        writes=FrozenList(
+            SymbolAspect(symbol=symbol, aspect=aspect) for symbol in symbol_ids
+        ),
+        reads=FrozenList(
+            SymbolAspect(symbol=symbol, aspect=read_as) for symbol in reads
+        ),
+        intent=intent,
+    )
+
+
 def claim(
     found: Librarian,
-    agent: str,
+    agent: Identity | str,
     aspect: Aspect,
     *symbol_ids: SymbolId,
     reads: Iterable[SymbolId] = (),
     read_as: Aspect = Aspect.SIGNATURE,
 ) -> ClaimResult:
-    targets = found.resolve(FrozenList(symbol_ids))
-    widening = found.resolve(FrozenList(reads))
-    assert isinstance(targets, FrozenOrderedDict)
-    assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenOrderedSet(
-        Edit(target=target, aspect=aspect) for target in targets.values()
-    )
-    terms = Terms(
-        edits=edits,
-        reads=FrozenList(
-            Reading(target=target, aspect=read_as)
-            for target in widening.values()
-        ),
+    request = claim_request(
+        aspect,
+        *symbol_ids,
+        reads=reads,
+        read_as=read_as,
         intent=Stated(text=""),
     )
-    return found.claim(Named(name=AgentName(agent)), terms=terms)
+    who = Named(name=AgentName(agent)) if isinstance(agent, str) else agent
+    return found.claim(who, request=request)
 
 
 def dependents(found: Librarian, symbol_id: SymbolId) -> OrderedSet[SymbolId]:

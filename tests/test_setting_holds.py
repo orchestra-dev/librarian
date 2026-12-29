@@ -2,8 +2,10 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.result import raised
 lazy from std.collections import OrderedSequence
 
+from librarian.core.agents import AgentName
 from librarian.core.check import Proposed, config_proposed
 from librarian.core.claims import (
     Edit,
@@ -17,7 +19,6 @@ from librarian.core.claims import (
 from librarian.core.digests import Digest
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Commit,
@@ -88,13 +89,10 @@ def _path(text: str) -> KeyPath:
 
 
 def _setting(text: str) -> Setting:
-    match resolve(FrozenList((symbol(f"{PYPROJECT}::{text}"),)), graph=GRAPH):
-        case FrozenOrderedDict() as found:
-            (target,) = found.values()
-            assert isinstance(target, Setting)
-            return target
-        case refused:
-            raise AssertionError(refused)
+    requested = symbol(f"{PYPROJECT}::{text}")
+    target = raised(resolve(requested, graph=GRAPH))
+    assert isinstance(target, Setting)
+    return target
 
 
 def _claim(

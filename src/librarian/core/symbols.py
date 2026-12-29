@@ -1,8 +1,9 @@
+from bisect import bisect_right
 from dataclasses import replace
 from enum import StrEnum, auto
-from functools import total_ordering
+from functools import lru_cache, total_ordering
 from hashlib import sha256
-from itertools import chain, pairwise
+from itertools import accumulate, chain, pairwise
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 
@@ -22,19 +23,26 @@ from librarian.core.digests import Digest
 from librarian.core.grouping import group
 from librarian.core.languages import (
     PYTHON,
+    RUST,
     LanguageSpec,
     Naming,
     Parsers,
-    parse,
     parser_for,
     preorder,
     spec_for,
     text,
 )
-from librarian.core.tree import InvalidPath, RepoPath, parse_path
+from librarian.core.tree import (
+    InvalidPath,
+    Language,
+    RepoPath,
+    language_of,
+    parse_path,
+)
 
 Name = NewType("Name", str)
 
+RECENT_SYMBOLS: Final = 1 << 16
 ID_SEPARATOR: Final = "::"
 QUALIFIER: Final = "."
 NO_NAME: Final = Name("")
@@ -149,6 +157,12 @@ class SymbolId:
     @property
     def name(self) -> Name:
         return self.qualname.name
+
+    @property
+    def rust_macro(self) -> bool:
+        return (
+            self.name.endswith("!") and language_of(self.path) is Language.RUST
+        )
 
     def encloses(self, inner: SymbolId) -> bool:
         return self.path == inner.path and self.qualname.encloses(
@@ -343,6 +357,7 @@ def _qualified(
             return InvalidSymbolId(text=text, fault=qualname)
 
 
+@lru_cache(maxsize=RECENT_SYMBOLS)
 def parse_symbol_id(text: str) -> SymbolId | InvalidSymbolId:
     path, separator, qualname = text.partition(ID_SEPARATOR)
     if not separator:
@@ -546,12 +561,94 @@ def keyed(symbols: Iterable[Symbol]) -> OrderedMapping[SymbolId, Symbol]:
 
 
 @final
+@record
+class _Boundary:
+    at: Position
+    ranks: FrozenOrderedSet[int]
+
+    def crossed(self, change: _Boundary) -> _Boundary:
+        return _Boundary(at=change.at, ranks=self.ranks ^ change.ranks)
+
+
+@final
+@record
+class _Region:
+    start: Position
+    declaration: Declaration | None
+
+
+def _starts(region: _Region) -> Position:
+    return region.start
+
+
+def _endpoints(span: Span) -> Iterator[Position]:
+    if span.end < span.start:
+        return
+    yield span.start
+    yield Position(line=span.end.line, column=span.end.column + 1)
+
+
+def _boundaries(
+    ranked: OrderedMapping[int, Declaration],
+) -> Iterator[_Boundary]:
+    changes = group(
+        (at, rank)
+        for rank, symbol in ranked.items()
+        for at in _endpoints(symbol.span)
+    )
+    yield from (
+        _Boundary(at=at, ranks=ranks) for at, ranks in sorted(changes.items())
+    )
+
+
+@final
+@record
+class DeclarationIndex:
+    toplevel: SymbolId
+    regions: FrozenList[_Region]
+
+    @classmethod
+    def of(
+        cls,
+        declared: OrderedSequence[Declaration],
+        *,
+        toplevel: SymbolId,
+    ) -> DeclarationIndex:
+        by_size = sorted(declared, key=_size)
+        ranked = FrozenOrderedDict(enumerate(by_size))
+        boundaries = _boundaries(ranked)
+        regions = FrozenList(
+            _Region(
+                start=boundary.at,
+                declaration=ranked.get(min(boundary.ranks))
+                if boundary.ranks
+                else None,
+            )
+            for boundary in accumulate(boundaries, _Boundary.crossed)
+        )
+        return cls(toplevel=toplevel, regions=regions)
+
+    def innermost(self, at: Position) -> Declaration | None:
+        started = bisect_right(self.regions, at, key=_starts)
+        match self.regions[started - 1 : started]:
+            case [region]:
+                return region.declaration
+            case _:
+                return None
+
+    def owner(self, node: Node) -> SymbolId:
+        found = self.innermost(start_of(node))
+        return found.id if found is not None else self.toplevel
+
+
+@final
 @stateful
 class ParsedSource:
     path: RepoPath
     spec: LanguageSpec
     root: Node
     symbols: FrozenOrderedDict[SymbolId, Symbol]
+    owners: DeclarationIndex
 
 
 def parsed_source(
@@ -578,17 +675,18 @@ def parsed_source(
         initializers=FrozenList(_initializers(found, root=root, spec=spec)),
     )
     symbols = keyed((*found.symbols, toplevel))
+    items = FrozenList(symbols.values())
+    owners = DeclarationIndex.of(declarations(items), toplevel=toplevel.id)
     bound = _bound(
         symbols,
-        binds=_bindings_of(
-            root, symbols=symbols, toplevel=toplevel.id, spec=spec
-        ),
+        binds=_bindings_of(root, symbols=symbols, owners=owners, spec=spec),
     )
     return ParsedSource(
         path=path,
         spec=spec,
         root=root,
         symbols=FrozenOrderedDict.of(bound),
+        owners=owners,
     )
 
 
@@ -668,16 +766,6 @@ def _uses_import(
     )
 
 
-def _owner(
-    node: Node,
-    *,
-    declared: OrderedSequence[Declaration],
-    toplevel: SymbolId,
-) -> SymbolId:
-    found = innermost(declared, position=start_of(node))
-    return found.id if found is not None else toplevel
-
-
 def _binds(
     used: OrderedSet[bytes],
     *,
@@ -690,16 +778,16 @@ def _bindings_of(
     root: Node,
     *,
     symbols: OrderedMapping[SymbolId, Symbol],
-    toplevel: SymbolId,
+    owners: DeclarationIndex,
     spec: LanguageSpec,
 ) -> OrderedMapping[SymbolId, Digest]:
     imports = _imports(root, spec=spec)
+    if not imports:
+        return FrozenOrderedDict()
     names = _imported_names(imports, spec=spec)
-    items_values = FrozenList(symbols.values())
-    declared = declarations(items_values)
     used = group(
         FrozenList(
-            (_owner(node, declared=declared, toplevel=toplevel), binding)
+            (owners.owner(node), binding)
             for node in preorder(root)
             if _uses_import(node, names=names, imports=imports, spec=spec)
             for binding in names.get(text(node), ())
@@ -720,6 +808,8 @@ def _bound(
     *,
     binds: OrderedMapping[SymbolId, Digest],
 ) -> OrderedMapping[SymbolId, Symbol]:
+    if not binds:
+        return symbols
     return FrozenOrderedDict(
         (symbol_id, _with_binds(symbol, binds=binds.get(symbol_id)))
         for symbol_id, symbol in symbols.items()
@@ -742,6 +832,10 @@ def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
             assert_never(symbol)
 
 
+def whole_file(path: RepoPath, *, source: bytes) -> File:
+    return File(path=path, content=_hash(source))
+
+
 def extract(
     path: RepoPath,
     *,
@@ -752,30 +846,14 @@ def extract(
             return symbols
         case None:
             return FrozenOrderedDict.of(
-                keyed((File(path=path, content=_hash(source)),))
+                keyed((whole_file(path, source=source),))
             )
-
-
-def _contains(declaration: Declaration, *, position: Position) -> bool:
-    return declaration.span.start <= position <= declaration.span.end
 
 
 def _size(declaration: Declaration) -> Position:
     start, end = declaration.span.start, declaration.span.end
     return Position(
         line=end.line - start.line, column=end.column - start.column
-    )
-
-
-def innermost(
-    symbols: OrderedSequence[Declaration],
-    *,
-    position: Position,
-) -> Declaration | None:
-    return min(
-        (symbol for symbol in symbols if _contains(symbol, position=position)),
-        key=_size,
-        default=None,
     )
 
 
@@ -843,24 +921,22 @@ def _bodies(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
             yield body
 
 
-def body_spans(path: RepoPath, *, source: bytes) -> OrderedSequence[Span]:
-    spec = spec_for(str(path))
-    if spec is None:
+def body_spans(source: ParsedSource | None) -> OrderedSequence[Span]:
+    if source is None:
         return FrozenList()
     return FrozenList(
         Span(start=start_of(body), end=end_of(body))
-        for body in _bodies(parse(spec, source=source).root_node, spec=spec)
+        for body in _bodies(source.root, spec=source.spec)
     )
 
 
-def import_lines(path: RepoPath, *, source: bytes) -> OrderedSet[int]:
-    spec = spec_for(str(path))
-    if spec is None:
+def import_lines(source: ParsedSource | None) -> OrderedSet[int]:
+    if source is None:
         return FrozenOrderedSet()
     return FrozenOrderedSet(
         line
-        for child in parse(spec, source=source).root_node.children
-        if child.type in spec.import_types
+        for child in source.root.children
+        if child.type in source.spec.import_types
         for line in range(child.start_point.row + 1, child.end_point.row + 2)
     )
 
@@ -885,6 +961,29 @@ def _runs(
     ), FrozenList(children[next(reversed(ends), 0) :])
 
 
+def _rust_item(run: Run, *, source: bytes) -> bytes:
+    node = run.node
+    if node.type == "macro_definition":
+        first = next(iter(run.lead), node)
+        return source[first.start_byte : node.end_byte]
+    if name := node.child_by_field_name(RUST.name_field):
+        return _bytes(name, source=source)
+    return node.type.encode()
+
+
+def _textual_scope(
+    runs: OrderedSequence[Run],
+    *,
+    spec: LanguageSpec,
+    source: bytes,
+) -> Iterator[bytes]:
+    if spec is not RUST or not any(
+        run.node.type == "macro_definition" for run in runs
+    ):
+        return
+    yield from (_rust_item(run, source=source) for run in runs)
+
+
 def _scope(
     scope: Scope,
     *,
@@ -904,6 +1003,7 @@ def _scope(
         loose=FrozenList((
             *chain.from_iterable(part.loose for part in found),
             *(_bytes(node, source=source) for node in trailing),
+            *_textual_scope(runs, spec=spec, source=source),
         )),
     )
 
@@ -1101,6 +1201,8 @@ def _declared(
 
 
 def _signature(declaring: Declaring, *, end: int) -> Digest:
+    if declaring.id.rust_macro:
+        return _hash(declaring.source[declaring.start.start_byte : end])
     return _hash(
         _normalized(
             declaring.syntax.node,
@@ -1327,12 +1429,14 @@ def _named(
     spec: LanguageSpec,
     name_node: Node | None,
 ) -> DeclarationSyntax | None:
-    names = _custom_names(definition, spec=spec) or (
-        (text(name_node), text(name_node)) if name_node is not None else None
-    )
-    if names is None:
+    names = _custom_names(definition, spec=spec)
+    if names is not None:
+        name, child_prefix = names
+    elif name_node is None:
         return None
-    name, child_prefix = names
+    else:
+        name = spec.symbol_name(name_node, owner=definition)
+        child_prefix = name
     return DeclarationSyntax(
         name=Name(name),
         child_prefix=Name(child_prefix),

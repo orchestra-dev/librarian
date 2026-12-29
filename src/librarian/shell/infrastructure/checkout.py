@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
 from os import fspath
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, final, override
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import PurePath
 
 from pygit2 import (
@@ -32,6 +32,7 @@ from std.collections import (
 from std.record import stateful
 from std.result import Err, Ok, catching
 
+from librarian.core.diff import StagedFile
 from librarian.core.digests import Digest, FileDigest, blob_id
 from librarian.core.sync import FileStat, WorktreeStatus
 from librarian.core.tree import (
@@ -182,14 +183,6 @@ class _WorkingFiles(ABC):
         found = _revision_blob(self.repository, f"{revision}:{path_text}")
         return found.value if isinstance(found, Ok) else None
 
-    def read_staged(self, path_text: str) -> bytes | None:
-        match self._entries().get(path_text):
-            case None:
-                return None
-            case blob_id:
-                found = self.repository.get(blob_id)
-                return found.data if isinstance(found, Blob) else None
-
     def _entries(self) -> OrderedMapping[str, Oid]:
         return _blob_ids(self._index())
 
@@ -242,7 +235,7 @@ class Checkout(_WorkingFiles):
             case _:
                 return None
 
-    def _shared_dir(self) -> Path:
+    def shared_dir(self) -> Path:
         return common_git_dir(Path(self.repository.path))
 
     def is_root(self, start: Path) -> bool:
@@ -258,7 +251,7 @@ class Checkout(_WorkingFiles):
         return state / DATABASE
 
     def holds_database(self, override: str | None) -> Path:
-        return self._database(self._shared_dir(), override=override)
+        return self._database(self.shared_dir(), override=override)
 
     def graph_database(self, override: str | None) -> Path:
         return self._database(Path(self.repository.path), override=override)
@@ -273,17 +266,25 @@ class Checkout(_WorkingFiles):
         repository = self.repository
         return None if repository.head_is_unborn else repository.head.peel(Tree)
 
-    def staged_paths(self) -> FrozenList[str]:
+    def _blob(self, oid: Oid) -> bytes | None:
+        found = self.repository.get(oid)
+        return found.data if isinstance(found, Blob) else None
+
+    def staged(self) -> Iterator[StagedFile]:
         index = self._index()
         match self._head_tree():
             case None:
-                paths = FrozenOrderedSet(self._indexed())
+                for path, oid in _blob_ids(index).items():
+                    yield StagedFile(
+                        path=PurePosixPath(path), old=None, new=self._blob(oid)
+                    )
             case tree:
-                paths = FrozenOrderedSet(
-                    delta.new_file.path
-                    for delta in index.diff_to_tree(tree).deltas
-                )
-        return FrozenList(sorted(paths))
+                for delta in index.diff_to_tree(tree).deltas:
+                    yield StagedFile(
+                        path=PurePosixPath(delta.new_file.path),
+                        old=self._blob(delta.old_file.id),
+                        new=self._blob(delta.new_file.id),
+                    )
 
     def merge_base(self, revision: str) -> str | NoMergeBase:
         repository = self.repository

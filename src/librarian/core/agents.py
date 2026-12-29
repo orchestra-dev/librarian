@@ -2,11 +2,10 @@ from typing import Final, NewType, assert_never, final
 
 from std.record import record
 
-from librarian.core.holds import AgentName
-
 AGENT_ENV: Final = "LIBRARIAN_AGENT"
 SESSION_ENV: Final = "CLAUDE_CODE_SESSION_ID"
 
+AgentName = NewType("AgentName", str)
 SessionId = NewType("SessionId", str)
 ToolUseId = NewType("ToolUseId", str)
 

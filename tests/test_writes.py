@@ -4,9 +4,15 @@ from typing import Final
 import pytest
 from std.collections import FrozenList
 
-from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
+from librarian.core.agents import (
+    AgentName,
+    Named,
+    Session,
+    SessionId,
+    Subagent,
+    ToolUseId,
+)
 from librarian.core.check import Decision, DecisionStatus
-from librarian.core.holds import AgentName
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,

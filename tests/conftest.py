@@ -17,7 +17,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.keys import INTERPRETER_PROBE
 from librarian.shell.infrastructure.callers import CallerStore
-from librarian.shell.infrastructure.index import (
+from librarian.shell.infrastructure.index.commands import (
     NPM_CI,
     WEBPACK,
     indexer_cache,

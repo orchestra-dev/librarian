@@ -5,6 +5,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.agents import (
+    AgentName,
     Named,
     Session,
     SessionId,
@@ -13,7 +14,7 @@ from librarian.core.agents import (
     name_of,
 )
 from librarian.core.claims import Held, Terms, owner_of, owns
-from librarian.core.holds import AgentName, HoldId, Stated, WorktreeRoot
+from librarian.core.holds import HoldId, Stated, WorktreeRoot
 from librarian.core.keys import Key
 
 S: Final = SessionId("s")
