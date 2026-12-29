@@ -27,7 +27,12 @@ from librarian.core.dependencies import (
 from librarian.core.edges import ALL_KINDS
 from librarian.core.hermetic import EnvironmentFailed, TreeRun
 from librarian.core.holds import AgentName, Aspect, Read, read_digests
-from librarian.core.indexers import NO_ENVIRONMENT, Package, PythonEnvironment
+from librarian.core.indexers import (
+    NO_ENVIRONMENT,
+    IndexPlan,
+    Package,
+    PythonEnvironment,
+)
 from librarian.core.keys import (
     NO_VERSIONS,
     IndexBehind,
@@ -86,7 +91,6 @@ from tests.support import (
     tracked_file,
     write_file,
 )
-lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.reaches import UnitKey
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.shell.infrastructure.shared.processes import Process
@@ -233,6 +237,7 @@ MOUNTED_SIZE: Final = symbol("@deps/std/std/collections.py::size")
 class DependencyIndexer:
     environment: PythonEnvironment = NO_ENVIRONMENT
     log: CallLog = field(default_factory=CallLog)
+    data: bytes = REPO_INDEX
 
     def index(
         self,
@@ -241,7 +246,7 @@ class DependencyIndexer:
         **_options: object,
     ) -> FrozenList[bytes]:
         self.log.add("index")
-        return FrozenList((REPO_INDEX,))
+        return FrozenList((self.data,))
 
     def index_runs(self) -> int:
         return sum(1 for each in self.log.calls if each.method == "index")
@@ -760,6 +765,63 @@ def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
     assert not third.files
     assert third.version == "0.2.0"
     assert third.source != second.source
+
+
+def test_a_failed_first_index_waits_for_new_inputs_or_a_retry(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    cache = tmp_path / "cache"
+    failed = DependencyIndexer(data=b"\xff")
+    first = _opened(root, cache=cache, indexer=failed)
+    refused = claim(first, "a", Aspect.BODY, MAKE)
+    assert (
+        refused.error == "compiler indexing failed during index output decoding"
+    )
+    assert not first.holds.active()
+    working = replace(failed, data=REPO_INDEX)
+    reopened = _opened(root, cache=cache, indexer=working)
+    assert claim(reopened, "b", Aspect.BODY, MAKE).error == refused.error
+    assert not reopened.holds.active()
+    assert (working.index_runs(), working.dependency_runs()) == (1, 1)
+    assert isinstance(reopened.retry_index(), IndexPlan)
+    assert not reopened.holds.active()
+    assert claim(reopened, "b", Aspect.BODY, MAKE).ok
+    assert (working.index_runs(), working.dependency_runs()) == (TWO, 1)
+
+
+def test_an_uncommitted_correction_retries_the_failed_first_index(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    cache = tmp_path / "cache"
+    write_file(root, "app.py", f"{APP}\nBROKEN = 1\n")
+    failed = DependencyIndexer(data=b"\xff")
+    first = _opened(root, cache=cache, indexer=failed)
+    assert not claim(first, "a", Aspect.BODY, MAKE).ok
+    assert failed.index_runs() == 1
+    write_file(root, "app.py", APP)
+    working = replace(failed, data=REPO_INDEX)
+    opened = replace(first, indexer=working)
+    assert claim(opened, "a", Aspect.BODY, MAKE).ok
+    assert (working.index_runs(), working.dependency_runs()) == (TWO, 1)
+
+
+def test_a_dependency_correction_retries_the_failed_first_index(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path / "repo")
+    failed = DependencyIndexer(data=b"\xff")
+    first = _opened(root, cache=tmp_path / "cache", indexer=failed)
+    working = replace(failed, data=REPO_INDEX)
+    reopened = replace(first, indexer=working)
+    write_file(root, "README.md", "Notes\n")
+    stage(root)
+    assert not claim(reopened, "a", Aspect.BODY, MAKE).ok
+    assert working.index_runs() == 1
+    _edited(root, old="len(items)", new="sum(items)")
+    assert claim(reopened, "a", Aspect.BODY, MAKE).ok
+    assert (working.index_runs(), working.dependency_runs()) == (TWO, TWO)
 
 
 def test_refreshing_an_unchanged_repository_indexes_it_once(

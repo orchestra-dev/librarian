@@ -837,6 +837,9 @@ def test_a_failing_command_records_the_failed_build(
     assert damaged.state.failure is None
     assert damaged.state.last == failed
     assert damaged.state.built is None
+    _ = files.store.inputs_path.write_bytes(b"broken")
+    assert files.view().state.failed_inputs is None
+    assert files.last_build() == failed
 
 
 def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
@@ -890,6 +893,7 @@ def test_a_failure_report_is_bound_to_one_catalog_write(tmp_path: Path) -> None:
     )
     original = files.view()
     assert original.state.failure is not None
+    assert original.state.failed_inputs is not None
     path = files.store.catalog_path
     copy = path.with_suffix(".copy")
     _ = copy.write_bytes(path.read_bytes())
@@ -898,6 +902,7 @@ def test_a_failure_report_is_bound_to_one_catalog_write(tmp_path: Path) -> None:
     reopened = files.view()
     assert reopened.state.last == original.state.last
     assert reopened.state.failure is None
+    assert reopened.state.failed_inputs is None
 
 
 def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
@@ -954,6 +959,7 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     assert files.last_build() == meta == files.built()
     assert files.store.catalog().failed is None
     assert not files.store.failure_path.exists()
+    assert not files.store.inputs_path.exists()
     assert view is not None
     assert view.state.failure is None
 
