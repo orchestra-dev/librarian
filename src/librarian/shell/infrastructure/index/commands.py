@@ -20,7 +20,7 @@ from std.collections import (
 from std.effect import effect
 from std.files import FileKind, file_kind, read, renamed, write
 from std.record import record, stateful
-from std.result import Err, Ok, catching, raised, value
+from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
 
 from librarian.core.dependencies import Dependency
@@ -187,6 +187,19 @@ type Install = Callable[[IndexerPin, Path], None]
 class RustAnalyzerVersionError(SubprocessError):
     def __init__(self, version: str) -> None:
         super().__init__(f"unexpected rust-analyzer version: {version}")
+
+
+@final
+class IndexerError(SubprocessError):
+    def __init__(
+        self,
+        pin: IndexerPin,
+        *,
+        problem: OSError | SubprocessError | FailureError,
+    ) -> None:
+        super().__init__(f"indexing failed for {pin}")
+        self.pin: Final = pin
+        self.problem: Final = problem
 
 
 def _npm(arguments: Iterable[str], *, cwd: Path, downloads: Path) -> None:
@@ -745,14 +758,32 @@ class ProcessIndexer:
                 raised(
                     configuration.place(self.workdir, checkout=checkout) > run
                 )
-        parts = FrozenList(
-            self._run(
+        execute = catching(OSError, SubprocessError, FailureError)(self._run)
+
+        def run_part(
+            number: int,
+            command: str,
+            *,
+            configuration: Controls,
+        ) -> Path:
+            match execute(
                 command,
                 root=root,
                 target=target,
                 part=output.with_name(f"{output.name}.part{number}"),
                 configuration=configuration,
-            )
+            ):
+                case Err(error):
+                    pins = indexer_pins((command,))
+                    if not pins:
+                        raise error
+                    (pin,) = pins
+                    raise IndexerError(pin, problem=error) from error
+                case result:
+                    return result.value
+
+        parts = FrozenList(
+            run_part(number, command, configuration=configuration)
             for number, (command, configuration) in enumerate(controls)
         )
         outputs = FrozenList(part.read_bytes() for part in parts)

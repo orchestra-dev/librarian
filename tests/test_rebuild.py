@@ -91,12 +91,12 @@ def test_rebuild_reports_undecodable_output_without_repeating_the_build(
             )
         return str(stopped.value.code)
 
-    assert refusal() == (
-        "librarian: compiler indexing failed during index output decoding"
+    failure = refusal()
+    assert (
+        failure
+        == "librarian: compiler indexing failed during index output decoding"
     )
-    assert refusal() == (
-        "librarian: the pinned indexers did not index this checkout: index"
-    )
+    assert refusal() == failure
 
 
 def test_delayed_rebuild_cannot_fall_back_to_the_parent_project(

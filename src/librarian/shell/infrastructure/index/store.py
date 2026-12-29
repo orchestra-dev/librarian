@@ -126,6 +126,7 @@ from librarian.shell.infrastructure.index.commands import (
     INDEX,
     PACKAGES,
     Indexer,
+    IndexerError,
     ProcessIndexer,
     RustAnalyzerVersionError,
     staging_for,
@@ -427,8 +428,16 @@ class Catalog:
         )
 
 
+@final
+@record
+class _FailureReport:
+    stamp: str
+    problem: IndexFailure
+
+
 RETAINED: Final = 4
 CATALOG: Final = Json(Catalog, preserve_type=False)
+FAILURE_REPORT: Final = Json(_FailureReport, preserve_type=False)
 GENERATION: Final = r"[a-f0-9]{64}"
 SNAPSHOTS: Final = "snapshots"
 
@@ -590,6 +599,7 @@ class AnalysisStore:
         self.path: Final = path
         self.directory: Final = path.with_name(f"{path.name}.analyses-v5")
         self.catalog_path: Final = self.directory / "catalog.json"
+        self.failure_path: Final = self.directory / "failure.json"
         self.lock_path: Final = path.with_name(f"{path.name}.lock")
         self.log_path: Final = path.with_name(f"{path.name}.log")
         self._read = lru_cache(maxsize=1)(_analysis)
@@ -599,13 +609,36 @@ class AnalysisStore:
         found = self.catalog_path >> read(CATALOG) > run
         return found.value if isinstance(found, Ok) else Catalog()
 
-    def superseded(self, catalog: Catalog) -> bool:
-        return catalog != self.catalog()
+    def failure_stamp(self, catalog: Catalog) -> str | None:
+        if catalog.failed is None:
+            return None
+        found = stat_optional(self.catalog_path)
+        return file_stamp(found) if found is not None else None
 
-    def failure(self, failed: FailedBuild) -> None:
+    def superseded(self, catalog: Catalog, *, stamp: str | None) -> bool:
+        return catalog != self.catalog() or self.failure_stamp(catalog) != stamp
+
+    def reported(self, stamp: str | None) -> IndexFailure | None:
+        if stamp is None:
+            return None
+        match self.failure_path >> read(FAILURE_REPORT) > run:
+            case Ok(report) if report.stamp == stamp:
+                return report.problem
+            case _:
+                return None
+
+    def failure(self, failed: FailedBuild, *, problem: IndexFailure) -> None:
         ensure_directory(self.directory)
         revised_catalog = replace(self.catalog(), failed=failed)
         self._save(revised_catalog)
+        stamp = self.failure_stamp(revised_catalog)
+        if stamp is None:
+            return
+        report = _FailureReport(stamp=stamp, problem=problem)
+        _ = (
+            report >> write(FAILURE_REPORT, mode="replace") >> self.failure_path
+            > run
+        )
 
     def _save(self, catalog: Catalog) -> None:
         raised(
@@ -717,6 +750,8 @@ class AnalysisStore:
         selected = catalog.selected(entry, commit=commit)
         if selected != catalog:
             self._save(selected)
+        if catalog.failed is not None:
+            _ = self.failure_path >> unlinked > run
         retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
         for path in value(glob_paths(self.directory, "*") > run):
             if (
@@ -980,6 +1015,8 @@ def _failure(
     error: OSError | SubprocessError | FailureError,
 ) -> IndexFailure:
     match error:
+        case IndexerError(pin=pin, problem=problem):
+            return replace(_failure(stage, problem), indexer=pin)
         case CalledProcessError(returncode=status):
             return IndexFailure(stage=stage, status=status)
         case RustAnalyzerVersionError():
@@ -1486,7 +1523,8 @@ class IndexFiles:
         failure: IndexFailure | None = None,
     ) -> IndexView:
         catalog = self.store.catalog()
-        superseded = partial(self.store.superseded, catalog)
+        stamp = self.store.failure_stamp(catalog)
+        superseded = partial(self.store.superseded, catalog, stamp=stamp)
         found = self.store.selected(catalog, published=published)
         if found is None:
             data = (
@@ -1505,7 +1543,7 @@ class IndexFiles:
                     dependencies=FrozenList(),
                     built=None,
                     last=catalog.failed,
-                    failure=failure,
+                    failure=failure or self.store.reported(stamp),
                 ),
             )
         mounts = FrozenList(self.cache.mounts(found.dependencies))
@@ -1622,7 +1660,10 @@ class IndexFiles:
             ):
                 case IndexFailure() as failure:
                     self.store.failure(
-                        FailedBuild(commit=taken.commit, commands=plan.commands)
+                        FailedBuild(
+                            commit=taken.commit, commands=plan.commands
+                        ),
+                        problem=failure,
                     )
                     getLogger(__name__).warning("%s", failure)
                     published = None

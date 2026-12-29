@@ -10,7 +10,7 @@ lazy from std.collections import OrderedMapping
 lazy from librarian.core.dependencies import Dependency, IndexedDependencies
 lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import PackageName
-lazy from librarian.core.scip import IndexInfo, IndexManifest
+lazy from librarian.core.scip import IndexerPin, IndexInfo, IndexManifest
 lazy from librarian.core.tree import RepoPath
 
 
@@ -38,10 +38,12 @@ class IndexStage(Enum):
 class IndexFailure:
     stage: IndexStage
     status: int | None = None
+    indexer: IndexerPin | None = None
 
     @override
     def __str__(self) -> str:
-        message = f"compiler indexing failed during {self.stage.value}"
+        tool = f" for {self.indexer}" if self.indexer is not None else ""
+        message = f"compiler indexing failed during {self.stage.value}{tool}"
         if self.status is None:
             return message
         if self.status < 0:

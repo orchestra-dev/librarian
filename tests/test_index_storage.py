@@ -17,8 +17,10 @@ from librarian.core.index_view import IndexFailure, IndexStage
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
     PYTHON_ENVIRONMENT,
+    RUST_ANALYZER,
     SCIP_PYTHON_PATCH,
     SCIP_PYTHON_TAG,
+    SCIP_TYPESCRIPT,
     FailedBuild,
     IndexPlan,
     Package,
@@ -491,6 +493,8 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
     assert view.state.failure == IndexFailure(
         stage=IndexStage.PREPARATION, status=expected
     )
+    reopened = index_builds.files(tmp_path)
+    assert reopened.view().state.failure == view.state.failure
     assert files.built() is None
 
 
@@ -597,7 +601,9 @@ def test_rust_analyzer_indexes_only_with_the_pinned_release(
         FailedBuild,
     )
     assert view is not None
-    assert view.state.failure == IndexFailure(stage=IndexStage.VERSION)
+    assert view.state.failure == IndexFailure(
+        stage=IndexStage.VERSION, indexer=RUST_ANALYZER
+    )
     assert files.built() is None
 
 
@@ -823,9 +829,75 @@ def test_a_failing_command_records_the_failed_build(
     assert caplog.messages == [
         "compiler indexing failed during indexer execution"
     ]
-    assert files.view().state.failure is None
+    assert files.view().state.failure == view.state.failure
     assert files.last_build() == failed
     assert files.built() is None
+    _ = files.store.failure_path.write_bytes(b"broken")
+    damaged = files.view()
+    assert damaged.state.failure is None
+    assert damaged.state.last == failed
+    assert damaged.state.built is None
+
+
+def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
+    root = index_builds.project(tmp_path)
+    chosen = detected(
+        FrozenList(("a.py", "app.ts", "src/lib.rs")), project="app"
+    )
+    inputs = replace(chosen, setup=FrozenList())
+
+    def stop_after_python(process: Process) -> str:
+        if "index" in process.arguments and "--cwd" in process.arguments:
+            target = index_builds.output(process.arguments)
+            assert target is not None
+            _ = target.write_bytes(ONE)
+            return ""
+        command, *_ = process.arguments
+        assert "scip-typescript" in command
+        exited = Exited(
+            argv=process.arguments, status=-9, stdout=b"", stderr=b""
+        )
+        return process.checked_output(exited)
+
+    runner = replace(_indexer(tmp_path), start=stop_after_python)
+    files = index_builds.files(tmp_path)
+    view = files.build(
+        root,
+        plan=inputs,
+        indexer=runner,
+        snapshot=index_builds.no_sources,
+    )
+    assert view is not None
+    problem = IndexFailure(
+        stage=IndexStage.COMMAND, status=-9, indexer=SCIP_TYPESCRIPT
+    )
+    assert view.state.failure == problem
+    assert files.view().state.failure == problem
+    assert str(problem) == (
+        "compiler indexing failed during indexer execution for "
+        "@sourcegraph/scip-typescript@0.6.2 (signal 9)"
+    )
+    assert files.built() is None
+
+
+def test_a_failure_report_is_bound_to_one_catalog_write(tmp_path: Path) -> None:
+    files = index_builds.files(tmp_path)
+    _ = files.build(
+        index_builds.project(tmp_path),
+        plan=index_builds.plan("false"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=index_builds.no_sources,
+    )
+    original = files.view()
+    assert original.state.failure is not None
+    path = files.store.catalog_path
+    copy = path.with_suffix(".copy")
+    _ = copy.write_bytes(path.read_bytes())
+    _ = copy.replace(path)
+    assert original.superseded()
+    reopened = files.view()
+    assert reopened.state.last == original.state.last
+    assert reopened.state.failure is None
 
 
 def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
@@ -844,6 +916,7 @@ def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
     assert view is not None
     assert view.state.built is not None
     assert view.state.failure is not None
+    assert files.view().state.failure is None
     assert index_builds.published(files).read_bytes() == ONE
     assert sorted(files.store.path.parent.iterdir()) == sorted((
         files.store.directory,
@@ -880,6 +953,7 @@ def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
     meta = index_builds.outcome(view)
     assert files.last_build() == meta == files.built()
     assert files.store.catalog().failed is None
+    assert not files.store.failure_path.exists()
     assert view is not None
     assert view.state.failure is None
 

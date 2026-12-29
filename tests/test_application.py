@@ -21,6 +21,7 @@ from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import AgentName, Aspect
+from librarian.core.index_view import IndexFailure, IndexStage
 from librarian.core.indexers import (
     RUST_ANALYZER,
     RUST_SCIP,
@@ -356,6 +357,28 @@ def test_a_claim_can_retry_a_failed_index_on_the_same_checkout(
     assert other.conflicts
     assert not other.error
     assert not first.held(AGENT_B)
+
+
+def test_a_queued_retry_observes_a_concurrent_failure_without_rebuilding(
+    repo: Path,
+) -> None:
+    launcher = program.InProcessLaunch(
+        indexer=RecordedIndex(data=b"\xff"), commands=INDEX
+    )
+    first = launcher.wired(program.librarian_at(repo))
+    queued = launcher.wired(program.librarian_at(repo))
+    failed = IndexFailure(stage=IndexStage.OUTPUT)
+    assert first.build_index() == failed
+
+    def retry() -> None:
+        assert first.retry_index() == failed
+
+    tree = FakeTree(root=PurePosixPath(repo), on_indexing=retry)
+    waiting = replace(queued, tree=tree)
+    assert waiting.retry_index() == failed
+    assert not tree.preparations.calls
+    assert program.claim(queued, "a", Aspect.BODY, TOTAL).error == str(failed)
+    assert not queued.held(AGENT_A)
 
 
 def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
