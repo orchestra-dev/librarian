@@ -27,21 +27,23 @@ from librarian.core.index_view import (
     IndexStage,
     PreparedGraph,
 )
-from librarian.shell.index_progress import observer
+from librarian.shell.index_progress import PreparationReleased, observer
 from librarian.shell.infrastructure.index.commands import (
     Indexer,
     ProcessIndexer,
 )
 from librarian.shell.infrastructure.index.store import REBUILD
-from librarian.shell.infrastructure.shared.files import writer_active
+from librarian.shell.infrastructure.shared.files import reserve, writer_active
 lazy from librarian.shell.process_environment import ProcessEnvironment
 
 type Preparation = PreparedGraph | EnvironmentFailed | IndexFailure
-type Message = Preparation | IndexPending | str | None
+type Reply = Preparation | IndexPending | str | None
+type Message = Reply | PreparationReleased
 MESSAGES: Final = Json(Message, preserve_type=False)
 FOREGROUND: Final = "--claim"
 INCOMPLETE: Final = IndexFailure(stage=IndexStage.WORKER)
 STARTING: Final = "Starting this worktree's compiler graph preparation"
+WAITING: Final = "Waiting to prepare the next Rust index in this repository"
 type StreamFailure = CommandFailed | LineTooLong | OSError
 
 
@@ -57,13 +59,38 @@ def _interrupted(line: Result[str, StreamFailure]) -> Ok[Preparation]:
             return Ok(INCOMPLETE)
 
 
+@final
+@stateful
+class _Notices:
+    progress: Callable[[str | None], None] | None
+    pending: Callable[[IndexPending], None] | None
+    release: Callable[[], None] | None
+
+    def forward(self, message: Message) -> Preparation | None:
+        match message:
+            case str() | None:
+                if self.progress is not None:
+                    self.progress(message)
+            case IndexPending():
+                if self.pending is not None:
+                    self.pending(message)
+            case PreparationReleased():
+                if self.release is not None:
+                    self.release()
+            case answer:
+                return answer
+        return None
+
+
 @effect
 async def read_preparation(
     lines: Stream[str, StreamFailure],
     *,
     progress: Callable[[str | None], None] | None,
     pending: Callable[[IndexPending], None] | None = None,
+    release: Callable[[], None] | None = None,
 ) -> Ok[Preparation]:
+    notices = _Notices(progress=progress, pending=pending, release=release)
     async with lines.subscribed() as stream:
         async for line in stream:
             match line:
@@ -76,26 +103,19 @@ async def read_preparation(
                     pass
                 case _:
                     return Ok(INCOMPLETE)
-            match message:
-                case str() | None:
-                    if progress is not None:
-                        progress(message)
-                case IndexPending():
-                    if pending is not None:
-                        pending(message)
-                case answer:
-                    match await anext(stream, None):
-                        case None:
-                            return Ok(answer)
-                        case trailing:
-                            return _interrupted(trailing)
+            if (answer := notices.forward(message)) is not None:
+                match await anext(stream, None):
+                    case None:
+                        return Ok(answer)
+                    case trailing:
+                        return _interrupted(trailing)
     return Ok(INCOMPLETE)
 
 
 @final
 @stateful
 class _Reply:
-    messages: Queue[Message] = field(default_factory=Queue)
+    messages: Queue[Reply] = field(default_factory=Queue)
     sent: Event = field(default_factory=Event)
     abandoned: Event = field(default_factory=Event)
 
@@ -111,8 +131,10 @@ class _Reply:
         self.sent.set()
         self.messages.put_nowait(result)
 
-    def receive(self) -> Preparation | IndexPending:
-        progress = observer()
+    def receive(
+        self,
+        progress: Callable[[str | None], None] | None = None,
+    ) -> Preparation | IndexPending:
         while True:
             match from_thread.run(self.messages.get):
                 case str() | None as message:
@@ -120,7 +142,7 @@ class _Reply:
                         progress(message)
                 case answer:
                     if progress is not None:
-                        progress.check()
+                        progress(None)
                     return answer
 
 
@@ -129,9 +151,31 @@ class _Reply:
 class GraphPreparation:
     environment: ProcessEnvironment
     root: Path
+    compiler_lock: Path | None
+    stage: Callable[[str], None]
     reply: _Reply = field(default_factory=_Reply)
 
+    def _waiting(self) -> None:
+        self.stage(WAITING)
+        self.reply.finish(IndexPending(activity=WAITING))
+
     async def execute(self) -> None:
+        with ExitStack() as slot:
+            if self.compiler_lock is not None:
+                lock = self.compiler_lock
+                preparation = lock.with_name(f"{lock.name}.prepare")
+                match await reserve(
+                    preparation, owner=slot, blocked=self._waiting
+                ):
+                    case Err():
+                        self.reply.finish(INCOMPLETE)
+                        return
+                    case _:
+                        self.stage(STARTING)
+            self.reply.progress(None)
+            await self._launch(slot)
+
+    async def _launch(self, slot: ExitStack) -> None:
         command = (
             executable,
             "-I",
@@ -144,7 +188,10 @@ class GraphPreparation:
         variables = FrozenOrderedDict(self.environment.items())
         lines = command_lines(command, env=variables, group=True)
         answer = await read_preparation(
-            lines, progress=self.reply.progress, pending=self.reply.finish
+            lines,
+            progress=self.reply.progress,
+            pending=self.reply.finish,
+            release=slot.close,
         )
         self.reply.finish(value(answer))
 
@@ -195,12 +242,15 @@ class ClaimWorker:
             self.activity = None
             job.reply.finish(INCOMPLETE)
 
-        work = self.schedule(job)
         stage = notice.activity if notice is not None else STARTING
-        self.activity = IndexActivity(stage=stage, started_at=self.clock())
+        self._stage(stage)
+        work = self.schedule(job)
         work.add_done_callback(done)
         if notice is not None:
             job.reply.finish(notice)
+
+    def _stage(self, stage: str) -> None:
+        self.activity = IndexActivity(stage=stage, started_at=self.clock())
 
     def _notice(self) -> IndexPending | None:
         if self.compiler_lock is not None and writer_active(self.compiler_lock):
@@ -209,11 +259,23 @@ class ClaimWorker:
             )
         return None
 
-    def __call__(self, root: Path) -> Preparation | IndexPending:
-        job = GraphPreparation(environment=self.environment, root=root)
+    def __call__(
+        self,
+        root: Path,
+        *,
+        progress: Callable[[str | None], None] | None = None,
+    ) -> Preparation | IndexPending:
+        job = GraphPreparation(
+            environment=self.environment,
+            root=root,
+            compiler_lock=self.compiler_lock,
+            stage=self._stage,
+        )
         from_thread.run_sync(self._start, job, self._notice())
         with ExitStack() as cancel:
             _ = cancel.callback(from_thread.run_sync, job.reply.abandoned.set)
-            answer = job.reply.receive()
+            answer = job.reply.receive(
+                progress if progress is not None else observer()
+            )
             _ = cancel.pop_all()
             return answer
