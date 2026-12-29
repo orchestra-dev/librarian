@@ -65,11 +65,13 @@ from librarian.shell.file_reads import (
     stat_all,
     tree_modes,
 )
+from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
     directories_below,
     ensure_directory,
+    interruptible,
     read_optional,
     remove_tree,
     resolved,
@@ -775,7 +777,19 @@ class TrackedTree:
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
     ) -> Generator[PrepareTree]:
         self._ensure_state()
-        with waiting(self.path / "tree.lock"):
+        lock = self.path / "tree.lock"
+        admission = (
+            interruptible(
+                lock,
+                blocked=partial(
+                    report, "Waiting for this worktree's compiler index"
+                ),
+                check=check_request,
+            )
+            if policy is IndexPolicy.CLAIM
+            else waiting(lock)
+        )
+        with admission:
             mode = (
                 ProjectionMode.VERIFY
                 if policy is IndexPolicy.LOCAL

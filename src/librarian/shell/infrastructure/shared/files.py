@@ -1,13 +1,14 @@
 import os
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum, auto
-from fcntl import LOCK_EX, LOCK_NB, flock
+from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, flock
 from functools import partial
-from os import O_APPEND, O_CREAT, O_WRONLY, close
+from os import O_APPEND, O_CREAT, O_NOFOLLOW, O_RDONLY, O_WRONLY, close
 from pathlib import Path
 from shutil import rmtree
+from time import sleep
 from typing import Final, final
-lazy from collections.abc import Generator
+lazy from collections.abc import Callable, Generator
 lazy from os import stat_result
 
 from std import blocking
@@ -19,7 +20,7 @@ from std.files import (
     read,
     resolved_path,
 )
-from std.result import Ok, catching, raised, value
+from std.result import Err, Ok, catching, raised, value
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -27,6 +28,7 @@ lazy from librarian.shell.process_environment import EnvironmentVariables
 CACHE_ENV: Final = "XDG_CACHE_HOME"
 HOME_CACHE: Final = ".cache"
 STATE_DIR: Final = "librarian"
+LOCK_POLL_SECONDS: Final = 0.25
 
 
 def read_optional(path: Path) -> bytes | None:
@@ -117,18 +119,68 @@ def scratch_directory(
 
 
 @contextmanager
-def _locked(lock: Path, *, mode: int) -> Generator[int]:
-    opening = partial(os.open, lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
+def _descriptor(
+    lock: Path,
+    *,
+    flags: int = O_WRONLY | O_APPEND | O_CREAT,
+) -> Generator[int]:
+    opening = partial(os.open, lock, flags, 0o666)
     descriptor = value(blocking.call(opening) > run)
     try:
-        value(blocking.call(partial(flock, descriptor, mode)) > run)
         yield descriptor
     finally:
         value(blocking.call(partial(close, descriptor)) > run)
 
 
+@contextmanager
+def _locked(
+    lock: Path,
+    *,
+    mode: int,
+    flags: int = O_WRONLY | O_APPEND | O_CREAT,
+) -> Generator[int]:
+    with _descriptor(lock, flags=flags) as descriptor:
+        value(blocking.call(partial(flock, descriptor, mode)) > run)
+        yield descriptor
+
+
+@contextmanager
+def interruptible(
+    lock: Path,
+    *,
+    blocked: Callable[[], None],
+    check: Callable[[], None],
+) -> Generator[int]:
+    with _descriptor(lock) as descriptor:
+        acquire = partial(flock, descriptor, LOCK_EX | LOCK_NB)
+        attempt = blocking.call(acquire, catching=BlockingIOError)
+        match attempt > run:
+            case Err():
+                blocked()
+                check()
+                while isinstance(attempt > run, Err):
+                    sleep(LOCK_POLL_SECONDS)
+                    check()
+            case _:
+                pass
+        check()
+        yield descriptor
+
+
 def waiting(lock: Path) -> AbstractContextManager[int]:
     return _locked(lock, mode=LOCK_EX)
+
+
+def writer_active(lock: Path) -> bool:
+    with ExitStack() as stack:
+        probe = _locked(
+            lock, mode=LOCK_SH | LOCK_NB, flags=O_RDONLY | O_NOFOLLOW
+        )
+        match catching(OSError)(stack.enter_context)(probe):
+            case Err(BlockingIOError()):
+                return True
+            case _:
+                return False
 
 
 @contextmanager

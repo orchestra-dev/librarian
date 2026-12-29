@@ -17,12 +17,14 @@ from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
 from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
 from librarian.core.holds import AgentName, Aspect, HoldId, Stated
+from librarian.core.index_view import IndexStatus
 from librarian.core.notices import Notice
 from librarian.shell.interfaces.mcp import (
     CLAIM,
     DEPENDENCIES,
     DEPENDENTS,
     IMPACT,
+    INDEX_STATUS,
     MY_HOLDS,
     NO_AGENT,
     NOTICES,
@@ -55,6 +57,7 @@ NAMED_A: Final = Named(name=A)
 START: Final = Path("/repo")
 DESCRIPTIONS: Final = FrozenOrderedDict((
     ("claim", CLAIM),
+    ("index_status", INDEX_STATUS),
     ("retry_index", RETRY_INDEX),
     ("renew", RENEW),
     ("release", RELEASE),
@@ -115,9 +118,18 @@ def test_retry_reports_the_build_failure_without_claiming(
     )
     application = FakeApplication(unverified=failure)
     tools = _tools(application, mcp_callers, fallback=NAMED_A)
-    response = _answered(tools.retry_index())
+    response = _answered(tools.indexing.retry_index())
     assert response.get("error") == str(failure)
     assert application.log.calls == FrozenList((call("retry_index"),))
+
+
+def test_index_status_needs_no_identity_and_launches_nothing(
+    mcp_callers: FakeCallers,
+) -> None:
+    application = FakeApplication()
+    tools = _tools(application, mcp_callers, fallback=None)
+    assert _answered(tools.indexing.index_status()) == IndexStatus()
+    assert application.log.calls == FrozenList((call("index_status"),))
 
 
 def test_tools_without_an_agent_refuse(mcp_callers: FakeCallers) -> None:

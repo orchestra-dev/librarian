@@ -54,6 +54,21 @@ class IndexFailure:
 
 @final
 @record
+class IndexActivity:
+    stage: str
+    started_at: float
+
+
+@final
+@record
+class IndexStatus:
+    activity: IndexActivity | None = None
+    last_generation: str | None = None
+    last_error: str | None = None
+
+
+@final
+@record
 class IndexState:
     stamp: str
     dependencies: FrozenList[Dependency]

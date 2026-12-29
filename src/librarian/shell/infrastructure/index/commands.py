@@ -18,7 +18,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import FileKind, file_kind, read, renamed, write
+from std.files import FileKind, file_kind, read, renamed, unlinked, write
 from std.record import record, stateful
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
@@ -52,6 +52,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.resync import IndexPolicy
 from librarian.core.scip import IndexerPin
+from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.index.python import PythonTools
 from librarian.shell.infrastructure.index.runtime import (
     OUTPUT,
@@ -66,6 +67,7 @@ from librarian.shell.infrastructure.shared.files import (
     cache_home,
     ensure_directory,
     ensure_parents,
+    interruptible,
     remove_tree,
     resolved,
     scratch_directory,
@@ -512,10 +514,33 @@ def _retained(
     if projection is None:
         return None
     if command in projection.commands:
-        return projection.retained.get(command)
+        part = projection.retained.get(command)
+        if part is not None:
+            (pin,) = indexer_pins((command,))
+            report(f"Reusing verified {pin.name} output")
+        return part
     if not projection.inputs.intact(root):
         raise ChangedProjectError(root)
     return None
+
+
+def _completed_part(part: Path) -> bytes:
+    data = raised(part >> read(bytes) > run)
+    raised(part >> unlinked > run)
+    return data
+
+
+@contextmanager
+def _admission(command: str, *, claim_lock: Path | None) -> Generator[None]:
+    pins = indexer_pins((command,))
+    if claim_lock is None or pins != (RUST_ANALYZER,):
+        yield
+        return
+    message = "Waiting for rust-analyzer in another worktree of this repository"
+    with interruptible(
+        claim_lock, blocked=partial(report, message), check=check_request
+    ):
+        yield
 
 
 @final
@@ -530,6 +555,7 @@ class ProcessIndexer:
     policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED
     projection: ProjectedIndex | None = None
     directories: DirectoryReads | None = None
+    claim_lock: Path | None = None
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -543,6 +569,7 @@ class ProcessIndexer:
             and self.search == other.search
             and self.policy is other.policy
             and self.projection == other.projection
+            and self.claim_lock == other.claim_lock
         )
 
     @override
@@ -556,6 +583,7 @@ class ProcessIndexer:
             self.search,
             self.policy,
             self.projection,
+            self.claim_lock,
         ))
 
     @classmethod
@@ -566,6 +594,7 @@ class ProcessIndexer:
         installs: Path,
         venv: Path,
         search: str = "",
+        claim_lock: Path | None = None,
     ) -> ProcessIndexer:
         return cls(
             installs=SharedInstalls(path=installs),
@@ -573,6 +602,7 @@ class ProcessIndexer:
             version=VERSION,
             environment=uv_environment(venv),
             search=search,
+            claim_lock=claim_lock,
         )
 
     def _resolved(self, arguments: OrderedSequence[str]) -> FrozenList[str]:
@@ -617,6 +647,9 @@ class ProcessIndexer:
         part: Path,
         configuration: Controls,
     ) -> Path:
+        if pins := indexer_pins((command,)):
+            (pin,) = pins
+            report(f"Running {pin.name}")
         if FrozenList(split(command)) == RUST_ARGUMENTS:
             version = self._started(
                 RUST_ANALYZER_VERSION, root=root, output=ProcessOutput.CAPTURE
@@ -804,6 +837,7 @@ class ProcessIndexer:
             controls, workdir=self.workdir, projection=self.projection
         )
         verified = self.projection if self.policy is IndexPolicy.CLAIM else None
+        lock = self.claim_lock if self.policy is IndexPolicy.CLAIM else None
         execute = catching(OSError, SubprocessError, FailureError)(self._run)
 
         for number, (command, configuration) in enumerate(controls):
@@ -812,24 +846,23 @@ class ProcessIndexer:
             ) is not None:
                 yield kept
                 continue
-            match execute(
-                command,
-                root=root,
-                target=target,
-                part=output.with_name(f"{output.name}.part{number}"),
-                configuration=configuration,
-            ):
+            with _admission(command, claim_lock=lock):
+                result = execute(
+                    command,
+                    root=root,
+                    target=target,
+                    part=output.with_name(f"{output.name}.part{number}"),
+                    configuration=configuration,
+                )
+            match result:
                 case Err(error):
                     pins = indexer_pins((command,))
                     if not pins:
                         raise error
                     (pin,) = pins
                     raise IndexerError(pin, problem=error) from error
-                case result:
-                    part = result.value
-                    data = part.read_bytes()
-                    part.unlink()
-                    yield data
+                case _:
+                    yield _completed_part(result.value)
 
     def index(
         self,

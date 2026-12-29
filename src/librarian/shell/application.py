@@ -76,7 +76,7 @@ from librarian.core.holds import (
     WorktreeRoot,
 )
 from librarian.core.imports import uncertain_targets
-from librarian.core.index_view import IndexFailure, IndexState
+from librarian.core.index_view import IndexFailure, IndexState, IndexStatus
 from librarian.core.indexers import (
     BuildSources,
     Commands,
@@ -176,6 +176,7 @@ from librarian.shell.environment import (
     ProjectLock,
     Providers,
 )
+from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
@@ -574,6 +575,8 @@ class IndexView(Protocol):
 
 
 class Index(Protocol):
+    def status(self) -> IndexStatus: ...
+
     def view(self) -> IndexView: ...
 
     def mounted_dependencies(self) -> Iterator[Dependency]: ...
@@ -1739,9 +1742,11 @@ class _Edits:
 
         def session_plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
             sources = edit_sources(terms, live=live)
-            return plan_claim(
+            planned = plan_claim(
                 name, terms=terms, snapshot=scope(sources), live=live, cap=cap
             )
+            check_request()
+            return planned
 
         return self.repo.holds.claim(
             agent,
@@ -2003,7 +2008,9 @@ class _Indexes:
             return replace(initial, check=DependencyCheck.BEFORE_BUILD)
         if not self.needed(initial, trigger=trigger):
             return initial
+        report("Preparing the tracked worktree for compiler indexing")
         with self.repo.tree.indexing(policy=policy) as prepare:
+            check_request()
             if initial.view.superseded():
                 selected = self.selection(initial.check)
                 if not self.needed(selected):
@@ -2040,6 +2047,7 @@ class _Indexes:
         *,
         policy: IndexPolicy,
     ) -> _PreparedIndex | EnvironmentFailed:
+        report("Checking the worktree's compiler index")
         selected = self.selection(DependencyCheck.BEFORE_BUILD)
         return _validated(
             self.build_index(selected, trigger=trigger, policy=policy)
@@ -2149,6 +2157,7 @@ class _Repository(ABC):
             case prepared:
                 if missing := prepared.unavailable():
                     return replace(_NOTHING, error=str(missing))
+        report("Resolving the claim against the current graph and holds")
         with self._workspace.editing(prepared.view) as (sources, status):
             return self._edits.claim(
                 agent,
@@ -2274,6 +2283,9 @@ class Librarian(_Repository):
             installs=indexer_cache(environment),
             venv=tree.venv,
             search=environment.get("PATH") or "",
+            claim_lock=holds.path.with_name(
+                f"{holds.path.name}.rust-analyzer.lock"
+            ),
         )
         return cls(
             checkout=checkout,
@@ -2293,6 +2305,9 @@ class Librarian(_Repository):
             indexer=indexer,
             tree=tree,
         )
+
+    def index_status(self) -> IndexStatus:
+        return self.index.status()
 
     def symbols(self, path_text: str) -> FrozenList[Symbol]:
         match parse_path(path_text), self.checkout.read(path_text):

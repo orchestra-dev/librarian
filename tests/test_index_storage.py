@@ -1,5 +1,7 @@
+from asyncio import CancelledError
 from contextlib import closing
 from dataclasses import replace
+from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 from functools import partial
 from pathlib import Path
 from shlex import split
@@ -13,11 +15,12 @@ from std.record import record
 from std.result import raised
 
 from librarian.core.digests import content_digest
-from librarian.core.index_view import IndexFailure, IndexStage
+from librarian.core.index_view import IndexFailure, IndexStage, IndexStatus
 from librarian.core.indexers import (
     NO_ENVIRONMENT,
     PYTHON_ENVIRONMENT,
     RUST_ANALYZER,
+    RUST_SCIP,
     SCIP_PYTHON_PATCH,
     SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
@@ -45,6 +48,7 @@ from librarian.core.scip import (
 )
 from librarian.shell import version
 from librarian.shell.file_reads import DirectoryReads
+from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_wire import EncodedMeta
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index.commands import (
@@ -893,6 +897,7 @@ def test_a_failure_report_is_bound_to_one_catalog_write(tmp_path: Path) -> None:
     )
     original = files.view()
     assert original.state.failure is not None
+    assert files.status().last_error == str(original.state.failure)
     assert original.state.failed_inputs is not None
     path = files.store.catalog_path
     copy = path.with_suffix(".copy")
@@ -902,7 +907,124 @@ def test_a_failure_report_is_bound_to_one_catalog_write(tmp_path: Path) -> None:
     reopened = files.view()
     assert reopened.state.last == original.state.last
     assert reopened.state.failure is None
+    assert files.status().last_error is None
     assert reopened.state.failed_inputs is None
+
+
+def _active(files: IndexFiles) -> str:
+    status = files.status()
+    assert status.activity is not None
+    assert status.activity.started_at > 0
+    return status.activity.stage
+
+
+def _started_rust(
+    process: Process,
+    *,
+    reader: IndexFiles,
+    other: int,
+) -> str:
+    with pytest.raises(BlockingIOError):
+        flock(other, LOCK_EX | LOCK_NB)
+    assert _active(reader) == "Running rust-analyzer"
+    if "--version" in process.arguments:
+        return f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}"
+    target = index_builds.output(process.arguments)
+    assert target is not None
+    _ = target.write_bytes(ONE)
+    return ""
+
+
+def test_a_cold_claim_waits_only_for_the_shared_rust_invocation(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    reader = index_builds.files(tmp_path)
+    assert reader.status() == IndexStatus()
+    assert not files.store.monitor.path.exists()
+    lock = tmp_path / "compiler.lock"
+    with lock.open("ab") as other:
+        flock(other, LOCK_EX)
+
+        def progress(message: str) -> None:
+            assert _active(reader) == message
+            if message.startswith("Waiting"):
+                flock(other, LOCK_UN)
+
+        descriptor = other.fileno()
+        runner = replace(
+            _indexer(tmp_path),
+            policy=IndexPolicy.CLAIM,
+            claim_lock=lock,
+            start=partial(_started_rust, reader=reader, other=descriptor),
+        )
+        with observing(IndexProgress(send=progress, check=_continue)):
+            view = files.build(
+                index_builds.project(tmp_path),
+                plan=index_builds.plan(RUST_SCIP),
+                indexer=runner,
+                snapshot=index_builds.no_sources,
+            )
+        flock(other, LOCK_EX | LOCK_NB)
+    assert view is not None
+    assert view.state.failure is None
+    assert reader.status().last_generation
+    assert reader.status().activity is None
+
+
+def _continue() -> None:
+    return
+
+
+def test_an_unwritable_status_file_cannot_break_an_index_build(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    files.store.monitor.path.mkdir()
+    runner = replace(_indexer(tmp_path), policy=IndexPolicy.CLAIM)
+    view = files.build(
+        index_builds.project(tmp_path),
+        plan=index_builds.plan(),
+        indexer=runner,
+        snapshot=index_builds.no_sources,
+    )
+    assert view is not None
+    assert view.state.failure is None
+    assert files.status().activity is None
+    assert files.status().last_generation
+
+
+def test_a_cancelled_waiter_cannot_run_or_record_an_index_failure(
+    tmp_path: Path,
+) -> None:
+    files = index_builds.files(tmp_path)
+    lock = tmp_path / "compiler.lock"
+    runner = replace(
+        _indexer(tmp_path), policy=IndexPolicy.CLAIM, claim_lock=lock
+    )
+    with lock.open("ab") as other:
+        flock(other, LOCK_EX)
+        cancelled_at = CallLog()
+
+        def cancel(message: str) -> None:
+            if message.startswith("Waiting"):
+                cancelled_at.add("cancelled")
+
+        def cancelled() -> None:
+            if cancelled_at.calls:
+                raise CancelledError
+
+        progress = IndexProgress(send=cancel, check=cancelled)
+        with observing(progress), pytest.raises(CancelledError):
+            _ = files.build(
+                index_builds.project(tmp_path),
+                plan=index_builds.plan(RUST_SCIP),
+                indexer=runner,
+                snapshot=index_builds.no_sources,
+            )
+        assert not files.busy()
+    assert files.status() == IndexStatus()
+    assert not files.store.catalog_path.exists()
 
 
 def test_an_interrupted_build_discards_parts_and_keeps_the_published_index(
