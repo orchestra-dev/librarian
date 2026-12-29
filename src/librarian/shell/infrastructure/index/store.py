@@ -171,7 +171,9 @@ from librarian.shell.syntax import parser_digest
 from librarian.shell.tracked_files import attempted_inputs
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
+lazy from librarian.core.scip import IndexRevision
 lazy from librarian.core.sync import ParsedFiles
+lazy from librarian.shell.infrastructure.claim_sources import ClaimSources
 lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
@@ -543,19 +545,23 @@ class _Snapshots:
             case _:
                 return None
 
+    def install(self, items: OrderedSequence[Object]) -> None:
+        if not items:
+            return
+        ensure_directory(self.root.parent)
+        ensure_directory(self.root)
+        additions = FrozenOrderedSet(item.id for item in items)
+        found = self._observed(additions)
+        if missing := FrozenList(
+            item for item in items if item.id not in found
+        ):
+            value(_write_snapshots(self.root, missing) > run)
+        if found:
+            self.previous = FrozenOrderedDict.of(self.previous) | found
+
     def publish(self, meta: IndexUpdate) -> EncodedMeta:
         encoded = EncodedMeta.of(meta)
-        if encoded.additions:
-            ensure_directory(self.root)
-            additions = FrozenOrderedSet(item.id for item in encoded.additions)
-            found = self._observed(additions)
-            missing = FrozenList(
-                item for item in encoded.additions if item.id not in found
-            )
-            if missing:
-                value(_write_snapshots(self.root, missing) > run)
-            if found:
-                self.previous = FrozenOrderedDict.of(self.previous) | found
+        self.install(encoded.additions)
         _ = self._required(encoded.manifest)
         return encoded
 
@@ -646,7 +652,7 @@ class AnalysisStore:
         )
         self._read = lru_cache(maxsize=1)(_analysis)
         self._verified: PayloadVersion | None = None
-        self._snapshots = _Snapshots(self.directory)
+        self.snapshots: Final = _Snapshots(self.directory)
 
     def catalog(self) -> Catalog:
         found = self.catalog_path >> read(CATALOG) > run
@@ -783,7 +789,7 @@ class AnalysisStore:
             previous=self._verified,
         )
         match attempt > run:
-            case Ok(payload) if stored := self._snapshots.stored(selected.meta):
+            case Ok(payload) if stored := self.snapshots.stored(selected.meta):
                 self._verified = payload.version
                 return Analysis(
                     entry=request.entry,
@@ -807,7 +813,7 @@ class AnalysisStore:
         if not _matches(staging, digest=meta.data):
             raise InvalidAnalysisError(staging)
         ensure_directory(self.directory)
-        encoded = self._snapshots.publish(meta)
+        encoded = self.snapshots.publish(meta)
         payload = analysis_bytes(
             identity, meta=encoded.manifest, dependencies=dependencies
         )
@@ -1141,6 +1147,7 @@ class _Job:
     previous: Analysis | None
     proofs: FrozenOrderedDict[str, Digest]
     commands: CommandStore | None
+    history: Callable[[IndexRevision], IndexManifest | None]
     verified: ValidatedDocuments = NO_VALIDATIONS
 
     def _output(
@@ -1406,11 +1413,10 @@ class _Job:
             identity=self.identity,
             products=products,
         )
-        previous = self.previous
         fresh = SourceSnapshots.of(
             sources,
             revision=current,
-            previous=previous.stored.meta if previous is not None else None,
+            previous=self.history(current),
         )
         errors = FrozenList(syntax_errors(documents))
         recorded = IndexMeta(
@@ -1498,6 +1504,35 @@ class _IndexBuild:
             is not None
         )
 
+    def _source_history(
+        self,
+        taken: BuildSources,
+        *,
+        previous: Analysis | None,
+        commands: CommandStore | None,
+    ) -> Callable[[IndexRevision], IndexManifest | None]:
+        def prior(current: IndexRevision) -> IndexManifest | None:
+            if previous is not None:
+                return previous.stored.meta
+            if (
+                commands is None
+                or self.owner.supplied is not None
+                or taken.dependencies
+            ):
+                return None
+            cache = self.owner.claim_sources
+            if cache is None or cache.commit != taken.commit:
+                return None
+            match cache.restore(
+                current, install=self.owner.store.snapshots.install
+            ):
+                case Ok(meta):
+                    return meta
+                case _:
+                    return None
+
+        return prior
+
     @catching(OSError, SubprocessError, FailureError)
     def _prepared(
         self,
@@ -1564,6 +1599,7 @@ class _IndexBuild:
             and supports_documents(plan)
             else None
         )
+        previous = self.owner.store.current()
         return _Job(
             root=root,
             plan=plan,
@@ -1571,9 +1607,12 @@ class _IndexBuild:
             indexer=prepared,
             mounted=mounted,
             identity=identity,
-            previous=self.owner.store.current(),
+            previous=previous,
             proofs=proofs,
             commands=commands,
+            history=self._source_history(
+                captured, previous=previous, commands=commands
+            ),
             prepared=environment if plan.environment is not None else None,
         )
 
@@ -1673,6 +1712,7 @@ class IndexFiles:
     launch: Launch = launch_detached
     documents_db: Path | None = None
     supplied: Path | None = None
+    claim_sources: ClaimSources | None = None
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -1683,6 +1723,7 @@ class IndexFiles:
             and self.launch == other.launch
             and self.documents_db == other.documents_db
             and self.supplied == other.supplied
+            and self.claim_sources == other.claim_sources
         )
 
     @override
@@ -1693,6 +1734,7 @@ class IndexFiles:
             self.launch,
             self.documents_db,
             self.supplied,
+            self.claim_sources,
         ))
 
     @classmethod

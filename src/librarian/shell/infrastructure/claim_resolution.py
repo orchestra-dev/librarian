@@ -1,32 +1,19 @@
-from compression.zstd import ZstdError, ZstdFile
 from dataclasses import replace
-from io import BytesIO
-from stat import S_ISREG
 from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
-from std.codec import Json, Utf8
+from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict
-from std.files import file_stat, write
 from std.record import record, stateful
-from std.result import Err, FailureError, Ok, catching, raised
-lazy from std.collections import OrderedMapping
+from std.result import FailureError, Ok, catching
 
 from librarian.core.digests import Digest
 from librarian.core.scip import IndexManifest, IndexMeta, IndexRevision
-from librarian.shell.file_reads import view_contents
 from librarian.shell.graph_nodes import index_for
-from librarian.shell.history_objects import (
-    HistoryError,
-    Object,
-    Roots,
-    StaleRootError,
-    Update,
-)
+from librarian.shell.history_objects import Object, Roots, Update
 from librarian.shell.index_inputs import IndexDocuments
-from librarian.shell.index_wire import ENVELOPE
-from librarian.shell.runtime import run
+from librarian.shell.infrastructure.object_archive import ObjectArchive
 from librarian.shell.syntax import implementation_digest
 lazy from librarian.shell.graph_nodes import Resolved
 lazy from librarian.shell.history_objects import Store
@@ -45,115 +32,21 @@ class _Inputs:
     documents: FrozenList[tuple[str, Digest]]
 
 
-@final
-@record
-class _Directory:
-    identity: Digest
-    roots: Roots
-    sizes: FrozenOrderedDict[Digest, int]
-
-    @staticmethod
-    def read(line: bytes) -> _Directory:
-        header = raised(Utf8.parse(line))
-        envelope = raised(ENVELOPE.parse(header))
-        checked = envelope.checked()
-        text = raised(Utf8.parse(checked))
-        return raised(_DIRECTORY.parse(text))
-
-    def objects(self, stream: ZstdFile) -> Iterator[Object]:
-        for digest, size in self.sizes.items():
-            if size <= 0:
-                raise HistoryError(reason="Invalid resolution object size")
-            yield Object(id=digest, data=stream.read(size))
-        if stream.read(1):
-            raise HistoryError(reason="Unexpected resolution data")
-
-
 _INPUTS: Final = Json(_Inputs, preserve_type=False)
-_DIRECTORY: Final = Json(_Directory, preserve_type=False)
 _INDEX_AND_ANALYSIS: Final = 2
 _MODULES: Final = FrozenList((
     __name__,
+    ObjectArchive.__module__,
     "librarian.shell.history_objects",
     "librarian.shell.infrastructure.graph",
 ))
 
 
 @final
-@record
-class _Archive:
-    path: Path
-    identity: Digest
-
-    @property
-    def previous(self) -> str:
-        return f"resolution/{self.identity}"
-
-    @catching(
-        OSError,
-        EOFError,
-        ZstdError,
-        ValueError,
-        FailureError,
-        StaleRootError,
-        OverflowError,
-    )
-    def restore(self, store: Store) -> str | None:
-        info = raised(self.path >> file_stat(follow_symlinks=False) > run)
-        if not S_ISREG(info.st_mode) or info.st_nlink != 1:
-            return None
-        raw = raised(view_contents(self.path) > run)
-        if raw is None:
-            return None
-        with ZstdFile(BytesIO(raw)) as stream:
-            directory = _Directory.read(stream.readline())
-            if (
-                directory.identity != self.identity
-                or len(directory.roots) != _INDEX_AND_ANALYSIS
-            ):
-                return None
-            updates = (
-                Update(
-                    name=prefix + self.previous, expected=None, target=digest
-                )
-                for prefix, digest in directory.roots.items()
-            )
-            store.publish(updates, objects=directory.objects(stream))
-            return self.previous
-
-    @catching(OSError, ZstdError, ValueError, FailureError, OverflowError)
-    def save(
-        self,
-        roots: Roots,
-        *,
-        objects: OrderedMapping[Digest, Object],
-    ) -> None:
-        match self.path >> file_stat(follow_symlinks=False) > run:
-            case Ok(info) if S_ISREG(info.st_mode) and info.st_nlink == 1:
-                pass
-            case Err(FileNotFoundError()):
-                pass
-            case _:
-                return
-        sizes = FrozenOrderedDict(
-            (key, len(node.data)) for key, node in objects.items()
-        )
-        directory = _Directory(identity=self.identity, roots=roots, sizes=sizes)
-        encoded = Object.encoded(directory, codec=_DIRECTORY)
-        header = raised(ENVELOPE.render(encoded))
-        buffer = BytesIO()
-        with ZstdFile(buffer, "wb", level=1) as stream:
-            _ = stream.write((header + "\n").encode())
-            for node in objects.values():
-                _ = stream.write(node.data)
-        _ = buffer.getvalue() >> write(bytes, mode="replace") >> self.path > run
-
-
-@final
 @stateful
 class _Recording:
     store: Store
-    archive: _Archive
+    archive: ObjectArchive
     stamp: str
 
     def roots(self) -> Roots:
@@ -192,7 +85,7 @@ class ClaimResolution:
     parser: Digest
 
     @catching(FailureError)
-    def _archive(self, source: IndexInput) -> _Archive | None:
+    def _archive(self, source: IndexInput) -> ObjectArchive | None:
         match source:
             case IndexDocuments(
                 meta=IndexMeta(revision=IndexRevision() as revision) as meta
@@ -220,7 +113,7 @@ class ClaimResolution:
             ),
         )
         identity = Object.encoded(inputs, codec=_INPUTS).id
-        return _Archive(path=self.path, identity=identity)
+        return ObjectArchive(path=self.path, identity=identity)
 
     def _history(
         self,
@@ -230,12 +123,24 @@ class ClaimResolution:
         source: IndexInput,
     ) -> tuple[Store, str | None]:
         match self._archive(source):
-            case Ok(_Archive() as archive):
+            case Ok(ObjectArchive() as archive):
                 pass
             case _:
                 return store, None
-        match archive.restore(store):
-            case Ok(str() as restored):
+
+        def restore(roots: Roots, objects: Iterator[Object]) -> str | None:
+            if len(roots) != _INDEX_AND_ANALYSIS:
+                return None
+            previous = f"resolution/{archive.identity}"
+            updates = (
+                Update(name=prefix + previous, expected=None, target=digest)
+                for prefix, digest in roots.items()
+            )
+            store.publish(updates, objects=objects)
+            return previous
+
+        match archive.read(restore):
+            case str() as restored:
                 return store, restored
             case _:
                 return _Recording(

@@ -52,6 +52,7 @@ from librarian.shell.file_reads import DirectoryReads
 from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_wire import EncodedMeta
+from librarian.shell.infrastructure.claim_sources import ClaimSources
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index.commands import (
     CONFIG,
@@ -95,6 +96,7 @@ from tests.index_builds import (
     ShopIndex,
 )
 from tests.indexer import fixture_environment
+from tests.recorded import stored
 from tests.scip_fixtures import (
     billing_index,
     doc,
@@ -1180,13 +1182,15 @@ def _rust_build(
     edit: bytes,
     data: bytes = ORIGINAL,
     policy: IndexPolicy = IndexPolicy.CLAIM,
+    shared: ClaimSources | None = None,
 ) -> IndexView:
     _ = (root / MAIN).write_bytes(edit)
     _ = (root / LIB).write_bytes(b"pub fn run() {}")
     runner = replace(
         _indexer(root), start=partial(_rust_output, data=data), policy=policy
     )
-    view = index_builds.files(root).build(
+    files = replace(index_builds.files(root), claim_sources=shared)
+    view = files.build(
         root,
         plan=index_builds.plan(RUST_SCIP),
         indexer=runner,
@@ -1203,6 +1207,100 @@ def _decoded_paths(view: IndexView) -> OrderedSequence[str]:
     return FrozenList(
         item.relative_path for item in loaded.parsed.documents.values()
     )
+
+
+def _shared_sources(root: Path) -> ClaimSources:
+    root.mkdir()
+    graph = GraphStore.open(root / "graph.db")
+    return ClaimSources(
+        path=root.parent / "claim-sources.zst", nodes=graph.nodes, commit="abc"
+    )
+
+
+def _published_sources(root: Path) -> IndexView:
+    shared = _shared_sources(root)
+    view = _rust_build(root, edit=b"fn main() {}", shared=shared)
+    assert _decoded_paths(view) == (MAIN, LIB)
+    assert view.working
+    graph = GraphStore.open(root / "graph.db")
+    sources = index_builds.taken(root, MAIN, LIB).sources
+    assert stored(graph, sources).parsed == len(sources)
+    current = index_builds.files(root).store.current()
+    assert current is not None
+    raised(shared.save(current.stored))
+    assert shared.path.is_file()
+    return view
+
+
+def _same_analysis(first: IndexView, second: IndexView) -> None:
+    before = first.contents()
+    after = second.contents()
+    assert before.edges == after.edges
+    prior = before.meta.revision
+    current = after.meta.revision
+    assert prior is not None
+    assert current is not None
+    assert prior.context.digest != current.context.digest
+    context = replace(current.context, digest=prior.context.digest)
+    revision = replace(current, context=context)
+    assert before.meta == replace(after.meta, revision=revision)
+
+
+def test_a_linked_claim_reuses_source_facts_after_its_own_index(
+    tmp_path: Path,
+) -> None:
+    first = _published_sources(tmp_path / "first")
+    root = tmp_path / "second"
+    shared = _shared_sources(root)
+    second = _rust_build(root, edit=b"fn main() {}", shared=shared)
+    assert _decoded_paths(second) == (MAIN, LIB)
+    assert first.state.stamp != second.state.stamp
+    _same_analysis(first, second)
+    assert not second.working
+    graph = GraphStore.open(root / "graph.db")
+    sources = index_builds.taken(root, MAIN, LIB).sources
+    assert stored(graph, sources).parsed == 0
+    original = GraphStore.open(tmp_path / "first" / "graph.db")
+    assert graph.stored_symbols() == original.stored_symbols()
+
+
+def test_shared_parses_cannot_supply_compiler_results(tmp_path: Path) -> None:
+    _ = _published_sources(tmp_path / "first")
+    root = tmp_path / "next"
+    shared = _shared_sources(root)
+    malformed = ORIGINAL + field_bytes(2, b"\xff")
+    failed = _rust_build(
+        root, edit=b"fn main() {}", data=malformed, shared=shared
+    )
+    assert failed.state.failure == IndexFailure(stage=IndexStage.OUTPUT)
+    assert failed.state.built is None
+    assert not shared.nodes.exists()
+
+
+def test_shared_parses_require_clean_matching_claim_inputs(
+    tmp_path: Path,
+) -> None:
+    _ = _published_sources(tmp_path / "first")
+    root = tmp_path / "edit"
+    changed = _rust_build(
+        root, edit=b"fn main() { run(); }", shared=_shared_sources(root)
+    )
+    assert changed.working
+    local = tmp_path / "local"
+    regular = _rust_build(
+        local,
+        edit=b"fn main() {}",
+        shared=_shared_sources(local),
+        policy=IndexPolicy.LOCAL,
+    )
+    assert regular.working
+    damaged = tmp_path / "damaged"
+    cache = _shared_sources(damaged)
+    _ = cache.path.write_bytes(cache.path.read_bytes()[:-1])
+    rebuilt = _rust_build(damaged, edit=b"fn main() {}", shared=cache)
+    assert _decoded_paths(rebuilt) == (MAIN, LIB)
+    assert rebuilt.working
+    assert not cache.nodes.exists()
 
 
 def test_a_claim_rechecks_only_changed_documents_and_sources(
