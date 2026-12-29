@@ -8,6 +8,7 @@ from std.record import record
 lazy from std.collections import OrderedMapping
 
 lazy from librarian.core.dependencies import Dependency, IndexedDependencies
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.indexers import Build
 lazy from librarian.core.packages import PackageName
 lazy from librarian.core.scip import IndexerPin, IndexInfo, IndexManifest
@@ -60,6 +61,7 @@ class IndexState:
     last: Build | None
     indexed: IndexedDependencies = FrozenOrderedDict()
     failure: IndexFailure | None = None
+    failed_inputs: Digest | None = None
 
     def mounted(self) -> Iterator[RepoPath]:
         for dependency in self.dependencies:

@@ -206,7 +206,7 @@ from librarian.shell.manifests import (
     read_declarations,
 )
 from librarian.shell.results import Results, outcomes_at
-from librarian.shell.tracked_files import mounted_digests
+from librarian.shell.tracked_files import attempted_inputs, mounted_digests
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
@@ -1877,24 +1877,27 @@ class _Indexes:
     repo: _Repository
     directories: DirectoryReads | None = None
 
-    def behind(
-        self,
-        view: IndexView,
-        *,
-        reads: ConfigReads,
-        check: DependencyCheck,
-    ) -> bool:
+    def behind(self, selected: _PreparedIndex) -> bool:
+        view = selected.view
         built = view.state.built
+        if built is None:
+            previous = view.state.failed_inputs
+            if previous is None:
+                if selected.check is DependencyCheck.BEFORE_BUILD:
+                    _ = self.dependencies(selected.reads)
+                return False
+            taken = self.build_sources(selected.reads)
+            return attempted_inputs(taken, plan=selected.plan) != previous
         checkout = self.repo.checkout
         match checkout.tree(mounted=()):
             case InvalidPath():
                 return False
             case tree:
                 tracked = checkout.digests(tree, status=checkout.status())
-        return (
-            built is not None and index_behind(built, files=tracked) is not None
-        ) or self.dependencies_behind(
-            tracked, view=view, reads=reads, check=check
+        return index_behind(
+            built, files=tracked
+        ) is not None or self.dependencies_behind(
+            tracked, view=view, reads=selected.reads, check=selected.check
         )
 
     def dependencies_behind(
@@ -1976,7 +1979,7 @@ class _Indexes:
                 plan=chosen,
                 staged=(),
             )
-            or self.behind(view, reads=selected.reads, check=selected.check)
+            or self.behind(selected)
         )
 
     def selection(self, check: DependencyCheck) -> _PreparedIndex:

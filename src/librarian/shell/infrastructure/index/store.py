@@ -145,6 +145,7 @@ from librarian.shell.infrastructure.shared.files import (
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
 from librarian.shell.syntax import parser_digest
+from librarian.shell.tracked_files import attempted_inputs
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
 lazy from librarian.core.sync import ParsedFiles
@@ -435,9 +436,17 @@ class _FailureReport:
     problem: IndexFailure
 
 
+@final
+@record
+class _FailedInputs:
+    stamp: str
+    digest: Digest
+
+
 RETAINED: Final = 4
 CATALOG: Final = Json(Catalog, preserve_type=False)
 FAILURE_REPORT: Final = Json(_FailureReport, preserve_type=False)
+FAILED_INPUTS: Final = Json(_FailedInputs, preserve_type=False)
 GENERATION: Final = r"[a-f0-9]{64}"
 SNAPSHOTS: Final = "snapshots"
 
@@ -600,6 +609,7 @@ class AnalysisStore:
         self.directory: Final = path.with_name(f"{path.name}.analyses-v5")
         self.catalog_path: Final = self.directory / "catalog.json"
         self.failure_path: Final = self.directory / "failure.json"
+        self.inputs_path: Final = self.directory / "failed-inputs.json"
         self.lock_path: Final = path.with_name(f"{path.name}.lock")
         self.log_path: Final = path.with_name(f"{path.name}.log")
         self._read = lru_cache(maxsize=1)(_analysis)
@@ -618,16 +628,30 @@ class AnalysisStore:
     def superseded(self, catalog: Catalog, *, stamp: str | None) -> bool:
         return catalog != self.catalog() or self.failure_stamp(catalog) != stamp
 
-    def reported(self, stamp: str | None) -> IndexFailure | None:
+    def reported(
+        self,
+        stamp: str | None,
+    ) -> tuple[IndexFailure | None, Digest | None]:
         if stamp is None:
-            return None
-        match self.failure_path >> read(FAILURE_REPORT) > run:
-            case Ok(report) if report.stamp == stamp:
-                return report.problem
-            case _:
-                return None
+            return None, None
+        report = self.failure_path >> read(FAILURE_REPORT) > run
+        inputs = self.inputs_path >> read(FAILED_INPUTS) > run
+        return (
+            report.value.problem
+            if isinstance(report, Ok) and report.value.stamp == stamp
+            else None,
+            inputs.value.digest
+            if isinstance(inputs, Ok) and inputs.value.stamp == stamp
+            else None,
+        )
 
-    def failure(self, failed: FailedBuild, *, problem: IndexFailure) -> None:
+    def failure(
+        self,
+        failed: FailedBuild,
+        *,
+        problem: IndexFailure,
+        inputs: Digest | None,
+    ) -> None:
         ensure_directory(self.directory)
         revised_catalog = replace(self.catalog(), failed=failed)
         self._save(revised_catalog)
@@ -637,6 +661,13 @@ class AnalysisStore:
         report = _FailureReport(stamp=stamp, problem=problem)
         _ = (
             report >> write(FAILURE_REPORT, mode="replace") >> self.failure_path
+            > run
+        )
+        if inputs is None:
+            return
+        recorded = _FailedInputs(stamp=stamp, digest=inputs)
+        _ = (
+            recorded >> write(FAILED_INPUTS, mode="replace") >> self.inputs_path
             > run
         )
 
@@ -752,6 +783,7 @@ class AnalysisStore:
             self._save(selected)
         if catalog.failed is not None:
             _ = self.failure_path >> unlinked > run
+            _ = self.inputs_path >> unlinked > run
         retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
         for path in value(glob_paths(self.directory, "*") > run):
             if (
@@ -1527,6 +1559,7 @@ class IndexFiles:
         superseded = partial(self.store.superseded, catalog, stamp=stamp)
         found = self.store.selected(catalog, published=published)
         if found is None:
+            problem, inputs = self.store.reported(stamp)
             data = (
                 read_optional(self.supplied)
                 if self.supplied is not None
@@ -1543,7 +1576,8 @@ class IndexFiles:
                     dependencies=FrozenList(),
                     built=None,
                     last=catalog.failed,
-                    failure=failure or self.store.reported(stamp),
+                    failure=failure or problem,
+                    failed_inputs=inputs,
                 ),
             )
         mounts = FrozenList(self.cache.mounts(found.dependencies))
@@ -1664,6 +1698,7 @@ class IndexFiles:
                             commit=taken.commit, commands=plan.commands
                         ),
                         problem=failure,
+                        inputs=attempted_inputs(taken, plan=plan),
                     )
                     getLogger(__name__).warning("%s", failure)
                     published = None
