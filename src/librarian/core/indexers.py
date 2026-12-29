@@ -93,6 +93,19 @@ RUST_TOOLCHAIN: Final = "1.100.0"
 RUST_ANALYZER: Final = IndexerPin(
     name="rust-analyzer", version=f"{RUST_TOOLCHAIN} (0ef1bc3 2026-11-09)"
 )
+RUST_INSTALL: Final = (
+    f"rustup toolchain install {RUST_TOOLCHAIN} --profile minimal"
+    f" --component {RUST_ANALYZER.name} --component rust-src --no-self-update"
+)
+RUST_COMPONENTS: Final = FrozenList((
+    "rustup",
+    "component",
+    "list",
+    "--toolchain",
+    RUST_TOOLCHAIN,
+    "--installed",
+    "--quiet",
+))
 RUST_ANALYZER_VERSION: Final = (
     f"rustup run {RUST_TOOLCHAIN} rust-analyzer --version"
 )
@@ -248,9 +261,7 @@ INDEXERS: Final = FrozenList((
     Indexer(
         language="rust",
         pin=RUST_ANALYZER,
-        setup=FrozenList((
-            f"rustup toolchain install {RUST_TOOLCHAIN} --profile minimal --component rust-analyzer --component rust-src --no-self-update",
-        )),
+        setup=FrozenList((RUST_INSTALL,)),
         command=RUST_SCIP,
         suffixes=FrozenOrderedSet((".rs",)),
         names=FrozenOrderedSet(("Cargo.toml",)),
@@ -259,6 +270,19 @@ INDEXERS: Final = FrozenList((
         resolution=CARGO_RESOLUTION,
     ),
 ))
+
+
+def rust_installed(output: str) -> bool:
+    components = FrozenOrderedSet(output.splitlines())
+    prefix = RUST_ANALYZER.name + "-"
+    return "rust-src" in components and any(
+        f"cargo-{host}" in components
+        and f"rustc-{host}" in components
+        and f"rust-std-{host}" in components
+        for component in components
+        if component.startswith(prefix)
+        and (host := component.removeprefix(prefix))
+    )
 
 
 def wanted(files: OrderedSequence[str]) -> OrderedSequence[Indexer]:

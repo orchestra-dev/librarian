@@ -3,7 +3,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
-from subprocess import SubprocessError
+from subprocess import CalledProcessError, SubprocessError
 from typing import Final, Protocol, TypedDict, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
@@ -32,6 +32,8 @@ from librarian.core.indexers import (
     RUST_ANALYZER,
     RUST_ANALYZER_VERSION,
     RUST_ARGUMENTS,
+    RUST_COMPONENTS,
+    RUST_INSTALL,
     SCIP_PYTHON,
     SCIP_PYTHON_TAG,
     SCIP_TYPESCRIPT,
@@ -45,6 +47,7 @@ from librarian.core.indexers import (
     dependency_plan,
     indexer_pins,
     pyright_config,
+    rust_installed,
     typescript_config,
 )
 from librarian.core.resync import IndexPolicy
@@ -674,8 +677,29 @@ class ProcessIndexer:
                         view.digest(arguments, configuration=configuration),
                     )
 
+    def _rust_installed(self, root: Path) -> bool:
+        settings = FrozenOrderedDict((("RUSTUP_AUTO_INSTALL", "0"),))
+        probe = Process(
+            arguments=RUST_COMPONENTS,
+            cwd=root,
+            environment=self.environment | settings,
+            output=ProcessOutput.CAPTURE,
+        )
+        inspect = catching(CalledProcessError, UnicodeError)(self.start)
+        match inspect(probe):
+            case Ok(inventory):
+                return rust_installed(inventory)
+            case Err(error=CalledProcessError() as failure) if (
+                failure.returncode < 0
+            ):
+                raise failure
+            case _:
+                return False
+
     def prepare(self, root: Path, /, *, plan: IndexPlan) -> PythonEnvironment:
         for command in plan.setup:
+            if command == RUST_INSTALL and self._rust_installed(root):
+                continue
             _ = self._started(
                 command, root=root, output=ProcessOutput.DIAGNOSTIC
             )
