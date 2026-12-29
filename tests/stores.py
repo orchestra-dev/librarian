@@ -413,13 +413,13 @@ class _GraphRead:
     def symbol_edges(self) -> FrozenList[Edge]:
         return FrozenList((*self.edges, *self._fixtures()))
 
-    def callers(
+    def caller_ids(
         self,
         targets: OrderedSequence[SymbolId],
-    ) -> OrderedSequence[Edge]:
+    ) -> OrderedSequence[SymbolId]:
         known = FrozenOrderedSet(symbol.id for symbol in self.stored_symbols())
         return FrozenList(
-            edge
+            edge.src
             for edge in self.symbol_edges()
             if edge.dst in targets and edge.src in known
         )

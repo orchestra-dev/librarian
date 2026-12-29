@@ -204,7 +204,7 @@ def spec_for(file_name: str) -> LanguageSpec | None:
 
 
 @cache
-def parser_for(grammar: Grammar) -> Parser:
+def _language(grammar: Grammar) -> Language:
     match grammar:
         case Grammar.PYTHON:
             language = tree_sitter_python.language()
@@ -216,13 +216,16 @@ def parser_for(grammar: Grammar) -> Parser:
             language = tree_sitter_rust.language()
         case _:
             assert_never(grammar)
-    return Parser(Language(language))
+    return Language(language)
+
+
+def parser_for(grammar: Grammar) -> Parser:
+    return Parser(_language(grammar))
 
 
 @cache
 def _macro_invocations() -> Query:
-    rust = Language(tree_sitter_rust.language())
-    return Query(rust, "(macro_invocation) @call")
+    return Query(_language(Grammar.RUST), "(macro_invocation) @call")
 
 
 def rust_macro_invocations(root: Node) -> Iterator[Node]:

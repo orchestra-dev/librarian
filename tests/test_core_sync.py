@@ -2,6 +2,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Parser
+lazy from tree_sitter import Point
 
 from librarian.core.digests import blob_id
 from librarian.core.fixtures import FixtureRequest
@@ -21,7 +22,7 @@ from librarian.core.sync import (
     to_read,
     touched,
 )
-from tests.support import repo_path, symbols
+from tests.support import repo_path, symbol, symbols
 
 OLD: Final = FileStat(mtime_ns=1, size=10)
 NEW: Final = FileStat(mtime_ns=2, size=10)
@@ -115,6 +116,24 @@ def test_a_parsed_file_lists_its_symbols_and_the_names_they_use() -> None:
     assert found.names == FrozenList((
         NameRow(src=function, name="g", path=path),
     ))
+
+
+def test_a_second_rust_request_can_parse_during_the_first() -> None:
+    path = repo_path("second.rs")
+
+    def source(offset: int, _position: Point) -> bytes:
+        if offset:
+            return b""
+        found = parsed(path, data=b"fn other() { call(); }", parsers=parser_for)
+        other = symbol("second.rs::other")
+        assert found.names == FrozenList((
+            NameRow(src=other, name="call", path=path),
+        ))
+        return b"fn first() {}"
+
+    outer = parser_for(Grammar.RUST)
+    tree = outer.parse(source)
+    assert not tree.root_node.has_error
 
 
 def test_a_parsed_file_derives_everything_from_one_parse() -> None:

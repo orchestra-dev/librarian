@@ -122,9 +122,9 @@ def _callers(
     targets: OrderedSequence[SymbolId],
     *,
     graph: Graph,
-) -> OrderedSequence[Edge]:
+) -> OrderedSequence[SymbolId]:
     return FrozenList(
-        edge
+        edge.src
         for target in targets
         for edge in graph.users.get(target, ())
         if edge.src in graph.by_id

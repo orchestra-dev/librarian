@@ -930,7 +930,25 @@ FIXTURE_USES: Final = (
     "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges"
 )
 FIXTURE_USES_TO: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges WHERE dst = ?"
-FIXTURE_CALLERS: Final = "SELECT f.src, f.dst, ? AS kind, f.path, ? AS evidence FROM graph_fixture_edges f JOIN graph_symbols s ON s.id = f.src WHERE f.dst IN (SELECT value FROM json_each(?))"
+CALLER_IDS: Final = """
+WITH targets(id) AS (SELECT value FROM json_each(?)),
+     names(name, only_target) AS (
+        SELECT name, CASE WHEN count(*) = 1 THEN min(id) END
+        FROM graph_symbols
+        WHERE id IN targets AND kind IN (SELECT value FROM json_each(?))
+        GROUP BY name
+     )
+SELECT e.src FROM graph_edges e JOIN graph_symbols s ON s.id = e.src
+WHERE e.dst IN targets AND s.exact = 1
+UNION
+SELECT f.src FROM graph_fixture_edges f JOIN graph_symbols s ON s.id = f.src
+WHERE f.dst IN targets
+UNION
+SELECT n.src FROM names JOIN graph_names n USING (name)
+JOIN graph_symbols s ON s.id = n.src
+WHERE s.exact = 0 AND n.src IS NOT names.only_target
+AND n.path IN (SELECT value FROM json_each(?))
+"""
 
 
 def _stored_symbols(
@@ -978,31 +996,28 @@ def _grammars(db: Connection) -> OrderedSet[Grammar]:
     return FrozenOrderedSet(Grammar(each) for each in found.split())
 
 
+def _eligible(db: Connection, paths: Iterable[RepoPath]) -> str:
+    indexed = _grammars(db)
+    return _paths(
+        str(path) for path in paths if links_by_name(path, indexed=indexed)
+    )
+
+
 def _named(
     db: Connection,
     *,
     paths: Iterable[RepoPath],
     sources: str | None = None,
-    targets: str | None = None,
 ) -> OrderedSequence[Edge]:
-    indexed = _grammars(db)
-    eligible = FrozenOrderedSet(
-        str(path) for path in paths if links_by_name(path, indexed=indexed)
-    )
-    if not eligible:
-        return FrozenList()
-    scope = _paths(eligible)
+    scope = _eligible(db, paths)
     query = NAMED + " AND n.path" + IN_IDS
     from_sources = " AND n.src" + IN_IDS if sources is not None else ""
-    to_targets = " AND s.id" + IN_IDS if targets is not None else ""
     pairs = fetch(
         db,
         schema=NamePairRows,
-        sql=query + from_sources + to_targets,
+        sql=query + from_sources,
         parameters=(
-            item
-            for item in (DECLARATIONS, scope, sources, targets)
-            if item is not None
+            item for item in (DECLARATIONS, scope, sources) if item is not None
         ),
     )
     found = _by_id(
@@ -1466,31 +1481,25 @@ class PinnedGraph:
     def mentions(self) -> Mentions:
         return _mentions(self.db, within=None)
 
-    def _guesses(self, *, targets: str | None = None) -> OrderedSequence[Edge]:
-        paths = (
+    def _paths(self) -> Iterator[RepoPath]:
+        return (
             path
             for name in self.root.files
             if isinstance(path := parse_path(name), RepoPath)
         )
-        return _named(self.db, paths=paths, targets=targets)
 
-    def callers(
+    def _guesses(self) -> OrderedSequence[Edge]:
+        return _named(self.db, paths=self._paths())
+
+    def caller_ids(
         self,
         targets: OrderedSequence[SymbolId],
-    ) -> OrderedSequence[Edge]:
-        ids = _ids(targets)
-        scip = _edges(
-            self.db,
-            sql=SCIP_EDGES + " AND e.dst" + IN_IDS,
-            parameters=(ids,),
-        )
-        fixtures = _edges(
-            self.db,
-            sql=FIXTURE_CALLERS,
-            parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value, ids),
-        )
-        combined = chain(scip, self._guesses(targets=ids), fixtures)
-        return FrozenList(combined)
+    ) -> Iterator[SymbolId]:
+        paths = _eligible(self.db, self._paths())
+        rows = self.db.execute(CALLER_IDS, (_ids(targets), DECLARATIONS, paths))
+        found = rows.fetchall()
+        marked = raised(validated(found, MarkedSymbols))
+        return (symbol for (symbol,) in marked)
 
     def symbol_edges(self) -> FrozenList[Edge]:
         db = self.db

@@ -155,12 +155,10 @@ def start_walk(seeds: OrderedSequence[SymbolId], *, depth: int | None) -> Walk:
 def step(
     walk: Walk,
     *,
-    uses: Iterable[Edge],
+    users: Iterable[SymbolId],
     depth: int | None,
 ) -> Walk:
-    new = FrozenOrderedSet(
-        edge.src for edge in uses if edge.src not in walk.seen
-    )
+    new = FrozenOrderedSet(user for user in users if user not in walk.seen)
     distance = walk.distance + 1
     expand = depth is None or distance < depth
     return Walk(
