@@ -270,7 +270,12 @@ lazy from librarian.core.recordings import (
     started,
 )
 lazy from librarian.core.resync import ChangedRows
-lazy from librarian.core.scip import IndexContents, IndexInfo
+lazy from librarian.core.scip import (
+    IndexContents,
+    IndexInfo,
+    IndexMeta,
+    IndexRevision,
+)
 lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import SettingDigests
 lazy from librarian.core.sync import (
@@ -2478,6 +2483,50 @@ class Librarian(_Repository):
             tree=tree,
         )
 
+    def _claim_workspace(
+        self,
+        status: WorktreeStatus,
+        *,
+        view: IndexView,
+    ) -> _Workspace:
+        match self.graph, self.holds, self.index:
+            case GraphStore() as graph, HoldStore() as holds, IndexFiles(
+                supplied=None
+            ) if (
+                graph.path.parent != holds.path.parent
+                and not view.state.dependencies
+                and not status.untracked
+            ):
+                pass
+            case _:
+                return self._workspace
+        match view.state.built:
+            case (
+                IndexMeta(
+                    commit=str() as commit, revision=IndexRevision() as revision
+                ) as built
+            ):
+                pass
+            case _:
+                return self._workspace
+        if (
+            commit != self.checkout.head_commit()
+            or status.unchanged.keys() != status.tracked
+            or any(
+                status.unchanged.get(str(ref.path)) != ref.hash
+                for ref in built.files
+            )
+            or any(
+                status.unchanged.get(path) != digest
+                for path, digest in revision.settings.items()
+            )
+            or next(self.checkout.staged(), None) is not None
+        ):
+            return self._workspace
+        path = holds.path.with_name("claim-resolution.zst")
+        cached = replace(graph, claim_cache=path)
+        return _Workspace(repo=replace(self, graph=cached))
+
     def prepare_claim_graph(self) -> Preparation:
         indexes = _Indexes(repo=self)
         selected = indexes.selection(DependencyCheck.BEFORE_BUILD)
@@ -2492,8 +2541,10 @@ class Librarian(_Repository):
         if view.state.built is None or view.superseded():
             return IndexFailure(stage=IndexStage.PUBLICATION)
         report("Preparing the compiler graph for the claim")
-        _ = self._workspace.refreshed(
-            self.checkout.status(),
+        status = self.checkout.status()
+        workspace = self._claim_workspace(status, view=view)
+        _ = workspace.refreshed(
+            status,
             view=view,
             collection=prepared.reads.collection,
         )

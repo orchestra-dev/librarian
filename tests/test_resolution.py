@@ -1,3 +1,4 @@
+from compression.zstd import compress, decompress
 from dataclasses import replace
 from functools import partial
 from typing import Final
@@ -272,16 +273,20 @@ def _mixed_documents() -> bytes:
     return index(rust, script)
 
 
-def _mixed_build(
-    tmp_path: Path,
-) -> tuple[IndexView, FrozenOrderedDict[str, bytes]]:
-    root = index_builds.project(tmp_path)
-    inputs = FrozenOrderedDict[str, bytes]((
+def _mixed_sources() -> FrozenOrderedDict[str, bytes]:
+    return FrozenOrderedDict[str, bytes]((
         ("a.py", SOURCE),
         ("b.py", BASE_SOURCE),
         ("lib.rs", RUST),
         ("main.ts", sample("data/web/family.ts").encode()),
     ))
+
+
+def _mixed_build(
+    tmp_path: Path,
+) -> tuple[IndexView, FrozenOrderedDict[str, bytes]]:
+    root = index_builds.project(tmp_path)
+    inputs = _mixed_sources()
     for path, data in inputs.items():
         _ = (root / path).write_bytes(data)
     files = index_builds.files(tmp_path)
@@ -295,6 +300,135 @@ def _mixed_build(
     )
     assert built is not None
     return built, inputs
+
+
+def _resolved_claim(
+    root: Path,
+    *,
+    source: IndexDocuments,
+    stamp: str,
+    log: CallLog,
+) -> GraphStore:
+    graph = replace(
+        GraphStore.open(root / f"{stamp}.db"),
+        claim_cache=root / "claim-resolution.zst",
+    )
+    observed = partial(_observed, source, log=log)
+    with graph.updating() as writer:
+        assert writer.load_index(stamp, contents=observed)
+    _ = stored(graph, _mixed_sources())
+    assert graph.synced().index == stamp
+    return graph
+
+
+def _compiler_outputs(root: Path) -> IndexDocuments:
+    _ = _mixed_build(root)
+    source = index_builds.files(root).view().load()
+    assert isinstance(source, IndexDocuments)
+    return source
+
+
+def test_identical_compiler_documents_can_resolve_under_a_new_generation(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    fresh = CallLog()
+    prior = _resolved_claim(tmp_path, source=source, stamp="first", log=fresh)
+    assert fresh.calls
+    restored_log = CallLog()
+    current = _resolved_claim(
+        tmp_path, source=source, stamp="second", log=restored_log
+    )
+    assert not restored_log.calls
+    assert prior.synced().projection == current.synced().projection
+    assert prior.symbol_edges() == current.symbol_edges()
+    assert prior.symbol_edges()
+
+
+def test_a_truncated_resolution_is_discarded_before_resolving_again(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    prior = _resolved_claim(
+        tmp_path, source=source, stamp="first", log=CallLog()
+    )
+    path = tmp_path / "claim-resolution.zst"
+    saved = path.read_bytes()
+    _ = path.write_bytes(saved[:-6])
+    rebuilt = CallLog()
+    current = _resolved_claim(
+        tmp_path, source=source, stamp="second", log=rebuilt
+    )
+    assert rebuilt.calls
+    assert prior.symbol_edges() == current.symbol_edges()
+    retry = CallLog()
+    _ = _resolved_claim(tmp_path, source=source, stamp="third", log=retry)
+    assert not retry.calls
+
+
+def test_a_damaged_object_discards_the_entire_resolution(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    prior = _resolved_claim(
+        tmp_path, source=source, stamp="first", log=CallLog()
+    )
+    path = tmp_path / "claim-resolution.zst"
+    raw = decompress(path.read_bytes())
+    damaged = raw[:-1] + b"!"
+    _ = path.write_bytes(compress(damaged))
+    rebuilt = CallLog()
+    current = _resolved_claim(
+        tmp_path, source=source, stamp="second", log=rebuilt
+    )
+    assert rebuilt.calls
+    assert prior.symbol_edges() == current.symbol_edges()
+
+
+def test_a_redirected_archive_stays_untouched(tmp_path: Path) -> None:
+    source = _compiler_outputs(tmp_path)
+    _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
+    path = tmp_path / "claim-resolution.zst"
+    other = path.rename(tmp_path / "other")
+    previous = other.stat()
+    path.symlink_to(other)
+    log = CallLog()
+    _ = _resolved_claim(tmp_path, source=source, stamp="second", log=log)
+    assert log.calls
+    assert path.is_symlink()
+    assert other.stat() == previous
+
+
+def test_same_compiler_documents_with_different_snapshot_inputs_resolve_again(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
+    changed = replace(source, meta=replace(source.meta, commit="a" * 40))
+    log = CallLog()
+    _ = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
+    assert log.calls
+
+
+def test_a_changed_compiler_document_invalidates_the_saved_resolution(
+    tmp_path: Path,
+) -> None:
+    source = _compiler_outputs(tmp_path)
+    prior = _resolved_claim(
+        tmp_path, source=source, stamp="first", log=CallLog()
+    )
+    data = index(document("a.py"), PROVIDER) + _mixed_documents()
+    alternate = _source(data, *_mixed_sources().items())
+    changed = replace(source, versions=alternate.versions)
+    log = CallLog()
+    current = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
+    assert log.calls
+    assert prior.symbol_edges() != current.symbol_edges()
+    reference = GraphStore.open(tmp_path / "fresh.db")
+    with reference.updating() as writer:
+        assert writer.load_index("independent", contents=changed.contents)
+    _ = stored(reference, _mixed_sources())
+    assert current.symbol_edges() == reference.symbol_edges()
 
 
 def test_working_files_reuse_only_the_indexed_path_and_bytes(
