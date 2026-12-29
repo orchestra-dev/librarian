@@ -1,7 +1,7 @@
 from dataclasses import replace
 from enum import Enum
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 lazy from collections.abc import Iterable
 
@@ -61,8 +61,9 @@ from tests.billing_workspace import (
     P,
 )
 from tests.calls import CallLog, call
-from tests.fakes import TREE_ROOT
-from tests.scip_fixtures import CALLER
+from tests.fakes import TREE_ROOT, FakeTree
+from tests.indexer import RecordedIndex
+from tests.scip_fixtures import CALLER, doc, index
 from tests.stores import (
     FakeGraph,
     FakeHolds,
@@ -760,6 +761,31 @@ def _planned(librarian: Librarian) -> IndexPlan:
     built = librarian.build_index()
     assert isinstance(built, IndexPlan)
     return built
+
+
+@pytest.mark.parametrize("edit", FrozenList((None, BODY_EDIT)))
+def test_a_queued_build_validates_the_published_index_before_copying(
+    repo: Path,
+    edit: bytes | None,
+) -> None:
+    launcher = program.InProcessLaunch(
+        indexer=RecordedIndex(data=index(doc(P))), commands=INDEX
+    )
+    first = launcher.wired(program.librarian_at(repo))
+    queued = launcher.wired(program.librarian_at(repo))
+
+    def publish() -> None:
+        _ = _planned(first)
+        if edit is not None:
+            _ = (repo / P).write_bytes(edit)
+
+    tree = FakeTree(root=PurePosixPath(repo), on_indexing=publish)
+    waiting = replace(queued, tree=tree)
+    assert _planned(waiting).commands == INDEX
+    assert tree.preparations.calls == (
+        (call("prepare"),) if edit is not None else ()
+    )
+    assert _planned(queued).commands == INDEX
 
 
 def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:

@@ -599,6 +599,9 @@ class AnalysisStore:
         found = self.catalog_path >> read(CATALOG) > run
         return found.value if isinstance(found, Ok) else Catalog()
 
+    def superseded(self, catalog: Catalog) -> bool:
+        return catalog != self.catalog()
+
     def failure(self, failed: FailedBuild) -> None:
         ensure_directory(self.directory)
         revised_catalog = replace(self.catalog(), failed=failed)
@@ -1388,6 +1391,7 @@ class _IndexBuild:
 class IndexView:
     state: IndexState
     load: Callable[[], IndexInput]
+    superseded: Callable[[], bool]
     working: ParsedFiles = FrozenOrderedDict()
 
     def contents(self) -> IndexContents:
@@ -1473,6 +1477,7 @@ class IndexFiles:
         failure: IndexFailure | None = None,
     ) -> IndexView:
         catalog = self.store.catalog()
+        superseded = partial(self.store.superseded, catalog)
         found = self.store.selected(catalog, published=published)
         if found is None:
             data = (
@@ -1483,6 +1488,7 @@ class IndexFiles:
             )
             return IndexView(
                 load=partial(self._supplied, data, decode=decode),
+                superseded=superseded,
                 state=IndexState(
                     stamp=f"supplied/{content_digest(data)}"
                     if data is not None
@@ -1495,6 +1501,7 @@ class IndexFiles:
             )
         mounts = FrozenList(self.cache.mounts(found.dependencies))
         return IndexView(
+            superseded=superseded,
             working=found.parsed.working,
             load=partial(
                 self._read_index,

@@ -10,7 +10,7 @@ from shutil import copyfile
 from stat import S_ISDIR, S_ISLNK, S_ISREG, S_IXUSR
 from subprocess import CalledProcessError, SubprocessError
 from typing import Final, Never, assert_never, final
-lazy from collections.abc import Generator, Iterable, Iterator
+lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from os import stat_result
 
 from pygit2 import IndexEntry, Repository
@@ -406,6 +406,9 @@ def _executed(
             return EnvironmentFailed(command=PYTEST)
 
 
+type PrepareTree = Callable[[], TreeSync | EnvironmentFailed]
+
+
 class ProjectionMode(Enum):
     REBUILD = "rebuild"
     VERIFY = "verify"
@@ -770,7 +773,7 @@ class TrackedTree:
         self,
         *,
         policy: IndexPolicy = IndexPolicy.BUILD_IF_NEEDED,
-    ) -> Generator[TreeSync | EnvironmentFailed]:
+    ) -> Generator[PrepareTree]:
         self._ensure_state()
         with waiting(self.path / "tree.lock"):
             mode = (
@@ -778,7 +781,7 @@ class TrackedTree:
                 if policy is IndexPolicy.LOCAL
                 else ProjectionMode.REBUILD
             )
-            yield self._projection.synced(None, mode=mode)
+            yield partial(self._projection.synced, None, mode=mode)
 
     @contextmanager
     def _private(self, inputs: bytes | None) -> Generator[TrackedTree]:
