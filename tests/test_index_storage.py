@@ -13,6 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.command import Exited
 from std.record import record
 from std.result import raised
+lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest
 from librarian.core.index_view import IndexFailure, IndexStage, IndexStatus
@@ -48,6 +49,7 @@ from librarian.core.scip import (
 )
 from librarian.shell import version
 from librarian.shell.file_reads import DirectoryReads
+from librarian.shell.index_inputs import IndexDocuments
 from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_wire import EncodedMeta
 from librarian.shell.infrastructure.graph import GraphStore
@@ -72,6 +74,7 @@ from librarian.shell.infrastructure.index.store import (
     AnalysisStore,
     DependencyIndexes,
     IndexFiles,
+    IndexView,
 )
 from librarian.shell.infrastructure.shared.processes import Process
 from tests import index_builds, projections
@@ -92,7 +95,13 @@ from tests.index_builds import (
     ShopIndex,
 )
 from tests.indexer import fixture_environment
-from tests.scip_fixtures import billing_index, doc, field_bytes, index
+from tests.scip_fixtures import (
+    billing_index,
+    doc,
+    field_bytes,
+    field_int,
+    index,
+)
 from tests.support import BILLING, repo_path
 from tools.recordings import recorded
 
@@ -1149,3 +1158,132 @@ def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
     assert not FrozenList(
         current.projected_inputs(plan, environment=NO_ENVIRONMENT)
     )
+
+
+MAIN: Final = "main.rs"
+LIB: Final = "lib.rs"
+ORIGINAL: Final = index(doc(MAIN), doc(LIB))
+
+
+def _rust_output(process: Process, *, data: bytes) -> str:
+    if "--version" in process.arguments:
+        return f"{RUST_ANALYZER.name} {RUST_ANALYZER.version}"
+    output = index_builds.output(process.arguments)
+    assert output is not None
+    _ = output.write_bytes(data)
+    return ""
+
+
+def _rust_build(
+    root: Path,
+    *,
+    edit: bytes,
+    data: bytes = ORIGINAL,
+    policy: IndexPolicy = IndexPolicy.CLAIM,
+) -> IndexView:
+    _ = (root / MAIN).write_bytes(edit)
+    _ = (root / LIB).write_bytes(b"pub fn run() {}")
+    runner = replace(
+        _indexer(root), start=partial(_rust_output, data=data), policy=policy
+    )
+    view = index_builds.files(root).build(
+        root,
+        plan=index_builds.plan(RUST_SCIP),
+        indexer=runner,
+        snapshot=partial(index_builds.taken, root, MAIN, LIB),
+    )
+    assert view is not None
+    return view
+
+
+def _decoded_paths(view: IndexView) -> OrderedSequence[str]:
+    assert view.state.failure is None
+    loaded = view.load()
+    assert isinstance(loaded, IndexDocuments)
+    return FrozenList(
+        item.relative_path for item in loaded.parsed.documents.values()
+    )
+
+
+def test_a_claim_rechecks_only_changed_documents_and_sources(
+    tmp_path: Path,
+) -> None:
+    first = _rust_build(tmp_path, edit=b"fn main() {}")
+    assert _decoded_paths(first) == (MAIN, LIB)
+    edit = b"fn main() { run(); }"
+    second = _rust_build(tmp_path, edit=edit)
+    assert _decoded_paths(second) == (MAIN,)
+    third = _rust_build(tmp_path, edit=edit + b"\n")
+    assert _decoded_paths(third) == (MAIN,)
+    symbol = field_bytes(2, b"new")
+    changed = index(doc(MAIN), doc(LIB, symbol))
+    fourth = _rust_build(tmp_path, edit=edit + b"\n\n", data=changed)
+    assert _decoded_paths(fourth) == (MAIN, LIB)
+    files = index_builds.files(tmp_path)
+    _ = files.store.directory.rename(tmp_path / "prior")
+    fresh = _rust_build(tmp_path, edit=edit, policy=IndexPolicy.LOCAL)
+    assert _decoded_paths(fresh) == (MAIN, LIB)
+    assert second.contents() == fresh.contents()
+
+
+def test_retained_bytes_need_valid_positions_in_the_current_source(
+    tmp_path: Path,
+) -> None:
+    first = _rust_build(tmp_path, edit=b"fn main() {}")
+    assert _decoded_paths(first) == (MAIN, LIB)
+    changed = _rust_build(tmp_path, edit="fn main() { let é = 0; }".encode())
+    assert changed.state.failure == IndexFailure(stage=IndexStage.COLUMNS)
+    assert changed.state.built == first.state.built
+
+
+def test_an_unknown_or_damaged_document_proof_requires_fresh_validation(
+    tmp_path: Path,
+) -> None:
+    first = _rust_build(tmp_path, edit=b"fn main() {}")
+    assert _decoded_paths(first) == (MAIN, LIB)
+    path = index_builds.published(index_builds.files(tmp_path))
+    _ = path.with_suffix(PROOF_SUFFIX).write_bytes(b"{")
+    assert _decoded_paths(
+        _rust_build(tmp_path, edit=b"fn main() { run(); }")
+    ) == (MAIN, LIB)
+    local = _rust_build(
+        tmp_path, edit=b"fn main() { run(); }\n", policy=IndexPolicy.LOCAL
+    )
+    assert _decoded_paths(local) == (MAIN, LIB)
+
+
+def test_new_compiler_errors_cannot_inherit_a_clean_document(
+    tmp_path: Path,
+) -> None:
+    first = _rust_build(tmp_path, edit=b"fn main() {}")
+    assert _decoded_paths(first) == (MAIN, LIB)
+    diagnostic = field_bytes(6, field_int(1, 1))
+    data = index(doc(MAIN), doc(LIB, diagnostic))
+    second = _rust_build(tmp_path, edit=b"fn main() { run(); }", data=data)
+    assert _decoded_paths(second) == (MAIN, LIB)
+    assert second.state.built is not None
+    assert FrozenList(map(str, second.state.built.syntax_errors)) == (LIB,)
+    third = _rust_build(tmp_path, edit=b"fn main() { run(); }\n", data=data)
+    assert _decoded_paths(third) == (MAIN, LIB)
+
+
+def test_a_duplicate_path_cannot_inherit_or_supply_document_proofs(
+    tmp_path: Path,
+) -> None:
+    first = _rust_build(tmp_path, edit=b"fn main() {}")
+    assert _decoded_paths(first) == (MAIN, LIB)
+    symbol = field_bytes(2, b"new")
+    duplicate = ORIGINAL + doc(LIB, symbol)
+    second = _rust_build(tmp_path, edit=b"fn main() { run(); }", data=duplicate)
+    assert _decoded_paths(second) == (MAIN, LIB, LIB)
+    third = _rust_build(tmp_path, edit=b"fn main() { run(); }\n")
+    assert _decoded_paths(third) == (MAIN, LIB)
+
+
+def test_a_malformed_output_still_prevents_publication(tmp_path: Path) -> None:
+    first = _rust_build(tmp_path, edit=b"fn main() {}")
+    assert _decoded_paths(first) == (MAIN, LIB)
+    broken = ORIGINAL + field_bytes(2, b"\xff")
+    second = _rust_build(tmp_path, edit=b"fn main() { run(); }", data=broken)
+    assert second.state.failure == IndexFailure(stage=IndexStage.OUTPUT)
+    assert second.state.built == first.state.built

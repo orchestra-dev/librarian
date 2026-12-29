@@ -55,12 +55,17 @@ from librarian.core.incremental import (
     SourceSnapshots,
     analysis_identity,
     covers_inputs,
-    index_products,
     known_columns,
     proposed,
     revision,
 )
-from librarian.core.index_parts import CommandProofs
+from librarian.core.index_parts import (
+    NO_VALIDATIONS,
+    CheckedProducts,
+    CommandProofs,
+    ValidatedDocuments,
+    supports_documents,
+)
 from librarian.core.index_view import (
     IndexFailure,
     IndexStage,
@@ -1097,7 +1102,30 @@ def _failure(
             return IndexFailure(stage=stage)
 
 
-type Product = IndexPublication | IndexFailure
+@final
+@record
+class _Analyzed:
+    publication: IndexPublication
+    retained: ValidatedDocuments = NO_VALIDATIONS
+
+    def remember(self, generation: Digest, *, job: _Job) -> None:
+        if job.commands is None:
+            return
+        view = job.projection
+        proofs = CommandProofs.published(
+            generation,
+            product=self.publication,
+            selection=view.inputs.selection
+            if view is not None
+            else FrozenOrderedDict(),
+            inputs=job.proofs,
+            retained=self.retained,
+        )
+        if proofs is not None:
+            job.commands.save(proofs)
+
+
+type Product = _Analyzed | IndexFailure
 
 
 @final
@@ -1113,6 +1141,7 @@ class _Job:
     previous: Analysis | None
     proofs: FrozenOrderedDict[str, Digest]
     commands: CommandStore | None
+    verified: ValidatedDocuments = NO_VALIDATIONS
 
     def _output(
         self,
@@ -1155,15 +1184,16 @@ class _Job:
         return view is None or view.inputs.intact(self.root)
 
     def _unchanged(self) -> bool:
+        view = self.projection
+        if (self.verified or (view is not None and view.retained)) and (
+            self.commands is None or not self.commands.current()
+        ):
+            return False
         match self.indexer:
             case ProcessIndexer(
                 projection=view, directories=reads, policy=policy
             ) if view is not None:
                 if policy is IndexPolicy.CLAIM:
-                    if view.retained and (
-                        self.commands is None or not self.commands.current()
-                    ):
-                        return False
                     return view.inputs.after_cargo(
                         self.root
                     ) and view.runtimes_intact(reads=reads)
@@ -1171,7 +1201,7 @@ class _Job:
             case _:
                 return True
 
-    def with_retained_commands(self) -> _Job:
+    def with_proofs(self) -> _Job:
         match self.indexer, self.previous, self.commands:
             case (
                 ProcessIndexer(
@@ -1179,7 +1209,7 @@ class _Job:
                 ) as indexer,
                 Analysis() as previous,
                 CommandStore() as commands,
-            ) if view is not None and previous.dependencies == self.mounted:
+            ) if previous.dependencies == self.mounted:
                 pass
             case _:
                 return self
@@ -1187,11 +1217,23 @@ class _Job:
         remembered = commands.load(generation)
         if remembered is None:
             return self
+        verified = remembered.verified(
+            previous.stored.meta,
+            commands=self.plan.commands,
+            parser=self.identity.context.parser,
+            sources=self.taken.sources,
+        )
+        if view is None:
+            return replace(self, verified=verified)
         parts = remembered.matching(
             generation, read=previous.payload.region, inputs=self.proofs
         )
         retained = replace(view, retained=FrozenOrderedDict(parts))
-        return replace(self, indexer=replace(indexer, projection=retained))
+        return replace(
+            self,
+            indexer=replace(indexer, projection=retained),
+            verified=verified,
+        )
 
     def parser_intact(self) -> bool:
         return self.identity.context.parser == parser_digest()
@@ -1252,7 +1294,7 @@ class _Job:
                     ready = change.prepare(recorded, taken=taken)
                     if not self.inputs_intact():
                         return IndexFailure(stage=IndexStage.INPUTS)
-                    return ready
+                    return _Analyzed(publication=ready)
                 case update:
                     product = self._changed(
                         update, recorded=recorded, staging=staging
@@ -1306,7 +1348,9 @@ class _Job:
             case None, _:
                 return self.complete(staging)
             case _:
-                return result.prepare(recorded, taken=self.taken)
+                return _Analyzed(
+                    publication=result.prepare(recorded, taken=self.taken)
+                )
 
     def _completed_pair(
         self,
@@ -1337,12 +1381,16 @@ class _Job:
     ) -> Product:
         plan = self.plan
         record_stage("Validating compiler documents and source positions")
-        products = index_products(outputs, plan=plan, identity=self.identity)
-        if products is None:
+        checked = CheckedProducts.of(
+            outputs, plan=plan, identity=self.identity, verified=self.verified
+        )
+        if checked is None:
             return IndexFailure(stage=IndexStage.OUTPUT)
+        products = checked.products
         data = b"".join(outputs)
         documents = FrozenList(products.documents())
-        indexed = FrozenOrderedSet(indexable(documents))
+        paths = chain(indexable(documents), checked.retained.values())
+        indexed = FrozenOrderedSet(paths)
         sources = FrozenOrderedDict(
             (path, source)
             for path, source in self.taken.sources.items()
@@ -1374,12 +1422,13 @@ class _Job:
             indexers=indexer_pins(plan.commands),
             revision=current,
         )
-        return IndexPublication(
+        publication = IndexPublication(
             data=data,
             meta=recorded,
             decoded=products.decoded,
             working=fresh.working,
         )
+        return _Analyzed(publication=publication, retained=checked.retained)
 
 
 def _validated_inputs(
@@ -1509,10 +1558,10 @@ class _IndexBuild:
             return IndexFailure(stage=IndexStage.IDENTITY)
         commands = (
             CommandStore.at(self.owner.store.directory)
-            if proofs
-            and parser is not None
+            if parser is not None
             and isinstance(prepared, ProcessIndexer)
             and prepared.policy is IndexPolicy.CLAIM
+            and supports_documents(plan)
             else None
         )
         return _Job(
@@ -1557,7 +1606,7 @@ class _IndexBuild:
                 return changed
             self.owner.store.select(retained.entry, commit=taken.commit)
             return Published(entry=retained.entry)
-        return self._indexed(job.with_retained_commands(), taken=taken)
+        return self._indexed(job.with_proofs(), taken=taken)
 
     def _indexed(
         self,
@@ -1570,8 +1619,8 @@ class _IndexBuild:
             match job.analyzed(taken, staging=staging):
                 case IndexFailure() as failure:
                     return failure
-                case product:
-                    pass
+                case analyzed:
+                    product = analyzed.publication
             if not job.parser_intact():
                 return IndexFailure(stage=IndexStage.PARSER)
             record_stage("Publishing the validated compiler index")
@@ -1596,18 +1645,7 @@ class _IndexBuild:
                 case Err():
                     return IndexFailure(stage=IndexStage.PUBLICATION)
                 case published:
-                    if (
-                        job.commands is not None
-                        and (view := job.projection) is not None
-                    ):
-                        proofs = CommandProofs.published(
-                            published.value.entry.generation,
-                            product=product,
-                            selection=view.inputs.selection,
-                            inputs=job.proofs,
-                        )
-                        if proofs is not None:
-                            job.commands.save(proofs)
+                    analyzed.remember(published.value.entry.generation, job=job)
                     return published.value
 
 
