@@ -3,8 +3,6 @@ name: Outcome notes
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
