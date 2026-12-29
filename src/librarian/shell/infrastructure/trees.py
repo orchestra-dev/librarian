@@ -64,7 +64,7 @@ from librarian.shell.file_reads import (
     stat_all,
     tree_modes,
 )
-from librarian.shell.index_progress import check_request, queued
+from librarian.shell.index_progress import check_request, waiting_for_worktree
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
@@ -813,9 +813,7 @@ class TrackedTree:
         admission = (
             interruptible(
                 lock,
-                blocked=partial(
-                    queued, "Waiting for this worktree's compiler index"
-                ),
+                blocked=waiting_for_worktree,
                 check=check_request,
             )
             if policy is IndexPolicy.CLAIM

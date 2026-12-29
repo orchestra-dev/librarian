@@ -52,7 +52,13 @@ from librarian.core.indexers import (
 )
 from librarian.core.resync import IndexPolicy
 from librarian.core.scip import IndexerPin
-from librarian.shell.index_progress import check_request, queued, report
+from librarian.shell.index_progress import (
+    PreparationReleased,
+    check_request,
+    queued,
+    release_preparation,
+    report,
+)
 from librarian.shell.infrastructure.index.python import PythonTools
 from librarian.shell.infrastructure.index.runtime import (
     OUTPUT,
@@ -548,6 +554,7 @@ def _admission(
         check=check_request,
         resumed=resumed,
     ):
+        release_preparation(PreparationReleased(reason="analyzer-admitted"))
         yield
 
 

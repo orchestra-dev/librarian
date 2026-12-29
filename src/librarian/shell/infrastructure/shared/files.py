@@ -1,3 +1,4 @@
+import asyncio
 import os
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum, auto
@@ -32,6 +33,7 @@ from std.files import (
     read,
     resolved_path,
 )
+from std.record import stateful
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
 lazy from std.effect import Effect
@@ -208,23 +210,57 @@ async def _acquire(
     _ = await blocking.call(partial(flock, descriptor, LOCK_EX | LOCK_NB))
 
 
-@contextmanager
-def _queued(
+@final
+@stateful
+class _Turn:
+    descriptor: int
+    attempt: Effect[None, BlockingIOError]
+
+
+@effect.effect
+async def _queued(
     lock: Path,
     *,
-    descriptor: int,
-) -> Generator[Effect[None, BlockingIOError]]:
+    owner: ExitStack,
+    waiter: ExitStack,
+) -> Ok[_Turn]:
+    flags = O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK
+    descriptor = os.open(lock, flags, 0o666)
+    _ = owner.callback(close, descriptor)
     queue = lock.with_name(f"{lock.name}.queue")
-    ensure_directory(queue)
-    with _descriptor(
-        queue, flags=O_RDONLY | O_DIRECTORY | O_NOFOLLOW
-    ) as directory:
-        lifetime = ExitStack()
-        try:
-            earlier = value(_register(directory, lifetime=lifetime) > run)
-            yield _acquire(descriptor, directory=directory, earlier=earlier)
-        finally:
-            value(blocking.call(lifetime.close) > run)
+    value(await directories_below(queue.parent, queue))
+    directory = os.open(queue, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    _ = waiter.callback(close, directory)
+    earlier = value(await _register(directory, lifetime=waiter))
+    return Ok(
+        _Turn(
+            descriptor=descriptor,
+            attempt=_acquire(descriptor, directory=directory, earlier=earlier),
+        )
+    )
+
+
+@effect.catching(OSError)
+async def reserve(
+    lock: Path,
+    *,
+    owner: ExitStack,
+    blocked: Callable[[], None],
+) -> None:
+    with ExitStack() as waiter:
+        turn = value(await _queued(lock, owner=owner, waiter=waiter))
+        match await turn.attempt:
+            case Ok():
+                return
+            case _:
+                blocked()
+        while True:
+            await asyncio.sleep(LOCK_POLL_SECONDS)
+            match await turn.attempt:
+                case Ok():
+                    return
+                case _:
+                    pass
 
 
 @contextmanager
@@ -235,13 +271,14 @@ def interruptible(
     check: Callable[[], None],
     resumed: Callable[[], None] | None = None,
 ) -> Generator[int]:
-    with _descriptor(lock) as descriptor:
-        with _queued(lock, descriptor=descriptor) as attempt:
-            match attempt > run:
+    with ExitStack() as owner:
+        with ExitStack() as waiter:
+            turn = value(_queued(lock, owner=owner, waiter=waiter) > run)
+            match turn.attempt > run:
                 case Err():
                     blocked()
                     check()
-                    while isinstance(attempt > run, Err):
+                    while isinstance(turn.attempt > run, Err):
                         sleep(LOCK_POLL_SECONDS)
                         check()
                     if resumed is not None:
@@ -249,7 +286,7 @@ def interruptible(
                 case _:
                     pass
         check()
-        yield descriptor
+        yield turn.descriptor
 
 
 def waiting(lock: Path) -> AbstractContextManager[int]:

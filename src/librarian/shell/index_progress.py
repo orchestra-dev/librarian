@@ -1,12 +1,18 @@
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Final, final
+from typing import Final, Literal, final
 lazy from collections.abc import Generator
 
-from std.record import stateful
+from std.record import record, stateful
 
 from librarian.core.index_view import IndexPending
+
+
+@final
+@record
+class PreparationReleased:
+    reason: Literal["analyzer-admitted", "worktree-busy"]
 
 
 @final
@@ -15,6 +21,7 @@ class IndexProgress:
     send: Callable[[str], None]
     check: Callable[[], None]
     pending: Callable[[IndexPending], None] | None = None
+    release: Callable[[PreparationReleased], None] | None = None
 
     def __call__(self, stage: str | None) -> None:
         self.check()
@@ -70,3 +77,16 @@ def queued(message: str) -> None:
 def check_request() -> None:
     if (progress := observer()) is not None:
         progress.check()
+
+
+def release_preparation(message: PreparationReleased) -> None:
+    match observer():
+        case IndexProgress(release=send) if send is not None:
+            send(message)
+        case _:
+            pass
+
+
+def waiting_for_worktree() -> None:
+    release_preparation(PreparationReleased(reason="worktree-busy"))
+    queued("Waiting for this worktree's compiler index")

@@ -7,7 +7,6 @@ lazy from asyncio import Task
 lazy from collections.abc import Callable
 
 import pytest
-from anyio import from_thread
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import CommandFailed
@@ -24,10 +23,10 @@ from librarian.core.index_view import (
     PreparedGraph,
 )
 from librarian.core.indexers import RUST_ANALYZER
-from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.index_worker import (
     INCOMPLETE,
     MESSAGES,
+    WAITING,
     ClaimWorker,
     GraphPreparation,
     read_preparation,
@@ -85,6 +84,32 @@ def test_queue_status_can_answer_before_the_worker_finishes() -> None:
     assert value(job > run(core_limit=1)) == PreparedGraph(stamp="generated")
     assert received.calls == FrozenList((call("queued", notice.activity),))
     assert _read(encoded) == INCOMPLETE
+
+
+def test_only_a_preparation_handoff_can_advance_the_next_checkout() -> None:
+    log = CallLog()
+    notice = IndexPending(activity="Waiting for rust-analyzer")
+    handoff = '{"reason":"analyzer-admitted"}'
+    lines = streamed((
+        raised(MESSAGES.render(notice)),
+        '"Running rust-analyzer"',
+        handoff,
+        '"Publishing"',
+        TERMINAL,
+    ))
+    job = read_preparation(
+        lines,
+        progress=partial(log.add, "stage"),
+        release=partial(log.add, "released"),
+    )
+    assert value(job > run(core_limit=1)) == PreparedGraph(stamp="generated")
+    assert log.calls == FrozenList((
+        call("stage", "Running rust-analyzer"),
+        call("released"),
+        call("stage", "Publishing"),
+    ))
+    assert _read(handoff) == INCOMPLETE
+    assert _read('{"reason":"starting"}', TERMINAL) == INCOMPLETE
 
 
 async def _repeat(
@@ -179,15 +204,41 @@ def test_a_busy_analyzer_answers_before_the_worker_reports_progress(
     assert not lock.with_name("analyzer.lock.queue").exists()
 
 
-def _cancel_claim(worker: ClaimWorker) -> None:
-    def stop(_stage: str) -> None:
-        raise CancelledError
+@effect
+async def _deferred(lock: Path) -> Ok[None]:
+    async with TaskGroup() as group:
+        work = GraphPreparation(
+            root=lock.parent,
+            environment=FrozenOrderedDict[str, str](),
+            compiler_lock=lock,
+            stage=CallLog().add,
+        )
+        task = group.create_task(work.execute())
+        notice = value(await blocking.call(work.reply.receive))
+        assert notice == IndexPending(activity=WAITING)
+        assert not task.done()
+        _ = task.cancel()
+    return Ok(None)
 
-    with (
-        observing(IndexProgress(send=stop, check=from_thread.check_cancelled)),
-        pytest.raises(CancelledError),
-    ):
-        _ = worker(Path("worktree"))
+
+def test_cancelling_a_deferred_checkout_drops_its_preparation_ticket(
+    tmp_path: Path,
+) -> None:
+    lock = tmp_path / "analyzer.lock"
+    with (tmp_path / "analyzer.lock.prepare").open("ab") as holder:
+        flock(holder, LOCK_EX)
+        value(_deferred(lock) > run(core_limit=1))
+        assert not any((tmp_path / "analyzer.lock.prepare.queue").iterdir())
+    assert not lock.exists()
+
+
+def _cancel_claim(worker: ClaimWorker) -> None:
+    def stop(stage: str | None) -> None:
+        if stage is not None:
+            raise CancelledError
+
+    with pytest.raises(CancelledError):
+        _ = worker(Path("worktree"), progress=stop)
 
 
 @effect

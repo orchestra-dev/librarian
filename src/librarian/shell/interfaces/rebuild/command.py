@@ -78,7 +78,7 @@ def _claim(root: Path, *, environment: EnvironmentVariables) -> int:
     if librarian is None:
         raise SystemExit(NOT_A_REPOSITORY)
     progress = IndexProgress(
-        send=_emit, check=partial(_emit, None), pending=_emit
+        send=_emit, check=partial(_emit, None), pending=_emit, release=_emit
     )
     with observing(progress):
         result = librarian.prepare_claim_graph()
