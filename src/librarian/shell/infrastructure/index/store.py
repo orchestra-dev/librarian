@@ -13,7 +13,6 @@ from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from sqlite3 import Connection
 
-from std import blocking
 from std.codec import Json, Utf8
 from std.collections import (
     FrozenList,
@@ -24,7 +23,7 @@ from std.collections import (
 )
 from std.command import CommandFailed, detached
 from std.effect import effect
-from std.files import ensured_directory, read, renamed, unlinked, write
+from std.files import read, renamed, unlinked, write
 from std.record import record, stateful
 from std.result import (
     Err,
@@ -138,6 +137,7 @@ from librarian.shell.infrastructure.index.commands import (
     RustAnalyzerVersionError,
     staging_for,
 )
+from librarian.shell.infrastructure.index.inputs import stage_dependency
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -942,7 +942,7 @@ class DependencyIndexes:
         entry = self._entry(indexed)
         with staging_for(entry) as work:
             source = work / SOURCE
-            raised(_stage_sources(source, sources=sources) > run)
+            raised(stage_dependency(source, sources=sources) > run)
             staging = work / STAGING
             built = catching(OSError, SubprocessError)(
                 indexer.index_dependency
@@ -1037,20 +1037,6 @@ class DependencyIndexes:
             commands=part.stored.meta.commands,
             sources=_mounted_sources(indexed.dependency, sources=sources),
         )
-
-
-@effect
-async def _stage_sources(
-    root: Path,
-    *,
-    sources: OrderedMapping[str, bytes],
-) -> Ok[None]:
-    _ = await blocking.call(root.mkdir)
-    for path, data in sources.items():
-        staged = root / path
-        raised(await (staged.parent >> ensured_directory))
-        raised(await (data >> write(bytes) >> staged))
-    return Ok(None)
 
 
 def _failure(

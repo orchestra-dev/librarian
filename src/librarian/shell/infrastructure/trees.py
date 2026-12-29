@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from enum import Enum
-from functools import partial
+from functools import cache, partial
 from importlib.resources import as_file, files
 from os import fspath
 from pathlib import Path, PurePosixPath
@@ -23,7 +23,6 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
-from std.effect import collected
 from std.files import read, unlinked, write
 from std.record import record, stateful
 from std.result import Err, Ok, Result, catching, raised, value
@@ -69,7 +68,6 @@ from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.shared.files import (
     STATE_DIR,
     Removal,
-    directories_below,
     ensure_directory,
     interruptible,
     read_optional,
@@ -189,15 +187,43 @@ def _tracked(repository: Repository) -> OrderedSet[str]:
     return _files(index)
 
 
-@effect.catching(FileNotFoundError)
-async def _written(source: Path, *, staging: Path, found: stat_result) -> None:
-    _ = await blocking.call(
-        partial(copyfile, source, staging, follow_symlinks=False)
-    )
-    if S_ISLNK(found.st_mode):
-        return
-    mode = EXECUTABLE if found.st_mode & S_IXUSR else REGULAR
-    _ = await blocking.call(partial(staging.chmod, mode))
+@final
+@stateful
+class _Staging:
+    path: Path
+    copy: Callable[[Path], Path]
+    permissions: Callable[[int], None]
+    publish: Callable[[Path], Path]
+    remove: Callable[[Path], None]
+    directory: Callable[[Path], None]
+
+    @catching(FileNotFoundError)
+    def _write(self, source: Path, *, mode: int) -> None:
+        _ = self.copy(source)
+        if not S_ISLNK(mode):
+            self.permissions(EXECUTABLE if mode & S_IXUSR else REGULAR)
+
+    def place(
+        self,
+        name: str,
+        *,
+        workdir: Path,
+        root: Path,
+        found: stat_result,
+    ) -> str | None:
+        target = root / name
+        self.remove(self.path)
+        match self._write(workdir / name, mode=found.st_mode):
+            case Err():
+                self.remove(target)
+                return None
+            case _:
+                pass
+        relative = target.relative_to(root)
+        for parent in reversed(relative.parents[:-1]):
+            self.directory(root / parent)
+        _ = self.publish(target)
+        return file_stamp(found)
 
 
 @effect.effect
@@ -208,25 +234,6 @@ async def _discard(path: Path) -> Ok[None]:
         case _:
             pass
     return Ok(None)
-
-
-@effect.effect
-async def _placed(
-    source: Path,
-    *,
-    target: Path,
-    staging: Path,
-    found: stat_result,
-) -> Result[Path | None, Never]:
-    value(await _discard(staging))
-    match await _written(source, staging=staging, found=found):
-        case Err():
-            value(await _discard(target))
-            return Ok(None)
-        case _:
-            pass
-    value(await directories_below(staging.parent, target.parent))
-    return await blocking.call(partial(staging.replace, target))
 
 
 @effect.catching(OSError)
@@ -485,22 +492,33 @@ class _Projection:
     @effect.effect
     async def _copied(
         self,
-        path_text: str,
-        *,
-        workdir: Path,
-        found: stat_result,
-    ) -> Ok[Placed | None]:
-        placed = await _placed(
-            workdir / path_text,
-            target=self.owner.root / path_text,
-            staging=self.owner.path / "staging",
-            found=found,
+        files: OrderedMapping[str, stat_result],
+    ) -> Result[OrderedMapping[str, str], Never]:
+        if not files:
+            return Ok(FrozenOrderedDict())
+        path = self.owner.path / "staging"
+        staging = _Staging(
+            path=path,
+            copy=partial(copyfile, dst=path, follow_symlinks=False),
+            permissions=partial(path.chmod, follow_symlinks=False),
+            publish=path.replace,
+            remove=partial(Path.unlink, missing_ok=True),
+            directory=cache(partial(Path.mkdir, exist_ok=True)),
         )
-        return Ok(
-            Placed(path=PurePosixPath(path_text), stamp=file_stamp(found))
-            if value(placed) is not None
-            else None
+        place = partial(
+            staging.place,
+            workdir=Path(self.owner.repository.workdir),
+            root=self.owner.root,
         )
+
+        def copy_batch() -> OrderedMapping[str, str]:
+            return FrozenOrderedDict(
+                (name, stamp)
+                for name, found in files.items()
+                if (stamp := place(name, found=found)) is not None
+            )
+
+        return await blocking.call(copy_batch)
 
     def _previous(
         self,
@@ -546,26 +564,17 @@ class _Projection:
         gone = FrozenList(path for path in known if path not in current)
         if gone:
             value(_removed(self.owner.root, path_names=gone) > run)
-        workdir = Path(self.owner.repository.workdir)
-        copied = value(
-            collected(
-                (
-                    self._copied(path, workdir=workdir, found=found)
-                    for path, found in current.items()
-                    if known.get(path) != file_stamp(found)
-                ),
-                at_once=1,
-            )
-            > run
-        )
-        changed = FrozenList(each for each in copied if each is not None)
         kept = FrozenOrderedDict(
-            (path, stamp) for path, stamp in known.items() if path in current
+            (path, stamp)
+            for path, found in current.items()
+            if (stamp := file_stamp(found)) == known.get(path)
         )
-        placed = kept | FrozenOrderedDict(
-            (str(each.path), each.stamp) for each in changed
+        pending = FrozenOrderedDict(
+            (path, found) for path, found in current.items() if path not in kept
         )
-        if snapshot is None and (gone or changed or not known):
+        changed = value(self._copied(pending) > run)
+        placed = kept | changed
+        if snapshot is None and (gone or pending or not known):
             self._recorded(placed)
         if failed := self._prepare(
             _environment_inputs(placed), snapshot=snapshot
