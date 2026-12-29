@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3"]
+mcp = ["anyio>=4.1", "mcp>=2.3"]
 
 [project.scripts]
 librarian = "librarian.__main__:main"
@@ -33,7 +33,7 @@ dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
     "pytest", "pytest-xdist>=3.8.0", "coverage", "hypothesis",
     "mutmut; sys_platform != 'win32'",
-    "mcp>=2.3", "types-protobuf>=7.34",
+    "anyio>=4.1", "mcp>=2.3", "types-protobuf>=7.34",
 ]
 
 [tool.uv]
@@ -165,7 +165,7 @@ data = ["tests/data"]
 "tests/test_own_key_determinism.py::_copied" = [".python-version", "pyproject.toml", "uv.lock", "README.md", "src/librarian/__init__.py", "src/librarian/core/__init__.py", "src/librarian/core/indexers.py", "tests/__init__.py", "tests/test_graph_core.py"]
 "tests/test_own_key_determinism.py::_sample" = ["src/librarian/core/indexers.py::command_for", "tests/test_graph_core.py::test_python_runs_in_the_uv_environment_only_beside_a_uv_lock"]
 "tests/test_own_key_determinism.py::_widened" = ["src/librarian/core/indexers.py::command_for"]
-"src/librarian/shell/interfaces/mcp.py::build_server" = ["src/librarian/shell/interfaces/mcp.py::Tools"]
+"src/librarian/shell/interfaces/mcp.py::build_server" = ["src/librarian/shell/interfaces/mcp.py::Tools", "src/librarian/shell/interfaces/mcp.py::IndexTools"]
 
 [tool.librarian-products.viewer-bundle]
 command = ["uv", "run", "--frozen", "python", "-m", "tools.build_viewer"]

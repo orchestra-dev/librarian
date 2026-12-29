@@ -38,7 +38,7 @@ from librarian.core.fixtures import fixture_edges, plugin_imports
 from librarian.core.graph import import_rows
 from librarian.core.holds import HoldId
 from librarian.core.imports import Anchor
-from librarian.core.index_view import IndexState
+from librarian.core.index_view import IndexState, IndexStatus
 from librarian.core.languages import parser_for
 from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
@@ -722,6 +722,10 @@ class FakeIndex:
     views: CallLog = field(default_factory=CallLog)
     mounted: FrozenList[Dependency] = field(default_factory=FrozenList)
     indexed: IndexedDependencies = field(default_factory=FrozenOrderedDict)
+
+    @staticmethod
+    def status() -> IndexStatus:
+        return IndexStatus()
 
     def view(self) -> FakeView:
         self.views.add("view")

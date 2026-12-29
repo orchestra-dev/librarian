@@ -423,11 +423,13 @@ dependencies = [
 
 [package.optional-dependencies]
 mcp = [
+    { name = "anyio" },
     { name = "mcp" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "anyio" },
     { name = "basedpyright" },
     { name = "coverage" },
     { name = "hypothesis" },
@@ -443,6 +445,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", marker = "extra == 'mcp'", specifier = ">=4.1" },
     { name = "iniconfig", specifier = ">=2.3" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "mfusepy", marker = "sys_platform == 'linux'", specifier = ">=3.2,<4" },
@@ -460,6 +463,7 @@ provides-extras = ["mcp"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "anyio", specifier = ">=4.1" },
     { name = "basedpyright" },
     { name = "coverage" },
     { name = "hypothesis" },

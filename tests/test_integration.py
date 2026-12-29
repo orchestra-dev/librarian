@@ -1,10 +1,11 @@
-from asyncio import run
+from asyncio import CancelledError, run
 from functools import partial
 from io import StringIO
 from json import dumps
 from pathlib import Path
 from typing import Final, final
 
+import pytest
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, RequestParamsMeta
@@ -17,6 +18,7 @@ from librarian.core.holds import AgentName, Aspect
 from librarian.core.symbols import SymbolId
 from librarian.core.writes import ALLOWED, BLOCKED, Caller, Notification
 from librarian.shell.application import callers_at, committed_by, worktrees
+from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.infrastructure.callers import STATE_ENV, CallerStore
 from librarian.shell.infrastructure.graph import SCHEMA, GraphStore
 from librarian.shell.infrastructure.shared.database import connect, transaction
@@ -32,7 +34,7 @@ from librarian.shell.interfaces.mcp import (
 )
 from tests import caller_identities
 from tests.caller_identities import LANE
-from tests.calls import call
+from tests.calls import CallLog, call
 from tests.fakes import FakeApplication, FakeOpener
 from tests.hook_paths import nowhere
 from tests.indexer import EMPTY_INDEX, RecordedIndex
@@ -248,6 +250,38 @@ def _shop(repo: Path, tmp_path: Path) -> tuple[Path, Path]:
     add_worktree(repo, "wa", wa)
     add_worktree(repo, "wb", wb)
     return wa, wb
+
+
+def test_a_cancelled_claim_keeps_completed_index_work_without_a_hold(
+    repo: Path,
+) -> None:
+    commands = FrozenList(("index",))
+    completed = CallLog()
+
+    def stage(message: str) -> None:
+        if message.startswith("Validating compiler documents"):
+            completed.add("compiled")
+
+    def check() -> None:
+        if completed.calls:
+            raise CancelledError
+
+    launcher = InProcessLaunch(
+        indexer=RecordedIndex(data=index(doc("billing.py"))), commands=commands
+    )
+    first = launcher.wired(librarian_at(repo))
+    with (
+        tracking(stage),
+        observing(IndexProgress(send=stage, check=check)),
+        pytest.raises(CancelledError),
+    ):
+        _ = claim(first, "a", Aspect.BODY, TOTAL)
+    assert not first.held(AS_A.name)
+    assert first.index_status().last_generation
+    other = InProcessLaunch(
+        indexer=RecordedIndex(data=b"\xff"), commands=commands
+    ).wired(librarian_at(repo))
+    assert claim(other, "b", Aspect.BODY, TOTAL).ok
 
 
 def test_a_claim_reads_a_call_added_since_the_last_index(repo: Path) -> None:

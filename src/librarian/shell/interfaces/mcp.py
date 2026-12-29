@@ -1,5 +1,7 @@
+from asyncio import CancelledError
 from enum import Enum
 from functools import partial
+from itertools import count
 from pathlib import Path, PurePath
 from typing import (
     Annotated,
@@ -19,6 +21,7 @@ from std.collections import (
 )
 from std.record import record, stateful
 from std.result import Err, Ok, catching
+lazy from anyio import BrokenResourceError, ClosedResourceError, from_thread
 lazy from mcp.server.mcpserver import Context, MCPServer
 lazy from mcp_types import RequestParamsMeta
 
@@ -36,6 +39,7 @@ from librarian.core.edges import Evidence
 from librarian.core.graph import nearest_first
 from librarian.core.hermetic import EnvironmentFailed
 from librarian.core.holds import Aspect, Stated
+from librarian.core.index_view import IndexStatus
 from librarian.core.indexers import IndexPlan
 from librarian.core.inventory import DEFAULT_INVENTORY
 from librarian.core.symbols import (
@@ -46,6 +50,7 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import InvalidPath
 from librarian.core.writes import Caller
+from librarian.shell.index_progress import IndexProgress, observing
 from librarian.shell.wire import (
     WireIntent,
     read_symbol_id,
@@ -68,7 +73,8 @@ lazy from librarian.shell.application import IndexResult, WorkspaceRead
 TOOL_USE: Final = "claudecode/toolUseId"
 NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. If a compiler build failed, fix the cause and call retry_index once before claiming again.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent so other agents see it on conflict. Inspect a pending compiler build with index_status. If the reply is lost, check my_holds before resubmitting. After fixing a compiler failure, call retry_index once before claiming again.'
+INDEX_STATUS: Final = "Inspect this worktree's active claim indexing stage and its start time in Unix seconds, last recorded generation and last indexing failure. This does not run a build, establish freshness or take a hold."
 RETRY_INDEX: Final = "After fixing a compiler indexing failure, retry the remembered build once in this checkout. This can run project code. It takes no holds. Submit the claim again to check dependencies and conflicts."
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
 RELEASE: Final = (
@@ -285,7 +291,7 @@ class Coordination(Protocol):
 
 
 class Application(Coordination, Protocol):
-    def build_index(self) -> IndexResult: ...
+    def index_status(self) -> IndexStatus: ...
 
     def retry_index(self) -> IndexResult: ...
 
@@ -360,6 +366,30 @@ class MissingAgentError(ValueError):
 @catching(ValueError)
 def _request_meta(context: Context) -> RequestParamsMeta | None:
     return context.request_context.meta
+
+
+def _progress(context: Context | None) -> IndexProgress | None:
+    if context is None:
+        return None
+    match _request_meta(context):
+        case Err():
+            return None
+        case _:
+            pass
+    stages = count(1)
+
+    @catching(OSError, BrokenResourceError, ClosedResourceError)
+    def notify(message: str) -> None:
+        from_thread.run(context.report_progress, next(stages), None, message)
+
+    def send(message: str) -> None:
+        match notify(message):
+            case Err(error):
+                raise CancelledError from error
+            case _:
+                pass
+
+    return IndexProgress(send=send, check=from_thread.check_cancelled)
 
 
 def _tool_use(context: Context | None) -> ToolUseId | None:
@@ -484,11 +514,46 @@ class _RequestContext:
 
 @final
 @stateful
+class IndexTools:
+    request: _RequestContext
+
+    def retry_index(
+        self,
+        *,
+        context: Context | None = None,
+    ) -> RetryView | OutsideRepository:
+        def retry(librarian: Application) -> RetryView:
+            match librarian.retry_index():
+                case IndexPlan():
+                    return RetryView(error=None)
+                case failure:
+                    return RetryView(error=str(failure))
+
+        with observing(_progress(context)):
+            return self.request.answer(context, answer=retry)
+
+    def index_status(
+        self,
+        *,
+        context: Context | None = None,
+    ) -> IndexStatus | OutsideRepository:
+        def status(librarian: Application) -> IndexStatus:
+            return librarian.index_status()
+
+        return self.request.answer(context, answer=status)
+
+
+@final
+@stateful
 class Tools:
     callers: Callers
     fallback: Committer | None
     start: Path
     worktree: Callable[[Path], Application | None]
+
+    @property
+    def indexing(self) -> IndexTools:
+        return IndexTools(request=self._context)
 
     @property
     def _context(self) -> _RequestContext:
@@ -503,25 +568,12 @@ class Tools:
         agent: str | None = None,
         context: Context | None = None,
     ) -> ClaimView | OutsideRepository:
-        return self._context.act(
-            agent,
-            context=context,
-            act=partial(_claim, writes=writes, reads=reads, intent=intent),
-        )
-
-    def retry_index(
-        self,
-        *,
-        context: Context | None = None,
-    ) -> RetryView | OutsideRepository:
-        def retry(librarian: Application) -> RetryView:
-            match librarian.retry_index():
-                case IndexPlan():
-                    return RetryView(error=None)
-                case failure:
-                    return RetryView(error=str(failure))
-
-        return self._context.answer(context, answer=retry)
+        with observing(_progress(context)):
+            return self._context.act(
+                agent,
+                context=context,
+                act=partial(_claim, writes=writes, reads=reads, intent=intent),
+            )
 
     def renew(
         self,
@@ -742,7 +794,8 @@ def build_server(
         callers=callers, fallback=fallback, start=start, worktree=worktree
     )
     server.add_tool(tools.claim, description=CLAIM)
-    server.add_tool(tools.retry_index, description=RETRY_INDEX)
+    server.add_tool(tools.indexing.index_status, description=INDEX_STATUS)
+    server.add_tool(tools.indexing.retry_index, description=RETRY_INDEX)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)
     server.add_tool(tools.who_owns, description=WHO_OWNS)

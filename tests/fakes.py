@@ -24,6 +24,7 @@ from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest
 from librarian.core.graph import Impact
 from librarian.core.hermetic import EnvironmentFailed, TreeSync
+from librarian.core.index_view import IndexStatus
 from librarian.core.indexers import Commands, Disabled, IndexPlan
 from librarian.core.notices import Notice
 from librarian.core.outcomes import OutcomeValues, agreed
@@ -377,6 +378,10 @@ class FakeApplication(_FakeCommands):
     def build_index(self) -> IndexPlan:
         self._called("build_index")
         return self.plan
+
+    def index_status(self) -> IndexStatus:
+        self._called("index_status")
+        return IndexStatus()
 
     def retry_index(self) -> IndexPlan | EnvironmentFailed:
         self._called("retry_index")

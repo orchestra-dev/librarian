@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from functools import lru_cache, partial
 from itertools import chain
@@ -65,6 +66,7 @@ from librarian.core.index_view import (
     IndexFailure,
     IndexStage,
     IndexState,
+    IndexStatus,
     ordered_files,
 )
 from librarian.core.indexers import (
@@ -111,6 +113,7 @@ from librarian.shell.index_inputs import (
     IndexInput,
     ParsedInputs,
 )
+from librarian.shell.index_progress import record_stage, report
 from librarian.shell.index_wire import (
     ANALYSIS,
     SNAPSHOT,
@@ -123,6 +126,7 @@ from librarian.shell.index_wire import (
     dependency_bytes,
     dependency_manifest,
 )
+from librarian.shell.infrastructure.index.activity import IndexMonitor
 from librarian.shell.infrastructure.index.commands import (
     ENVIRONMENT,
     INDEX,
@@ -615,6 +619,9 @@ class AnalysisStore:
         self.inputs_path: Final = self.directory / "failed-inputs.json"
         self.lock_path: Final = path.with_name(f"{path.name}.lock")
         self.log_path: Final = path.with_name(f"{path.name}.log")
+        self.monitor: Final = IndexMonitor(
+            path=path.with_name(f"{path.name}.claim.json")
+        )
         self._read = lru_cache(maxsize=1)(_analysis)
         self._snapshots = _Snapshots(self.directory)
         self.commands: CommandProofs | None = None
@@ -1268,6 +1275,7 @@ class _Job:
         outputs: OrderedSequence[bytes],
     ) -> Product:
         plan = self.plan
+        record_stage("Validating compiler documents and source positions")
         products = index_products(outputs, plan=plan, identity=self.identity)
         if products is None:
             return IndexFailure(stage=IndexStage.OUTPUT)
@@ -1349,6 +1357,13 @@ def _environment(
 class _IndexBuild:
     owner: IndexFiles
 
+    def recording(self, indexer: Indexer) -> AbstractContextManager[None]:
+        match indexer:
+            case ProcessIndexer(policy=IndexPolicy.CLAIM):
+                return self.owner.store.monitor.recording()
+            case _:
+                return nullcontext()
+
     def _mounted(
         self,
         root: Path,
@@ -1408,6 +1423,7 @@ class _IndexBuild:
         taken: BuildSources,
         parser: Digest | None,
     ) -> _Job | IndexFailure:
+        report("Checking toolchains and package inputs")
         environment = _environment(
             root, plan=plan, indexer=indexer, taken=taken
         )
@@ -1521,6 +1537,7 @@ class _IndexBuild:
                     pass
             if not job.parser_intact():
                 return IndexFailure(stage=IndexStage.PARSER)
+            record_stage("Publishing the validated compiler index")
             match product.data >> write(bytes) >> staging > run:
                 case Err():
                     return IndexFailure(stage=IndexStage.PUBLICATION)
@@ -1576,10 +1593,6 @@ class IndexFiles:
     launch: Launch = launch_detached
     documents_db: Path | None = None
     supplied: Path | None = None
-
-    @property
-    def _builder(self) -> _IndexBuild:
-        return _IndexBuild(owner=self)
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -1702,6 +1715,16 @@ class IndexFiles:
     def last_build(self) -> Build | None:
         return self.store.last_build()
 
+    def status(self) -> IndexStatus:
+        catalog = self.store.catalog()
+        error, _ = self.store.reported(self.store.failure_stamp(catalog))
+        last = next(iter(catalog.recent), None)
+        return IndexStatus(
+            activity=self.store.monitor.current(),
+            last_generation=last.generation if last is not None else None,
+            last_error=str(error) if error is not None else None,
+        )
+
     def busy(self) -> bool:
         with available(self.store.lock_path) as free:
             return not free
@@ -1776,10 +1799,13 @@ class IndexFiles:
         with available(self.store.lock_path) as free:
             if not free:
                 return None
-            taken = snapshot()
-            match self._builder.build(
-                root, plan=plan, indexer=indexer, taken=taken
-            ):
+            builder = _IndexBuild(owner=self)
+            with builder.recording(indexer):
+                taken = snapshot()
+                result = builder.build(
+                    root, plan=plan, indexer=indexer, taken=taken
+                )
+            match result:
                 case IndexFailure() as failure:
                     self.store.failure(
                         FailedBuild(
