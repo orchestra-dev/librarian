@@ -1,21 +1,21 @@
-from asyncio import CancelledError, Event, TaskGroup
+from asyncio import CancelledError, Event, Queue, TaskGroup
 from fcntl import LOCK_EX, flock
 from functools import partial
 from pathlib import Path
-from typing import Final
+from typing import Final, Never
 lazy from asyncio import Task
-lazy from collections.abc import Callable
 
 import pytest
 from std import blocking
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList
 from std.command import CommandFailed
 from std.effect import effect
 from std.result import Err, Ok, raised, value
 from std.runtime import run
-from std.stream import streamed
+lazy from std.result import Result
 
 from librarian.core.hermetic import EnvironmentFailed
+from librarian.core.index_request import Analysis
 from librarian.core.index_view import (
     IndexFailure,
     IndexPending,
@@ -29,21 +29,37 @@ from librarian.shell.index_worker import (
     WAITING,
     ClaimWorker,
     GraphPreparation,
-    read_preparation,
+    PreparationReader,
 )
 from tests.calls import CallLog, call
 lazy from librarian.shell.index_worker import Preparation
+
+REQUEST: Final = Analysis(root=Path("worktree"))
+READER: Final = PreparationReader()
+
+
+def _unexpected(_request: Analysis, _reader: PreparationReader) -> Never:
+    raise AssertionError
+
 
 TERMINAL: Final = raised(MESSAGES.render(PreparedGraph(stamp="generated")))
 
 
 def _read(
     *lines: str,
-    progress: Callable[[str | None], None] | None = None,
+    reader: PreparationReader = READER,
+    failure: CommandFailed | None = None,
 ) -> Preparation:
-    return value(
-        read_preparation(streamed(lines), progress=progress) > run(core_limit=1)
-    )
+    entries = Queue[Result[str, CommandFailed] | None]()
+    for line in lines:
+        entries.put_nowait(Ok(line))
+    entries.put_nowait(Err(failure) if failure else None)
+
+    @effect
+    async def received() -> Ok[Preparation]:
+        return Ok(await reader.read(entries.get))
+
+    return value(received() > run(core_limit=1))
 
 
 def test_one_final_result_is_required_even_after_valid_progress() -> None:
@@ -64,9 +80,7 @@ def test_one_final_result_is_required_even_after_valid_progress() -> None:
 
 def test_a_failed_exit_invalidates_the_reported_generation() -> None:
     failed = CommandFailed(argv=FrozenList(("worker",)), status=7, stderr="")
-    lines = streamed((TERMINAL,)) + Err(failed)
-    job = read_preparation(lines, progress=None)
-    assert value(job > run(core_limit=1)) == IndexFailure(
+    assert _read(TERMINAL, failure=failed) == IndexFailure(
         stage=IndexStage.WORKER, status=7
     )
 
@@ -79,9 +93,10 @@ def test_queue_status_can_answer_before_the_worker_finishes() -> None:
         received.add("queued", message.activity)
 
     encoded = raised(MESSAGES.render(notice))
-    lines = streamed((encoded, "null", TERMINAL))
-    job = read_preparation(lines, progress=None, pending=queued)
-    assert value(job > run(core_limit=1)) == PreparedGraph(stamp="generated")
+    reader = PreparationReader(pending=queued)
+    assert _read(encoded, "null", TERMINAL, reader=reader) == PreparedGraph(
+        stamp="generated"
+    )
     assert received.calls == FrozenList((call("queued", notice.activity),))
     assert _read(encoded) == INCOMPLETE
 
@@ -90,19 +105,18 @@ def test_only_a_preparation_handoff_can_advance_the_next_checkout() -> None:
     log = CallLog()
     notice = IndexPending(activity="Waiting for rust-analyzer")
     handoff = '{"reason":"analyzer-admitted"}'
-    lines = streamed((
+    lines = (
         raised(MESSAGES.render(notice)),
         '"Running rust-analyzer"',
         handoff,
         '"Publishing"',
         TERMINAL,
-    ))
-    job = read_preparation(
-        lines,
+    )
+    reader = PreparationReader(
         progress=partial(log.add, "stage"),
         release=partial(log.add, "released"),
     )
-    assert value(job > run(core_limit=1)) == PreparedGraph(stamp="generated")
+    assert _read(*lines, reader=reader) == PreparedGraph(stamp="generated")
     assert log.calls == FrozenList((
         call("stage", "Running rust-analyzer"),
         call("released"),
@@ -116,8 +130,10 @@ async def _repeat(
     worker: ClaimWorker,
     notice: IndexPending,
     log: CallLog,
+    *,
+    lock: Path | None = None,
 ) -> None:
-    claim = partial(worker, Path("worktree"))
+    claim = partial(worker, REQUEST, compiler_lock=lock)
     earlier = value(await blocking.call(claim))
     assert earlier == notice
     repeated = value(await blocking.call(claim))
@@ -143,9 +159,7 @@ async def _queued_request() -> Ok[None]:
         def schedule(job: GraphPreparation) -> Task[None]:
             return group.create_task(prepare(job))
 
-        worker = ClaimWorker(
-            environment=FrozenOrderedDict[str, str](), schedule=schedule
-        )
+        worker = ClaimWorker(launch=_unexpected, schedule=schedule)
         try:
             await _repeat(worker, notice, log)
         finally:
@@ -177,15 +191,14 @@ async def _before_preparation(lock: Path) -> Ok[None]:
             return group.create_task(prepare(job))
 
         worker = ClaimWorker(
-            environment=FrozenOrderedDict[str, str](),
+            launch=_unexpected,
             schedule=schedule,
-            compiler_lock=lock,
         )
         try:
             notice = IndexPending(
                 activity="Starting index preparation while rust-analyzer is busy"
             )
-            await _repeat(worker, notice, launched)
+            await _repeat(worker, notice, launched, lock=lock)
             assert worker.activity is not None
             assert worker.activity.stage == notice.activity
         finally:
@@ -208,8 +221,8 @@ def test_a_busy_analyzer_answers_before_the_worker_reports_progress(
 async def _deferred(lock: Path) -> Ok[None]:
     async with TaskGroup() as group:
         work = GraphPreparation(
-            root=lock.parent,
-            environment=FrozenOrderedDict[str, str](),
+            request=Analysis(root=lock.parent),
+            launch=_unexpected,
             compiler_lock=lock,
             stage=CallLog().add,
         )
@@ -238,7 +251,7 @@ def _cancel_claim(worker: ClaimWorker) -> None:
             raise CancelledError
 
     with pytest.raises(CancelledError):
-        _ = worker(Path("worktree"), progress=stop)
+        _ = worker(REQUEST, compiler_lock=None, progress=stop)
 
 
 @effect
@@ -258,9 +271,7 @@ async def _abandoned_request() -> Ok[None]:
         def schedule(job: GraphPreparation) -> Task[None]:
             return group.create_task(prepare(job))
 
-        worker = ClaimWorker(
-            environment=FrozenOrderedDict[str, str](), schedule=schedule
-        )
+        worker = ClaimWorker(launch=_unexpected, schedule=schedule)
         cancel = partial(_cancel_claim, worker)
         try:
             value(await blocking.call(cancel))
@@ -283,5 +294,10 @@ def test_the_worker_forwards_stages_and_cancellation_checks() -> None:
         log.add(message)
 
     with pytest.raises(CancelledError):
-        _ = _read('"waiting"', "null", TERMINAL, progress=progress)
+        _ = _read(
+            '"waiting"',
+            "null",
+            TERMINAL,
+            reader=PreparationReader(progress=progress),
+        )
     assert log.calls == FrozenList((call("waiting"),))

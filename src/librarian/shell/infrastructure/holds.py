@@ -39,9 +39,9 @@ from librarian.shell.wire import (
     wire_intent,
     wire_symbol,
 )
-lazy from librarian.core.agents import Identity, SessionId
+lazy from librarian.core.agents import AgentName, Identity, SessionId
 lazy from librarian.core.claims import ClaimPlan, Target
-lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
+lazy from librarian.core.holds import Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 

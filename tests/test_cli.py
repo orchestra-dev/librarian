@@ -5,10 +5,9 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 
-from librarian.core.agents import Named, Session, SessionId
+from librarian.core.agents import AgentName, Named, Session, SessionId
 from librarian.core.check import Decision, DecisionStatus
 from librarian.core.codemap import CodeMap, NoMergeBase, summary
-from librarian.core.holds import AgentName
 from librarian.core.resync import IndexPolicy
 from librarian.core.writes import Notification
 from librarian.shell.interfaces.cli import (

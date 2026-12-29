@@ -11,10 +11,10 @@ from std.result import FailureError, catching, raised
 lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import Digest
+from librarian.shell.claim_graph.object_archive import ObjectArchive
 from librarian.shell.history_objects import Object, Roots, Update
 from librarian.shell.index_wire import META
 from librarian.shell.infrastructure.graph import SQLiteHistory
-from librarian.shell.infrastructure.object_archive import ObjectArchive
 from librarian.shell.infrastructure.shared.database import connect
 from librarian.shell.syntax import implementation_digest
 lazy from librarian.core.scip import IndexManifest, IndexRevision

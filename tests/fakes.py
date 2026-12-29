@@ -33,7 +33,7 @@ from librarian.core.symbols import SymbolId
 from librarian.core.tree import Fault, InvalidPath, InvalidSegment, RepoPath
 from librarian.core.writes import Caller, Notification
 from tests.calls import Call, CallLog
-lazy from librarian.core.agents import Identity
+lazy from librarian.core.agents import AgentName, Identity
 lazy from librarian.core.claims import ClaimRequest, Owned
 lazy from librarian.core.dependencies import Installed
 lazy from librarian.core.diff import Change
@@ -45,7 +45,6 @@ lazy from librarian.core.hermetic import (
     TreeRun,
     Unrunnable,
 )
-lazy from librarian.core.holds import AgentName
 lazy from librarian.core.keys import Interpreter, Key, Snapshot
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import Recording

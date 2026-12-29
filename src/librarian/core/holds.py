@@ -16,6 +16,7 @@ from std.collections import (
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.agents import AgentName
 from librarian.core.closures import closure, closures, members, reachable
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS
@@ -98,7 +99,6 @@ lazy from librarian.core.units import (
     Whole,
 )
 
-AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)

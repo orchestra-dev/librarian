@@ -14,7 +14,7 @@ from std.collections import (
 )
 from std.result import raised
 
-from librarian.core.agents import Named, SessionId, Subagent, name_of
+from librarian.core.agents import AgentName, Named, SessionId, Subagent, name_of
 from librarian.core.claims import (
     ClaimPlan,
     ClaimResult,
@@ -27,7 +27,7 @@ from librarian.core.claims import (
     subject_of,
     touching,
 )
-from librarian.core.holds import AgentName, Aspect, Auto, Stated, WorktreeRoot
+from librarian.core.holds import Aspect, Auto, Stated, WorktreeRoot
 from librarian.core.keys import Snapshot
 from librarian.core.notices import Drift, Message
 from librarian.core.selection import Graph, import_graph

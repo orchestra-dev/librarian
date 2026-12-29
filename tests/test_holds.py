@@ -12,11 +12,11 @@ from std.collections import (
 )
 
 from librarian.core import declared_reads
+from librarian.core.agents import AgentName
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import ALL_KINDS, Edge, EdgeKind
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     BothWrite,
     Claim,

@@ -3,6 +3,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
 
+from librarian.core.agents import AgentName
 from librarian.core.check import (
     BLOCKED,
     OPTIONS,
@@ -24,7 +25,6 @@ from librarian.core.claims import (
 from librarian.core.diff import BodyChanged
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Auto,
     BothWrite,

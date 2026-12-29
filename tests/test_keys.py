@@ -8,10 +8,10 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedMapping
 
+from librarian.core.agents import AgentName
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.holds import (
     Agent,
-    AgentName,
     Aspect,
     Claim,
     Read,

@@ -1,5 +1,5 @@
 from asyncio import CancelledError
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 from functools import partial
@@ -9,16 +9,20 @@ from sqlite3 import connect
 from typing import Final, final
 
 import pytest
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited
 from std.record import record
 from std.result import raised
 lazy from std.collections import OrderedSequence
 
-from librarian.core.digests import content_digest
-from librarian.core.holds import AgentName, Aspect
+from librarian.core.agents import AgentName
+from librarian.core.digests import Digest, blob_id, content_digest
+from librarian.core.edges import Evidence
+from librarian.core.holds import Aspect
+from librarian.core.index_request import Analysis
 from librarian.core.index_view import (
     IndexFailure,
+    IndexPending,
     IndexStage,
     IndexStatus,
     PreparedGraph,
@@ -54,13 +58,15 @@ from librarian.core.scip import (
     document,
     index_meta,
 )
+from librarian.core.sync import WorktreeStatus, read_files
 from librarian.shell import version
-from librarian.shell.application import Librarian
+from librarian.shell.application import ClaimPolicy, Librarian
+from librarian.shell.claim_graph.sources import ClaimSources
 from librarian.shell.file_reads import DirectoryReads
+from librarian.shell.graph_nodes import project_parses
 from librarian.shell.index_inputs import IndexDocuments
-from librarian.shell.index_progress import IndexProgress, observing
+from librarian.shell.index_progress import IndexProgress, observing, tracking
 from librarian.shell.index_wire import EncodedMeta
-from librarian.shell.infrastructure.claim_sources import ClaimSources
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index.commands import (
     CONFIG,
@@ -86,7 +92,7 @@ from librarian.shell.infrastructure.index.store import (
     IndexView,
 )
 from librarian.shell.infrastructure.shared.processes import Process
-from tests import index_builds, program, projections
+from tests import index_builds, program, projections, settings_inputs
 from tests.calls import CallLog, call
 from tests.commands import Command, Invocation
 from tests.examples import package_files
@@ -104,13 +110,16 @@ from tests.index_builds import (
     ShopIndex,
 )
 from tests.indexer import fixture_environment
-from tests.recorded import stored
+from tests.recorded import present, stored
 from tests.scip_fixtures import (
+    RUST_RUN,
+    Range,
     billing_index,
     doc,
     field_bytes,
     field_int,
     index,
+    occ,
 )
 from tests.support import (
     BILLING,
@@ -1197,7 +1206,15 @@ QUEUED: Final = "pub fn run() -> usize { 1 }\n"
 EDITED: Final = QUEUED.replace("1", "2")
 
 
-def _queued_worker(root: Path, *, observed: CallLog) -> Librarian:
+QUEUED_INDEX: Final = index(doc(LIB, RUST_RUN))
+
+
+def _queued_worker(
+    root: Path,
+    *,
+    observed: CallLog,
+    data: bytes = QUEUED_INDEX,
+) -> Librarian:
     init(root)
     write_file(
         root, "Cargo.toml", '[package]\nname = "sample"\nversion = "0.1.0"\n'
@@ -1208,7 +1225,6 @@ def _queued_worker(root: Path, *, observed: CallLog) -> Librarian:
     worker = Librarian.at(root, environment=FrozenOrderedDict[str, str]())
     assert worker is not None
     assert isinstance(worker.indexer, ProcessIndexer)
-    data = index(doc(LIB))
 
     def start(process: Process) -> str:
         if process.arguments == RUST_COMPONENTS:
@@ -1219,6 +1235,255 @@ def _queued_worker(root: Path, *, observed: CallLog) -> Librarian:
         return _rust_output(process, data=data)
 
     return replace(worker, indexer=replace(worker.indexer, start=start))
+
+
+TARGET: Final = symbol("lib.rs::run")
+AGENT_A: Final = AgentName("a")
+AGENT_B: Final = AgentName("b")
+
+
+def _index_files(server: Librarian) -> IndexFiles:
+    assert isinstance(server.index, IndexFiles)
+    return server.index
+
+
+def _waiting(
+    _request: Analysis,
+    /,
+    *,
+    compiler_lock: Path | None,
+) -> IndexPending:
+    assert compiler_lock is not None
+    return IndexPending(activity="Waiting for rust-analyzer")
+
+
+def _queued(root: Path) -> Librarian:
+    worker = _queued_worker(root, observed=CallLog())
+    return replace(
+        worker,
+        claim_worker=_waiting,
+        claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS,
+    )
+
+
+def test_only_an_active_first_rust_index_allows_a_warned_hold(
+    tmp_path: Path,
+) -> None:
+    server = _queued(tmp_path)
+    idle = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert idle.pending
+    assert not idle.granted
+    assert not server.held(AGENT_A)
+
+
+def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:
+    server = _queued(tmp_path)
+    with _index_files(server).store.monitor.recording():
+        first = program.claim(server, "a", Aspect.BODY, TARGET)
+        assert first.ok
+        assert first.pending is None
+        assert first.warning
+        assert "pending" in first.warning
+        assert server.renew(AGENT_A) == 1
+        (held,) = server.held(AGENT_A)
+        assert held.warning == first.warning
+        conflict = program.claim(server, "b", Aspect.SIGNATURE, TARGET)
+        assert conflict.conflicts
+        assert not conflict.granted
+        assert server.release(AGENT_A) == 1
+        assert not program.claim(
+            server, "b", Aspect.BODY, symbol("lib.rs::absent")
+        ).ok
+        assert not server.held(AGENT_B)
+
+
+def test_a_stale_graph_never_authorizes_a_pending_hold(tmp_path: Path) -> None:
+    server = _queued(tmp_path)
+    assert isinstance(server.prepare_claim_graph(), PreparedGraph)
+    current = program.claim(server, "b", Aspect.BODY, TARGET)
+    assert current.ok
+    assert current.warning is None
+    assert server.release(AGENT_B) == 1
+    write_file(tmp_path, LIB, EDITED)
+    with _index_files(server).store.monitor.recording():
+        stale = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert stale.pending
+    assert not stale.warning
+    assert not server.held(AGENT_A)
+
+
+def _partial_rust(tmp_path: Path, *, file_name: str) -> Librarian:
+    worker = _queued_worker(tmp_path, observed=CallLog())
+    inactive = (
+        '#[cfg(feature = "optional")]\npub fn spare() -> usize { run() }\n'
+    )
+    write_file(
+        tmp_path, file_name, QUEUED + inactive if file_name == LIB else inactive
+    )
+    stage(tmp_path)
+    assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
+    spare = symbol(f"{file_name}::spare")
+    denied = program.claim(worker, "a", Aspect.BODY, spare)
+    assert denied.error
+    assert str(spare) in denied.error
+    assert not worker.held(AGENT_A)
+    return replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+
+
+@pytest.mark.parametrize("file_name", FrozenList((LIB, "orphan.rs")))
+def test_uncovered_rust_calls_still_protect_both_claim_directions(
+    tmp_path: Path,
+    file_name: str,
+) -> None:
+    server = _partial_rust(tmp_path, file_name=file_name)
+    spare = symbol(f"{file_name}::spare")
+    first = program.claim(server, "a", Aspect.BODY, spare)
+    assert first.warning
+    assert str(spare) in first.warning
+    (held,) = server.held(AGENT_A)
+    assert held.warning == first.warning
+    (edge,) = server.graph.edges_from(spare)
+    assert edge.dst == TARGET
+    assert edge.evidence is Evidence.NAME
+    assert edge in server.graph.edges_to(TARGET)
+    assert program.claim(server, "b", Aspect.SIGNATURE, TARGET).conflicts
+    assert server.release(AGENT_A) == 1
+    precise = program.claim(server, "b", Aspect.SIGNATURE, TARGET)
+    assert precise.ok
+    assert not precise.warning
+    assert program.claim(server, "a", Aspect.BODY, spare).conflicts
+    assert not server.held(AGENT_A)
+
+
+def test_a_rust_diagnostic_preserves_positive_alias_conflicts(
+    tmp_path: Path,
+) -> None:
+    diagnostic = field_bytes(6, field_int(1, 1))
+    reference = occ(
+        "rust-analyzer cargo sample 0.1.0 run().",
+        Range(line=1, start=26, end=30),
+    )
+    data = index(doc(LIB, RUST_RUN, reference + diagnostic))
+    worker = _queued_worker(tmp_path, observed=CallLog(), data=data)
+    write_file(
+        tmp_path,
+        LIB,
+        QUEUED + "pub fn spare() -> usize { call() }\nuse run as call;\n",
+    )
+    assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
+    server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    held = program.claim(server, "a", Aspect.SIGNATURE, TARGET)
+    assert held.warning
+    assert held.granted
+    caller = symbol("lib.rs::spare")
+    result = program.claim(server, "b", Aspect.BODY, caller)
+    assert result.warning
+    assert result.conflicts
+    assert not result.granted
+
+
+def test_a_damaged_catalog_is_not_a_pending_first_index(tmp_path: Path) -> None:
+    server = _queued(tmp_path)
+    with _index_files(server).store.monitor.recording():
+        path = _index_files(server).store.catalog_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_text("{")
+        result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert result.pending
+    assert not result.granted
+    assert not server.held(AGENT_A)
+
+
+def test_a_missing_tracked_input_blocks_a_pending_claim(tmp_path: Path) -> None:
+    server = _queued(tmp_path)
+    write_file(tmp_path, "other.rs", QUEUED)
+    stage(tmp_path)
+    (tmp_path / "other.rs").unlink()
+    with _index_files(server).store.monitor.recording():
+        result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert not result.granted
+    assert result.error
+    assert not server.held(AGENT_A)
+
+
+def test_a_pending_index_cannot_hide_a_bad_installation(tmp_path: Path) -> None:
+    server = _queued(tmp_path)
+    write_file(tmp_path, "billing.py", BILLING)
+    stage(tmp_path)
+    info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
+    (info / "RECORD").unlink()
+    with _index_files(server).store.monitor.recording():
+        result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert result.error == "could not validate the installed package metadata"
+    assert not server.held(AGENT_A)
+
+
+def test_publication_before_the_graph_write_reopens_the_compiler_result(
+    tmp_path: Path,
+) -> None:
+    server = _queued(tmp_path)
+    with ExitStack() as active:
+        _ = active.enter_context(_index_files(server).store.monitor.recording())
+
+        def publish(message: str) -> None:
+            if not message.startswith("Source-only claim"):
+                return
+            active.close()
+            assert isinstance(server.prepare_claim_graph(), PreparedGraph)
+
+        _ = active.enter_context(tracking(publish))
+        result = program.claim(server, "a", Aspect.BODY, TARGET)
+    assert server.index_status().last_generation
+    assert result.ok
+    assert not result.warning
+    assert server.held(AGENT_A) == result.granted
+
+
+def test_a_host_shares_only_matching_tracked_parses_between_worktrees(
+    tmp_path: Path,
+) -> None:
+    source = b"pub fn run() -> i32 { 1 }"
+    path = "src/lib.rs"
+    status = WorktreeStatus(
+        tracked=FrozenOrderedSet((path,)),
+        untracked=FrozenOrderedSet(),
+        unchanged=FrozenOrderedDict(((path, blob_id(source)),)),
+    )
+
+    def populate(
+        name: str,
+        *,
+        data: bytes = source,
+        state: WorktreeStatus = status,
+        parser: Digest | None = None,
+    ) -> int:
+        graph = GraphStore.open(tmp_path / name)
+        files = FrozenOrderedDict[str, bytes](((path, data),))
+        with graph.updating() as writer:
+            current = replace(writer, parser=parser) if parser else writer
+            result = current.store(
+                present(files),
+                read=partial(read_files, contents=files),
+                status=state,
+            )
+        assert graph.index_stamp() is None
+        assert not graph.is_exact(symbol("src/lib.rs::run"))
+        return result.parsed
+
+    with project_parses():
+        assert populate("first.db") == 1
+        assert populate("second.db") == 0
+        assert populate("edited.db", data=source.replace(b"1", b"2")) == 1
+        assert populate("parser.db", parser=Digest("replacement")) == 1
+        private = WorktreeStatus(
+            tracked=FrozenOrderedSet(),
+            untracked=FrozenOrderedSet((path,)),
+            unchanged=FrozenOrderedDict(),
+        )
+        assert populate("private.db", state=private) == 1
+        assert populate("third.db") == 0
+
+    assert populate("another-host.db") == 1
 
 
 def _edit_while_waiting(

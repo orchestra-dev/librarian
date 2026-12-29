@@ -5,7 +5,7 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.agents import Named, Session, SessionId
+from librarian.core.agents import AgentName, Named, Session, SessionId
 from librarian.core.claims import (
     ClaimRequest,
     ClaimResult,
@@ -16,7 +16,7 @@ from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
 from librarian.core.hermetic import EnvironmentFailed, PreparationFailure
-from librarian.core.holds import AgentName, Aspect, HoldId, Stated
+from librarian.core.holds import Aspect, HoldId, Stated
 from librarian.core.index_view import IndexStatus
 from librarian.core.notices import Notice
 from librarian.shell.interfaces.mcp import (

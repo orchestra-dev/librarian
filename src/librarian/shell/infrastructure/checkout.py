@@ -235,7 +235,7 @@ class Checkout(_WorkingFiles):
             case _:
                 return None
 
-    def _shared_dir(self) -> Path:
+    def shared_dir(self) -> Path:
         return common_git_dir(Path(self.repository.path))
 
     def is_root(self, start: Path) -> bool:
@@ -251,7 +251,7 @@ class Checkout(_WorkingFiles):
         return state / DATABASE
 
     def holds_database(self, override: str | None) -> Path:
-        return self._database(self._shared_dir(), override=override)
+        return self._database(self.shared_dir(), override=override)
 
     def graph_database(self, override: str | None) -> Path:
         return self._database(Path(self.repository.path), override=override)

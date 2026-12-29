@@ -79,13 +79,13 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
+from librarian.shell.claim_graph.resolution import ClaimResolution
 from librarian.shell.graph_nodes import (
     files_for,
     index_for,
     stored_users,
 )
 from librarian.shell.history_objects import HistoryError, Object, Roots
-from librarian.shell.infrastructure.claim_resolution import ClaimResolution
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
     Schema,
@@ -217,7 +217,6 @@ class SQLiteHistory:
             )
 
 
-NO_UNTRACKED: Final = FrozenOrderedSet[str]()
 FIXTURE_NAMES: Final = "fixture_names"
 SOURCE_PARSER: Final = "source_parser"
 INDEX_PARSER: Final = "index_parser"
@@ -987,8 +986,6 @@ def _named(
     targets: str | None = None,
 ) -> OrderedSequence[Edge]:
     indexed = _grammars(db)
-    if all(grammar in indexed for grammar in Grammar):
-        return FrozenList()
     eligible = FrozenOrderedSet(
         str(path) for path in paths if links_by_name(path, indexed=indexed)
     )
@@ -1072,10 +1069,19 @@ def _direct_uses(db: Connection, *, sources: EditSources) -> Graph:
         symbol.id for symbol in definitions
     )
     ids = _ids(seeds)
+    # A partial Rust document can still identify an alias that source names
+    # miss. Keep its positive constraints for holds, without certifying them.
     scip = _edges(
         db,
-        sql=SCIP_EDGES + " AND e.src" + IN_IDS,
-        parameters=(ids,),
+        sql="""
+        SELECT e.src, e.dst, e.kind, e.path, e.site,
+            CASE WHEN s.exact = 1 THEN ? ELSE ? END AS evidence
+        FROM graph_edges e JOIN graph_symbols s ON s.id = e.src
+        WHERE e.src IN (SELECT value FROM json_each(?))
+          AND (s.exact = 1 OR (s.path GLOB '*.rs'
+              AND NOT EXISTS (SELECT 1 FROM graph_indexed i WHERE i.id = s.id)))
+        """,
+        parameters=(Evidence.SCIP.value, Evidence.NAME.value, ids),
     )
     fixtures = _edges(
         db,
@@ -1448,6 +1454,15 @@ class PinnedGraph:
     def direct_uses(self, sources: EditSources) -> Graph:
         return _direct_uses(self.db, sources=sources)
 
+    def covered(self, targets: OrderedSet[SymbolId]) -> OrderedSet[SymbolId]:
+        rows = self.db.execute(
+            "SELECT id FROM graph_symbols WHERE exact = 1 AND id IN (SELECT value FROM json_each(?))",
+            (_ids(targets),),
+        )
+        found = rows.fetchall()
+        marked = raised(validated(found, MarkedSymbols))
+        return FrozenOrderedSet(symbol for (symbol,) in marked)
+
     def mentions(self) -> Mentions:
         return _mentions(self.db, within=None)
 
@@ -1759,11 +1774,10 @@ class GraphUpdate:
     ) -> int:
         if not files:
             return 0
-        untracked = status.untracked if status is not None else NO_UNTRACKED
         found = files_for(
             self.history,
             files,
-            untracked=untracked,
+            status=status,
             prepared=prepared,
             parser=self.parser,
         )
@@ -1839,7 +1853,8 @@ class GraphStore(_GraphQueries):
         database = path.with_stem(f"{path.stem}.graph-v{SCHEMA.version}")
         SCHEMA.ensure(database)
         return cls(
-            path=database, nodes=database.with_stem(f"{database.stem}.nodes")
+            path=database,
+            nodes=database.with_stem(f"{database.stem}.nodes"),
         )
 
     @contextmanager
@@ -1892,6 +1907,10 @@ class GraphStore(_GraphQueries):
     def synced(self) -> Synced:
         with self.pinned() as graph:
             return graph.root
+
+    def index_stamp(self) -> str | None:
+        with connect(self.path) as db:
+            return SCHEMA.get(db, key="stamp")
 
     def record(self, run: str, *, recordings: Iterable[Recording]) -> None:
         entries = FrozenList(recordings)

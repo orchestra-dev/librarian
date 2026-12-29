@@ -703,7 +703,9 @@ def indexed_grammars(meta: IndexInfo) -> OrderedSet[Grammar]:
 
 def links_by_name(path: RepoPath, *, indexed: OrderedSet[Grammar]) -> bool:
     spec = spec_for(str(path))
-    return spec is not None and spec.grammar not in indexed
+    return spec is not None and (
+        spec.grammar is Grammar.RUST or spec.grammar not in indexed
+    )
 
 
 def container_for(snapshot: Snapshot | None) -> Container | None:

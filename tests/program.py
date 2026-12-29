@@ -12,10 +12,10 @@ from std.collections import (
 )
 from std.record import stateful
 
-from librarian.core.agents import Named
+from librarian.core.agents import AgentName, Named
 from librarian.core.claims import ClaimRequest, ClaimResult, SymbolAspect
 from librarian.core.digests import content_digest
-from librarian.core.holds import AgentName, Aspect, Stated
+from librarian.core.holds import Aspect, Stated
 from librarian.core.scip import decode_index, index_meta, indexable
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.holds import HoldStore
