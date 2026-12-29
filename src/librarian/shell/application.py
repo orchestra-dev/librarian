@@ -492,10 +492,10 @@ class GraphRead(Protocol):
 
     def direct_uses(self, sources: EditSources) -> Graph: ...
 
-    def callers(
+    def caller_ids(
         self,
         targets: OrderedSequence[SymbolId],
-    ) -> OrderedSequence[Edge]: ...
+    ) -> Iterable[SymbolId]: ...
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
@@ -1940,7 +1940,7 @@ class _Edits:
                 writes,
                 recorded=recorded,
                 snapshot=snapshot,
-                callers=graph.callers,
+                callers=graph.caller_ids,
                 collection=collection,
             ),
         )
@@ -3161,7 +3161,7 @@ def affected(
         uses = chain.from_iterable(map(users, walk.frontier))
         return step(
             walk,
-            uses=uses,
+            users=(edge.src for edge in uses),
             depth=depth,
         )
 

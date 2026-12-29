@@ -1,6 +1,6 @@
 from itertools import accumulate, repeat
 from typing import final
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterable
 
 from std.collections import (
     FrozenList,
@@ -19,11 +19,10 @@ from librarian.core.symbols import SymbolId
 from librarian.core.tree import File
 lazy from librarian.core.claims import Held
 lazy from librarian.core.collection import PytestDiscovery
-lazy from librarian.core.edges import Edge
 lazy from librarian.core.holds import ReadScope
 lazy from librarian.core.tree import RepoPath
 
-type Callers = Callable[[OrderedSequence[SymbolId]], OrderedSequence[Edge]]
+type Callers = Callable[[OrderedSequence[SymbolId]], Iterable[SymbolId]]
 
 
 @final
@@ -64,12 +63,12 @@ def _using_files(
     )
 
     def advance(walk: Walk, _: None) -> Walk:
-        uses = (
-            edge
-            for edge in callers(walk.frontier)
-            if isinstance(tree.file(edge.src.path), File)
+        users = (
+            user
+            for user in callers(walk.frontier)
+            if isinstance(tree.file(user.path), File)
         )
-        return step(walk, uses=uses, depth=None)
+        return step(walk, users=users, depth=None)
 
     initial = Walk(
         frontier=seeds,

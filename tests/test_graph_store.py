@@ -167,11 +167,30 @@ def test_claims_read_the_requested_definitions_and_follow_only_their_callers(
         assert TOTAL in uses.by_id
         assert AMOUNT not in uses.by_id
         targets = FrozenList((AMOUNT, TOTAL))
-        actual = FrozenOrderedSet(pinned.callers(targets))
+        actual = FrozenOrderedSet(pinned.caller_ids(targets))
         assert actual == FrozenOrderedSet(
-            edge for edge in graph.symbol_edges() if edge.dst in targets
+            edge.src for edge in graph.symbol_edges() if edge.dst in targets
         )
-        assert CALLS in actual
+        assert REPORT in actual
+
+
+def test_caller_names_skip_self_and_keep_other_same_named_targets(
+    tmp_path: Path,
+) -> None:
+    graph = _named(tmp_path)
+    files = FrozenOrderedDict[str, bytes]((
+        ("a.rs", b"fn visit() { visit(); } fn call() { visit(); }"),
+        ("b.rs", b"fn visit() {}"),
+    ))
+    _ = stored(graph, files)
+    first, second, call = symbols("a.rs::visit", "b.rs::visit", "a.rs::call")
+    with graph.pinned() as pinned:
+        single = pinned.caller_ids(FrozenList((first, first)))
+        assert FrozenList(single) == FrozenList((call,))
+        callers = pinned.caller_ids(FrozenList((first, second)))
+        both = FrozenList(callers)
+        assert FrozenOrderedSet(both) == FrozenOrderedSet((first, call))
+        assert len(both) == 2
 
 
 def test_only_sources_outside_compiler_coverage_use_names(
@@ -209,9 +228,9 @@ def test_only_sources_outside_compiler_coverage_use_names(
     assert expected in entry(direct.uses, render)
     assert not any(edge.src == later for edge in edges)
     with graph.pinned() as pinned:
-        callers = pinned.callers(FrozenList((TOTAL,)))
+        callers = pinned.caller_ids(FrozenList((TOTAL,)))
         assert FrozenOrderedSet(callers) == FrozenOrderedSet(
-            edge for edge in edges if edge.dst == TOTAL
+            edge.src for edge in edges if edge.dst == TOTAL
         )
 
 
@@ -523,7 +542,8 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     assert graph.edges_from(test) == FrozenList((use,))
     assert graph.edges_to(fixture) == FrozenList((use,))
     with graph.pinned() as pinned:
-        assert pinned.callers(FrozenList((fixture,))) == FrozenList((use,))
+        sources = pinned.caller_ids(FrozenList((fixture,)))
+        assert FrozenList(sources) == FrozenList((test,))
     direct = graph.direct_uses(
         EditSources(
             symbols=FrozenOrderedSet((test,)), modules=FrozenOrderedSet()
@@ -686,7 +706,7 @@ def test_an_open_graph_keeps_its_rows_when_another_writer_moves_the_root(
         )
         assert [item.id for item in pinned.definitions(requested)] == [REPORT]
         assert pinned.direct_uses(requested) == reference.direct_uses(requested)
-        assert CALLS in pinned.callers(FrozenList((TOTAL,)))
+        assert REPORT in pinned.caller_ids(FrozenList((TOTAL,)))
         assert pinned.file_imports(NO_PACKAGES) == reference.file_imports(
             NO_PACKAGES
         )
