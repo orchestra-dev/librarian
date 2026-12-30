@@ -99,12 +99,10 @@ def _files(tmp_path: Path) -> IndexFiles:
 def _source(
     commands: Iterable[str] = ("index",),
     changed: Iterable[str] | None = (),
-    staged: Iterable[str] = (),
 ) -> IndexSource:
     return IndexSource(
         commands=FrozenList(commands),
         changed=FrozenList(changed) if changed is not None else None,
-        staged=FrozenList(staged),
     )
 
 
@@ -128,6 +126,7 @@ def test_index_from_an_unknown_commit_is_stale() -> None:
 
 def test_indexed_file_changed_since_the_index_makes_it_stale() -> None:
     assert stale(BUILT, source=_source(changed=("README.md", "billing.py")))
+    assert stale(BUILT, source=_source(changed=("README.md", "src/app.ts")))
 
 
 def test_index_built_by_other_indexers_is_stale() -> None:
@@ -150,14 +149,9 @@ def test_rust_index_requires_its_analyzer_pin() -> None:
     assert not stale(current, source=source)
 
 
-def test_staged_indexed_file_makes_index_stale() -> None:
-    assert stale(BUILT, source=_source(staged=("README.md", "src/app.ts")))
-
-
 def test_a_failed_build_waits_for_its_sources_or_indexers_to_change() -> None:
     assert not stale(FAILED, source=_source(changed=("README.md",)))
     assert stale(FAILED, source=_source(changed=("billing.py",)))
-    assert stale(FAILED, source=_source(staged=("billing.py",)))
     assert stale(FAILED, source=_source(commands=("other",)))
     assert stale(FAILED, source=_source(changed=None))
 

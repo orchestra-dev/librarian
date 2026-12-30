@@ -914,6 +914,27 @@ def test_gate_checks_staged_changes() -> None:
     assert "you change its signature, which reader reads" in decision.message
 
 
+def test_gate_leaves_index_preparation_to_the_graph_reader() -> None:
+    worktree = FakeWorktree(ROOT, FILES)
+    holds = FakeHolds()
+    reader = billing_workspace.librarian(worktree, holds=holds)
+    assert _read(reader, "reader", TOTAL).ok
+    index = FakeIndex(
+        stored=billing_workspace.billing_contents(),
+        presence=IndexPresence.MISSING,
+    )
+    found = billing_workspace.librarian(worktree, index, INDEX, holds=holds)
+    author = Named(name=AGENT_A)
+    billing_workspace.staged(worktree, SIG_EDIT)
+    assert not found.gate(author, notify=Notification.SEND).allowed
+    assert not index.log.calls
+    billing_workspace.staged(worktree, BODY_EDIT)
+    assert found.gate(author, notify=Notification.SEND).allowed
+    assert not index.log.calls
+    _ = found.impact(())
+    assert index.log.calls == FrozenList((call("rebuild", ROOT),))
+
+
 def test_a_passed_commit_leaves_no_hold_on_what_it_changed() -> None:
     worktree, found = billing_workspace.billing()
     billing_workspace.staged(worktree, BODY_EDIT)

@@ -1082,7 +1082,14 @@ class _Workspace:
             )
 
     def current(self) -> SymbolGraph:
-        _ = self.reindex(())
+        reads = self.config_reads()
+        plan = _index_plan(self.repo.indexers, reads=reads)
+        if _index_stale(
+            self.repo.checkout,
+            built=self.repo.index.last_build(),
+            plan=plan,
+        ):
+            _refresh_in_background(self.repo, plan=plan)
         _ = self.repo.refresh()
         return self.repo.graph
 
@@ -1214,16 +1221,6 @@ class _Workspace:
         return FrozenOrderedSet(
             test_candidates(by_id, discovery=discovered, inventory=inventory)
         )
-
-    def reindex(self, staged: Iterable[str]) -> bool:
-        reads = self.config_reads()
-        plan = _index_plan(self.repo.indexers, reads=reads)
-        return _index_stale(
-            self.repo.checkout,
-            built=self.repo.index.last_build(),
-            plan=plan,
-            staged=staged,
-        ) and _refresh_in_background(self.repo, plan=plan)
 
     def _committed_changes(
         self,
@@ -2108,10 +2105,10 @@ class _Edits:
                     change=_proposed(path_text, old=current, new=content),
                 )
 
-    def staged(self) -> Iterator[tuple[str, Proposed]]:
+    def staged(self) -> Iterator[Proposed]:
         for file in self.repo.checkout.staged():
             name = file.path.as_posix()
-            yield name, _proposed(name, old=file.old, new=file.new)
+            yield _proposed(name, old=file.old, new=file.new)
 
 
 def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
@@ -2133,18 +2130,17 @@ def _compiler_lock(indexer: Indexer, plan: IndexPlan) -> Path | None:
             return None
 
 
-def _refresh_in_background(repo: _Repository, *, plan: IndexPlan) -> bool:
+def _refresh_in_background(repo: _Repository, *, plan: IndexPlan) -> None:
     root = repo.checkout.root
     match repo:
         case Librarian(claim_worker=ClaimWorker() as worker):
             if _claim_status(repo.index, worker=worker).activity is not None:
-                return False
+                return
             worker.background(
                 root, compiler_lock=_compiler_lock(repo.indexer, plan)
             )
-            return True
         case _:
-            return repo.index.rebuild(root)
+            _ = repo.index.rebuild(root)
 
 
 def _prepare_claim(
@@ -2359,7 +2355,6 @@ class _Indexes:
                 self.repo.checkout,
                 built=view.state.last,
                 plan=chosen,
-                staged=(),
             )
             or self.behind(selected)
         )
@@ -3164,12 +3159,9 @@ class Librarian(_Repository):
             worktree=worktree,
             base=self._workspace.base(),
         )
-        staged = FrozenOrderedDict(self._edits.staged())
-        proposals = FrozenList(staged.values())
+        proposals = FrozenList(self._edits.staged())
         change = combined(proposals)
-        decision = self._edits.gate(author, change=change, notify=notify)
-        _ = self._workspace.reindex(staged)
-        return decision
+        return self._edits.gate(author, change=change, notify=notify)
 
     def codemap(
         self,
@@ -3464,7 +3456,6 @@ def _index_stale(
     *,
     built: Build | None,
     plan: IndexPlan,
-    staged: Iterable[str],
 ) -> bool:
     changed = checkout.changed_since(
         built.commit if built is not None else None
@@ -3474,7 +3465,6 @@ def _index_stale(
         source=IndexSource(
             commands=plan.commands,
             changed=FrozenList(changed) if changed is not None else None,
-            staged=FrozenList(staged),
         ),
     )
 
