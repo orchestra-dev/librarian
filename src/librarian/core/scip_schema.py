@@ -73,6 +73,9 @@ _SCHEMA: Final = FileDescriptorProto(
             FieldDescriptorProto(name="symbol", number=2, type=_STRING),
             _integer("symbol_roles", 3),
             _nested("diagnostics", 6, message="Diagnostic", label=_MANY),
+            FieldDescriptorProto(
+                name="enclosing_range", number=7, type=_INT, label=_MANY
+            ),
             _nested("single_line_range", 8, message="SingleLineRange"),
             _nested("multi_line_range", 9, message="MultiLineRange"),
         ),

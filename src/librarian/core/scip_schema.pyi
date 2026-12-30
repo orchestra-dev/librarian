@@ -26,6 +26,7 @@ class Occurrence(Message):
     symbol: str
     symbol_roles: int
     diagnostics: Iterable[_Diagnostic]
+    enclosing_range: Iterable[int]
     single_line_range: _SingleLineRange
     multi_line_range: _MultiLineRange
 

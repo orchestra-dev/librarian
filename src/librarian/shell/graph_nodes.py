@@ -478,7 +478,7 @@ def index_for(
     contents: Callable[[], IndexInput],
     previous: str | None,
 ) -> Resolved:
-    name = f"indexes/1/{stamp}"
+    name = f"indexes/2/{stamp}"
     if stamp is not None and (known := store.target(name)):
         return Resolved(
             id=known,
@@ -487,7 +487,7 @@ def index_for(
         )
     source = contents()
     prior = (
-        store.target(f"indexes/1/{previous}")
+        store.target(f"indexes/2/{previous}")
         if previous is not None and isinstance(source, IndexDocuments)
         else None
     )
