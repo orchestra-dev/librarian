@@ -69,8 +69,6 @@ COLLECTIONS: Final = FrozenOrderedSet(("list", "tuple", "set"))
 MODULE_MARKS: Final = "pytestmark"
 HOOK: Final = "pytest_"
 PLUGINS: Final = "pytest_plugins"
-FUNCTION: Final = "function_definition"
-CLASS: Final = "class_definition"
 DECORATED: Final = "decorated_definition"
 
 
@@ -233,16 +231,14 @@ def _fixture_decorator(function: Node) -> Node | None:
 
 
 def _definitions(
-    root: Node,
+    nodes: OrderedSequence[Node],
     *,
-    kind: str,
     named: OrderedMapping[Position, Function | Class],
 ) -> Iterator[tuple[Node, Symbol]]:
     return (
         (node, found)
-        for node in preorder(root)
-        if node.type == kind
-        and (found := _named(node, named=named)) is not None
+        for node in nodes
+        if (found := _named(node, named=named)) is not None
     )
 
 
@@ -409,7 +405,7 @@ def fixture_sites(parsed: ParsedSource) -> FixtureSites:
     root = parsed.root
     functions = FrozenList(
         FunctionSyntax(symbol=found, node=node)
-        for node, found in _definitions(root, kind=FUNCTION, named=named)
+        for node, found in _definitions(parsed.sites.functions, named=named)
         if isinstance(found, Function)
     )
     declared = FrozenList(
@@ -438,7 +434,9 @@ def fixture_sites(parsed: ParsedSource) -> FixtureSites:
             ),
             *(
                 request
-                for node, found in _definitions(root, kind=CLASS, named=named)
+                for node, found in _definitions(
+                    parsed.sites.classes, named=named
+                )
                 for request in _class_requests(
                     node, scope=found.id, declared=declared
                 )

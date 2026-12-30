@@ -339,6 +339,32 @@ def test_a_star_import_reaches_the_whole_module() -> None:
     assert _users("a.py", USERS).get("star.py") == WHOLE_MODULE
 
 
+def test_grouped_rust_imports_keep_users_separate_for_each_branch() -> None:
+    found = _users(
+        "src/run.rs",
+        """\
+use modes::{state::{Start as Open, Stop}, select::Choose};
+use other::{Thing, extra::*};
+fn begin(value: Open) { value.run(); }
+fn end(value: Stop) { value.end(); }
+fn pick() { let choice = Choose::new(); }
+fn local() { use alt::Open; }
+""",
+    )
+    module = "src/run.rs::<toplevel>"
+    assert found.get("modes/src/lib.rs") == _used_by(
+        module, "src/run.rs::begin", "src/run.rs::end", "src/run.rs::pick"
+    )
+    assert found.get("modes/src/state.rs") == _used_by(
+        module, "src/run.rs::begin", "src/run.rs::end"
+    )
+    assert found.get("modes/src/select.rs") == _used_by(
+        module, "src/run.rs::pick"
+    )
+    assert found.get("other/src/lib.rs") == WHOLE_MODULE
+    assert found.get("other/src/Thing.rs") == _used_by(module)
+
+
 def test_script_and_rust_imports_bind_names_or_reach_the_module() -> None:
     script = _users("a.ts", SCRIPT_USERS)
     rust = _users("src/a.rs", RUST_USERS)

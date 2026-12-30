@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from dataclasses import replace
 from enum import StrEnum, auto
 from functools import cache
@@ -9,9 +10,9 @@ import tree_sitter_python
 import tree_sitter_rust
 import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, stateful
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
-lazy from std.collections import OrderedSet
+lazy from std.collections import OrderedSequence
 lazy from tree_sitter import TreeCursor
 
 
@@ -224,13 +225,65 @@ def parser_for(grammar: Grammar) -> Parser:
 
 
 @cache
-def _macro_invocations() -> Query:
-    return Query(_language(Grammar.RUST), "(macro_invocation) @call")
+def _site_query(spec: LanguageSpec) -> Query:
+    groups = FrozenOrderedDict.of({
+        "identifier": spec.identifier_types,
+        "import": spec.import_types,
+        "call": spec.call_fields.keys(),
+        "literal": spec.literal_types,
+        "function": spec.function_types,
+        "class": spec.class_types,
+    })
+    patterns = (
+        f"({kind}) @{name}" for name, kinds in groups.items() for kind in kinds
+    )
+    return Query(_language(spec.grammar), "\n".join(patterns))
 
 
-def rust_macro_invocations(root: Node) -> Iterator[Node]:
-    captures = QueryCursor(_macro_invocations()).captures(root)
-    yield from captures.get("call", ())
+def _outer_first(node: Node) -> tuple[int, int]:
+    return node.start_byte, -node.end_byte
+
+
+def _start(node: Node) -> int:
+    return node.start_byte
+
+
+def in_import(node: Node, *, imports: OrderedSequence[Node]) -> bool:
+    offset = node.start_byte
+    after = bisect_right(imports, offset, key=_start)
+    match imports[after - 1 : after]:
+        case [statement]:
+            return offset < statement.end_byte
+        case _:
+            return False
+
+
+@final
+@stateful
+class SyntaxSites:
+    identifiers: FrozenList[Node]
+    imports: FrozenList[Node]
+    calls: FrozenList[Node]
+    literals: FrozenList[Node]
+    functions: FrozenList[Node]
+    classes: FrozenList[Node]
+
+    @classmethod
+    def of(cls, root: Node, *, spec: LanguageSpec) -> SyntaxSites:
+        captures = QueryCursor(_site_query(spec)).captures(root)
+
+        def ordered(name: str) -> FrozenList[Node]:
+            nodes = captures.get(name, ())
+            return FrozenList(sorted(nodes, key=_outer_first))
+
+        return cls(
+            identifiers=ordered("identifier"),
+            imports=ordered("import"),
+            calls=ordered("call"),
+            literals=ordered("literal"),
+            functions=ordered("function"),
+            classes=ordered("class"),
+        )
 
 
 type Parsers = Callable[[Grammar], Parser]
@@ -270,17 +323,9 @@ def python_parameters(function: Node) -> Iterator[str]:
     )
 
 
-def _advance(
-    cursor: TreeCursor,
-    *,
-    node: Node,
-    named_until: OrderedSet[str] | None,
-) -> bool:
-    descend = named_until is None or (
-        node.is_named and node.type not in named_until
-    )
+def _advance(cursor: TreeCursor) -> bool:
     return (
-        (descend and cursor.goto_first_child())
+        cursor.goto_first_child()
         or cursor.goto_next_sibling()
         or any(
             cursor.goto_parent() and cursor.goto_next_sibling()
@@ -289,17 +334,12 @@ def _advance(
     )
 
 
-def preorder(
-    node: Node,
-    *,
-    named_until: OrderedSet[str] | None = None,
-) -> Iterator[Node]:
+def preorder(node: Node) -> Iterator[Node]:
     cursor = node.walk()
     for _ in range(node.descendant_count):
         current = cursor.node
         if current is None:
             return
-        if named_until is None or current.is_named:
-            yield current
-        if not _advance(cursor, node=current, named_until=named_until):
+        yield current
+        if not _advance(cursor):
             return

@@ -302,6 +302,14 @@ def test_python_references_skip_computed_callees() -> None:
     ))
 
 
+def test_nested_calls_keep_outer_first_order() -> None:
+    found = source_of(
+        "a.rs", source=b"fn f() { start().push(next()).finish(); }"
+    )
+    calls = entry(name_facts(found).references, symbol("a.rs::f"))
+    assert FrozenList(calls) == FrozenList(("finish", "push", "start", "next"))
+
+
 def test_rust_impl_names_unwrap_generic_reference_and_scoped_types() -> None:
     found = extract(RS_PATH, source=RS.encode())
     assert FrozenOrderedSet(found) == FrozenOrderedSet((

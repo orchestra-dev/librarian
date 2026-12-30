@@ -5,7 +5,11 @@ from pathlib import PurePosixPath
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 from std.record import record, stateful
 from tree_sitter import Node
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -16,7 +20,7 @@ from librarian.core.languages import (
     TYPESCRIPT,
     Grammar,
     LanguageSpec,
-    preorder,
+    in_import,
     python_parameters,
     spec_for,
     text,
@@ -180,14 +184,6 @@ def _modules(
         for prefix in accumulate(parts, _join)
         for form in forms
     )
-
-
-def _under(
-    base: PurePosixPath,
-    *,
-    targets: Iterable[str],
-) -> OrderedSequence[str]:
-    return FrozenList(str(base / target) for target in targets)
 
 
 def _climb(source_name: str, *, levels: int) -> PurePosixPath:
@@ -478,51 +474,49 @@ def _local(
             ))
 
 
-def _rust_use(source_name: str, *, use: _Use) -> FrozenList[_Candidate]:
-    segments = use.segments
-    root = _crate_root(source_name)
-    module = _local(_module_of(source_name, root=root), segments=segments)
-    local = (*RUST_ROOTS, *_modules(module, forms=RUST_MODULE))
+def _rust_targets(
+    segments: OrderedSequence[str], *, module: OrderedSequence[str]
+) -> Iterator[tuple[Anchor, str]]:
+    local = _local(module, segments=segments)
+    for target in (*RUST_ROOTS, *_modules(local, forms=RUST_MODULE)):
+        yield Anchor.REPO, target
     crate, *inner = segments
-    crates = FrozenOrderedSet((crate, crate.replace("_", "-")))
-    external = (
-        target
-        for name in crates
-        for target in (
-            f"{name}/{SOURCE_ROOT}/lib.rs",
-            *(
-                f"{name}/{SOURCE_ROOT}/{inside}"
-                for inside in _modules(inner, forms=RUST_MODULE)
-            ),
-        )
-        if crate not in RUST_PREFIXES
+    if crate in RUST_PREFIXES:
+        return
+    external = ("lib.rs", *_modules(inner, forms=RUST_MODULE))
+    for name in FrozenOrderedSet((crate, crate.replace("_", "-"))):
+        for inside in external:
+            yield Anchor.SOURCES, f"{name}/{SOURCE_ROOT}/{inside}"
+
+
+def _joined_bindings(names: OrderedSet[Binding]) -> Binding:
+    if WHOLE_MODULE in names:
+        return WHOLE_MODULE
+    return FrozenOrderedSet(
+        name for binds in names for name in _bound_names(binds)
     )
-    return FrozenList((
-        *(
-            _Candidate(target=target, anchor=Anchor.REPO, binds=use.binds)
-            for target in _under(root, targets=local)
-        ),
-        *(
-            _Candidate(target=target, anchor=Anchor.SOURCES, binds=use.binds)
-            for target in external
-        ),
-    ))
 
 
-def _rust(source_name: str, *, node: Node) -> FrozenList[_Candidate]:
-    match node.type:
-        case "use_declaration":
-            return FrozenList(
-                chain.from_iterable(
-                    _rust_use(source_name, use=use)
-                    for use in _use_paths(
-                        node.child_by_field_name("argument") or node
-                    )
-                    if use.segments
-                )
-            )
-        case _:
-            return FrozenList()
+def _rust(source_name: str, *, node: Node) -> OrderedSequence[_Candidate]:
+    if node.type != "use_declaration":
+        return FrozenList()
+    root = _crate_root(source_name)
+    module = _module_of(source_name, root=root)
+    paths = _use_paths(node.child_by_field_name("argument") or node)
+    targets = group(
+        (target, use.binds)
+        for use in paths
+        if use.segments
+        for target in _rust_targets(use.segments, module=module)
+    )
+    return FrozenList(
+        _Candidate(
+            target=str(root / target) if anchor is Anchor.REPO else target,
+            anchor=anchor,
+            binds=_joined_bindings(names),
+        )
+        for (anchor, target), names in targets.items()
+    )
 
 
 def _executors(
@@ -548,19 +542,6 @@ def _member(node: Node, *, spec: LanguageSpec) -> bool:
         parent is not None
         and (field := spec.member_fields.get(parent.type)) is not None
         and parent.child_by_field_name(field) == node
-    )
-
-
-def _names_one_of(
-    node: Node,
-    *,
-    names: OrderedSet[str],
-    spec: LanguageSpec,
-) -> bool:
-    return (
-        node.type in spec.identifier_types
-        and text(node) in names
-        and not _member(node, spec=spec)
     )
 
 
@@ -662,20 +643,24 @@ def _read_by(
     yield from _members(node, read=read)
 
 
+def _unqualified(node: Node, *, parsed: ParsedSource) -> bool:
+    return not in_import(node, imports=parsed.sites.imports) and not _member(
+        node, spec=parsed.spec
+    )
+
+
 def _named_uses(
-    nodes: OrderedSequence[Node],
+    parsed: ParsedSource,
     *,
     names: OrderedSet[str],
-    spec: LanguageSpec,
-    owners: DeclarationIndex,
 ) -> _Reads:
     if not names:
         return FrozenOrderedDict()
     return group(
-        (text(node), read)
-        for node in nodes
-        if _names_one_of(node, names=names, spec=spec)
-        for read in _read_by(node, owners=owners, spec=spec)
+        (name, read)
+        for node in parsed.sites.identifiers
+        if (name := text(node)) in names and _unqualified(node, parsed=parsed)
+        for read in _read_by(node, owners=parsed.owners, spec=parsed.spec)
     )
 
 
@@ -708,48 +693,54 @@ class _Statement:
         uses: _Reads,
         spec: LanguageSpec,
     ) -> Iterator[ImportedPath]:
-        for path in self.paths:
-            yield from _sites(path, statement=self, uses=uses, spec=spec)
+        deferred = lazy_import(self.node, spec=spec)
 
-
-def _sites(
-    path: _Candidate,
-    *,
-    statement: _Statement,
-    spec: LanguageSpec,
-    uses: _Reads,
-) -> Iterator[ImportedPath]:
-    owner = statement.owner
-    deferred = lazy_import(statement.node, spec=spec)
-    original = ImportedPath(
-        owner=owner,
-        target=path.target,
-        anchor=path.anchor,
-        member=path.member,
-        users=_users(path.binds, owner=owner, uses=uses),
-    )
-    match deferred, path.binds:
-        case (False, _) | (True, WholeModule()):
-            yield original
-        case _:
-            pass
-    for name in _bound_names(path.binds):
-        if deferred:
-            yield replace(original, deferred=name)
-        yield from (
-            replace(
-                original,
-                owner=read.owner,
-                member=read.member or path.member,
-                users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
+        def occurrences(path: _Candidate) -> Iterator[ImportedPath]:
+            original = ImportedPath(
+                owner=self.owner,
+                target=path.target,
+                anchor=path.anchor,
+                member=path.member,
+                users=_users(path.binds, owner=self.owner, uses=uses),
             )
-            for read in uses.get(name, ())
-            if (deferred or read.member) and read.follows(path, owner=owner)
-        )
+            match deferred, path.binds, path.access:
+                case (True, WholeModule(), _):
+                    yield original
+                    return
+                case (False, _, _Namespace()):
+                    yield original
+                case (False, _, _):
+                    yield original
+                    return
+                case _:
+                    pass
+            for name in _bound_names(path.binds):
+                if deferred:
+                    yield replace(original, deferred=name)
+                yield from (
+                    _read_site(original, read=read)
+                    for read in uses.get(name, ())
+                    if (deferred or read.member)
+                    and read.follows(path, owner=self.owner)
+                )
+
+        return chain.from_iterable(map(occurrences, self.paths))
+
+
+def _read_site(original: ImportedPath, *, read: _Read) -> ImportedPath:
+    return replace(
+        original,
+        owner=read.owner,
+        member=read.member or original.member,
+        users=UsedBy(symbols=FrozenOrderedSet((read.owner, read.user))),
+    )
 
 
 def _joined_users(users: OrderedSet[ImportUsers]) -> ImportUsers:
-    if any(isinstance(each, WholeModule) for each in users):
+    if len(users) == 1:
+        (only,) = users
+        return only
+    if WHOLE_MODULE in users:
         return WHOLE_MODULE
     return UsedBy(
         symbols=FrozenOrderedSet(
@@ -781,16 +772,9 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         case _:
             assert_never(spec.grammar)
     owners = parsed.owners
-    kinds = spec.import_types | spec.identifier_types
-    nodes = FrozenList(
-        node
-        for node in preorder(parsed.root, named_until=spec.import_types)
-        if node.type in kinds
-    )
     found = FrozenList(
         _Statement(owner=owner, paths=candidates(named, node=node), node=node)
-        for node in nodes
-        if node.type in spec.import_types
+        for node in parsed.sites.imports
         for owner in _executors(node, owners=owners, spec=spec)
     )
     bound = chain.from_iterable(
@@ -798,13 +782,11 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
         for statement in found
         for each in statement.paths
     )
-    uses = _named_uses(
-        nodes, names=FrozenOrderedSet(bound), spec=spec, owners=owners
-    )
+    uses = _named_uses(parsed, names=FrozenOrderedSet(bound))
     sites = chain.from_iterable(
         statement.sites(uses=uses, spec=spec) for statement in found
     )
-    users = group(
+    joined = group(
         (
             (site.owner, site.target, site.anchor, site.deferred, site.member),
             site.users,
@@ -820,7 +802,7 @@ def imported_paths(parsed: ParsedSource) -> OrderedSequence[ImportedPath]:
             member=member,
             users=_joined_users(each),
         )
-        for (owner, target, anchor, deferred, member), each in users.items()
+        for (owner, target, anchor, deferred, member), each in joined.items()
     )
 
 

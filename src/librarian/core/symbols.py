@@ -27,6 +27,8 @@ from librarian.core.languages import (
     LanguageSpec,
     Naming,
     Parsers,
+    SyntaxSites,
+    in_import,
     parser_for,
     preorder,
     spec_for,
@@ -647,6 +649,7 @@ class ParsedSource:
     path: RepoPath
     spec: LanguageSpec
     root: Node
+    sites: SyntaxSites
     symbols: FrozenOrderedDict[SymbolId, Symbol]
     owners: DeclarationIndex
 
@@ -677,14 +680,18 @@ def parsed_source(
     symbols = keyed((*found.symbols, toplevel))
     items = FrozenList(symbols.values())
     owners = DeclarationIndex.of(declarations(items), toplevel=toplevel.id)
+    sites = SyntaxSites.of(root, spec=spec)
     bound = _bound(
         symbols,
-        binds=_bindings_of(root, symbols=symbols, owners=owners, spec=spec),
+        binds=_bindings_of(
+            root, sites=sites, symbols=symbols, owners=owners, spec=spec
+        ),
     )
     return ParsedSource(
         path=path,
         spec=spec,
         root=root,
+        sites=sites,
         symbols=FrozenOrderedDict.of(bound),
         owners=owners,
     )
@@ -746,26 +753,6 @@ def _imported_names(
     )
 
 
-def _inside(node: Node, *, imports: OrderedSequence[Node]) -> bool:
-    return any(
-        each.start_byte <= node.start_byte < each.end_byte for each in imports
-    )
-
-
-def _uses_import(
-    node: Node,
-    *,
-    names: OrderedMapping[str, FrozenOrderedSet[bytes]],
-    imports: OrderedSequence[Node],
-    spec: LanguageSpec,
-) -> bool:
-    return (
-        node.type in spec.identifier_types
-        and text(node) in names
-        and not _inside(node, imports=imports)
-    )
-
-
 def _binds(
     used: OrderedSet[bytes],
     *,
@@ -777,6 +764,7 @@ def _binds(
 def _bindings_of(
     root: Node,
     *,
+    sites: SyntaxSites,
     symbols: OrderedMapping[SymbolId, Symbol],
     owners: DeclarationIndex,
     spec: LanguageSpec,
@@ -788,9 +776,10 @@ def _bindings_of(
     used = group(
         FrozenList(
             (owners.owner(node), binding)
-            for node in preorder(root)
-            if _uses_import(node, names=names, imports=imports, spec=spec)
-            for binding in names.get(text(node), ())
+            for node in sites.identifiers
+            if (matches := names.get(text(node)))
+            and not in_import(node, imports=imports)
+            for binding in matches
         )
     )
     everywhere = FrozenList(
