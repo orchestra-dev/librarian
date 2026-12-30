@@ -1618,6 +1618,55 @@ def test_a_rust_diagnostic_preserves_positive_alias_conflicts(
     assert not result.granted
 
 
+def _ambiguous_rust_alias(tmp_path: Path) -> Librarian:
+    namespace = "rust-analyzer cargo sample 0.1.0 "
+    caller = doc(
+        "caller.rs",
+        occ(
+            namespace + "check().",
+            Range(line=0, start=7, end=12),
+            role=OccurrenceRole.DEFINITION,
+        ),
+        occ(namespace + "run().", Range(line=0, start=26, end=30)),
+    )
+    data = index(doc(LIB, RUST_RUN), doc("other.rs", RUST_RUN), caller)
+    worker = _queued_worker(tmp_path, observed=CallLog(), data=data)
+    write_file(tmp_path, "other.rs", QUEUED)
+    write_file(
+        tmp_path,
+        "caller.rs",
+        "pub fn check() -> usize { call() }\nuse run as call;\n",
+    )
+    stage(tmp_path)
+    assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
+    return worker
+
+
+def test_a_rust_alias_with_two_targets_protects_both_signatures(
+    tmp_path: Path,
+) -> None:
+    worker = _ambiguous_rust_alias(tmp_path)
+    check = symbol("caller.rs::check")
+    assert program.claim(worker, "a", Aspect.BODY, check).error
+    server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    for target in (TARGET, symbol("other.rs::run")):
+        held = program.claim(server, "a", Aspect.SIGNATURE, target)
+        assert held.granted
+        assert not held.warning
+        refused = program.claim(server, "b", Aspect.BODY, check)
+        assert refused.warning
+        assert refused.conflicts
+        assert not refused.granted
+        assert server.release(AGENT_A) == 1
+    caller_hold = program.claim(server, "b", Aspect.BODY, check)
+    assert caller_hold.granted
+    assert caller_hold.warning
+    for provider in (TARGET, symbol("other.rs::run")):
+        assert program.claim(server, "a", Aspect.SIGNATURE, provider).conflicts
+    assert not server.held(AGENT_A)
+    assert server.release(AGENT_B) == 1
+
+
 def test_a_damaged_catalog_is_not_a_pending_first_index(tmp_path: Path) -> None:
     server = _queued(tmp_path)
     with _index_files(server).store.monitor.recording():

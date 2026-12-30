@@ -4,6 +4,7 @@ from dataclasses import replace
 from enum import Enum, StrEnum, auto
 from functools import partial, reduce
 from itertools import chain
+from operator import attrgetter
 from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import (
     Callable,
@@ -33,7 +34,7 @@ from librarian.core.columns import (
     columns,
 )
 from librarian.core.digests import Digest, blob_id, content_digest
-from librarian.core.edges import Edge, EdgeKind, Site, kind_for_target
+from librarian.core.edges import Edge, EdgeKind, Evidence, Site, kind_for_target
 from librarian.core.grouping import group
 from librarian.core.implicit import (
     CONSTRUCTION_DUNDERS,
@@ -90,6 +91,8 @@ RUST_TRAIT_IMPL: Final = re.compile(
 )
 METHOD: Final = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
 PYTHON_SCHEME: Final = "scip-python"
+RUST_PREFIX: Final = "rust-analyzer cargo "
+CRATE_ROOT: Final = " crate/"
 SYMBOL_FIELDS: Final = 4
 CLASS_SUFFIX: Final = "#"
 MODULE_SUFFIX: Final = "/"
@@ -143,6 +146,7 @@ class Occurrence:
     start: Position
     end: Position
     diagnostic: Diagnostic = Diagnostic.NO_ERROR
+    enclosure: Span | None = None
 
     @property
     def reports_error(self) -> bool:
@@ -159,6 +163,42 @@ class Occurrence:
     @property
     def names_module(self) -> bool:
         return self.symbol.endswith(MODULE_SUFFIXES)
+
+    @property
+    def declares_crate(self) -> bool:
+        return (
+            self.is_definition
+            and self.symbol.startswith(RUST_PREFIX)
+            and self.symbol.endswith(CRATE_ROOT)
+        )
+
+    def definition_body(self) -> Span | None:
+        span = self.enclosure
+        if (
+            span is not None
+            and span.start.line > 0
+            and span.start.column >= 0
+            and span.end.column >= 0
+            and span.start <= self.start < self.end <= span.end
+        ):
+            return span
+        return None
+
+
+def _aligned_enclosure(
+    span: Span | None, *, lines: Columns, encoding: PositionEncoding
+) -> Span | None:
+    if span is None:
+        return None
+    start = byte_position(span.start, lines=lines, encoding=encoding)
+    end = byte_position(span.end, lines=lines, encoding=encoding)
+    match start, end:
+        case Position(), Position():
+            if start is span.start and end is span.end:
+                return span
+            return Span(start=start, end=end)
+        case _:
+            return Span(start=span.start, end=span.start)
 
 
 @final
@@ -206,10 +246,17 @@ class Document:
                 found.start, lines=lines, encoding=self.encoding
             )
             end = byte_position(found.end, lines=lines, encoding=self.encoding)
-            if start is found.start and end is found.end:
+            enclosure = _aligned_enclosure(
+                found.enclosure, lines=lines, encoding=self.encoding
+            )
+            if (
+                start is found.start
+                and end is found.end
+                and enclosure is found.enclosure
+            ):
                 return found
             return (
-                replace(found, start=start, end=end)
+                replace(found, start=start, end=end, enclosure=enclosure)
                 if start is not None and end is not None
                 else None
             )
@@ -371,6 +418,7 @@ class Target:
         return (
             self.owner is Ownership.EXACT
             and self.category is not SymbolKind.TOPLEVEL
+            and not self.id.rust_macro
         )
 
 
@@ -444,11 +492,17 @@ def _range(found: scip_schema.Occurrence) -> Span:
 
 def _occurrence(found: scip_schema.Occurrence) -> Occurrence:
     span = _range(found)
+    enclosure = (
+        _span(FrozenList(found.enclosing_range))
+        if found.enclosing_range and found.symbol.startswith(RUST_PREFIX)
+        else None
+    )
     return Occurrence(
         symbol=found.symbol,
         roles=found.symbol_roles,
         start=span.start,
         end=span.end,
+        enclosure=enclosure,
         diagnostic=Diagnostic.ERROR
         if any(item.severity == SEVERITY_ERROR for item in found.diagnostics)
         else Diagnostic.NO_ERROR,
@@ -797,7 +851,8 @@ class ModuleAlias:
 @final
 @record
 class Bindings:
-    defined: FrozenOrderedDict[str, Target] = FrozenOrderedDict()
+    defined: FrozenList[tuple[str, Target]] = FrozenList()
+    crates: FrozenOrderedSet[str] = FrozenOrderedSet()
     aliases: FrozenList[ModuleAlias] = FrozenList()
     implementations: FrozenList[Implementation] = FrozenList()
 
@@ -805,7 +860,7 @@ class Bindings:
         self,
         shared: OrderedSet[str],
     ) -> Iterator[tuple[str, Target]]:
-        for key, target in self.defined.items():
+        for key, target in self.defined:
             if (
                 key in shared
                 or target.category is SymbolKind.CLASS
@@ -817,10 +872,13 @@ class Bindings:
 
 def bindings(doc: Document, *, container: Container | None) -> Bindings:
     return Bindings(
-        defined=FrozenOrderedDict(
+        defined=FrozenList(
             (found.symbol, _definition_target(container, found=found))
             for found in doc.occurrences
             if container is not None and _is_named_definition(found)
+        ),
+        crates=FrozenOrderedSet(
+            found.symbol for found in doc.occurrences if found.declares_crate
         ),
         aliases=FrozenList(
             ModuleAlias(
@@ -880,15 +938,81 @@ class Reference:
 
 @final
 @record
+class Enclosed:
+    targets: FrozenList[Target]
+
+
+MISSING_ENCLOSURE: Final = Enclosed(targets=FrozenList())
+
+
+def _candidates(values: OrderedSet[Target]) -> FrozenList[Target]:
+    if len(values) <= 1:
+        return FrozenList(values)
+    by_id = attrgetter("id")
+    return FrozenList(sorted(values, key=by_id))
+
+
+def _impl_descriptor(symbol: str) -> bool:
+    # rust-analyzer names Self with the impl block, without a member.
+    return (
+        symbol.endswith("]")
+        and symbol.startswith(RUST_PREFIX)
+        and "impl#[" in symbol
+    )
+
+
+def _rust_crate(symbol: str) -> str | None:
+    if not symbol.startswith(RUST_PREFIX):
+        return None
+    match symbol.split(" ", SYMBOL_FIELDS):
+        case [_, _, package, version, _]:
+            return f"{RUST_PREFIX}{package} {version}{CRATE_ROOT}"
+        case _:
+            return None
+
+
+@final
+@record
 class Referable:
     classes: Classes
     aliases: FrozenOrderedDict[tuple[str, str], Target]
     implementations: FrozenList[Edge]
+    competing: FrozenOrderedDict[str, FrozenList[Target]]
+    crates: FrozenOrderedSet[str]
 
     @classmethod
     def of(cls, documents: OrderedSequence[Bindings]) -> Referable:
-        defined = FrozenOrderedDict(
-            pair for doc in documents for pair in doc.defined.items()
+        selected = FrozenOrderedDict(
+            pair for doc in documents for pair in doc.defined
+        )
+        ambiguous = (
+            FrozenOrderedSet(
+                key
+                for doc in documents
+                for key, target in doc.defined
+                if key.startswith(RUST_PREFIX) and target != selected.get(key)
+            )
+            if sum(len(doc.defined) for doc in documents) != len(selected)
+            else FrozenOrderedSet[str]()
+        )
+        alternatives = group(
+            (key, target)
+            for doc in documents
+            if ambiguous
+            for key, target in doc.defined
+            if key in ambiguous
+        )
+        defined = (
+            FrozenOrderedDict(
+                (key, target)
+                for key, target in selected.items()
+                if key not in ambiguous
+            )
+            if ambiguous
+            else selected
+        )
+        competing = FrozenOrderedDict(
+            (key, _candidates(values)) for key, values in alternatives.items()
         )
         relationships = FrozenList(
             pair for doc in documents for pair in doc.implementations
@@ -909,6 +1033,10 @@ class Referable:
             )
         )
         return cls(
+            competing=competing,
+            crates=FrozenOrderedSet(
+                crate for doc in documents for crate in doc.crates
+            ),
             classes=Classes(
                 defined=defined,
                 bases=bases,
@@ -921,10 +1049,30 @@ class Referable:
             implementations=implementations,
         )
 
-    def target(self, ref: Reference) -> Target | None:
+    def lookup(self, ref: Reference) -> Search:
+        reads = FrozenOrderedSet((ref.symbol,))
         if ref.alias is not None:
-            return self.aliases.get((ref.symbol, ref.alias))
-        return self.classes.defined.get(ref.symbol)
+            target = self.aliases.get((ref.symbol, ref.alias))
+        elif candidates := self.competing.get(ref.symbol):
+            return Search(
+                reads=reads, targets=candidates, evidence=Evidence.NAME
+            )
+        else:
+            target = self.classes.defined.get(ref.symbol)
+        if target is not None:
+            return Search(reads=reads, targets=FrozenList((target,)))
+        crate = _rust_crate(ref.symbol)
+        if (
+            crate is None
+            or ref.alias is not None
+            or _impl_descriptor(ref.symbol)
+        ):
+            return Search(reads=reads, targets=FrozenList())
+        return Search(
+            reads=FrozenOrderedSet((ref.symbol, crate)),
+            targets=FrozenList(),
+            evidence=Evidence.NAME if crate in self.crates else Evidence.SCIP,
+        )
 
 
 def _is_reference(found: Occurrence, *, imports: OrderedSet[int]) -> bool:
@@ -951,21 +1099,52 @@ def _references(
     )
 
 
-def _direct(doc: Document, *, container: Container) -> Iterator[Use]:
-    names = _spelled(container.snapshot)
-    for found in _references(doc, container=container):
-        alias = (
-            names.get(Span(start=found.start, end=found.end))
-            if found.names_module
+def _enclosed(
+    doc: Document, *, container: Container
+) -> OrderedMapping[tuple[str, Span], Enclosed]:
+    spec = spec_for(doc.relative_path)
+    if spec is None or spec.grammar is not Grammar.RUST:
+        return FrozenOrderedDict()
+    grouped = group(
+        ((found.symbol, span), _definition_target(container, found=found))
+        for found in doc.occurrences
+        if _is_named_definition(found)
+        and (span := found.definition_body()) is not None
+    )
+    return FrozenOrderedDict(
+        (key, Enclosed(targets=_candidates(values)))
+        for key, values in grouped.items()
+    )
+
+
+def _reference(
+    found: Occurrence,
+    *,
+    names: OrderedMapping[Span, str],
+    local: OrderedMapping[tuple[str, Span], Enclosed],
+) -> Reference | Enclosed | None:
+    if found.names_module:
+        alias = names.get(Span(start=found.start, end=found.end))
+        return (
+            Reference(symbol=found.symbol, alias=alias)
+            if alias is not None
             else None
         )
-        if found.names_module and alias is None:
-            continue
-        yield _use(
-            container,
-            at=found.start,
-            query=Reference(symbol=found.symbol, alias=alias),
-        )
+    if found.enclosure is not None:
+        matched = local.get((found.symbol, found.enclosure))
+        if matched is None and _impl_descriptor(found.symbol):
+            return None
+        return matched or MISSING_ENCLOSURE
+    return Reference(symbol=found.symbol, alias=None)
+
+
+def _direct(doc: Document, *, container: Container) -> Iterator[Use]:
+    names = _spelled(container.snapshot)
+    local = _enclosed(doc, container=container)
+    for found in _references(doc, container=container):
+        query = _reference(found, names=names, local=local)
+        if query is not None:
+            yield _use(container, at=found.start, query=query)
 
 
 def _spelled(snap: Snapshot) -> OrderedMapping[Span, str]:
@@ -1499,7 +1678,7 @@ class Attribute:
     receiver: str
 
 
-type Query = Reference | Construct | Render | Attribute
+type Query = Reference | Enclosed | Construct | Render | Attribute
 
 
 @final
@@ -1510,13 +1689,14 @@ class Use:
     query: Query
 
     def edges(self, targets: OrderedSequence[Target]) -> Iterator[Edge]:
+        direct = isinstance(self.query, Reference | Enclosed)
+        ambiguous = direct and len(targets) > 1
         return (
             Edge(
                 src=owner,
                 dst=target.id,
-                kind=target.reference
-                if isinstance(self.query, Reference)
-                else target.kind,
+                kind=target.reference if direct else target.kind,
+                evidence=Evidence.NAME if ambiguous else Evidence.SCIP,
                 path=owner.path,
                 site=self.site,
             )
@@ -1572,6 +1752,7 @@ def _typed(container: Container, *, names: Names) -> Iterator[Use]:
 class Search:
     reads: FrozenOrderedSet[str]
     targets: FrozenList[Target]
+    evidence: Evidence = Evidence.SCIP
 
     @classmethod
     def combined(
@@ -1661,10 +1842,14 @@ class Scope:
         classes = self.symbols.classes
         match query:
             case Reference():
-                target = self.symbols.target(query)
+                return self.symbols.lookup(query)
+            case Enclosed(targets=targets):
                 return Search(
-                    reads=FrozenOrderedSet((query.symbol,)),
-                    targets=FrozenList((target,) if target is not None else ()),
+                    reads=FrozenOrderedSet(),
+                    targets=targets,
+                    evidence=Evidence.SCIP
+                    if len(targets) == 1
+                    else Evidence.NAME,
                 )
             case Construct() | Render():
                 return implemented(query, types=self.types, classes=classes)

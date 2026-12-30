@@ -7,6 +7,8 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from std.collections import OrderedSequence
 
+from librarian.core.indexers import RUST_ANALYZER
+from librarian.core.resync import SyncedFilePath
 from librarian.core.scip import IndexMeta, index_meta
 from librarian.core.sync import read_files
 from librarian.shell.graph_nodes import index_for
@@ -32,15 +34,19 @@ from tests.test_scip_edges import (
     CRATE,
     DEFINITION,
     RUST,
+    RUST_TEST,
+    SHARED,
     SOURCE,
     F,
     document,
+    enclosing,
     occurrence,
+    rust_test,
 )
 lazy from librarian.core.digests import Digest
 lazy from librarian.shell.graph_nodes import Resolved
 lazy from librarian.shell.history_objects import Object
-lazy from librarian.shell.index_inputs import Documents
+lazy from librarian.shell.index_inputs import Documents, IndexInput
 lazy from librarian.shell.index_wire import WireSnapshot
 lazy from librarian.shell.infrastructure.index.store import IndexView
 
@@ -103,6 +109,11 @@ def _refresh(
     def edited() -> IndexDocuments:
         return _observed(after, log=log) if log is not None else after
 
+    def clean() -> IndexInput:
+        if RUST_ANALYZER in after.meta.indexers:
+            return after
+        return after.contents()
+
     with connect(database) as db:
         _ = index_for(
             SQLiteHistory(db=db), "before", contents=original, previous=None
@@ -110,7 +121,7 @@ def _refresh(
     with connect(database) as reopened:
         store = SQLiteHistory(db=reopened)
         if unread is not None:
-            key = entry(store.roots(), "analysis/5/before")
+            key = entry(store.roots(), "analysis/6/before")
             graph = restored(store, key, codec=GRAPH)
             with reopened:
                 _ = reopened.execute(
@@ -118,9 +129,7 @@ def _refresh(
                     (b"unavailable", entry(graph.facts, unread)),
                 )
         updated = index_for(store, "after", contents=edited, previous="before")
-        fresh = index_for(
-            store, "clean", contents=after.contents, previous=None
-        )
+        fresh = index_for(store, "clean", contents=clean, previous=None)
         assert updated.index == fresh.index
         assert updated.id == fresh.id
         return updated
@@ -676,6 +685,104 @@ def test_reordered_competing_providers_rebind_the_caller(
         call("document", "a.py"),
         call("snapshot", "a.py"),
     ))
+
+
+def _rust_source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
+    source = _source(data, *sources)
+    meta = replace(source.meta, indexers=FrozenList((RUST_ANALYZER,)))
+    return replace(source, meta=meta)
+
+
+def test_rust_collisions_only_invalidate_calls_without_local_evidence(
+    tmp_path: Path,
+) -> None:
+    caller = document(
+        "caller.rs",
+        occurrence(CRATE + "use_it().", 0, 3, 9, DEFINITION),
+        occurrence(SHARED, 0, 14, 19),
+    )
+    first = rust_test("first.rs")
+    second = rust_test("second.rs")
+    files = (
+        ("first.rs", RUST_TEST),
+        ("caller.rs", b"fn use_it() { alias(); }"),
+    )
+    original = _rust_source(index(first, caller), *files)
+    duplicate = _rust_source(
+        index(first, second, caller), *files, ("second.rs", RUST_TEST)
+    )
+    added = _refresh(tmp_path, original, after=duplicate)
+    assert "first.rs" not in added.loaded
+    uncertain = entry(added.loaded, SyncedFilePath("caller.rs"))
+    assert not uncertain.definitions
+    assert len(uncertain.references) == 2
+    removed = _refresh(tmp_path / "removed", duplicate, after=original)
+    assert "first.rs" not in removed.loaded
+    recovered = entry(removed.loaded, SyncedFilePath("caller.rs"))
+    assert FrozenList(item.symbol for item in recovered.definitions) == (
+        "caller.rs::use_it",
+    )
+    assert len(recovered.references) == 1
+
+
+RUST_CLONE: Final = CRATE + "impl#[Ticket][Clone]clone()."
+
+
+def _rust_method_inputs(*declarations: bytes) -> IndexDocuments:
+    library = "rust-analyzer cargo core 1.0.0 impl#[Option]unwrap()."
+    rust = b"fn make() { x.clone(); }\nfn read() { x.unwrap(); }\n"
+    consumer = document(
+        "use.rs",
+        occurrence(CRATE + "make().", 0, 3, 7, DEFINITION),
+        occurrence(RUST_CLONE, 0, 14, 19),
+        occurrence(CRATE + "read().", 1, 3, 7, DEFINITION),
+        occurrence(library, 1, 14, 20),
+    )
+    files = (("lib.rs", b"fn clone() {}"), ("use.rs", rust))
+    provider = document("lib.rs", *declarations)
+    return _rust_source(index(provider, consumer), *files)
+
+
+def test_rust_self_does_not_require_a_separate_method_definition(
+    tmp_path: Path,
+) -> None:
+    path = "lib.rs"
+    source = b"struct A;\nimpl A { fn make() -> Self { Self } }\n"
+    root = occurrence(CRATE + "crate/", 0, 0, 9, DEFINITION)
+    method = occurrence(CRATE + "impl#[A]make().", 1, 12, 16, DEFINITION)
+    receiver = occurrence(CRATE + "impl#[A]", 1, 29, 33)
+    previous = document(path, root, method)
+    original = _rust_source(index(previous), (path, source))
+    current = document(path, root, method, receiver + enclosing(1, 0, 37))
+    updated = _rust_source(index(current), (path, source))
+    resolved = _refresh(tmp_path, original, after=updated)
+    loaded = entry(resolved.loaded, SyncedFilePath(path))
+    assert FrozenList(item.symbol for item in loaded.definitions) == (
+        "lib.rs::A.make",
+    )
+
+
+def test_only_missing_workspace_methods_reduce_rust_coverage(
+    tmp_path: Path,
+) -> None:
+    root = occurrence(CRATE + "crate/", 0, 0, 12, DEFINITION)
+    concrete = occurrence(RUST_CLONE, 0, 3, 8, DEFINITION)
+    known = _rust_method_inputs(root, concrete)
+    missing = _rust_method_inputs(root)
+    external = _rust_method_inputs()
+    dropped = _refresh(tmp_path, known, after=missing)
+    lost = entry(dropped.loaded, SyncedFilePath("use.rs"))
+    assert FrozenList(item.symbol for item in lost.definitions) == (
+        "use.rs::read",
+    )
+    restored_index = _refresh(tmp_path / "regained", missing, after=known)
+    regained = entry(restored_index.loaded, SyncedFilePath("use.rs"))
+    assert len(regained.definitions) == 2
+    imported = _refresh(tmp_path / "imported", external, after=missing)
+    assert entry(imported.loaded, SyncedFilePath("use.rs")) == lost
+    exported = _refresh(tmp_path / "exported", missing, after=external)
+    covered = entry(exported.loaded, SyncedFilePath("use.rs"))
+    assert len(covered.definitions) == 2
 
 
 def test_a_new_call_uses_the_last_provider_even_when_an_earlier_one_was_edited(

@@ -3,10 +3,16 @@ from typing import Final
 from std.collections import FrozenList, FrozenOrderedDict
 lazy from std.collections import OrderedMapping
 
-from librarian.core.edges import Edge, EdgeKind, Site
+from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.scip import decode_index, index_meta, scip_edges
 from librarian.shell.infrastructure.index.store import unwrapped
-from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
+from tests.scip_fixtures import (
+    field_bytes,
+    field_int,
+    index,
+    symbol_info,
+    varint,
+)
 from tests.support import repo_path, symbol
 
 SOURCE: Final = b"import os\n\n\ndef f(x):\n    return ff(x)\n\n\ndef ff(y):\n    return y\n\n\nclass C:\n    def m(self):\n        return f(1)\n"
@@ -296,6 +302,104 @@ def test_an_implementation_flag_of_zero_is_no_implementation() -> None:
 
 RUST: Final = b"pub trait Priced {\n    fn price(&self) -> f64;\n    fn cost(&self) -> f64;\n}\n\nimpl Priced for Item {\n    fn price(&self) -> f64 {\n        1.0\n    }\n}\n"
 CRATE: Final = "rust-analyzer cargo shop 0.1.0 "
+SHARED: Final = CRATE + "shared()."
+RUST_TEST: Final = b"fn shared() {}\nfn run() { shared(); }\n"
+
+
+def enclosing(*coordinates: int) -> bytes:
+    packed = b"".join(map(varint, coordinates))
+    return field_bytes(7, packed)
+
+
+def rust_test(file_name: str) -> bytes:
+    body = enclosing(0, 0, 14)
+    return document(
+        file_name,
+        occurrence(SHARED, 0, 3, 9, DEFINITION) + body,
+        occurrence(CRATE + "run().", 1, 3, 6, DEFINITION),
+        occurrence(SHARED, 1, 11, 17) + body,
+    )
+
+
+def test_rust_test_binaries_resolve_their_own_definitions() -> None:
+    first = rust_test("tests/first.rs")
+    second = rust_test("tests/second.rs")
+    sources = FrozenOrderedDict[str, bytes]((
+        ("tests/first.rs", RUST_TEST),
+        ("tests/second.rs", RUST_TEST),
+    ))
+    for data in (index(first, second), index(second, first)):
+        found = edges(data, sources)
+        assert len(found) == 2
+        assert all(edge.src.path == edge.dst.path for edge in found)
+        assert all(edge.evidence is Evidence.SCIP for edge in found)
+
+
+def test_rust_enclosures_disambiguate_in_one_utf16_document() -> None:
+    source = """struct A;
+struct B;
+impl A { /*🎈*/ fn shared() {} }
+impl B { fn shared() {} }
+fn call() { A::shared(); }
+""".encode()
+    first = enclosing(2, 16, 30)
+    second = enclosing(3, 9, 3, 23)
+    definitions = (
+        occurrence(SHARED, 2, 19, 25, DEFINITION) + first,
+        occurrence(SHARED, 3, 12, 18, DEFINITION) + second,
+    )
+    for body, owner in ((first, "A"), (second, "B")):
+        reference = occurrence(SHARED, 4, 15, 21) + body
+        data = index(document("lib.rs", *definitions, reference))
+        (edge,) = edges(data, FrozenOrderedDict((("lib.rs", source),)))
+        assert edge.dst == symbol(f"lib.rs::{owner}.shared")
+        assert edge.evidence is Evidence.SCIP
+
+
+def test_rust_enclosures_with_two_owners_keep_both_as_candidates() -> None:
+    source = b"impl A { fn shared() {} }\nimpl B { fn shared() {} }\nfn run() { alias(); }"
+    body = enclosing(0, 0, 1, 25)
+    found = document(
+        "lib.rs",
+        occurrence(SHARED, 0, 12, 18, DEFINITION) + body,
+        occurrence(SHARED, 1, 12, 18, DEFINITION) + body,
+        occurrence(SHARED, 2, 11, 16) + body,
+    )
+    result = edges(index(found), FrozenOrderedDict((("lib.rs", source),)))
+    assert FrozenList(str(edge.dst) for edge in result) == (
+        "lib.rs::A.shared",
+        "lib.rs::B.shared",
+    )
+    assert all(edge.evidence is Evidence.NAME for edge in result)
+
+
+def test_a_cross_file_rust_alias_keeps_competing_targets_unconfirmed() -> None:
+    caller = document("src/lib.rs", occurrence(SHARED, 0, 13, 18))
+    data = index(rust_test("a.rs"), rust_test("b.rs"), caller)
+    sources = FrozenOrderedDict[str, bytes]((
+        ("a.rs", RUST_TEST),
+        ("b.rs", RUST_TEST),
+        ("src/lib.rs", b"fn use_it(){ alias(); }\n"),
+    ))
+    found = FrozenList(
+        edge for edge in edges(data, sources) if edge.src.name == "use_it"
+    )
+    assert FrozenList(str(edge.dst) for edge in found) == (
+        "a.rs::shared",
+        "b.rs::shared",
+    )
+    assert all(edge.evidence is Evidence.NAME for edge in found)
+
+
+def test_unmatched_rust_enclosures_cannot_redirect_to_another_file() -> None:
+    remote = document("provider.rs", occurrence(SHARED, 0, 3, 9, DEFINITION))
+    sources = FrozenOrderedDict[str, bytes]((
+        ("provider.rs", RUST_TEST),
+        ("caller.rs", b"fn run() { shared(); }\n"),
+    ))
+    for body in (enclosing(1, 0, 14), enclosing(0, 1), enclosing(0, 4, 2)):
+        caller = document("caller.rs", occurrence(SHARED, 0, 11, 17) + body)
+        assert not edges(index(remote, caller), sources)
 
 
 def test_rust_scip_separates_a_macro_alias_from_a_same_named_function() -> None:

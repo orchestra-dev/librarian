@@ -2,11 +2,16 @@ from itertools import chain
 from typing import Final, final
 lazy from collections.abc import Iterator
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    grouped,
+)
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.edges import Edge
+from librarian.core.edges import Edge, Evidence
 from librarian.core.grouping import group
 from librarian.core.implicit import NO_DISPATCH
 from librarian.core.scip import (
@@ -35,6 +40,11 @@ lazy from librarian.core.implicit import Dispatch
 lazy from librarian.core.scip import Classes, Use
 
 
+def _symbol_name(binding: tuple[str, Target]) -> str:
+    name, _ = binding
+    return name
+
+
 @final
 @record
 class Facts:
@@ -44,7 +54,8 @@ class Facts:
 
     def provides(self) -> Iterator[str]:
         return chain(
-            self.symbols.defined,
+            (key for key, _ in self.symbols.defined),
+            self.symbols.crates,
             (alias.symbol for alias in self.symbols.aliases),
             (pair.implementer for pair in self.symbols.implementations),
             self.types.declared,
@@ -62,7 +73,12 @@ class Facts:
         )
 
     def changes(self, other: Facts) -> Iterator[str]:
-        yield from _changed(self.symbols.defined, other.symbols.defined)
+        if self.symbols.defined != other.symbols.defined:
+            yield from _changed(
+                grouped(self.symbols.defined, by=_symbol_name),
+                grouped(other.symbols.defined, by=_symbol_name),
+            )
+        yield from self.symbols.crates ^ other.symbols.crates
         if self.symbols.aliases != other.symbols.aliases:
             yield from (
                 item.symbol
@@ -140,6 +156,8 @@ def _changes(before: Scope, after: Scope) -> FrozenOrderedSet[str]:
     change = _changed(_bases(left.classes), _bases(right.classes))
     combined_changed = chain(
         _changed(left.classes.defined, right.classes.defined),
+        _changed(left.competing, right.competing),
+        left.crates ^ right.crates,
         (module for module, _ in _changed(left.aliases, right.aliases)),
         change,
         _changed(before.types.declared, after.types.declared),
@@ -176,7 +194,7 @@ def _shared(symbols: OrderedMapping[str, Bindings]) -> Iterator[str]:
             yield pair.implemented
         yield from (
             key
-            for key, target in document.defined.items()
+            for key, target in document.defined
             if target.category is SymbolKind.CLASS
         )
 
@@ -390,6 +408,7 @@ type Owners = FrozenList[SymbolId]
 class Answers:
     reads: FrozenOrderedSet[str]
     rows: FrozenList[tuple[Query, FrozenList[Target]]]
+    evidence: Evidence
 
     @classmethod
     def of(cls, keys: OrderedSet[Query], *, scope: Scope) -> Answers:
@@ -401,6 +420,11 @@ class Answers:
             rows=FrozenList(
                 (key, search.targets) for key, search in found.items()
             ),
+            evidence=Evidence.NAME
+            if any(
+                search.evidence is Evidence.NAME for search in found.values()
+            )
+            else Evidence.SCIP,
         )
 
     def reusable(

@@ -15,6 +15,7 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest, content_digest
+from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
 from librarian.core.resolution import (
     Answers,
@@ -137,7 +138,7 @@ class _Graph:
 
     @classmethod
     def load(cls, store: Store, *, stamp: str | None) -> _Graph:
-        if stamp is not None and (root := store.target(f"analysis/5/{stamp}")):
+        if stamp is not None and (root := store.target(f"analysis/6/{stamp}")):
             return restored(store, root, codec=GRAPH)
         return cls()
 
@@ -450,9 +451,9 @@ class Analysis:
         *,
         index: Object,
     ) -> Iterator[tuple[str, Object]]:
-        yield f"indexes/1/{stamp}", index
+        yield f"indexes/2/{stamp}", index
         if self.graph is not None:
-            yield f"analysis/5/{stamp}", self.graph
+            yield f"analysis/6/{stamp}", self.graph
 
 
 @final
@@ -464,18 +465,27 @@ class _Step:
     seen: FrozenOrderedSet[str] = FrozenOrderedSet()
 
 
-def _exact_declarations(bindings: Bindings) -> Iterator[SymbolId]:
+def _exact_declarations(
+    bindings: Bindings, *, file: _File
+) -> Iterator[SymbolId]:
+    incomplete = FrozenOrderedSet(
+        owner
+        for owners, answers in file.answers.items()
+        if answers.evidence is Evidence.NAME
+        for owner in owners
+    )
     return (
         target.id
-        for target in bindings.defined.values()
-        if target.named_definition and not target.id.rust_macro
+        for _, target in bindings.defined
+        if target.named_definition and target.id not in incomplete
     )
 
 
-def _reliable(document: Source, *, source: IndexDocuments) -> bool:
+def _reliable_rust(document: Source, *, source: IndexDocuments) -> bool:
     return (
         document.doc is not None
         and document.snapshot is not None
+        and language_of(document.snapshot.path) is Language.RUST
         and document.snapshot.path not in source.meta.syntax_errors
         and not document.doc.reports_error
     )
@@ -660,18 +670,15 @@ class _Refresh:
                 yield document.snapshot
 
     def rust_definitions(self, source: IndexDocuments) -> Iterator[SymbolId]:
-        for snapshot in self.snapshots(source):
-            if language_of(snapshot.path) is not Language.RUST:
-                continue
-            path = str(snapshot.path)
+        for path, file in self.files.items():
             document = self.inputs.documents.get(path)
-            if document is None or not _reliable(document, source=source):
+            if document is None or not _reliable_rust(document, source=source):
                 continue
             facts = self.resolution.facts.get(path)
             bindings = (
                 facts.symbols if facts is not None else document.bindings()
             )
-            yield from _exact_declarations(bindings)
+            yield from _exact_declarations(bindings, file=file)
 
     def contents(self, source: IndexDocuments) -> IndexContents:
         implementations = self.resolution.context.implementations
