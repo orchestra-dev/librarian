@@ -558,7 +558,6 @@ type Build = IndexInfo | FailedBuild
 class IndexSource:
     commands: FrozenList[str]
     changed: FrozenList[str] | None
-    staged: FrozenList[str]
 
 
 def _outdated(built: Build, *, source: IndexSource) -> bool:
@@ -566,11 +565,10 @@ def _outdated(built: Build, *, source: IndexSource) -> bool:
         case None:
             return True
         case changed:
-            touched = (*changed, *source.staged)
             return (
                 built.commands != source.commands
-                or any(map(index_setting, touched))
-                or any(map(indexed, touched))
+                or any(map(index_setting, changed))
+                or any(map(indexed, changed))
             )
 
 
