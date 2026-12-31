@@ -12,7 +12,7 @@ import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
-lazy from std.collections import OrderedSequence
+lazy from std.collections import OrderedSequence, OrderedSet
 lazy from tree_sitter import TreeCursor
 
 
@@ -360,16 +360,33 @@ def preorder(node: Node) -> Iterator[Node]:
             return
 
 
-def tokens(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
-    whole = spec.literal_types | spec.comment_types
+def _whole(node: Node, *, atoms: OrderedSet[str]) -> bool:
+    return not node.child_count or node.type in atoms
+
+
+def _onward(cursor: TreeCursor, *, atoms: OrderedSet[str]) -> bool:
+    current = cursor.node
+    if current is None:
+        return False
+    if _whole(current, atoms=atoms):
+        return _beside(cursor)
+    return cursor.goto_first_child()
+
+
+def _atoms(node: Node, *, atoms: OrderedSet[str]) -> Iterator[Node]:
     cursor = node.walk()
     for _ in range(node.descendant_count):
         current = cursor.node
-        if current is None:
-            return
-        atom = not current.child_count or current.type in whole
-        if atom and current.type not in spec.comment_types:
+        if current is not None and _whole(current, atoms=atoms):
             yield current
-        moved = _beside(cursor) if atom else cursor.goto_first_child()
-        if not moved:
+        if not _onward(cursor, atoms=atoms):
             return
+
+
+def tokens(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
+    atoms = spec.literal_types | spec.comment_types
+    return (
+        found
+        for found in _atoms(node, atoms=atoms)
+        if found.type not in spec.comment_types
+    )
