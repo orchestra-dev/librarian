@@ -229,6 +229,7 @@ from librarian.shell.manifests import (
     config_value,
     read_declarations,
 )
+from librarian.shell.measuring import source_counts
 from librarian.shell.results import Results, outcomes_at
 from librarian.shell.tracked_files import attempted_inputs, mounted_digests
 from librarian.shell.version import VERSION
@@ -259,6 +260,7 @@ lazy from librarian.core.imports import ImportedPath, UncertainImports
 lazy from librarian.core.indexers import Build, Indexing, IndexPlan
 lazy from librarian.core.keys import Interpreter
 lazy from librarian.core.lockfiles import Environment
+lazy from librarian.core.measures import Counts, Measures
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.packages import PackageGraph
@@ -1235,6 +1237,18 @@ class _Workspace:
                 old=checkout.read_revision(path, revision=base),
                 new=checkout.read_revision(path),
             )
+
+    def counts(
+        self,
+        symbols: OrderedSequence[Symbol],
+        *,
+        measures: Measures | None,
+    ) -> FrozenOrderedDict[str, Counts]:
+        if measures is None:
+            return FrozenOrderedDict()
+        paths = FrozenOrderedSet(str(symbol.id.path) for symbol in symbols)
+        sources = self.repo.checkout.contents(paths)
+        return source_counts(sources, measures=measures)
 
     def map_relationships(self, codemap: CodeMap) -> CodeMap:
         view = self.repo.index.view()
@@ -3168,6 +3182,7 @@ class Librarian(_Repository):
         base: str | None = None,
         *,
         inventory: str = DEFAULT_INVENTORY,
+        measures: Measures | None = None,
     ) -> CodeMap | NoMergeBase:
         match self._workspace.changes_since(base):
             case NoMergeBase() as unrelated:
@@ -3185,15 +3200,17 @@ class Librarian(_Repository):
                     candidates=candidates,
                     inventory=observed,
                 )
+                symbols = code_symbols(stored)
                 codemap = CodeMap(
                     base=base,
-                    symbols=code_symbols(stored),
+                    symbols=symbols,
                     changes=compared.changes,
                     impact=impact,
                     unmapped=compared.unmapped,
                     test_units=observed.units,
                     candidates=candidates,
                     changed_files=compared.paths,
+                    counts=self._workspace.counts(symbols, measures=measures),
                 )
                 return self._workspace.map_relationships(codemap)
 

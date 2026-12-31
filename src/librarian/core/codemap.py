@@ -65,6 +65,7 @@ lazy from librarian.core.explanations import (
     Explaining,
     SupportChanges,
 )
+lazy from librarian.core.measures import Counts
 lazy from librarian.core.mutants import Kept
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.scip import IndexerPin
@@ -501,6 +502,7 @@ class CodeMap:
     checks: FrozenList[MapCheck] = FrozenList()
     files: FrozenList[RepoPath] = FrozenList()
     packages: PackageGraph = NO_PACKAGES
+    counts: FrozenOrderedDict[str, Counts] = FrozenOrderedDict()
 
 
 @final

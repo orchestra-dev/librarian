@@ -3,22 +3,30 @@ import sys
 from enum import Enum
 from pathlib import Path
 from time import time
-from typing import Annotated, Final, Literal, Protocol, final
+from typing import Annotated, Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Callable, Iterable
 lazy from typing import IO
 
 from standards_cli.arguments import build
 from standards_cli.schema import Flag, Help, Positional
+from std.codec import Json, Toml
+from std.files import read
 from std.record import record, stateful
-from std.result import Err, catching
+from std.result import Err, Ok, catching, raised
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, Session, committer
+from librarian.core.code_graph import CodeGraph, Level, code_graph
+from librarian.core.codemap import map_data
 from librarian.core.inventory import DEFAULT_INVENTORY
+from librarian.core.measures import invalid_queries
+from librarian.core.profiles import DEFAULT_PROFILE, Profile
 from librarian.core.writes import Notification, report
+from librarian.shell.runtime import run
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.check import Decision
 lazy from librarian.core.codemap import CodeMap, NoMergeBase, summary
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.measures import Measures
 lazy from librarian.core.observations import Refused
 lazy from librarian.shell.application import (
     IndexResult,
@@ -63,6 +71,7 @@ class Application(Protocol):
         base: str | None,
         *,
         inventory: str,
+        measures: Measures | None = None,
     ) -> CodeMap | NoMergeBase: ...
 
 
@@ -143,6 +152,24 @@ class MapIndex(Enum):
 class MapOutput(Enum):
     HTML = "html"
     MARKDOWN = "markdown"
+    GRAPH = "graph"
+
+
+GRAPH: Final = Json(CodeGraph, preserve_type=False)
+PROFILE: Final = Toml(Profile)
+
+
+def _profile(path: Path | None) -> Profile | str:
+    if path is None:
+        return DEFAULT_PROFILE
+    match path >> read(PROFILE) > run:
+        case Ok(value=profile):
+            faults = invalid_queries(profile.measures)
+            return "; ".join(map(str, faults)) or profile
+        case Err(error=error):
+            return f"{path}: {error}"
+        case unknown:
+            assert_never(unknown)
 
 
 @final
@@ -159,6 +186,32 @@ class MapCommand:
     output: MapOutput
     inventory: str = DEFAULT_INVENTORY
     index: MapIndex = MapIndex.SAVED
+    level: Level = Level.FILE
+    profile: Path | None = None
+
+    def _graph(self, librarian: Application) -> int:
+        match _profile(self.profile):
+            case str() as fault:
+                _ = sys.stderr.write(f"librarian: {fault}\n")
+                return REFUSED
+            case profile:
+                found = librarian.codemap(
+                    None, inventory=self.inventory, measures=profile.syntax
+                )
+        match found:
+            case NoMergeBase() as unrelated:
+                _ = sys.stderr.write(f"librarian: {unrelated}\n")
+                return REFUSED
+            case codemap:
+                graph = code_graph(
+                    map_data(codemap),
+                    measured=codemap.counts,
+                    profile=profile,
+                    level=self.level,
+                )
+                rendered = GRAPH.render(graph)
+                _ = sys.stdout.write(raised(rendered))
+                return OK
 
     def run(self, invocation: Invocation) -> int:
         if self.index is MapIndex.BUILD:
@@ -168,6 +221,8 @@ class MapCommand:
                 case failure:
                     _ = sys.stderr.write(f"librarian: {failure}\n")
                     return REFUSED
+        if self.output is MapOutput.GRAPH:
+            return self._graph(invocation.librarian)
         match invocation.librarian.codemap(
             self.base if isinstance(self.base, str) else None,
             inventory=self.inventory,
@@ -327,6 +382,18 @@ class Map:
             text="write a Markdown summary instead of the HTML",
         ),
     ] = MapOutput.HTML
+    graph: Annotated[
+        Literal["symbol", "file", "package"] | None,
+        Help(
+            text="write the measured graph as JSON, folded to symbol, file or package"
+        ),
+    ] = None
+    profile: Annotated[
+        Path | None,
+        Help(
+            text="TOML profile of measures, categories and scales for --graph"
+        ),
+    ] = None
     index: Annotated[
         MapIndex,
         Flag(
@@ -461,7 +528,11 @@ class Arguments:
                     base=drawn.base
                     if drawn.base is not None
                     else DefaultBase(),
-                    output=drawn.output,
+                    output=MapOutput.GRAPH
+                    if drawn.graph is not None
+                    else drawn.output,
+                    level=Level(drawn.graph or Level.FILE),
+                    profile=drawn.profile,
                 )
 
 
