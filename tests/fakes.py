@@ -46,6 +46,7 @@ lazy from librarian.core.hermetic import (
     Unrunnable,
 )
 lazy from librarian.core.keys import Interpreter, Key, Snapshot
+lazy from librarian.core.measures import Measures
 lazy from librarian.core.outcomes import Noted, Observed
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Since
@@ -326,8 +327,9 @@ class _FakeCommands(ABC):
         base: str | None,
         *,
         inventory: str,
+        measures: Measures | None = None,
     ) -> CodeMap | NoMergeBase:
-        self._called("codemap", base, inventory)
+        self._called("codemap", base, inventory, *_measured(measures))
         return self.codemapped
 
     @property
@@ -344,6 +346,10 @@ class _FakeCommands(ABC):
 
     @abstractmethod
     def build_index(self) -> IndexPlan: ...
+
+
+def _measured(measures: Measures | None) -> FrozenList[str]:
+    return FrozenList(measures) if measures is not None else FrozenList()
 
 
 @final

@@ -12,7 +12,7 @@ import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
-lazy from std.collections import OrderedSequence
+lazy from std.collections import OrderedSequence, OrderedSet
 lazy from tree_sitter import TreeCursor
 
 
@@ -35,6 +35,7 @@ NAMED_PARAMETERS: Final = FrozenOrderedSet((
 ))
 NO_FIELDS: Final = FrozenOrderedDict[str, str]()
 IDENTIFIERS: Final = FrozenOrderedSet[str](("identifier",))
+COMMENTS: Final = FrozenOrderedSet[str](("comment",))
 
 
 @final
@@ -58,6 +59,7 @@ class LanguageSpec:
     import_types: FrozenOrderedSet[str] = NO_TYPES
     import_modifiers: FrozenOrderedSet[str] = NO_TYPES
     literal_types: FrozenOrderedSet[str] = NO_TYPES
+    comment_types: FrozenOrderedSet[str] = COMMENTS
     naming: Naming = Naming.NAME_FIELD
     body_field: str = "body"
     name_field: str = "name"
@@ -193,6 +195,7 @@ RUST: Final = LanguageSpec(
         "raw_string_literal",
         "char_literal",
     )),
+    comment_types=FrozenOrderedSet(("line_comment", "block_comment")),
     naming=Naming.RUST_IMPL,
 )
 
@@ -238,6 +241,18 @@ def _site_query(spec: LanguageSpec) -> Query:
         f"({kind}) @{name}" for name, kinds in groups.items() for kind in kinds
     )
     return Query(_language(spec.grammar), "\n".join(patterns))
+
+
+@cache
+def query(grammar: Grammar, text: str) -> Query:
+    return Query(_language(grammar), text)
+
+
+def captured(root: Node, *, found: Query, name: str) -> FrozenList[Node]:
+    nodes = QueryCursor(found).captures(root).get(name, ())
+    distinct = FrozenOrderedDict((node.id, node) for node in nodes)
+    ordered = sorted(distinct.values(), key=_outer_first)
+    return FrozenList(ordered)
 
 
 def _outer_first(node: Node) -> tuple[int, int]:
@@ -323,15 +338,15 @@ def python_parameters(function: Node) -> Iterator[str]:
     )
 
 
-def _advance(cursor: TreeCursor) -> bool:
-    return (
-        cursor.goto_first_child()
-        or cursor.goto_next_sibling()
-        or any(
-            cursor.goto_parent() and cursor.goto_next_sibling()
-            for _ in range(cursor.depth)
-        )
+def _beside(cursor: TreeCursor) -> bool:
+    return cursor.goto_next_sibling() or any(
+        cursor.goto_parent() and cursor.goto_next_sibling()
+        for _ in range(cursor.depth)
     )
+
+
+def _advance(cursor: TreeCursor) -> bool:
+    return cursor.goto_first_child() or _beside(cursor)
 
 
 def preorder(node: Node) -> Iterator[Node]:
@@ -343,3 +358,35 @@ def preorder(node: Node) -> Iterator[Node]:
         yield current
         if not _advance(cursor):
             return
+
+
+def _whole(node: Node, *, atoms: OrderedSet[str]) -> bool:
+    return not node.child_count or node.type in atoms
+
+
+def _onward(cursor: TreeCursor, *, atoms: OrderedSet[str]) -> bool:
+    current = cursor.node
+    if current is None:
+        return False
+    if _whole(current, atoms=atoms):
+        return _beside(cursor)
+    return cursor.goto_first_child()
+
+
+def _atoms(node: Node, *, atoms: OrderedSet[str]) -> Iterator[Node]:
+    cursor = node.walk()
+    for _ in range(node.descendant_count):
+        current = cursor.node
+        if current is not None and _whole(current, atoms=atoms):
+            yield current
+        if not _onward(cursor, atoms=atoms):
+            return
+
+
+def tokens(node: Node, *, spec: LanguageSpec) -> Iterator[Node]:
+    atoms = spec.literal_types | spec.comment_types
+    return (
+        found
+        for found in _atoms(node, atoms=atoms)
+        if found.type not in spec.comment_types
+    )

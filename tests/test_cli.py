@@ -27,7 +27,7 @@ from tests import session_environment, settings_inputs
 from tests.calls import call
 from tests.fakes import EMPTY_MAP, FakeApplication, FakeOpener
 from tests.session_environment import NOTIFY
-from tests.support import sample
+from tests.support import function_named, sample
 
 QUIET: Final = FrozenOrderedDict[str, str]()
 
@@ -100,6 +100,8 @@ def test_map_help_names_its_options(capsys: pytest.CaptureFixture[str]) -> None:
         _help(capsys, "map", "--help"),
         "show committed changes since the merge base with this revision",
         "write a Markdown summary instead of the HTML",
+        "write the measured graph as JSON, folded to symbol, file or package",
+        "TOML profile of measures, categories and scales for --graph",
     )
 
 
@@ -213,6 +215,90 @@ def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
     assert 'id="map-data"' in output
     assert "Codebase map: changes since HEAD" in output
     assert output.rstrip().endswith(last)
+
+
+MEASURED_MAP: Final = CodeMap(
+    base=None,
+    symbols=FrozenList((function_named("a/b.py::total"),)),
+    changes=EMPTY_MAP.changes,
+    impact=EMPTY_MAP.impact,
+    counts=FrozenOrderedDict.of({
+        "a/b.py::total": FrozenOrderedDict.of({"tokens": 7, "branches": 1})
+    }),
+)
+GRAPH_PROFILE: Final = """[measures.ints.queries]
+python = "(integer) @count"
+
+[scales.size.measures]
+tokens = 2
+"""
+BUILT_IN_NAMES: Final = ("statements", "literals", "branches", "nesting")
+MEASURED_NODES: Final = (
+    '"nodes":[{"id":"a/b.py","kind":"file","file":"a/b.py","package":"",'
+    '"symbols":1,"kinds":{"function":1},"counts":{"code":{"tokens":7,"branches":1}},'
+    '"scores":{"weighted":11.0,"tokens":7.0,"statements":0.0},"cycle":null}]'
+)
+
+
+def test_map_graph_writes_the_weighed_graph_as_json(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    application = FakeApplication(codemapped=MEASURED_MAP)
+    assert _run(application, QUIET, "map", "--graph", "file") == OK
+    assert application.log.calls == FrozenList((
+        call("codemap", None, "default", *BUILT_IN_NAMES),
+    ))
+    output = capsys.readouterr().out
+    assert output.startswith('{"level":"file","measures":["tokens","lines",')
+    assert MEASURED_NODES in output
+    assert output.endswith('"links":[],"cycles":[],"limitations":[]}')
+
+
+def test_map_graph_folds_to_the_named_level_with_a_profile(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    profile = tmp_path / "map.toml"
+    _ = profile.write_text(GRAPH_PROFILE)
+    application = FakeApplication(codemapped=MEASURED_MAP)
+    arguments = ("map", "--graph", "symbol", "--profile", str(profile))
+    assert _run(application, QUIET, *arguments, "--inventory", "billing") == OK
+    assert application.log.calls == FrozenList((
+        call("codemap", None, "billing", *BUILT_IN_NAMES, "ints"),
+    ))
+    output = capsys.readouterr().out
+    assert output.startswith('{"level":"symbol",')
+    assert '"id":"a/b.py::total","kind":"function"' in output
+    assert '"scores":{"size":14.0}' in output
+
+
+def test_map_graph_refuses_a_profile_it_cannot_use(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    profile = tmp_path / "map.toml"
+    application = FakeApplication()
+    arguments = ("map", "--graph", "file", "--profile", str(profile))
+    assert _run(application, QUIET, *arguments) == REFUSED
+    assert capsys.readouterr().err.startswith(f"librarian: {profile}: ")
+    _ = profile.write_text('[measures.x.queries]\nrust = "(nothing) @count"\n')
+    assert _run(application, QUIET, *arguments) == REFUSED
+    refused = capsys.readouterr()
+    assert refused.err.startswith(
+        "librarian: measure x has no valid rust query: "
+    )
+    assert not refused.out
+    assert not application.log.calls
+
+
+def test_map_graph_without_a_merge_base_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    application = FakeApplication(codemapped=NoMergeBase(revision="main"))
+    assert _run(application, QUIET, "map", "--graph", "package") == REFUSED
+    assert capsys.readouterr().err == (
+        "librarian: HEAD shares no history with 'main'\n"
+    )
 
 
 def test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout() -> (

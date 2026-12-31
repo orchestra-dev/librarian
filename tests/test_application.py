@@ -37,6 +37,7 @@ from librarian.core.indexers import (
     IndexPlan,
 )
 from librarian.core.keys import GraphChanged, IndexerMissing, NoIndex
+from librarian.core.measures import BUILT_IN
 from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.resync import IndexPolicy
 from librarian.core.scip import (
@@ -1181,6 +1182,18 @@ def test_the_map_without_a_base_has_no_changes() -> None:
         FrozenList(),
         FrozenOrderedDict(),
     )
+
+
+def test_the_map_counts_sources_only_for_the_measures_it_is_given() -> None:
+    _, found = billing_workspace.billing()
+    plain, measured = found.codemap(), found.codemap(measures=BUILT_IN)
+    assert isinstance(plain, CodeMap)
+    assert isinstance(measured, CodeMap)
+    assert not plain.counts
+    names = FrozenOrderedSet(str(symbol.id) for symbol in measured.symbols)
+    assert str(TOTAL) in measured.counts
+    assert all(name in names for name in measured.counts)
+    assert replace(measured, counts=plain.counts) == plain
 
 
 def test_opening_a_map_with_no_index_keeps_the_symbols_without_running_a_build() -> (
