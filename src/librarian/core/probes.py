@@ -15,7 +15,6 @@ from librarian.core.selection import PACKAGE_INIT
 from librarian.core.settings import LOCKFILES
 from librarian.core.tree import ROOT, Directory, RepoPath, Segment
 lazy from librarian.core.digests import FileDigest
-lazy from librarian.core.imports import ModuleLayout
 lazy from librarian.core.keys import Snapshot
 lazy from librarian.core.symbols import SymbolId
 
@@ -131,18 +130,10 @@ def _depth(path: RepoPath) -> int:
 
 
 def _shadows(
-    importer: RepoPath,
-    *,
     target: RepoPath,
-    layout: ModuleLayout,
-    python_roots: OrderedSequence[RepoPath],
+    *,
+    roots: OrderedSequence[RepoPath],
 ) -> FrozenList[RepoPath]:
-    roots = FrozenList(
-        _root(each)
-        for each in search_roots(
-            str(importer), layout=layout, python_roots=python_roots
-        )
-    )
     matched = FrozenList(root for root in roots if _under(target, root=root))
     if not matched:
         return FrozenList()
@@ -169,16 +160,16 @@ def _import_shadows(
     snapshot: Snapshot,
 ) -> OrderedMapping[RepoPath, FrozenList[RepoPath]]:
     files = snapshot.graph.files
-    return FrozenOrderedDict(
-        (
-            target,
-            _shadows(
-                importer.path,
-                target=target,
-                layout=files.modules,
-                python_roots=snapshot.graph.packages.python_roots,
-            ),
+    roots = FrozenList(
+        _root(each)
+        for each in search_roots(
+            str(importer.path),
+            layout=files.modules,
+            python_roots=snapshot.graph.packages.python_roots,
         )
+    )
+    return FrozenOrderedDict(
+        (target, _shadows(target, roots=roots))
         for target in files.targets(importer)
     )
 

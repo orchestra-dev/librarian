@@ -1,6 +1,6 @@
 from functools import cache, reduce
 from itertools import accumulate, compress, pairwise, repeat, takewhile
-from typing import final
+from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import (
@@ -15,6 +15,8 @@ lazy from std.collections import OrderedCollection, OrderedSequence, OrderedSet
 from librarian.core.grouping import group
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import RepoPath
+
+BINARY_DIGITS: Final = bytes.maketrans(b"01", bytes((0, 1)))
 
 type Links = Callable[[SymbolId], Iterable[SymbolId]]
 type Trace = Callable[[FrozenList[SymbolId]], int]
@@ -110,8 +112,8 @@ def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
 
 
 def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
-    digits = (digit == "1" for digit in reversed(format(mask, "b")))
-    return FrozenList(compress(closures.order, digits))
+    digits = format(mask, "b").encode().translate(BINARY_DIGITS)
+    return FrozenList(compress(closures.order, reversed(digits)))
 
 
 def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
