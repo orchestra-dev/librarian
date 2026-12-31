@@ -15,7 +15,7 @@ from librarian.core.measures import (
     measured,
 )
 from librarian.core.symbols import SymbolId
-from tests.support import entry, source_of, symbol
+from tests.support import entry, sample, source_of, symbol
 
 NO_MEASURES: Final = FrozenOrderedDict[str, Syntax]()
 PYTHON: Final = b"""import os  # wiring
@@ -39,12 +39,7 @@ fn total(x: u8) -> u8 {
     y
 }
 """
-SCRIPT: Final = b"""function total(x: number) {
-  // a comment adds nothing
-  if (x && x > 1) { for (const i of [1, 2]) { g(i); } }
-  return x ? 1 : "a b";
-}
-"""
+SCRIPT: Final = sample("data/web/measured.ts").encode()
 PYTHON_TOTAL: Final = symbol("a.py::total")
 RUST_TOTAL: Final = symbol("a.rs::total")
 SCRIPT_TOTAL: Final = symbol("a.ts::total")

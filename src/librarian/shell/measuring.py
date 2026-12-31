@@ -1,6 +1,5 @@
 lazy from collections.abc import Iterator
 
-from std.collections import FrozenOrderedDict
 lazy from std.collections import OrderedMapping
 
 from librarian.core.languages import parser_for
@@ -33,9 +32,6 @@ def source_counts(
     sources: OrderedMapping[str, bytes],
     *,
     measures: Measures,
-) -> FrozenOrderedDict[str, Counts]:
-    return FrozenOrderedDict(
-        pair
-        for name, source in sources.items()
-        for pair in _file_counts(name, source=source, measures=measures)
-    )
+) -> Iterator[tuple[str, Counts]]:
+    for name, source in sources.items():
+        yield from _file_counts(name, source=source, measures=measures)

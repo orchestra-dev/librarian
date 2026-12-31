@@ -1248,7 +1248,7 @@ class _Workspace:
             return FrozenOrderedDict()
         paths = FrozenOrderedSet(str(symbol.id.path) for symbol in symbols)
         sources = self.repo.checkout.contents(paths)
-        return source_counts(sources, measures=measures)
+        return FrozenOrderedDict(source_counts(sources, measures=measures))
 
     def map_relationships(self, codemap: CodeMap) -> CodeMap:
         view = self.repo.index.view()

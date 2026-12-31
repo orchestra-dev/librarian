@@ -1,6 +1,11 @@
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedMapping,
+)
 
 from librarian.core.code_graph import (
     CodeGraph,
@@ -298,7 +303,7 @@ def test_a_file_outside_every_package_has_none() -> None:
 
 def _links(
     *pairs: tuple[int, int],
-) -> FrozenOrderedDict[int, FrozenOrderedSet[int]]:
+) -> OrderedMapping[int, FrozenOrderedSet[int]]:
     sources = FrozenOrderedSet(source for source, _ in pairs)
     return FrozenOrderedDict(
         (
