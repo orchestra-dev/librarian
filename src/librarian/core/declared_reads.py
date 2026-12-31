@@ -1,4 +1,4 @@
-from functools import cached_property, reduce
+from functools import cache, cached_property, reduce
 from itertools import accumulate, repeat
 from typing import assert_never, final
 lazy from collections.abc import Iterable, Iterator
@@ -158,9 +158,7 @@ def _declared_targets(
 
 
 def closed(seeds: Selection, *, reach: Reach) -> int:
-    snapshot = reach.snapshot
-    found = seeded(seeds, tree=snapshot.tree, graph=snapshot.graph)
-    return closure(found, closures=reach.forward)
+    return reach.closed(seeds)
 
 
 @final
@@ -234,6 +232,18 @@ def _probed(
 class Reach:
     def __init__(self, snapshot: Snapshot) -> None:
         self.snapshot = snapshot
+        self.closed = cache(self._closed)
+        self.closure_paths = cache(self._closure_paths)
+
+    def _closed(self, seeds: Selection) -> int:
+        snapshot = self.snapshot
+        found = seeded(seeds, tree=snapshot.tree, graph=snapshot.graph)
+        return closure(found, closures=self.forward)
+
+    def _closure_paths(self, mask: int) -> OrderedSet[RepoPath]:
+        return FrozenOrderedSet(
+            path for path, symbols in self.paths.items() if symbols & mask
+        )
 
     @cached_property
     def _order(self) -> SymbolOrder:
@@ -335,9 +345,7 @@ def _covered(target: Target, *, closures: Closures) -> int:
 
 
 def closure_paths(mask: int, *, reach: Reach) -> OrderedSet[RepoPath]:
-    return FrozenOrderedSet(
-        path for path, symbols in reach.paths.items() if symbols & mask
-    )
+    return reach.closure_paths(mask)
 
 
 def test_reads(
