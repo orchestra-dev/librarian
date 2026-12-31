@@ -1,7 +1,7 @@
 from pathlib import PurePosixPath
 from typing import Final
 
-from pytest import approx
+import pytest
 from std.codec import Toml
 from std.collections import FrozenList, FrozenOrderedDict
 from std.result import Err, Ok
@@ -138,8 +138,8 @@ def test_a_scale_weighs_measures_then_the_category() -> None:
         measures=FrozenOrderedDict.of({TOKENS: 1.0, "branches": 4.0, "x": 9.0}),
         categories=FrozenOrderedDict.of({DATA: 0.5}),
     )
-    assert scale.score(LOGIC, category=CODE) == approx(52.0)
-    assert scale.score(LOGIC, category=DATA) == approx(26.0)
+    assert scale.score(LOGIC, category=CODE) == pytest.approx(52.0)
+    assert scale.score(LOGIC, category=DATA) == pytest.approx(26.0)
 
 
 def test_default_scores_lower_tests_and_data() -> None:

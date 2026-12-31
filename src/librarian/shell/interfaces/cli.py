@@ -162,14 +162,14 @@ PROFILE: Final = Toml(Profile)
 def _profile(path: Path | None) -> Profile | str:
     if path is None:
         return DEFAULT_PROFILE
-    match path >> read(PROFILE) > run:
+    match loaded := path >> read(PROFILE) > run:
         case Ok(value=profile):
             faults = invalid_queries(profile.measures)
             return "; ".join(map(str, faults)) or profile
         case Err(error=error):
             return f"{path}: {error}"
-        case unknown:
-            assert_never(unknown)
+        case _:
+            assert_never(loaded)
 
 
 @final
