@@ -17,12 +17,12 @@ from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected, fixed_point
-from librarian.core.codemap import MapFile
+from librarian.core.codemap import MapFile, MapPackage
 from librarian.core.dependency_graph import Resolution
 from librarian.core.grouping import group
 from librarian.core.measures import NO_COUNTS
 from librarian.core.profiles import CODE, Subject, matches, measure_names
-lazy from librarian.core.codemap import MapData, MapPackage, MapSymbol
+lazy from librarian.core.codemap import MapData, MapSymbol
 lazy from librarian.core.measures import Counts
 lazy from librarian.core.profiles import Profile, Scale
 
@@ -33,6 +33,7 @@ type Links = OrderedMapping[int, FrozenOrderedSet[int]]
 
 GraphNodeId = NewType("GraphNodeId", str)
 NO_FILE: Final = MapFile("")
+NO_PACKAGE: Final = MapPackage(name="", root="")
 
 
 class Level(StrEnum):
@@ -49,6 +50,7 @@ class GraphNode:
     file: MapFile
     package: str
     symbols: int
+    kinds: FrozenOrderedDict[str, int]
     counts: FrozenOrderedDict[str, Counts]
     scores: FrozenOrderedDict[str, float]
     cycle: int | None = None
@@ -79,7 +81,7 @@ class CodeGraph:
 @record
 class _Placed:
     node: GraphNodeId
-    package: str
+    package: MapPackage
     category: str
     symbol: MapSymbol
     counts: Counts
@@ -93,20 +95,28 @@ def _root_length(package: MapPackage) -> int:
     return len(package.root)
 
 
-def _package(file: str, *, packages: OrderedSequence[MapPackage]) -> str:
+def _package(
+    file: str,
+    *,
+    packages: OrderedSequence[MapPackage],
+) -> MapPackage:
     holding = (package for package in packages if _within(file, package))
-    innermost = max(holding, key=_root_length, default=None)
-    return innermost.name if innermost is not None else ""
+    return max(holding, key=_root_length, default=NO_PACKAGE)
 
 
-def _node(symbol: MapSymbol, *, package: str, level: Level) -> GraphNodeId:
+def _node(
+    symbol: MapSymbol,
+    *,
+    package: MapPackage,
+    level: Level,
+) -> GraphNodeId:
     match level:
         case Level.SYMBOL:
             return GraphNodeId(symbol.id)
         case Level.FILE:
             return GraphNodeId(symbol.file)
         case Level.PACKAGE:
-            return GraphNodeId(package)
+            return GraphNodeId(package.name)
         case _:
             assert_never(level)
 
@@ -172,6 +182,8 @@ def _described(
             return only.symbol.kind, only.symbol.file
         case Level.FILE, [first, *_]:
             return level.value, first.symbol.file
+        case Level.PACKAGE, [first, *_]:
+            return level.value, MapFile(first.package.root)
         case _:
             return level.value, NO_FILE
 
@@ -188,13 +200,15 @@ def _graph_node(
         (category, _total(each.counts for each in found))
         for category, found in grouped(members, by=_category_of).items()
     )
-    packages = FrozenOrderedSet(each.package for each in members)
+    packages = FrozenOrderedSet(each.package.name for each in members)
+    kinds = sorted(each.symbol.kind for each in members)
     return GraphNode(
         id=name,
         kind=kind,
         file=file,
         package=next(iter(packages), ""),
         symbols=len(members),
+        kinds=tally(kinds),
         counts=counts,
         scores=FrozenOrderedDict.of(profile.scores(counts)),
     )

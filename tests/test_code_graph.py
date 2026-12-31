@@ -151,6 +151,7 @@ def test_files_fold_symbols_links_and_counts() -> None:
             file=MapFile("app/src/run.py"),
             package="app",
             symbols=2,
+            kinds=FrozenOrderedDict.of({"class": 1, "function": 1}),
             counts=FrozenOrderedDict.of({CODE: _tokens(15)}),
             scores=FrozenOrderedDict.of({"size": 15.0}),
         ),
@@ -160,6 +161,7 @@ def test_files_fold_symbols_links_and_counts() -> None:
             file=MapFile("lib/load.py"),
             package="library",
             symbols=1,
+            kinds=FrozenOrderedDict.of({"function": 1}),
             counts=FrozenOrderedDict.of({
                 DATA: FrozenOrderedDict.of({TOKENS: 40, "literals": 20})
             }),
@@ -172,6 +174,7 @@ def test_files_fold_symbols_links_and_counts() -> None:
             file=MapFile("lib/save.py"),
             package="library",
             symbols=1,
+            kinds=FrozenOrderedDict.of({"function": 1}),
             counts=FrozenOrderedDict.of({CODE: _tokens(3)}),
             scores=FrozenOrderedDict.of({"size": 3.0}),
             cycle=0,
@@ -182,6 +185,7 @@ def test_files_fold_symbols_links_and_counts() -> None:
             file=MapFile("tests/test_run.py"),
             package="root",
             symbols=1,
+            kinds=FrozenOrderedDict.of({"function": 1}),
             counts=FrozenOrderedDict.of({TESTS: _tokens(8)}),
             scores=FrozenOrderedDict.of({"size": 4.0}),
         ),
@@ -235,8 +239,8 @@ def test_packages_fold_by_the_innermost_root() -> None:
         (node.id, node.kind, node.file, node.package, node.symbols)
         for node in graph.nodes
     ) == FrozenList((
-        ("app", "package", "", "app", 2),
-        ("library", "package", "", "library", 2),
+        ("app", "package", "app", "app", 2),
+        ("library", "package", "lib", "library", 2),
         ("root", "package", "", "root", 1),
     ))
     assert graph.links == FrozenList((

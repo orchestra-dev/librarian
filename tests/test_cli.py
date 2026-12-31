@@ -235,7 +235,7 @@ tokens = 2
 BUILT_IN_NAMES: Final = ("statements", "literals", "branches", "nesting")
 MEASURED_NODES: Final = (
     '"nodes":[{"id":"a/b.py","kind":"file","file":"a/b.py","package":"",'
-    '"symbols":1,"counts":{"code":{"tokens":7,"branches":1}},'
+    '"symbols":1,"kinds":{"function":1},"counts":{"code":{"tokens":7,"branches":1}},'
     '"scores":{"weighted":11.0,"tokens":7.0,"statements":0.0},"cycle":null}]'
 )
 
