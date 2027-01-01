@@ -1,11 +1,10 @@
-from dataclasses import replace
 from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import FailureError, Ok, catching
 
 from librarian.core.digests import Digest

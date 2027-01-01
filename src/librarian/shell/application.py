@@ -5,7 +5,6 @@ from contextlib import (
     contextmanager,
     nullcontext,
 )
-from dataclasses import replace
 from enum import Enum
 from functools import cache, cached_property, partial
 from hashlib import sha256
@@ -15,7 +14,7 @@ from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
@@ -1004,7 +1003,9 @@ class _Sources:
 
 
 def _claim_sources(
-    repo: _Repository, *, status: WorktreeStatus
+    repo: _Repository,
+    *,
+    status: WorktreeStatus,
 ) -> ClaimSources | None:
     match repo.graph, repo.holds, repo.index:
         case GraphStore() as graph, HoldStore() as holds, IndexFiles(

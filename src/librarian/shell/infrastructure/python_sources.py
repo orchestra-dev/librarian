@@ -1,6 +1,5 @@
 import sys
 from ast import If, Module, parse, walk
-from dataclasses import replace
 from enum import Enum, auto
 from functools import cache, partial, reduce
 from pathlib import Path
@@ -15,6 +14,7 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
+from std.record import replace
 from std.result import Err, Ok, Result, Steps, catching, collected, do, raised
 from typeshed_client import (
     InvalidStub,

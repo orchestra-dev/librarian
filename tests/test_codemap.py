@@ -1,8 +1,8 @@
-from dataclasses import replace
 from typing import Final
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 from std.result import raised
 
 from librarian.core.codemap import (

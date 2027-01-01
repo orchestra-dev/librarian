@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import Enum, auto
 from functools import partial
 from hashlib import file_digest
@@ -18,7 +17,7 @@ from std.collections import (
     duplicates,
 )
 from std.effect import Steps, do, effect
-from std.record import record
+from std.record import record, replace
 from std.result import catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result

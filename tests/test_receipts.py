@@ -1,9 +1,9 @@
-from dataclasses import replace
 from typing import Final
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList
+from std.record import replace
 
 from librarian.core.receipts import Checkout, Coverage, Refused, Step, coverage
 from librarian.shell.execution import Runs, collect, record

@@ -1,4 +1,3 @@
-from dataclasses import asdict, replace
 from enum import StrEnum, auto
 from functools import cache, partial
 from hashlib import sha256
@@ -13,7 +12,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record
+from std.record import asdict, record, replace
 lazy from std.collections import OrderedSet
 
 from librarian.core.agents import AgentName

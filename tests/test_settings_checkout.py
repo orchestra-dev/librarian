@@ -1,8 +1,8 @@
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 
 from librarian.core.collection import Miscollected
 from librarian.core.hermetic import EnvironmentFailed

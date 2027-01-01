@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from dataclasses import replace
 from functools import partial
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
@@ -19,7 +18,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import FileKind, file_kind, read, renamed, unlinked, write
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
 

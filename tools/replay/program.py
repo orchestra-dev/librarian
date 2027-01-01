@@ -1,6 +1,5 @@
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager
-from dataclasses import replace
 from functools import partial
 from itertools import islice
 from os import environ
@@ -24,6 +23,7 @@ from std.collections import (
 from std.command import INHERIT, MERGED, ToFile, executed
 from std.effect import TimedOut, effect
 from std.files import read, write
+from std.record import replace
 from std.result import Err, Ok, raised, value
 
 from librarian.core.holds import Commit

@@ -1,6 +1,5 @@
 from asyncio import CancelledError
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import replace
 from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 from functools import partial
 from pathlib import Path
@@ -12,7 +11,7 @@ lazy from collections.abc import Generator
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited
-from std.record import record
+from std.record import record, replace
 from std.result import raised
 lazy from std.collections import OrderedSequence
 

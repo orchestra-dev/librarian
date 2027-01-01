@@ -1,10 +1,9 @@
-from dataclasses import replace
 from itertools import chain
 from typing import final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.closures import routes

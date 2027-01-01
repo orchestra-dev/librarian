@@ -1,4 +1,3 @@
-from dataclasses import replace
 from itertools import pairwise
 from typing import Final
 
@@ -10,6 +9,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.record import replace
 
 from librarian.core import declared_reads
 from librarian.core.agents import AgentName

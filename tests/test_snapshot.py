@@ -1,7 +1,7 @@
-from dataclasses import replace
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedMapping
 
 from librarian.core.dependencies import (

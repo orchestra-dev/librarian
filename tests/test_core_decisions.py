@@ -1,7 +1,7 @@
-from dataclasses import replace
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
+from std.record import replace
 
 from librarian.core.agents import AgentName
 from librarian.core.check import (

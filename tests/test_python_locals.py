@@ -1,8 +1,8 @@
-from dataclasses import replace
 from typing import Final
 
 import pytest
 from std.collections import FrozenList
+from std.record import replace
 
 from librarian.core.python_index import python_input
 from librarian.core.scip import Diagnostic, Document, Occurrence, ScipPath

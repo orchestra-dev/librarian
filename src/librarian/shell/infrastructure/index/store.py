@@ -1,5 +1,4 @@
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import replace
 from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
@@ -24,7 +23,7 @@ from std.collections import (
 from std.command import CommandFailed, detached
 from std.effect import effect
 from std.files import read, renamed, unlinked, write
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import (
     Err,
     FailureError,

@@ -1,10 +1,10 @@
-from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest

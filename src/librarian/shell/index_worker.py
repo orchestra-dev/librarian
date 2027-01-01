@@ -1,6 +1,5 @@
 from asyncio import CancelledError, Event, Queue
 from contextlib import ExitStack
-from dataclasses import field
 from time import time
 from typing import Final, Protocol, final
 lazy from asyncio import Task
@@ -9,7 +8,7 @@ lazy from pathlib import Path
 
 from std.codec import Json
 from std.command import CommandFailed
-from std.record import stateful
+from std.record import field, stateful
 from std.result import Err, Ok
 lazy from anyio import from_thread
 lazy from std.result import Result

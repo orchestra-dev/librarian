@@ -1,5 +1,4 @@
 from contextlib import ExitStack, contextmanager
-from dataclasses import field
 from functools import partial
 from time import sleep
 from typing import Final, final
@@ -7,7 +6,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
-from std.record import stateful
+from std.record import field, stateful
 lazy from std.collections import (
     OrderedMapping,
     OrderedSequence,

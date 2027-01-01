@@ -1,7 +1,6 @@
 import os
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
-from dataclasses import field, replace
 from functools import partial
 from typing import Protocol, final, override
 lazy from collections.abc import Iterable
@@ -14,7 +13,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, stateful
+from std.record import field, record, replace, stateful
 
 from librarian.core import keys, mutants, symbols, verification
 from librarian.core.analyzers import subject_path

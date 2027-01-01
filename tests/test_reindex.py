@@ -1,10 +1,10 @@
-from dataclasses import replace
 from fcntl import LOCK_EX, flock
 from typing import Final
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 
 from librarian.core.incremental import (
     AnalysisEnvironment,

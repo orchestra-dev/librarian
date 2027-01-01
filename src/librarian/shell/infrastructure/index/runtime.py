@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import cache, partial
 from itertools import chain
 from pathlib import Path, PurePosixPath
@@ -10,7 +9,7 @@ lazy from os import stat_result
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import FileKind, ensured_directory, unlinked, write
-from std.record import record
+from std.record import record, replace
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedSequence
 

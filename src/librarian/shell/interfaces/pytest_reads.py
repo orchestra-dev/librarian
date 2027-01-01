@@ -1,5 +1,4 @@
 from contextvars import ContextVar
-from dataclasses import replace
 from os import O_RDWR, O_WRONLY, environ, fsdecode, sep
 from pathlib import Path
 from sys import addaudithook, audit
@@ -17,6 +16,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import read, write
+from std.record import replace
 from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId

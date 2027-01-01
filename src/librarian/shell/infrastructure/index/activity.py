@@ -1,5 +1,4 @@
 from contextlib import ExitStack, contextmanager
-from dataclasses import field
 from time import time
 from typing import Final, final
 lazy from collections.abc import Callable, Generator
@@ -7,7 +6,7 @@ lazy from pathlib import Path
 
 from std.codec import Json
 from std.files import read, unlinked, write
-from std.record import stateful
+from std.record import field, stateful
 from std.result import Err, Ok, catching
 
 from librarian.core.index_view import IndexActivity

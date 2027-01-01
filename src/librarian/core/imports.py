@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import StrEnum, auto
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
@@ -10,7 +9,7 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from tree_sitter import Node
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -475,7 +474,9 @@ def _local(
 
 
 def _rust_targets(
-    segments: OrderedSequence[str], *, module: OrderedSequence[str]
+    segments: OrderedSequence[str],
+    *,
+    module: OrderedSequence[str],
 ) -> Iterator[tuple[Anchor, str]]:
     local = _local(module, segments=segments)
     for target in (*RUST_ROOTS, *_modules(local, forms=RUST_MODULE)):

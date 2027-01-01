@@ -1,4 +1,3 @@
-from dataclasses import replace
 from os import defpath, getenv
 from pathlib import Path
 from shlex import join
@@ -11,7 +10,7 @@ from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited, executed
 from std.effect import effect
-from std.record import error, record
+from std.record import error, record, replace
 from std.result import Err, Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 

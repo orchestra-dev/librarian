@@ -1,11 +1,10 @@
-from dataclasses import field
 from pathlib import Path
 from time import time
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList
-from std.record import record, stateful
+from std.record import field, record, stateful
 
 from librarian.core.agents import AgentName, Named, Session, Subagent
 from librarian.core.writes import Caller

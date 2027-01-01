@@ -1,5 +1,4 @@
 from argparse import ArgumentParser
-from dataclasses import replace
 from importlib import metadata
 from os import environ
 from pathlib import Path
@@ -14,7 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.command import INHERIT, MERGED, executed
 from std.effect import effect
 from std.files import read, unlinked
-from std.record import record
+from std.record import record, replace
 from std.result import Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 

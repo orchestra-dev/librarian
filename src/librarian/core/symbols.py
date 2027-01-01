@@ -1,5 +1,4 @@
 from bisect import bisect_right
-from dataclasses import replace
 from enum import StrEnum, auto
 from functools import lru_cache, total_ordering
 from hashlib import sha256
@@ -14,7 +13,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, Result
 from tree_sitter import Node
 lazy from std.collections import OrderedSet

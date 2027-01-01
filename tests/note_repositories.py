@@ -1,10 +1,10 @@
-from dataclasses import replace
 from typing import Final, final
 lazy from pathlib import Path
 
 from pygit2 import Commit, Oid, Repository, Signature, Tree, init_repository
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 
 from librarian.core import holds
 from librarian.core.digests import Digest

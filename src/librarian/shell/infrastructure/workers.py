@@ -1,5 +1,4 @@
 from contextlib import ExitStack, contextmanager
-from dataclasses import field
 from functools import partial
 from itertools import islice
 from os import _exit, fork, process_cpu_count, waitpid, waitstatus_to_exitcode
@@ -13,7 +12,7 @@ lazy from pathlib import Path
 lazy from types import TracebackType
 
 from std import blocking
-from std.record import stateful
+from std.record import field, stateful
 from std.result import raised
 
 from librarian.shell.infrastructure.shared.files import (

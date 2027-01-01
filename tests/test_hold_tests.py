@@ -1,9 +1,9 @@
-from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedSequence
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests

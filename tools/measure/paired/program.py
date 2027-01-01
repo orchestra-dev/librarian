@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import StrEnum, auto
 from functools import partial
 from hashlib import sha256
@@ -27,7 +26,7 @@ from std.files import (
     unlinked,
     write,
 )
-from std.record import record
+from std.record import record, replace
 from std.result import Err, Ok, catching, raised
 
 from librarian.core.receipts import Checkout, Receipt

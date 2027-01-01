@@ -1,8 +1,8 @@
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import (

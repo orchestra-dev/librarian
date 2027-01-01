@@ -1,4 +1,3 @@
-from dataclasses import field
 from time import time
 from typing import Final, Literal, assert_never, final
 lazy from collections.abc import Callable, Iterator
@@ -7,7 +6,7 @@ lazy from sqlite3 import Connection
 
 from std.codec import Json, json
 from std.collections import FrozenList, FrozenOrderedSet
-from std.record import record, stateful
+from std.record import field, record, stateful
 from std.result import raised
 
 from librarian.core.agents import Named, Session, Subagent, name_of

@@ -1,4 +1,3 @@
-from dataclasses import replace
 from os import defpath, getenv
 from pathlib import Path
 from typing import Final
@@ -6,6 +5,7 @@ from typing import Final
 import pytest
 from pygit2 import Commit, Repository, Signature, init_repository
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 lazy from std.collections import OrderedMapping
 
 from librarian.core import holds

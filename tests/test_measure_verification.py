@@ -1,7 +1,7 @@
-from dataclasses import replace
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Key

@@ -1,8 +1,8 @@
-from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 from std.result import Err, raised
 
 from librarian.core.indexers import BuildSources
