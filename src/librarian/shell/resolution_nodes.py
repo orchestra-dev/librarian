@@ -8,6 +8,7 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
+    Relation,
     grouped,
 )
 from std.record import record, replace
@@ -15,7 +16,6 @@ lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest, content_digest
 from librarian.core.edges import Evidence
-from librarian.core.grouping import regrouped
 from librarian.core.resolution import (
     Answers,
     Context,
@@ -47,7 +47,7 @@ lazy from librarian.shell.index_inputs import (
     IndexDocuments,
 )
 
-type Links = FrozenOrderedDict[str, FrozenOrderedSet[str]]
+type Links = Relation[str, str]
 type Definitions = FrozenList[tuple[Owners, Digest]]
 NO_FACTS: Final = FrozenOrderedDict[str, Facts]()
 
@@ -67,12 +67,12 @@ class _Directory:
     def bucket(self, store: Store, *, name: str) -> Links:
         if key := self.parts.get(name):
             return restored(store, key, codec=LINKS)
-        return FrozenOrderedDict()
+        return Relation()
 
     def paths(self, store: Store, *, names: OrderedSet[str]) -> Iterator[str]:
         for name, keys in grouped(names, by=_bucket).items():
             links = self.bucket(store, name=name)
-            yield from (path for key in keys for path in links.get(key, ()))
+            yield from (path for key in keys for path in links.at(key))
 
     def updated(
         self,
@@ -87,10 +87,8 @@ class _Directory:
 
         def updated_bucket(name: str) -> Object:
             previous = self.bucket(store, name=name)
-            contents = regrouped(
-                previous,
-                removed=removed.get(name, ()),
-                added=added.get(name, ()),
+            contents = previous.without(removed.get(name, ())).including(
+                added.get(name, ())
             )
             return Object.encoded(contents, codec=LINKS)
 

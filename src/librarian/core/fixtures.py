@@ -12,6 +12,7 @@ from std.collections import (
     OrderedSet,
     grouped,
 )
+from std.consumers import related
 from std.record import record, replace
 from tree_sitter import Node
 
@@ -22,7 +23,6 @@ from librarian.core.collection import (
     collected_name,
 )
 from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
-from librarian.core.grouping import group
 from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
@@ -513,12 +513,12 @@ def _plugins(
         return FrozenOrderedDict()
     layout = modules_of(tree)
     packages = replace(NO_PACKAGES, python_roots=collection.python_roots)
-    return group(
+    return (
         (req.requester.path, path)
         for req in loaders
         for file in module_files(req.name, layout=layout, packages=packages)
         if isinstance(path := parse_path(file), RepoPath)
-    )
+    ) ^ related()
 
 
 def _loaded(
@@ -674,10 +674,10 @@ def fixture_edges(
         collection=collection,
     )
     defined = FrozenOrderedSet(fixture.id for fixture in fixtures)
-    lookups = group(
+    lookups = (
         (req.requester, req.name)
         for req in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
-    )
+    ) ^ related()
     members = (
         req.requester for req in sites.get(RequestKind.MEMBER, NO_REQUESTS)
     )
@@ -687,7 +687,7 @@ def fixture_edges(
         if _requester(source, defined=defined, collection=collection)
     )
     bases = of_kinds(inherited, kinds=FrozenList((EdgeKind.IMPLEMENTS,)))
-    parents_by_class = group(
+    parents_by_class = (
         chain(
             ((edge.src, edge.dst) for edge in bases),
             (
@@ -695,14 +695,16 @@ def fixture_edges(
                 for req in sites.get(RequestKind.BASE, NO_REQUESTS)
             ),
         )
+        ^ related()
     )
     scopes = _Scopes(
         parents=FrozenOrderedDict.of(parents_by_class),
         applied=FrozenOrderedDict.of(
-            group(
+            (
                 (req.requester, req.name)
                 for req in sites.get(RequestKind.APPLIED, NO_REQUESTS)
             )
+            ^ related()
         ),
         fixtures=FrozenOrderedDict(
             ((_parent(each.id), each.name), each.id) for each in fixtures

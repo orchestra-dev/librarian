@@ -12,10 +12,10 @@ from std.collections import (
     OrderedSequence,
     grouped,
 )
+from std.consumers import related
 from std.record import record, replace
 
 from librarian.core.closures import connected
-from librarian.core.grouping import group
 from librarian.core.keys import Key
 
 NO_SUCCESSORS: Final = FrozenList[int]()
@@ -296,11 +296,12 @@ def callers_of[K](
     edges: OrderedMapping[K, FrozenOrderedSet[K]],
 ) -> FrozenOrderedDict[K, FrozenOrderedSet[K]]:
     return FrozenOrderedDict.of(
-        group(
+        (
             (target, node)
             for node, targets in edges.items()
             for target in targets
         )
+        ^ related()
     )
 
 

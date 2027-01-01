@@ -12,10 +12,10 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.consumers import related
 from std.result import Err, Ok, catching, collected, raised, value
 
 from librarian.core.digests import Digest
-from librarian.core.grouping import group
 from librarian.shell.wire import WireObserved
 lazy from librarian.core.keys import Key
 
@@ -87,8 +87,9 @@ def found_notes(
 ) -> Iterator[tuple[str, Object]]:
     if tree is None:
         return
-    heads = group(
+    heads = (
         FrozenList((about[:FANOUT], about[FANOUT:]) for about in abouts)
+        ^ related()
     )
     for head, rests in heads.items():
         match subtree(tree, head=head):
@@ -119,11 +120,12 @@ def notes_tree(
         if previous is not None
         else repository.TreeBuilder()
     )
-    buckets = group(
+    buckets = (
         FrozenList(
             (about[:FANOUT], (about[FANOUT:], blob))
             for about, blob in blobs.items()
         )
+        ^ related()
     )
     for head, entries in buckets.items():
         child = _bucket(

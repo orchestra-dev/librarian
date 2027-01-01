@@ -8,11 +8,11 @@ from std.collections import (
     FrozenOrderedSet,
     grouped,
 )
+from std.consumers import related
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.edges import Edge, Evidence
-from librarian.core.grouping import group
 from librarian.core.implicit import NO_DISPATCH
 from librarian.core.scip import (
     Bindings,
@@ -170,7 +170,7 @@ def _changes(before: Scope, after: Scope) -> FrozenOrderedSet[str]:
 def _relations(
     edges: OrderedSequence[Edge],
 ) -> OrderedMapping[str, FrozenList[Edge]]:
-    grouped = group((str(edge.src.path), edge) for edge in edges)
+    grouped = ((str(edge.src.path), edge) for edge in edges) ^ related()
     return FrozenOrderedDict(
         (path, FrozenList(found)) for path, found in grouped.items()
     )
@@ -441,7 +441,7 @@ class Answers:
 def questions(
     uses: OrderedSequence[Use],
 ) -> OrderedMapping[Owners, FrozenOrderedSet[Query]]:
-    return group((use.owners, use.query) for use in uses)
+    return ((use.owners, use.query) for use in uses) ^ related()
 
 
 def answered(

@@ -3,6 +3,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
@@ -10,7 +11,6 @@ from librarian.core import selection
 from librarian.core.analyzers import subject_path
 from librarian.core.declared_reads import Reach
 from librarian.core.edges import ALL_SITES, EdgeKind
-from librarian.core.grouping import group
 from librarian.core.holds import Aspect, Read, read_digests
 from librarian.core.python_bindings import ModuleName
 from librarian.core.reaches import candidates, keying, test_subjects
@@ -123,11 +123,11 @@ class Codebase:
         self,
         files: Iterable[File],
     ) -> OrderedMapping[RepoPath, FrozenOrderedSet[File]]:
-        return group(
+        return (
             (source.path, consumer)
             for consumer in files
             for source in self.dependencies_of(consumer)
-        )
+        ) ^ related()
 
     def tests_in(self, file: File) -> Iterator[NamedTest | TestCase]:
         return test_subjects(file, snapshot=self.snapshot)

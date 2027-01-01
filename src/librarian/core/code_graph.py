@@ -12,13 +12,13 @@ from std.collections import (
     grouped,
     tally,
 )
+from std.consumers import related
 from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected, fixed_point
 from librarian.core.codemap import MapFile, MapPackage
 from librarian.core.dependency_graph import Resolution
-from librarian.core.grouping import group
 from librarian.core.measures import NO_COUNTS
 from librarian.core.profiles import CODE, Subject, matches, measure_names
 lazy from librarian.core.codemap import MapData, MapSymbol
@@ -254,11 +254,11 @@ def _graph_links(
 
 
 def _reversed(links: Links) -> Links:
-    return group(
+    return (
         (target, source)
         for source, targets in links.items()
         for target in targets
-    )
+    ) ^ related()
 
 
 def _trimmed(links: Links, _: None = None) -> Links:
@@ -335,7 +335,7 @@ def code_graph(
     )
     linked = _linked(data, places=places, level=level)
     links = FrozenList(_graph_links(linked))
-    found = cycles(group((link.source, link.target) for link in links))
+    found = cycles(((link.source, link.target) for link in links) ^ related())
     cycle_of = FrozenOrderedDict(
         (node, cycle) for cycle, nodes in enumerate(found) for node in nodes
     )

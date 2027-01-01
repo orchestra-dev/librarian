@@ -14,6 +14,7 @@ from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record, replace, stateful
 from std.result import Err, Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -74,7 +75,6 @@ from librarian.core.graph import (
     step,
     test_candidates,
 )
-from librarian.core.grouping import group
 from librarian.core.hermetic import (
     EnvironmentFailed,
     PreparationFailure,
@@ -943,12 +943,13 @@ class _Sources:
             return FrozenOrderedDict()
         sites = self.graph.source_imports(FrozenOrderedSet(targets))
         return FrozenOrderedDict.of(
-            group(
+            (
                 (owner, issue)
                 for site in sites
                 if (issue := targets.get(site.target)) is not None
                 for owner in snapshot.graph.files.executors(site)
             )
+            ^ related()
         )
 
     def tree(self) -> FileTree | InvalidPath:

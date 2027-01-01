@@ -6,10 +6,10 @@ from typing import Final, NewType, TypeIs, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
-from librarian.core.grouping import group
 from librarian.core.imports import (
     Ecosystem,
     ImportUsers,
@@ -219,12 +219,13 @@ def pytest_plugins(
 
 
 def module_distributions(distributions: Iterable[Distribution]) -> Modules:
-    grouped = group(
+    grouped = (
         FrozenList(
             (module, distribution_name(distribution.name))
             for distribution in distributions
             for module in _provided(distribution)
         )
+        ^ related()
     )
     return FrozenOrderedDict.of(grouped)
 
@@ -357,7 +358,7 @@ def _requires(
     pairs = FrozenList(
         found for key in keys if (found := _required_by(key)) is not None
     )
-    return FrozenOrderedDict.of(group(pairs))
+    return FrozenOrderedDict.of(pairs ^ related())
 
 
 def _reach(
@@ -393,12 +394,13 @@ def _lock(
     keys: SettingDigests,
 ) -> _Lock:
     transitive = _transitive(_requires(keys))
-    grouped = group(
+    grouped = (
         FrozenList(
             (KeyPath(parts=FrozenList(key.parts[:depth])), key)
             for key in keys
             for depth in range(min(len(key.parts), ENTRY_DEPTH) + 1)
         )
+        ^ related()
     )
     return _Lock(
         path=path,
@@ -463,12 +465,12 @@ def _used(
     locked = FrozenOrderedDict(
         (position, keys) for position, (_, keys) in enumerate(keyed) if keys
     )
-    positions = group(
+    positions = (
         (symbol, position)
         for position, (users, _) in enumerate(keyed)
         if position in locked
         for symbol in _symbols(users)
-    )
+    ) ^ related()
     merged = FrozenOrderedDict(
         (
             together,

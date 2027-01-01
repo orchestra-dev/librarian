@@ -3,6 +3,7 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import replace
 lazy from std.collections import OrderedMapping
 
@@ -383,9 +384,7 @@ def _defined() -> Snapshot:
     found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
     graph = replace(
         snapshot.graph,
-        defines=FrozenOrderedDict((
-            (repo_path("a.py"), FrozenOrderedSet(found)),
-        )),
+        defines=((repo_path("a.py"), symbol) for symbol in found) ^ related(),
     )
     return replace(snapshot, graph=graph)
 

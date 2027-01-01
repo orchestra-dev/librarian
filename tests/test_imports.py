@@ -1,10 +1,10 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.graph import SymbolImport, file_imports
-from librarian.core.grouping import group
 from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
@@ -115,7 +115,9 @@ def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
         files=files,
         packages=NO_PACKAGES,
     ).files
-    assert group((row.owner, row.target) for row in found) == FrozenOrderedDict((
+    assert (
+        ((row.owner, row.target) for row in found) ^ related()
+    ) == FrozenOrderedDict((
         (
             symbol("web/a.ts::<toplevel>"),
             FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts")),
@@ -140,7 +142,9 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         files=files,
         packages=NO_PACKAGES,
     ).files
-    assert group((row.owner, row.target) for row in found) == FrozenOrderedDict((
+    assert (
+        ((row.owner, row.target) for row in found) ^ related()
+    ) == FrozenOrderedDict((
         (
             symbol("core/src/a/b.rs::<toplevel>"),
             FrozenOrderedSet((
@@ -178,7 +182,9 @@ def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
     ).files
-    assert group((row.owner, row.target) for row in found) == FrozenOrderedDict((
+    assert (
+        ((row.owner, row.target) for row in found) ^ related()
+    ) == FrozenOrderedDict((
         (
             symbol(f"{APP}::<toplevel>"),
             FrozenOrderedSet((
@@ -239,8 +245,8 @@ def test_aliased_module_imports_link_their_module_files() -> None:
         packages=NO_PACKAGES,
     ).files
     imports = file_imports(FrozenList(), imports=reach)
-    assert group(
-        (row.owner, row.target) for row in imports
+    assert (
+        ((row.owner, row.target) for row in imports) ^ related()
     ) == FrozenOrderedDict((
         (
             symbol(f"{path}::<toplevel>"),

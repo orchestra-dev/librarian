@@ -1,10 +1,10 @@
 from typing import Final, final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record
 from tree_sitter import Node
 
-from librarian.core.grouping import group
 from librarian.core.languages import (
     RUST,
     LanguageSpec,
@@ -74,7 +74,7 @@ def references(parsed: ParsedSource) -> Owned:
         for node in parsed.sites.calls
         if (name := callee_name(node, spec=parsed.spec))
     )
-    return FrozenOrderedDict.of(group(pairs))
+    return FrozenOrderedDict.of(pairs ^ related())
 
 
 def _literal(node: Node) -> str | None:
@@ -95,11 +95,11 @@ class NameFacts:
 
 
 def name_facts(parsed: ParsedSource) -> NameFacts:
-    literals = group(
+    literals = (
         (parsed.owners.owner(node), value)
         for node in parsed.sites.literals
         if (value := _literal(node))
-    )
+    ) ^ related()
     readers = FrozenOrderedSet(
         owner
         for node in parsed.sites.identifiers

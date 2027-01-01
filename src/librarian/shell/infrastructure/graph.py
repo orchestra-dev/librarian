@@ -16,6 +16,7 @@ lazy from pathlib import Path
 
 from std.codec import Json, json, validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record, stateful
 from std.result import FailureError, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
@@ -43,7 +44,6 @@ from librarian.core.graph import (
     import_rows,
     name_edges,
 )
-from librarian.core.grouping import group
 from librarian.core.holds import Commit
 from librarian.core.imports import (
     WHOLE_MODULE,
@@ -1042,7 +1042,7 @@ def _literals(db: Connection, *, within: str | None) -> Literals:
         sql="SELECT src, literal FROM graph_literals WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?)) ORDER BY src, literal",
         parameters=(within, within),
     )
-    grouped = group(FrozenList((row.src, row.literal) for row in rows))
+    grouped = FrozenList((row.src, row.literal) for row in rows) ^ related()
     return FrozenOrderedDict.of(grouped)
 
 
@@ -1229,8 +1229,8 @@ def _resolved_rows(db: Connection) -> ImportRows:
         ),
         third_party=FrozenOrderedDict(
             (path, FrozenOrderedDict(found))
-            for path, found in group(
-                FrozenList(row.party for row in parties)
+            for path, found in (
+                FrozenList(row.party for row in parties) ^ related()
             ).items()
         ),
     )
@@ -1281,7 +1281,7 @@ def _environment(
     names = raised(PLUGINS.parse(plugins))
     return Environment(
         listing=FrozenList(listing),
-        modules=FrozenOrderedDict.of(group(packages)),
+        modules=FrozenOrderedDict.of(packages ^ related()),
         plugins=FrozenOrderedSet(names),
     )
 
