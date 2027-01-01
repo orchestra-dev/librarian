@@ -30,6 +30,7 @@ _MODULES: Final = FrozenList[str]((
     "librarian.core.process_inputs",
     "librarian.shell.file_reads",
     "librarian.shell.history_objects",
+    "librarian.shell.infrastructure.index.catalog",
     "librarian.shell.infrastructure.index.commands",
     "librarian.shell.infrastructure.index.inputs",
     "librarian.shell.infrastructure.index.payload",
