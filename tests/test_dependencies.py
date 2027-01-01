@@ -460,7 +460,9 @@ def test_an_indexed_dependency_file_is_an_indexed_source(
         indexer=DependencyIndexer(),
     )
     mounted = FrozenOrderedSet(
-        map(repo_path, ("@deps/std/std/collections.py", "@deps/std/std/base.py"))
+        map(
+            repo_path, ("@deps/std/std/collections.py", "@deps/std/std/base.py")
+        )
     )
     assert mounted <= _snapshot(found).indexed_sources
 
