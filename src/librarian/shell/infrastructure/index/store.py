@@ -3,7 +3,6 @@ from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
 from pathlib import Path, PurePosixPath
-from re import fullmatch
 from sqlite3 import DatabaseError
 from stat import S_ISREG
 from subprocess import CalledProcessError, SubprocessError
@@ -116,18 +115,21 @@ from librarian.shell.index_inputs import (
 )
 from librarian.shell.index_progress import record_stage, report
 from librarian.shell.index_wire import (
-    ANALYSIS,
     SNAPSHOT,
     DependencyIndex,
     EncodedMeta,
     StoredMeta,
     WireSnapshot,
-    analysis_bytes,
     decoded_meta,
     dependency_bytes,
     dependency_manifest,
 )
 from librarian.shell.infrastructure.index.activity import IndexMonitor
+from librarian.shell.infrastructure.index.analyses import (
+    Analysis,
+    AnalysisFiles,
+    Publication,
+)
 from librarian.shell.infrastructure.index.catalog import (
     NOTHING_REPORTED,
     Catalog,
@@ -146,14 +148,7 @@ from librarian.shell.infrastructure.index.commands import (
     staging_for,
 )
 from librarian.shell.infrastructure.index.inputs import stage_dependency
-from librarian.shell.infrastructure.index.payload import (
-    IndexPayload,
-    InvalidAnalysisError,
-    PayloadVersion,
-    open_payload,
-)
 from librarian.shell.infrastructure.index.proofs import (
-    GENERATION,
     CommandStore,
 )
 from librarian.shell.infrastructure.index.snapshots import SnapshotFiles
@@ -161,7 +156,6 @@ from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
     cache_home,
-    ensure_directory,
     ensure_parents,
     read_optional,
     resolved,
@@ -416,22 +410,6 @@ def index_documents(
     )
 
 
-@lru_cache(maxsize=128)
-def _digest(path: Path, _stamp: str) -> Digest | None:
-    data = read_optional(path)
-    return content_digest(data) if data is not None else None
-
-
-def _matches(path: Path, *, digest: Digest | None) -> bool:
-    found = stat_optional(path)
-    return (
-        digest is not None
-        and found is not None
-        and S_ISREG(found.st_mode)
-        and _digest(path, file_stamp(found)) == digest
-    )
-
-
 SNAPSHOTS: Final = "snapshots"
 
 
@@ -453,73 +431,9 @@ class _Snapshots:
 
 @final
 @record
-class _Selected:
-    meta: IndexManifest
-    dependencies: FrozenList[DependencyIndex]
-
-
-@final
-@record
 class Published:
     entry: Reference
     parsed: ParsedInputs = NO_INPUTS
-
-
-@final
-@stateful
-class Analysis:
-    entry: Reference
-    payload: IndexPayload
-    stored: StoredMeta
-    dependencies: FrozenList[DependencyIndex]
-    parsed: ParsedInputs = NO_INPUTS
-
-    @property
-    def data(self) -> bytes:
-        return raised(self.payload.validated() > run)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, Analysis)
-            and self.entry == other.entry
-            and self.stored == other.stored
-            and self.dependencies == other.dependencies
-            and self.parsed == other.parsed
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.entry)
-
-
-@final
-@record
-class _AnalysisRead:
-    path: Path
-    entry: Reference
-    commit: str | None
-    stamp: str
-
-
-@do
-def _analysis(request: _AnalysisRead) -> Steps[_Selected | None, Malformed]:
-    path = request.path
-    entry = request.entry
-    payload = read_optional(path)
-    if payload is None or content_digest(payload) != entry.generation:
-        return None
-    text = yield from Utf8.parse(payload)
-    wire = yield from ANALYSIS.parse(text)
-    if wire.identity != entry.identity:
-        return None
-    revision = wire.meta.revision
-    if revision is not None and revision.context.parser != entry.parser:
-        return None
-    return _Selected(
-        meta=replace(wire.meta, commit=request.commit),
-        dependencies=FrozenList(each.indexed for each in wire.dependencies),
-    )
 
 
 @final
@@ -536,9 +450,10 @@ class AnalysisStore:
         self.monitor: Final = IndexMonitor(
             path=path.with_name(f"{path.name}.claim.json")
         )
-        self._read = lru_cache(maxsize=1)(_analysis)
-        self._verified: PayloadVersion | None = None
         self.snapshots: Final = _Snapshots(self.directory)
+        self.analyses: Final = AnalysisFiles(
+            self.directory, catalog=self.files, snapshots=self.snapshots.files
+        )
 
     def catalog(self) -> Catalog:
         return value(self.files.catalog() > run)
@@ -601,60 +516,14 @@ class AnalysisStore:
         published: Published | None = None,
     ) -> Analysis | None:
         fresh = (
-            published
+            published.parsed
             if published is not None and published.entry == entry
             else None
         )
-        if (
-            not fullmatch(GENERATION, entry.generation)
-            or entry.parser != parser_digest()
-            or (entry.parser is None and fresh is None)
-        ):
-            return None
-        path = self.directory / f"{entry.generation}.json"
-        found = stat_optional(path)
-        if found is None or not S_ISREG(found.st_mode):
-            return None
-        request = _AnalysisRead(
-            path=path, entry=entry, commit=commit, stamp=file_stamp(found)
+        opening = self.analyses.open(
+            entry, commit=commit, parser=parser_digest(), fresh=fresh
         )
-        match self._read(request):
-            case Ok(_Selected() as selected):
-                return self._opened(
-                    request,
-                    selected,
-                    parsed=fresh.parsed if fresh is not None else NO_INPUTS,
-                )
-            case _:
-                return None
-
-    def _opened(
-        self,
-        request: _AnalysisRead,
-        selected: _Selected,
-        *,
-        parsed: ParsedInputs,
-    ) -> Analysis | None:
-        digest = selected.meta.data
-        if digest is None:
-            return None
-        attempt = open_payload(
-            request.path.with_suffix(".scip"),
-            digest=digest,
-            previous=self._verified,
-        )
-        match attempt > run:
-            case Ok(payload) if stored := self.snapshots.stored(selected.meta):
-                self._verified = payload.version
-                return Analysis(
-                    entry=request.entry,
-                    payload=payload,
-                    stored=stored,
-                    dependencies=selected.dependencies,
-                    parsed=parsed,
-                )
-            case _:
-                return None
+        return value(opening > run)
 
     def publish(
         self,
@@ -665,33 +534,22 @@ class AnalysisStore:
         dependencies: OrderedSequence[DependencyIndex],
         parsed: ParsedInputs = NO_INPUTS,
     ) -> Published:
-        if not _matches(staging, digest=meta.data):
-            raise InvalidAnalysisError(staging)
-        ensure_directory(self.directory)
-        encoded = self.snapshots.publish(meta)
-        payload = analysis_bytes(
-            identity, meta=encoded.manifest, dependencies=dependencies
-        )
         parser = (
             meta.revision.context.parser
             if meta.revision is not None
             else parser_digest()
         )
-        entry = Reference(
-            identity=identity, generation=content_digest(payload), parser=parser
+        request = Publication(
+            staging=staging,
+            identity=identity,
+            meta=meta,
+            dependencies=FrozenList(dependencies),
+            parser=parser,
         )
-        target = self.directory / entry.generation
-        raised(renamed(staging, to=target.with_suffix(".scip")) > run)
-        raised(
-            payload
-            >> write(bytes, mode="replace")
-            >> target.with_suffix(".json")
-            > run
-        )
-        self.select(entry, commit=meta.commit)
+        placed = raised(self.analyses.publish(request) > run)
         return Published(
-            entry=entry,
-            parsed=replace(parsed, snapshots=encoded.snapshots),
+            entry=placed.entry,
+            parsed=replace(parsed, snapshots=placed.snapshots),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
