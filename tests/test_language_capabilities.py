@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.capabilities import (
@@ -233,7 +233,9 @@ def test_python_interface_reports_the_analyzer_for_its_resolved_support() -> (
     snapshot = without_names(_snapshot())
     keys = _opened(snapshot)
     unit = _interface(snapshot, APP)
-    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    profiled = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, execution=PROFILE)))
+    )
     assert keys.analysis.language_capability(unit).reuse is ReuseScope.RUN
     assert (
         Limit.RUNNER_INPUTS
@@ -257,7 +259,9 @@ def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() 
 ):
     raw = _snapshot()
     unit = _interface(raw, APP)
-    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    profiled = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, execution=PROFILE)))
+    )
     checks = (profiled,)
     opened = Keys.opened(FakeApplication(snapshot=raw, plan=PLAN))
     assert isinstance(opened, Keys)
@@ -281,8 +285,14 @@ def test_rust_navigation_and_local_inputs_do_not_establish_cargo_resolution() ->
     snapshot = _snapshot()
     unit = _interface(snapshot, RUST)
     report = language_capability(unit, snapshot=snapshot, plan=PLAN)
-    local = replace(
-        unit, check=replace(unit.check, reach=Local(), execution=PROFILE)
+    local = amend(
+        unit,
+        to(
+            Unit,
+            check=amend(
+                unit.check, to(Check, reach=Local(), execution=PROFILE)
+            ),
+        ),
     )
     assert report.reuse is ReuseScope.RUN
     assert Limit.CARGO_CONFIGURATION in report.limits
@@ -301,8 +311,8 @@ def test_missing_index_and_known_empty_links_have_distinct_coverage() -> None:
     snapshot = _snapshot()
     unit = _interface(snapshot, LIB)
     empty = language_capability(unit, snapshot=snapshot, plan=PLAN)
-    new_snapshot = replace(
-        snapshot, pins=replace(snapshot.pins, index=NoIndex())
+    new_snapshot = amend(
+        snapshot, to(Snapshot, pins=replace(snapshot.pins, index=NoIndex()))
     )
     missing = language_capability(
         unit,
@@ -343,9 +353,12 @@ def test_a_stale_index_leaves_only_navigation() -> None:
 def test_incompatible_index_commands_refuse_reuse() -> None:
     original = _snapshot()
     pins = replace(original.pins, index=Indexed.by(("other-indexer",)))
-    snapshot = replace(
+    snapshot = amend(
         original,
-        pins=pins,
+        to(
+            Snapshot,
+            pins=pins,
+        ),
     )
     report = language_capability(
         _interface(snapshot, APP), snapshot=snapshot, plan=PLAN
@@ -370,12 +383,15 @@ def test_a_resolved_cross_language_edge_adds_the_other_analyzer() -> None:
 def _test_unit(snapshot: Snapshot) -> Unit:
     checked = _interface(snapshot, TEST).check
     return Unit(
-        check=replace(
+        check=amend(
             checked,
-            reach=Recorded(),
-            tool=replace(checked.tool, name=ToolName("pytest")),
-            invocation=Invocation(
-                arguments=FrozenList(("pytest", f"{TEST}::test_value"))
+            to(
+                Check,
+                reach=Recorded(),
+                tool=amend(checked.tool, to(Tool, name=ToolName("pytest"))),
+                invocation=Invocation(
+                    arguments=FrozenList(("pytest", f"{TEST}::test_value"))
+                ),
             ),
         ),
         subject=NamedTest(
@@ -392,9 +408,12 @@ def _rust_repinned(snapshot: Snapshot) -> Snapshot:
             for pin in snapshot.pins.indexers
         ),
     )
-    return replace(
+    return amend(
         snapshot,
-        pins=pins,
+        to(
+            Snapshot,
+            pins=pins,
+        ),
     )
 
 
@@ -422,9 +441,12 @@ def _with_cargo_read(snapshot: Snapshot) -> Snapshot:
             (symbol(f"{TEST}::test_value"), FrozenOrderedSet((manifest,))),
         )),
     )
-    return replace(
+    return amend(
         snapshot,
-        declarations=declarations,
+        to(
+            Snapshot,
+            declarations=declarations,
+        ),
     )
 
 
@@ -475,12 +497,15 @@ def test_a_python_check_includes_the_analyzer_behind_transitive_build_products()
         index=Indexed.by(plan.commands),
         indexers=indexer_pins(plan.commands),
     )
-    snapshot = replace(
+    snapshot = amend(
         original,
-        files=files,
-        tree=tree,
-        pins=pins,
-        declarations=replace(NO_DECLARATIONS, products=products),
+        to(
+            Snapshot,
+            files=files,
+            tree=tree,
+            pins=pins,
+            declarations=replace(NO_DECLARATIONS, products=products),
+        ),
     )
     mixed, isolated = _interface(snapshot, APP), _interface(snapshot, ISOLATED)
     before = unit_keys((mixed, isolated), snapshot=snapshot)
@@ -508,18 +533,25 @@ def test_a_long_product_chain_with_a_cycle_keeps_its_source_analyzer() -> None:
             )
             for step in range(depth - 1)
         ),
-        replace(
-            last, inputs=FrozenList((*last.inputs, repo_path("step-0.py")))
+        amend(
+            last,
+            to(
+                Product,
+                inputs=FrozenList((*last.inputs, repo_path("step-0.py"))),
+            ),
         ),
     ))
     declarations = replace(NO_DECLARATIONS, products=products)
     files = original.files | artifacts
     tree = file_tree(FrozenList(files))
-    snapshot = replace(
+    snapshot = amend(
         original,
-        files=files,
-        tree=tree,
-        declarations=declarations,
+        to(
+            Snapshot,
+            files=files,
+            tree=tree,
+            declarations=declarations,
+        ),
     )
     mixed, isolated = _interface(snapshot, APP), _interface(snapshot, ISOLATED)
     before = unit_keys((mixed, isolated), snapshot=snapshot)
@@ -541,10 +573,13 @@ def test_the_key_inputs_use_the_effective_pins_and_resolution_context() -> None:
         SCIP_PYTHON,
     ))
     manifest = repo_path("Cargo.toml")
-    edited = replace(
+    edited = amend(
         snapshot,
-        files=snapshot.files
-        | FrozenOrderedDict(((manifest, written("[workspace]\n")),)),
+        to(
+            Snapshot,
+            files=snapshot.files
+            | FrozenOrderedDict(((manifest, written("[workspace]\n")),)),
+        ),
     )
     assert entry(unit_keys((unit,), snapshot=edited), unit) != entry(
         before.keys, unit
@@ -559,8 +594,12 @@ def test_a_changed_analyzer_input_explains_the_affected_key_in_both_directions()
     isolated = _interface(snapshot, ISOLATED)
     manifest = repo_path("Cargo.toml")
     edit = written("[workspace]\n")
-    after = replace(
-        snapshot, files=snapshot.files | FrozenOrderedDict(((manifest, edit),))
+    after = amend(
+        snapshot,
+        to(
+            Snapshot,
+            files=snapshot.files | FrozenOrderedDict(((manifest, edit),)),
+        ),
     )
     graph = dependency_graph((mixed, isolated), snapshot=snapshot)
     [change] = _opened(snapshot).analysis.compare(
@@ -595,7 +634,7 @@ def test_explanations_show_the_pins_used_for_each_check() -> None:
 def _covered_mutant(snapshot: Snapshot) -> Unit:
     test = _test_unit(snapshot)
     return Unit(
-        check=replace(test.check, reach=Composed(by=test.check)),
+        check=amend(test.check, to(Check, reach=Composed(by=test.check))),
         subject=Mutant(
             symbol=entry(snapshot.graph.by_id, symbol(f"{LIB}::value")),
             mutation=EveryMutation(),
@@ -669,7 +708,7 @@ def test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads() -> None:
         for command in PLAN.commands
     )
     pins = replace(original.pins, index=Indexed.by(commands))
-    snapshot = replace(original, pins=pins)
+    snapshot = amend(original, to(Snapshot, pins=pins))
     unit = _interface(snapshot, APP)
     analysis = ReadAnalysis(snapshot)
     keyed = analysis.key((unit,))
@@ -699,8 +738,9 @@ def test_an_implementation_edit_preserves_only_the_interface_key() -> None:
         read.aspect for read in report.reads if isinstance(read, Read)
     ) == FrozenOrderedSet((Aspect.BODY,))
     assert Limit.RUNNER_INPUTS in report.limits
-    bounded = replace(
-        behavior, check=replace(behavior.check, execution=PROFILE)
+    bounded = amend(
+        behavior,
+        to(Unit, check=amend(behavior.check, to(Check, execution=PROFILE))),
     )
     allowed = language_capability(
         bounded, snapshot=before, plan=PLAN, enforced=(PROFILE,)
@@ -745,7 +785,9 @@ def test_an_enforced_profile_still_requires_the_resolved_language_context() -> (
     keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
     assert isinstance(keys, Keys)
     base = _interface(snapshot, APP)
-    unit = replace(base, check=replace(base.check, execution=PROFILE))
+    unit = amend(
+        base, to(Unit, check=amend(base.check, to(Check, execution=PROFILE)))
+    )
     report = keys.analysis.language_capability(unit, enforced=(PROFILE,))
     assert report.reuse is ReuseScope.RUN
     assert Limit.CARGO_CONFIGURATION in report.limits
@@ -764,17 +806,23 @@ def test_only_the_fully_resolved_check_can_use_its_static_key() -> None:
     keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
     assert isinstance(keys, Keys)
     base = _interface(snapshot, APP)
-    unit = replace(base, check=replace(base.check, execution=PROFILE))
+    unit = amend(
+        base, to(Unit, check=amend(base.check, to(Check, execution=PROFILE)))
+    )
     wanted = (unit,)
     assert keys.unit_keys(
         wanted, enforced=(PROFILE,)
     ) == keys.analysis.static_unit_keys(wanted)
-    session = replace(
-        snapshot, indexed_sources=FrozenOrderedSet((repo_path(APP),))
+    session = amend(
+        snapshot,
+        to(Snapshot, indexed_sources=FrozenOrderedSet((repo_path(APP),))),
     )
-    stale = replace(
+    stale = amend(
         keys,
-        session=session,
+        to(
+            Keys,
+            session=session,
+        ),
     )
     report = stale.analysis.language_capability(unit, enforced=(PROFILE,))
     assert report.unresolved_sources == FrozenOrderedSet((repo_path(LIB),))
@@ -794,9 +842,14 @@ def test_an_unstated_invocation_cannot_authorize_reuse() -> None:
     keys = Keys.opened(FakeApplication(snapshot=snapshot, plan=PLAN))
     assert isinstance(keys, Keys)
     base = _interface(snapshot, LIB)
-    unit = replace(
+    unit = amend(
         base,
-        check=replace(base.check, execution=PROFILE, invocation=Unstated()),
+        to(
+            Unit,
+            check=amend(
+                base.check, to(Check, execution=PROFILE, invocation=Unstated())
+            ),
+        ),
     )
     blocked = entry(keys.unit_keys((unit,), enforced=(PROFILE,)), unit)
     assert isinstance(blocked, AlwaysRuns)
@@ -805,15 +858,21 @@ def test_an_unstated_invocation_cannot_authorize_reuse() -> None:
 
 def _cargo(snapshot: Snapshot) -> Unit:
     unit = _interface(snapshot, RUST)
-    check = replace(
+    check = amend(
         unit.check,
-        tool=replace(unit.check.tool, name=ToolName("cargo")),
-        invocation=CARGO_TEST,
-        reach=Local(),
+        to(
+            Check,
+            tool=amend(unit.check.tool, to(Tool, name=ToolName("cargo"))),
+            invocation=CARGO_TEST,
+            reach=Local(),
+        ),
     )
-    return replace(
+    return amend(
         unit,
-        check=check,
+        to(
+            Unit,
+            check=check,
+        ),
     )
 
 
@@ -836,13 +895,16 @@ def test_rust_scip_links_are_available_as_navigation_without_cargo_evidence() ->
         kind=EdgeKind.CALL,
         path=rust.path,
     )
-    graph = replace(
+    graph = amend(
         snapshot.graph,
-        uses=FrozenOrderedDict(((rust, FrozenOrderedSet((edge,))),)),
+        to(
+            Graph,
+            uses=FrozenOrderedDict(((rust, FrozenOrderedSet((edge,))),)),
+        ),
     )
     report = language_capability(
         _interface(snapshot, RUST),
-        snapshot=replace(snapshot, graph=graph),
+        snapshot=amend(snapshot, to(Snapshot, graph=graph)),
         plan=PLAN,
     )
     source = _source(report, RUST)
@@ -905,7 +967,9 @@ def test_matching_cargo_build_evidence_keeps_build_inputs_unbounded() -> None:
     unit = _cargo(snapshot)
     built = _discount_index()
     cargo = _discount_build(snapshot)
-    profiled = replace(unit, check=replace(unit.check, execution=PROFILE))
+    profiled = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, execution=PROFILE)))
+    )
     keys = _opened(snapshot)
     report = keys.analysis.language_capability(
         profiled, built=built, cargo=cargo, enforced=(PROFILE,)
@@ -920,15 +984,21 @@ def test_cargo_build_evidence_is_specific_to_the_check_and_graph() -> None:
     unit = _cargo(snapshot)
     built = _discount_index()
     cargo = _discount_build(snapshot)
-    check = replace(
+    check = amend(
         unit.check,
-        invocation=Invocation(
-            arguments=FrozenList(("cargo", "test", "--no-default-features"))
+        to(
+            Check,
+            invocation=Invocation(
+                arguments=FrozenList(("cargo", "test", "--no-default-features"))
+            ),
         ),
     )
-    default = replace(
+    default = amend(
         unit,
-        check=check,
+        to(
+            Unit,
+            check=check,
+        ),
     )
     wrong_invocation = language_capability(
         default,
@@ -939,10 +1009,15 @@ def test_cargo_build_evidence_is_specific_to_the_check_and_graph() -> None:
     assert wrong_invocation.build.cargo is None
     assert Limit.CARGO_CONFIGURATION in wrong_invocation.limits
 
-    edited = replace(
+    edited = amend(
         snapshot,
-        files=snapshot.files
-        | FrozenOrderedDict(((repo_path("src/macro-data.txt"), written("2")),)),
+        to(
+            Snapshot,
+            files=snapshot.files
+            | FrozenOrderedDict((
+                (repo_path("src/macro-data.txt"), written("2")),
+            )),
+        ),
     )
     stale = language_capability(
         unit,
@@ -959,8 +1034,12 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
     unit = _cargo(snapshot)
     built = _discount_index()
     cargo = _discount_build(snapshot)
-    alternate = replace(
-        cargo, analyzer=Invocation(arguments=FrozenList(("other-indexer",)))
+    alternate = amend(
+        cargo,
+        to(
+            CargoBuild,
+            analyzer=Invocation(arguments=FrozenList(("other-indexer",))),
+        ),
     )
     wrong_analyzer = language_capability(
         unit,
@@ -971,9 +1050,12 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
     assert wrong_analyzer.build.cargo is None
     assert Limit.RUST_TOOLCHAIN_VERSION in wrong_analyzer.limits
 
-    new_cargo = replace(
+    new_cargo = amend(
         cargo,
-        index_digest=content_digest(b"SCIP index without discount"),
+        to(
+            CargoBuild,
+            index_digest=content_digest(b"SCIP index without discount"),
+        ),
     )
     changed_index = language_capability(
         unit,
@@ -991,7 +1073,7 @@ def test_cargo_build_evidence_matches_the_analyzer_and_index() -> None:
         plan=PLAN,
         evidence=BuildEvidence(
             index=replace(built, data=None),
-            cargo=replace(cargo, index_digest=None),
+            cargo=amend(cargo, to(CargoBuild, index_digest=None)),
         ),
     )
     assert absent_index.build.cargo is None

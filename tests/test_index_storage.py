@@ -11,7 +11,7 @@ lazy from collections.abc import Generator
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited
-from std.record import record, replace
+from std.record import amend, record, replace, to
 from std.result import raised
 lazy from std.collections import OrderedSequence
 
@@ -221,7 +221,9 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     tmp_path: Path,
 ) -> None:
     database = tmp_path / "documents.db"
-    files = replace(index_builds.files(tmp_path), documents_db=database)
+    files = amend(
+        index_builds.files(tmp_path), to(IndexFiles, documents_db=database)
+    )
     graph = GraphStore.open(tmp_path / "graph.db")
     _ = index_builds.publish(files, ONE + TWO)
     first = files.view()
@@ -242,7 +244,8 @@ def test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads(
     added = call("decode", field_bytes(1, b"added.py"))
     assert log.calls == FrozenList((added,))
     assert (
-        edited.contents() == replace(files, documents_db=None).view().contents()
+        edited.contents()
+        == amend(files, to(IndexFiles, documents_db=None)).view().contents()
     )
     assert log.calls == FrozenList((added, call("decode", skipped)))
 
@@ -320,7 +323,7 @@ def test_an_open_view_survives_reselection_and_eviction(tmp_path: Path) -> None:
             root,
             files=files,
             indexer=indexer,
-            chosen=replace(SHOP, project=f"shop-{number}"),
+            chosen=amend(SHOP, to(IndexPlan, project=f"shop-{number}")),
         )
     assert not first.exists()
     assert not first.with_suffix(".json").exists()
@@ -540,7 +543,7 @@ def _rust_probe(root: Path) -> Invocation:
         output="CAPTURE",
     )
     settings = FrozenOrderedDict((("RUSTUP_AUTO_INSTALL", "0"),))
-    return replace(query, environment=IN_VENV | settings)
+    return amend(query, to(Invocation, environment=IN_VENV | settings))
 
 
 @pytest.mark.parametrize(
@@ -568,7 +571,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
         )
         return process.checked_output(stopped)
 
-    indexer = replace(_indexer(tmp_path), start=unavailable)
+    indexer = amend(_indexer(tmp_path), to(ProcessIndexer, start=unavailable))
     files = index_builds.files(tmp_path)
     view = files.build(
         root,
@@ -831,8 +834,9 @@ def test_search_path_changes_rebuild_even_without_mounted_dependencies(
 ) -> None:
     files = index_builds.files(tmp_path)
     root = index_builds.project(tmp_path)
-    chosen = replace(
-        index_builds.plan("index --output {output}"), environment="environment"
+    chosen = amend(
+        index_builds.plan("index --output {output}"),
+        to(IndexPlan, environment="environment"),
     )
     for directory, data in (("first", ONE), ("second", TWO)):
         environment = PythonEnvironment(
@@ -934,7 +938,7 @@ def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
     chosen = detected(
         FrozenList(("a.py", "app.ts", "src/lib.rs")), project="app"
     )
-    inputs = replace(chosen, setup=FrozenList())
+    inputs = amend(chosen, to(IndexPlan, setup=FrozenList()))
 
     def stop_after_python(process: Process) -> str:
         if "index" in process.arguments and "--cwd" in process.arguments:
@@ -949,7 +953,9 @@ def test_a_mixed_build_reports_which_indexer_exited(tmp_path: Path) -> None:
         )
         return process.checked_output(exited)
 
-    runner = replace(_indexer(tmp_path), start=stop_after_python)
+    runner = amend(
+        _indexer(tmp_path), to(ProcessIndexer, start=stop_after_python)
+    )
     files = index_builds.files(tmp_path)
     view = files.build(
         root,
@@ -1035,11 +1041,14 @@ def test_a_cold_claim_waits_only_for_the_shared_rust_invocation(
                 flock(other, LOCK_UN)
 
         descriptor = other.fileno()
-        runner = replace(
+        runner = amend(
             _indexer(tmp_path),
-            policy=IndexPolicy.CLAIM,
-            claim_lock=lock,
-            start=partial(_started_rust, reader=reader, other=descriptor),
+            to(
+                ProcessIndexer,
+                policy=IndexPolicy.CLAIM,
+                claim_lock=lock,
+                start=partial(_started_rust, reader=reader, other=descriptor),
+            ),
         )
         with observing(IndexProgress(send=progress, check=_continue)):
             view = files.build(
@@ -1064,7 +1073,9 @@ def test_an_unwritable_status_file_cannot_break_an_index_build(
 ) -> None:
     files = index_builds.files(tmp_path)
     files.store.monitor.path.mkdir()
-    runner = replace(_indexer(tmp_path), policy=IndexPolicy.CLAIM)
+    runner = amend(
+        _indexer(tmp_path), to(ProcessIndexer, policy=IndexPolicy.CLAIM)
+    )
     view = files.build(
         index_builds.project(tmp_path),
         plan=index_builds.plan(),
@@ -1082,8 +1093,9 @@ def test_a_cancelled_waiter_cannot_run_or_record_an_index_failure(
 ) -> None:
     files = index_builds.files(tmp_path)
     lock = tmp_path / "compiler.lock"
-    runner = replace(
-        _indexer(tmp_path), policy=IndexPolicy.CLAIM, claim_lock=lock
+    runner = amend(
+        _indexer(tmp_path),
+        to(ProcessIndexer, policy=IndexPolicy.CLAIM, claim_lock=lock),
     )
     with lock.open("ab") as other:
         flock(other, LOCK_EX)
@@ -1181,7 +1193,10 @@ def test_an_incomplete_project_cannot_inherit_a_previous_runtime_proof(
         installs=tmp_path / "tools",
         venv=tmp_path / "venv",
     )
-    reused = replace(indexer, policy=IndexPolicy.LOCAL, projection=previously)
+    reused = amend(
+        indexer,
+        to(ProcessIndexer, policy=IndexPolicy.LOCAL, projection=previously),
+    )
     (previously.root / "extra.json").touch()
     current = reused.scoped(
         previously.root, plan=plan, taken=taken, environment=NO_ENVIRONMENT
@@ -1238,7 +1253,13 @@ def _queued_worker(
             observed.add("scip", (process.cwd / LIB).read_text())
         return _rust_output(process, data=data)
 
-    return replace(worker, indexer=replace(worker.indexer, start=start))
+    return amend(
+        worker,
+        to(
+            Librarian,
+            indexer=amend(worker.indexer, to(ProcessIndexer, start=start)),
+        ),
+    )
 
 
 TARGET: Final = symbol("lib.rs::run")
@@ -1500,7 +1521,9 @@ def _partial_rust(tmp_path: Path, *, file_name: str) -> Librarian:
     assert denied.error
     assert str(spare) in denied.error
     assert not worker.held(AGENT_A)
-    return replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    return amend(
+        worker, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    )
 
 
 @pytest.mark.parametrize("file_name", FrozenList((LIB, "orphan.rs")))
@@ -1577,7 +1600,9 @@ def test_rust_macro_targets_protect_aliases_without_certifying_expansion(
     denied = claim(worker, "a", Aspect.SIGNATURE, name)
     assert denied.error
     assert "generated" in denied.error
-    server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    server = amend(
+        worker, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    )
     hold = claim(server, "a", Aspect.SIGNATURE, name)
     assert hold.granted
     assert hold.warning
@@ -1605,7 +1630,9 @@ def test_a_rust_diagnostic_preserves_positive_alias_conflicts(
         QUEUED + "pub fn spare() -> usize { call() }\nuse run as call;\n",
     )
     assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
-    server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    server = amend(
+        worker, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    )
     held = claim(server, "a", Aspect.SIGNATURE, TARGET)
     assert held.warning
     assert held.granted
@@ -1646,7 +1673,9 @@ def test_a_rust_alias_with_two_targets_protects_both_signatures(
     worker = _ambiguous_rust_alias(tmp_path)
     check = symbol("caller.rs::check")
     assert claim(worker, "a", Aspect.BODY, check).error
-    server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    server = amend(
+        worker, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
+    )
     for target in (TARGET, symbol("other.rs::run")):
         held = claim(server, "a", Aspect.SIGNATURE, target)
         assert held.granted
@@ -1836,10 +1865,17 @@ def _rust_build(
 ) -> IndexView:
     _ = (root / MAIN).write_bytes(edit)
     _ = (root / LIB).write_bytes(b"pub fn run() {}")
-    runner = replace(
-        _indexer(root), start=partial(_rust_output, data=data), policy=policy
+    runner = amend(
+        _indexer(root),
+        to(
+            ProcessIndexer,
+            start=partial(_rust_output, data=data),
+            policy=policy,
+        ),
     )
-    files = replace(index_builds.files(root), claim_sources=shared)
+    files = amend(
+        index_builds.files(root), to(IndexFiles, claim_sources=shared)
+    )
     view = files.build(
         root,
         plan=index_builds.plan(RUST_SCIP),

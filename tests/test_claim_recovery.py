@@ -6,7 +6,7 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
 )
-from std.record import replace
+from std.record import amend, replace, to
 
 from librarian.core.agents import AgentName
 from librarian.core.holds import Aspect
@@ -84,14 +84,16 @@ def _checkout(root: Path) -> Librarian:
     write_file(root, "src/lib.rs", CONTENT)
     stage(root)
     commit(root, "sample")
-    return replace(
-        program.librarian_at(root), indexers=Detect(), indexer=BROKEN
+    return amend(
+        program.librarian_at(root),
+        to(Librarian, indexers=Detect(), indexer=BROKEN),
     )
 
 
 def _prepared(root: Path) -> PreparedGraph:
-    worker = replace(
-        program.librarian_at(root), indexers=Detect(), indexer=RECORDED
+    worker = amend(
+        program.librarian_at(root),
+        to(Librarian, indexers=Detect(), indexer=RECORDED),
     )
     existing = worker.held(AGENT_A)
     result = worker.prepare_claim_graph()
@@ -338,7 +340,7 @@ def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
         assert request == Analysis(
             root=tmp_path, trigger=IndexTrigger.RETRY_FAILED
         )
-        working = replace(initial, indexer=RECORDED)
+        working = amend(initial, to(Librarian, indexer=RECORDED))
         result = working.prepare_claim_graph(IndexTrigger.RETRY_FAILED)
         assert isinstance(result, PreparedGraph)
         return result
@@ -351,14 +353,16 @@ def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
 def test_a_recovered_index_ends_source_only_claims(repo: Path) -> None:
     launcher = program.InProcessLaunch(indexer=BROKEN, commands=INDEX)
     found = launcher.wired(program.librarian_at(repo))
-    server = replace(found, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    server = amend(
+        found, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    )
     first = claim(server, "a", Aspect.BODY, TOTAL)
     assert first.ok
     assert first.warning
     assert claim(server, "b", Aspect.SIGNATURE, TOTAL).conflicts
     assert server.release(AGENT_A) == 1
     data = index(doc(P))
-    working = replace(server, indexer=RecordedIndex(data=data))
+    working = amend(server, to(Librarian, indexer=RecordedIndex(data=data)))
     assert isinstance(working.retry_index(), IndexPlan)
     granted = claim(working, "b", Aspect.BODY, TOTAL)
     assert granted.ok
@@ -374,7 +378,9 @@ def test_a_failed_rebuild_cannot_replace_a_prior_index_with_names(
     found = _checkout(tmp_path)
     _ = _prepared(tmp_path)
     write_file(tmp_path, "src/lib.rs", CONTENT.replace("1", "2"))
-    server = replace(found, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    server = amend(
+        found, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    )
     result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.error
     assert not result.granted
@@ -420,7 +426,9 @@ def test_a_bad_installation_cannot_authorize_source_only_claims(
     assert isinstance(found.prepare_claim_graph(), IndexFailure)
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     (info / "RECORD").unlink()
-    server = replace(found, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    server = amend(
+        found, to(Librarian, claim_policy=ClaimPolicy.WARN_ON_FIRST_FAILURE)
+    )
     result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.error == "could not validate the installed package metadata"
     assert not found.held(AGENT_A)
@@ -436,7 +444,7 @@ def test_a_claim_can_retry_a_failed_index_on_the_same_checkout(
     assert not claim(first, "a", Aspect.BODY, TOTAL).ok
     assert not first.held(AGENT_A)
     data = index(doc(P))
-    working = replace(first, indexer=RecordedIndex(data=data))
+    working = amend(first, to(Librarian, indexer=RecordedIndex(data=data)))
     assert not claim(working, "a", Aspect.BODY, TOTAL).ok
     recovered = working.retry_index()
     assert isinstance(recovered, IndexPlan)
@@ -466,7 +474,7 @@ def test_a_queued_retry_observes_a_concurrent_failure_without_rebuilding(
         assert first.retry_index() == failed
 
     tree = FakeTree(root=PurePosixPath(repo), on_indexing=retry)
-    waiting = replace(queued, tree=tree)
+    waiting = amend(queued, to(Librarian, tree=tree))
     assert waiting.retry_index() == failed
     assert not tree.preparations.calls
     assert claim(queued, "a", Aspect.BODY, TOTAL).error == str(failed)
@@ -487,7 +495,7 @@ def test_a_background_build_prepares_the_claim_index_once_without_a_hold(
     )
     tree = FakeTree(root=PurePosixPath(repo))
     opened = launcher.wired(program.librarian_at(repo))
-    found = replace(opened, tree=tree)
+    found = amend(opened, to(Librarian, tree=tree))
     prepared = found.build_index(policy=IndexPolicy.CLAIM)
     assert isinstance(prepared, IndexPlan)
     assert not found.held(AGENT_A)
@@ -512,7 +520,7 @@ def test_a_queued_build_validates_the_published_index_before_copying(
             _ = (repo / P).write_bytes(edit)
 
     tree = FakeTree(root=PurePosixPath(repo), on_indexing=publish)
-    waiting = replace(queued, tree=tree)
+    waiting = amend(queued, to(Librarian, tree=tree))
     assert _planned(waiting).commands == INDEX
     assert tree.preparations.calls == (
         (call("prepare", IndexPolicy.BUILD_IF_NEEDED),)

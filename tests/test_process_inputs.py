@@ -7,7 +7,7 @@ lazy from collections.abc import Iterator
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 from std.result import Err, raised
 from std.runtime import run
 
@@ -125,7 +125,9 @@ def test_an_omitted_directory_is_absent_from_both_views(
 ) -> None:
     packages = process.readonly.get(DEPENDENCIES)
     assert isinstance(packages, InputTree)
-    selection = replace(packages, omit_directories=FrozenOrderedSet(("cache",)))
+    selection = amend(
+        packages, to(InputTree, omit_directories=FrozenOrderedSet(("cache",)))
+    )
     before = raised(input_snapshot(selection))
     assert before is not None
     assert PurePosixPath("first") in before.directories
@@ -135,7 +137,7 @@ def test_an_omitted_directory_is_absent_from_both_views(
     assert raised(input_snapshot(selection)) == before
     assert raised(input_snapshot(packages)) != before
     mounts = process.readonly | FrozenOrderedDict(((DEPENDENCIES, selection),))
-    chosen = replace(process, readonly=mounts)
+    chosen = amend(process, to(ProcessInputs, readonly=mounts))
     staged = raised(process_inputs(chosen, folder=tmp_path / "private") > run)
     assert staged is not None
     assert staged.evidence == evidence(chosen)
@@ -145,7 +147,9 @@ def test_an_omitted_directory_is_absent_from_both_views(
 def test_omissions_never_hide_files_or_links(process: ProcessInputs) -> None:
     packages = process.readonly.get(DEPENDENCIES)
     assert isinstance(packages, InputTree)
-    selection = replace(packages, omit_directories=FrozenOrderedSet(("cache",)))
+    selection = amend(
+        packages, to(InputTree, omit_directories=FrozenOrderedSet(("cache",)))
+    )
     before = raised(input_snapshot(selection))
     assert before is not None
     cache = packages.root / "second/cache"
@@ -244,7 +248,9 @@ def test_the_program_can_locate_its_own_library_without_a_process_filesystem(
     process: ProcessInputs,
 ) -> None:
     hidden = evidence(process)
-    visible = replace(process, executable_path=ExecutablePath.DECLARED)
+    visible = amend(
+        process, to(ProcessInputs, executable_path=ExecutablePath.DECLARED)
+    )
     prepared = process_inputs(visible, folder=tmp_path / "private")
     snapshot = raised(prepared > run)
     assert snapshot is not None
@@ -284,8 +290,12 @@ def test_a_group_shares_the_tool_but_keeps_distinct_selections_private(
     process: ProcessInputs,
 ) -> None:
     root = InputTree(root=tmp_path)
-    empty = replace(
-        process, readonly=process.readonly | FrozenOrderedDict(((WORK, root),))
+    empty = amend(
+        process,
+        to(
+            ProcessInputs,
+            readonly=process.readonly | FrozenOrderedDict(((WORK, root),)),
+        ),
     )
     commands = FrozenOrderedDict[str, ProcessInputs]((
         ("scan", process),
@@ -325,7 +335,9 @@ def test_no_process_in_a_group_can_see_an_invalid_mount(
     tmp_path: Path,
     process: ProcessInputs,
 ) -> None:
-    outside = replace(process, directory=PurePosixPath("/../escape"))
+    outside = amend(
+        process, to(ProcessInputs, directory=PurePosixPath("/../escape"))
+    )
     commands = FrozenOrderedDict[str, ProcessInputs]((
         ("good", process),
         ("bad", outside),
@@ -352,7 +364,11 @@ def test_special_files_and_dangling_links_prevent_a_proof(
     )
     mounts = process.readonly | FrozenOrderedDict(((DEPENDENCIES, duplicate),))
     assert (
-        raised(process_inputs(replace(process, readonly=mounts)) > run) is None
+        raised(
+            process_inputs(amend(process, to(ProcessInputs, readonly=mounts)))
+            > run
+        )
+        is None
     )
 
 
@@ -396,10 +412,16 @@ def test_absence_directory_membership_and_search_order_are_inputs(
     shadow.unlink()
     assert evidence(process) == before
     arguments = FrozenList(("-I", "second", "-I", "first", str(SUBJECT)))
-    assert evidence(replace(process, arguments=arguments)) != before
+    assert (
+        evidence(amend(process, to(ProcessInputs, arguments=arguments)))
+        != before
+    )
     env = FrozenOrderedDict((("HOME", "/work"),))
     assert evidence(replace(process, environment=env)) != before
-    assert evidence(replace(process, directory=DEPENDENCIES)) != before
+    assert (
+        evidence(amend(process, to(ProcessInputs, directory=DEPENDENCIES)))
+        != before
+    )
 
 
 def invalid(process: ProcessInputs, *, root: Path) -> Iterator[ProcessInputs]:
@@ -408,9 +430,12 @@ def invalid(process: ProcessInputs, *, root: Path) -> Iterator[ProcessInputs]:
             (PurePosixPath(path), blob_id(SOURCE)),
         ))
         tree = InputTree(root=root, files=selection)
-        yield replace(
+        yield amend(
             process,
-            readonly=process.readonly | FrozenOrderedDict(((WORK, tree),)),
+            to(
+                ProcessInputs,
+                readonly=process.readonly | FrozenOrderedDict(((WORK, tree),)),
+            ),
         )
     for destination in (
         "/work/overlay",
@@ -422,9 +447,11 @@ def invalid(process: ProcessInputs, *, root: Path) -> Iterator[ProcessInputs]:
         item = FrozenOrderedDict((
             (PurePosixPath(destination), root / "check"),
         ))
-        yield replace(process, readonly=process.readonly | item)
-    yield replace(process, directory=WORK / "missing")
-    yield replace(process, program=WORK / SUBJECT)
+        yield amend(
+            process, to(ProcessInputs, readonly=process.readonly | item)
+        )
+    yield amend(process, to(ProcessInputs, directory=WORK / "missing"))
+    yield amend(process, to(ProcessInputs, program=WORK / SUBJECT))
 
 
 def test_unknown_inputs_do_not_get_partial_proofs(
@@ -454,7 +481,9 @@ def test_only_a_complete_ordered_group_binds_in_this_worktree(
     store = process_store(tmp_path, check=CHECK)
     assert store is not None
     first = evidence(process)
-    items = replace(process, arguments=FrozenList(("--items",)))
+    items = amend(
+        process, to(ProcessInputs, arguments=FrozenList(("--items",)))
+    )
     second = evidence(items)
     both = FrozenList((first, second))
     assert store.confirmed(both) is None
@@ -554,7 +583,7 @@ def test_reordering_changes_the_receipt_but_keeps_clean_calls(
     assert calls.remaining(previous).get(SUBJECT) == FrozenOrderedSet()
     files = FrozenList(calls.arguments.items())
     reordered = FrozenOrderedDict(reversed(files))
-    moved = replace(calls, arguments=reordered)
+    moved = amend(calls, to(FileCalls, arguments=reordered))
     assert store.confirmed(FrozenList((native, moved))) is None
     assert moved.remaining(previous).get(SUBJECT) == FrozenOrderedSet()
 
@@ -572,13 +601,13 @@ def test_file_bytes_and_the_program_are_independent_inputs(
     previous = prior_evaluations(tmp_path, check=CHECK)
     for path in calls.arguments:
         edits = FrozenOrderedDict(((path, content_digest(b"changed")),))
-        after = replace(calls, arguments=calls.arguments | edits)
+        after = amend(calls, to(FileCalls, arguments=calls.arguments | edits))
         assert store.confirmed(FrozenList((after,))) is None
         remaining = after.remaining(previous)
         assert remaining.get(path) == FrozenOrderedSet(calls.operations)
         if path != SUBJECT:
             assert remaining.get(SUBJECT) == FrozenOrderedSet()
-    tool = replace(calls, context=content_digest(b"other engine"))
+    tool = amend(calls, to(FileCalls, context=content_digest(b"other engine")))
     assert all(tool.remaining(previous).values())
     assert store.confirmed(FrozenList((tool,))) is None
 
@@ -596,7 +625,7 @@ def test_only_changed_operations_remain_on_a_previously_clean_file(
     calls = evaluated.calls
     for name in ("first", "extra"):
         edits = FrozenOrderedDict(((name, content_digest(b"changed")),))
-        after = replace(calls, operations=calls.operations | edits)
+        after = amend(calls, to(FileCalls, operations=calls.operations | edits))
         assert store.confirmed(FrozenList((after,))) is None
         remaining = after.remaining(previous)
         for path, outcome in evaluated.outcomes.items():
@@ -617,10 +646,12 @@ def test_conflicting_or_partial_proofs_cannot_justify_a_subset(
 ) -> None:
     calls = evaluated.calls
     states = FrozenOrderedDict(((SUBJECT, CallOutcome.FINDINGS),))
-    conflict = replace(evaluated, outcomes=evaluated.outcomes | states)
-    missing = replace(evaluated, outcomes=states)
-    empty = replace(calls, operations=FrozenOrderedDict())
-    assert not replace(evaluated, calls=empty).covered()
+    conflict = amend(
+        evaluated, to(Evaluated, outcomes=evaluated.outcomes | states)
+    )
+    missing = amend(evaluated, to(Evaluated, outcomes=states))
+    empty = amend(calls, to(FileCalls, operations=FrozenOrderedDict()))
+    assert not amend(evaluated, to(Evaluated, calls=empty)).covered()
     for previous in ((evaluated, conflict), (missing,), ()):
         remaining = calls.remaining(FrozenList(previous))
         assert all(
@@ -637,8 +668,10 @@ def test_missing_or_conflicting_outcomes_invalidate_the_entire_group(
     store = process_store(tmp_path, check=CHECK)
     assert store is not None
     changed = FrozenOrderedDict(((SUBJECT, CallOutcome.FINDINGS),))
-    conflict = replace(evaluated, outcomes=evaluated.outcomes | changed)
-    missing = replace(evaluated, outcomes=changed)
+    conflict = amend(
+        evaluated, to(Evaluated, outcomes=evaluated.outcomes | changed)
+    )
+    missing = amend(evaluated, to(Evaluated, outcomes=changed))
     complete = FrozenList((evaluated,))
     for extra in (missing, conflict, None):
         combined = FrozenList((evaluated, extra))
@@ -721,7 +754,7 @@ def test_a_process_or_unsuccessful_result_cannot_authorize_reuse(
     store = process_store(tmp_path, check=CHECK)
     assert store is not None
     for outcome in (CallOutcome.FINDINGS, CallOutcome.INCOMPLETE):
-        failed = replace(clean, outcome=outcome)
+        failed = amend(clean, to(ExternalResult, outcome=outcome))
         rejected = FrozenList((failed,))
         assert raised(store.save(rejected)) is None
         assert store.external() is None
