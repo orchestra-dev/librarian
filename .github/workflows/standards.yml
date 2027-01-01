@@ -2,12 +2,26 @@ name: Standards
 
 on:
   merge_group:
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
+  retain:
+    if: github.event_name == 'push' && vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    uses: ./.github/workflows/outcome-retention.yml
+
   verify:
     name: gate / verdict
+    needs: retain
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'merge_group' || vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -16,9 +30,13 @@ jobs:
     env:
       GIT_TERMINAL_PROMPT: "0"
     steps:
+      - name: Require the trusted import before verifying main
+        if: github.event_name == 'push' && needs.retain.result != 'success'
+        run: exit 2
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && '6' || '2' }}
           persist-credentials: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -43,7 +61,43 @@ jobs:
 
       - run: uv sync --frozen
 
+      - name: Restore the pinned tools that main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: librarian-tools-ubuntu-24.04-${{ hashFiles('.standards/checks.toml') }}
+          path: |
+            ${{ runner.temp }}/standards-tools
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes/nightly-*
+            ~/.cache/go-build
+            ~/go/pkg/mod
+
+      - name: Restore the indexers and dependency indexes that main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: librarian-indexes-ubuntu-24.04-${{ hashFiles('uv.lock', '.standards/uv.lock', '.standards/.python-version', '.standards/packages/typescript/src/standards_typescript/config/tools/package.json') }}
+          path: |
+            ~/.cache/librarian/indexers
+            ~/.cache/librarian/deps
+
+      - id: outcomes
+        name: Resolve pull requests whose outcomes apply
+        if: vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --frozen -q --all-packages --project .standards/checks python -I
+          -m checks.runtime.merge_group_outcomes
+
+      - name: Require resolved merge queue outcomes
+        if: >-
+          github.event_name == 'merge_group' &&
+          vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' &&
+          !startsWith(steps.outcomes.outputs.scope, 'merge/')
+        run: exit 2
+
       - name: Install tools for the merge queue
+        if: github.event_name == 'merge_group'
         env:
           GOBIN: ${{ runner.temp }}/standards-tools
         run: |
@@ -51,6 +105,26 @@ jobs:
           echo "$RUNNER_TEMP/standards-tools" >> "$GITHUB_PATH"
 
       - name: Verify the merge group and run checks missing evidence
+        if: github.event_name == 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: ${{ steps.outcomes.outputs.scope }}
+          STANDARDS_QUEUE_EVIDENCE: ${{ vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled' && runner.temp || '' }}
         run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify --reuse-proof
+
+      - name: Save queue passes for the trusted main workflow
+        if: github.event_name == 'merge_group' && vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: ${{ runner.temp }}/queue-*.json
+          if-no-files-found: error
+          archive: false
+          retention-days: 7
+
+      - name: Verify the main push
+        if: github.event_name == 'push'
+        env:
+          STANDARDS_VERIFIED_RECEIPT: ${{ needs.retain.outputs.receipt }}
+          GH_TOKEN: ${{ github.token }}
+          LIBRARIAN_OUTCOME_SCOPE: main
+        run: uv run --frozen -q --all-packages --project .standards/checks python -I -m checks verify

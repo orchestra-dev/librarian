@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Final, Literal, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.files import read, write
 from std.record import record
 from std.result import Err, raised
@@ -17,7 +17,7 @@ class InventoryDocument:
     inventory: RunnerInventory
 
 
-DOCUMENT: Final = Json(InventoryDocument, preserve_type=False)
+DOCUMENT: Final = Json(InventoryDocument, tags=Tags.OMITTED)
 
 
 def read_inventory(path: Path) -> RunnerInventory | InventoryStatus:

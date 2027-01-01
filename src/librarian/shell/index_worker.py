@@ -6,7 +6,7 @@ lazy from asyncio import Task
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.command import CommandFailed
 from std.record import field, stateful
 from std.result import Err, Ok, catching, raised
@@ -28,7 +28,7 @@ from librarian.shell.infrastructure.shared.files import reserve, writer_active
 type Preparation = PreparedGraph | EnvironmentFailed | IndexFailure
 type Reply = Preparation | IndexPending | str | None
 type Message = Reply | PreparationReleased
-MESSAGES: Final = Json(Message, preserve_type=False)
+MESSAGES: Final = Json(Message, tags=Tags.OMITTED)
 INCOMPLETE: Final = IndexFailure(stage=IndexStage.WORKER)
 STARTING: Final = "Starting this worktree's compiler graph preparation"
 WAITING: Final = "Waiting to prepare the next Rust index in this repository"

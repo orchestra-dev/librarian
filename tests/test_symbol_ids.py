@@ -3,7 +3,7 @@ lazy from collections.abc import Iterable
 
 import pytest
 from hypothesis import example, given, strategies
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList
 from std.result import Ok, raised
 
@@ -42,7 +42,7 @@ NAMES: Final = strategies.text(
     _ONE_OF,
     min_size=1,
 )
-IDS: Final = Json(WireId, preserve_type=False)
+IDS: Final = Json(WireId, tags=Tags.OMITTED)
 
 
 def _id(segments: Iterable[str], names: Iterable[str]) -> SymbolId:

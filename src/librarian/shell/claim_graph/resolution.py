@@ -2,7 +2,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 lazy from pathlib import Path
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record, replace, stateful
 from std.result import FailureError, Ok, catching
@@ -31,7 +31,7 @@ class _Inputs:
     documents: FrozenList[tuple[str, Digest]]
 
 
-_INPUTS: Final = Json(_Inputs, preserve_type=False)
+_INPUTS: Final = Json(_Inputs, tags=Tags.OMITTED)
 _INDEX_AND_ANALYSIS: Final = 2
 _MODULES: Final = FrozenList((
     __name__,

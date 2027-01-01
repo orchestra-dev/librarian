@@ -4,7 +4,7 @@ from socket import AF_UNIX, SOCK_SEQPACKET, fromfd, socket, socketpair
 from typing import Final
 
 from std import effect
-from std.command import CommandFailed, command_lines
+from std.command import CommandFailed, Stops, command_lines
 from std.result import Err, Ok, raised
 lazy from std.result import Result
 
@@ -41,7 +41,7 @@ async def _emit(target: socket, item: Exit | Output) -> None:
 @effect.catching(ConnectionError)
 async def _forward(target: socket, request: Analysis) -> None:
     async with command_lines(
-        arguments(request), group=True
+        arguments(request), stops=Stops.GROUP
     ).subscribed() as lines:
         async for line in lines:
             match line:
