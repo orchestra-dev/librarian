@@ -10,8 +10,10 @@ from std.record import amend, replace, to
 from librarian.core import units, verification
 from librarian.core.declarations import AlwaysRuns
 from librarian.core.digests import blob_id, chunks_digest
+from librarian.core.edges import Edge
 from librarian.core.keys import AnalysisScope, GraphChanged, Key, Snapshot
 from librarian.core.resync import IndexPolicy, Since, resync_paths
+from librarian.core.scip import IndexContents
 from librarian.core.selection import tree_files
 from librarian.core.units import Unit
 from librarian.shell.application import Librarian, affected
@@ -311,13 +313,16 @@ def test_full_and_incremental_keys_read_the_same_root_across_a_revert(
     before = Keys.opened(original)
     assert isinstance(before, Keys)
     contents = billing_workspace.billing_contents()
-    redirected = replace(
+    redirected = amend(
         contents,
-        edges=FrozenList(
-            replace(edge, dst=AMOUNT)
-            if edge.src == REPORT and edge.dst == TOTAL
-            else edge
-            for edge in contents.edges
+        to(
+            IndexContents,
+            edges=FrozenList(
+                amend(edge, to(Edge, dst=AMOUNT))
+                if edge.src == REPORT and edge.dst == TOTAL
+                else edge
+                for edge in contents.edges
+            ),
         ),
     )
     edited = amend(

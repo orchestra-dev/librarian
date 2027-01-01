@@ -53,8 +53,10 @@ from librarian.core.scip import (
     NO_CONTENTS,
     Decoded,
     Document,
+    IndexContext,
     IndexerPin,
     IndexMeta,
+    IndexRevision,
     document,
     index_meta,
 )
@@ -1927,8 +1929,10 @@ def _same_analysis(first: IndexView, second: IndexView) -> None:
     assert prior is not None
     assert current is not None
     assert prior.context.digest != current.context.digest
-    context = replace(current.context, digest=prior.context.digest)
-    revision = replace(current, context=context)
+    context = amend(
+        current.context, to(IndexContext, digest=prior.context.digest)
+    )
+    revision = amend(current, to(IndexRevision, context=context))
     assert before.meta == replace(after.meta, revision=revision)
 
 

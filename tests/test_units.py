@@ -17,6 +17,7 @@ from librarian.core.hermetic import (
     ProfileInputUnavailable,
     ProfileUnavailable,
     RequiresExecution,
+    RunnerProfile,
     process_limitation,
 )
 from librarian.core.holds import Aspect, Commit, ReadFact
@@ -46,6 +47,7 @@ from librarian.core.units import (
     Unsupported,
     Whole,
 )
+from librarian.core.verification import FileScan, RuleSelection
 from librarian.shell.interfaces.library import Keys
 from tests import unit_plans
 from tests.fakes import FakeOutcomes
@@ -515,7 +517,7 @@ def test_a_runner_cannot_bound_an_input_with_an_untracked_path() -> None:
     iterator_units = iter(_units(keys))
     base = next(iterator_units)
     path = repo_path("missing.py")
-    profile = replace(unit_plans.runner_profile(), recipe=path)
+    profile = amend(unit_plans.runner_profile(), to(RunnerProfile, recipe=path))
     unit = amend(
         base, to(Unit, check=amend(base.check, to(Check, execution=profile)))
     )
@@ -528,7 +530,10 @@ def test_an_omitted_runner_input_requires_execution() -> None:
     keys = unit_plans.profile_keys()
     iterator_units = iter(_units(keys))
     base = next(iterator_units)
-    profile = replace(unit_plans.runner_profile(), inputs=FrozenOrderedDict())
+    profile = amend(
+        unit_plans.runner_profile(),
+        to(RunnerProfile, inputs=FrozenOrderedDict()),
+    )
     unit = amend(
         base, to(Unit, check=amend(base.check, to(Check, execution=profile)))
     )
@@ -595,10 +600,13 @@ def test_a_composed_check_keys_its_covering_profiles_versioned_inputs() -> None:
     profile = unit_plans.runner_profile()
     check = amend(unit_plans.pytest_check(keys), to(Check, execution=profile))
     base = _composed_by(keys, check)
-    outer = replace(
+    outer = amend(
         profile,
-        inputs=FrozenOrderedDict(
-            (effect, FixedInput()) for effect in InputEffect
+        to(
+            RunnerProfile,
+            inputs=FrozenOrderedDict(
+                (effect, FixedInput()) for effect in InputEffect
+            ),
         ),
     )
     unit = amend(
@@ -931,26 +939,49 @@ def test_a_fresh_scan_binds_even_rules_that_share_one_source() -> None:
         ),
     )
     for changed in (
-        replace(scan, rules=FrozenOrderedDict(((RuleId("right"), rule),))),
-        replace(
-            scan, rules=scan.rules | FrozenOrderedDict(((RuleId("new"), rule),))
-        ),
-        replace(
+        amend(
             scan,
-            rules=scan.rules
-            | FrozenOrderedDict((
-                (
-                    RuleId("left"),
-                    replace(rule, arguments=FrozenList(("--strict",))),
-                ),
-            )),
+            to(FileScan, rules=FrozenOrderedDict(((RuleId("right"), rule),))),
         ),
-        replace(
-            scan, files=FrozenOrderedSet((tracked_file(keys.tree, "a.py"),))
-        ),
-        replace(
+        amend(
             scan,
-            check=check,
+            to(
+                FileScan,
+                rules=scan.rules | FrozenOrderedDict(((RuleId("new"), rule),)),
+            ),
+        ),
+        amend(
+            scan,
+            to(
+                FileScan,
+                rules=scan.rules
+                | FrozenOrderedDict((
+                    (
+                        RuleId("left"),
+                        amend(
+                            rule,
+                            to(
+                                RuleSelection,
+                                arguments=FrozenList(("--strict",)),
+                            ),
+                        ),
+                    ),
+                )),
+            ),
+        ),
+        amend(
+            scan,
+            to(
+                FileScan,
+                files=FrozenOrderedSet((tracked_file(keys.tree, "a.py"),)),
+            ),
+        ),
+        amend(
+            scan,
+            to(
+                FileScan,
+                check=check,
+            ),
         ),
     ):
         [decision] = unit_plans.decisions(keys, _plan(keys, changed), verify)
@@ -968,16 +999,27 @@ def test_scan_arguments_are_still_inputs_when_the_base_invocation_is_unstated() 
 ):
     keys = unit_plans.open_keys()
     original = unit_plans.file_scan(keys)
-    scan = replace(
+    scan = amend(
         original,
-        check=amend(original.check, to(Check, invocation=units.UNSTATED)),
+        to(
+            FileScan,
+            check=amend(original.check, to(Check, invocation=units.UNSTATED)),
+        ),
     )
     [stamp] = _plan(keys, scan).expected()
     rules = FrozenOrderedDict(
-        (name, replace(rule, arguments=FrozenList(("--changed",))))
+        (
+            name,
+            amend(
+                rule, to(RuleSelection, arguments=FrozenList(("--changed",)))
+            ),
+        )
         for name, rule in scan.rules.items()
     )
-    assert stamp not in _plan(keys, replace(scan, rules=rules)).expected()
+    assert (
+        stamp
+        not in _plan(keys, amend(scan, to(FileScan, rules=rules))).expected()
+    )
 
 
 def test_deleted_and_unparsed_scan_inputs_refuse_the_whole_plan() -> None:
@@ -1165,8 +1207,9 @@ def test_a_missing_rule_definition_refuses_execution_despite_the_file_remaining(
     original = unit_plans.file_scan(keys)
     helper = entry(keys.session.graph.by_id, symbol("checks.py::helper"))
     rule = verification.RuleSelection(definition=RuleCode(symbol=helper))
-    scan = replace(
-        original, rules=FrozenOrderedDict(((RuleId("helper"), rule),))
+    scan = amend(
+        original,
+        to(FileScan, rules=FrozenOrderedDict(((RuleId("helper"), rule),))),
     )
     after = unit_plans.profile_keys((
         CODE,
@@ -1194,7 +1237,10 @@ def test_an_ambiguous_subject_cannot_be_credited_twice() -> None:
 
 def test_a_failed_profile_input_cannot_receive_a_fresh_receipt() -> None:
     keys = unit_plans.profile_keys()
-    profile = replace(unit_plans.runner_profile(), recipe=repo_path("gone.py"))
+    profile = amend(
+        unit_plans.runner_profile(),
+        to(RunnerProfile, recipe=repo_path("gone.py")),
+    )
     plan = keys.plan(
         unit_plans.controlled_requests(keys, profile),
         part=CHECK_PART,
@@ -1206,13 +1252,15 @@ def test_a_failed_profile_input_cannot_receive_a_fresh_receipt() -> None:
 
 def test_selected_files_with_no_rules_cannot_pass_an_empty_scan() -> None:
     keys = unit_plans.open_keys()
-    scan = replace(unit_plans.file_scan(keys), rules=FrozenOrderedDict())
+    scan = amend(
+        unit_plans.file_scan(keys), to(FileScan, rules=FrozenOrderedDict())
+    )
     plan = _plan(keys, scan)
     [missing] = plan.refusals
     assert missing.scope == "a.py"
     assert "no rules" in missing.reason
     assert not FrozenList(plan.expected())
-    revised_scan = replace(scan, files=FrozenOrderedSet())
+    revised_scan = amend(scan, to(FileScan, files=FrozenOrderedSet()))
     assert not _plan(keys, revised_scan).refusals
 
 
@@ -1354,7 +1402,9 @@ def test_an_unparsed_profile_is_not_a_checked_input() -> None:
             session=session,
         ),
     )
-    profile = replace(unit_plans.runner_profile(), recipe=repo_path("b.py"))
+    profile = amend(
+        unit_plans.runner_profile(), to(RunnerProfile, recipe=repo_path("b.py"))
+    )
     problem = keys.plan(
         unit_plans.pytest_requests(keys, profile),
         part=CHECK_PART,
@@ -1396,10 +1446,14 @@ def test_a_rule_scan_blocked_by_an_unstated_invocation_is_one_fresh_unit() -> (
     keys = unit_plans.profile_keys()
     profile = unit_plans.runner_profile()
     scan = unit_plans.file_scan(keys)
-    missing = replace(
+    missing = amend(
         scan,
-        check=amend(
-            scan.check, to(Check, execution=profile, invocation=units.UNSTATED)
+        to(
+            FileScan,
+            check=amend(
+                scan.check,
+                to(Check, execution=profile, invocation=units.UNSTATED),
+            ),
         ),
     )
     plan = keys.plan(

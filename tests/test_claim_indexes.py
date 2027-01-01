@@ -8,7 +8,7 @@ lazy from std.collections import OrderedMapping
 from librarian.core.digests import Digest, content_digest
 from librarian.core.incremental import IndexPublication
 from librarian.core.index_parts import CommandProofs
-from librarian.core.indexers import BuildSources, detected
+from librarian.core.indexers import BuildSources, IndexPlan, detected
 from librarian.shell.infrastructure.index.runtime import (
     Controls,
     ProjectedIndex,
@@ -243,7 +243,7 @@ def test_mixed_projection_requires_consistent_manifests_and_a_known_plan(
     ):
         assert claim_inputs(root, plan=plan, taken=broken) is None
     reversed_commands = FrozenList(reversed(plan.commands))
-    given = replace(plan, commands=reversed_commands)
+    given = amend(plan, to(IndexPlan, commands=reversed_commands))
     assert claim_inputs(root, plan=given, taken=taken) is None
     (root / "unknown.py").touch()
     assert claim_inputs(root, plan=plan, taken=taken) is None

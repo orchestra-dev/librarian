@@ -35,6 +35,7 @@ from librarian.core.recordings import UnknownModule, UnparsableTest
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
+    IndexerPin,
     IndexMeta,
     index_meta,
 )
@@ -929,7 +930,9 @@ def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
         commit="0",
         files=FrozenList(),
         commands=commands,
-        indexers=FrozenList((replace(RUST_ANALYZER, version="other"),)),
+        indexers=FrozenList((
+            amend(RUST_ANALYZER, to(IndexerPin, version="other")),
+        )),
     )
     index = FakeIndex(
         stored=amend(NO_CONTENTS, to(IndexContents, meta=built)),

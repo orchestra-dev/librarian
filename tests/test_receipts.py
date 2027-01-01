@@ -5,7 +5,14 @@ import pytest
 from std.collections import FrozenList
 from std.record import amend, replace, to
 
-from librarian.core.receipts import Checkout, Coverage, Refused, Step, coverage
+from librarian.core.receipts import (
+    Checkout,
+    Coverage,
+    Receipt,
+    Refused,
+    Step,
+    coverage,
+)
 from librarian.shell.execution import Runs, collect, record
 
 CHECKOUT: Final = Checkout(commit="commit", tree="tree", index="index")
@@ -89,10 +96,12 @@ def test_read_only_import_requires_an_exact_checkout_and_no_local_run(
     remote = _runs(tmp_path / "remote")
     assert remote.accepted(imported=proof) == proof
     assert not remote.current.parent.exists()
-    assert remote.accepted(imported=replace(proof, run="")) is None
-    doubled = replace(proof, coverage=_fresh("same", "same"))
+    assert remote.accepted(imported=amend(proof, to(Receipt, run=""))) is None
+    doubled = amend(proof, to(Receipt, coverage=_fresh("same", "same")))
     assert remote.accepted(imported=doubled) is None
-    other = replace(proof, checkout=amend(CHECKOUT, to(Checkout, tree="old")))
+    other = amend(
+        proof, to(Receipt, checkout=amend(CHECKOUT, to(Checkout, tree="old")))
+    )
     assert remote.accepted(imported=other) is None
 
 

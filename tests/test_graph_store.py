@@ -18,7 +18,11 @@ from std.schema import Malformed
 lazy from std.collections import OrderedSequence
 
 from librarian.core.claims import EditSources
-from librarian.core.collection import DEFAULT_COLLECTION, PytestDiscovery
+from librarian.core.collection import (
+    DEFAULT_COLLECTION,
+    CollectionSettings,
+    PytestDiscovery,
+)
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site
 from librarian.core.holds import Commit
@@ -562,7 +566,10 @@ def test_discovery_changes_relink_unchanged_files(tmp_path: Path) -> None:
     fixture = symbol("tests/conftest.py::invoice")
     assert graph.edges_to(fixture)
     sources = repo_sources(files)
-    settings = replace(DEFAULT_COLLECTION, functions=FrozenList(("check",)))
+    settings = amend(
+        DEFAULT_COLLECTION,
+        to(CollectionSettings, functions=FrozenList(("check",))),
+    )
     with graph.updating() as writer:
         report = writer.store(
             present(sources),

@@ -7,6 +7,7 @@ from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import execution, verification
+from librarian.core.execution import Completion
 from librarian.core.holds import Commit
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.receipts import Coverage
@@ -203,7 +204,7 @@ def test_one_local_invocation_covers_all_files_with_the_same_proof() -> None:
     first, *rest = reply
     assert coverage(FrozenList(rest)) is None
     for other in (None, verification.LocalBinding("other")):
-        changed = replace(first, local=other)
+        changed = amend(first, to(Completion, local=other))
         assert coverage(FrozenList((changed, *rest))) is None
 
 
@@ -329,7 +330,9 @@ def test_a_reply_must_cover_exactly_the_scheduled_scopes_once() -> None:
     ok = execution.Completion(
         scope=verification.ScopeName("."), outcome=Passed()
     )
-    other = replace(ok, scope=verification.ScopeName("not-planned"))
+    other = amend(
+        ok, to(Completion, scope=verification.ScopeName("not-planned"))
+    )
     for items in ((), (ok, ok), (ok, other)):
         driver = _driver(requests=requests, reply=FrozenList(items))
         done = session.execute(

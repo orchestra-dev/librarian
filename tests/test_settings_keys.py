@@ -14,13 +14,14 @@ from librarian.core.indexers import Commands, Disabled
 from librarian.core.keys import (
     KEY_FORMAT,
     Indexed,
+    Interpreter,
     InterpreterLags,
     Pins,
     Version,
 )
 from librarian.core.reaches import keying
 from librarian.core.resync import IndexPolicy, Since
-from librarian.core.scip import NO_CONTENTS
+from librarian.core.scip import NO_CONTENTS, IndexContents
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.library import CommandGraph, Keys
@@ -59,8 +60,9 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
         )),
     )
     commands = FrozenList(("scip-python index",))
-    built = replace(
-        NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
+    built = amend(
+        NO_CONTENTS,
+        to(IndexContents, meta=replace(NO_CONTENTS.meta, commands=commands)),
     )
     indexed = amend(
         configured_workspace.librarian(worktree),
@@ -94,7 +96,7 @@ def test_an_unchanged_lock_cannot_conceal_an_interpreter_change() -> None:
     before = Keys.opened(current, command=command)
     assert isinstance(before, Keys)
     assert before.session.pins.interpreter == RESOLVED
-    lagging = replace(RESOLVED, version=Version("3.14.1"))
+    lagging = amend(RESOLVED, to(Interpreter, version=Version("3.14.1")))
     changed = amend(
         app, to(Librarian, tree=FakeTree(root=TREE_ROOT, resolved=lagging))
     )

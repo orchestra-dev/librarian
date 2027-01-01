@@ -24,7 +24,7 @@ lazy from pathlib import PurePath, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import resolved_path
-from std.record import amend, record, replace, stateful, to
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
@@ -33,6 +33,8 @@ from librarian.core.digests import chunks_digest, content_digest, source_chunks
 from librarian.core.python_bindings import (
     FoundModule,
     ModuleEvidence,
+    ModuleSearch,
+    Provider,
     UnknownModule,
 )
 from librarian.core.python_clean import (
@@ -149,9 +151,9 @@ def _interface(
     visible = module_interface(source.tree)
     if visible is None:
         return None
-    leaf = replace(selected, digest=visible.digest)
+    leaf = amend(selected, to(Provider, digest=visible.digest))
     providers = FrozenList((*parents, leaf))
-    inputs = replace(search, providers=providers)
+    inputs = amend(search, to(ModuleSearch, providers=providers))
     digest = _signature(
         ModuleEvidence(search=inputs, selected=file), files=files
     )

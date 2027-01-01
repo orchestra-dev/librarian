@@ -2,8 +2,9 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 
+from librarian.shell.isolation import Namespace
 from librarian.shell.read_view import ReadView
 
 
@@ -34,19 +35,27 @@ def test_guest_mounts_are_absolute_disjoint_and_restricted(
     )
     assert namespace.prefix() is not None
     assert (
-        replace(namespace, request=PurePosixPath("/project/input")).prefix()
+        amend(
+            namespace, to(Namespace, request=PurePosixPath("/project/input"))
+        ).prefix()
         is None
     )
     assert (
-        replace(namespace, request=PurePosixPath("/proc/input")).prefix()
+        amend(
+            namespace, to(Namespace, request=PurePosixPath("/proc/input"))
+        ).prefix()
         is None
     )
     assert (
-        replace(namespace, request=PurePosixPath("/request/input")).prefix()
+        amend(
+            namespace, to(Namespace, request=PurePosixPath("/request/input"))
+        ).prefix()
         is not None
     )
     assert (
-        replace(namespace, executable=PurePosixPath("/outside")).prefix()
+        amend(
+            namespace, to(Namespace, executable=PurePosixPath("/outside"))
+        ).prefix()
         is None
     )
 
@@ -69,4 +78,4 @@ def test_aliases_cannot_shadow_mounts_or_expose_undeclared_paths(
         aliases = FrozenOrderedDict((
             (PurePosixPath(name), PurePosixPath(target)),
         ))
-        assert replace(namespace, aliases=aliases).prefix() is None
+        assert amend(namespace, to(Namespace, aliases=aliases)).prefix() is None

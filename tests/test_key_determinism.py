@@ -26,7 +26,7 @@ from librarian.core.hermetic import (
 )
 from librarian.core.holds import Aspect, ReadFact
 from librarian.core.indexers import RUST_ANALYZER, SCIP_PYTHON
-from librarian.core.keys import Invocation, Version
+from librarian.core.keys import Invocation, Pins, Version
 from librarian.core.observations import Synced
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.recordings import file_cases
@@ -66,7 +66,7 @@ from librarian.shell.outcome_plan import (
 from librarian.shell.outcome_request import MainPublication
 from librarian.shell.outcome_scope import OUTCOME_SCOPE
 from librarian.shell.pytest_audit import AuditStatus, PytestRun
-from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap
+from librarian.shell.pytest_audit_trail import READ_TRAIL, AuditGap, ReadTrail
 from librarian.shell.runtime import run
 from tests.examples import shop_files
 from tests.indexer import RecordedIndex
@@ -759,7 +759,9 @@ def test_an_unbound_audit_cannot_reject_other_runs(tmp_path: Path) -> None:
     path = execution.request.trail
     original = path.read_text()
     trail = raised(READ_TRAIL.parse(original))
-    unbound = replace(trail, gaps=FrozenList((AuditGap.TRAIL_UNAVAILABLE,)))
+    unbound = amend(
+        trail, to(ReadTrail, gaps=FrozenList((AuditGap.TRAIL_UNAVAILABLE,)))
+    )
     document = raised(READ_TRAIL.render(unbound))
     _ = path.write_text(document)
     result = keys.pytest.audit(
@@ -965,7 +967,9 @@ def _repinned(keys: Keys, pin: IndexerPin) -> Keys:
         *(each for each in snapshot.pins.indexers if each.name != pin.name),
         pin,
     ))
-    session = replace(snapshot, pins=replace(snapshot.pins, indexers=pins))
+    session = replace(
+        snapshot, pins=amend(snapshot.pins, to(Pins, indexers=pins))
+    )
     return amend(
         keys,
         to(

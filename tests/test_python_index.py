@@ -23,7 +23,12 @@ from librarian.core.indexers import (
     detected,
     indexer_pins,
 )
-from librarian.core.scip import index_meta
+from librarian.core.scip import (
+    IndexContext,
+    IndexOutput,
+    IndexRevision,
+    index_meta,
+)
 from librarian.shell.index_wire import EncodedMeta
 from tests.indexer import DISCOUNTED, PRICE
 from tests.scip_fixtures import (
@@ -194,18 +199,21 @@ def test_source_reuse_has_to_prove_the_parser_and_each_input() -> None:
     assert FrozenList(unchanged.files.values()) == previous.files
     assert not unchanged.working
     for parser in (None, content_digest(b"other parser")):
-        context = replace(current.context, parser=parser)
-        changed = replace(current, context=context)
+        context = amend(current.context, to(IndexContext, parser=parser))
+        changed = amend(current, to(IndexRevision, context=context))
         rebuilt = SourceSnapshots.of(
             SOURCE.sources, revision=changed, previous=previous
         )
         assert len(rebuilt.working) == len(SOURCE.sources)
-    incomplete = replace(
+    incomplete = amend(
         current,
-        sources=FrozenOrderedDict(
-            (name, key)
-            for name, key in current.sources.items()
-            if name != "item.py"
+        to(
+            IndexRevision,
+            sources=FrozenOrderedDict(
+                (name, key)
+                for name, key in current.sources.items()
+                if name != "item.py"
+            ),
         ),
     )
     repaired = SourceSnapshots.of(
@@ -290,12 +298,15 @@ def test_only_whole_matching_outputs_can_be_combined() -> None:
     ):
         python, typescript = base.outputs
         first, second = sizes
-        bad = replace(
+        bad = amend(
             base,
-            outputs=FrozenList((
-                replace(python, size=first),
-                replace(typescript, size=second),
-            )),
+            to(
+                IndexRevision,
+                outputs=FrozenList((
+                    amend(python, to(IndexOutput, size=first)),
+                    amend(typescript, to(IndexOutput, size=second)),
+                )),
+            ),
         )
         assert _update(replace(previous, revision=bad)) is None
     assert _update(previous, taken=SOURCE) is None
@@ -487,8 +498,13 @@ def test_each_indexer_needs_its_own_isolated_complete_output() -> None:
     assert basis is not None
     first, second = basis.outputs
     for proof in (None, content_digest(b"wrong")):
-        outputs = FrozenList((first, replace(second, complete=proof)))
-        damaged = replace(original, revision=replace(basis, outputs=outputs))
+        outputs = FrozenList((
+            first,
+            amend(second, to(IndexOutput, complete=proof)),
+        ))
+        damaged = replace(
+            original, revision=amend(basis, to(IndexRevision, outputs=outputs))
+        )
         assert _update(damaged, taken=changed) is None
 
 
@@ -560,8 +576,12 @@ def test_scope_with_scripts_cannot_propose_a_single_command_patch() -> None:
     previous = _manifest(before, plan=plan, outputs=FrozenList((data,)))
     basis = previous.revision
     assert basis is not None
-    context = replace(basis.context, scripts=FrozenList(("use.py",)))
-    recorded = replace(previous, revision=replace(basis, context=context))
+    context = amend(
+        basis.context, to(IndexContext, scripts=FrozenList(("use.py",)))
+    )
+    recorded = replace(
+        previous, revision=amend(basis, to(IndexRevision, context=context))
+    )
     assert proposed(plan, taken=after, data=data, recorded=recorded) is None
 
 
@@ -611,8 +631,13 @@ def test_the_compiler_must_have_proved_the_binding_for_every_edited_source() -> 
     missing = _manifest(original)
     assert isinstance(_update(missing, taken=edited), CommandRefresh)
     for proof in (None, content_digest(b"other")):
-        entries = FrozenList((replace(python, complete=proof), scripts))
-        invalid = replace(previous, revision=replace(basis, outputs=entries))
+        entries = FrozenList((
+            amend(python, to(IndexOutput, complete=proof)),
+            scripts,
+        ))
+        invalid = replace(
+            previous, revision=amend(basis, to(IndexRevision, outputs=entries))
+        )
         assert isinstance(
             _update(invalid, taken=edited, data=data), CommandRefresh
         )

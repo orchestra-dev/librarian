@@ -47,13 +47,14 @@ from librarian.core.keys import (
     IndexerMissing,
     Invocation,
     NoIndex,
+    Pins,
     Snapshot,
     Version,
     without_names,
 )
 from librarian.core.packages import NO_PACKAGES, PackageName
 from librarian.core.reaches import ReadAnalysis
-from librarian.core.scip import index_meta
+from librarian.core.scip import IndexerPin, index_meta
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract, signature_of
 from librarian.core.tree import ROOT, file_tree
@@ -203,10 +204,13 @@ def _snapshot(
                 ),
             )),
         ),
-        pins=replace(
+        pins=amend(
             PINS,
-            index=Indexed.by(PLAN.commands),
-            indexers=indexer_pins(PLAN.commands),
+            to(
+                Pins,
+                index=Indexed.by(PLAN.commands),
+                indexers=indexer_pins(PLAN.commands),
+            ),
         ),
         indexed_sources=FrozenOrderedSet(
             map(repo_path, (APP, library, ISOLATED, RUST, TEST))
@@ -312,7 +316,8 @@ def test_missing_index_and_known_empty_links_have_distinct_coverage() -> None:
     unit = _interface(snapshot, LIB)
     empty = language_capability(unit, snapshot=snapshot, plan=PLAN)
     new_snapshot = amend(
-        snapshot, to(Snapshot, pins=replace(snapshot.pins, index=NoIndex()))
+        snapshot,
+        to(Snapshot, pins=amend(snapshot.pins, to(Pins, index=NoIndex()))),
     )
     missing = language_capability(
         unit,
@@ -352,7 +357,7 @@ def test_a_stale_index_leaves_only_navigation() -> None:
 
 def test_incompatible_index_commands_refuse_reuse() -> None:
     original = _snapshot()
-    pins = replace(original.pins, index=Indexed.by(("other-indexer",)))
+    pins = amend(original.pins, to(Pins, index=Indexed.by(("other-indexer",))))
     snapshot = amend(
         original,
         to(
@@ -401,11 +406,16 @@ def _test_unit(snapshot: Snapshot) -> Unit:
 
 
 def _rust_repinned(snapshot: Snapshot) -> Snapshot:
-    pins = replace(
+    pins = amend(
         snapshot.pins,
-        indexers=FrozenList(
-            replace(pin, version="other") if pin == RUST_ANALYZER else pin
-            for pin in snapshot.pins.indexers
+        to(
+            Pins,
+            indexers=FrozenList(
+                amend(pin, to(IndexerPin, version="other"))
+                if pin == RUST_ANALYZER
+                else pin
+                for pin in snapshot.pins.indexers
+            ),
         ),
     )
     return amend(
@@ -492,10 +502,13 @@ def test_a_python_check_includes_the_analyzer_behind_transitive_build_products()
         _product("bridge.js", source=RUST, consumer="binding.js"),
     ))
     tree = file_tree(FrozenList(files))
-    pins = replace(
+    pins = amend(
         original.pins,
-        index=Indexed.by(plan.commands),
-        indexers=indexer_pins(plan.commands),
+        to(
+            Pins,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
     )
     snapshot = amend(
         original,
@@ -569,7 +582,7 @@ def test_the_key_inputs_use_the_effective_pins_and_resolution_context() -> None:
     inputs = entry(before.plan.scopes, unit).inputs
     assert inputs.index == Indexed.by(PLAN.commands)
     assert FrozenOrderedSet(inputs.indexers) == FrozenOrderedSet((
-        replace(RUST_ANALYZER, version="other"),
+        amend(RUST_ANALYZER, to(IndexerPin, version="other")),
         SCIP_PYTHON,
     ))
     manifest = repo_path("Cargo.toml")
@@ -626,7 +639,7 @@ def test_explanations_show_the_pins_used_for_each_check() -> None:
     assert FrozenOrderedSet(
         entry(explained, mixed).pins.indexers
     ) == FrozenOrderedSet((
-        replace(RUST_ANALYZER, version="other"),
+        amend(RUST_ANALYZER, to(IndexerPin, version="other")),
         SCIP_PYTHON,
     ))
 
@@ -707,7 +720,7 @@ def test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads() -> None:
         command.replace(RUST_SCIP, f"{RUST_SCIP} --flag")
         for command in PLAN.commands
     )
-    pins = replace(original.pins, index=Indexed.by(commands))
+    pins = amend(original.pins, to(Pins, index=Indexed.by(commands)))
     snapshot = amend(original, to(Snapshot, pins=pins))
     unit = _interface(snapshot, APP)
     analysis = ReadAnalysis(snapshot)

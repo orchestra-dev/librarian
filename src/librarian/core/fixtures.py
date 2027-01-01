@@ -12,7 +12,7 @@ from std.collections import (
     OrderedSet,
     grouped,
 )
-from std.record import record, replace
+from std.record import amend, record, to
 from tree_sitter import Node
 
 from librarian.core.collection import (
@@ -37,7 +37,7 @@ from librarian.core.languages import (
     python_parameters,
     text,
 )
-from librarian.core.packages import NO_PACKAGES
+from librarian.core.packages import NO_PACKAGES, PackageGraph
 from librarian.core.selection import CONFTESTS, conftests, modules_of
 from librarian.core.symbols import (
     TOPLEVEL,
@@ -512,7 +512,9 @@ def _plugins(
     if not loaders:
         return FrozenOrderedDict()
     layout = modules_of(tree)
-    packages = replace(NO_PACKAGES, python_roots=collection.python_roots)
+    packages = amend(
+        NO_PACKAGES, to(PackageGraph, python_roots=collection.python_roots)
+    )
     return group(
         (req.requester.path, path)
         for req in loaders

@@ -12,7 +12,13 @@ from librarian.core import holds
 from librarian.core.digests import Digest
 from librarian.core.observations import Refused, Synced
 from librarian.core.outcomes import NonDeterministic, Observed
-from librarian.core.recordings import Recording, case_names, module_name
+from librarian.core.recordings import (
+    CaseRecording,
+    ModuleRecording,
+    Recording,
+    case_names,
+    module_name,
+)
 from librarian.core.symbols import body_of, extract
 from librarian.shell.infrastructure.notes.data import about_key, notes_tree
 from librarian.shell.infrastructure.notes.snapshots import materialize
@@ -203,9 +209,11 @@ def _revision(
 def _from_source(data: bytes) -> Recording:
     defined = extract(NOTED_RECORDING.test, source=data)
     toplevel = entry(defined, symbol(f"{TEST_FILE}::<toplevel>"))
-    module = replace(NOTED_RECORDING.module, body=body_of(toplevel))
+    module = amend(
+        NOTED_RECORDING.module, to(ModuleRecording, body=body_of(toplevel))
+    )
     body = body_of(entry(defined, CENTS.test))
-    ran = replace(CENTS, body=body)
+    ran = amend(CENTS, to(CaseRecording, body=body))
     return amend(
         NOTED_RECORDING, to(Recording, module=module, cases=FrozenList((ran,)))
     )

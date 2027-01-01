@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -21,7 +21,14 @@ from librarian.core.hermetic import (
     TreeRun,
 )
 from librarian.core.indexers import Disabled
-from librarian.core.keys import GraphChanged, Snapshot, Unlocked, interpreter_of
+from librarian.core.keys import (
+    GraphChanged,
+    Pins,
+    Snapshot,
+    Unlocked,
+    interpreter_of,
+)
+from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.shared.installation import entry_evidence
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.isolation import LAUNCHER, Namespace, SystemFiles
@@ -50,8 +57,9 @@ def _keyed(
     *,
     starts: Callable[[Command], str] | None = None,
 ) -> Keys:
-    revised_librarian_at = replace(
-        librarian_at(root), tree=tracked_trees.tree(root, starts=starts)
+    revised_librarian_at = amend(
+        librarian_at(root),
+        to(Librarian, tree=tracked_trees.tree(root, starts=starts)),
     )
     found = Keys.opened(revised_librarian_at)
     assert isinstance(found, Keys)
@@ -62,8 +70,9 @@ def test_keying_refuses_a_file_deleted_after_the_graph_was_pinned(
     tmp_path: Path,
 ) -> None:
     root = tracked_trees.repo(tmp_path)
-    app = replace(
-        librarian_at(root), tree=tracked_trees.tree(root), indexers=Disabled()
+    app = amend(
+        librarian_at(root),
+        to(Librarian, tree=tracked_trees.tree(root), indexers=Disabled()),
     )
     _ = app.build_index()
     with app.verification() as view:
@@ -127,7 +136,8 @@ def test_a_run_cannot_substitute_another_interpreter(tmp_path: Path) -> None:
     assert pinned is not None
     session = keyed.session
     expected = amend(
-        session, to(Snapshot, pins=replace(session.pins, interpreter=pinned))
+        session,
+        to(Snapshot, pins=amend(session.pins, to(Pins, interpreter=pinned))),
     )
     with amend(keyed, to(Keys, session=expected)).tree_run() as changed:
         assert changed == EnvironmentFailed(
@@ -424,7 +434,7 @@ def test_a_broken_private_installation_cannot_confirm_the_local_one(
     sync = _syncing_tool(CallLog())
     tree = tracked_trees.tree(root, starts=sync)
     tracked_trees.installed_tool(root / ".venv", "1")
-    app = replace(librarian_at(root), tree=tree)
+    app = amend(librarian_at(root), to(Librarian, tree=tree))
     before = Keys.opened(app)
     assert isinstance(before, Keys)
     info = tree.venv / "lib/python3.15/site-packages/tool.dist-info"
@@ -447,7 +457,7 @@ def test_keying_refreshes_only_the_tracked_environment_on_a_lock_change(
     tree = tracked_trees.tree(root, starts=_syncing_tool(log))
     tracked_trees.installed_tool(root / ".venv", "1")
     _ = tracked_trees.synced(tree)
-    found = replace(librarian_at(root), tree=tree)
+    found = amend(librarian_at(root), to(Librarian, tree=tree))
     _ = found.build_index()
     _ = found.refresh()
     assert isinstance(found.keys(), Snapshot)
@@ -732,7 +742,7 @@ def test_a_missing_interpreter_pin_keeps_the_run_private(
     tmp_path: Path,
 ) -> None:
     keys = _local_project(tmp_path / "project", CallLog())
-    pins = replace(keys.session.pins, interpreter=None)
+    pins = amend(keys.session.pins, to(Pins, interpreter=None))
     unpinned = amend(
         keys, to(Keys, session=amend(keys.session, to(Snapshot, pins=pins)))
     )

@@ -45,7 +45,7 @@ from librarian.core.holds import (
     widened,
     written,
 )
-from librarian.core.keys import Indexed, Key, Snapshot
+from librarian.core.keys import Indexed, Key, Pins, Snapshot
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -451,7 +451,7 @@ def test_adding_a_method_changes_a_members_read() -> None:
 
 def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
-    indexed = replace(PINS, index=Indexed(commands=FrozenList()))
+    indexed = amend(PINS, to(Pins, index=Indexed(commands=FrozenList())))
     assert not drifted(
         hold, snapshot=amend(SNAPSHOT, to(Snapshot, pins=indexed))
     )

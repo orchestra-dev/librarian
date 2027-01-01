@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
@@ -41,7 +41,7 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.indexers import detected, indexer_pins
-from librarian.core.keys import Indexed, Snapshot, Version
+from librarian.core.keys import Indexed, Pins, Snapshot, Version
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Observed, Passed
 from librarian.core.probes import Beside, Listing, Probe
@@ -181,10 +181,13 @@ def test_python_analyzer_reads_only_the_resolution_settings_of_the_manifest() ->
     text = entry(TEST_SOURCES, PROJECT) + "[project]\nname = 'shop'\n"
     sources = TEST_SOURCES | FrozenOrderedDict(((PROJECT, text),))
     plan = detected(FrozenList(sources), project="shop")
-    pins = replace(
+    pins = amend(
         PINS,
-        index=Indexed.by(plan.commands),
-        indexers=indexer_pins(plan.commands),
+        to(
+            Pins,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
     )
     indexed_sources = FrozenOrderedSet(map(repo_path, (TESTS, SOURCE)))
     snapshot = amend(

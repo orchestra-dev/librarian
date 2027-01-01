@@ -5,7 +5,7 @@ lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace, stateful
+from std.record import amend, replace, stateful, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, verification
@@ -15,6 +15,7 @@ from librarian.core.python_clean import (
 )
 from librarian.shell import pytest_audit
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.pytest_audit import AuditResult
 from librarian.shell.python_clean import ParserEnvironment as ParserEnvironment
 from librarian.shell.python_clean import (
     PythonCleanDecision as PythonCleanDecision,
@@ -177,7 +178,7 @@ class _Publication:
             if selected_test(unit, proof)
         )
         pytest_audit.publish(
-            replace(result, units=selected),
+            amend(result, to(AuditResult, units=selected)),
             store=self.store,
             commit=self.commit,
         )

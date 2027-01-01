@@ -4,7 +4,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -14,6 +14,7 @@ from librarian.core.hermetic import (
 )
 from librarian.core.keys import INTERPRETER_PROBE, interpreter_of
 from librarian.core.resync import IndexPolicy
+from librarian.shell.infrastructure.trees import TrackedTree
 from tests import tracked_trees
 from tests.calls import CallLog, call
 from tests.commands import Invocation
@@ -307,7 +308,7 @@ def test_failed_environment_refresh_is_retried_before_keying(
     tracked_trees.installed_tool(tree.venv, "1")
     _ = tracked_trees.synced(tree)
     tracked_trees.locked_project(root, "2")
-    failed = replace(tree, start=tracked_trees.failed_start)
+    failed = amend(tree, to(TrackedTree, start=tracked_trees.failed_start))
     assert failed.synced() == EnvironmentFailed(command=UV_SYNC)
     assert failed.synced() == EnvironmentFailed(command=UV_SYNC)
     assert isinstance(tracked_trees.synced(tree), TreeSync)

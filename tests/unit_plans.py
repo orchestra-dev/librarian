@@ -3,7 +3,7 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import amend, replace, to
+from std.record import amend, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import tree, units, verification
@@ -16,7 +16,14 @@ from librarian.core.hermetic import (
 )
 from librarian.core.holds import Commit
 from librarian.core.indexers import detected, indexer_pins
-from librarian.core.keys import Indexed, Invocation, Part, Snapshot, Version
+from librarian.core.keys import (
+    Indexed,
+    Invocation,
+    Part,
+    Pins,
+    Snapshot,
+    Version,
+)
 from librarian.core.lockfiles import Configs
 from librarian.core.outcomes import Failed, Finding, Observed
 from librarian.core.selection import Exactly, Graph, Settings, import_graph
@@ -34,6 +41,7 @@ from librarian.core.units import (
     ToolName,
     Unit,
 )
+from librarian.core.verification import FileScan
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import FakeApplication, FakeOpener, FakeOutcomes
 from tests.support import (
@@ -290,10 +298,13 @@ def pytest_check(keys: Keys) -> Check:
 def profile_keys(*edits: tuple[str, str]) -> Keys:
     keys = open_keys(*edits)
     plan = detected(FrozenList(TEXTS), project="profiles")
-    pins = replace(
+    pins = amend(
         PINS,
-        index=Indexed.by(plan.commands),
-        indexers=indexer_pins(plan.commands),
+        to(
+            Pins,
+            index=Indexed.by(plan.commands),
+            indexers=indexer_pins(plan.commands),
+        ),
     )
     snapshot = amend(
         keys.session,
@@ -356,8 +367,9 @@ def controlled_requests(
     profile: RunnerProfile,
 ) -> FrozenOrderedDict[str, verification.Request]:
     scan = file_scan(keys)
-    controlled = replace(
-        scan, check=amend(scan.check, to(Check, execution=profile))
+    controlled = amend(
+        scan,
+        to(FileScan, check=amend(scan.check, to(Check, execution=profile))),
     )
     return FrozenOrderedDict(((CHECK_NAME, controlled),))
 

@@ -61,6 +61,7 @@ from librarian.core.units import (
     RuleGroup,
     RuleId,
     RuleTool,
+    TestCase,
     Tool,
     ToolName,
     Unit,
@@ -440,7 +441,9 @@ def test_parameter_cases_share_the_function_key() -> None:
     unit = _test(snapshot, "test_double")
     assert isinstance(unit.subject, units.TestCase)
     cases = FrozenList(
-        amend(unit, to(Unit, subject=replace(unit.subject, case=case)))
+        amend(
+            unit, to(Unit, subject=amend(unit.subject, to(TestCase, case=case)))
+        )
         for case in (None, "one", "two")
     )
     keys = unit_keys(cases, snapshot=snapshot)
