@@ -4,7 +4,7 @@ from typing import NewType, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, replace
+from std.record import change, record, to
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.digests import Mode
@@ -248,19 +248,24 @@ def resynced(
     )
     return Snapshot(
         tree=tree,
-        graph=replace(
+        graph=change(
             graph,
-            files=graph.files.replaced(
-                rows.imports.files, paths=rows.paths, tree=tree
+            to(
+                Graph,
+                files=graph.files.replaced(
+                    rows.imports.files, paths=rows.paths, tree=tree
+                ),
+                configs=Configs.of(
+                    configs.settings, imports=imports, environment=environment
+                ),
+                symbols=symbols,
+                by_id=FrozenOrderedDict(
+                    (symbol.id, symbol) for symbol in symbols
+                ),
+                defines=defines,
+                uses=uses,
+                users=users,
             ),
-            configs=Configs.of(
-                configs.settings, imports=imports, environment=environment
-            ),
-            symbols=symbols,
-            by_id=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
-            defines=defines,
-            uses=uses,
-            users=users,
         ),
         files=current.files,
         lock=current.lock,

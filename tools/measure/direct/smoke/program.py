@@ -4,7 +4,7 @@ from typing import Final
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.files import read, resolved_path
-from std.record import replace
+from std.record import change, to
 from std.result import raised
 
 from librarian.shell.runtime import run
@@ -126,9 +126,12 @@ def failing(passing_arm: Arm) -> Arm:
     save_text(passing_arm.root / "example.py", FAILING)
     _ = git(passing_arm.root, passing_arm.env, "add", "example.py")
     _ = git(passing_arm.root, passing_arm.env, "commit", "-m", "failing")
-    arm = replace(
+    arm = change(
         passing_arm,
-        checkout=checkout_identity(passing_arm.root, passing_arm.env),
+        to(
+            Arm,
+            checkout=checkout_identity(passing_arm.root, passing_arm.env),
+        ),
     )
     command = direct_command(arm.command.with_name("python"))
     execution = invoke(

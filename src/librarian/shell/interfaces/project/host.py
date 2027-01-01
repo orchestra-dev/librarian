@@ -13,7 +13,7 @@ lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenOrderedDict
 from std.effect import effect
-from std.record import replace, stateful
+from std.record import change, stateful, to
 from std.result import Ok, catching, raised, value
 
 from librarian.core.agents import committer
@@ -76,10 +76,13 @@ class _Connection:
             environment=self.environment,
             pending=self.environment.get(PENDING_REPOSITORY),
         )
-        return replace(
+        return change(
             opened,
-            claim_worker=worker,
-            claim_policy=policy,
+            to(
+                Librarian,
+                claim_worker=worker,
+                claim_policy=policy,
+            ),
         )
 
     def server(self, attachment: Attachment) -> Server:

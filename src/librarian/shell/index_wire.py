@@ -3,7 +3,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, replace
+from std.record import change, record, replace, to
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
@@ -186,7 +186,7 @@ class WireSnapshot:
 
     def resolution(self) -> Digest:
         symbols = FrozenList(map(_binding, self.symbols))
-        inputs = replace(self, hash="", symbols=symbols)
+        inputs = change(self, to(WireSnapshot, hash="", symbols=symbols))
         return Object.encoded(inputs, codec=SNAPSHOT).id
 
     def definitions(self) -> Iterator[Symbol]:

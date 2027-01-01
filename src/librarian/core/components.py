@@ -12,7 +12,7 @@ from std.collections import (
     OrderedSequence,
     grouped,
 )
-from std.record import record, replace
+from std.record import change, record, to
 
 from librarian.core.closures import connected
 from librarian.core.grouping import group
@@ -127,10 +127,13 @@ def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
         separators=(",", ":"),
     )
     digest = Key(sha256(document.encode()).hexdigest())
-    return replace(
+    return change(
         state,
-        stack=state.stack[:depth],
-        closed=_put(state.closed, ((member, digest) for member in members)),
+        to(
+            _State,
+            stack=state.stack[:depth],
+            closed=_put(state.closed, ((member, digest) for member in members)),
+        ),
     )
 
 
@@ -142,19 +145,22 @@ def _entered(
     graph: _Graph,
 ) -> _State:
     index = state.entered
-    return replace(
+    return change(
         state,
-        entered=index + 1,
-        frames=_Frame(
-            successors=graph.successors.get(node, NO_SUCCESSORS),
-            index=index,
-            low=index,
-            at=0,
-            depth=len(state.stack),
-            below=below,
+        to(
+            _State,
+            entered=index + 1,
+            frames=_Frame(
+                successors=graph.successors.get(node, NO_SUCCESSORS),
+                index=index,
+                low=index,
+                at=0,
+                depth=len(state.stack),
+                below=below,
+            ),
+            stack=FrozenList((*state.stack, node)),
+            opened=_put(state.opened, ((node, index),)),
         ),
-        stack=FrozenList((*state.stack, node)),
-        opened=_put(state.opened, ((node, index),)),
     )
 
 
@@ -192,10 +198,10 @@ def _followed(state: _State, *, frame: _Frame, graph: _Graph) -> _State:
 def _started(state: _State, *, graph: _Graph) -> _State:
     match graph.starts[state.started : state.started + 1]:
         case (start,) if _get(state.opened, start) is not None:
-            return replace(state, started=state.started + 1)
+            return change(state, to(_State, started=state.started + 1))
         case (start,):
             return _entered(
-                replace(state, started=state.started + 1),
+                change(state, to(_State, started=state.started + 1)),
                 node=start,
                 below=None,
                 graph=graph,

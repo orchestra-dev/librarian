@@ -7,7 +7,7 @@ lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import Steps, do
-from std.record import record, replace
+from std.record import change, record, to
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -286,8 +286,9 @@ class ExternalCall:
             baseline=binding,
             selected=selected,
             limited=limited,
-            queries=replace(
-                result.queries, files=result.queries.files | changes
+            queries=change(
+                result.queries,
+                to(FileQueries, files=result.queries.files | changes),
             ),
             analysis=analysis,
             output=result.output,

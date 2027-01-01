@@ -6,7 +6,7 @@ from typing import assert_never, final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, replace
+from std.record import change, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected
@@ -337,13 +337,18 @@ class Recheck:
             for name, digest in self.analysis.interfaces.items()
             if name not in update.imports
         )
-        analysis = replace(
+        analysis = change(
             self.analysis,
-            checked=update.checked,
-            imports=self.analysis.imports | update.imports,
-            interfaces=retained | update.interfaces,
+            to(
+                FileAnalysis,
+                checked=update.checked,
+                imports=self.analysis.imports | update.imports,
+                interfaces=retained | update.interfaces,
+            ),
         )
-        result = replace(fresh, queries=combined, analysis=analysis)
+        result = change(
+            fresh, to(ExternalResult, queries=combined, analysis=analysis)
+        )
         return result if result.covered() else None
 
 

@@ -14,7 +14,7 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.record import replace
+from std.record import change, to
 from std.result import Err, Ok, Result, Steps, catching, collected, do, raised
 from typeshed_client import (
     InvalidStub,
@@ -135,8 +135,12 @@ class _Search:
 
     def _probe(self, path: Path) -> stat_result | None:
         evidence = self.evidence
-        self.evidence = replace(
-            evidence, candidates=FrozenList((*evidence.candidates, path))
+        self.evidence = change(
+            evidence,
+            to(
+                ModuleSearch,
+                candidates=FrozenList((*evidence.candidates, path)),
+            ),
         )
         match checked := self.inputs.stat(path):
             case Ok(info):
@@ -171,9 +175,12 @@ class _Search:
                 return None
             case Ok((tree, provider)):
                 evidence = self.evidence
-                self.evidence = replace(
+                self.evidence = change(
                     evidence,
-                    providers=FrozenList((*evidence.providers, provider)),
+                    to(
+                        ModuleSearch,
+                        providers=FrozenList((*evidence.providers, provider)),
+                    ),
                 )
                 return tree
             case _:
@@ -181,8 +188,9 @@ class _Search:
 
     def _provider(self, root: Path, name: str) -> Path | None:
         evidence = self.evidence
-        self.evidence = replace(
-            evidence, roots=FrozenList((*evidence.roots, root))
+        self.evidence = change(
+            evidence,
+            to(ModuleSearch, roots=FrozenList((*evidence.roots, root))),
         )
         for candidate in _candidates(root, name):
             info = self._probe(candidate)
@@ -269,7 +277,9 @@ class _Search:
 
     def _failure(self) -> UnknownModule | None:
         if self.incomplete is not None:
-            return replace(self.incomplete, search=self.evidence)
+            return change(
+                self.incomplete, to(UnknownModule, search=self.evidence)
+            )
         return next(
             (
                 UnknownModule(
@@ -285,7 +295,7 @@ class _Search:
 
     def _outcome(self, *, source: ModuleSource | None) -> ModuleLookup:
         if failure := self._failure():
-            return replace(failure, source=source)
+            return change(failure, to(UnknownModule, source=source))
         return (
             FoundModule(source=source, search=self.evidence)
             if source is not None

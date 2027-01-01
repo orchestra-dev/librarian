@@ -26,7 +26,7 @@ from std.files import (
     unlinked,
     write,
 )
-from std.record import record, replace
+from std.record import change, record, to
 from std.result import Err, Ok, catching, raised
 
 from librarian.core.receipts import Checkout, Receipt
@@ -403,7 +403,7 @@ def edited(arm: Arm, *, edit: Edit) -> Arm:
         codec=Json(Checkout, preserve_type=False),
     )
     save_text(folder / "launcher", str(arm.command))
-    return replace(arm, checkout=identity)
+    return change(arm, to(Arm, checkout=identity))
 
 
 def prepare(
@@ -713,8 +713,8 @@ def paired(
         baseline=baseline_sample,
         candidate=candidate_sample,
     )
-    reported = replace(
-        pair, difference=pair.difference or completed.observer_issue
+    reported = change(
+        pair, to(Pair, difference=pair.difference or completed.observer_issue)
     )
     save_report(
         slot / "comparison.json",
@@ -1095,7 +1095,7 @@ def scored_pair(folder: Path, *, edit: Edit, plan: Plan | None) -> Pair:
                 case Ok(pair):
                     return qualify(pair) if pair is not None else pending
                 case Err(issue):
-                    return replace(pending, difference=str(issue))
+                    return change(pending, to(Pair, difference=str(issue)))
                 case _:
                     assert_never(result)
         case _:
@@ -1104,8 +1104,12 @@ def scored_pair(folder: Path, *, edit: Edit, plan: Plan | None) -> Pair:
 
 def qualify(pair: Pair) -> Pair:
     if pair.candidate_reuses == 0 and pair.difference is None:
-        return replace(
-            pair, difference="no proven Boolean reuse in the small-edit pair"
+        return change(
+            pair,
+            to(
+                Pair,
+                difference="no proven Boolean reuse in the small-edit pair",
+            ),
         )
     return pair
 
@@ -1141,10 +1145,13 @@ def audited_slot(
             return (
                 pair
                 if observer_status == "0"
-                else replace(
+                else change(
                     pair,
-                    difference=pair.difference
-                    or "baseline observer did not complete",
+                    to(
+                        Pair,
+                        difference=pair.difference
+                        or "baseline observer did not complete",
+                    ),
                 )
             )
         case _:

@@ -3,7 +3,7 @@ from typing import final, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, replace
+from std.record import change, record, to
 lazy from std.collections import OrderedMapping
 
 lazy from librarian.core.dependencies import Dependency, IndexedDependencies
@@ -16,7 +16,7 @@ lazy from librarian.core.tree import RepoPath
 
 def ordered_files(dependency: Dependency) -> Dependency:
     files = FrozenList(sorted(dependency.files))
-    return replace(dependency, files=files)
+    return change(dependency, to(Dependency, files=files))
 
 
 class IndexStage(Enum):

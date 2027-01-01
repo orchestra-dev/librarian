@@ -5,7 +5,7 @@ from typing import Final, Literal, final
 from std.codec import Json
 from std.collections import FrozenList
 from std.files import read
-from std.record import record, replace
+from std.record import change, record, to
 from std.result import Ok, raised
 
 from librarian.core.verification import ScopeName
@@ -130,7 +130,7 @@ def check_order(row: Check) -> FrozenList[str]:
 def normalized_check(row: Check) -> Check:
     ordered = sorted(row.findings, key=diagnostic_order)
     findings = FrozenList(ordered)
-    return replace(row, findings=findings)
+    return change(row, to(Check, findings=findings))
 
 
 def check_results(path: Path) -> Results:

@@ -23,7 +23,7 @@ from std.collections import (
 from std.command import CommandFailed, detached
 from std.effect import effect
 from std.files import read, renamed, unlinked, write
-from std.record import record, replace, stateful
+from std.record import change, record, replace, stateful, to
 from std.result import (
     Err,
     FailureError,
@@ -691,7 +691,7 @@ class AnalysisStore:
         inputs: Digest | None,
     ) -> None:
         ensure_directory(self.directory)
-        revised_catalog = replace(self.catalog(), failed=failed)
+        revised_catalog = change(self.catalog(), to(Catalog, failed=failed))
         self._save(revised_catalog)
         stamp = self.failure_stamp(revised_catalog)
         if stamp is None:
@@ -835,7 +835,9 @@ class AnalysisStore:
         self.select(entry, commit=meta.commit)
         return Published(
             entry=entry,
-            parsed=replace(parsed, snapshots=encoded.snapshots),
+            parsed=change(
+                parsed, to(ParsedInputs, snapshots=encoded.snapshots)
+            ),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
@@ -1119,7 +1121,9 @@ def _failure(
         case ChangedProjectError():
             return IndexFailure(stage=IndexStage.INPUTS)
         case IndexerError(pin=pin, problem=problem):
-            return replace(_failure(stage, problem), indexer=pin)
+            return change(
+                _failure(stage, problem), to(IndexFailure, indexer=pin)
+            )
         case CalledProcessError(returncode=status):
             return IndexFailure(stage=stage, status=status)
         case RustAnalyzerVersionError():
@@ -1251,15 +1255,22 @@ class _Job:
             sources=self.taken.sources,
         )
         if view is None:
-            return replace(self, verified=verified)
+            return change(self, to(_Job, verified=verified))
         parts = remembered.matching(
             generation, read=previous.payload.region, inputs=self.proofs
         )
-        retained = replace(view, retained=FrozenOrderedDict(parts))
-        return replace(
+        retained = change(
+            view, to(ProjectedIndex, retained=FrozenOrderedDict(parts))
+        )
+        return change(
             self,
-            indexer=replace(indexer, projection=retained),
-            verified=verified,
+            to(
+                _Job,
+                indexer=change(
+                    indexer, to(ProcessIndexer, projection=retained)
+                ),
+                verified=verified,
+            ),
         )
 
     def parser_intact(self) -> bool:

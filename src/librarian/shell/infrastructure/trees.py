@@ -23,7 +23,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.files import read, unlinked, write
-from std.record import record, replace, stateful
+from std.record import change, record, stateful, to
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedSequence
 
@@ -401,12 +401,15 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
             return found
         case _:
             pass
-    return replace(
+    return change(
         found,
-        command=FrozenList((*prefix, *found.command)),
-        isolation=Isolation.NAMESPACES,
-        limitation=process_limitation(
-            found.requested, isolation=Isolation.NAMESPACES
+        to(
+            TreeRun,
+            command=FrozenList((*prefix, *found.command)),
+            isolation=Isolation.NAMESPACES,
+            limitation=process_limitation(
+                found.requested, isolation=Isolation.NAMESPACES
+            ),
         ),
     )
 
@@ -833,7 +836,9 @@ class TrackedTree:
             scratch_directory(prefix="run-", inside=self.path) as folder,
             local_installation(self.path, inputs=inputs) as installation,
         ):
-            yield replace(self, path=folder, installation=installation)
+            yield change(
+                self, to(TrackedTree, path=folder, installation=installation)
+            )
 
     @contextmanager
     def run(

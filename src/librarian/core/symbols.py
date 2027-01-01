@@ -13,7 +13,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, replace, stateful
+from std.record import change, record, replace, stateful, to
 from std.result import Err, Ok, Result
 from tree_sitter import Node
 lazy from std.collections import OrderedSet
@@ -545,9 +545,9 @@ def _folded(definitions: OrderedSequence[Symbol]) -> Symbol:
                 signature=_joined((signature, body)),
             )
         case TopLevel():
-            return replace(last, body=body)
+            return change(last, to(TopLevel, body=body))
         case File():
-            return replace(last, content=body)
+            return change(last, to(File, content=body))
         case _:
             assert_never(last)
 
@@ -813,7 +813,7 @@ def _with_binds(symbol: Symbol, *, binds: Digest | None) -> Symbol:
         case Contract(signature=signature) | Alias(signature=signature):
             return replace(symbol, signature=_joined((signature, binds)))
         case TopLevel(body=body):
-            return replace(symbol, body=_joined((body, binds)))
+            return change(symbol, to(TopLevel, body=_joined((body, binds))))
         case File():
             return symbol
         case _:
