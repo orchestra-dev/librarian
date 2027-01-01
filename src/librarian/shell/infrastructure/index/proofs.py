@@ -5,10 +5,12 @@ from typing import Final, final
 
 from std.codec import Json, Utf8
 from std.collections import FrozenList
+from std.effect import do
 from std.files import file_stat, write
 from std.record import record
-from std.result import Ok, Steps, catching, do
+from std.result import Ok, catching
 from std.schema import Malformed
+lazy from std.effect import Steps
 
 from librarian.core.digests import Digest
 from librarian.core.index_parts import CommandProofs
@@ -58,10 +60,10 @@ _SAVED: Final = Json(_Saved, preserve_type=False)
 def _checked(
     path: Path,
 ) -> Steps[_Saved | None, OSError | Malformed | ValueError]:
-    info = yield from path >> file_stat(follow_symlinks=False) > run
+    info = yield from (path >> file_stat(follow_symlinks=False))
     if not S_ISREG(info.st_mode) or info.st_nlink != 1:
         return None
-    raw = yield from view_contents(path) > run
+    raw = yield from view_contents(path)
     if raw is None:
         return None
     encoded = yield from Utf8.parse(raw)
@@ -93,7 +95,7 @@ class CommandStore:
         if not fullmatch(GENERATION, generation):
             return None
         path = self.directory / f"{generation}{PROOF_SUFFIX}"
-        match _checked(path):
+        match _checked(path) > run:
             case Ok(_Saved() as saved) if (
                 saved.location == str(self.directory)
                 and saved.implementation == self.implementation
