@@ -3,6 +3,7 @@ from typing import Final, NewType, final, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record
 lazy from std.collections import (
     OrderedCollection,
@@ -13,7 +14,6 @@ lazy from std.collections import (
 
 from librarian.core.closures import connected
 from librarian.core.globs import Reading, globbed
-from librarian.core.grouping import group
 from librarian.core.tree import (
     ROOT,
     SEPARATOR,
@@ -209,7 +209,9 @@ def package_graph(
         if _declares(root, member=manifest)
         and (package := _package(manifest, tree=tree)) is not None
     )
-    named = group(FrozenList((package.name, package) for package in members))
+    named = (
+        FrozenList((package.name, package) for package in members) ^ related()
+    )
     duplicates = (
         DuplicatePackage(
             name=name, manifests=FrozenList(p.manifest.path for p in found)
@@ -251,11 +253,12 @@ def owners(
     *,
     tree: FileTree,
 ) -> OrderedMapping[File, FrozenOrderedSet[PackageName]]:
-    roots = group(
+    roots = (
         FrozenList(
             (package.root.path, name)
             for name, package in packages.packages.items()
         )
+        ^ related()
     )
     return FrozenOrderedDict(
         (node, _owners(node.path, roots=roots))
@@ -267,11 +270,11 @@ def owners(
 def consumers[K](
     requires: OrderedMapping[K, FrozenOrderedSet[K]],
 ) -> OrderedMapping[K, FrozenOrderedSet[K]]:
-    return group(
+    return (
         (target, name)
         for name, targets in requires.items()
         for target in targets
-    )
+    ) ^ related()
 
 
 @final

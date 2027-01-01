@@ -6,8 +6,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record
 
 from librarian.core.digests import Digest
@@ -108,7 +108,7 @@ def assess_inventory(
     unmapped = len(inventory.cases) - len(cases)
     units = FrozenOrderedDict(
         (test, FrozenList(node for _, node in rows))
-        for test, rows in grouped(cases, by=_test).items()
+        for test, rows in (cases ^ grouped(by=_test)).items()
     )
     status = (
         InventoryStatus.COMPLETE

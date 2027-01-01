@@ -4,13 +4,13 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import reachable
 from librarian.core.declarations import Misdeclared, product_inputs
 from librarian.core.declared_reads import closed, closure_paths
-from librarian.core.grouping import group
 from librarian.core.indexers import (
     ANALYZER_COMMANDS,
     ENVIRONMENT_INPUTS,
@@ -294,11 +294,11 @@ def _product_sources(
             return FrozenOrderedDict()
         case _:
             pass
-    return group(
+    return (
         pair
         for product in products
         for pair in _product_paths(product, snapshot=snapshot)
-    )
+    ) ^ related()
 
 
 def _indexed_selection(

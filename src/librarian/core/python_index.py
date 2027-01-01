@@ -8,8 +8,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from tree_sitter import Node
@@ -247,8 +247,8 @@ class _Locals:
 
     @classmethod
     def of(cls, doc: Document) -> _Locals:
-        positions = grouped(doc.occurrences, by=attrgetter("start"))
-        symbols = grouped(doc.occurrences, by=attrgetter("symbol"))
+        positions = doc.occurrences ^ grouped(by=attrgetter("start"))
+        symbols = doc.occurrences ^ grouped(by=attrgetter("symbol"))
         return cls(positions=positions, symbols=symbols)
 
     def _symbol(self, node: Node, *, role: int) -> str | None:
@@ -296,7 +296,7 @@ class _Locals:
         identifiers = FrozenList(
             node for node in preorder(function) if node.type == "identifier"
         )
-        names = grouped(identifiers, by=text)
+        names = identifiers ^ grouped(by=text)
         values = _reads(body)
         targets = (
             target

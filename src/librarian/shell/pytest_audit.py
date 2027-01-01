@@ -6,13 +6,13 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.files import read, write
 from std.record import record
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
 from librarian.core.capabilities import restrictions
-from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
@@ -262,10 +262,10 @@ def assess(
         trail=report,
         keyed=keyed,
         cases=FrozenOrderedDict.of(
-            group((case.test, case) for case in report.cases)
+            ((case.test, case) for case in report.cases) ^ related()
         ),
         opened=FrozenOrderedDict.of(
-            group((read.test, read.path) for read in report.reads)
+            ((read.test, read.path) for read in report.reads) ^ related()
         ),
         snapshot=snapshot,
     )

@@ -4,7 +4,8 @@ from typing import Final, final
 lazy from collections.abc import Iterator
 
 from std.codec import Codec, Json, Tags
-from std.collections import FrozenList, FrozenOrderedSet, grouped
+from std.collections import FrozenList, FrozenOrderedSet
+from std.consumers import grouped
 from std.record import record, replace
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
@@ -112,7 +113,7 @@ def _content[T](item: T, *, codec: Codec[str, T]) -> tuple[Digest, str]:
 
 
 def _file_notes(symbols: OrderedSet[SymbolId]) -> Iterator[tuple[Digest, str]]:
-    for path, members in grouped(sorted(symbols), by=_path).items():
+    for path, members in (sorted(symbols) ^ grouped(by=_path)).items():
         file = WireRunFile(
             path=path,
             names=FrozenList(str(symbol.qualname) for symbol in members),
@@ -211,5 +212,5 @@ def distinct_runs(text: str) -> str:
     lines = text.splitlines()
     if len(lines) <= 1:
         return text
-    groups = grouped(lines, by=_identity)
+    groups = lines ^ grouped(by=_identity)
     return "".join(f"{max(same, key=_age)}\n" for same in groups.values())

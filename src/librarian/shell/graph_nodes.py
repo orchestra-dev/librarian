@@ -8,12 +8,12 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record, replace, stateful
 from std.result import raised
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
-from librarian.core.grouping import group
 from librarian.core.imports import UsedBy, WholeModule
 from librarian.core.indexers import RUST_ANALYZER
 from librarian.core.languages import parser_for
@@ -374,12 +374,12 @@ def _indexed_files(
             return item.id in selection.rust_definitions
         return True
 
-    symbols = group(
+    symbols = (
         (item.id.path, _Hashes.of(item))
         for item in indexed_hashes(loaded.meta)
         if covered(item)
-    )
-    edges = group(
+    ) ^ related()
+    edges = (
         (
             edge.src.path,
             _Reference(
@@ -391,7 +391,7 @@ def _indexed_files(
             ),
         )
         for edge in loaded.edges
-    )
+    ) ^ related()
     paths = FrozenOrderedSet(
         chain((item.path for item in loaded.meta.files), symbols, edges)
     )

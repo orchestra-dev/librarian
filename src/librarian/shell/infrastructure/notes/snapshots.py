@@ -8,8 +8,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSet,
 )
+from std.consumers import related
 
-from librarian.core.grouping import group
 from librarian.core.outcomes import agreed
 from librarian.shell.infrastructure.notes.data import (
     WIRE_OBSERVATION,
@@ -39,11 +39,11 @@ def _retained(
     entries = (
         pair for tree in trees for pair in found_notes(tree, abouts=keys)
     )
-    return group(
+    return (
         (about, observed)
         for about, entry in entries
         for observed in lines(WIRE_OBSERVATION, data=entry.peel(Blob).data)
-    )
+    ) ^ related()
 
 
 def materialize(

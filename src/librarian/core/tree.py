@@ -12,10 +12,9 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
+from std.consumers import related
 from std.record import record
 from std.result import Err, Ok, Result
-
-from librarian.core.grouping import group
 
 Segment = NewType("Segment", str)
 
@@ -353,10 +352,11 @@ def _node(path: RepoPath, *, files: OrderedSequence[File]) -> Directory | File:
 
 def _directory(path: RepoPath, *, files: OrderedSequence[File]) -> Directory:
     depth = len(path.parts)
-    groups = group(
+    groups = (
         FrozenList(
             (next(islice(file.path.parts, depth, None)), file) for file in files
         )
+        ^ related()
     )
     return Directory(
         path=path,

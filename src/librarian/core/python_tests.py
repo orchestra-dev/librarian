@@ -3,13 +3,13 @@ from typing import final
 lazy from collections.abc import Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.closures import routes
 from librarian.core.collection import DEFAULT_DISCOVERY
 from librarian.core.fixtures import fixture_edges, fixture_sites
-from librarian.core.grouping import group
 from librarian.core.imports import UsedBy, imported_paths, resolutions
 from librarian.core.languages import parser_for
 from librarian.core.names import references
@@ -140,7 +140,7 @@ def suite_reach(
     fixtures = _fixtures(modules, suites=suites, tree=tree)
     imports = _imports(modules, sources=sources, targets=targets)
     local = (edge for module in modules.values() for edge in _local(module))
-    links = group(chain(fixtures, imports, local))
+    links = chain(fixtures, imports, local) ^ related()
     destinations = FrozenOrderedSet(map(_top, targets))
     for suite in suites:
         if suite not in excluded:

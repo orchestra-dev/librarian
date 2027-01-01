@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import replace
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -838,7 +839,7 @@ def test_rust_scip_links_are_available_as_navigation_without_cargo_evidence() ->
     )
     graph = replace(
         snapshot.graph,
-        uses=FrozenOrderedDict(((rust, FrozenOrderedSet((edge,))),)),
+        uses=((rust, edge),) ^ related(),
     )
     report = language_capability(
         _interface(snapshot, RUST),

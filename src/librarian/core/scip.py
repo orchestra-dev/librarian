@@ -21,6 +21,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
+from std.consumers import related
 from std.record import record, replace, stateful
 from std.result import Err, Ok, Result, Steps, collected, do
 from std.schema import Malformed
@@ -34,7 +35,6 @@ from librarian.core.columns import (
 )
 from librarian.core.digests import Digest, blob_id, content_digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, Site, kind_for_target
-from librarian.core.grouping import group
 from librarian.core.implicit import (
     CONSTRUCTION_DUNDERS,
     Construction,
@@ -791,7 +791,7 @@ def _container(snap: Snapshot) -> Container | None:
                 path=snap.path,
                 declared=DeclarationIndex.of(symbols, toplevel=toplevel.id),
                 sharing=FrozenOrderedDict.of(
-                    group((symbol.span, symbol.id) for symbol in symbols)
+                    ((symbol.span, symbol.id) for symbol in symbols) ^ related()
                 ),
                 named=named,
                 toplevel=toplevel,
@@ -898,12 +898,13 @@ def bindings(doc: Document, *, container: Container | None) -> Bindings:
 def rust_implementations(
     symbols: OrderedSequence[str],
 ) -> Iterator[Implementation]:
-    methods = group(
+    methods = (
         FrozenList(
             (match.groups(), symbol)
             for symbol in symbols
             if (match := METHOD.search(symbol)) is not None
         )
+        ^ related()
     )
     return (
         Implementation(implementer=symbol, implemented=target)
@@ -996,13 +997,13 @@ class Referable:
             if sum(len(doc.defined) for doc in documents) != len(selected)
             else FrozenOrderedSet[str]()
         )
-        alternatives = group(
+        alternatives = (
             (key, target)
             for doc in documents
             if ambiguous
             for key, target in doc.defined
             if key in ambiguous
-        )
+        ) ^ related()
         defined = (
             FrozenOrderedDict(
                 (key, target)
@@ -1019,9 +1020,8 @@ class Referable:
             pair for doc in documents for pair in doc.implementations
         )
         bases = FrozenOrderedDict.of(
-            group(
-                (pair.implementer, pair.implemented) for pair in relationships
-            )
+            ((pair.implementer, pair.implemented) for pair in relationships)
+            ^ related()
         )
         input_rust_implementations = rust_implementations(FrozenList(defined))
         combined_relationships = chain(
@@ -1108,12 +1108,12 @@ def _enclosed(
     spec = spec_for(doc.relative_path)
     if spec is None or spec.grammar is not Grammar.RUST:
         return FrozenOrderedDict()
-    grouped = group(
+    grouped = (
         ((found.symbol, span), _definition_target(container, found=found))
         for found in doc.occurrences
         if _is_named_definition(found)
         and (span := found.definition_body()) is not None
-    )
+    ) ^ related()
     return FrozenOrderedDict(
         (key, Enclosed(targets=_candidates(values)))
         for key, values in grouped.items()

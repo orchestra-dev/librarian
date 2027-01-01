@@ -10,12 +10,11 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
-    grouped,
 )
+from std.consumers import grouped, related
 from std.record import record, replace
 
 from librarian.core.closures import connected
-from librarian.core.grouping import group
 from librarian.core.keys import Key
 
 NO_SUCCESSORS: Final = FrozenList[int]()
@@ -40,7 +39,7 @@ def _get[V](table: _Table[V], node: int) -> V | None:
 
 
 def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
-    buckets = grouped(entries, by=_bucket)
+    buckets = entries ^ grouped(by=_bucket)
     return table | FrozenOrderedDict(
         (
             bucket,
@@ -296,11 +295,12 @@ def callers_of[K](
     edges: OrderedMapping[K, FrozenOrderedSet[K]],
 ) -> FrozenOrderedDict[K, FrozenOrderedSet[K]]:
     return FrozenOrderedDict.of(
-        group(
+        (
             (target, node)
             for node, targets in edges.items()
             for target in targets
         )
+        ^ related()
     )
 
 

@@ -8,8 +8,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    duplicates,
 )
+from std.consumers import duplicated
 from std.record import field, record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -465,7 +465,7 @@ class Resolution:
                         reason="duplicate subject name",
                     )
                     for name, group in work.items()
-                    if duplicates((item.scope for item in group), at_most=1)
+                    if ((item.scope for item in group) ^ duplicated(at_most=1))
                 ),
             )),
         )

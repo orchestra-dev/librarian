@@ -5,8 +5,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    duplicates,
 )
+from std.consumers import duplicated
 from std.record import record, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -122,7 +122,7 @@ class Report:
     def problems(self) -> Iterator[Refusal]:
         expected = FrozenOrderedSet(item.scope for item in self.pending)
         given = FrozenList(item.scope for item in self.completed)
-        repeated = duplicates(given, at_most=1)
+        repeated = given ^ duplicated(at_most=1)
         received = FrozenOrderedSet(given)
         for reason, scopes in (
             ("scope was reported more than once", repeated),

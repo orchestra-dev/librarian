@@ -3,6 +3,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.consumers import related
 from std.record import record
 lazy from std.collections import OrderedSequence, OrderedSet
 
@@ -12,7 +13,6 @@ from librarian.core.analyzers import (
 )
 from librarian.core.collection import PYTEST_CONFIGS
 from librarian.core.declarations import AlwaysRuns, Limit
-from librarian.core.grouping import group
 from librarian.core.holds import Read
 from librarian.core.imports import search_roots
 from librarian.core.indexers import (
@@ -231,7 +231,9 @@ def _sources(
     snapshot: Snapshot,
     analysis: Analysis,
 ) -> Iterator[tuple[RepoPath, SourceEvidence]]:
-    guesses = group((edge.src.path, edge) for edge in snapshot.name_edges)
+    guesses = (
+        (edge.src.path, edge) for edge in snapshot.name_edges
+    ) ^ related()
     empty = FrozenOrderedSet[Edge]()
     yield from (
         (
