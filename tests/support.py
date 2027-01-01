@@ -324,5 +324,5 @@ def toml_settings(text: str) -> SettingDigests:
 def push_head(repository: Repository) -> None:
     branch = repository.head.name
     repository.remotes.add_push("origin", f"{branch}:{branch}")
-    (origin,) = repository.remotes
+    [origin] = repository.remotes
     origin.push(origin.push_refspecs)

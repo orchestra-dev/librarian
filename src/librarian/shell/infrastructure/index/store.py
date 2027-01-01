@@ -1102,7 +1102,7 @@ class DependencyIndexes:
         *,
         sources: OrderedMapping[str, bytes],
     ) -> bool:
-        (mounted,) = self.mounts(FrozenList((indexed,)))
+        [mounted] = self.mounts(FrozenList((indexed,)))
         part = mounted.part
         return part is not None and unchanged(
             part.stored.meta,

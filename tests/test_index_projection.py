@@ -51,7 +51,7 @@ def test_the_projected_process_sees_only_supplied_files_and_configuration(
     staging = tmp_path / "staging"
     staging.mkdir()
     settings = _controls()
-    (process,) = view.processes(
+    [process] = view.processes(
         FrozenList(("index",)), staging=staging, configuration=settings
     )
     assert (staging / "project/pkg/app.py").read_bytes() == b"visible"
@@ -256,7 +256,7 @@ def test_the_second_command_sees_scripts_and_settings_but_no_python(
     staging = tmp_path / "scripts"
     staging.mkdir()
     arguments = FrozenList(("index",))
-    (process,) = second.processes(
+    [process] = second.processes(
         arguments, staging=staging, configuration=config
     )
     assert (staging / "project/app.ts").read_bytes() == b"hidden"
@@ -389,7 +389,7 @@ def test_a_python_only_projection_keeps_all_other_inputs(
     )
     projection = projections.prepared(runtime, taken=python)
     assert projection is not None
-    (command,) = projection.commands.values()
+    [command] = projection.commands.values()
     assert command.sources == FrozenOrderedSet(("pkg/app.py",))
     assert (
         projection.inputs.captured.settings.get("pkg/provider.json")

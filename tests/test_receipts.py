@@ -113,11 +113,11 @@ def test_duplicate_steps_or_executions_never_supply_a_complete_run(
 def test_journal_records_are_bound_to_their_exact_step(tmp_path: Path) -> None:
     unsafe = Step(project="../../alias", stage="other/../../stage")
     record(unsafe, run="one", folder=tmp_path, coverage=_fresh("alias"))
-    (created,) = tmp_path.iterdir()
+    [created] = tmp_path.iterdir()
     assert collect(tmp_path, run="one", steps=(unsafe,)) == _fresh("alias")
     captured = created.read_bytes()
     record(FIRST, run="one", folder=tmp_path, coverage=_fresh("actual"))
-    (other,) = (path for path in tmp_path.iterdir() if path != created)
+    [other] = (path for path in tmp_path.iterdir() if path != created)
     _ = other.write_bytes(captured)
     assert collect(tmp_path, run="one", steps=(FIRST,)) is Refused.INCOMPLETE
     _ = other.write_text("{")

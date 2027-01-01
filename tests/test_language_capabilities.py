@@ -268,7 +268,7 @@ def test_an_adapter_cannot_turn_a_name_match_into_an_input_on_open_or_refresh() 
     for session in (opened, refreshed):
         assert session.analysis.static_unit_keys(checks) == graph.keys
         assert session.unit_keys(checks, enforced=(PROFILE,)) == graph.keys
-        (detail,) = session.analysis.explain(
+        [detail] = session.analysis.explain(
             checks, enforced=(PROFILE,)
         ).values()
         assert detail.key == graph.keys.get(profiled)
@@ -563,7 +563,7 @@ def test_a_changed_analyzer_input_explains_the_affected_key_in_both_directions()
         snapshot, files=snapshot.files | FrozenOrderedDict(((manifest, edit),))
     )
     graph = dependency_graph((mixed, isolated), snapshot=snapshot)
-    (change,) = _opened(snapshot).analysis.compare(
+    [change] = _opened(snapshot).analysis.compare(
         _opened(after), units=(mixed,)
     )
     assert isinstance(change.key_change, ChangedKey)
@@ -612,7 +612,7 @@ def test_mutation_explanations_include_build_analyzers_from_covering_tests() -> 
     explanation = entry(_opened(snapshot).analysis.explain((mutant,)), mutant)
     assert explanation.pins.indexers == (SCIP_PYTHON,)
     assert explanation.mutation is not None
-    (candidate,) = explanation.mutation.candidates.values()
+    [candidate] = explanation.mutation.candidates.values()
     assert candidate.analyzers is not None
     report = language_capability(mutant, snapshot=snapshot, plan=PLAN)
     assert FrozenOrderedSet(report.analyzers.values()) == FrozenOrderedSet(
@@ -636,7 +636,7 @@ def test_review_reports_a_changed_pin_used_only_by_a_mutation_candidate() -> (
         session,
         run=MapRun(base="original", units=FrozenList((mutant,))),
     )
-    (check,) = report.checks
+    [check] = report.checks
     assert check.key != check.previous_key
     assert check.changed_inputs == (
         f"Analyzer {RUST_ANALYZER} → rust-analyzer@other",
@@ -866,7 +866,7 @@ def _discount_index() -> IndexMeta:
 
 
 def _discount_build(snapshot: Snapshot) -> CargoBuild:
-    (analyzer,) = Indexed.by((RUST_SCIP,)).commands
+    [analyzer] = Indexed.by((RUST_SCIP,)).commands
     return CargoBuild(
         crate=CargoCrate(
             id=CargoPackageId("example@0.1.0"),

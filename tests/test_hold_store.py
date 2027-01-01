@@ -287,7 +287,7 @@ def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL, reads=(module,)).ok
     with closing(connect(store.path, isolation_level=None)) as db:
         stored = db.execute("SELECT terms FROM holds").fetchall()
-    (held,) = store.active()
+    [held] = store.active()
     assert stored == [(STORED_TERMS,)]
     assert held.terms.reads == (
         Reading(target=Module(path=BILLING_PY), aspect=Aspect.SIGNATURE),
@@ -297,7 +297,7 @@ def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
 @pytest.mark.parametrize("intent", FrozenList((Auto(), Stated(text="tidy"))))
 def test_a_hold_reads_back_its_intent(store: HoldStore, intent: Intent) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL, intent=intent).ok
-    (held,) = store.active()
+    [held] = store.active()
     assert held.terms.intent == intent
 
 
@@ -319,7 +319,7 @@ def test_a_hold_on_a_setting_reads_back_as_that_setting(
 ) -> None:
     ruff = symbol("pyproject.toml::tool.ruff")
     assert _claim(store, "a", Aspect.BODY, ruff, reads=(ruff,)).ok
-    (held,) = store.active()
+    [held] = store.active()
     assert FrozenList(reading.target for reading in held.terms.reads) == (
         subject_of(ruff),
     )
@@ -340,5 +340,5 @@ def test_a_hold_keeps_its_agents_session(
     holder: Subagent | Named,
 ) -> None:
     assert _claim(store, holder, Aspect.BODY, TOTAL).ok
-    (held,) = store.active()
+    [held] = store.active()
     assert (held.agent, held.holder) == ("s/x", holder)

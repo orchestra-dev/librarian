@@ -659,7 +659,7 @@ def test_a_dependency_index_from_an_older_librarian_is_rebuilt(
 
 
 def _outdated(cache: Path) -> None:
-    (meta,) = cache.rglob(META_FILE)
+    [meta] = cache.rglob(META_FILE)
     input_index_meta = index_meta(
         None, commands=FrozenList(), sources=FrozenOrderedDict()
     )
@@ -697,7 +697,7 @@ def test_a_key_view_keeps_the_dependency_analysis_it_opened(
     selected = found.index.view()
     expected = found.index.view().contents()
     with found.verification() as view:
-        (meta,) = cache.rglob(META_FILE)
+        [meta] = cache.rglob(META_FILE)
         meta.with_suffix("").unlink()
         snapshot = view.snapshot(None)
     assert selected.contents() == expected
@@ -714,7 +714,7 @@ def test_a_replaced_dependency_index_rebuilds_without_a_source_edit(
     root = _repo(tmp_path / "a")
     found = _opened(root, cache=cache, indexer=indexer)
     stamp = found.index.view().state.stamp
-    (meta,) = cache.rglob(META_FILE)
+    [meta] = cache.rglob(META_FILE)
     data = meta.with_suffix("")
     stat = data.stat()
     _ = data.write_bytes(STD_INDEX.replace(b"base.py", b"lost.py"))
@@ -733,7 +733,7 @@ def test_a_damaged_dependency_snapshot_invalidates_the_mount(
     cache = tmp_path / "cache"
     found = _opened(_repo(tmp_path / "a"), cache=cache, indexer=indexer)
     stamp = found.index.view().state.stamp
-    (folder,) = cache.rglob(SNAPSHOTS)
+    [folder] = cache.rglob(SNAPSHOTS)
     path = next(folder.iterdir())
     original = path.read_bytes()
     _ = path.write_bytes(b"damaged")
@@ -763,20 +763,20 @@ def test_cached_package_records_follow_file_presence_and_rewritten_metadata(
     info = f"{SITE}/demo-0.1.0.dist-info"
     _install(tmp_path, "demo", FrozenOrderedDict((("demo/a.py", ""),)))
     write_file(tmp_path, f"{info}/RECORD", 'demo/a.py,,\n"demo/b,c.py",,\n')
-    (first,) = Inventory.at(
+    [first] = Inventory.at(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert first.files == FrozenList((DistributionFile("demo/a.py"),))
     (tmp_path / SITE / "demo/a.py").unlink()
     write_file(tmp_path, f"{SITE}/demo/b,c.py", "")
-    (second,) = Inventory.at(
+    [second] = Inventory.at(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert second.files == FrozenList((DistributionFile("demo/b,c.py"),))
     write_file(tmp_path, f"{info}/RECORD", "demo/a.py,,\n")
     write_file(tmp_path, f"{info}/METADATA", "Name: demo\nVersion: 0.2.0\n")
     write_file(tmp_path, f"{info}/direct_url.json", _vcs(COMMIT))
-    (third,) = Inventory.at(
+    [third] = Inventory.at(
         tmp_path / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert not third.files
@@ -935,10 +935,10 @@ def test_the_same_record_resolves_files_in_each_environment(
         write_file(root, f"{info}/RECORD", "demo/b.py,,\ndemo/a.py,,\n")
     target = other / SITE / "demo/a.py"
     (other / SITE / "demo/b.py").symlink_to(target)
-    (left,) = Inventory.at(
+    [left] = Inventory.at(
         first / ".venv", details=PackageDetails.CONTENTS
     ).packages
-    (right,) = Inventory.at(
+    [right] = Inventory.at(
         other / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert left.files == FrozenList((DistributionFile("demo/a.py"),))
@@ -947,7 +947,7 @@ def test_the_same_record_resolves_files_in_each_environment(
         DistributionFile("demo/a.py"),
     ))
     target.unlink()
-    (removed,) = Inventory.at(
+    [removed] = Inventory.at(
         other / ".venv", details=PackageDetails.CONTENTS
     ).packages
     assert not removed.files

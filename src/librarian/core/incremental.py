@@ -320,7 +320,7 @@ def index_products(
             and _owned(python, files=plan.python_files)
             and not identity.context.scripts
         ):
-            (content,) = outputs
+            [content] = outputs
             evidence = FrozenList((
                 IndexOutput(
                     size=len(content), complete=content_digest(content)
@@ -765,7 +765,7 @@ class _Previous:
             files = self.basis.context.scripts
             recorded, *_ = self.basis.outputs
             kept, *_ = self.outputs
-        (other,) = companion.commands
+        [other] = companion.commands
         if (
             other not in self.basis.context.isolated
             or recorded.complete != content_digest(kept)

@@ -342,10 +342,9 @@ def applied(order: Order, rate: int) -> None:
 Passes:
 
 ```python
-from dataclasses import replace
 from typing import final
 
-from std.record import record
+from std.record import record, replace
 
 
 @final
@@ -1487,10 +1486,9 @@ class Marked:
 Passes:
 
 ```python
-from dataclasses import replace
 from typing import final
 
-from std.record import record
+from std.record import record, replace
 
 
 @final
@@ -2257,6 +2255,32 @@ class Account:
 
     def greeting(self) -> str:
         return f"Hello {self.owner}"
+```
+
+## `records-come-from-std`
+
+Fails:
+
+```python
+from dataclasses import field, replace
+```
+
+Passes:
+
+```python
+from typing import final
+
+from std.record import record, replace
+
+
+@final
+@record
+class Order:
+    total: int
+
+
+def charged(order: Order, fee: int) -> Order:
+    return replace(order, total=order.total + fee)
 ```
 
 ## `redundant-coerce-to-str`

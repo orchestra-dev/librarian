@@ -27,7 +27,7 @@ from tests.scip_fixtures import (
 
 def _occurrence(data: bytes) -> Occurrence:
     source_document = document(field_bytes(2, data))
-    (found,) = unwrapped(source_document).occurrences
+    [found] = unwrapped(source_document).occurrences
     return found
 
 
@@ -353,7 +353,7 @@ def test_a_patch_decodes_only_the_changed_documents() -> None:
     )
     assert patch is not None
     assert patch.data == prefix + untouched + after + suffix
-    (changed,) = patch.decoded
+    [changed] = patch.decoded
     assert changed.document.relative_path == "changed.py"
 
 

@@ -91,7 +91,7 @@ def test_a_claim_view_carries_the_result() -> None:
 
 def test_a_hold_view_names_every_field() -> None:
     views = hold_views((HELD,))
-    (view,) = views
+    [view] = views
     intent = view.get("intent")
     assert intent.kind == "stated"
     assert intent.text == "fix"

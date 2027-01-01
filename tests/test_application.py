@@ -253,9 +253,9 @@ def test_the_hook_and_a_claim_record_the_same_signature_reads() -> None:
     before = CALLER.encode()
     after = before.replace(b"return t(", b"return 2 * t(")
     assert _edit(worktree, found, "a", "caller.py", (before, after)).allowed
-    (held,) = found.held(AGENT_A)
+    [held] = found.held(AGENT_A)
     assert found.release(AGENT_A) == 1
-    (claimed,) = claim(found, "a", Aspect.BODY, REPORT).granted
+    [claimed] = claim(found, "a", Aspect.BODY, REPORT).granted
     assert held.fingerprint == claimed.fingerprint
     decision = _edit(worktree, found, "b", P, (SRC, SIG_EDIT))
     assert not decision.allowed
@@ -277,7 +277,7 @@ def test_an_incomplete_installation_preserves_holds_until_repaired(
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     worktree = FakeWorktree(tmp_path, FILES)
     found = billing_workspace.librarian(worktree)
-    (original,) = claim(found, "a", Aspect.BODY, TOTAL).granted
+    [original] = claim(found, "a", Aspect.BODY, TOTAL).granted
     path = info / "RECORD"
     content = path.read_bytes()
     path.unlink()
@@ -393,7 +393,7 @@ def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
     worktree.after_digests = partial(snapshots.add, "snapshot")
     assert found.gate(Named(name=AGENT_A), notify=Notification.SEND).allowed
     assert snapshots.calls == (call("snapshot"),)
-    (notice,) = found.notices(AGENT_B)
+    [notice] = found.notices(AGENT_B)
     assert notice.message.startswith(
         f"a changed the body of {TOTAL}. Your hold "
     )
@@ -429,14 +429,14 @@ def test_notice_checks_only_open_a_snapshot_for_local_holds_on_an_older_base() -
 def test_a_moving_head_keeps_the_prior_hold_base_for_a_stable_read() -> None:
     worktree, found = billing_workspace.billing()
     assert _read(found, "b", TOTAL).ok
-    (prior,) = found.held(AGENT_B)
+    [prior] = found.held(AGENT_B)
     billing_workspace.staged(worktree, SIG_EDIT)
     worktree.commit()
     worktree.after_digests = worktree.commit
     assert not found.notices(AGENT_B)
     assert found.held(AGENT_B) == (prior,)
     worktree.after_digests = None
-    (notice,) = found.notices(AGENT_B)
+    [notice] = found.notices(AGENT_B)
     assert notice.message.startswith(
         f"HEAD moved to {worktree.head_commit()}. "
     )
@@ -450,7 +450,7 @@ def test_head_moving_notifies_holds_whose_reads_drifted() -> None:
     billing_workspace.staged(worktree, SIG_EDIT)
     worktree.commit()
     head = worktree.head_commit()
-    (notice,) = found.notices(AGENT_B)
+    [notice] = found.notices(AGENT_B)
     assert notice.message.startswith(f"HEAD moved to {head}. Your hold ")
     assert not found.notices(AGENT_B)
 
@@ -614,7 +614,7 @@ def test_claim_resolves_reads_and_writes_in_the_grant_snapshot() -> None:
     assert result.ok
     assert graph.views.calls == (call("pinned"),)
     assert index.views.calls == (call("view"),)
-    (hold,) = result.granted
+    [hold] = result.granted
     assert hold.terms.size == 2
     conflict = claim(found, "b", Aspect.SIGNATURE, REPORT)
     assert conflict.conflicts
@@ -660,7 +660,7 @@ def test_a_member_read_fingerprints_members_outside_the_direct_calls() -> None:
         reads=(INVOICE,),
         read_as=Aspect.MEMBERS,
     )
-    (original,) = before.granted
+    [original] = before.granted
     assert found.release(AGENT_A) == 1
     worktree.write(P, SRC.replace(b"def vat(", b"def tax("))
     after = claim(
@@ -671,7 +671,7 @@ def test_a_member_read_fingerprints_members_outside_the_direct_calls() -> None:
         reads=(INVOICE,),
         read_as=Aspect.MEMBERS,
     )
-    (changed,) = after.granted
+    [changed] = after.granted
     assert changed.fingerprint != original.fingerprint
 
 
@@ -1037,11 +1037,11 @@ def _recorded(
     ran = recorded(found, runs=_runs(codes, test=test, opened=opened))
     assert ran.unrecorded == FrozenList()
     found.graph.record("run", recordings=ran.recordings)
-    (recording,) = found.graph.shared_of("run")
+    [recording] = found.graph.shared_of("run")
     assert recording.module.symbols == FrozenOrderedSet(
         symbols("test_calc.py::<toplevel>")
     )
-    (case,) = (
+    [case] = (
         each
         for each in recording.cases
         if each.test == symbol(f"{TEST_FILE}::{test}")

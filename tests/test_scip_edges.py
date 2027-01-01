@@ -351,7 +351,7 @@ fn call() { A::shared(); }
     for body, owner in ((first, "A"), (second, "B")):
         reference = occurrence(SHARED, 4, 15, 21) + body
         data = index(document("lib.rs", *definitions, reference))
-        (edge,) = edges(data, FrozenOrderedDict((("lib.rs", source),)))
+        [edge] = edges(data, FrozenOrderedDict((("lib.rs", source),)))
         assert edge.dst == symbol(f"lib.rs::{owner}.shared")
         assert edge.evidence is Evidence.SCIP
 

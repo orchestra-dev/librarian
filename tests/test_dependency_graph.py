@@ -510,7 +510,7 @@ def _redirect(
     changes = support_changes(explanation(before), explanation(after))
     assert changes is not None
     assert not changes.reads
-    (redirect,) = changes.references.values()
+    [redirect] = changes.references.values()
     return redirect
 
 

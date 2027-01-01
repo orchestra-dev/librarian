@@ -276,14 +276,14 @@ def test_execution_requests_one_scan_and_verification_has_no_executor() -> None:
         proof = verification.Verify(
             executions=FrozenOrderedSet(done.coverage.executions)
         )
-        (checked,) = session.verify(program, proof=proof).selections
+        [checked] = session.verify(program, proof=proof).selections
         assert not checked.pending
-        (passed,) = checked.settled
+        [passed] = checked.settled
         assert passed.result == Passed()
-    (unverified,) = session.verify(
+    [unverified] = session.verify(
         program, proof=verification.Verify()
     ).selections
-    (missing,) = unverified.settled
+    [missing] = unverified.settled
     assert missing.result == verification.Unproven()
 
 
@@ -392,8 +392,8 @@ def test_the_generic_executor_cannot_certify_a_pytest_audit() -> None:
     assert not done.written
     assert done.coverage is None
     assert any("passing audit" in issue.reason for issue in done.refusals)
-    (checked,) = session.verify(program, proof=verification.Verify()).selections
-    (decision,) = checked.settled
+    [checked] = session.verify(program, proof=verification.Verify()).selections
+    [decision] = checked.settled
     assert decision.result == verification.Unproven()
 
 
@@ -429,7 +429,7 @@ def test_only_a_matching_audit_can_complete_a_reusable_test(
     program = session.prepare(
         _definitions(requests), part=CHECK_PART, enforced=(profile,)
     )
-    (key,) = program.plan.keys()
+    [key] = program.plan.keys()
     audit_units = execution.audit_units(entry(program.plan.checks, CHECK_NAME))
     request = keys.pytest.prepare_audit(
         audit_units,
@@ -569,7 +569,7 @@ def test_a_declined_result_names_the_scope_and_the_reason() -> None:
         driver=driver,
     )
     assert done.coverage is None
-    (refusal,) = done.refusals
+    [refusal] = done.refusals
     assert refusal.check == CHECK_NAME
     assert refusal.scope == declined.scope
     assert "outcome" in refusal.reason
@@ -643,7 +643,7 @@ def test_a_declined_case_still_rejects_a_concurrent_pass(
     program = session.prepare(
         _definitions(requests), part=CHECK_PART, enforced=(profile,)
     )
-    (key,) = program.plan.keys()
+    [key] = program.plan.keys()
 
     def passed_elsewhere() -> None:
         passed = Observed(
@@ -667,9 +667,7 @@ def test_a_declined_case_still_rejects_a_concurrent_pass(
     done = session.execute(program, initial=FrozenList[str](), driver=driver)
     assert done.coverage is None
     assert key in keys.application.outcomes.rejected_reads((key,))
-    (decision,) = unit_plans.decisions(
-        keys, program.plan, verification.Verify()
-    )
+    [decision] = unit_plans.decisions(keys, program.plan, verification.Verify())
     assert decision.result == verification.Unproven()
 
 
@@ -685,7 +683,7 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
     program = session.prepare(
         _definitions(requests), part=CHECK_PART, enforced=(profile,)
     )
-    (key,) = program.plan.keys()
+    [key] = program.plan.keys()
     driver = _driver(
         requests=requests,
         audit=_prepared_audit(
@@ -712,9 +710,7 @@ def test_an_unfinished_scan_keeps_an_independent_audited_pass(
     )
     assert done.coverage is None
     assert key in done.written
-    (decision,) = unit_plans.decisions(
-        keys, program.plan, verification.Verify()
-    )
+    [decision] = unit_plans.decisions(keys, program.plan, verification.Verify())
     assert decision.result == Passed()
 
 

@@ -521,7 +521,7 @@ def _retained(
     if command in projection.commands:
         part = projection.retained.get(command)
         if part is not None:
-            (pin,) = indexer_pins((command,))
+            [pin] = indexer_pins((command,))
             report(f"Reusing verified {pin.name} output")
         return part
     if not projection.inputs.intact(root):
@@ -665,7 +665,7 @@ class ProcessIndexer:
         configuration: Controls,
     ) -> Path:
         if pins := indexer_pins((command,)):
-            (pin,) = pins
+            [pin] = pins
             report(f"Running {pin.name}")
         if FrozenList(split(command)) == RUST_ARGUMENTS:
             version = self._started(
@@ -755,7 +755,7 @@ class ProcessIndexer:
                 pass
         if plan.tsconfig is None or not others:
             return
-        (scripts,) = others
+        [scripts] = others
         typescript = TypescriptTools(
             program=self.installs.tool(SCIP_TYPESCRIPT),
             workdir=self.workdir,
@@ -876,7 +876,7 @@ class ProcessIndexer:
                     pins = indexer_pins((command,))
                     if not pins:
                         raise error
-                    (pin,) = pins
+                    [pin] = pins
                     raise IndexerError(pin, problem=error) from error
                 case _:
                     yield _completed_part(result.value)

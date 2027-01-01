@@ -191,7 +191,7 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
         assert SCHEMA.get(db, key="schema") == SCHEMA.version
     owners = found.who_owns(TOTAL)
     assert isinstance(owners, FrozenList)
-    (held,) = owners
+    [held] = owners
     assert held.agent == "a"
 
 

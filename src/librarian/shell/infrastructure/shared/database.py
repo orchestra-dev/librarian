@@ -93,7 +93,7 @@ def one[T](
     sql: str,
     parameters: Parameters = (),
 ) -> T:
-    (row,) = fetch(db, schema=schema, sql=sql, parameters=parameters)
+    [row] = fetch(db, schema=schema, sql=sql, parameters=parameters)
     return row
 
 
@@ -126,7 +126,7 @@ class Schema:
         found = raised(selected(rows, schema=Meta))
         if found is None:
             return None
-        (value,) = found
+        [value] = found
         return value
 
     def set(self, db: Connection, *, key: str, value: str) -> None:

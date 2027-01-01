@@ -74,7 +74,7 @@ def test_comparison_ignores_timing_and_preserves_diagnostics(
     _ = baseline.write_text(row)
     _ = candidate.write_text(row.replace('"seconds":1', '"seconds":9'))
     rows = check_results(baseline)
-    (check,) = rows.checks
+    [check] = rows.checks
     assert check.reason is not None
     assert check.reason.fix == "inspect x.py"
     assert rows == check_results(candidate)

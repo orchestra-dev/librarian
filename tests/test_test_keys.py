@@ -571,7 +571,7 @@ def test_a_shadowing_file_was_an_absent_import_probe() -> None:
     before = _snapshot()
     after = _snapshot(("pkg/calc/__init__.py", ""))
     unit = _test(before, "test_double")
-    (comparison,) = _opened(before).analysis.compare(
+    [comparison] = _opened(before).analysis.compare(
         _opened(after), units=(unit,)
     )
     assert comparison.key_change == ChangedKey()
@@ -597,7 +597,7 @@ def test_a_removed_definition_remains_visible_in_the_old_check_support() -> (
     after = _snapshot((TESTS, changed_tests))
     original = _test(before, "test_double")
     removed = UnitPair(before=original, after=None)
-    (comparison,) = _opened(before).analysis.compare(
+    [comparison] = _opened(before).analysis.compare(
         _opened(after), units=(removed,)
     )
     assert comparison.key_change == UnavailableKey()
@@ -1436,7 +1436,7 @@ def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> 
         FrozenOrderedDict(((mutant, SURVIVED),)), commit=survivor
     )
 
-    (changed,) = before.analysis.compare(after, units=(unit,))
+    [changed] = before.analysis.compare(after, units=(unit,))
     assert changed.key_change == ChangedKey()
     assert changed.before is not None
     assert changed.after is not None
@@ -1509,14 +1509,14 @@ def test_map_names_the_killing_test_and_keeps_execution_limits() -> None:
     )
     after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
     run = MapRun(base="before", units=FrozenList((unit,)))
-    (found,) = verification_map(before, after, run=run).checks
+    [found] = verification_map(before, after, run=run).checks
     assert found.reason.startswith("Run check")
     assert "execution profile" in found.reason
     assert "test_double" in found.reason
     assert found.origin == "kill"
     assert "test_double" in found.previous_result
     _ = _reject_test(after, "test_double")
-    (rejected,) = verification_map(before, after, run=run).checks
+    [rejected] = verification_map(before, after, run=run).checks
     assert not rejected.origin
     assert "rejected" in rejected.reason
 
@@ -1532,11 +1532,11 @@ def test_map_distinguishes_a_surviving_mutation_from_a_new_candidate_set() -> (
         commit=Commit("survived"),
     )
     run = MapRun(base="before", units=FrozenList((unit,)))
-    (same,) = verification_map(before, before, run=run).checks
+    [same] = verification_map(before, before, run=run).checks
     assert "survived" in same.reason
     assert same.origin == "survived"
     after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
-    (changed,) = verification_map(before, after, run=run).checks
+    [changed] = verification_map(before, after, run=run).checks
     assert "survived" in changed.previous_result
     assert "survived" not in changed.reason
     assert not changed.origin

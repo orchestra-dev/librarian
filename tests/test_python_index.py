@@ -208,7 +208,7 @@ def test_source_reuse_has_to_prove_the_parser_and_each_input() -> None:
         revision=current,
         previous=replace(previous, revision=incomplete),
     )
-    (fresh,) = repaired.working.values()
+    [fresh] = repaired.working.values()
     assert all(str(symbol.id.path) == "item.py" for symbol in fresh.symbols)
 
 

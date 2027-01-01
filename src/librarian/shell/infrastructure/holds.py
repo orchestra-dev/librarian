@@ -352,7 +352,7 @@ class HoldStore:
                         warning=planned.warning,
                     )
                 case grant:
-                    (granted,) = _holds(
+                    [granted] = _holds(
                         db,
                         sql="INSERT INTO holds(agent, holder, terms, fingerprint, base, worktree, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, holder, terms, fingerprint, base, worktree, expires_at, ? AS warning",
                         parameters=(

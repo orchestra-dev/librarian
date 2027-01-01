@@ -226,8 +226,8 @@ def test_hook_judges_relative_paths_from_the_working_directory(
         == ALLOWED
     )
     assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
-    (checked,) = application.log.calls
-    (request,) = checked.arguments
+    [checked] = application.log.calls
+    [request] = checked.arguments
     assert isinstance(request, WriteRequest)
     assert request.target == tmp_path / "billing.py"
 

@@ -310,7 +310,7 @@ def test_a_failed_first_index_allows_only_warned_coordination(
     assert result.ok
     assert result.warning
     assert "Name matching" in result.warning
-    (held,) = strict.held(AGENT_A)
+    [held] = strict.held(AGENT_A)
     assert held.warning == result.warning
     assert result.granted == FrozenList((held,))
     conflict = claim(server, "b", Aspect.BODY, TARGET)
@@ -363,7 +363,7 @@ def test_a_recovered_index_ends_source_only_claims(repo: Path) -> None:
     granted = claim(working, "b", Aspect.BODY, TOTAL)
     assert granted.ok
     assert granted.warning is None
-    (hold,) = granted.granted
+    [hold] = granted.granted
     assert hold.warning is None
     assert not working.index_status().last_error
 
