@@ -11,10 +11,11 @@ from pygit2 import GitError, hashfile
 from std import blocking
 from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.effect import effect
+from std.effect import do, effect
 from std.record import record
-from std.result import Ok, Result, Steps, catching, do, value
+from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedMapping
+lazy from std.effect import Steps
 
 from librarian.core.dependencies import Dependency
 from librarian.core.digests import (
@@ -31,9 +32,9 @@ from librarian.core.indexers import IndexPlan
 from librarian.core.tree import RepoPath, parse_path
 from librarian.shell.file_reads import (
     FILE_BYTES,
+    FILE_LSTAT,
     file_stamp,
-    lstat_all,
-    read_all,
+    observed_below,
     read_values,
 )
 from librarian.shell.history_objects import HistoryError
@@ -83,14 +84,21 @@ async def _verified_files(
     )
 
 
+@do
+def _unchanged(
+    root: Path,
+    indexed: OrderedMapping[str, Digest],
+) -> Steps[OrderedMapping[str, Digest], Never]:
+    stats = yield from observed_below(root, indexed, read=FILE_LSTAT)
+    verified = yield from _verified_files(root, indexed=indexed, stats=stats)
+    return verified
+
+
 def unchanged(
     root: Path,
     indexed: OrderedMapping[str, Digest],
 ) -> FrozenOrderedDict[str, Digest]:
-    stats = lstat_all(root, indexed)
-    return FrozenOrderedDict.of(
-        value(_verified_files(root, indexed=indexed, stats=stats) > run)
-    )
+    return FrozenOrderedDict.of(value(_unchanged(root, indexed) > run))
 
 
 def _mode(mode: int) -> Mode | None:
@@ -101,10 +109,12 @@ def _mode(mode: int) -> Mode | None:
     return None
 
 
-@do
-def _file(path: Path) -> Steps[Digest, OSError]:
-    data = yield from FILE_BYTES(path)
-    return blob_id(data)
+def _file(path: Path) -> Result[Digest, OSError]:
+    match FILE_BYTES(path):
+        case Ok(data):
+            return Ok(blob_id(data))
+        case failure:
+            return Err(failure.error)
 
 
 def mounted_digests(
@@ -154,12 +164,15 @@ def attempted_inputs(taken: BuildSources, *, plan: IndexPlan) -> Digest | None:
     )
 
 
+@do
 def _targets(
     root: Path,
     modes: OrderedMapping[str, Mode],
-) -> OrderedMapping[str, bytes]:
+) -> Steps[OrderedMapping[str, bytes], Never]:
     links = (name for name, mode in modes.items() if mode is Mode.SYMLINK)
-    targets = read_values(root, links, reader=catching(OSError)(readlink))
+    targets = yield from observed_below(
+        root, links, read=catching(OSError)(readlink)
+    )
     return FrozenOrderedDict(
         (name, fsencode(target)) for name, target in targets.items()
     )
@@ -169,22 +182,65 @@ def _regular(modes: OrderedMapping[str, Mode]) -> Iterator[str]:
     return (name for name, mode in modes.items() if mode is not Mode.SYMLINK)
 
 
+@do
 def _unindexed(
     root: Path,
     modes: OrderedMapping[str, Mode],
-) -> OrderedMapping[str, Digest]:
-    input_read_values = read_values(root, _regular(modes), reader=_file)
+) -> Steps[OrderedMapping[str, Digest], Never]:
+    if not modes:
+        return NO_BLOBS
+    regular = yield from observed_below(root, _regular(modes), read=_file)
+    targets = yield from _targets(root, modes)
     return FrozenOrderedDict(
-        (name, blob_id(target))
-        for name, target in _targets(root, modes).items()
-    ) | FrozenOrderedDict.of(input_read_values)
+        (name, blob_id(target)) for name, target in targets.items()
+    ) | FrozenOrderedDict.of(regular)
 
 
-def _modes(root: Path, names: Iterable[str]) -> OrderedMapping[str, Mode]:
+@do
+def _modes(
+    root: Path,
+    names: Iterable[str],
+) -> Steps[OrderedMapping[str, Mode], Never]:
+    stats = yield from observed_below(root, names, read=FILE_LSTAT)
     return FrozenOrderedDict(
         (name, mode)
-        for name, found in lstat_all(root, names).items()
+        for name, found in stats.items()
         if (mode := _mode(found.st_mode)) is not None
+    )
+
+
+@do
+def _sources(
+    root: Path,
+    names: OrderedMapping[str, RepoPath],
+) -> Steps[FrozenList[SourceFile], HistoryError]:
+    directories = FrozenOrderedSet(
+        "/".join(path.parts[:end])
+        for path in names.values()
+        for end in range(1, len(path.parts))
+    )
+    stats = yield from observed_below(root, directories, read=FILE_LSTAT)
+    if len(stats) != len(directories) or not all(
+        S_ISDIR(found.st_mode) for found in stats.values()
+    ):
+        redirected = HistoryError(
+            reason="Missing or redirected source directory"
+        )
+        refused = yield from Err(redirected)
+        return refused
+    modes = yield from _modes(root, names)
+    regular = yield from observed_below(root, _regular(modes), read=FILE_BYTES)
+    targets = yield from _targets(root, modes)
+    data = FrozenOrderedDict.of(regular) | FrozenOrderedDict.of(targets)
+    if len(data) != len(names):
+        unreadable = HistoryError(reason="Missing or unreadable source")
+        refused = yield from Err(unreadable)
+        return refused
+    return FrozenList(
+        SourceFile(path=path, mode=mode, data=content)
+        for name, path in names.items()
+        if (mode := modes.get(name)) is not None
+        and (content := data.get(name)) is not None
     )
 
 
@@ -192,28 +248,28 @@ def source_files(root: Path, paths: Iterable[RepoPath]) -> Iterator[SourceFile]:
     names = FrozenOrderedDict((str(path), path) for path in paths)
     if any(parse_path(name) != path for name, path in names.items()):
         raise HistoryError(reason="Invalid source path")
-    directories = FrozenOrderedSet(
-        "/".join(path.parts[:end])
-        for path in names.values()
-        for end in range(1, len(path.parts))
+    return iter(raised(_sources(root, names) > run))
+
+
+@do
+def _tracked(
+    root: Path,
+    names: OrderedMapping[str, RepoPath],
+    *,
+    indexed: OrderedMapping[str, Digest],
+) -> Steps[FrozenOrderedDict[RepoPath, FileDigest], Never]:
+    modes = yield from _modes(root, names)
+    missing = FrozenOrderedDict(
+        (name, mode) for name, mode in modes.items() if name not in indexed
     )
-    stats = lstat_all(root, directories)
-    if len(stats) != len(directories) or not all(
-        S_ISDIR(found.st_mode) for found in stats.values()
-    ):
-        raise HistoryError(reason="Missing or redirected source directory")
-    modes = _modes(root, names)
-    input_read_all = read_all(root, _regular(modes))
-    data = FrozenOrderedDict.of(input_read_all) | FrozenOrderedDict.of(
-        _targets(root, modes)
-    )
-    if len(data) != len(names):
-        raise HistoryError(reason="Missing or unreadable source")
-    return (
-        SourceFile(path=path, mode=mode, data=content)
-        for name, path in names.items()
-        if (mode := modes.get(name)) is not None
-        and (content := data.get(name)) is not None
+    changed = yield from _unindexed(root, missing)
+    return FrozenOrderedDict(
+        sorted(
+            (path, FileDigest(content=content, mode=mode))
+            for name, path in names.items()
+            if (mode := modes.get(name)) is not None
+            and (content := indexed.get(name) or changed.get(name)) is not None
+        )
     )
 
 
@@ -224,16 +280,4 @@ def tracked_digests(
     indexed: OrderedMapping[str, Digest] = NO_BLOBS,
 ) -> FrozenOrderedDict[RepoPath, FileDigest]:
     names = FrozenOrderedDict((str(path), path) for path in paths)
-    modes = _modes(root, names)
-    missing = FrozenOrderedDict(
-        (name, mode) for name, mode in modes.items() if name not in indexed
-    )
-    changed = _unindexed(root, missing) if missing else NO_BLOBS
-    return FrozenOrderedDict(
-        sorted(
-            (path, FileDigest(content=content, mode=mode))
-            for name, path in names.items()
-            if (mode := modes.get(name)) is not None
-            and (content := indexed.get(name) or changed.get(name)) is not None
-        )
-    )
+    return value(_tracked(root, names, indexed=indexed) > run)
