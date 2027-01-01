@@ -1,4 +1,4 @@
-from importlib.util import find_spec
+from pathlib import PurePath
 from sys import monitoring
 from typing import Final, Protocol, final, runtime_checkable
 lazy from types import CodeType
@@ -7,14 +7,9 @@ import pytest
 
 OPTION: Final = "--runtime-starts"
 PLUGIN: Final = "tools.runtime_starts.plugin"
-RUNTIME: Final = "librarian.shell.runtime"
+RUNTIME: Final = str(PurePath("librarian", "shell", "runtime.py"))
 STARTED: Final = "_Run._run"
 TOOL: Final = monitoring.OPTIMIZER_ID
-
-
-def _source(module: str) -> str | None:
-    found = find_spec(module)
-    return found.origin if found is not None else None
 
 
 @runtime_checkable
@@ -26,10 +21,11 @@ class WorkerOutput(Protocol):
 class Starts:
     def __init__(self) -> None:
         self.total = 0
-        self._source = _source(RUNTIME)
 
     def __call__(self, code: CodeType, _offset: int) -> object:
-        if code.co_qualname != STARTED or code.co_filename != self._source:
+        if code.co_qualname != STARTED or not code.co_filename.endswith(
+            RUNTIME
+        ):
             return monitoring.DISABLE
         self.total += 1
         return None
