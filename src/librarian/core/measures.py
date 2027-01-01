@@ -193,7 +193,7 @@ def _owner(pair: tuple[SymbolId, int]) -> SymbolId:
 def _summed(
     owned: Iterable[tuple[SymbolId, int]],
 ) -> Iterator[tuple[SymbolId, int]]:
-    by_owner = iter(owned) ^ grouped(by=_owner)
+    by_owner = owned ^ grouped(by=_owner)
     yield from (
         (owner, total)
         for owner, amounts in by_owner.items()

@@ -209,7 +209,7 @@ def _symbol_path(symbol: Symbol) -> RepoPath:
 def declared(symbols: Iterable[Symbol]) -> Declared:
     return FrozenOrderedDict(
         (path, FrozenList(declarations(found)))
-        for path, found in (iter(symbols) ^ grouped(by=_symbol_path)).items()
+        for path, found in (symbols ^ grouped(by=_symbol_path)).items()
     )
 
 

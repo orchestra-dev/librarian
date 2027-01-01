@@ -245,7 +245,7 @@ def _ends(pair: tuple[tuple[int, int], str]) -> tuple[int, int]:
 def _graph_links(
     linked: Iterable[tuple[tuple[int, int], str]],
 ) -> Iterator[GraphLink]:
-    by_ends = iter(linked) ^ grouped(by=_ends)
+    by_ends = linked ^ grouped(by=_ends)
     for (source, target), found in sorted(by_ends.items()):
         kinds = sorted(kind for _, kind in found) ^ tallied()
         yield GraphLink(source=source, target=target, kinds=kinds)

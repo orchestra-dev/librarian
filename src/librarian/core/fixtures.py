@@ -630,7 +630,7 @@ NO_NAMES: Final = FrozenOrderedSet[str]()
 def plugin_imports(
     requests: Iterable[FixtureRequest],
 ) -> Iterator[ImportedPath]:
-    plugins = (iter(requests) ^ grouped(by=_kind)).get(
+    plugins = (requests ^ grouped(by=_kind)).get(
         RequestKind.PLUGIN, NO_REQUESTS
     )
     return (

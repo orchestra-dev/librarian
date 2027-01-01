@@ -64,7 +64,7 @@ def _missing(
     *,
     versions: Versions,
 ) -> Iterator[RunName]:
-    for path, candidates in (iter(names) ^ grouped(by=_path)).items():
+    for path, candidates in (names ^ grouped(by=_path)).items():
         wanted = FrozenOrderedSet(candidates)
         matched = FrozenOrderedSet(
             found

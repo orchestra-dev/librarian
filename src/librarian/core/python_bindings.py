@@ -714,7 +714,7 @@ def _name(entry: Declaration) -> str:
 def _group_names(
     entries: Iterable[Declaration],
 ) -> Iterator[tuple[Frame, FrozenOrderedDict[str, FrozenList[Declaration]]]]:
-    for frame, declarations in (iter(entries) ^ grouped(by=_frame)).items():
+    for frame, declarations in (entries ^ grouped(by=_frame)).items():
         yield frame, (declarations ^ grouped(by=_name))
 
 

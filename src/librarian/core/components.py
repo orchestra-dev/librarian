@@ -39,7 +39,7 @@ def _get[V](table: _Table[V], node: int) -> V | None:
 
 
 def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
-    buckets = iter(entries) ^ grouped(by=_bucket)
+    buckets = entries ^ grouped(by=_bucket)
     return table | FrozenOrderedDict(
         (
             bucket,
