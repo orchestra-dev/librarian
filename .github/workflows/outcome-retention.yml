@@ -1,0 +1,69 @@
+name: Outcome retention
+
+on:
+  workflow_call:
+    outputs:
+      receipt:
+        description: Successful merge group executions verified against main
+        value: ${{ jobs.reconcile.outputs.receipt }}
+  workflow_run:
+    workflows: [Outcome close signal]
+    types: [completed]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  reconcile:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success')) &&
+      vars.LIBRARIAN_OUTCOME_RETENTION == 'enabled'
+    outputs:
+      receipt: ${{ steps.import.outputs.receipt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    env:
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - id: main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'refs/heads/main' }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: orchestra-dev/standards
+          ref: 09822377528a2e29fa6a4205f61e8b9c878b3c5c
+          path: .standards
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version-file: .standards/pyproject.toml
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .standards/packages/typescript/src/standards_typescript/config/tools/package.json
+
+      - working-directory: .standards
+        run: uv python install
+
+      - run: uv sync --frozen
+
+      - name: Reconcile outcome refs
+        id: import
+        env:
+          STANDARDS_IMPORT_QUEUE: ${{ github.event_name == 'push' && 'enabled' || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --frozen -q --all-packages --project .standards/checks python -I
+          -m checks.runtime.reconcile_outcomes
