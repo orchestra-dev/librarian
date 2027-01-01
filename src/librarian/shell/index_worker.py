@@ -9,7 +9,7 @@ lazy from pathlib import Path
 from std.codec import Json
 from std.command import CommandFailed
 from std.record import field, stateful
-from std.result import Err, Ok
+from std.result import Err, Ok, catching, raised
 lazy from anyio import from_thread
 lazy from std.result import Result
 
@@ -44,7 +44,6 @@ class Launch(Protocol):
         self,
         request: Analysis,
         reader: PreparationReader,
-        /,
     ) -> Preparation: ...
 
 
@@ -52,7 +51,6 @@ class PrepareGraph(Protocol):
     def __call__(
         self,
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
     ) -> Preparation | IndexPending: ...
@@ -109,6 +107,16 @@ class PreparationReader:
         return INCOMPLETE
 
 
+@catching(RuntimeError)
+def _on_loop[*A](call: Callable[[*A], None], *arguments: *A) -> None:
+    from_thread.run_sync(call, *arguments)
+
+
+@catching(RuntimeError)
+def _awaited(messages: Queue[Reply]) -> Reply:
+    return from_thread.run(messages.get)
+
+
 @final
 @stateful
 class _Reply:
@@ -133,7 +141,7 @@ class _Reply:
         progress: Callable[[str | None], None] | None = None,
     ) -> Preparation | IndexPending:
         while True:
-            match from_thread.run(self.messages.get):
+            match raised(_awaited(self.messages)):
                 case str() | None as message:
                     if progress is not None:
                         progress(message)
@@ -242,18 +250,18 @@ class ClaimWorker:
     def background(self, root: Path, *, compiler_lock: Path | None) -> None:
         request = Analysis(root=root)
         job = self._job(request, compiler_lock=compiler_lock)
-        from_thread.run_sync(self._start, job, IndexPending(activity=STARTING))
+        _ = raised(_on_loop(self._start, job, IndexPending(activity=STARTING)))
 
     def __call__(
         self,
         request: Analysis,
-        /,
         *,
         compiler_lock: Path | None,
         progress: Callable[[str | None], None] | None = None,
     ) -> Preparation | IndexPending:
         job = self._job(request, compiler_lock=compiler_lock)
-        from_thread.run_sync(self._start, job, self._notice(compiler_lock))
+        notice = self._notice(compiler_lock)
+        _ = raised(_on_loop(self._start, job, notice))
         with ExitStack() as cancel:
             _ = cancel.callback(from_thread.run_sync, job.reply.abandoned.set)
             answer = job.reply.receive(

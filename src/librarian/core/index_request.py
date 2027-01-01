@@ -1,6 +1,6 @@
 from enum import Enum, auto
-from pathlib import Path
 from typing import final
+lazy from pathlib import Path
 
 from std.record import record
 
