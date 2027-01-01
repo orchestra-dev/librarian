@@ -12,7 +12,7 @@ from typing import Final, Protocol, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from sqlite3 import Connection
 
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -178,7 +178,7 @@ lazy from librarian.shell.infrastructure.index.runtime import ProjectedIndex
 
 type DocumentReader = Callable[[bytes], Decoded[Document]]
 
-DOCUMENT: Final = Json(Document, preserve_type=False)
+DOCUMENT: Final = Json(Document, tags=Tags.OMITTED)
 type Payload = tuple[bytes, Digest] | None
 TABLE: Final = "CREATE TABLE IF NOT EXISTS scip_documents_v5 (digest BLOB PRIMARY KEY, payload BLOB NOT NULL, proof TEXT NOT NULL) WITHOUT ROWID"
 
@@ -468,9 +468,9 @@ class _FailedInputs:
 
 
 RETAINED: Final = 4
-CATALOG: Final = Json(Catalog, preserve_type=False)
-FAILURE_REPORT: Final = Json(_FailureReport, preserve_type=False)
-FAILED_INPUTS: Final = Json(_FailedInputs, preserve_type=False)
+CATALOG: Final = Json(Catalog, tags=Tags.OMITTED)
+FAILURE_REPORT: Final = Json(_FailureReport, tags=Tags.OMITTED)
+FAILED_INPUTS: Final = Json(_FailedInputs, tags=Tags.OMITTED)
 SNAPSHOTS: Final = "snapshots"
 
 

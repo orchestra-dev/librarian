@@ -23,7 +23,7 @@ lazy from collections.abc import Generator, Iterable
 
 from anyio import wait_readable
 from std import effect
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.record import record
 from std.result import Ok, raised
 lazy from std.codec import Codec
@@ -66,10 +66,10 @@ class Exit:
     status: int
 
 
-BOOT: Final = Json(str, preserve_type=False)
-ATTACH: Final = Json(Attachment, preserve_type=False)
-ANALYZE: Final = Json(Analysis, preserve_type=False)
-RESULT: Final = Json(Output | Exit, preserve_type=False)
+BOOT: Final = Json(str, tags=Tags.OMITTED)
+ATTACH: Final = Json(Attachment, tags=Tags.OMITTED)
+ANALYZE: Final = Json(Analysis, tags=Tags.OMITTED)
+RESULT: Final = Json(Output | Exit, tags=Tags.OMITTED)
 
 
 @effect.catching(OSError)

@@ -4,7 +4,7 @@ from statistics import median
 from typing import Final, final, override
 lazy from collections.abc import Iterator
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, grouped
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence
@@ -95,7 +95,7 @@ class Report:
     samples: FrozenList[Sample]
 
 
-REPORT: Final = Json(Report, preserve_type=False)
+REPORT: Final = Json(Report, tags=Tags.OMITTED)
 
 
 @final

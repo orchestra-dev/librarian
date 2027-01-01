@@ -63,7 +63,7 @@ def common_git_dir(git_dir: Path) -> Path:
 
 
 def stat_optional(path: Path) -> stat_result | None:
-    found = path >> file_stat(follow_symlinks=True) > run
+    found = path >> file_stat > run
     return found.value if isinstance(found, Ok) else None
 
 
@@ -95,7 +95,7 @@ async def _worktree_state(
     git_dir: Path,
     path: Path,
 ) -> Ok[None]:
-    _ = raised(await (workdir >> file_stat(follow_symlinks=True)))
+    _ = raised(await (workdir >> file_stat))
     value(await directories_below(git_dir, path))
     return Ok(None)
 

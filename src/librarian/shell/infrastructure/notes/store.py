@@ -19,7 +19,7 @@ from pygit2 import (
     Repository,
     Tree,
 )
-from std.codec import Codec, Json
+from std.codec import Codec, Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -85,7 +85,7 @@ OUTCOMES: Final = Kind(name="outcomes")
 RUNS: Final = Kind(name="runs")
 READ_REJECTIONS: Final = Kind(name="read-rejections")
 READ_REJECTION: Final = Json(
-    Literal["pytest-audit-rejected"], preserve_type=False
+    Literal["pytest-audit-rejected"], tags=Tags.OMITTED
 )
 KINDS: Final = (READ_REJECTIONS, RUNS, OUTCOMES)
 WORKTREE_OUTCOMES: Final = "refs/worktree/librarian/outcomes"

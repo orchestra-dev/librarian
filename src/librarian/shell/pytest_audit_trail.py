@@ -1,7 +1,7 @@
 from enum import StrEnum, auto
 from typing import Final, Literal, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList
 from std.record import record
 
@@ -31,7 +31,7 @@ class AuditInputs:
     absent: FrozenList[WirePath]
 
 
-AUDIT_INPUTS: Final = Json(AuditInputs, preserve_type=False)
+AUDIT_INPUTS: Final = Json(AuditInputs, tags=Tags.OMITTED)
 
 
 @final
@@ -66,4 +66,4 @@ class ReadTrail:
     gaps: FrozenList[AuditGap]
 
 
-READ_TRAIL: Final = Json(ReadTrail, preserve_type=False)
+READ_TRAIL: Final = Json(ReadTrail, tags=Tags.OMITTED)

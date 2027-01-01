@@ -9,7 +9,7 @@ lazy from os import stat_result
 
 from pygit2 import GitError, hashfile
 from std import blocking
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import effect
 from std.record import record
@@ -128,7 +128,7 @@ class _Attempt:
     dependencies: FrozenList[Dependency]
 
 
-_ATTEMPT: Final = Json(_Attempt, preserve_type=False)
+_ATTEMPT: Final = Json(_Attempt, tags=Tags.OMITTED)
 
 
 def attempted_inputs(taken: BuildSources, *, plan: IndexPlan) -> Digest | None:

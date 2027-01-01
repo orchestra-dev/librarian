@@ -14,7 +14,7 @@ from typing import (
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
 
-from std.codec import Json, json, validated
+from std.codec import Json, Tags, json, validated
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, stateful
 from std.result import FailureError, catching, raised
@@ -636,7 +636,7 @@ type ImportedPathRows = FrozenList[ImportedPathRow]
 type FileImportRows = FrozenList[FileImportRow]
 type ThirdPartyRows = FrozenList[ThirdPartyRow]
 type ModuleRows = FrozenList[ModuleRow]
-PLUGINS: Final = Json(tuple[PackageName, ...], preserve_type=False)
+PLUGINS: Final = Json(tuple[PackageName, ...], tags=Tags.OMITTED)
 type FixtureRows = FrozenList[FixtureRow]
 type FixtureRequestRows = FrozenList[FixtureRequestRow]
 type NameUseRows = FrozenList[NameUseRow]
