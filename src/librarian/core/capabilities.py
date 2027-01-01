@@ -31,6 +31,7 @@ from librarian.core.keys import (
 from librarian.core.reaches import ReadAnalysis, execution_required
 from librarian.core.scip import IndexInfo, IndexMeta
 from librarian.core.selection import CONFTESTS, node_path, select
+from librarian.core.settings import LOCKFILES
 from librarian.core.tree import CODE, File, Language, language_of
 from librarian.core.units import (
     Composed,
@@ -331,18 +332,27 @@ class _Coverage:
         return bool(self.missing) or not isinstance(self.analysis, Indexed)
 
 
+def _locked(path: RepoPath, *, snapshot: Snapshot) -> bool:
+    return path.name in LOCKFILES and bool(
+        snapshot.graph.configs.settings.get(path)
+    )
+
+
 def _coverage(
     needed: OrderedSet[RepoPath],
     *,
     snapshot: Snapshot,
     analysis: Analysis,
 ) -> _Coverage:
+    sources = FrozenOrderedSet(
+        path for path in needed if not _locked(path, snapshot=snapshot)
+    )
     return _Coverage(
         analysis=analysis,
-        paths=FrozenOrderedSet(needed),
+        paths=sources,
         missing=FrozenOrderedSet(
             path
-            for path in needed
+            for path in sources
             if not _covered(path, snapshot=snapshot, analysis=analysis)
         ),
     )

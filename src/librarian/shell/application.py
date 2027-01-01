@@ -692,12 +692,22 @@ def _indexed(built: IndexInfo | None) -> Indexed | NoIndex:
             return Indexed.by(built.commands)
 
 
-def _indexed_sources(built: IndexInfo | None) -> FrozenOrderedSet[RepoPath]:
-    return (
-        FrozenOrderedSet(row.path for row in built.files)
-        if built is not None
-        else FrozenOrderedSet()
-    )
+def _indexed_sources(
+    index: IndexState,
+    *,
+    files: OrderedMapping[RepoPath, FileDigest],
+) -> FrozenOrderedSet[RepoPath]:
+    built = index.built
+    return FrozenOrderedSet((
+        *(row.path for row in (built.files if built is not None else ())),
+        *(
+            row.path
+            for meta in index.indexed.values()
+            for row in meta.files
+            if (found := files.get(row.path)) is not None
+            and found.content == row.hash
+        ),
+    ))
 
 
 def _start(code: Code, *, path: RepoPath) -> Start:
@@ -1547,7 +1557,7 @@ class _Snapshots:
             syntax_errors=FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()
             ),
-            indexed_sources=_indexed_sources(built),
+            indexed_sources=_indexed_sources(sources.index, files=digests),
             literals=mentions.literals,
             position_readers=mentions.position_readers,
         )
@@ -1711,7 +1721,9 @@ class _Snapshots:
                         files=FrozenOrderedDict.of(digests),
                         pins=self.pins(digests, sources=sources),
                         lock=lock_of(sources.reads.lock.sources),
-                        indexed_sources=_indexed_sources(built),
+                        indexed_sources=_indexed_sources(
+                            sources.index, files=digests
+                        ),
                     ),
                     configs=configs,
                     environment=self.inputs.environment,
@@ -1721,7 +1733,8 @@ class _Snapshots:
         built = sources.index.built
         return (
             snapshot.pins == self.pins(snapshot.files, sources=sources)
-            and snapshot.indexed_sources == _indexed_sources(built)
+            and snapshot.indexed_sources
+            == _indexed_sources(sources.index, files=snapshot.files)
             and snapshot.syntax_errors
             == FrozenOrderedSet(
                 built.syntax_errors if built is not None else ()

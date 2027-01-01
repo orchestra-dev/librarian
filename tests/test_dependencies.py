@@ -450,6 +450,20 @@ def test_repository_code_has_edges_into_a_git_dependency(
     )
 
 
+def test_an_indexed_dependency_file_is_an_indexed_source(
+    tmp_path: Path,
+) -> None:
+    found = _opened(
+        _repo(tmp_path / "repo"),
+        cache=tmp_path / "cache",
+        indexer=DependencyIndexer(),
+    )
+    mounted = FrozenOrderedSet(
+        map(repo_path, ("@deps/std/std/collections.py", "@deps/std/std/base.py"))
+    )
+    assert mounted <= _snapshot(found).indexed_sources
+
+
 def test_registry_and_editable_packages_are_not_indexed(tmp_path: Path) -> None:
     session = _opened(
         _repo(tmp_path / "repo"),
