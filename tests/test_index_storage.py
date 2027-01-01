@@ -93,8 +93,9 @@ from librarian.shell.infrastructure.index.store import (
     IndexView,
 )
 from librarian.shell.infrastructure.shared.processes import Process
-from tests import index_builds, program, projections, settings_inputs
+from tests import index_builds, projections, settings_inputs
 from tests.calls import CallLog, call
+from tests.claiming import claim
 from tests.commands import Command, Invocation
 from tests.examples import package_files
 from tests.index_builds import (
@@ -1273,7 +1274,7 @@ def test_only_an_active_first_rust_index_allows_a_warned_hold(
     tmp_path: Path,
 ) -> None:
     server = _queued(tmp_path)
-    idle = program.claim(server, "a", Aspect.BODY, TARGET)
+    idle = claim(server, "a", Aspect.BODY, TARGET)
     assert idle.pending
     assert not idle.granted
     assert not server.held(AGENT_A)
@@ -1314,14 +1315,14 @@ def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
     tmp_path: Path,
 ) -> None:
     with _linked_queues(tmp_path) as (one, two):
-        first = program.claim(one, "a", Aspect.BODY, TARGET)
+        first = claim(one, "a", Aspect.BODY, TARGET)
         assert first.warning
         (mine,) = first.granted
-        conflict = program.claim(two, "b", Aspect.SIGNATURE, TARGET)
+        conflict = claim(two, "b", Aspect.SIGNATURE, TARGET)
         assert conflict.conflicts
         assert not conflict.granted
         assert one.release(AGENT_A) == 1
-        second = program.claim(two, "b", Aspect.BODY, TARGET)
+        second = claim(two, "b", Aspect.BODY, TARGET)
         assert second.warning == first.warning
         (other,) = second.granted
         assert other.terms == mine.terms
@@ -1334,7 +1335,7 @@ def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
 
 
 def _opened_graph(one: Librarian) -> Path:
-    assert program.claim(one, "a", Aspect.BODY, TARGET).ok
+    assert claim(one, "a", Aspect.BODY, TARGET).ok
     assert one.release(AGENT_A) == 1
     return _source_store(one).path
 
@@ -1346,7 +1347,7 @@ def test_a_linked_first_claim_ignores_a_changed_graph_at_the_same_path(
         path = _opened_graph(one)
         with closing(connect(path)) as db, db:
             _ = db.execute("DELETE FROM graph_symbols")
-        assert program.claim(two, "b", Aspect.BODY, TARGET).ok
+        assert claim(two, "b", Aspect.BODY, TARGET).ok
         assert _source_store(two).synced().files
         assert two.release(AGENT_B) == 1
 
@@ -1357,7 +1358,7 @@ def test_a_missing_linked_graph_is_left_alone_and_rebuilt_locally(
     with _linked_queues(tmp_path) as (one, two):
         path = _opened_graph(one)
         path.unlink()
-        assert program.claim(two, "b", Aspect.BODY, TARGET).ok
+        assert claim(two, "b", Aspect.BODY, TARGET).ok
         assert _source_store(two).synced().files
         assert not path.exists()
         assert two.release(AGENT_B) == 1
@@ -1376,11 +1377,11 @@ def test_an_edit_while_the_linked_graph_opens_blocks_the_hold(
                 write_file(two.checkout.root, file_name, EDITED)
 
         with tracking(edit):
-            stale = program.claim(two, "b", Aspect.BODY, TARGET)
+            stale = claim(two, "b", Aspect.BODY, TARGET)
         assert stale.error
         assert not two.held(AGENT_B)
         assert not _source_store(two).synced().files
-        assert program.claim(two, "b", Aspect.BODY, TARGET).ok
+        assert claim(two, "b", Aspect.BODY, TARGET).ok
         assert _source_store(two).synced().files
         assert two.release(AGENT_B) == 1
 
@@ -1400,7 +1401,7 @@ def test_a_linked_graph_does_not_hide_a_changed_local_index(
                     )
 
         with tracking(published):
-            result = program.claim(two, "b", Aspect.BODY, TARGET)
+            result = claim(two, "b", Aspect.BODY, TARGET)
         assert not result.granted
         assert not two.held(AGENT_B)
         assert local.index_stamp() == "new-index"
@@ -1409,7 +1410,7 @@ def test_a_linked_graph_does_not_hide_a_changed_local_index(
 def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:
     server = _queued(tmp_path)
     with _index_files(server).store.monitor.recording():
-        first = program.claim(server, "a", Aspect.BODY, TARGET)
+        first = claim(server, "a", Aspect.BODY, TARGET)
         assert first.ok
         assert first.pending is None
         assert first.warning
@@ -1417,13 +1418,11 @@ def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:
         assert server.renew(AGENT_A) == 1
         (held,) = server.held(AGENT_A)
         assert held.warning == first.warning
-        conflict = program.claim(server, "b", Aspect.SIGNATURE, TARGET)
+        conflict = claim(server, "b", Aspect.SIGNATURE, TARGET)
         assert conflict.conflicts
         assert not conflict.granted
         assert server.release(AGENT_A) == 1
-        assert not program.claim(
-            server, "b", Aspect.BODY, symbol("lib.rs::absent")
-        ).ok
+        assert not claim(server, "b", Aspect.BODY, symbol("lib.rs::absent")).ok
         assert not server.held(AGENT_B)
 
 
@@ -1445,14 +1444,14 @@ mod local {
     two = symbol("lib.rs::local.two!")
     scope = symbol("lib.rs::local")
     with _index_files(server).store.monitor.recording():
-        result = program.claim(server, "a", Aspect.SIGNATURE, one, two)
+        result = claim(server, "a", Aspect.SIGNATURE, one, two)
         assert result.granted
         assert server.release(AGENT_A, symbols=(scope,)) == 0
         assert server.release(AGENT_A, symbols=(one,)) == 1
-        assert program.claim(server, "b", Aspect.BODY, scope).conflicts
+        assert claim(server, "b", Aspect.BODY, scope).conflicts
         assert server.release(AGENT_A, symbols=(two,)) == 1
         assert not server.held(AGENT_A)
-        assert program.claim(server, "b", Aspect.BODY, scope).granted
+        assert claim(server, "b", Aspect.BODY, scope).granted
 
 
 def test_rust_macro_holds_survive_release_of_an_independent_body_hold(
@@ -1463,10 +1462,10 @@ def test_rust_macro_holds_survive_release_of_an_independent_body_hold(
     scope = symbol("lib.rs::<toplevel>")
     name = symbol("lib.rs::one!")
     with _index_files(server).store.monitor.recording():
-        assert program.claim(server, "a", Aspect.BODY, scope).granted
-        assert program.claim(server, "a", Aspect.SIGNATURE, name).granted
+        assert claim(server, "a", Aspect.BODY, scope).granted
+        assert claim(server, "a", Aspect.SIGNATURE, name).granted
         assert server.release(AGENT_A, symbols=(scope,)) == 1
-        assert program.claim(server, "b", Aspect.BODY, scope).conflicts
+        assert claim(server, "b", Aspect.BODY, scope).conflicts
         assert server.release(AGENT_A, symbols=(name,)) == 1
         assert not server.held(AGENT_A)
 
@@ -1474,13 +1473,13 @@ def test_rust_macro_holds_survive_release_of_an_independent_body_hold(
 def test_a_stale_graph_never_authorizes_a_pending_hold(tmp_path: Path) -> None:
     server = _queued(tmp_path)
     assert isinstance(server.prepare_claim_graph(), PreparedGraph)
-    current = program.claim(server, "b", Aspect.BODY, TARGET)
+    current = claim(server, "b", Aspect.BODY, TARGET)
     assert current.ok
     assert current.warning is None
     assert server.release(AGENT_B) == 1
     write_file(tmp_path, LIB, EDITED)
     with _index_files(server).store.monitor.recording():
-        stale = program.claim(server, "a", Aspect.BODY, TARGET)
+        stale = claim(server, "a", Aspect.BODY, TARGET)
     assert stale.pending
     assert not stale.warning
     assert not server.held(AGENT_A)
@@ -1497,7 +1496,7 @@ def _partial_rust(tmp_path: Path, *, file_name: str) -> Librarian:
     stage(tmp_path)
     assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
     spare = symbol(f"{file_name}::spare")
-    denied = program.claim(worker, "a", Aspect.BODY, spare)
+    denied = claim(worker, "a", Aspect.BODY, spare)
     assert denied.error
     assert str(spare) in denied.error
     assert not worker.held(AGENT_A)
@@ -1511,7 +1510,7 @@ def test_uncovered_rust_calls_still_protect_both_claim_directions(
 ) -> None:
     server = _partial_rust(tmp_path, file_name=file_name)
     spare = symbol(f"{file_name}::spare")
-    first = program.claim(server, "a", Aspect.BODY, spare)
+    first = claim(server, "a", Aspect.BODY, spare)
     assert first.warning
     assert str(spare) in first.warning
     (held,) = server.held(AGENT_A)
@@ -1520,12 +1519,12 @@ def test_uncovered_rust_calls_still_protect_both_claim_directions(
     assert edge.dst == TARGET
     assert edge.evidence is Evidence.NAME
     assert edge in server.graph.edges_to(TARGET)
-    assert program.claim(server, "b", Aspect.SIGNATURE, TARGET).conflicts
+    assert claim(server, "b", Aspect.SIGNATURE, TARGET).conflicts
     assert server.release(AGENT_A) == 1
-    precise = program.claim(server, "b", Aspect.SIGNATURE, TARGET)
+    precise = claim(server, "b", Aspect.SIGNATURE, TARGET)
     assert precise.ok
     assert not precise.warning
-    assert program.claim(server, "a", Aspect.BODY, spare).conflicts
+    assert claim(server, "a", Aspect.BODY, spare).conflicts
     assert not server.held(AGENT_A)
 
 
@@ -1575,19 +1574,19 @@ def test_rust_macro_targets_protect_aliases_without_certifying_expansion(
     (edge,) = worker.graph.edges_from(active)
     assert edge.dst == name
     assert edge.evidence is Evidence.SCIP
-    denied = program.claim(worker, "a", Aspect.SIGNATURE, name)
+    denied = claim(worker, "a", Aspect.SIGNATURE, name)
     assert denied.error
     assert "generated" in denied.error
     server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
-    hold = program.claim(server, "a", Aspect.SIGNATURE, name)
+    hold = claim(server, "a", Aspect.SIGNATURE, name)
     assert hold.granted
     assert hold.warning
     assert "generated" in hold.warning
-    assert program.claim(server, "b", Aspect.BODY, active).conflicts
-    assert program.claim(server, "b", Aspect.BODY, spare).conflicts
+    assert claim(server, "b", Aspect.BODY, active).conflicts
+    assert claim(server, "b", Aspect.BODY, spare).conflicts
     assert server.release(AGENT_A) == 1
-    assert program.claim(server, "a", Aspect.SIGNATURE, TARGET).granted
-    assert program.claim(server, "b", Aspect.BODY, spare).granted
+    assert claim(server, "a", Aspect.SIGNATURE, TARGET).granted
+    assert claim(server, "b", Aspect.BODY, spare).granted
 
 
 def test_a_rust_diagnostic_preserves_positive_alias_conflicts(
@@ -1607,11 +1606,11 @@ def test_a_rust_diagnostic_preserves_positive_alias_conflicts(
     )
     assert isinstance(worker.prepare_claim_graph(), PreparedGraph)
     server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
-    held = program.claim(server, "a", Aspect.SIGNATURE, TARGET)
+    held = claim(server, "a", Aspect.SIGNATURE, TARGET)
     assert held.warning
     assert held.granted
     caller = symbol("lib.rs::spare")
-    result = program.claim(server, "b", Aspect.BODY, caller)
+    result = claim(server, "b", Aspect.BODY, caller)
     assert result.warning
     assert result.conflicts
     assert not result.granted
@@ -1646,22 +1645,22 @@ def test_a_rust_alias_with_two_targets_protects_both_signatures(
 ) -> None:
     worker = _ambiguous_rust_alias(tmp_path)
     check = symbol("caller.rs::check")
-    assert program.claim(worker, "a", Aspect.BODY, check).error
+    assert claim(worker, "a", Aspect.BODY, check).error
     server = replace(worker, claim_policy=ClaimPolicy.WARN_ON_RUST_GAPS)
     for target in (TARGET, symbol("other.rs::run")):
-        held = program.claim(server, "a", Aspect.SIGNATURE, target)
+        held = claim(server, "a", Aspect.SIGNATURE, target)
         assert held.granted
         assert not held.warning
-        refused = program.claim(server, "b", Aspect.BODY, check)
+        refused = claim(server, "b", Aspect.BODY, check)
         assert refused.warning
         assert refused.conflicts
         assert not refused.granted
         assert server.release(AGENT_A) == 1
-    caller_hold = program.claim(server, "b", Aspect.BODY, check)
+    caller_hold = claim(server, "b", Aspect.BODY, check)
     assert caller_hold.granted
     assert caller_hold.warning
     for provider in (TARGET, symbol("other.rs::run")):
-        assert program.claim(server, "a", Aspect.SIGNATURE, provider).conflicts
+        assert claim(server, "a", Aspect.SIGNATURE, provider).conflicts
     assert not server.held(AGENT_A)
     assert server.release(AGENT_B) == 1
 
@@ -1672,7 +1671,7 @@ def test_a_damaged_catalog_is_not_a_pending_first_index(tmp_path: Path) -> None:
         path = _index_files(server).store.catalog_path
         path.parent.mkdir(parents=True, exist_ok=True)
         _ = path.write_text("{")
-        result = program.claim(server, "a", Aspect.BODY, TARGET)
+        result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.pending
     assert not result.granted
     assert not server.held(AGENT_A)
@@ -1684,7 +1683,7 @@ def test_a_missing_tracked_input_blocks_a_pending_claim(tmp_path: Path) -> None:
     stage(tmp_path)
     (tmp_path / "other.rs").unlink()
     with _index_files(server).store.monitor.recording():
-        result = program.claim(server, "a", Aspect.BODY, TARGET)
+        result = claim(server, "a", Aspect.BODY, TARGET)
     assert not result.granted
     assert result.error
     assert not server.held(AGENT_A)
@@ -1697,7 +1696,7 @@ def test_a_pending_index_cannot_hide_a_bad_installation(tmp_path: Path) -> None:
     info = settings_inputs.installed(tmp_path, "six", top_level="six\n")
     (info / "RECORD").unlink()
     with _index_files(server).store.monitor.recording():
-        result = program.claim(server, "a", Aspect.BODY, TARGET)
+        result = claim(server, "a", Aspect.BODY, TARGET)
     assert result.error == "could not validate the installed package metadata"
     assert not server.held(AGENT_A)
 
@@ -1716,7 +1715,7 @@ def test_publication_before_the_graph_write_reopens_the_compiler_result(
             assert isinstance(server.prepare_claim_graph(), PreparedGraph)
 
         _ = active.enter_context(tracking(publish))
-        result = program.claim(server, "a", Aspect.BODY, TARGET)
+        result = claim(server, "a", Aspect.BODY, TARGET)
     assert server.index_status().last_generation
     assert result.ok
     assert not result.warning
@@ -1817,7 +1816,7 @@ def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
         assert observed.calls == FrozenList((call("prepare"), call("prepare")))
         return
     assert isinstance(prepared, PreparedGraph)
-    assert program.claim(worker, "a", Aspect.BODY, symbol("lib.rs::run")).ok
+    assert claim(worker, "a", Aspect.BODY, symbol("lib.rs::run")).ok
     (current,) = edits
     preparations = (
         (call("prepare"),)

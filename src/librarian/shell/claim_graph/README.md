@@ -1,0 +1,9 @@
+# Reuse graphs and indexes safely
+
+While a first Rust build is pending, a project host can answer a warned claim from a [read-only source graph](pending.py). Clean linked worktrees must match on repository, commit, source bytes, parser and fixture settings. A changed or missing database requires local refresh. The requester checks its own files, installation and index before taking a hold and uses its own recorded tests. This graph supplies no compiler or QA evidence.
+
+An MCP claim in a clean linked worktree builds its own compiler index. On the first graph load, Librarian can reuse [resolved references](resolution.py) from another clean worktree at the same commit. It compares the current compiler documents, file snapshots, settings, commands, indexers and parser before reading those references. A damaged record or a mounted dependency requires fresh resolution. Each worktree keeps its own graph, compiler generation and QA evidence.
+
+In a local Python project, each isolated indexer sees its sources, runtime, packages and generated configuration, plus shared settings, auxiliary files and directories. TypeScript isolation requires a configuration Librarian generates. Librarian plans from the recorded scope, checks the live runtimes and accepts only intact outputs with complete coverage and matching inputs. A partial Python patch cannot supply this proof. Running an indexer requires a second runtime check after execution. Librarian rechecks the project before publication.
+
+The [Python binding check](../../core/python_index.py) can preserve a complete index across a same-width local rename. In supported functions the compiler must identify one numbered local definition and every use at the same positions. A collision, an unsupported use or a change to any other input prevents that inference. The new source still gets its own snapshot and check keys. Other languages need evidence from their own binding rules.

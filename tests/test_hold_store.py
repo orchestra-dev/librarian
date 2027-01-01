@@ -34,7 +34,7 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
-from tests.program import claim_request
+from tests.claim_requests import claim_request
 from tests.support import (
     BILLING,
     PINS,

@@ -77,9 +77,10 @@ from librarian.shell.installations import Inventory, PackageDetails
 from librarian.shell.interfaces.library import CommandGraph, Keys
 from tests import locked_checkout
 from tests.calls import CallLog, call
+from tests.claiming import claim
 from tests.fakes import TREE_ROOT, FakeTree
 from tests.locked_checkout import COMMIT
-from tests.program import InProcessLaunch, claim
+from tests.program import InProcessLaunch
 from tests.scip_fixtures import OccurrenceRole, Range, doc, index, occ
 from tests.support import (
     commit,

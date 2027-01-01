@@ -38,7 +38,6 @@ lazy from librarian.shell.application import (
 )
 lazy from librarian.shell.interfaces import hook
 lazy from librarian.shell.interfaces.map.render import page
-lazy from librarian.shell.interfaces.project.client import connect
 lazy from librarian.shell.outcome_request import (
     MainPublication,
     PromotedPublication,
@@ -49,6 +48,7 @@ lazy from librarian.shell.process_environment import (
     EnvironmentVariables,
     ProcessEnvironment,
 )
+lazy from librarian.shell.project_client import connect
 
 NO_AGENT: Final = "error: pass --agent, set LIBRARIAN_AGENT or commit from a Claude Code session"
 OK: Final = 0
@@ -141,7 +141,7 @@ class McpCommand:
     repo: str
 
     def run(self, *, environment: ProcessEnvironment) -> int:
-        return connect(Path(self.repo).absolute(), environment=environment)
+        return connect(Path(self.repo), environment=environment)
 
 
 class MapIndex(Enum):
