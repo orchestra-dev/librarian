@@ -79,6 +79,7 @@ FUNCTION: Final = Function(
 def test_a_claim_view_carries_the_result() -> None:
     assert claim_view(REFUSED) == FrozenOrderedDict((
         ("ok", False),
+        ("pending", None),
         ("granted", FrozenList()),
         ("conflicts", FrozenList((describe(CONFLICT),))),
         ("error", "capped"),

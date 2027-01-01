@@ -48,7 +48,7 @@ from librarian.shell.interfaces.mcp import (
     SymbolView,
     build_server,
 )
-from librarian.shell.interfaces.project.jobs import launched
+from librarian.shell.project_jobs import launched
 from librarian.shell.project_protocol import (
     ANALYZE,
     RESULT,
@@ -59,12 +59,12 @@ from librarian.shell.project_protocol import (
 from tests import caller_identities
 from tests.caller_identities import LANE
 from tests.calls import CallLog, call
+from tests.claiming import claim
 from tests.fakes import FakeApplication, FakeOpener
 from tests.hook_paths import nowhere
 from tests.indexer import EMPTY_INDEX, RecordedIndex
 from tests.program import (
     InProcessLaunch,
-    claim,
     dependents,
     holds_path,
     librarian_at,

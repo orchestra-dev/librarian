@@ -2,13 +2,17 @@ from contextlib import ExitStack, contextmanager
 from os import close, geteuid
 from pathlib import Path
 from socket import (
+    AF_UNIX,
     CMSG_LEN,
     MSG_CMSG_CLOEXEC,
     MSG_CTRUNC,
     MSG_TRUNC,
     SCM_RIGHTS,
     SO_PEERCRED,
+    SOCK_SEQPACKET,
+    SOCK_STREAM,
     SOL_SOCKET,
+    fromfd,
     send_fds,
     socket,
 )
@@ -17,6 +21,8 @@ from sys import byteorder
 from typing import Final, final
 lazy from collections.abc import Generator, Iterable
 
+from anyio import wait_readable
+from std import effect
 from std.codec import Json, Utf8
 from std.record import record
 from std.result import Ok, raised
@@ -66,13 +72,19 @@ ANALYZE: Final = Json(Analysis, preserve_type=False)
 RESULT: Final = Json(Output | Exit, preserve_type=False)
 
 
+@effect.catching(OSError)
+async def readable(source: socket) -> socket:
+    await wait_readable(source)
+    return source
+
+
 def accepted(pair: tuple[socket, object]) -> socket:
-    channel, _address = pair
+    channel, _ = pair
     return channel
 
 
 def _same_user(fields: Iterable[object]) -> bool:
-    _pid, uid, _gid = fields
+    _, uid, _ = fields
     return uid == geteuid()
 
 
@@ -139,3 +151,27 @@ def receive[T](
         if payload is None:
             raise ConnectionError(INVALID)
         yield payload, descriptor
+
+
+@effect.catching(OSError)
+async def activated(name: str) -> socket:
+    with socket(AF_UNIX, SOCK_SEQPACKET) as start:
+        start.connect(bytes.fromhex(name))
+        checked_peer(start)
+        await wait_readable(start)
+        with receive(start, schema=BOOT) as packet:
+            match packet:
+                case (ready, descriptor) if ready == STARTED.decode():
+                    return fromfd(descriptor, AF_UNIX, SOCK_SEQPACKET)
+                case _:
+                    raise ConnectionError(INVALID)
+
+
+@effect.catching(OSError)
+async def attached(channel: socket) -> tuple[Attachment, socket] | None:
+    await wait_readable(channel)
+    with receive(channel, schema=ATTACH) as packet:
+        if packet is None:
+            return None
+        attachment, descriptor = packet
+        return attachment, fromfd(descriptor, AF_UNIX, SOCK_STREAM)

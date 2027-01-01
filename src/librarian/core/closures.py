@@ -113,7 +113,8 @@ def own(symbols: OrderedCollection[SymbolId], *, closures: Closures) -> int:
 
 def members(mask: int, *, closures: Closures) -> FrozenList[SymbolId]:
     digits = format(mask, "b").encode().translate(BINARY_DIGITS)
-    return FrozenList(compress(closures.order, reversed(digits)))
+    present = compress(closures.order, reversed(digits))
+    return FrozenList(present)
 
 
 def by_path(closures: Closures) -> OrderedMapping[RepoPath, int]:
