@@ -10,7 +10,7 @@ from std.files import file_stat, read, renamed, write
 from std.record import record, replace, stateful
 from std.result import Err, Ok, raised
 from std.schema import Malformed
-lazy from std.effect import Steps
+lazy from std.effect import Effect, Steps
 lazy from std.result import Result
 
 from librarian.core.digests import Digest, content_digest
@@ -22,7 +22,13 @@ from librarian.shell.index_wire import (
     StoredMeta,
     analysis_bytes,
 )
-from librarian.shell.infrastructure.index.catalog import CatalogFiles, Reference
+from librarian.shell.infrastructure.index.catalog import (
+    NOTHING_REPORTED,
+    Catalog,
+    CatalogFiles,
+    Reference,
+    Reported,
+)
 from librarian.shell.infrastructure.index.payload import (
     IndexPayload,
     InvalidAnalysisError,
@@ -136,6 +142,22 @@ class Placed:
 
 @final
 @record
+class Fresh:
+    entry: Reference
+    parsed: ParsedInputs
+
+
+@final
+@stateful
+class Seen:
+    catalog: Catalog
+    stamp: str | None
+    found: Analysis | None
+    reported: Reported
+
+
+@final
+@record
 class Publication:
     staging: Path
     identity: Digest
@@ -219,13 +241,16 @@ class AnalysisFiles:
         entry: Reference,
         *,
         commit: str | None,
-        parser: Digest | None,
-        fresh: ParsedInputs | None = None,
+        parser: Effect[Digest | None],
+        fresh: Fresh | None = None,
     ) -> Steps[Analysis | None, Never]:
+        inputs = (
+            fresh.parsed if fresh is not None and fresh.entry == entry else None
+        )
         if (
             not fullmatch(GENERATION, entry.generation)
-            or entry.parser != parser
-            or (entry.parser is None and fresh is None)
+            or entry.parser != (yield from parser)
+            or (entry.parser is None and inputs is None)
         ):
             return None
         path = self.directory / f"{entry.generation}.json"
@@ -242,9 +267,54 @@ class AnalysisFiles:
         opened = yield from self._opened(
             request,
             selected,
-            parsed=fresh if fresh is not None else NO_INPUTS,
+            parsed=inputs if inputs is not None else NO_INPUTS,
         )
         return opened
+
+    @do
+    def selected(
+        self,
+        catalog: Catalog,
+        *,
+        parser: Effect[Digest | None],
+        fresh: Fresh | None = None,
+    ) -> Steps[Analysis | None, Never]:
+        entry = next(iter(catalog.recent), None)
+        if entry is None:
+            return None
+        opened = yield from self.open(
+            entry, commit=catalog.commit, parser=parser, fresh=fresh
+        )
+        return opened
+
+    @do
+    def current(
+        self,
+        *,
+        parser: Effect[Digest | None],
+    ) -> Steps[Analysis | None, Never]:
+        catalog = yield from self.catalog.catalog()
+        found = yield from self.selected(catalog, parser=parser)
+        return found
+
+    @do
+    def seen(
+        self,
+        *,
+        parser: Effect[Digest | None],
+        fresh: Fresh | None,
+    ) -> Steps[Seen, Never]:
+        catalog = yield from self.catalog.catalog()
+        stamp = yield from self.catalog.failure_stamp(catalog)
+        found = yield from self.selected(catalog, parser=parser, fresh=fresh)
+        reported = (
+            NOTHING_REPORTED
+            if found is not None
+            else (yield from self.catalog.reported(stamp))
+        )
+        return Seen(
+            catalog=catalog, stamp=stamp, found=found, reported=reported
+        )
 
     @do
     def publish(self, request: Publication) -> Steps[Placed, Unsaved]:
