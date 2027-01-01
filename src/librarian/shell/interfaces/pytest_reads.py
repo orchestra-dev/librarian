@@ -205,8 +205,12 @@ class _Audit:
         if event == "open":
             self._opened(FrozenList(arguments), frame=caller)
         else:
-            own = None if _module(caller) else self.scope.get()
-            self.gap(EFFECTS[event], test=own)
+            self._touched(event, frame=caller)
+
+    def _touched(self, event: str, *, frame: FrameType) -> None:
+        own = None if _module(frame) else self.scope.get()
+        if (gap := EFFECTS.get(event)) is not None:
+            self.gap(gap, test=own)
 
     def _opened(
         self,

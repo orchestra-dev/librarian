@@ -1,7 +1,7 @@
 from enum import StrEnum, auto
 from itertools import chain
 from secrets import token_hex
-from typing import Final, final, override
+from typing import final, override
 lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
@@ -177,15 +177,6 @@ def _status(cases: OrderedSet[Case], *, trail: ReadTrail) -> AuditStatus:
     return AuditStatus.INCOMPLETE
 
 
-UNOBSERVED: Final = FrozenOrderedSet((
-    AuditGap.SUBPROCESS,
-    AuditGap.NATIVE_IO,
-    AuditGap.NETWORK,
-    AuditGap.UNRESOLVED_PATH,
-    AuditGap.CONCURRENT_IO,
-))
-
-
 @final
 @record
 class _Evidence:
@@ -218,7 +209,17 @@ class _Evidence:
             )
         found_identity = self.cases.get(identity, FrozenOrderedSet())
         own = chain.from_iterable(case.gaps for case in found_identity)
-        if not UNOBSERVED.isdisjoint(chain(self.trail.gaps, own)):
+        seen = FrozenOrderedSet(chain(self.trail.gaps, own))
+        if any(
+            gap in seen
+            for gap in (
+                AuditGap.SUBPROCESS,
+                AuditGap.NATIVE_IO,
+                AuditGap.NETWORK,
+                AuditGap.UNRESOLVED_PATH,
+                AuditGap.CONCURRENT_IO,
+            )
+        ):
             return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
