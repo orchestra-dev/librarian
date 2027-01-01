@@ -26,6 +26,7 @@ lazy from os import stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList
+from std.effect import do
 from std.files import (
     allocate_directory,
     ensured_directory,
@@ -36,7 +37,7 @@ from std.files import (
 from std.record import stateful
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
-lazy from std.effect import Effect
+lazy from std.effect import Effect, Steps
 
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -291,6 +292,22 @@ def interruptible(
 
 def waiting(lock: Path) -> AbstractContextManager[int]:
     return _locked(lock, mode=LOCK_EX)
+
+
+@do
+def _after[T, E](descriptor: int, work: Effect[T, E]) -> Steps[T, E]:
+    _ = yield from blocking.call(partial(flock, descriptor, LOCK_EX))
+    done = yield from work
+    return done
+
+
+@do
+def exclusively[T, E](lock: Path, work: Effect[T, E]) -> Steps[T, E]:
+    opening = partial(os.open, lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
+    descriptor = yield from blocking.call(opening)
+    closing = blocking.call(partial(close, descriptor))
+    done = yield from _after(descriptor, work).ensuring(closing)
+    return done
 
 
 def writer_active(lock: Path) -> bool:
