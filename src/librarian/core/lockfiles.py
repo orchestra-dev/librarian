@@ -445,7 +445,7 @@ def _file_locks(
             if isinstance(users, WholeModule)
             for key in keys
         ),
-        used=_used(keyed),
+        used=FrozenOrderedDict.of(_used(keyed)),
     )
 
 
@@ -459,11 +459,30 @@ def _symbols(users: ImportUsers) -> FrozenOrderedSet[SymbolId]:
 
 def _used(
     keyed: OrderedSequence[tuple[ImportUsers, OrderedSet[LockedKey]]],
-) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[LockedKey]]:
-    by_symbol = FrozenList(
-        (symbol, keys) for users, keys in keyed for symbol in _symbols(users)
+) -> OrderedMapping[SymbolId, FrozenOrderedSet[LockedKey]]:
+    locked = FrozenOrderedDict(
+        (position, keys) for position, (_, keys) in enumerate(keyed) if keys
     )
-    grouped = group(
-        FrozenList((symbol, key) for symbol, keys in by_symbol for key in keys)
+    positions = group(
+        (symbol, position)
+        for position, (users, _) in enumerate(keyed)
+        if position in locked
+        for symbol in _symbols(users)
     )
-    return FrozenOrderedDict.of(grouped)
+    merged = FrozenOrderedDict(
+        (
+            together,
+            FrozenOrderedSet(
+                chain.from_iterable(
+                    keys
+                    for position, keys in locked.items()
+                    if position in together
+                )
+            ),
+        )
+        for together in FrozenOrderedSet(positions.values())
+    )
+    return FrozenOrderedDict(
+        (symbol, merged.get(together, NO_KEYS))
+        for symbol, together in positions.items()
+    )

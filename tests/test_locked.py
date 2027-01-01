@@ -16,8 +16,10 @@ from librarian.core.holds import (
 from librarian.core.imports import (
     Ecosystem,
     FileImport,
+    ImportUsers,
     PartyUsers,
     ThirdParty,
+    UsedBy,
     resolved,
 )
 from librarian.core.keys import Snapshot
@@ -392,6 +394,50 @@ def test_bumping_a_package_changes_only_keys_of_symbols_using_it() -> None:
     assert changed == FrozenOrderedSet((
         "pkg/src/pkg/use.py::lints",
         "pkg/src/pkg/use.py::<toplevel>",
+    ))
+
+
+def test_each_symbol_reads_the_entries_of_every_package_it_uses() -> None:
+    path = repo_path("pkg/src/pkg/use.py")
+    lock = repo_path("pkg/uv.lock")
+    one, both, also_both = (
+        symbol(f"{path}::{name}") for name in ("one", "both", "also_both")
+    )
+    settings = config_settings(
+        read_config(lock, text=UV_LOCK), content=Digest("lock")
+    )
+    used = FrozenOrderedDict[ThirdParty, ImportUsers]((
+        (
+            ThirdParty(ecosystem=Ecosystem.PYTHON, name="ruff"),
+            UsedBy(symbols=FrozenOrderedSet((both, also_both))),
+        ),
+        (
+            ThirdParty(ecosystem=Ecosystem.PYTHON, name="pydantic"),
+            UsedBy(symbols=FrozenOrderedSet((one, also_both, both))),
+        ),
+        (
+            ThirdParty(ecosystem=Ecosystem.PYTHON, name="absent"),
+            UsedBy(symbols=FrozenOrderedSet((symbol(f"{path}::none"),))),
+        ),
+    ))
+    locks = Configs.of(
+        FrozenOrderedDict(((lock, settings),)),
+        imports=FrozenOrderedDict(((path, used),)),
+        environment=INSTALLED,
+    ).locks_of(path)
+    read = FrozenOrderedDict(
+        (symbol_id, FrozenList(str(key) for _, key in keys))
+        for symbol_id, keys in locks.used.items()
+    )
+    pydantic = FrozenList((
+        "package[pydantic].name",
+        "package[pydantic].version",
+    ))
+    ruff = FrozenList(("package[ruff].name", "package[ruff].version"))
+    assert read == FrozenOrderedDict((
+        (both, ruff + pydantic),
+        (also_both, ruff + pydantic),
+        (one, pydantic),
     ))
 
 
