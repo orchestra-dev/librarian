@@ -43,6 +43,25 @@ jobs:
 
       - run: uv sync --frozen
 
+      - name: Restore the pinned tools that main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: librarian-tools-ubuntu-24.04-${{ hashFiles('.standards/checks.toml') }}
+          path: |
+            ${{ runner.temp }}/standards-tools
+            ~/.rustup/toolchains/nightly-*
+            ~/.rustup/update-hashes/nightly-*
+            ~/.cache/go-build
+            ~/go/pkg/mod
+
+      - name: Restore the indexers and dependency indexes that main saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: librarian-indexes-ubuntu-24.04-${{ hashFiles('uv.lock', '.standards/uv.lock', '.standards/.python-version', '.standards/packages/typescript/src/standards_typescript/config/tools/package.json') }}
+          path: |
+            ~/.cache/librarian/indexers
+            ~/.cache/librarian/deps
+
       - name: Install tools for the merge queue
         env:
           GOBIN: ${{ runner.temp }}/standards-tools
