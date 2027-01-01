@@ -14,7 +14,7 @@ from typing import Final, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import change, record, replace, stateful, to
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
@@ -366,7 +366,7 @@ def _declared(
         case Misdeclared() as wrong:
             return wrong
         case declarations:
-            declared = change(snapshot, to(Snapshot, declarations=declarations))
+            declared = amend(snapshot, to(Snapshot, declarations=declarations))
             return misdeclared(declared) or declared
 
 
@@ -918,7 +918,7 @@ def _discovered(
 ) -> Snapshot | Miscollected | GraphChanged:
     match _discovery(snapshot, collection=collection, reads=reads):
         case PytestDiscovery() as resolved:
-            return change(snapshot, to(Snapshot, collection=resolved))
+            return amend(snapshot, to(Snapshot, collection=resolved))
         case problem:
             return problem
 
@@ -1275,7 +1275,7 @@ class _Workspace:
             case Snapshot() as opened:
                 pass
             case failure:
-                return change(
+                return amend(
                     codemap,
                     to(CodeMap, limitations=FrozenList((str(failure),))),
                 )
@@ -1284,7 +1284,7 @@ class _Workspace:
             case Misdeclared() as invalid:
                 snapshot, declared = opened, invalid
             case declarations:
-                snapshot = change(
+                snapshot = amend(
                     opened, to(Snapshot, declarations=declarations)
                 )
                 declared = misdeclared(snapshot)
@@ -1304,7 +1304,7 @@ class _Workspace:
             ),
         ))
         new_relationships = FrozenList(relationships(graph))
-        return change(
+        return amend(
             codemap,
             to(
                 CodeMap,
@@ -1663,7 +1663,7 @@ class _Snapshots:
             declared, collection=prepared.collection, reads=reads
         ):
             case Snapshot() as collected:
-                return change(
+                return amend(
                     collected,
                     to(
                         Snapshot,
@@ -1913,7 +1913,7 @@ def _confirm_definitions(
         "Name matching can miss aliases or flag unrelated symbols. "
         "Declare critical reads explicitly."
     )
-    return Ok(change(prepared, to(_PreparedIndex, warning=warning)))
+    return Ok(amend(prepared, to(_PreparedIndex, warning=warning)))
 
 
 @final
@@ -1957,7 +1957,7 @@ class _Edits:
     ) -> ClaimResult:
         match sources.tree():
             case InvalidPath() as invalid:
-                return change(_NOTHING, to(ClaimResult, error=str(invalid)))
+                return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
             case tree:
                 snapshots = _Snapshots(
                     repo=self.repo, tracked=sources.reads.tracked
@@ -1967,19 +1967,19 @@ class _Edits:
                 )
         match _validated(held):
             case EnvironmentFailed() as failure:
-                return change(_NOTHING, to(ClaimResult, error=str(failure)))
+                return amend(_NOTHING, to(ClaimResult, error=str(failure)))
             case opened:
                 pass
         match request.terms(opened.scope.graph):
             case Err(unknown):
-                return change(_NOTHING, to(ClaimResult, error=str(unknown)))
+                return amend(_NOTHING, to(ClaimResult, error=str(unknown)))
             case resolved:
                 terms = resolved.value
         match self.confirmed(
             prepared, request=request, sources=sources, opened=opened
         ):
             case Err(error):
-                return change(_NOTHING, to(ClaimResult, error=error))
+                return amend(_NOTHING, to(ClaimResult, error=error))
             case accepted:
                 checked = accepted.value
 
@@ -1993,7 +1993,7 @@ class _Edits:
             source=checked,
         )
         return self.tested(
-            change(result, to(ClaimResult, unlinked=opened.unlinked)),
+            amend(result, to(ClaimResult, unlinked=opened.unlinked)),
             snapshot=opened.scope,
             graph=sources.graph,
         )
@@ -2019,10 +2019,10 @@ class _Edits:
                 return planned
             if source.superseded():
                 problem = IndexFailure(stage=IndexStage.INPUTS)
-                return change(
+                return amend(
                     planned, to(ClaimPlan, grant=None, error=str(problem))
                 )
-            return change(planned, to(ClaimPlan, warning=source.warning))
+            return amend(planned, to(ClaimPlan, warning=source.warning))
 
         return self.repo.holds.claim(
             agent,
@@ -2048,7 +2048,7 @@ class _Edits:
                 collection = resolved
             case _:
                 collection = DEFAULT_DISCOVERY
-        return change(
+        return amend(
             result,
             to(
                 ClaimResult,
@@ -2069,7 +2069,7 @@ class _Edits:
         )
         match self.repo.checkout.tree(mounted=view.state.mounted()):
             case InvalidPath() as invalid:
-                return change(_NOTHING, to(ClaimResult, error=str(invalid)))
+                return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
             case tree:
                 pass
 
@@ -2101,7 +2101,7 @@ class _Edits:
         workspace = _Workspace(repo=self.repo)
         match workspace.snapshot():
             case InvalidPath() | EnvironmentFailed() as invalid:
-                failed = replace(_NOTHING, error=str(invalid))
+                failed = amend(_NOTHING, to(ClaimResult, error=str(invalid)))
                 return decide(change.changes, result=failed)
             case snapshot:
                 pass
@@ -2116,9 +2116,12 @@ class _Edits:
         if author.base != workspace.base():
             return decide(
                 change.changes,
-                result=replace(
+                result=amend(
                     _NOTHING,
-                    error="HEAD moved while checking staged changes. Retry the commit.",
+                    to(
+                        ClaimResult,
+                        error="HEAD moved while checking staged changes. Retry the commit.",
+                    ),
                 ),
             )
         if checked.ok and notify is Notification.SEND and change.changes:
@@ -2159,7 +2162,7 @@ def _claim_status(index: Index, *, worker: PrepareGraph | None) -> IndexStatus:
     current = index.status()
     match worker:
         case ClaimWorker() if current.activity is None:
-            return change(current, to(IndexStatus, activity=worker.activity))
+            return amend(current, to(IndexStatus, activity=worker.activity))
         case _:
             return current
 
@@ -2253,9 +2256,7 @@ def _pending_claim(
         "Name matching can miss aliases or flag unrelated symbols. "
         "Declare critical reads explicitly. Keep this session open for indexing."
     )
-    return change(
-        selected, to(_PreparedIndex, pending=pending, warning=warning)
-    )
+    return amend(selected, to(_PreparedIndex, pending=pending, warning=warning))
 
 
 def _complete_inputs(scope: EditScope) -> bool:
@@ -2433,7 +2434,7 @@ class _Indexes:
 
         match self.repo.indexer:
             case ProcessIndexer() as process:
-                indexer = change(
+                indexer = amend(
                     process,
                     to(
                         ProcessIndexer,
@@ -2460,7 +2461,7 @@ class _Indexes:
         trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
     ) -> _PreparedIndex | EnvironmentFailed:
         if policy is IndexPolicy.EXISTING:
-            return change(
+            return amend(
                 initial, to(_PreparedIndex, check=DependencyCheck.BEFORE_BUILD)
             )
         if not self.needed(initial, trigger=trigger):
@@ -2481,7 +2482,7 @@ class _Indexes:
                     updated = self._build(
                         synced.root, selected=selected, policy=policy
                     )
-        return change(
+        return amend(
             selected,
             to(
                 _PreparedIndex,
@@ -2611,7 +2612,7 @@ class _Indexes:
             "unrelated symbols. Declare any missing reads explicitly. After fixing "
             "the compiler, run retry_index."
         )
-        return change(current, to(_PreparedIndex, warning=warning))
+        return amend(current, to(_PreparedIndex, warning=warning))
 
     def changed_attempt(
         self,
@@ -2771,12 +2772,12 @@ class _Repository(ABC):
                     if prepared.warning:
                         report(prepared.warning)
                 case IndexPending() as pending:
-                    return change(
+                    return amend(
                         _NOTHING,
                         to(ClaimResult, pending=pending, error=str(pending)),
                     )
                 case failure:
-                    return change(_NOTHING, to(ClaimResult, error=str(failure)))
+                    return amend(_NOTHING, to(ClaimResult, error=str(failure)))
             report("Resolving the claim against the current graph and holds")
             match _resolve_claim(
                 self, agent, request=request, prepared=prepared
@@ -2785,7 +2786,7 @@ class _Repository(ABC):
                     report("The compiler index changed. Checking the new index")
                 case result:
                     return result.value
-        return change(_NOTHING, to(ClaimResult, error=str(GraphChanged())))
+        return amend(_NOTHING, to(ClaimResult, error=str(GraphChanged())))
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent, renewable=renewable)
@@ -2905,8 +2906,8 @@ class _ClaimGraph:
         ):
             return _Workspace(repo=self.repo)
         path = shared.path.with_name("claim-resolution.zst")
-        cached = change(graph, to(GraphStore, claim_cache=path))
-        return _Workspace(repo=change(self.repo, to(Librarian, graph=cached)))
+        cached = amend(graph, to(GraphStore, claim_cache=path))
+        return _Workspace(repo=amend(self.repo, to(Librarian, graph=cached)))
 
     def _repository(self, index: IndexFiles) -> Librarian:
         match self.repo.indexer:
@@ -2921,11 +2922,11 @@ class _ClaimGraph:
                 return self.repo
         if cache is None:
             return self.repo
-        return change(
+        return amend(
             self.repo,
             to(
                 Librarian,
-                index=change(index, to(IndexFiles, claim_sources=cache)),
+                index=amend(index, to(IndexFiles, claim_sources=cache)),
             ),
         )
 
@@ -2951,7 +2952,7 @@ class _ClaimGraph:
 
     @catching(_SupersededClaimError)
     def _attempt(self, index: IndexFiles) -> Preparation:
-        return change(
+        return amend(
             self, to(_ClaimGraph, repo=self._repository(index))
         ).build()
 
@@ -3325,7 +3326,7 @@ def collection_snapshot(
             or not (is_bytecode(path) or PYTEST_CACHE in path.parts)
         )
     )
-    noticed = change(
+    noticed = amend(
         status, to(WorktreeStatus, tracked=status.tracked | status.untracked)
     )
     digests = FrozenOrderedDict.of(checkout.digests(tree, status=noticed))
@@ -3392,7 +3393,7 @@ def record_collection(
     current = (
         inventory
         if inventory.snapshot == collection_snapshot(librarian.checkout)
-        else change(inventory, to(RunnerInventory, snapshot=STALE_SNAPSHOT))
+        else amend(inventory, to(RunnerInventory, snapshot=STALE_SNAPSHOT))
     )
     save_inventory(path, inventory=current)
 

@@ -4,7 +4,7 @@ from typing import NewType, final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import change, record, to
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core.digests import Mode
@@ -248,7 +248,7 @@ def resynced(
     )
     return Snapshot(
         tree=tree,
-        graph=change(
+        graph=amend(
             graph,
             to(
                 Graph,

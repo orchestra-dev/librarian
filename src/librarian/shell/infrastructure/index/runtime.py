@@ -9,7 +9,7 @@ lazy from os import stat_result
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import FileKind, ensured_directory, unlinked, write
-from std.record import change, record, to
+from std.record import amend, record, to
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedSequence
 
@@ -304,7 +304,7 @@ def claim_inputs(
     if pins not in supported:
         return None
     expected = detected(FrozenList(taken.tracked), project=plan.project)
-    if plan != change(expected, to(IndexPlan, python_roots=plan.python_roots)):
+    if plan != amend(expected, to(IndexPlan, python_roots=plan.python_roots)):
         return None
     python, *others, _rust = plan.commands
     script_tool = next(tool for tool in INDEXERS if tool.pin == SCIP_TYPESCRIPT)
@@ -394,7 +394,7 @@ class CommandProjection:
         output = staging / "output"
         raised(await (output >> ensured_directory))
         view = self.runtime.namespace(project=project, controls=controls)
-        return change(view, to(Namespace, scratch_source=PurePosixPath(output)))
+        return amend(view, to(Namespace, scratch_source=PurePosixPath(output)))
 
     def processes(
         self,
@@ -421,7 +421,7 @@ class CommandProjection:
             output=ProcessOutput.DIAGNOSTIC,
         )
         if context.probe:
-            yield change(
+            yield amend(
                 indexer,
                 to(Process, arguments=FrozenList((*prefix, *context.probe))),
             )

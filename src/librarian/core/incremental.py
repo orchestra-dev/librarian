@@ -5,7 +5,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import change, record, replace, to
+from std.record import amend, record, replace, to
 from std.result import Err, Ok, collected
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -125,7 +125,7 @@ def project_scripts(
     return (
         scripts
         if plan
-        == change(expected, to(IndexPlan, python_roots=plan.python_roots))
+        == amend(expected, to(IndexPlan, python_roots=plan.python_roots))
         and indexer_pins(plan.commands) == pins
         else None
     )
@@ -502,7 +502,7 @@ class IndexChange:
     ) -> IndexPublication:
         changed = FrozenOrderedDict(_sources(self.files, taken=taken))
         keys = FrozenOrderedDict(_parse_keys(changed))
-        updated_revision = change(
+        updated_revision = amend(
             self.revision,
             to(IndexRevision, sources=self.revision.sources | keys),
         )
@@ -548,7 +548,7 @@ class PythonPatch:
             *basis.outputs[1:],
         ))
         updated = FrozenOrderedDict(
-            (name, change(prior, to(PythonIndexInput, bindings=None)))
+            (name, amend(prior, to(PythonIndexInput, bindings=None)))
             for name in self.plan.python_files
             if (prior := basis.python.get(name)) is not None
         )
@@ -556,7 +556,7 @@ class PythonPatch:
             files=FrozenList(map(ScipPath, self.plan.python_files)),
             data=b"".join((patched.data, *others)),
             decoded=patched.decoded,
-            revision=change(
+            revision=amend(
                 basis,
                 to(
                     IndexRevision, outputs=proofs, python=basis.python | updated
@@ -614,7 +614,7 @@ class CommandRefresh:
             files=self.files,
             data=b"".join(parts),
             decoded=FrozenList(checked.values()),
-            revision=change(
+            revision=amend(
                 basis, to(IndexRevision, outputs=proofs, python=inputs)
             ),
         )
@@ -758,10 +758,10 @@ class _Previous:
     ) -> CommandRefresh | None:
         if not self.basis.context.scripts:
             return None
-        python = change(
+        python = amend(
             plan, to(IndexPlan, commands=plan.commands[:1], tsconfig=None)
         )
-        scripts = change(
+        scripts = amend(
             plan,
             to(
                 IndexPlan, commands=plan.commands[1:], python_files=FrozenList()
@@ -861,7 +861,7 @@ def _python_change(
             files=FrozenList(map(ScipPath, changed)),
             data=b"".join(previous.outputs),
             decoded=FrozenList(decoded.values()),
-            revision=change(
+            revision=amend(
                 previous.basis, to(IndexRevision, python=known_python | inputs)
             ),
         )
@@ -872,7 +872,7 @@ def _python_change(
     ):
         return language
     return PythonPatch(
-        plan=change(
+        plan=amend(
             plan,
             to(
                 IndexPlan,

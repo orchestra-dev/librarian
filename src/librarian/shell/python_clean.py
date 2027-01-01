@@ -24,7 +24,7 @@ lazy from pathlib import PurePath, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import resolved_path
-from std.record import change, record, replace, stateful, to
+from std.record import amend, record, replace, stateful, to
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result
@@ -155,7 +155,7 @@ def _interface(
     digest = _signature(
         ModuleEvidence(search=inputs, selected=file), files=files
     )
-    return change(visible, to(ModuleInterface, digest=digest))
+    return amend(visible, to(ModuleInterface, digest=digest))
 
 
 def _raise(error: OSError) -> None:
@@ -631,7 +631,7 @@ class PythonCleanPlan:
             )
             return PythonCleanDecision(
                 reason=reason,
-                evidence=change(
+                evidence=amend(
                     previous, to(PythonCleanEvidence, imports=refreshed)
                 ),
             )

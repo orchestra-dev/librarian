@@ -5,7 +5,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Codec, Json
 from std.collections import FrozenList, FrozenOrderedSet, grouped
-from std.record import record, replace
+from std.record import amend, record, to
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 
@@ -186,8 +186,13 @@ def read_run(text: str) -> WireRun | None:
 
 
 def _identity(text: str) -> WireRun | str:
-    run = read_run(text)
-    return replace(run, noted_at=0) if run is not None else text
+    match read_run(text):
+        case WireCaseRun() as run:
+            return amend(run, to(WireCaseRun, noted_at=0))
+        case WireModuleRun() as run:
+            return amend(run, to(WireModuleRun, noted_at=0))
+        case None:
+            return text
 
 
 def fresh_lines(text: str, *, new: OrderedSet[str]) -> Iterator[str]:

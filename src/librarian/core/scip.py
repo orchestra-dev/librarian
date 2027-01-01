@@ -21,7 +21,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
-from std.record import change, record, stateful, to
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, Result, Steps, collected, do
 from std.schema import Malformed
 
@@ -237,7 +237,7 @@ class Document:
             return self
         lines = snapshot.columns
         if lines is None:
-            return change(
+            return amend(
                 self,
                 to(
                     Document,
@@ -263,7 +263,7 @@ class Document:
             ):
                 return found
             return (
-                change(
+                amend(
                     found,
                     to(Occurrence, start=start, end=end, enclosure=enclosure),
                 )
@@ -273,7 +273,7 @@ class Document:
 
         matching = filter(None, map(aligned, self.occurrences))
         occurrences = FrozenList(matching)
-        return change(
+        return amend(
             self,
             to(
                 Document,
@@ -1901,7 +1901,7 @@ def resolved_edges(edges: Iterable[Edge]) -> Iterator[Edge]:
         edge
         for edge in found
         if edge.site is Site.SIGNATURE
-        or change(edge, to(Edge, site=Site.SIGNATURE)) not in found
+        or amend(edge, to(Edge, site=Site.SIGNATURE)) not in found
     )
 
 

@@ -3,7 +3,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import change, record, replace, to
+from std.record import amend, record, replace, to
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
@@ -186,7 +186,7 @@ class WireSnapshot:
 
     def resolution(self) -> Digest:
         symbols = FrozenList(map(_binding, self.symbols))
-        inputs = change(self, to(WireSnapshot, hash="", symbols=symbols))
+        inputs = amend(self, to(WireSnapshot, hash="", symbols=symbols))
         return Object.encoded(inputs, codec=SNAPSHOT).id
 
     def definitions(self) -> Iterator[Symbol]:
@@ -211,8 +211,14 @@ class WireSnapshot:
 
 def _binding(symbol: WireSymbol) -> WireSymbol:
     match symbol:
-        case WireFunction() | WireClass() | WireConstant() | WireTopLevel():
-            return replace(symbol, body=NO_DIGEST)
+        case WireFunction():
+            return amend(symbol, to(WireFunction, body=NO_DIGEST))
+        case WireClass():
+            return amend(symbol, to(WireClass, body=NO_DIGEST))
+        case WireConstant():
+            return amend(symbol, to(WireConstant, body=NO_DIGEST))
+        case WireTopLevel():
+            return amend(symbol, to(WireTopLevel, body=NO_DIGEST))
         case _:
             return symbol
 

@@ -6,7 +6,7 @@ lazy from collections.abc import Iterator
 
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import change, record, to
+from std.record import amend, record, to
 from std.result import Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.effect import Effect
@@ -151,5 +151,5 @@ def read_project(
     return ProjectInputs(
         tree=tree,
         selection=FrozenOrderedDict.of(selection),
-        captured=change(taken, to(BuildSources, settings=settings)),
+        captured=amend(taken, to(BuildSources, settings=settings)),
     )

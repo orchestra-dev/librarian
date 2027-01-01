@@ -23,7 +23,7 @@ from std.collections import (
 from std.command import CommandFailed, detached
 from std.effect import effect
 from std.files import read, renamed, unlinked, write
-from std.record import change, record, replace, stateful, to
+from std.record import amend, record, replace, stateful, to
 from std.result import (
     Err,
     FailureError,
@@ -691,7 +691,7 @@ class AnalysisStore:
         inputs: Digest | None,
     ) -> None:
         ensure_directory(self.directory)
-        revised_catalog = change(self.catalog(), to(Catalog, failed=failed))
+        revised_catalog = amend(self.catalog(), to(Catalog, failed=failed))
         self._save(revised_catalog)
         stamp = self.failure_stamp(revised_catalog)
         if stamp is None:
@@ -835,9 +835,7 @@ class AnalysisStore:
         self.select(entry, commit=meta.commit)
         return Published(
             entry=entry,
-            parsed=change(
-                parsed, to(ParsedInputs, snapshots=encoded.snapshots)
-            ),
+            parsed=amend(parsed, to(ParsedInputs, snapshots=encoded.snapshots)),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
@@ -1121,7 +1119,7 @@ def _failure(
         case ChangedProjectError():
             return IndexFailure(stage=IndexStage.INPUTS)
         case IndexerError(pin=pin, problem=problem):
-            return change(
+            return amend(
                 _failure(stage, problem), to(IndexFailure, indexer=pin)
             )
         case CalledProcessError(returncode=status):
@@ -1255,20 +1253,18 @@ class _Job:
             sources=self.taken.sources,
         )
         if view is None:
-            return change(self, to(_Job, verified=verified))
+            return amend(self, to(_Job, verified=verified))
         parts = remembered.matching(
             generation, read=previous.payload.region, inputs=self.proofs
         )
-        retained = change(
+        retained = amend(
             view, to(ProjectedIndex, retained=FrozenOrderedDict(parts))
         )
-        return change(
+        return amend(
             self,
             to(
                 _Job,
-                indexer=change(
-                    indexer, to(ProcessIndexer, projection=retained)
-                ),
+                indexer=amend(indexer, to(ProcessIndexer, projection=retained)),
                 verified=verified,
             ),
         )

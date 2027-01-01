@@ -14,7 +14,7 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from std.record import change, to
+from std.record import amend, to
 from std.result import Err, Ok, Result, Steps, catching, collected, do, raised
 from typeshed_client import (
     InvalidStub,
@@ -135,7 +135,7 @@ class _Search:
 
     def _probe(self, path: Path) -> stat_result | None:
         evidence = self.evidence
-        self.evidence = change(
+        self.evidence = amend(
             evidence,
             to(
                 ModuleSearch,
@@ -175,7 +175,7 @@ class _Search:
                 return None
             case Ok((tree, provider)):
                 evidence = self.evidence
-                self.evidence = change(
+                self.evidence = amend(
                     evidence,
                     to(
                         ModuleSearch,
@@ -188,7 +188,7 @@ class _Search:
 
     def _provider(self, root: Path, name: str) -> Path | None:
         evidence = self.evidence
-        self.evidence = change(
+        self.evidence = amend(
             evidence,
             to(ModuleSearch, roots=FrozenList((*evidence.roots, root))),
         )
@@ -277,7 +277,7 @@ class _Search:
 
     def _failure(self) -> UnknownModule | None:
         if self.incomplete is not None:
-            return change(
+            return amend(
                 self.incomplete, to(UnknownModule, search=self.evidence)
             )
         return next(
@@ -295,7 +295,7 @@ class _Search:
 
     def _outcome(self, *, source: ModuleSource | None) -> ModuleLookup:
         if failure := self._failure():
-            return change(failure, to(UnknownModule, source=source))
+            return amend(failure, to(UnknownModule, source=source))
         return (
             FoundModule(source=source, search=self.evidence)
             if source is not None

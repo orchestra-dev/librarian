@@ -13,7 +13,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import change, field, record, stateful, to
+from std.record import amend, field, record, stateful, to
 
 from librarian.core import keys, mutants, symbols, verification
 from librarian.core.analyzers import subject_path
@@ -264,7 +264,7 @@ class CommandGraph:
                 and latest.index == repo.index
                 and latest.index is not repo.index
             ):
-                return change(repo, to(Librarian, index=latest.index))
+                return amend(repo, to(Librarian, index=latest.index))
             case _:
                 return application
 

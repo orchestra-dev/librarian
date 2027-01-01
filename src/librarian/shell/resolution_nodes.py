@@ -10,7 +10,7 @@ from std.collections import (
     FrozenOrderedSet,
     grouped,
 )
-from std.record import change, record, to
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest, content_digest
@@ -277,7 +277,7 @@ class _Inputs:
         documents = self.documents | loaded
         input_in_path_order = in_path_order(self.fingerprints.keys(), documents)
         new_documents = FrozenOrderedDict(input_in_path_order)
-        return change(
+        return amend(
             self,
             to(
                 _Inputs,
@@ -574,7 +574,7 @@ class _Refresh:
             for path, document in loaded.documents.items()
             if path in selected
         )
-        return change(self, to(_Refresh, inputs=loaded, files=files))
+        return amend(self, to(_Refresh, inputs=loaded, files=files))
 
     def complete(self, store: Store) -> _Refresh:
         if len(self.resolution.facts) == len(self.inputs.fingerprints):
@@ -590,7 +590,7 @@ class _Refresh:
             ),
         )
         done = next(step for step in steps if not step.remaining)
-        return change(self, to(_Refresh, files=done.files))
+        return amend(self, to(_Refresh, files=done.files))
 
     def _expand(self, step: _Step, _: int, *, store: Store) -> _Step:
         names = FrozenOrderedSet(
@@ -605,7 +605,7 @@ class _Refresh:
             if path in step.remaining
         )
         if not required:
-            return change(step, to(_Step, remaining=FrozenOrderedSet()))
+            return amend(step, to(_Step, remaining=FrozenOrderedSet()))
         known = step.facts | FrozenOrderedDict(
             self.previous.graph.read(store, path_names=required)
         )
@@ -613,7 +613,7 @@ class _Refresh:
             self.inputs.fingerprints.keys(), known
         )
         facts = FrozenOrderedDict(input_in_path_order)
-        resolution = change(
+        resolution = amend(
             self.resolution, to(Resolution, scope=scope_for(facts))
         )
         return _Step(
@@ -805,7 +805,7 @@ def analyze(
         and graph.context is not None
         and FrozenList(graph.inputs) == FrozenList(inputs.fingerprints)
     ):
-        current = change(graph, to(_Graph, inputs=inputs.fingerprints))
+        current = amend(graph, to(_Graph, inputs=inputs.fingerprints))
         analysis = Analysis(
             contents=NO_CONTENTS, graph=Object.encoded(current, codec=GRAPH)
         )
@@ -823,4 +823,4 @@ def analyze(
         for path, key in changed.items()
         if path in kept and (digest := key.snapshot) is not None
     )
-    return change(analysis, to(Analysis, revised=revised))
+    return amend(analysis, to(Analysis, revised=revised))

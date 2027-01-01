@@ -8,7 +8,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import change, record, to
+from std.record import amend, record, to
 
 from librarian.core.claims import Edit, Module, Terms, describe
 from librarian.core.diff import (
@@ -148,7 +148,7 @@ def config_proposed(
     before: SettingDigests,
     after: SettingDigests,
 ) -> Proposed:
-    return change(
+    return amend(
         proposal,
         to(
             Proposed,

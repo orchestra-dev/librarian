@@ -6,7 +6,7 @@ lazy from collections.abc import Iterable, Iterator
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import change, record, to
+from std.record import amend, record, to
 from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -145,7 +145,7 @@ class AnalyzerInputs:
     settings: FrozenList[AnalyzerSetting] = FrozenList()
 
     def pinned(self, pins: Pins) -> Pins:
-        return change(pins, to(Pins, index=self.index, indexers=self.indexers))
+        return amend(pins, to(Pins, index=self.index, indexers=self.indexers))
 
 
 @final
@@ -309,7 +309,7 @@ def without_names(snapshot: Snapshot) -> Snapshot:
         return snapshot
     uses = FrozenOrderedDict(_resolved(graph.uses))
     users = FrozenOrderedDict(_resolved(graph.users))
-    new_graph = change(
+    new_graph = amend(
         graph,
         to(
             Graph,
@@ -317,7 +317,7 @@ def without_names(snapshot: Snapshot) -> Snapshot:
             users=users,
         ),
     )
-    return change(
+    return amend(
         snapshot,
         to(
             Snapshot,

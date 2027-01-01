@@ -10,7 +10,7 @@ from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import Exited, executed
 from std.effect import effect
-from std.record import change, error, record, replace, to
+from std.record import amend, error, record, replace, to
 from std.result import Err, Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -427,7 +427,7 @@ def _navigation(
     documents = unwrapped(decode_index(data))
     analyzer = FrozenList((join(build.analyzer.arguments),))
     meta = index_meta(None, commands=analyzer, sources=sources, data=data)
-    indexed_build = change(build, to(CargoBuild, index_digest=meta.data))
+    indexed_build = amend(build, to(CargoBuild, index_digest=meta.data))
     prefixed = FrozenList(
         replace(
             document, relative_path=ScipPath(f"crate/{document.relative_path}")

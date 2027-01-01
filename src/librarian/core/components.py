@@ -12,7 +12,7 @@ from std.collections import (
     OrderedSequence,
     grouped,
 )
-from std.record import change, record, to
+from std.record import amend, record, to
 
 from librarian.core.closures import connected
 from librarian.core.grouping import group
@@ -127,7 +127,7 @@ def _closed(state: _State, *, depth: int, graph: _Graph) -> _State:
         separators=(",", ":"),
     )
     digest = Key(sha256(document.encode()).hexdigest())
-    return change(
+    return amend(
         state,
         to(
             _State,
@@ -145,7 +145,7 @@ def _entered(
     graph: _Graph,
 ) -> _State:
     index = state.entered
-    return change(
+    return amend(
         state,
         to(
             _State,
@@ -198,10 +198,10 @@ def _followed(state: _State, *, frame: _Frame, graph: _Graph) -> _State:
 def _started(state: _State, *, graph: _Graph) -> _State:
     match graph.starts[state.started : state.started + 1]:
         case (start,) if _get(state.opened, start) is not None:
-            return change(state, to(_State, started=state.started + 1))
+            return amend(state, to(_State, started=state.started + 1))
         case (start,):
             return _entered(
-                change(state, to(_State, started=state.started + 1)),
+                amend(state, to(_State, started=state.started + 1)),
                 node=start,
                 below=None,
                 graph=graph,

@@ -13,7 +13,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.command import INHERIT, MERGED, executed
 from std.effect import effect
 from std.files import read, unlinked
-from std.record import change, record, to
+from std.record import amend, record, to
 from std.result import Ok, raised, value
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -390,7 +390,7 @@ class Sequence:
             inventory=inventory,
             selected=suite,
             units=units,
-            timings=change(
+            timings=amend(
                 timings,
                 to(
                     Timings,
@@ -439,7 +439,7 @@ class Sequence:
             commit=commit,
             index_refresh=application.index_refresh,
             full_seconds=full_seconds,
-            incremental=change(
+            incremental=amend(
                 verified.timings, to(Timings, wall=verified_at - started)
             ),
             units=verified.units,

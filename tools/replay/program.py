@@ -23,7 +23,7 @@ from std.collections import (
 from std.command import INHERIT, MERGED, ToFile, executed
 from std.effect import TimedOut, effect
 from std.files import read, write
-from std.record import change, to
+from std.record import amend, to
 from std.result import Err, Ok, raised, value
 
 from librarian.core.holds import Commit
@@ -609,11 +609,11 @@ def _pytest_version(
 
 
 def _check(command: OrderedSequence[str], *, version: Version) -> Check:
-    return change(
+    return amend(
         PYTEST_CHECK,
         to(
             Check,
-            tool=change(PYTEST_CHECK.tool, to(Tool, version=version)),
+            tool=amend(PYTEST_CHECK.tool, to(Tool, version=version)),
             invocation=Invocation(
                 arguments=FrozenList((*command, *RESULT_PLUGIN))
             ),
@@ -705,11 +705,11 @@ def replay_revision(
         return step
     saving = monotonic()
     _remember(context, picked, keyed=keyed, commit=commit)
-    timings = change(
+    timings = amend(
         picked.timings,
         to(Timings, keying=picked.timings.keying + monotonic() - saving),
     )
-    return change(step, to(Replayed, timings=timings))
+    return amend(step, to(Replayed, timings=timings))
 
 
 def _checkout(repository: Repository, *, commit: str) -> None:
@@ -737,7 +737,7 @@ def _step(replay: Replay, *, context: Context, commit: str) -> Replay:
         SYNC, context=context, log=f"{commit}-sync.log", extra=NO_EXTRA
     ):
         case OutOfTime():
-            return change(
+            return amend(
                 replay,
                 to(Replay, stopped=Stopped(reason="out of budget in uv sync")),
             )
@@ -749,13 +749,13 @@ def _step(replay: Replay, *, context: Context, commit: str) -> Replay:
         case _:
             match replay_revision(context, PYTEST, commit=commit, label=commit):
                 case Stopped() as stopped:
-                    return change(replay, to(Replay, stopped=stopped))
+                    return amend(replay, to(Replay, stopped=stopped))
                 case step:
                     return _then(replay, step=step)
 
 
 def _then(replay: Replay, *, step: Step) -> Replay:
-    return change(replay, to(Replay, steps=FrozenList((*replay.steps, step))))
+    return amend(replay, to(Replay, steps=FrozenList((*replay.steps, step))))
 
 
 @effect
@@ -779,7 +779,7 @@ def temporary_replay(project: Path) -> AbstractContextManager[Path]:
 def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
     started = monotonic()
     if started + replay.longest > context.limits.deadline:
-        return change(
+        return amend(
             replay,
             to(
                 Replay,
@@ -793,9 +793,9 @@ def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
     *_, last = stepped.steps
     _ = stdout.write(f"{progress(last)} in {seconds:.0f}s\n")
     _ = stdout.flush()
-    timed = change(stepped, to(Replay, longest=max(replay.longest, seconds)))
+    timed = amend(stepped, to(Replay, longest=max(replay.longest, seconds)))
     if seconds > context.limits.per_commit:
-        return change(
+        return amend(
             timed,
             to(
                 Replay,

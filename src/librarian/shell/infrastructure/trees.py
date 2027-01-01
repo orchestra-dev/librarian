@@ -23,7 +23,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.files import read, unlinked, write
-from std.record import change, record, stateful, to
+from std.record import amend, record, stateful, to
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedSequence
 
@@ -401,7 +401,7 @@ def _sandbox(found: TreeRun, *, scratch: Scratch, start: Start) -> TreeRun:
             return found
         case _:
             pass
-    return change(
+    return amend(
         found,
         to(
             TreeRun,
@@ -836,7 +836,7 @@ class TrackedTree:
             scratch_directory(prefix="run-", inside=self.path) as folder,
             local_installation(self.path, inputs=inputs) as installation,
         ):
-            yield change(
+            yield amend(
                 self, to(TrackedTree, path=folder, installation=installation)
             )
 

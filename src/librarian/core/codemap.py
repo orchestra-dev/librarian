@@ -12,7 +12,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.record import change, record, to
+from std.record import amend, record, to
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core import outcomes
@@ -476,7 +476,7 @@ def review_relationships(
     earlier = FrozenOrderedSet(check_edges(before))
     edges = chain(earlier, locations(edge.input for edge in earlier))
     yield from (
-        change(edge, to(MapRelationship, kind=f"previous_{edge.kind}"))
+        amend(edge, to(MapRelationship, kind=f"previous_{edge.kind}"))
         for edge in _project(edges, checks=checks)
         if (edge.consumer, edge.input, edge.kind, edge.aspect) not in present
     )

@@ -18,7 +18,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import FileKind, file_kind, read, renamed, unlinked, write
-from std.record import change, record, stateful, to
+from std.record import amend, record, stateful, to
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
 
@@ -706,7 +706,7 @@ class ProcessIndexer:
         taken: BuildSources,
         environment: PythonEnvironment,
     ) -> ProcessIndexer:
-        fresh = change(self, to(ProcessIndexer, projection=None))
+        fresh = amend(self, to(ProcessIndexer, projection=None))
         if (venv := self.environment.get(UV_ENVIRONMENT)) is None:
             return fresh
         match self.policy:
@@ -718,7 +718,7 @@ class ProcessIndexer:
                 return fresh
         if inputs is None:
             return fresh
-        scripts = change(
+        scripts = amend(
             plan, to(IndexPlan, commands=FrozenList(inputs.selection))
         )
         available = self._runtimes(
@@ -732,7 +732,7 @@ class ProcessIndexer:
             or projection.commands.keys() != inputs.selection.keys()
         ):
             return fresh
-        return change(fresh, to(ProcessIndexer, projection=projection))
+        return amend(fresh, to(ProcessIndexer, projection=projection))
 
     def _runtimes(
         self,
@@ -911,7 +911,7 @@ class ProcessIndexer:
         environment: PythonEnvironment,
         output: Path,
     ) -> None:
-        parts = change(
+        parts = amend(
             self, to(ProcessIndexer, workdir=output.parent, projection=None)
         ).index_target(
             root,

@@ -17,7 +17,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet, OrderedSet
-from std.record import change, record, stateful, to
+from std.record import amend, record, stateful, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.python_bindings import (
@@ -261,7 +261,7 @@ class _Bindings:
                     binding.value.func, frame, index=index, seen=visited
                 )
                 if _contains(maker, TYPE_FACTORIES):
-                    return change(
+                    return amend(
                         fact, to(SymbolFact, kind=SymbolKind.TYPE_PARAMETER)
                     )
             case _:
@@ -271,7 +271,7 @@ class _Bindings:
                 binding.annotation, frame, index=index, seen=visited
             )
             if _contains(annotation, TYPE_ALIAS_FORMS):
-                return change(fact, to(SymbolFact, kind=SymbolKind.ALIAS))
+                return amend(fact, to(SymbolFact, kind=SymbolKind.ALIAS))
         return fact
 
     def _class(
@@ -289,7 +289,7 @@ class _Bindings:
                 fact, body, index=index, seen=seen
             ):
                 names = FrozenOrderedSet(_enum_names(index, body))
-                return change(
+                return amend(
                     fact,
                     to(
                         SymbolFact,

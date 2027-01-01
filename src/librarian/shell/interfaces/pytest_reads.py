@@ -16,7 +16,7 @@ from std.collections import (
 )
 from std.effect import effect
 from std.files import read, write
-from std.record import change, to
+from std.record import amend, to
 from std.result import Ok, catching, raised
 
 from librarian.core.symbols import SymbolId
@@ -298,7 +298,7 @@ async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
     root = Path(trail.root)
     paths = FrozenOrderedSet(root / str(read.path) for read in trail.reads)
     complete = (
-        change(
+        amend(
             trail,
             to(
                 ReadTrail,
