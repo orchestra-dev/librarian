@@ -6,12 +6,11 @@ lazy from pathlib import Path
 from std.codec import Json
 from std.collections import FrozenList
 from std.effect import collected, do
-from std.files import exclusive, file_stat, locked, optional, read, write
+from std.files import file_stat, optional, read, write
 from std.record import record
 from std.result import Ok
 from std.schema import Malformed
 lazy from std.effect import Effect, Steps
-lazy from std.files import Held
 
 from librarian.core.receipts import (
     Contribution,
@@ -21,6 +20,7 @@ from librarian.core.receipts import (
     Started,
     combined,
 )
+from librarian.shell.infrastructure.shared.files import exclusively
 lazy from librarian.core.receipts import Checkout, Step
 
 RECEIPT: Final = Json(Receipt)
@@ -78,12 +78,9 @@ class Ledger:
     current: Path
     receipt: Path
 
-    def _guarded[T, E](
-        self,
-        work: Effect[T, E],
-    ) -> Effect[T, E | Held | OSError]:
+    def _guarded[T, E](self, work: Effect[T, E]) -> Effect[T, E]:
         lock = self.current.with_name(f"{self.current.name}.lock")
-        return locked[lock >> exclusive()](work)
+        return exclusively(lock, work)
 
     @do
     def _started(self) -> Steps[str, Unsaved]:
@@ -91,7 +88,7 @@ class Ledger:
         yield from (Ok(name) >> write(str, mode="replace") >> self.current)
         return name
 
-    def start(self) -> Effect[str, Unsaved | Held]:
+    def start(self) -> Effect[str, Unsaved]:
         return self._guarded(self._started())
 
     def _current(self) -> Effect[str | None, OSError]:
@@ -143,7 +140,7 @@ class Ledger:
         *,
         checkout: Effect[Checkout | None],
         coverage: Coverage | Refused,
-    ) -> Effect[Receipt | Refused, Unsaved | Held]:
+    ) -> Effect[Receipt | Refused, Unsaved]:
         return self._guarded(
             self._finished(started, checkout=checkout, coverage=coverage)
         )

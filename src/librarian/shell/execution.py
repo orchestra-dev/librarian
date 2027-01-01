@@ -16,7 +16,6 @@ lazy from std.collections import (
     OrderedSet,
 )
 lazy from std.effect import Effect, Steps
-lazy from std.files import Held
 
 from librarian.core.receipts import Started
 from librarian.shell import runtime
@@ -191,7 +190,7 @@ class Runs:
         *,
         folder: Path,
         steps: Iterable[Step],
-    ) -> Steps[Receipt | Refused, Unsaved | Held]:
+    ) -> Steps[Receipt | Refused, Unsaved]:
         journal = Journal(folder=folder, run=started.run)
         coverage = yield from journal.collect(steps)
         proof = yield from self._ledger.finish(
