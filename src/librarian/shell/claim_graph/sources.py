@@ -27,6 +27,7 @@ _MODULES: Final = FrozenList((
     "librarian.shell.history_objects",
     "librarian.shell.infrastructure.graph",
     "librarian.shell.infrastructure.index.catalog",
+    "librarian.shell.infrastructure.index.snapshots",
     "librarian.shell.infrastructure.index.store",
 ))
 type Install = Callable[[OrderedSequence[Object]], None]
