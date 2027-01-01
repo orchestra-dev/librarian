@@ -157,7 +157,7 @@ class SQLiteHistory:
         row = raised(selected(rows, schema=Target))
         if row is None:
             return None
-        (target,) = row
+        [target] = row
         return target
 
     def read(self, key: Digest) -> bytes:
@@ -167,7 +167,7 @@ class SQLiteHistory:
         row = raised(selected(rows, schema=Payload))
         if row is None:
             raise HistoryError(reason=f"Missing history object {key}")
-        (data,) = row
+        [data] = row
         return Object(id=key, data=data).checked()
 
     @contextmanager
@@ -678,7 +678,7 @@ def _symbols(
     rows = db.execute(sql, FrozenList(parameters))
     records = rows.fetchall()
     symbols = raised(validated(records, SymbolRows))
-    return (wire.symbol for (wire,) in symbols)
+    return (wire.symbol for [wire] in symbols)
 
 
 def _by_id(
@@ -1476,7 +1476,7 @@ class PinnedGraph:
         )
         found = rows.fetchall()
         marked = raised(validated(found, MarkedSymbols))
-        return FrozenOrderedSet(symbol for (symbol,) in marked)
+        return FrozenOrderedSet(symbol for [symbol] in marked)
 
     def mentions(self) -> Mentions:
         return _mentions(self.db, within=None)
@@ -1499,7 +1499,7 @@ class PinnedGraph:
         rows = self.db.execute(CALLER_IDS, (_ids(targets), DECLARATIONS, paths))
         found = rows.fetchall()
         marked = raised(validated(found, MarkedSymbols))
-        return (symbol for (symbol,) in marked)
+        return (symbol for [symbol] in marked)
 
     def symbol_edges(self) -> FrozenList[Edge]:
         db = self.db

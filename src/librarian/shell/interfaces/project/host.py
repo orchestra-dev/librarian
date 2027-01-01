@@ -136,7 +136,7 @@ class _Host:
     async def _run(self, channel: socket, group: TaskGroup) -> None:
         with channel:
             try:
-                (result,) = await gather(
+                [result] = await gather(
                     _session(channel),
                     return_exceptions=True,
                 )

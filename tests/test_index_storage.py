@@ -554,7 +554,7 @@ def test_installation_follows_a_missing_toolchain_and_stops_on_a_signal(
     root = index_builds.project(tmp_path)
     chosen = detected(FrozenList(("Cargo.toml",)), project="app")
     probe = _rust_probe(root)
-    (setup,) = chosen.setup
+    [setup] = chosen.setup
     install = FrozenList(split(setup))
 
     def unavailable(process: Process) -> str:
@@ -1317,14 +1317,14 @@ def test_linked_first_claims_can_read_one_graph_and_keep_separate_owners(
     with _linked_queues(tmp_path) as (one, two):
         first = claim(one, "a", Aspect.BODY, TARGET)
         assert first.warning
-        (mine,) = first.granted
+        [mine] = first.granted
         conflict = claim(two, "b", Aspect.SIGNATURE, TARGET)
         assert conflict.conflicts
         assert not conflict.granted
         assert one.release(AGENT_A) == 1
         second = claim(two, "b", Aspect.BODY, TARGET)
         assert second.warning == first.warning
-        (other,) = second.granted
+        [other] = second.granted
         assert other.terms == mine.terms
         assert other.worktree != mine.worktree
         assert second.tests == first.tests
@@ -1416,7 +1416,7 @@ def test_a_pending_hold_renews_and_protects_writes(tmp_path: Path) -> None:
         assert first.warning
         assert "pending" in first.warning
         assert server.renew(AGENT_A) == 1
-        (held,) = server.held(AGENT_A)
+        [held] = server.held(AGENT_A)
         assert held.warning == first.warning
         conflict = claim(server, "b", Aspect.SIGNATURE, TARGET)
         assert conflict.conflicts
@@ -1513,9 +1513,9 @@ def test_uncovered_rust_calls_still_protect_both_claim_directions(
     first = claim(server, "a", Aspect.BODY, spare)
     assert first.warning
     assert str(spare) in first.warning
-    (held,) = server.held(AGENT_A)
+    [held] = server.held(AGENT_A)
     assert held.warning == first.warning
-    (edge,) = server.graph.edges_from(spare)
+    [edge] = server.graph.edges_from(spare)
     assert edge.dst == TARGET
     assert edge.evidence is Evidence.NAME
     assert edge in server.graph.edges_to(TARGET)
@@ -1571,7 +1571,7 @@ def test_rust_macro_targets_protect_aliases_without_certifying_expansion(
     name = symbol("lib.rs::run!")
     active = symbol("lib.rs::active")
     spare = symbol("lib.rs::spare")
-    (edge,) = worker.graph.edges_from(active)
+    [edge] = worker.graph.edges_from(active)
     assert edge.dst == name
     assert edge.evidence is Evidence.SCIP
     denied = claim(worker, "a", Aspect.SIGNATURE, name)
@@ -1817,7 +1817,7 @@ def test_an_edit_while_queued_never_launches_rust_on_the_old_source(
         return
     assert isinstance(prepared, PreparedGraph)
     assert claim(worker, "a", Aspect.BODY, symbol("lib.rs::run")).ok
-    (current,) = edits
+    [current] = edits
     preparations = (
         (call("prepare"),)
         if current == QUEUED

@@ -739,7 +739,7 @@ def _read_site(original: ImportedPath, *, read: _Read) -> ImportedPath:
 
 def _joined_users(users: OrderedSet[ImportUsers]) -> ImportUsers:
     if len(users) == 1:
-        (only,) = users
+        [only] = users
         return only
     if WHOLE_MODULE in users:
         return WHOLE_MODULE

@@ -209,7 +209,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
     assert first.finish()
 
     relative_store = Path(".git/librarian/python-clean-v1")
-    (stored,) = (root / relative_store).glob("*.json")
+    [stored] = (root / relative_store).glob("*.json")
     original = python_clean_plan(
         peer,
         files=files,
@@ -217,7 +217,7 @@ def test_clean_plan_rejects_foreign_evidence(tmp_path: Path) -> None:
         local=BOOLEAN,
     )
     assert _scanned(original, caller).finish()
-    (foreign,) = (peer / relative_store).glob("*.json")
+    [foreign] = (peer / relative_store).glob("*.json")
     _ = foreign.write_bytes(stored.read_bytes())
     copied = python_clean_plan(
         peer,
@@ -243,7 +243,7 @@ def test_clean_plan_discards_corrupt_evidence(tmp_path: Path) -> None:
     first.report(caller, completion=PythonScanCompletion.COMPLETE, findings=0)
     assert first.finish()
 
-    (stored,) = (tmp_path / ".git/librarian/python-clean-v1").glob("*.json")
+    [stored] = (tmp_path / ".git/librarian/python-clean-v1").glob("*.json")
     _ = stored.write_text("{")
     corrupt = python_clean_plan(
         tmp_path,

@@ -551,5 +551,5 @@ def process_inputs(
     group = yield from process_group(selection, folder=folder, binary=binary)
     if group is None:
         return None
-    (single,) = group.members.values()
+    [single] = group.members.values()
     return single

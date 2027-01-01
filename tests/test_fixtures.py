@@ -229,13 +229,13 @@ def test_suite_routes_follow_only_requested_helpers_and_stop_at_cycles() -> (
         (store, ""),
         (mail, ""),
     ))
-    (reach,) = suite_reach(
+    [reach] = suite_reach(
         sources,
         targets=FrozenOrderedSet((store, mail)),
         excluded=FrozenOrderedSet((excluded,)),
     )
     assert reach.suite == suite
-    (route,) = reach.routes
+    [route] = reach.routes
     assert FrozenList(map(str, route)) == (
         "tests/test_shop.py::<toplevel>",
         "tests/test_shop.py::test_shop",

@@ -284,7 +284,7 @@ def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
     application = FakeApplication(snapshot=_snapshot())
     opener = FakeOpener(application=application)
     _ = Keys.at(ROOT, open_application=opener)
-    (opened,) = opener.opened
+    [opened] = opener.opened
     start, _ = opened.arguments
     assert start == ROOT
     assert application.log.calls == OPENING
@@ -307,7 +307,7 @@ def test_keys_at_uses_an_explicit_empty_environment() -> None:
     _ = Keys.at(
         ROOT, environment=FrozenOrderedDict[str, str](), open_application=opener
     )
-    (opened,) = opener.opened
+    [opened] = opener.opened
     assert opened.arguments == (ROOT, FrozenOrderedDict())
 
 
@@ -563,7 +563,7 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
     noted = Observed(outcome=Passed(), commit=Commit("original"))
     before.observe_all(FrozenOrderedDict(((key, noted),)))
 
-    (restored,) = after.analysis.compare(before, units=(unit,))
+    [restored] = after.analysis.compare(before, units=(unit,))
     assert restored.before is not None
     assert restored.after is not None
     assert restored.before.outcome is None
@@ -589,7 +589,7 @@ def test_observations_are_independent_of_the_key_comparison() -> None:
 
     passed = Observed(outcome=Passed(), commit=Commit("passed"))
     keys.observe_all(FrozenOrderedDict(((key, passed),)))
-    (same,) = keys.analysis.compare(keys, units=(unit,))
+    [same] = keys.analysis.compare(keys, units=(unit,))
     assert same.key_change == UnchangedKey()
     assert same.after is not None
     assert same.after.outcome == NonDeterministic(
@@ -667,7 +667,7 @@ def test_map_keeps_a_matching_pass_ineligible_without_runner_confirmation() -> (
         ),
     )
 
-    (check,) = found.checks
+    [check] = found.checks
     assert check.reason == "Run check · the check has no execution profile"
     assert check.origin == "baseline"
     assert check.previous_result == "Previous pass recorded at baseline"
@@ -691,7 +691,7 @@ def test_review_retains_the_result_and_inputs_of_a_removed_check() -> None:
         reusable=FrozenOrderedDict(((key, recorded),)),
     )
     found = verification_map(keys, keys, run=run)
-    (check,) = found.checks
+    [check] = found.checks
     assert check.reason.startswith("Check removed")
     assert check.previous_result == "Previous pass recorded at baseline"
     assert check.previous_key == key
@@ -717,7 +717,7 @@ def test_review_connects_a_lost_input_to_the_paired_check() -> None:
         units=FrozenList((UnitPair(before=before, after=after),)),
     )
     found = verification_map(keys, keys, run=run)
-    (check,) = found.checks
+    [check] = found.checks
     assert FrozenOrderedSet(
         (edge.input, edge.kind)
         for edge in found.relationships
@@ -738,7 +738,7 @@ def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
             units=FrozenList((UnitPair(before=unit, after=after),)),
         ),
     )
-    (check,) = found.checks
+    [check] = found.checks
     assert check.key != check.previous_key
     assert check.changed_inputs == ("Check tool ruff@1 → ruff@2",)
     assert not any(
@@ -766,7 +766,7 @@ def test_codebase_queries_share_the_pinned_files_and_transitive_imports() -> (
     keys = _keys()
     code = keys.codebase
     tests = Part(path=repo_path("tests"))
-    (test,) = code.files_in(tests)
+    [test] = code.files_in(tests)
     assert test.path == repo_path("tests/test_a.py")
     assert FrozenList(code.tests_in(test)) == (
         units.NamedTest(file=test, name=""),

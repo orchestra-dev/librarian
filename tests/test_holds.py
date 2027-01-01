@@ -521,7 +521,7 @@ def test_a_deep_chain_can_be_explained_as_far_as_it_can_be_keyed() -> None:
     graph = Graph.of(symbols=functions, edges=edges)
     snapshot = replace(SNAPSHOT, graph=graph)
     read = _closure_of(RUN)
-    (facts,) = read_facts((read,), snapshot=snapshot).values()
+    [facts] = read_facts((read,), snapshot=snapshot).values()
     assert len(facts) == len(functions)
     assert ReadFact(target=LEAF.id, aspect=Aspect.BODY) in facts
     assert read in read_digests((read,), snapshot=snapshot)
@@ -545,7 +545,7 @@ def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
     inputs = declared_reads.test_reads(
         FrozenList((One(symbol=RUN),)), reach=reach
     )
-    (evidence,) = read_facts(
+    [evidence] = read_facts(
         (each for each in inputs if isinstance(each, Read)), snapshot=snapshot
     ).values()
     assert len(evidence) == len(functions)

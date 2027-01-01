@@ -85,7 +85,7 @@ class Codebase:
 
     def body_digest(self, file: File) -> Key:
         read = Read(selection=selection.Exactly(file=file), aspect=Aspect.BODY)
-        (digest,) = read_digests((read,), snapshot=self.snapshot).values()
+        [digest] = read_digests((read,), snapshot=self.snapshot).values()
         return digest
 
     def symbol(self, module: str, *, qualname: str) -> Symbol | None:

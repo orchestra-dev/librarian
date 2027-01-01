@@ -243,7 +243,7 @@ def _backup(server: Repository, path: Path) -> NotesBackup:
         "refs/notes/*:refs/notes/*",
     )
     _ = _git_at(path, "repack", "-ad")
-    (pack,) = (path / "objects" / "pack").glob("*.pack")
+    [pack] = (path / "objects" / "pack").glob("*.pack")
     commits = int(_git_at(path, "rev-list", "--count", "--all"))
     return NotesBackup(
         repository=mirror,

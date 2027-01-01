@@ -78,7 +78,7 @@ os.environ
         SymbolKind.ALIAS,
         SymbolKind.ALIAS,
     )
-    (attribute,) = _expressions(tree)
+    [attribute] = _expressions(tree)
     kind = _kind(facts.resolve(attribute))
     assert kind == SymbolKind.CONSTANT
 
@@ -273,7 +273,7 @@ class Later:
     declaration = kinds.definition(owner)
     assert declaration is not None
     assert isinstance(declaration.node, ClassDef)
-    (decorator,) = declaration.node.decorator_list
+    [decorator] = declaration.node.decorator_list
     generic = kinds.resolve_annotation(
         parse("T", mode="eval").body, owner=owner
     )

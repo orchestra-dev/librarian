@@ -505,7 +505,7 @@ def _compiler(process: Command) -> str:
         "--",
         str(package),
     ))
-    (prefix,) = (
+    [prefix] = (
         option for option in options if option.startswith("pycache_prefix=")
     )
     cache = Path(prefix.removeprefix("pycache_prefix="))

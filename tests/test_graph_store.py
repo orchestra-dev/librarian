@@ -109,8 +109,8 @@ def test_repeated_graph_rows_share_validated_symbol_and_path_values(
     tmp_path: Path,
 ) -> None:
     graph = _indexed(tmp_path, billing_files())
-    (first,) = graph.edges_from(REPORT)
-    (second,) = graph.edges_from(REPORT)
+    [first] = graph.edges_from(REPORT)
+    [second] = graph.edges_from(REPORT)
     assert first == second == CALLS
     assert first.src is second.src
     assert first.dst is second.dst
@@ -618,7 +618,7 @@ def _ran(
         )),
     )
     notes.put(graph.shared_of("run"))
-    (found,) = graph.shared_of(TEST_FILE)
+    [found] = graph.shared_of(TEST_FILE)
     assert notes.shared == graph.shared_of("run")
     return FrozenOrderedDict(
         (str(each.test), FrozenOrderedSet(map(str, each.symbols)))
@@ -647,7 +647,7 @@ def test_recording_a_file_drops_cases_of_tests_gone_or_edited_since(
     assert _ran(graph, "test_amount", str(AMOUNT)) == FrozenOrderedDict((
         (f"{TEST_FILE}::test_amount", FrozenOrderedSet((str(AMOUNT),))),
     ))
-    (recorded,) = graph.recorded_tests((TOTAL, REPORT))
+    [recorded] = graph.recorded_tests((TOTAL, REPORT))
     assert recorded.ran == FrozenOrderedSet[SymbolId]()
 
 

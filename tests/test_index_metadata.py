@@ -35,7 +35,7 @@ def test_meta_is_written_in_its_stored_format() -> None:
     encoded = EncodedMeta.of(meta)
     assert dependency_bytes(encoded.manifest) == _stored_meta()
     assert decoded_meta(_stored_meta()) == encoded.manifest
-    (node,) = encoded.additions
+    [node] = encoded.additions
     assert (
         node.data
         == (Path(__file__).parent / "data/index-snapshot.json").read_bytes()

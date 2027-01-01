@@ -86,7 +86,7 @@ def test_sibling_cases_share_one_closure_and_one_set_of_paths(
 ) -> None:
     RecordingNotes(repository=clones.ours).put((NOTED_RECORDING,))
     cases = Log(repository=clones.ours, ref=RUNS_REF, wire=CASE)
-    (first,), (second,) = (
+    [first], [second] = (
         cases.get(about_run(name)) for name in case_names(NOTED_RECORDING)
     )
     assert first.test == CENTS.test
@@ -97,9 +97,9 @@ def test_sibling_cases_share_one_closure_and_one_set_of_paths(
         first.closure, "refs/notes/librarian-runs"
     )
     assert str(closure.id) == first.closure
-    (part,) = raised(CLOSURE.parse(closure.message)).files
+    [part] = raised(CLOSURE.parse(closure.message)).files
     files = Log(repository=clones.ours, ref=RUNS_REF, wire=RUN_FILE)
-    (file,) = files.get(part)
+    [file] = files.get(part)
     assert file.path == repo_path("billing.py")
     assert file.names == ("total",)
     opened = clones.ours.lookup_note(first.opened, "refs/notes/librarian-runs")
@@ -116,10 +116,10 @@ def test_module_run_names_its_own_closure_and_opened_paths(
     cases = Log(repository=clones.ours, ref=RUNS_REF, wire=CASE)
     iterator_case_names = iter(case_names(NOTED_RECORDING))
     case_key = about_run(next(iterator_case_names))
-    (first,) = cases.get(case_key)
+    [first] = cases.get(case_key)
     modules = Log(repository=clones.ours, ref=RUNS_REF, wire=MODULE)
     module_key = about_run(module_name(NOTED_RECORDING.module))
-    (module,) = modules.get(module_key)
+    [module] = modules.get(module_key)
     assert module.path == NOTED_RECORDING.test
     assert module.closure != first.closure
     assert module.opened != first.opened
@@ -141,7 +141,7 @@ def test_sync_shares_the_closure_but_keeps_distinct_opened_paths(
             environment=LOCAL_ENVIRONMENT,
         ) == Synced(kinds=RUN_NOTES)
     cases = Log(repository=clones.remote, ref=RUNS_REF, wire=CASE)
-    (name,) = case_names(SHOP_RECORDING)
+    [name] = case_names(SHOP_RECORDING)
     old, new = cases.get(about_run(name))
     assert old.closure == new.closure
     assert old.opened != new.opened
@@ -150,9 +150,9 @@ def test_sync_shares_the_closure_but_keeps_distinct_opened_paths(
 
 def _shared_files(repository: Repository, *, closure_id: Digest) -> None:
     closures = Log(repository=repository, ref=RUNS_REF, wire=CLOSURE)
-    (closure,) = closures.get(closure_id)
+    [closure] = closures.get(closure_id)
     files = Log(repository=repository, ref=RUNS_REF, wire=RUN_FILE)
-    (before,), (after,) = (files.get(part) for part in closure.files)
+    [before], [after] = (files.get(part) for part in closure.files)
     assert before.path == repo_path("b.py")
     assert before.names == ("rate",)
     assert after.path == repo_path("shop.py")
@@ -225,7 +225,7 @@ def _prune(repository: Repository) -> Synced | Refused:
 
 
 def _case_id(recording: Recording) -> Digest:
-    (name,) = case_names(recording)
+    [name] = case_names(recording)
     return about_run(name)
 
 
@@ -242,10 +242,10 @@ def test_pruning_keeps_live_remote_and_local_branches_and_shared_content(
     cases = Log(repository=clones.remote, ref=RUNS_REF, wire=CASE)
     assert cases.get(_case_id(expired)) == ()
     assert cases.get(_case_id(local))
-    (kept,) = cases.get(_case_id(live))
+    [kept] = cases.get(_case_id(live))
     closures = Log(repository=clones.remote, ref=RUNS_REF, wire=CLOSURE)
-    (closure,) = closures.get(kept.closure)
-    (part,) = closure.files
+    [closure] = closures.get(kept.closure)
+    [part] = closure.files
     assert Log(repository=clones.remote, ref=RUNS_REF, wire=RUN_FILE).get(part)
     assert note_repositories.history(clones.remote) == 1
 
@@ -354,7 +354,7 @@ def test_duplicate_runs_from_another_clone_keep_the_newer_date(
     assert isinstance(_prune(clones.theirs), Synced)
     assert isinstance(_prune(clones.ours), Synced)
     cases = Log(repository=clones.remote, ref=RUNS_REF, wire=CASE)
-    (retained,) = cases.get(_case_id(original))
+    [retained] = cases.get(_case_id(original))
     assert retained.noted_at == CUTOFF
 
 
@@ -426,8 +426,8 @@ def test_unreadable_evidence_prevents_reuse_until_a_new_run(
     outcomes.put(FrozenOrderedDict(((UNIT, PASSED),)))
     current = repository.lookup_reference(LOCAL_OUTCOMES).peel(Commit)
     key = about_key(UNIT)
-    (bucket,) = current.tree
-    (note,) = bucket.peel(Tree)
+    [bucket] = current.tree
+    [note] = bucket.peel(Tree)
     unreadable = repository.create_blob(note.peel(Blob).data + invalid)
     tree = notes_tree(repository, blobs=FrozenOrderedDict(((key, unreadable),)))
     damaged = note_repositories.detached(repository, tree, message="unreadable")

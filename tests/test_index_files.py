@@ -121,7 +121,7 @@ def test_a_catalog_cannot_select_an_analysis_from_another_parser(
     _ = index_builds.shop_build(root, files=files, indexer=ShopIndex())
     store = files.store
     catalog = store.catalog()
-    (entry,) = catalog.recent
+    [entry] = catalog.recent
     assert entry.parser is not None
     for parser in (None, Digest("different")):
         invalid = replace(entry, parser=parser)

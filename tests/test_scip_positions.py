@@ -37,7 +37,7 @@ def test_a_reference_binds_to_the_definition_after_the_prefix(
     encoding: bytes,
 ) -> None:
     source = position_index.probe(prefix, 7).encode()
-    (edge,) = edges(
+    [edge] = edges(
         position_index.column_index(column, encoding),
         FrozenOrderedDict(((PROBE, source),)),
     )
@@ -141,7 +141,7 @@ def test_an_incremental_update_checks_columns_against_the_new_source() -> None:
     )
     assert updated is not None
     assert updated.data == position_index.column_index(15)
-    (parsed,) = updated.decoded
+    [parsed] = updated.decoded
     assert parsed.document.relative_path == PROBE
 
 
