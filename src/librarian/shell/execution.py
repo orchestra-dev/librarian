@@ -5,15 +5,21 @@ from typing import Final, final
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 lazy from pathlib import Path
 
+from std import blocking
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
+from std.effect import do
 from std.record import field, stateful
+from std.result import raised
 lazy from std.collections import (
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
 )
+lazy from std.effect import Effect, Steps
+lazy from std.files import Held
 
 from librarian.core.receipts import Started
+from librarian.shell import runtime
 from librarian.shell.infrastructure import workers
 from librarian.shell.infrastructure.index.commands import (
     SharedInstalls,
@@ -28,6 +34,7 @@ lazy from librarian.core.receipts import (
     Step,
 )
 lazy from librarian.core.scip import IndexerPin
+lazy from librarian.shell.infrastructure.receipts import Unsaved
 lazy from librarian.shell.process_environment import EnvironmentVariables
 
 
@@ -167,11 +174,30 @@ class Runs:
     def _ledger(self) -> Ledger:
         return Ledger(current=self.current, receipt=self.receipt)
 
+    @property
+    def _checkout(self) -> Effect[Checkout | None]:
+        return blocking.call(self.checkout)
+
     def start(self) -> Started | None:
-        name = self._ledger.start()
+        name = raised(self._ledger.start() > runtime.run)
         if checkout := self.checkout():
             return Started(run=name, checkout=checkout)
         return None
+
+    @do
+    def _finished(
+        self,
+        started: Started,
+        *,
+        folder: Path,
+        steps: Iterable[Step],
+    ) -> Steps[Receipt | Refused, Unsaved | Held]:
+        journal = Journal(folder=folder, run=started.run)
+        coverage = yield from journal.collect(steps)
+        proof = yield from self._ledger.finish(
+            started, checkout=self._checkout, coverage=coverage
+        )
+        return proof
 
     def finish(
         self,
@@ -180,25 +206,42 @@ class Runs:
         folder: Path,
         steps: Iterable[Step],
     ) -> Receipt | Refused:
-        collected = Journal(folder=folder, run=started.run).collect(steps)
-        return self._ledger.finish(
-            started, checkout=self.checkout, coverage=collected
+        return raised(
+            self._finished(started, folder=folder, steps=steps) > runtime.run
         )
 
-    def _supplied(self, imported: Receipt | None) -> Receipt | None:
+    @do
+    def _supplied(
+        self,
+        imported: Receipt | None,
+    ) -> Steps[Receipt | None, OSError]:
         if imported is None:
-            return self._ledger.latest()
-        return imported if self._ledger.absent() else None
+            latest = yield from self._ledger.latest()
+            return latest
+        absent = yield from self._ledger.absent()
+        return imported if absent else None
+
+    @do
+    def _accepted(
+        self,
+        imported: Receipt | None,
+    ) -> Steps[Receipt | None, OSError]:
+        proof = yield from self._supplied(imported)
+        if proof is None:
+            return None
+        checkout = yield from self._checkout
+        if not proof.valid(checkout):
+            return None
+        again = yield from self._supplied(imported)
+        return proof if again == proof else None
 
     def accepted(self, *, imported: Receipt | None = None) -> Receipt | None:
-        proof = self._supplied(imported)
-        if proof is None or not proof.valid(self.checkout()):
-            return None
-        return proof if self._supplied(imported) == proof else None
+        return raised(self._accepted(imported) > runtime.run)
 
 
 def record(step: Step, *, run: str, folder: Path, coverage: Coverage) -> None:
-    Journal(folder=folder, run=run).record(step, coverage=coverage)
+    journal = Journal(folder=folder, run=run)
+    raised(journal.record(step, coverage=coverage) > runtime.run)
 
 
 def collect(
@@ -207,4 +250,5 @@ def collect(
     run: str,
     steps: Iterable[Step],
 ) -> Coverage | Refused:
-    return Journal(folder=folder, run=run).collect(steps)
+    journal = Journal(folder=folder, run=run)
+    return raised(journal.collect(steps) > runtime.run)
