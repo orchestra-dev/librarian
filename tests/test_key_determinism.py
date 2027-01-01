@@ -801,6 +801,41 @@ def shared():
     assert not _matching_functions(keys)
 
 
+def test_a_subprocess_in_one_test_rejects_only_that_test(
+    tmp_path: Path,
+) -> None:
+    shops = _audit_shops(tmp_path)
+    root = shops.baseline
+    _ = (root / "pyproject.toml").write_text(shops.declared)
+    _ = (root / "conftest.py").write_text(
+        """import socket
+import subprocess
+import sys
+import pytest
+
+@pytest.fixture(autouse=True)
+def reaching(request):
+    if request.node.originalname == "test_quote":
+        subprocess.run([sys.executable, "-c", "pass"], check=True)
+    if request.node.name == "test_lazy_second":
+        socket.getaddrinfo("localhost", 80)
+"""
+    )
+    _committed(Repository(root), "Track the pytest configuration")
+    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    execution = _audit_shop(
+        keys, root, directory=tmp_path, environment=shops.environment
+    )
+    result = keys.pytest.audit(
+        execution, commit=shops.revision, enforced=ENFORCED
+    )
+    assert not result.gaps
+    assert _matching_functions(keys) == FrozenOrderedSet((
+        "pytest:tests/test_billing.py::test_total",
+        "pytest:tests/test_billing.py::test_lazy_first",
+    ))
+
+
 def test_a_symlinked_shop_input_blocks_audited_reuse(tmp_path: Path) -> None:
     shops = _audit_shops(tmp_path)
     root = shops.baseline

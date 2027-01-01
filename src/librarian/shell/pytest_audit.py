@@ -207,11 +207,15 @@ class _Evidence:
             return AuditedUnit(
                 key=key, status=AuditStatus.UNDECLARED_READS, undeclared=missing
             )
+        found_identity = self.cases.get(identity, FrozenOrderedSet())
+        own = chain.from_iterable(case.gaps for case in found_identity)
+        seen = FrozenOrderedSet(chain(self.trail.gaps, own))
         if any(
-            gap in self.trail.gaps
+            gap in seen
             for gap in (
                 AuditGap.SUBPROCESS,
                 AuditGap.NATIVE_IO,
+                AuditGap.NETWORK,
                 AuditGap.UNRESOLVED_PATH,
                 AuditGap.CONCURRENT_IO,
             )
@@ -219,7 +223,6 @@ class _Evidence:
             return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
-        found_identity = self.cases.get(identity, FrozenOrderedSet())
         status = _status(found_identity, trail=self.trail)
         return AuditedUnit(key=key, status=status)
 
