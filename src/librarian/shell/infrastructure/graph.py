@@ -1086,9 +1086,7 @@ def _direct_uses(db: Connection, *, sources: EditSources) -> Graph:
         symbol.id for symbol in definitions
     )
     ids = _ids(seeds)
-    # A partial Rust document can still identify an alias that source names
-    # miss. Keep its positive constraints for holds, without certifying them.
-    scip = _edges(
+    exact_and_uncertified_partial_rust = _edges(
         db,
         sql="""
         SELECT e.src, e.dst, e.kind, e.path, e.site,
@@ -1106,7 +1104,7 @@ def _direct_uses(db: Connection, *, sources: EditSources) -> Graph:
         parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value, ids),
     )
     names = _named(db, paths=(seed.path for seed in seeds), sources=ids)
-    combined_scip = chain(scip, names, fixtures)
+    combined_scip = chain(exact_and_uncertified_partial_rust, names, fixtures)
     edges = FrozenList(combined_scip)
     found = _by_id(db, symbol_ids=chain(seeds, (edge.dst for edge in edges)))
     symbols = FrozenList(found.values())

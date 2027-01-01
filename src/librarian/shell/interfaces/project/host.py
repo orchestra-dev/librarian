@@ -3,11 +3,7 @@ from contextvars import copy_context
 from functools import partial
 from pathlib import Path
 from socket import (
-    AF_UNIX,
     SHUT_RDWR,
-    SOCK_SEQPACKET,
-    SOCK_STREAM,
-    fromfd,
     socket,
 )
 from sys import argv
@@ -15,11 +11,10 @@ from typing import Final, final
 lazy from asyncio import Task
 lazy from collections.abc import Callable, Iterator
 
-from anyio import wait_readable
 from std.collections import FrozenOrderedDict
 from std.effect import effect
 from std.record import replace, stateful
-from std.result import Ok, catching, value
+from std.result import Ok, catching, raised, value
 
 from librarian.core.agents import committer
 from librarian.shell.application import (
@@ -31,18 +26,16 @@ from librarian.shell.application import (
 from librarian.shell.claim_graph.pending import project_graphs
 from librarian.shell.index_worker import ClaimWorker, GraphPreparation
 from librarian.shell.interfaces import mcp
-from librarian.shell.interfaces.project.jobs import launched
 from librarian.shell.interfaces.project.transport import Server, connected
+from librarian.shell.project_jobs import launched
 from librarian.shell.project_protocol import (
-    ATTACH,
-    BOOT,
-    INVALID,
     PENDING_REPOSITORY,
     STARTED,
     Attachment,
     accepted,
+    activated,
+    attached,
     checked_peer,
-    receive,
 )
 from librarian.shell.runtime import run
 lazy from librarian.shell.process_environment import EnvironmentVariables
@@ -117,8 +110,9 @@ async def _serve(
             environment=FrozenOrderedDict(_settings(attachment)),
             schedule=schedule,
         )
+        server = connection.server(attachment)
         try:
-            await connected(connection.server(attachment), wire)
+            _ = raised(await connected(server, wire))
         finally:
             group.cancel()
 
@@ -126,13 +120,12 @@ async def _serve(
 async def _session(channel: socket) -> None:
     checked_peer(channel)
     await get_running_loop().sock_sendall(channel, STARTED)
-    await wait_readable(channel)
-    with receive(channel, schema=ATTACH) as packet:
-        if packet is None:
+    match raised(await attached(channel)):
+        case (attachment, wire):
+            with wire:
+                await _serve(channel, attachment, wire=wire)
+        case None:
             return
-        attachment, descriptor = packet
-        with fromfd(descriptor, AF_UNIX, SOCK_STREAM) as wire:
-            await _serve(channel, attachment, wire=wire)
 
 
 @final
@@ -170,25 +163,12 @@ class _Host:
 
 
 @effect
-async def _project(endpoint: str) -> Ok[int]:
-    with socket(AF_UNIX, SOCK_SEQPACKET) as start:
-        start.connect(bytes.fromhex(endpoint))
-        checked_peer(start)
-        with receive(start, schema=BOOT) as packet:
-            if packet is None:
-                raise ConnectionError(INVALID)
-            ready, descriptor = packet
-            if ready != STARTED.decode():
-                raise ConnectionError(INVALID)
-            start.close()
-            with (
-                fromfd(descriptor, AF_UNIX, SOCK_SEQPACKET) as listener,
-                project_graphs(),
-            ):
-                await _Host().listen(listener)
+async def _project(name: str) -> Ok[int]:
+    with raised(await activated(name)) as listener, project_graphs():
+        await _Host().listen(listener)
     return Ok(0)
 
 
 def main() -> int:
-    _, endpoint = argv
-    return value(_project(endpoint) > run)
+    _, name = argv
+    return value(_project(name) > run)

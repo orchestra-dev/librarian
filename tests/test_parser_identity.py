@@ -4,8 +4,13 @@ from std.collections import FrozenOrderedDict
 from std.result import Err, catching
 lazy from std.collections import OrderedMapping
 
-from librarian.shell.file_reads import read_paths
 from librarian.shell.syntax import ParserIdentity
+
+
+def _contents(modules: OrderedMapping[str, Path]) -> OrderedMapping[str, bytes]:
+    return FrozenOrderedDict(
+        (name, path.read_bytes()) for name, path in modules.items()
+    )
 
 
 def test_another_installation_can_link_and_unlink_a_loaded_parser(
@@ -53,7 +58,7 @@ def test_a_link_during_capture_requires_a_stable_second_read(
     def shared(
         modules: OrderedMapping[str, Path],
     ) -> OrderedMapping[str, bytes]:
-        data = read_paths(modules)
+        data = _contents(modules)
         if not link.exists():
             link.hardlink_to(source)
         return data
@@ -64,7 +69,7 @@ def test_a_link_during_capture_requires_a_stable_second_read(
     def unstable(
         modules: OrderedMapping[str, Path],
     ) -> OrderedMapping[str, bytes]:
-        data = read_paths(modules)
+        data = _contents(modules)
         if link.exists():
             link.unlink()
         else:
@@ -85,7 +90,7 @@ def test_a_change_during_parser_capture_cannot_establish_a_new_identity(
     def edited(
         modules: OrderedMapping[str, Path],
     ) -> OrderedMapping[str, bytes]:
-        data = read_paths(modules)
+        data = _contents(modules)
         if data.get("parser") == b"original":
             _ = source.write_bytes(b"changed!")
         return data

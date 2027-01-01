@@ -36,6 +36,9 @@ path = "tests/test_check_execution.py"
 path = "tests/test_checkout_state.py"
 
 [[e2e]]
+path = "tests/test_claim_recovery.py"
+
+[[e2e]]
 path = "tests/test_dependencies.py"
 
 [[e2e]]
