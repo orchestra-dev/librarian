@@ -22,7 +22,7 @@ from std.collections import (
 )
 from std.command import CommandFailed, detached
 from std.effect import effect
-from std.files import read, renamed, unlinked, write
+from std.files import renamed, write
 from std.record import record, replace, stateful
 from std.result import (
     Err,
@@ -104,7 +104,6 @@ from librarian.shell.file_reads import (
     FILE_BYTES,
     FILE_LSTAT,
     file_stamp,
-    glob_paths,
     read_all,
     read_values,
 )
@@ -132,6 +131,12 @@ from librarian.shell.index_wire import (
     dependency_manifest,
 )
 from librarian.shell.infrastructure.index.activity import IndexMonitor
+from librarian.shell.infrastructure.index.catalog import (
+    NOTHING_REPORTED,
+    Catalog,
+    CatalogFiles,
+    Reference,
+)
 from librarian.shell.infrastructure.index.commands import (
     ENVIRONMENT,
     INDEX,
@@ -152,7 +157,6 @@ from librarian.shell.infrastructure.index.payload import (
 )
 from librarian.shell.infrastructure.index.proofs import (
     GENERATION,
-    PROOF_SUFFIX,
     CommandStore,
 )
 from librarian.shell.infrastructure.shared.database import selected, transaction
@@ -430,47 +434,6 @@ def _matches(path: Path, *, digest: Digest | None) -> bool:
     )
 
 
-@final
-@record
-class Reference:
-    identity: Digest
-    generation: Digest
-    parser: Digest | None
-
-
-@final
-@record
-class Catalog:
-    commit: str | None = None
-    recent: FrozenList[Reference] = FrozenList()
-    failed: FailedBuild | None = None
-
-    def selected(self, entry: Reference, *, commit: str | None) -> Catalog:
-        others = (ref for ref in self.recent if ref.identity != entry.identity)
-        return Catalog(
-            commit=commit,
-            recent=FrozenList((entry, *others))[:RETAINED],
-        )
-
-
-@final
-@record
-class _FailureReport:
-    stamp: str
-    problem: IndexFailure
-
-
-@final
-@record
-class _FailedInputs:
-    stamp: str
-    digest: Digest
-
-
-RETAINED: Final = 4
-CATALOG: Final = Json(Catalog, tags=Tags.OMITTED)
-FAILURE_REPORT: Final = Json(_FailureReport, tags=Tags.OMITTED)
-FAILED_INPUTS: Final = Json(_FailedInputs, tags=Tags.OMITTED)
 SNAPSHOTS: Final = "snapshots"
 
 
@@ -641,9 +604,10 @@ class AnalysisStore:
     def __init__(self, *, path: Path) -> None:
         self.path: Final = path
         self.directory: Final = path.with_name(f"{path.name}.analyses-v5")
-        self.catalog_path: Final = self.directory / "catalog.json"
-        self.failure_path: Final = self.directory / "failure.json"
-        self.inputs_path: Final = self.directory / "failed-inputs.json"
+        self.files: Final = CatalogFiles(directory=self.directory)
+        self.catalog_path: Final = self.files.catalog_path
+        self.failure_path: Final = self.files.failure_path
+        self.inputs_path: Final = self.files.inputs_path
         self.lock_path: Final = path.with_name(f"{path.name}.lock")
         self.log_path: Final = path.with_name(f"{path.name}.log")
         self.monitor: Final = IndexMonitor(
@@ -654,34 +618,25 @@ class AnalysisStore:
         self.snapshots: Final = _Snapshots(self.directory)
 
     def catalog(self) -> Catalog:
-        found = self.catalog_path >> read(CATALOG) > run
-        return found.value if isinstance(found, Ok) else Catalog()
+        return value(self.files.catalog() > run)
 
     def failure_stamp(self, catalog: Catalog) -> str | None:
-        if catalog.failed is None:
-            return None
-        found = stat_optional(self.catalog_path)
-        return file_stamp(found) if found is not None else None
+        return (
+            value(self.files.failure_stamp(catalog) > run)
+            if catalog.failed is not None
+            else None
+        )
 
     def superseded(self, catalog: Catalog, *, stamp: str | None) -> bool:
-        return catalog != self.catalog() or self.failure_stamp(catalog) != stamp
+        return value(self.files.superseded(catalog, stamp=stamp) > run)
 
     def reported(
         self,
         stamp: str | None,
     ) -> tuple[IndexFailure | None, Digest | None]:
         if stamp is None:
-            return None, None
-        report = self.failure_path >> read(FAILURE_REPORT) > run
-        inputs = self.inputs_path >> read(FAILED_INPUTS) > run
-        return (
-            report.value.problem
-            if isinstance(report, Ok) and report.value.stamp == stamp
-            else None,
-            inputs.value.digest
-            if isinstance(inputs, Ok) and inputs.value.stamp == stamp
-            else None,
-        )
+            return NOTHING_REPORTED
+        return value(self.files.reported(stamp) > run)
 
     def failure(
         self,
@@ -690,29 +645,7 @@ class AnalysisStore:
         problem: IndexFailure,
         inputs: Digest | None,
     ) -> None:
-        ensure_directory(self.directory)
-        revised_catalog = replace(self.catalog(), failed=failed)
-        self._save(revised_catalog)
-        stamp = self.failure_stamp(revised_catalog)
-        if stamp is None:
-            return
-        report = _FailureReport(stamp=stamp, problem=problem)
-        _ = (
-            report >> write(FAILURE_REPORT, mode="replace") >> self.failure_path
-            > run
-        )
-        if inputs is None:
-            return
-        recorded = _FailedInputs(stamp=stamp, digest=inputs)
-        _ = (
-            recorded >> write(FAILED_INPUTS, mode="replace") >> self.inputs_path
-            > run
-        )
-
-    def _save(self, catalog: Catalog) -> None:
-        raised(
-            catalog >> write(CATALOG, mode="replace") >> self.catalog_path > run
-        )
+        raised(self.files.failure(failed, problem=problem, inputs=inputs) > run)
 
     def current(self) -> Analysis | None:
         return self.selected(self.catalog())
@@ -839,21 +772,7 @@ class AnalysisStore:
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
-        catalog = self.catalog()
-        selected = catalog.selected(entry, commit=commit)
-        if selected != catalog:
-            self._save(selected)
-        if catalog.failed is not None:
-            _ = self.failure_path >> unlinked > run
-            _ = self.inputs_path >> unlinked > run
-        retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
-        for path in value(glob_paths(self.directory, "*") > run):
-            if (
-                path.suffix in {".json", ".scip", PROOF_SUFFIX}
-                and path.stem not in retained
-                and fullmatch(GENERATION, path.stem)
-            ):
-                _ = path >> unlinked > run
+        raised(self.files.select(entry, commit=commit) > run)
 
 
 def _index_stamp(path: Path, meta: Path) -> str:
