@@ -794,16 +794,20 @@ def _dispatch(nodes: OrderedSequence[Node]) -> Dispatch:
             if found is not None
         ),
         returns=FrozenList(
-            found for node in nodes if (found := _returned(node)) is not None
+            returned
+            for node in nodes
+            if (returned := _returned(node)) is not None
         ),
         aliases=FrozenList(
-            found for node in nodes if (found := _alias(node)) is not None
+            alias for node in nodes if (alias := _alias(node)) is not None
         ),
         iterations=FrozenList(
-            found for node in nodes if (found := _iteration(node)) is not None
+            iteration
+            for node in nodes
+            if (iteration := _iteration(node)) is not None
         ),
         accesses=FrozenList(
-            found for node in nodes if (found := _access(node)) is not None
+            access for node in nodes if (access := _access(node)) is not None
         ),
     )
 
