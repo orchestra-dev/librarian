@@ -954,8 +954,7 @@ def _candidates(values: OrderedSet[Target]) -> FrozenList[Target]:
     return FrozenList(sorted(values, key=by_id))
 
 
-def _impl_descriptor(symbol: str) -> bool:
-    # rust-analyzer names Self with the impl block, without a member.
+def _names_self_by_impl_block(symbol: str) -> bool:
     return (
         symbol.endswith("]")
         and symbol.startswith(RUST_PREFIX)
@@ -1067,7 +1066,7 @@ class Referable:
         if (
             crate is None
             or ref.alias is not None
-            or _impl_descriptor(ref.symbol)
+            or _names_self_by_impl_block(ref.symbol)
         ):
             return Search(reads=reads, targets=FrozenList())
         return Search(
@@ -1136,7 +1135,7 @@ def _reference(
         )
     if found.enclosure is not None:
         matched = local.get((found.symbol, found.enclosure))
-        if matched is None and _impl_descriptor(found.symbol):
+        if matched is None and _names_self_by_impl_block(found.symbol):
             return None
         return matched or MISSING_ENCLOSURE
     return Reference(symbol=found.symbol, alias=None)

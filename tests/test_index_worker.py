@@ -38,8 +38,8 @@ REQUEST: Final = Analysis(root=Path("worktree"))
 READER: Final = PreparationReader()
 
 
-def _unexpected(_request: Analysis, _reader: PreparationReader) -> Never:
-    raise AssertionError
+def _unexpected(request: Analysis, reader: PreparationReader) -> Never:
+    raise AssertionError((request, reader))
 
 
 TERMINAL: Final = raised(MESSAGES.render(PreparedGraph(stamp="generated")))

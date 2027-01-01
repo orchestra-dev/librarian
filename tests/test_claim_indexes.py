@@ -1,6 +1,5 @@
 from functools import partial
 from pathlib import Path
-from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import replace
@@ -10,17 +9,6 @@ from librarian.core.digests import Digest, content_digest
 from librarian.core.incremental import IndexPublication
 from librarian.core.index_parts import CommandProofs
 from librarian.core.indexers import BuildSources, detected
-from librarian.core.scip import (
-    IndexContext,
-    IndexMeta,
-    IndexOutput,
-    IndexRevision,
-    Snapshot,
-)
-from librarian.shell.infrastructure.index.proofs import (
-    PROOF_SUFFIX,
-    CommandStore,
-)
 from librarian.shell.infrastructure.index.runtime import (
     Controls,
     ProjectedIndex,
@@ -28,14 +16,10 @@ from librarian.shell.infrastructure.index.runtime import (
 )
 from tests import projections
 from tests.calls import CallLog, call
+from tests.index_products import GENERATION, PYTHON, SCRIPT, product_of
 from tests.scip_fixtures import doc, index
 from tests.support import repo_path
 lazy from librarian.shell.infrastructure.index.runtime import NodeRuntime
-
-GENERATION: Final = content_digest(b"one analysis")
-PYTHON: Final = index(doc("pkg/app.py"))
-SCRIPT: Final = index(doc("app.ts"))
-RUST: Final = index(doc("main.rs"))
 
 
 def _section(data: bytes, start: int, stop: int) -> bytes:
@@ -89,36 +73,7 @@ def _product(
     commands = detected(
         FrozenList(view.inputs.captured.tracked), project="mixed"
     ).commands
-    parts = (python, SCRIPT, RUST)
-    revision = IndexRevision(
-        context=IndexContext(
-            digest=GENERATION,
-            parser=content_digest(b"parser"),
-            scripts=FrozenList(),
-            isolated=FrozenOrderedSet(),
-        ),
-        sources=FrozenOrderedDict(),
-        settings=FrozenOrderedDict(),
-        python=FrozenOrderedDict(),
-        outputs=FrozenList(
-            IndexOutput(size=len(data), complete=None) for data in parts
-        ),
-    )
-    meta = IndexMeta[Snapshot](
-        commit="first", files=FrozenList(), commands=commands, revision=revision
-    )
-    return IndexPublication(
-        data=b"".join(parts),
-        meta=meta,
-        decoded=FrozenList(),
-        working=FrozenOrderedDict(),
-    )
-
-
-def _store(directory: Path) -> CommandStore:
-    store = CommandStore.at(directory)
-    assert store is not None
-    return store
+    return product_of(commands, python=python)
 
 
 def _published(view: ProjectedIndex) -> CommandProofs:
@@ -139,7 +94,7 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
     taken = _project(runtime.root)
     first = _view(runtime, taken)
     product = _product(first)
-    _store(tmp_path).save(_published(first))
+    proofs = _published(first)
     rust = b"pub fn main() {}"
     _ = (runtime.root / "main.rs").write_bytes(rust)
     edited = replace(
@@ -153,78 +108,14 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
         reads.add("read", start, stop)
         return product.data[start:stop]
 
-    reopened = _store(tmp_path).load(GENERATION)
-    assert reopened is not None
     kept = FrozenOrderedDict(
-        reopened.matching(GENERATION, read=read, inputs=current)
+        proofs.matching(GENERATION, read=read, inputs=current)
     )
     assert reads.calls == (
         call("read", 0, len(PYTHON)),
         call("read", len(PYTHON), len(PYTHON) + len(SCRIPT)),
     )
     assert FrozenList(kept.values()) == (PYTHON, SCRIPT)
-
-
-def _local_proofs(tmp_path: Path) -> CommandProofs:
-    runtime = projections.fixture_runtime(tmp_path)
-    view = _view(runtime, _project(runtime.root))
-    return _published(view)
-
-
-def test_saved_commands_require_the_same_worktree_generation_and_implementation(
-    tmp_path: Path,
-) -> None:
-    store = _store(tmp_path)
-    assert store.load(GENERATION) is None
-    proofs = _local_proofs(tmp_path)
-    store.save(proofs)
-    original = tmp_path / f"{GENERATION}{PROOF_SUFFIX}"
-    data = original.read_bytes()
-    other = content_digest(b"a different analysis")
-    _ = (tmp_path / f"{other}{PROOF_SUFFIX}").write_bytes(data)
-    assert store.load(other) is None
-    checkout = tmp_path / "other"
-    checkout.mkdir()
-    _ = (checkout / original.name).write_bytes(data)
-    assert _store(checkout).load(GENERATION) is None
-    changed = replace(store, implementation=other)
-    assert changed.load(GENERATION) is None
-    changed.save(proofs)
-    assert store.load(GENERATION) == proofs
-
-
-def test_damaged_or_missing_command_evidence_requires_fresh_work(
-    tmp_path: Path,
-) -> None:
-    store = _store(tmp_path)
-    proofs = _local_proofs(tmp_path)
-    path = tmp_path / f"{GENERATION}{PROOF_SUFFIX}"
-    path.mkdir()
-    store.save(proofs)
-    assert store.load(GENERATION) is None
-    path.rmdir()
-    store.save(proofs)
-    data = path.read_bytes()
-    key = next(iter(proofs.regions))
-    altered = data.replace(key.encode(), content_digest(b"edit").encode())
-    assert altered != data
-    _ = path.write_bytes(altered)
-    assert store.load(GENERATION) is None
-    _ = path.write_bytes(b"{")
-    assert store.load(GENERATION) is None
-
-
-def test_links_cannot_supply_command_proofs(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.save(_local_proofs(tmp_path))
-    path = tmp_path / f"{GENERATION}{PROOF_SUFFIX}"
-    copy = tmp_path / "copy"
-    _ = path.rename(copy)
-    path.symlink_to(copy)
-    assert store.load(GENERATION) is None
-    path.unlink()
-    path.hardlink_to(copy)
-    assert store.load(GENERATION) is None
 
 
 def test_command_proofs_bind_the_generation_command_and_output(

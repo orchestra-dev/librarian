@@ -3,7 +3,6 @@ from functools import partial
 from socket import AF_UNIX, SOCK_SEQPACKET, fromfd, socket, socketpair
 from typing import Final
 
-from anyio import wait_readable
 from std import effect
 from std.command import CommandFailed, command_lines
 from std.result import Err, Ok, raised
@@ -18,6 +17,7 @@ from librarian.shell.project_protocol import (
     Exit,
     Output,
     decoded,
+    readable,
     receive,
     send,
 )
@@ -61,7 +61,7 @@ async def _job(descriptor: int, request: Analysis) -> None:
         async with TaskGroup() as group:
 
             async def watch() -> None:
-                await wait_readable(target)
+                _ = raised(await readable(target))
                 group.cancel()
 
             _ = group.create_task(watch())
@@ -75,7 +75,7 @@ async def accept_jobs(channel: socket) -> None:
     async with TaskGroup() as jobs:
         try:
             while True:
-                await wait_readable(channel)
+                _ = raised(await readable(channel))
                 with receive(channel, schema=ANALYZE) as packet:
                     if packet is None:
                         return

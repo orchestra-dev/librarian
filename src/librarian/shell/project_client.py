@@ -13,14 +13,13 @@ from typing import Final
 lazy from asyncio import Task
 
 from anyio import wait_readable, wait_writable
-from std import blocking
+from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import detached, executed
-from std.effect import effect
 from std.result import Err, Ok, catching, raised, value
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV
-from librarian.shell.interfaces.project.jobs import accept_jobs
+from librarian.shell.project_jobs import accept_jobs
 from librarian.shell.project_protocol import (
     ATTACH,
     BOOT,
@@ -30,6 +29,7 @@ from librarian.shell.project_protocol import (
     Attachment,
     accepted,
     checked_peer,
+    readable,
     send,
 )
 from librarian.shell.runtime import run
@@ -136,11 +136,11 @@ async def _launch(activation: str) -> None:
 
 async def _activate(listener: socket) -> None:
     with socket(AF_UNIX, SOCK_SEQPACKET) as start:
-        endpoint = b"\0librarian-start-" + token_hex(16).encode()
-        start.bind(endpoint)
+        name = b"\0librarian-start-" + token_hex(16).encode()
+        start.bind(name)
         start.listen(1)
-        await _launch(endpoint.hex())
-        await wait_readable(start)
+        await _launch(name.hex())
+        _ = raised(await readable(start))
         with accepted(start.accept()) as host:
             checked_peer(host)
             send(host, STARTED.decode(), schema=BOOT, peer=listener)
@@ -165,10 +165,21 @@ def _pollable(mode: int) -> bool:
     return S_ISFIFO(mode) or S_ISSOCK(mode)
 
 
+@effect.catching(OSError)
+async def _received(source: int) -> bytes:
+    await wait_readable(source)
+    return read(source, 65536)
+
+
+@effect.catching(OSError)
+async def _delivered(chunk: bytes) -> int:
+    await wait_writable(1)
+    return write(1, chunk)
+
+
 async def _read_input() -> bytes:
     if _pollable(fstat(0).st_mode):
-        await wait_readable(0)
-        return read(0, 65536)
+        return raised(await _received(0))
     receive = partial(read, 0, 65536)
     return value(await blocking.call(receive))
 
@@ -180,8 +191,7 @@ async def _input(wire: socket) -> None:
 
 async def _write_output(chunk: bytes) -> int:
     if _pollable(fstat(1).st_mode):
-        await wait_writable(1)
-        return write(1, chunk)
+        return raised(await _delivered(chunk))
     deliver = partial(write, 1, chunk)
     return value(await blocking.call(deliver))
 
@@ -210,7 +220,7 @@ async def _relay(channel: socket, session: Attachment) -> None:
                 future.add_done_callback(stop)
 
 
-@effect
+@effect.effect
 async def _connected(session: Attachment) -> Ok[int]:
     address = await project_address(session)
     for _ in range(2):
@@ -218,7 +228,7 @@ async def _connected(session: Attachment) -> Ok[int]:
             async with timeout(30):
                 await _open(channel, address)
                 checked_peer(channel)
-                await wait_readable(channel)
+                _ = raised(await readable(channel))
                 ready = _RECV(channel, len(STARTED) + 1)
             if ready == Ok(STARTED):
                 await _relay(channel, session)
@@ -227,5 +237,5 @@ async def _connected(session: Attachment) -> Ok[int]:
 
 
 def connect(start: Path, *, environment: ProcessEnvironment) -> int:
-    session = attachment(start, environment)
+    session = attachment(start.absolute(), environment)
     return value(_connected(session) > run)
