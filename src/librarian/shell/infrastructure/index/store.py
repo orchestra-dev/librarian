@@ -1874,7 +1874,7 @@ class IndexFiles:
         error, _ = self.store.reported(self.store.failure_stamp(catalog))
         last = next(iter(catalog.recent), None)
         return IndexStatus(
-            activity=self.store.monitor.current(),
+            activity=raised(self.store.monitor.current() > run),
             last_generation=last.generation if last is not None else None,
             last_error=str(error) if error is not None else None,
         )
