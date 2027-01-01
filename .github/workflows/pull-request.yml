@@ -1,0 +1,14 @@
+name: Pull request
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  verdict:
+    name: gate / verdict
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "The merge queue verifies this pull request once, merged onto main." >> "$GITHUB_STEP_SUMMARY"
