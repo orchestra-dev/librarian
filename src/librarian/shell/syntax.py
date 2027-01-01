@@ -1,17 +1,25 @@
 from functools import cache, lru_cache
 from pathlib import Path
 from sys import implementation, modules, version
-from typing import Final, final
+from typing import Final, Never, final
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict
+from std.effect import do, settled
 from std.record import record
 from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence
+lazy from std.effect import Effect, Steps
 
 from librarian.core import languages
 from librarian.core.digests import Digest, chunks_digest, source_chunks
-from librarian.shell.file_reads import file_stamp, read_paths, stat_paths
+from librarian.shell.file_reads import (
+    FILE_STAT,
+    file_stamp,
+    observed,
+    read_paths,
+    stat_paths,
+)
 
 MODULES: Final = FrozenList[str]((
     "librarian.core.collection",
@@ -157,3 +165,55 @@ def implementation_digest(names: OrderedSequence[str]) -> Digest | None:
 
 def parser_digest() -> Digest | None:
     return implementation_digest(MODULES)
+
+
+@final
+@record
+class _Remembered:
+    sources: ParserFiles
+    digest: Digest
+
+    @property
+    def files(self) -> OrderedMapping[str, Path]:
+        return FrozenOrderedDict(
+            (name, path) for name, (path, _) in self.sources.items()
+        )
+
+
+@cache
+def _remembered(names: OrderedSequence[str]) -> _Remembered:
+    sources = _stamped(_paths(names))
+    return _Remembered(
+        sources=sources,
+        digest=_fingerprint(sources, read=read_paths),
+    )
+
+
+@do
+def _unchanged_digest(known: _Remembered) -> Steps[Digest | None, Never]:
+    files = known.files
+    stats = yield from observed(files, read=FILE_STAT)
+    now = FrozenOrderedDict(
+        (name, (path, file_stamp(found)))
+        for name, path in files.items()
+        if (found := stats.get(name)) is not None
+    )
+    return (
+        known.digest
+        if now == known.sources
+        else implementation_digest(FrozenList(known.files))
+    )
+
+
+def implementation_digested(
+    names: OrderedSequence[str],
+) -> Effect[Digest | None]:
+    match catching(OSError, ValueError)(_remembered)(FrozenList(names)):
+        case Ok(known):
+            return _unchanged_digest(known)
+        case _:
+            return settled(Ok(None))
+
+
+def parser_digested() -> Effect[Digest | None]:
+    return implementation_digested(MODULES)

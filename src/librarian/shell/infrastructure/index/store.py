@@ -128,7 +128,9 @@ from librarian.shell.infrastructure.index.activity import IndexMonitor
 from librarian.shell.infrastructure.index.analyses import (
     Analysis,
     AnalysisFiles,
+    Fresh,
     Publication,
+    Seen,
 )
 from librarian.shell.infrastructure.index.catalog import (
     NOTHING_REPORTED,
@@ -164,7 +166,7 @@ from librarian.shell.infrastructure.shared.files import (
 )
 from librarian.shell.process_environment import EnvironmentVariables
 from librarian.shell.runtime import run
-from librarian.shell.syntax import parser_digest
+from librarian.shell.syntax import parser_digest, parser_digested
 from librarian.shell.tracked_files import attempted_inputs
 from librarian.shell.version import VERSION
 lazy from librarian.core.indexers import Build, BuildSources, IndexPlan
@@ -436,6 +438,14 @@ class Published:
     parsed: ParsedInputs = NO_INPUTS
 
 
+def _fresh_inputs(published: Published | None) -> Fresh | None:
+    return (
+        Fresh(entry=published.entry, parsed=published.parsed)
+        if published is not None
+        else None
+    )
+
+
 @final
 class AnalysisStore:
     def __init__(self, *, path: Path) -> None:
@@ -486,14 +496,7 @@ class AnalysisStore:
         raised(self.files.failure(failed, problem=problem, inputs=inputs) > run)
 
     def current(self) -> Analysis | None:
-        return self.selected(self.catalog())
-
-    def last_build(self) -> Build | None:
-        catalog = self.catalog()
-        if catalog.failed is not None:
-            return catalog.failed
-        found = self.selected(catalog)
-        return found.stored.meta if found is not None else None
+        return value(self.analyses.current(parser=parser_digested()) > run)
 
     def selected(
         self,
@@ -501,27 +504,25 @@ class AnalysisStore:
         *,
         published: Published | None = None,
     ) -> Analysis | None:
-        selected = next(iter(catalog.recent), None)
-        return (
-            self.open(selected, commit=catalog.commit, published=published)
-            if selected is not None
-            else None
+        selecting = self.analyses.selected(
+            catalog, parser=parser_digested(), fresh=_fresh_inputs(published)
         )
+        return value(selecting > run)
+
+    def seen(self, published: Published | None) -> Seen:
+        seeing = self.analyses.seen(
+            parser=parser_digested(), fresh=_fresh_inputs(published)
+        )
+        return value(seeing > run)
 
     def open(
         self,
         entry: Reference,
         *,
         commit: str | None,
-        published: Published | None = None,
     ) -> Analysis | None:
-        fresh = (
-            published.parsed
-            if published is not None and published.entry == entry
-            else None
-        )
         opening = self.analyses.open(
-            entry, commit=commit, parser=parser_digest(), fresh=fresh
+            entry, commit=commit, parser=parser_digested()
         )
         return value(opening > run)
 
@@ -1509,12 +1510,12 @@ class IndexFiles:
         published: Published | None,
         failure: IndexFailure | None = None,
     ) -> IndexView:
-        catalog = self.store.catalog()
-        stamp = self.store.failure_stamp(catalog)
-        superseded = partial(self.store.superseded, catalog, stamp=stamp)
-        found = self.store.selected(catalog, published=published)
+        seen = self.store.seen(published)
+        catalog = seen.catalog
+        superseded = partial(self.store.superseded, catalog, stamp=seen.stamp)
+        found = seen.found
         if found is None:
-            problem, inputs = self.store.reported(stamp)
+            problem, inputs = seen.reported
             data = (
                 read_optional(self.supplied)
                 if self.supplied is not None
@@ -1567,7 +1568,10 @@ class IndexFiles:
         return found.stored.meta if found is not None else None
 
     def last_build(self) -> Build | None:
-        return self.store.last_build()
+        seen = self.store.seen(None)
+        if seen.catalog.failed is not None:
+            return seen.catalog.failed
+        return seen.found.stored.meta if seen.found is not None else None
 
     def status(self) -> IndexStatus:
         catalog = self.store.catalog()
