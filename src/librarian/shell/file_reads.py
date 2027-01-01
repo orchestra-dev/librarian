@@ -376,7 +376,7 @@ async def glob_paths(
 
 
 @effect.effect
-async def _observed[T](
+async def observed[T](
     locations: OrderedMapping[str, Path],
     *,
     read: Callable[[Path], Result[T, OSError]],
@@ -395,13 +395,22 @@ def _paths(root: Path, path_names: Iterable[str]) -> OrderedMapping[str, Path]:
     return FrozenOrderedDict((name, root / name) for name in path_names)
 
 
+def observed_below[T](
+    root: Path,
+    path_names: Iterable[str],
+    *,
+    read: Callable[[Path], Result[T, OSError]],
+) -> Effect[OrderedMapping[str, T]]:
+    return observed(_paths(root, path_names), read=read)
+
+
 def read_values[T](
     root: Path,
     path_names: Iterable[str],
     *,
     reader: Callable[[Path], Result[T, OSError]],
 ) -> OrderedMapping[str, T]:
-    return value(_observed(_paths(root, path_names), read=reader) > run)
+    return value(observed(_paths(root, path_names), read=reader) > run)
 
 
 def read_all(
@@ -416,13 +425,13 @@ def read_paths(
 ) -> OrderedMapping[str, bytes]:
     if not locations:
         return FrozenOrderedDict()
-    return value(_observed(locations, read=FILE_BYTES) > run)
+    return value(observed(locations, read=FILE_BYTES) > run)
 
 
 def stat_paths(
     locations: OrderedMapping[str, Path],
 ) -> OrderedMapping[str, stat_result]:
-    return value(_observed(locations, read=FILE_STAT) > run)
+    return value(observed(locations, read=FILE_STAT) > run)
 
 
 def stat_all(
