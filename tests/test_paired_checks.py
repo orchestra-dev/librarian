@@ -2,7 +2,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -84,7 +84,7 @@ def test_comparison_ignores_timing_and_preserves_diagnostics(
 
 def test_saved_workload_declares_the_pinned_independent_sample() -> None:
     plan = planned()
-    codec = Json(Plan, preserve_type=False)
+    codec = Json(Plan, tags=Tags.OMITTED)
     manifest = raised(codec.render(plan))
     saved = raised(codec.parse(manifest))
     assert saved.project_revision == "074f32a3a63d826384ab4a781111413ad4339132"

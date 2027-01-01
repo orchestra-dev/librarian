@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Callable
 
 from pygit2 import Repository, discover_repository
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, OrderedMapping
 from std.files import read, resolved_path
 from std.record import record
@@ -50,7 +50,7 @@ class Recording:
     indexers: FrozenList[IndexerPin]
 
 
-RECORDING: Final = Json(Recording, preserve_type=False)
+RECORDING: Final = Json(Recording, tags=Tags.OMITTED)
 
 
 @final

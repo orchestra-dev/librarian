@@ -16,7 +16,7 @@ from librarian.shell.runtime import run
 
 def test_two_starts(tmp_path: Path) -> None:
     for _ in range(2):
-        _ = tmp_path >> file_stat(follow_symlinks=True) > run
+        _ = tmp_path >> file_stat > run
 """
 COUNTED: Final = FrozenList(("runtime starts: 2",))
 

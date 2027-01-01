@@ -3,10 +3,10 @@ from re import fullmatch
 from stat import S_ISREG
 from typing import Final, final
 
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList
 from std.effect import do
-from std.files import file_stat, write
+from std.files import link_stat, write
 from std.record import record
 from std.result import Ok, catching
 from std.schema import Malformed
@@ -53,14 +53,14 @@ class _Saved:
     commands: CommandProofs
 
 
-_SAVED: Final = Json(_Saved, preserve_type=False)
+_SAVED: Final = Json(_Saved, tags=Tags.OMITTED)
 
 
 @do
 def _checked(
     path: Path,
 ) -> Steps[_Saved | None, OSError | Malformed | ValueError]:
-    info = yield from (path >> file_stat(follow_symlinks=False))
+    info = yield from (path >> link_stat)
     if not S_ISREG(info.st_mode) or info.st_nlink != 1:
         return None
     raw = yield from view_contents(path)

@@ -5,7 +5,7 @@ from typing import Final
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict
 lazy from std.collections import OrderedSequence
 
@@ -13,7 +13,7 @@ from librarian.core.digests import Digest
 from librarian.shell.infrastructure.notes.store import LOCAL_OUTCOMES, Log
 
 SEEN: Final = "c2"
-WIRE: Final = Json(str, preserve_type=False)
+WIRE: Final = Json(str, tags=Tags.OMITTED)
 OURS: Final = Digest("a" * 40)
 THEIRS: Final = Digest("b" * 40)
 GRACE_SECONDS: Final = 0.5

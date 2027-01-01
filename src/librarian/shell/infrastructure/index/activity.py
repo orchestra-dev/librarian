@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.effect import do
 from std.files import optional, read, unlinked, write
 from std.record import field, stateful
@@ -17,7 +17,7 @@ from librarian.shell.index_progress import tracking
 from librarian.shell.infrastructure.shared.files import available, writer_busy
 from librarian.shell.runtime import run
 
-ACTIVITY: Final = Json(IndexActivity, preserve_type=False)
+ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
 
 
 @final

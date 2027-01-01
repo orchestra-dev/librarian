@@ -6,7 +6,7 @@ from threading import Lock
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record, replace, stateful
 from std.result import raised
@@ -46,7 +46,7 @@ lazy from librarian.core.sync import (
 lazy from librarian.shell.history_objects import Store
 lazy from librarian.shell.index_inputs import IndexInput
 
-SYMBOL: Final = Json(WireSymbol, preserve_type=False)
+SYMBOL: Final = Json(WireSymbol, tags=Tags.OMITTED)
 
 
 def stored_users(users: ImportUsers) -> str | None:
@@ -168,7 +168,7 @@ class Files:
     parsed: int
 
 
-FILE: Final = Json(FileRows, preserve_type=False)
+FILE: Final = Json(FileRows, tags=Tags.OMITTED)
 
 
 def _encoded(
@@ -359,8 +359,8 @@ class Index:
     files: FrozenOrderedDict[SyncedFilePath, Digest]
 
 
-INDEXED: Final = Json(IndexedFile, preserve_type=False)
-INDEX: Final = Json(Index, preserve_type=False)
+INDEXED: Final = Json(IndexedFile, tags=Tags.OMITTED)
+INDEX: Final = Json(Index, tags=Tags.OMITTED)
 
 
 def _indexed_files(

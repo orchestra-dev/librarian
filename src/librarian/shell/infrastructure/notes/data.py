@@ -4,7 +4,7 @@ lazy from collections.abc import Iterable, Iterator
 
 from pygit2 import GitError, Object, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
-from std.codec import Codec, Json, Utf8
+from std.codec import Codec, Json, Tags, Utf8
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -23,7 +23,7 @@ RECORDER: Final = Signature("librarian", "librarian@localhost")
 ATTEMPTS: Final = 3
 FANOUT: Final = 2
 MAX_LEAVES: Final = 4096
-WIRE_OBSERVATION: Final = Json(WireObserved, preserve_type=False)
+WIRE_OBSERVATION: Final = Json(WireObserved, tags=Tags.OMITTED)
 TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
 
 

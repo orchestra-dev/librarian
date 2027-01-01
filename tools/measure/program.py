@@ -8,7 +8,7 @@ from typing import Final, final
 
 import pytest
 from coverage import CoverageData
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -77,7 +77,7 @@ class Report:
     files: FrozenList[Row]
 
 
-REPORT: Final = Json(Report, preserve_type=False)
+REPORT: Final = Json(Report, tags=Tags.OMITTED)
 
 type Callers = OrderedMapping[SymbolId, FrozenOrderedSet[str]]
 

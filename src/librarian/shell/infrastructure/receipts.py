@@ -6,7 +6,7 @@ lazy from pathlib import Path
 from std.codec import Json
 from std.collections import FrozenList
 from std.effect import collected, do
-from std.files import file_stat, optional, read, write
+from std.files import link_stat, optional, read, write
 from std.record import record
 from std.result import Ok
 from std.schema import Malformed
@@ -95,7 +95,7 @@ class Ledger:
         return (self.current >> optional(read(str))).on(Malformed) | Ok(None)
 
     def absent(self) -> Effect[bool, OSError]:
-        found = self.current >> optional(file_stat(follow_symlinks=False))
+        found = self.current >> optional(link_stat)
         return found >> _missing
 
     @do

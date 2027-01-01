@@ -4,7 +4,7 @@ lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from std.codec import Json, json
+from std.codec import Json, Tags, json
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import field, record, stateful
 from std.result import raised
@@ -224,8 +224,8 @@ def wire_identity(agent: Identity) -> WireNamed | WireSession | WireSubagent:
             assert_never(agent)
 
 
-IDENTITY: Final = Json(WireIdentity, preserve_type=False)
-TERMS: Final = Json(WireTerms, preserve_type=False)
+IDENTITY: Final = Json(WireIdentity, tags=Tags.OMITTED)
+TERMS: Final = Json(WireTerms, tags=Tags.OMITTED)
 
 
 type StoredIdentity = json.Text[WireIdentity]

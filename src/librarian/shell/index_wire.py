@@ -1,7 +1,7 @@
 from typing import Final, final
 lazy from collections.abc import Iterator
 
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record, replace
 from std.result import Ok, Steps, catching, do, raised
@@ -173,7 +173,7 @@ class _Sites:
     columns: Columns | None
 
 
-SITES: Final = Json(_Sites, preserve_type=False)
+SITES: Final = Json(_Sites, tags=Tags.OMITTED)
 
 
 @final
@@ -281,9 +281,9 @@ def _wire_dependency(indexed: DependencyIndex) -> WireDependencyIndex:
     )
 
 
-SNAPSHOT: Final = Json(WireSnapshot, preserve_type=False)
-META: Final = Json(IndexManifest, preserve_type=False)
-ENVELOPE: Final = Json(Object, preserve_type=False)
+SNAPSHOT: Final = Json(WireSnapshot, tags=Tags.OMITTED)
+META: Final = Json(IndexManifest, tags=Tags.OMITTED)
+ENVELOPE: Final = Json(Object, tags=Tags.OMITTED)
 
 
 @final
@@ -336,7 +336,7 @@ class StoredMeta:
 
 
 type WireDependencies = FrozenList[WireDependencyIndex]
-DEPENDENCIES: Final = Json(WireDependencies, preserve_type=False)
+DEPENDENCIES: Final = Json(WireDependencies, tags=Tags.OMITTED)
 
 
 def _wire_dependencies(
@@ -382,7 +382,7 @@ class WireAnalysis:
     dependencies: WireDependencies
 
 
-ANALYSIS: Final = Json(WireAnalysis, preserve_type=False)
+ANALYSIS: Final = Json(WireAnalysis, tags=Tags.OMITTED)
 
 
 def analysis_bytes(

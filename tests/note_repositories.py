@@ -2,7 +2,7 @@ from typing import Final, final
 lazy from pathlib import Path
 
 from pygit2 import Commit, Oid, Repository, Signature, Tree, init_repository
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import replace
 
@@ -21,7 +21,7 @@ WRITER: Final = Signature("t", "t@example.com")
 RUNS_REF: Final = "refs/notes/librarian-runs"
 
 
-NUMBERS: Final = Json(int, preserve_type=False)
+NUMBERS: Final = Json(int, tags=Tags.OMITTED)
 
 
 RUN_NOTES: Final = FrozenList((RUNS,))

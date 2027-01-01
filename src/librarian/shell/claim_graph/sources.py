@@ -4,7 +4,7 @@ from typing import Final, final
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from std.result import FailureError, catching, raised
@@ -59,7 +59,7 @@ class _Inputs:
         )
 
 
-_INPUTS: Final = Json(_Inputs, preserve_type=False)
+_INPUTS: Final = Json(_Inputs, tags=Tags.OMITTED)
 
 
 @final

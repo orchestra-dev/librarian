@@ -5,7 +5,7 @@ from typing import Final, NotRequired, Protocol, TypedDict
 lazy from collections.abc import Callable
 lazy from typing import IO
 
-from std.codec import Json, JsonValue
+from std.codec import Json, JsonValue, Tags
 from std.collections import FrozenList
 from std.result import Ok
 
@@ -57,7 +57,7 @@ class Payload(TypedDict, extra_items=JsonValue):
     tool_use_id: NotRequired[ToolUseId]
 
 
-PAYLOAD: Final = Json(Payload, preserve_type=False)
+PAYLOAD: Final = Json(Payload, tags=Tags.OMITTED)
 
 
 class Application(Protocol):
