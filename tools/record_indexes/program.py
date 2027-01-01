@@ -101,7 +101,7 @@ def _record(repo: Path, *, scratch: Path) -> None:
     prepared = indexer.prepare(root, plan=chosen)
     outputs = indexer.index(root, plan=chosen, output=output, prepared=prepared)
     index = b"".join(outputs)
-    indexers = FrozenList(_tools(index))
+    indexers = FrozenList.of(_tools(index))
     if not chosen.commands or len(chosen.commands) != len(indexers):
         raise IncompleteRecordingError(repo.name)
     recording = Recording(
@@ -120,11 +120,11 @@ def _record(repo: Path, *, scratch: Path) -> None:
 def main(names: Iterable[str] | None = None) -> int:
     if names is None:
         return main(sys.argv[1:])
-    requested = FrozenList(names)
+    requested = FrozenList.of(names)
     repos = (
-        FrozenList(recording_repos() / name for name in requested)
+        FrozenList.of(recording_repos() / name for name in requested)
         if requested
-        else FrozenList(
+        else FrozenList.of(
             sorted(
                 path for path in recording_repos().iterdir() if path.is_dir()
             )

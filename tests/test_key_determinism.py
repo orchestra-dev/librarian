@@ -103,20 +103,19 @@ REVERSED: Final = (
 PLAIN: Final = FrozenOrderedDict[str, str]()
 RATES: Final = "shop/rates.json"
 EDITED_RATES: Final = '{"vat": 1.25, "service": 2.0}\n'
-REACHING_RATES: Final = FrozenOrderedSet((
+REACHING_RATES: Final = FrozenOrderedSet(
     "pytest:tests/test_billing.py::test_total",
     "pytest:tests/test_billing.py::test_quote",
-))
-REACHING_SCALE: Final = FrozenOrderedSet((
+)
+REACHING_SCALE: Final = FrozenOrderedSet(
     "pytest:tests/test_billing.py::test_lazy_first",
     "pytest:tests/test_other.py::test_lazy_second",
-))
-SAMPLE: Final = FrozenList((
-    "tests/test_billing.py::test_total",
-    "tests/test_billing.py::test_quote",
-))
+)
+SAMPLE: Final = FrozenList(
+    "tests/test_billing.py::test_total", "tests/test_billing.py::test_quote"
+)
 SAMPLED_RUN: Final = f"{QUIET} -rA {' '.join(SAMPLE)}"
-SAMPLED: Final = FrozenOrderedSet(f"pytest:{node}" for node in SAMPLE)
+SAMPLED: Final = FrozenOrderedSet.of(f"pytest:{node}" for node in SAMPLE)
 OUTCOMES: Final = ("PASSED ", "FAILED ", "ERROR ")
 GIT_CONFIG: Final = """[status]
 \tshowUntrackedFiles = no
@@ -172,7 +171,7 @@ def _environment(
     extra: OrderedMapping[str, str] = PLAIN,
 ) -> FrozenOrderedDict[str, str]:
     home = base / "homes" / name
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("PATH", environ.get("PATH", "")),
         ("HOME", str(home)),
         ("GIT_CONFIG_GLOBAL", str(home / ".gitconfig")),
@@ -180,7 +179,7 @@ def _environment(
         ("XDG_STATE_HOME", str(home / "state")),
         ("LANG", "C.UTF-8"),
         *extra.items(),
-    ))
+    )
 
 
 def _committed(repository: Repository, message: str) -> None:
@@ -226,9 +225,9 @@ def _record(
 ) -> str:
     return start_process(
         Process(
-            arguments=FrozenList((PYTHON, "-m", "pytest", "-p", RECORDER)),
+            arguments=FrozenList(PYTHON, "-m", "pytest", "-p", RECORDER),
             cwd=clone,
-            environment=FrozenOrderedDict((("PYTEST_ADDOPTS", QUIET),))
+            environment=FrozenOrderedDict(("PYTEST_ADDOPTS", QUIET))
             | FrozenOrderedDict.of(environment),
             output=output,
         )
@@ -251,13 +250,13 @@ def _audit_shop(
             (PYTHON, "-m", "pytest", "-p", PYTEST_READS),
             cwd=root,
             env=FrozenOrderedDict.of(environ)
-            | FrozenOrderedDict((
+            | FrozenOrderedDict(
                 ("PYTEST_ADDOPTS", "-q"),
                 ("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"),
                 ("PYTEST_XDIST_WORKER", ""),
                 *request.environment.items(),
                 ("SHOP_MODE", "standard"),
-            ))
+            )
             | FrozenOrderedDict.of(environment),
         )
         > run
@@ -269,16 +268,18 @@ def _audit_shop(
 
 SHOP_PROFILE: Final = RunnerProfile(
     recipe=repo_path("pyproject.toml"),
-    inputs=FrozenOrderedDict((effect, FixedInput()) for effect in InputEffect),
+    inputs=FrozenOrderedDict.of_pairs(
+        (effect, FixedInput()) for effect in InputEffect
+    ),
 )
-ENFORCED: Final = FrozenOrderedSet((SHOP_PROFILE,))
+ENFORCED: Final = FrozenOrderedSet(SHOP_PROFILE)
 
 
 def _function_units(keys: Keys) -> OrderedSequence[Unit]:
     invocation = Invocation(
-        arguments=FrozenList((PYTHON, "-m", "pytest", "-p", PYTEST_READS))
+        arguments=FrozenList(PYTHON, "-m", "pytest", "-p", PYTEST_READS)
     )
-    return FrozenList(
+    return FrozenList.of(
         replace(
             unit,
             check=replace(
@@ -295,7 +296,7 @@ def _matching_functions(keys: Keys) -> OrderedSet[str]:
     noted = keys.pytest.audited_outcomes(
         key for key in keyed.values() if isinstance(key, str)
     )
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         f"pytest:{_where(unit.subject)}"
         for unit, key in keyed.items()
         if isinstance(key, str) and noted.get(key) is not None
@@ -316,7 +317,7 @@ def _audit_shops(tmp_path: Path) -> _AuditShops:
     origin = _origin(tmp_path)
     baseline = _cloned(origin, tmp_path / "baseline")
     environment = _environment(
-        tmp_path, "audit", FrozenOrderedDict(((OUTCOME_SCOPE, BRANCH),))
+        tmp_path, "audit", FrozenOrderedDict((OUTCOME_SCOPE, BRANCH))
     )
     config = "pyproject.toml"
     declared = (baseline / config).read_text()
@@ -341,7 +342,9 @@ def _share_checks(
 ) -> None:
     plan = OutcomePlan(
         commit=str(shops.revision),
-        keys=FrozenList(key for key in static.values() if isinstance(key, str)),
+        keys=FrozenList.of(
+            key for key in static.values() if isinstance(key, str)
+        ),
     )
     attest_plan(Repository(shops.baseline), plan)
     manifest = shops.baseline.parent / "checks.json"
@@ -359,7 +362,7 @@ def _before_audit(shops: _AuditShops, keys: Keys) -> Keys:
     wanted = _function_units(keys)
     static = keys.unit_keys(wanted, enforced=ENFORCED)
     keys.observe_all(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (key, Observed(outcome=Passed(), commit=shops.revision))
             for key in static.values()
             if isinstance(key, str)
@@ -391,7 +394,7 @@ def _assert_audit_rejections(
         _function_units(elsewhere), enforced=ENFORCED
     )
     assert (
-        FrozenOrderedSet(
+        FrozenOrderedSet.of(
             f"pytest:{_where(unit.subject)}"
             for unit, detail in evidence.items()
             if detail.rejection is not None
@@ -404,8 +407,8 @@ def _assert_audit_rejections(
         elsewhere,
         run=MapRun(
             base="other checkout",
-            units=FrozenList(static),
-            enforced=FrozenList(ENFORCED),
+            units=FrozenList.of(static),
+            enforced=FrozenList.of(ENFORCED),
         ),
     )
     assert (
@@ -441,11 +444,11 @@ def test_a_pytest_read_prevents_reusing_a_stale_shop_pass(
     result = keys.pytest.audit(
         execution, commit=shops.revision, enforced=ENFORCED
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (f"pytest:{_where(unit.subject)}", str(path))
         for unit, finding in result.units.items()
         for path in finding.undeclared
-    ) == FrozenOrderedSet((unit, RATES) for unit in REACHING_RATES)
+    ) == FrozenOrderedSet.of((unit, RATES) for unit in REACHING_RATES)
     assert (
         _keys(shops.baseline, shops.environment).unit_keys(
             wanted, enforced=ENFORCED
@@ -454,7 +457,7 @@ def test_a_pytest_read_prevents_reusing_a_stale_shop_pass(
     )
     _share_checks(shops, static)
     _assert_audit_rejections(elsewhere, static=static)
-    fast = shops.environment | FrozenOrderedDict((("SHOP_MODE", "fast"),))
+    fast = shops.environment | FrozenOrderedDict(("SHOP_MODE", "fast"))
     rerun = _audit_shop(
         keys, shops.baseline, directory=tmp_path, environment=fast
     )
@@ -499,9 +502,9 @@ def test_declaring_the_shop_read_restores_selective_reuse(
     )
     run = MapRun(
         base=str(shops.revision),
-        units=FrozenList(functions),
+        units=FrozenList.of(functions),
         reusable=FrozenOrderedDict.of(approved),
-        enforced=FrozenList(ENFORCED),
+        enforced=FrozenList.of(ENFORCED),
     )
     _ = (root / RATES).write_text('{"vat": 1.50}\n')
     changed = _keys(root, shops.environment)
@@ -545,17 +548,17 @@ def test_removing_a_declaration_and_its_file_keeps_the_previous_checks_reachable
     _ = manifest.write_text(undeclared)
     (root / RATES).unlink()
     after = _keys(root, shops.environment)
-    run = MapRun(base="declared", units=FrozenList(_function_units(before)))
+    run = MapRun(base="declared", units=FrozenList.of(_function_units(before)))
     view = map_data(verification_map(before, after, run=run))
     assert RATES in view.changed_files
-    names = FrozenOrderedDict(
+    names = FrozenOrderedDict.of_pairs(
         (str(check.id), check.name) for check in view.checks
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (entry(names, edge.consumer), edge.kind)
         for edge in view.relationships
         if edge.input == RATES and edge.consumer in names
-    ) == FrozenOrderedSet(
+    ) == FrozenOrderedSet.of(
         (f"pytest · {test}", kind)
         for test in SAMPLE
         for kind in ("previous_lookup", "previous_read")
@@ -678,12 +681,12 @@ def shared():
         execution, commit=shops.revision, enforced=ENFORCED
     )
     assert not result.gaps
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         entry.status for entry in result.units.values()
-    ) == FrozenOrderedSet((AuditStatus.UNDECLARED_READS,))
-    setup = FrozenOrderedSet(("module-input.txt", "fixture-input.txt"))
+    ) == FrozenOrderedSet(AuditStatus.UNDECLARED_READS)
+    setup = FrozenOrderedSet("module-input.txt", "fixture-input.txt")
     assert all(
-        not (setup - FrozenOrderedSet(map(str, entry.undeclared)))
+        not (setup - FrozenOrderedSet.of(map(str, entry.undeclared)))
         for entry in result.units.values()
     )
     assert not _matching_functions(keys)
@@ -705,9 +708,9 @@ def test_an_unavailable_pytest_trail_publishes_no_outcome(
             execution, commit=shops.revision, enforced=ENFORCED
         )
         assert result.gaps == (AuditGap.TRAIL_UNAVAILABLE,)
-        assert FrozenOrderedSet(
+        assert FrozenOrderedSet.of(
             entry.status for entry in result.units.values()
-        ) == FrozenOrderedSet((AuditStatus.INCOMPLETE,))
+        ) == FrozenOrderedSet(AuditStatus.INCOMPLETE)
         assert not _matching_functions(keys)
         _ = trail.write_text("{")
 
@@ -755,7 +758,7 @@ def test_an_unbound_audit_cannot_reject_other_runs(tmp_path: Path) -> None:
     path = execution.request.trail
     original = path.read_text()
     trail = raised(READ_TRAIL.parse(original))
-    unbound = replace(trail, gaps=FrozenList((AuditGap.TRAIL_UNAVAILABLE,)))
+    unbound = replace(trail, gaps=FrozenList(AuditGap.TRAIL_UNAVAILABLE))
     document = raised(READ_TRAIL.render(unbound))
     _ = path.write_text(document)
     result = keys.pytest.audit(
@@ -794,10 +797,9 @@ def shared():
     result = keys.pytest.audit(
         execution, commit=shops.revision, enforced=ENFORCED
     )
-    assert FrozenOrderedSet(result.gaps) == FrozenOrderedSet((
-        AuditGap.NATIVE_IO,
-        AuditGap.SUBPROCESS,
-    ))
+    assert FrozenOrderedSet.of(result.gaps) == FrozenOrderedSet(
+        AuditGap.NATIVE_IO, AuditGap.SUBPROCESS
+    )
     assert not _matching_functions(keys)
 
 
@@ -851,7 +853,7 @@ def _keys(
 
 def _shop_runner(clone: Path, *, mode: str) -> Keys:
     environment = _environment(
-        clone.parent, mode, FrozenOrderedDict((("SHOP_MODE", mode),))
+        clone.parent, mode, FrozenOrderedDict(("SHOP_MODE", mode))
     )
     librarian = Librarian.at(clone, environment=environment)
     assert librarian is not None
@@ -860,7 +862,7 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
         if process.inherit is Inherit.NONE:
             revised_process = replace(
                 process,
-                arguments=FrozenList((PYTHON, *process.arguments[1:])),
+                arguments=FrozenList(PYTHON, *process.arguments[1:]),
             )
             return start_process(
                 revised_process,
@@ -881,7 +883,7 @@ def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
     clone = _cloned(_origin(tmp_path), tmp_path / "run" / SHOP)
     _ = (clone / RATES).write_text('{"vat": 1.50, "service": 2.0}\n')
     profile = ProcessProfile()
-    selected = FrozenList(("tests/test_billing.py::test_quote",))
+    selected = FrozenList("tests/test_billing.py::test_quote")
     ordinary = _shop_runner(clone, mode="ordinary")
     fast = _shop_runner(clone, mode="fast")
     quote = next(
@@ -906,7 +908,7 @@ def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
 def _cases(keys: Keys, file: File) -> OrderedSequence[units.TestCase]:
     session = keys.session
     graph = session.graph
-    return FrozenList(
+    return FrozenList.of(
         units.TestCase(test=test, case=None)
         for each in file_cases(
             file.path,
@@ -937,7 +939,7 @@ def _file_units(keys: Keys, file: File) -> Iterator[Unit]:
 
 
 def _units(keys: Keys) -> FrozenList[Unit]:
-    return FrozenList((
+    return FrozenList(
         Unit(check=LOCAL, subject=Whole()),
         *(
             unit
@@ -945,15 +947,14 @@ def _units(keys: Keys) -> FrozenList[Unit]:
             if isinstance(node, File)
             for unit in _file_units(keys, node)
         ),
-    ))
+    )
 
 
 def _repinned(keys: Keys, pin: IndexerPin) -> Keys:
     snapshot = keys.session
-    pins = FrozenList((
-        *(each for each in snapshot.pins.indexers if each.name != pin.name),
-        pin,
-    ))
+    pins = FrozenList(
+        *(each for each in snapshot.pins.indexers if each.name != pin.name), pin
+    )
     session = replace(snapshot, pins=replace(snapshot.pins, indexers=pins))
     return replace(
         keys,
@@ -973,9 +974,9 @@ def test_shop_keys_ignore_rust_analyzer_and_recover_after_a_python_pin_revert(
     python = _repinned(keys, replace(SCIP_PYTHON, version="other"))
     assert rust.analysis.static_unit_keys(wanted) == baseline
     changed = python.analysis.static_unit_keys(wanted)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         unit for unit in wanted if entry(changed, unit) != entry(baseline, unit)
-    ) == FrozenOrderedSet(unit for unit in wanted if unit.check != LOCAL)
+    ) == FrozenOrderedSet.of(unit for unit in wanted if unit.check != LOCAL)
     assert (
         _repinned(python, SCIP_PYTHON).analysis.static_unit_keys(wanted)
         == baseline
@@ -1010,7 +1011,7 @@ def _keyed(clone: Path, environment: OrderedMapping[str, str]) -> Keyed:
 
 def _labels(keys: Keys) -> Keyed:
     found = keys.analysis.static_unit_keys(_units(keys))
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (f"{unit.check.tool.name}:{_where(unit.subject)}", key)
         for unit, key in found.items()
     )
@@ -1069,10 +1070,9 @@ def _used(
     _ = _record(
         used,
         environment=FrozenOrderedDict.of(environment)
-        | FrozenOrderedDict((
-            ("SHOP_MODE", "fast"),
-            ("PYTEST_ADDOPTS", REVERSED),
-        )),
+        | FrozenOrderedDict(
+            ("SHOP_MODE", "fast"), ("PYTEST_ADDOPTS", REVERSED)
+        ),
     )
     _ = _record(used, environment=environment)
     _sync(used, environment)
@@ -1105,10 +1105,9 @@ def _configured(origin: Path, base: Path) -> Keyed:
     environment = _environment(
         base,
         "configured",
-        FrozenOrderedDict((
-            ("PYTHONDONTWRITEBYTECODE", "1"),
-            ("SHOP_CACHE", "warm"),
-        )),
+        FrozenOrderedDict(
+            ("PYTHONDONTWRITEBYTECODE", "1"), ("SHOP_CACHE", "warm")
+        ),
     )
     _written(home / ".gitconfig", GIT_CONFIG)
     _written(home / "ignored", "*.log\n")
@@ -1139,10 +1138,10 @@ def _outcomes(clone: Path, environment: OrderedMapping[str, str]) -> Outcomes:
     found = _record(
         clone,
         environment=FrozenOrderedDict.of(environment)
-        | FrozenOrderedDict((("PYTEST_ADDOPTS", SAMPLED_RUN),)),
+        | FrozenOrderedDict(("PYTEST_ADDOPTS", SAMPLED_RUN)),
         output=ProcessOutput.CAPTURE,
     )
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         line for line in found.splitlines() if line.startswith(OUTCOMES)
     )
 
@@ -1156,7 +1155,7 @@ class Rerun:
 
 def _rerun(origin: Path, base: Path) -> Rerun:
     environment = _environment(
-        base, "rerun", FrozenOrderedDict((("TZ", "America/Lima"),))
+        base, "rerun", FrozenOrderedDict(("TZ", "America/Lima"))
     )
     clone = _cloned(origin, base / "rerun" / SHOP)
     _sync(clone, environment)
@@ -1187,15 +1186,12 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
     environment = _environment(
         base,
         "elsewhere",
-        FrozenOrderedDict((
-            ("SHOP_MODE", "fast"),
-            ("TZ", "Asia/Tokyo"),
-        )),
+        FrozenOrderedDict(("SHOP_MODE", "fast"), ("TZ", "Asia/Tokyo")),
     )
     input_environment = _environment(
         base,
         "edited-elsewhere",
-        FrozenOrderedDict((("TZ", "Asia/Tokyo"),)),
+        FrozenOrderedDict(("TZ", "Asia/Tokyo")),
     )
     return Checkouts(
         origin=origin,
@@ -1230,13 +1226,13 @@ def checkouts(tmp_path_factory: pytest.TempPathFactory) -> Checkouts:
 
 
 def _changed(before: Keyed, after: Keyed) -> OrderedSet[str]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         label for label, key in after.items() if before.get(label) != key
     )
 
 
 def _tests(labels: OrderedSet[str]) -> OrderedSet[str]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         label
         for label in labels
         if label.startswith("pytest:") and not label.endswith(EVERY_CASE)
@@ -1244,7 +1240,7 @@ def _tests(labels: OrderedSet[str]) -> OrderedSet[str]:
 
 
 def _sampled(keyed: Keyed) -> Keyed:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (label, key) for label, key in keyed.items() if label in SAMPLED
     )
 
@@ -1298,7 +1294,7 @@ def _passed(
 ) -> Observed:
     observed = Observed(outcome=Passed(), commit=commit)
     static = keys.analysis.static_unit_keys(tests)
-    passes = FrozenOrderedDict(
+    passes = FrozenOrderedDict.of_pairs(
         (key, observed) for key in static.values() if isinstance(key, str)
     )
     assert len(passes) == len(static)
@@ -1330,7 +1326,7 @@ def test_shop_explains_the_vat_edit_and_the_result_restored_by_a_revert(
     environment = _environment(tmp_path, "explanation")
     clone = _cloned(_origin(tmp_path), tmp_path / "explained" / SHOP)
     before = _keys(clone, environment)
-    tests = FrozenList(
+    tests = FrozenList.of(
         unit
         for unit in _units(before)
         if isinstance(unit.subject, units.TestCase)
@@ -1360,7 +1356,7 @@ def test_a_rerun_outside_the_supports_keeps_their_keys_and_outcomes(
     assert _sampled(checkouts.rerun) == _sampled(checkouts.used)
     assert checkouts.rerun_outcomes == checkouts.outcomes
     assert checkouts.outcomes
-    assert FrozenOrderedSet(_sampled(checkouts.used)) == SAMPLED
+    assert FrozenOrderedSet.of(_sampled(checkouts.used)) == SAMPLED
 
 
 def test_a_function_local_import_rekeys_only_its_tests(

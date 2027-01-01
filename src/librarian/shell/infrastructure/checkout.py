@@ -69,7 +69,7 @@ WORKTREE_CHANGES: Final = (
 
 
 def _blob_ids(entries: Iterable[object]) -> OrderedMapping[str, Oid]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (fspath(entry.path), entry.id)
         for entry in entries
         if isinstance(entry, IndexEntry)
@@ -128,19 +128,19 @@ class _WorkingFiles(ABC):
     def status(self) -> WorktreeStatus:
         found = self.repository.status()
         entries = self._entries()
-        edited = FrozenOrderedSet(
+        edited = FrozenOrderedSet.of(
             path for path, flags in found.items() if flags & WORKTREE_CHANGES
         )
         return WorktreeStatus(
-            tracked=FrozenOrderedSet(entries),
-            untracked=FrozenOrderedSet(
+            tracked=FrozenOrderedSet.of(entries),
+            untracked=FrozenOrderedSet.of(
                 path
                 for path, flags in found.items()
                 if flags & GIT_STATUS_WT_NEW
             ),
             unchanged=unchanged(
                 self.root,
-                FrozenOrderedDict(
+                FrozenOrderedDict.of_pairs(
                     (path, Digest(str(oid)))
                     for path, oid in entries.items()
                     if path not in edited
@@ -169,7 +169,7 @@ class _WorkingFiles(ABC):
         return blob_id(data) if data is not None else None
 
     def stats(self, path_names: Iterable[str]) -> OrderedMapping[str, FileStat]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
             for path, found in stat_all(self.root, path_names).items()
         )
@@ -187,7 +187,7 @@ class _WorkingFiles(ABC):
         return _blob_ids(self._index())
 
     def _indexed(self) -> FrozenList[str]:
-        return FrozenList(self._entries())
+        return FrozenList.of(self._entries())
 
     def tree(
         self,
@@ -203,8 +203,8 @@ class _WorkingFiles(ABC):
     ) -> FrozenList[str]:
         if status is None:
             ordered_indexed = sorted(self._indexed())
-            return FrozenList(ordered_indexed)
-        return FrozenList(sorted(status.tracked | status.untracked))
+            return FrozenList.of(ordered_indexed)
+        return FrozenList.of(sorted(status.tracked | status.untracked))
 
     @abstractmethod
     def _index(self) -> Index: ...
@@ -305,13 +305,13 @@ class Checkout(_WorkingFiles):
             .deltas
         )
         ordered = sorted(
-            FrozenOrderedSet(
+            FrozenOrderedSet.of(
                 path
                 for delta in deltas
                 for path in (delta.old_file.path, delta.new_file.path)
             )
         )
-        return FrozenList(ordered)
+        return FrozenList.of(ordered)
 
     def changed_since(self, commit: str | None) -> FrozenList[str] | None:
         if commit is None:

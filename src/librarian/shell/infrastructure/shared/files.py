@@ -169,7 +169,7 @@ async def _register(
 ) -> Ok[OrderedSequence[str]]:
     _ = await blocking.call(partial(flock, directory, LOCK_EX))
     try:
-        earlier = FrozenList(
+        earlier = FrozenList.of(
             int(name) for name in listdir(directory) if name.isdecimal()
         )
         name = str(max(earlier, default=0) + 1)
@@ -183,7 +183,7 @@ async def _register(
         _ = lifetime.callback(unlink, name, dir_fd=directory)
         _ = await blocking.call(partial(flock, ticket, LOCK_EX | LOCK_NB))
         return Ok(
-            FrozenList(str(item) for item in sorted(earlier, reverse=True))
+            FrozenList.of(str(item) for item in sorted(earlier, reverse=True))
         )
     finally:
         _ = await blocking.call(partial(flock, directory, LOCK_UN))

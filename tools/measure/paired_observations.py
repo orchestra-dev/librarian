@@ -60,7 +60,7 @@ class Proof:
             digest(self.context_sha256)
             and digest(self.sha256)
             and bool(self.role)
-            and len(FrozenOrderedSet(dep.key for dep in self.dependencies))
+            and len(FrozenOrderedSet.of(dep.key for dep in self.dependencies))
             == len(self.dependencies)
             and all(dep.key and digest(dep.answer) for dep in self.dependencies)
         )
@@ -137,12 +137,12 @@ def valid_decision(row: Visit | Reuse) -> bool:
 
 def observation(path: Path) -> Observation | None:
     text = raised((path >> read(str)).on(FileNotFoundError) | Ok("") > run)
-    rows = FrozenList(TRACE.parse(line) for line in text.splitlines())
-    match FrozenList(
+    rows = FrozenList.of(TRACE.parse(line) for line in text.splitlines())
+    match FrozenList.of(
         row.value if isinstance(row, Ok) else None for row in rows
     ):
         case (Begin() as begin, *decisions, End() as end):
-            return collect(begin, FrozenList(decisions), end=end)
+            return collect(begin, FrozenList.of(decisions), end=end)
         case _:
             return None
 
@@ -153,8 +153,8 @@ def collect(
     *,
     end: End,
 ) -> Observation | None:
-    paths = FrozenOrderedSet(file.path for file in begin.inventory)
-    files = FrozenOrderedDict(
+    paths = FrozenOrderedSet.of(file.path for file in begin.inventory)
+    files = FrozenOrderedDict.of_pairs(
         (row.path, row)
         for row in decisions
         if isinstance(row, (Visit, Reuse)) and valid_decision(row)

@@ -89,7 +89,8 @@ def baseline(
             raise FixtureChangedError(UNDECLARED.path)
         case content:
             return FrozenOrderedDict.of(sources) | FrozenOrderedDict((
-                (path, _changed(content, edit=UNDECLARED)),
+                path,
+                _changed(content, edit=UNDECLARED),
             ))
 
 
@@ -137,17 +138,15 @@ def _replacements(
 ) -> OrderedMapping[str, bytes]:
     if scenario is Scenario.REVERT:
         mapped_path = map(_path, EDITS.values())
-        reverted = FrozenOrderedSet(mapped_path)
-        return FrozenOrderedDict(
+        reverted = FrozenOrderedSet.of(mapped_path)
+        return FrozenOrderedDict.of_pairs(
             (path, content)
             for path, content in sources.items()
             if path in reverted
         )
     if edit := EDITS.get(scenario):
         original = raised((root / edit.path) >> read(bytes) > run)
-        return FrozenOrderedDict((
-            (_path(edit), _changed(original, edit=edit)),
-        ))
+        return FrozenOrderedDict((_path(edit), _changed(original, edit=edit)))
     return FrozenOrderedDict()
 
 

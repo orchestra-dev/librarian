@@ -73,13 +73,13 @@ def test_one_final_result_is_required_even_after_valid_progress() -> None:
     )
     failed = raised(MESSAGES.render(failure))
     assert _read(failed) == failure
-    invalid = EnvironmentFailed(command=FrozenList(("sync",)))
+    invalid = EnvironmentFailed(command=FrozenList("sync"))
     refused = raised(MESSAGES.render(invalid))
     assert _read(refused) == invalid
 
 
 def test_a_failed_exit_invalidates_the_reported_generation() -> None:
-    failed = CommandFailed(argv=FrozenList(("worker",)), status=7, stderr="")
+    failed = CommandFailed(argv=FrozenList("worker"), status=7, stderr="")
     assert _read(TERMINAL, failure=failed) == IndexFailure(
         stage=IndexStage.WORKER, status=7
     )
@@ -97,7 +97,7 @@ def test_queue_status_can_answer_before_the_worker_finishes() -> None:
     assert _read(encoded, "null", TERMINAL, reader=reader) == PreparedGraph(
         stamp="generated"
     )
-    assert received.calls == FrozenList((call("queued", notice.activity),))
+    assert received.calls == FrozenList(call("queued", notice.activity))
     assert _read(encoded) == INCOMPLETE
 
 
@@ -117,11 +117,11 @@ def test_only_a_preparation_handoff_can_advance_the_next_checkout() -> None:
         release=partial(log.add, "released"),
     )
     assert _read(*lines, reader=reader) == PreparedGraph(stamp="generated")
-    assert log.calls == FrozenList((
+    assert log.calls == FrozenList(
         call("stage", "Running rust-analyzer"),
         call("released"),
         call("stage", "Publishing"),
-    ))
+    )
     assert _read(handoff) == INCOMPLETE
     assert _read('{"reason":"starting"}', TERMINAL) == INCOMPLETE
 
@@ -138,7 +138,7 @@ async def _repeat(
     assert earlier == notice
     repeated = value(await blocking.call(claim))
     assert isinstance(repeated, IndexPending)
-    assert log.calls == FrozenList((call("start"),))
+    assert log.calls == FrozenList(call("start"))
 
 
 @effect
@@ -164,7 +164,7 @@ async def _queued_request() -> Ok[None]:
             await _repeat(worker, notice, log)
         finally:
             release.set()
-    assert log.calls == FrozenList((call("start"), call("finish")))
+    assert log.calls == FrozenList(call("start"), call("finish"))
     return Ok(None)
 
 
@@ -277,7 +277,7 @@ async def _abandoned_request() -> Ok[None]:
             value(await blocking.call(cancel))
         finally:
             release.set()
-    assert log.calls == FrozenList((call("published"),))
+    assert log.calls == FrozenList(call("published"))
     return Ok(None)
 
 
@@ -300,4 +300,4 @@ def test_the_worker_forwards_stages_and_cancellation_checks() -> None:
             TERMINAL,
             reader=PreparationReader(progress=progress),
         )
-    assert log.calls == FrozenList((call("waiting"),))
+    assert log.calls == FrozenList(call("waiting"))

@@ -81,7 +81,7 @@ class _Directory:
         before: Iterable[tuple[str, str]],
         after: Iterable[tuple[str, str]],
     ) -> _Changes:
-        old, new = FrozenOrderedSet(before), FrozenOrderedSet(after)
+        old, new = FrozenOrderedSet.of(before), FrozenOrderedSet.of(after)
         removed = (old - new) ^ grouped(by=_partition)
         added = (new - old) ^ grouped(by=_partition)
 
@@ -92,16 +92,16 @@ class _Directory:
             )
             return Object.encoded(contents, codec=LINKS)
 
-        nodes = FrozenOrderedDict(
+        nodes = FrozenOrderedDict.of_pairs(
             (name, updated_bucket(name))
             for name in removed.keys() | added.keys()
         )
         return _Changes(
             parts=self.parts
-            | FrozenOrderedDict(
+            | FrozenOrderedDict.of_pairs(
                 (name, node.id) for name, node in nodes.items()
             ),
-            added=FrozenList(nodes.values()),
+            added=FrozenList.of(nodes.values()),
         )
 
 
@@ -140,7 +140,7 @@ class _Graph:
         return cls()
 
     def document_paths(self) -> OrderedMapping[tuple[str, Digest], str]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             ((item.prefix, item.document), path)
             for path, item in self.inputs.items()
             if item.document is not None
@@ -151,7 +151,7 @@ class _Graph:
 
     def ordered_like(self, path_names: OrderedSet[str]) -> bool:
         previous = self.inputs.keys()
-        return FrozenList(previous & path_names) == FrozenList(
+        return FrozenList.of(previous & path_names) == FrozenList.of(
             path_names & previous
         )
 
@@ -197,13 +197,13 @@ class _Inputs:
     ) -> _Inputs | IndexContents:
         known = graph.document_paths()
         decoded = source.documents(
-            FrozenList(
+            FrozenList.of(
                 version
                 for version in source.versions
                 if (version.prefix, version.node.id) not in known
             )
         )
-        versions = FrozenOrderedDict(
+        versions = FrozenOrderedDict.of_pairs(
             (
                 path
                 if (path := known.get((version.prefix, version.node.id)))
@@ -218,11 +218,11 @@ class _Inputs:
             source.meta.files
         ):
             return source.contents(known=decoded)
-        paths = FrozenOrderedSet(chain(versions, snapshots))
+        paths = FrozenOrderedSet.of(chain(versions, snapshots))
         return cls(
             versions=versions,
             decoded=decoded,
-            fingerprints=FrozenOrderedDict(
+            fingerprints=FrozenOrderedDict.of_pairs(
                 (
                     path,
                     _Input(
@@ -250,14 +250,14 @@ class _Inputs:
         if not needed:
             return self
         decoded = source.documents(
-            FrozenList(
+            FrozenList.of(
                 version
                 for path in needed
                 if (version := self.versions.get(path)) is not None
             ),
             known=self.decoded,
         )
-        loaded = FrozenOrderedDict(
+        loaded = FrozenOrderedDict.of_pairs(
             (
                 path,
                 Source.of(
@@ -274,7 +274,7 @@ class _Inputs:
         )
         documents = self.documents | loaded
         input_in_path_order = in_path_order(self.fingerprints.keys(), documents)
-        new_documents = FrozenOrderedDict(input_in_path_order)
+        new_documents = FrozenOrderedDict.of_pairs(input_in_path_order)
         return replace(
             self,
             decoded=decoded,
@@ -300,10 +300,12 @@ class _Previous:
     def answers(self, store: Store, *, path_text: str) -> _Saved:
         if not (node := self.graph.definitions.get(path_text)):
             return _Saved(links=FrozenOrderedDict(), values=FrozenOrderedDict())
-        links = FrozenOrderedDict(restored(store, node, codec=DEFINITIONS))
+        links = FrozenOrderedDict.of_pairs(
+            restored(store, node, codec=DEFINITIONS)
+        )
         return _Saved(
             links=links,
-            values=FrozenOrderedDict(
+            values=FrozenOrderedDict.of_pairs(
                 (
                     owners,
                     restored(store, key, codec=ANSWERS),
@@ -381,8 +383,8 @@ def _file(
     resolution: Resolution,
 ) -> _File:
     return _File(
-        uses=FrozenList(uses),
-        answers=FrozenOrderedDict(
+        uses=FrozenList.of(uses),
+        answers=FrozenOrderedDict.of_pairs(
             (
                 owners,
                 _answer(
@@ -413,22 +415,22 @@ class _Stored:
 
 
 def _stored(file: _File) -> _Stored:
-    added = FrozenOrderedDict(
+    added = FrozenOrderedDict.of_pairs(
         (owners, Object.encoded(node, codec=ANSWERS))
         for owners in file.recomputed()
         if (node := file.answers.get(owners)) is not None
     )
-    links = file.prior.links | FrozenOrderedDict(
+    links = file.prior.links | FrozenOrderedDict.of_pairs(
         (owners, node.id) for owners, node in added.items()
     )
-    current = FrozenList(
+    current = FrozenList.of(
         (owners, key)
         for owners in file.answers
         if (key := links.get(owners)) is not None
     )
     return _Stored(
         node=Object.encoded(current, codec=DEFINITIONS),
-        added=FrozenList(added.values()),
+        added=FrozenList.of(added.values()),
     )
 
 
@@ -467,7 +469,7 @@ def _exact_declarations(
     *,
     file: _File,
 ) -> Iterator[SymbolId]:
-    incomplete = FrozenOrderedSet(
+    incomplete = FrozenOrderedSet.of(
         owner
         for owners, answers in file.answers.items()
         if answers.evidence is Evidence.NAME
@@ -510,7 +512,9 @@ class _Refresh:
     ) -> _Refresh:
         paths = inputs.fingerprints.keys()
         touched = edited | (graph.inputs.keys() - paths)
-        facts = FrozenOrderedDict(graph.read(store, path_names=touched))
+        facts = FrozenOrderedDict.of_pairs(
+            graph.read(store, path_names=touched)
+        )
         changed = inputs.load(source, path_names=edited)
         if (
             graph.context is not None
@@ -529,7 +533,7 @@ class _Refresh:
                 resolution=local,
             )
         content = graph.read(store, path_names=graph.facts.keys(), known=facts)
-        all_facts = FrozenOrderedDict(content)
+        all_facts = FrozenOrderedDict.of_pairs(content)
         shared = SharedScope.of(
             paths, previous=all_facts, edited=changed.documents
         )
@@ -550,14 +554,14 @@ class _Refresh:
         selected = (
             edited
             | self.resolution.relations
-            | FrozenOrderedSet(
+            | FrozenOrderedSet.of(
                 self.previous.graph.readers.paths(
                     store, names=self.resolution.changed
                 )
             )
         )
         loaded = self.inputs.load(source, path_names=selected)
-        files = FrozenOrderedDict(
+        files = FrozenOrderedDict.of_pairs(
             (
                 ScipPath(path),
                 _File.of(
@@ -588,32 +592,32 @@ class _Refresh:
         return replace(self, files=done.files)
 
     def _expand(self, step: _Step, _: int, *, store: Store) -> _Step:
-        names = FrozenOrderedSet(
+        names = FrozenOrderedSet.of(
             key
             for file in step.files.values()
             for key in file.reads()
             if key not in step.seen
         )
-        required = FrozenOrderedSet(
+        required = FrozenOrderedSet.of(
             path
             for path in self.previous.graph.providers.paths(store, names=names)
             if path in step.remaining
         )
         if not required:
             return replace(step, remaining=FrozenOrderedSet())
-        known = step.facts | FrozenOrderedDict(
+        known = step.facts | FrozenOrderedDict.of_pairs(
             self.previous.graph.read(store, path_names=required)
         )
         input_in_path_order = in_path_order(
             self.inputs.fingerprints.keys(), known
         )
-        facts = FrozenOrderedDict(input_in_path_order)
+        facts = FrozenOrderedDict.of_pairs(input_in_path_order)
         resolution = replace(self.resolution, scope=scope_for(facts))
         return _Step(
             facts=facts,
             remaining=step.remaining - required,
             seen=step.seen | names,
-            files=FrozenOrderedDict(
+            files=FrozenOrderedDict.of_pairs(
                 (
                     path,
                     _file(
@@ -681,7 +685,7 @@ class _Refresh:
 
     def contents(self, source: IndexDocuments) -> IndexContents:
         implementations = self.resolution.context.implementations
-        items_snapshots = FrozenList(self.snapshots(source))
+        items_snapshots = FrozenList.of(self.snapshots(source))
         input_resolved_edges = resolved_edges(
             chain(
                 (
@@ -694,17 +698,17 @@ class _Refresh:
         )
         return IndexContents(
             meta=source.meta.with_files(items_snapshots),
-            edges=FrozenList(input_resolved_edges),
+            edges=FrozenList.of(input_resolved_edges),
         )
 
     def analysis(self, source: IndexDocuments, *, store: Store) -> Analysis:
         prior = self.previous.graph
-        facts = FrozenOrderedDict(
+        facts = FrozenOrderedDict.of_pairs(
             (path, Object.encoded(node, codec=FACTS))
             for path, node in self.resolution.facts.items()
             if node is not self.previous.facts.get(path)
         )
-        stored = FrozenOrderedDict(
+        stored = FrozenOrderedDict.of_pairs(
             (str(path), _stored(file)) for path, file in self.files.items()
         )
         readers = self.readers(store)
@@ -717,15 +721,15 @@ class _Refresh:
         )
         input_updated = _updated(
             prior.definitions,
-            changed=FrozenOrderedDict(
+            changed=FrozenOrderedDict.of_pairs(
                 (path, file.node) for path, file in stored.items()
             ),
             path_names=self.inputs.fingerprints.keys(),
         )
         graph = _Graph(
             inputs=self.inputs.fingerprints,
-            facts=FrozenOrderedDict(updated),
-            definitions=FrozenOrderedDict(input_updated),
+            facts=FrozenOrderedDict.of_pairs(updated),
+            definitions=FrozenOrderedDict.of_pairs(input_updated),
             readers=_Directory(parts=readers.parts),
             providers=_Directory(parts=providers.parts),
             context=context.id,
@@ -744,10 +748,10 @@ class _Refresh:
         )
         return Analysis(
             contents=self.contents(source),
-            rust_definitions=FrozenOrderedSet(self.rust_definitions(source)),
+            rust_definitions=FrozenOrderedSet.of(self.rust_definitions(source)),
             graph=Object.encoded(graph, codec=GRAPH),
-            objects=FrozenList(combined_values),
-            recomputed=FrozenOrderedSet(
+            objects=FrozenList.of(combined_values),
+            recomputed=FrozenOrderedSet.of(
                 str(owner) for group in recomputed for owner in group
             ),
         )
@@ -759,7 +763,7 @@ def _updated(
     changed: OrderedMapping[str, Object],
     path_names: OrderedSet[str],
 ) -> Iterator[tuple[str, Digest]]:
-    links = FrozenOrderedDict.of(previous) | FrozenOrderedDict(
+    links = FrozenOrderedDict.of(previous) | FrozenOrderedDict.of_pairs(
         (path, node.id) for path, node in changed.items()
     )
     return (
@@ -782,12 +786,12 @@ def analyze(
             return Analysis(contents=inputs)
         case _:
             pass
-    changed = FrozenOrderedDict(
+    changed = FrozenOrderedDict.of_pairs(
         (path, key)
         for path, key in inputs.fingerprints.items()
         if graph.inputs.get(path) != key
     )
-    retained = FrozenOrderedSet(
+    retained = FrozenOrderedSet.of(
         path
         for path, key in changed.items()
         if key.same_bindings(graph.inputs.get(path))
@@ -796,7 +800,7 @@ def analyze(
     if (
         not edited
         and graph.context is not None
-        and FrozenList(graph.inputs) == FrozenList(inputs.fingerprints)
+        and FrozenList.of(graph.inputs) == FrozenList.of(inputs.fingerprints)
     ):
         current = replace(graph, inputs=inputs.fingerprints)
         analysis = Analysis(
@@ -811,7 +815,7 @@ def analyze(
         resolved = selected.complete(store)
         analysis = resolved.analysis(source, store=store)
         kept = retained - resolved.files.keys()
-    revised = FrozenOrderedDict(
+    revised = FrozenOrderedDict.of_pairs(
         (path, source.definitions(digest))
         for path, key in changed.items()
         if path in kept and (digest := key.snapshot) is not None

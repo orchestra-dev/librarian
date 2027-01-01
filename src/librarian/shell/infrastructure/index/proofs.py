@@ -22,7 +22,7 @@ from librarian.shell.syntax import implementation_digest
 
 GENERATION: Final = r"[a-f0-9]{64}"
 PROOF_SUFFIX: Final = ".commands"
-_MODULES: Final = FrozenList[str]((
+_MODULES: Final = FrozenList[str](
     "librarian.core.hermetic",
     "librarian.core.index_parts",
     "librarian.core.indexers",
@@ -42,7 +42,7 @@ _MODULES: Final = FrozenList[str]((
     "librarian.shell.infrastructure.shared.processes",
     "librarian.shell.isolation",
     "librarian.shell.syntax",
-))
+)
 
 
 @final

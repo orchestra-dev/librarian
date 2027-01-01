@@ -22,7 +22,7 @@ def _created_at_once(repository: str, writer: int, *, start: socket) -> None:
     start.settimeout(30)
     start.sendall(b".")
     assert start.recv(1) == b"+"
-    outcomes.put(FrozenOrderedDict(((Key(f"{writer:064}"), PASSED),)))
+    outcomes.put(FrozenOrderedDict((Key(f"{writer:064}"), PASSED)))
 
 
 def _lost_on_creation(
@@ -41,8 +41,8 @@ def _lost_on_creation(
     for _ in range(WRITERS):
         assert workers.recv(1) == b"."
     workers.sendall(b"+" * WRITERS)
-    _ = FrozenList(completed)
-    keys = FrozenList(Key(f"{writer:064}") for writer in range(WRITERS))
+    _ = FrozenList.of(completed)
+    keys = FrozenList.of(Key(f"{writer:064}") for writer in range(WRITERS))
     found = Outcomes(repository=Repository(path)).noted(keys)
     return not all(found.get(key) == PASSED for key in keys)
 
@@ -53,7 +53,7 @@ def test_processes_creating_the_notes_ref_at_once_keep_every_outcome(
     start, workers = socketpair()
     with start, workers, ProcessPoolExecutor(WRITERS) as pool:
         workers.settimeout(30)
-        lost = FrozenList(
+        lost = FrozenList.of(
             _lost_on_creation(
                 pool, path=tmp_path / f"{round_}", start=start, workers=workers
             )

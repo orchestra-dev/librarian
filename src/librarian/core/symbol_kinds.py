@@ -44,13 +44,9 @@ from librarian.core.python_bindings import (
 from librarian.core.symbols import SymbolKind
 lazy from librarian.core.python_bindings import Directive, Located, ModuleLookup
 
-TYPE_FACTORIES: Final = FrozenOrderedSet((
-    "TypeVar",
-    "ParamSpec",
-    "TypeVarTuple",
-))
-TYPE_ALIAS_FORMS: Final = FrozenOrderedSet(("TypeAlias", "_SpecialForm"))
-TYPE_MODULES: Final = FrozenOrderedSet(("typing", "typing_extensions"))
+TYPE_FACTORIES: Final = FrozenOrderedSet("TypeVar", "ParamSpec", "TypeVarTuple")
+TYPE_ALIAS_FORMS: Final = FrozenOrderedSet("TypeAlias", "_SpecialForm")
+TYPE_MODULES: Final = FrozenOrderedSet("typing", "typing_extensions")
 DEFERRED: Final = (FunctionDef, AsyncFunctionDef, Lambda)
 type ReadModule = Callable[[str], ModuleLookup]
 type Visited = FrozenOrderedSet[Imported | SymbolFact]
@@ -126,7 +122,7 @@ def _assigned(declaration: Declaration) -> bool:
 
 
 def _enum_names(index: ModuleBindings, body: ClassBody) -> OrderedSet[str]:
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         name
         for name, declarations in index.names(body.frame).items()
         if _member_name(name) and any(map(_assigned, declarations))
@@ -211,7 +207,7 @@ class _Bindings:
             return target
         if target in seen:
             return None
-        visited = seen | FrozenOrderedSet((target,))
+        visited = seen | FrozenOrderedSet(target)
         if (index := self.lookup(target.module)) and (
             found := self.binding(
                 target.name, index.root, index=index, at=None, seen=visited
@@ -254,7 +250,7 @@ class _Bindings:
         fact = binding.fact
         if fact in seen:
             return fact
-        visited = seen | FrozenOrderedSet((fact,))
+        visited = seen | FrozenOrderedSet(fact)
         match binding.value:
             case Call():
                 maker = self.owner.expression(
@@ -286,7 +282,7 @@ class _Bindings:
             case ClassBody() as body if self._inherits_enum(
                 fact, body, index=index, seen=seen
             ):
-                names = FrozenOrderedSet(_enum_names(index, body))
+                names = FrozenOrderedSet.of(_enum_names(index, body))
                 return replace(
                     fact,
                     enumeration=EnumMembers(names=names),
@@ -302,7 +298,7 @@ class _Bindings:
         index: ModuleBindings,
         seen: Visited,
     ) -> bool:
-        visited = seen | FrozenOrderedSet((fact,))
+        visited = seen | FrozenOrderedSet(fact)
         standard_enum = (
             index.source.standard is ModuleOrigin.STANDARD
             and fact.module == "enum"
@@ -332,14 +328,14 @@ class ModuleReads:
         self._lines = FrozenOrderedDict[str, FrozenOrderedSet[int]]()
 
     def whole(self, name: str) -> None:
-        self._whole |= FrozenOrderedSet((name,))
+        self._whole |= FrozenOrderedSet(name)
 
     def at(self, name: str, *, line: int) -> None:
         lines = self._lines.get(name, FrozenOrderedSet())
         if line in lines:
             return
-        changed = lines | FrozenOrderedSet((line,))
-        self._lines |= FrozenOrderedDict(((name, changed),))
+        changed = lines | FrozenOrderedSet(line)
+        self._lines |= FrozenOrderedDict((name, changed))
 
     def lines(self, name: str) -> OrderedSet[int] | None:
         return (
@@ -368,7 +364,7 @@ class _Modules:
         if self._reads is not None:
             for name in self._external:
                 self._reads.whole(name)
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (name, lookup.evidence) for name, lookup in self._external.items()
         )
 
@@ -388,7 +384,7 @@ class _Modules:
         if (lookup := self._external.get(name)) is not None:
             return lookup.index
         resolved = _resolved_module(self._read(name))
-        self._external |= FrozenOrderedDict(((name, resolved),))
+        self._external |= FrozenOrderedDict((name, resolved))
         return resolved.index
 
 

@@ -59,10 +59,10 @@ NO_FIXTURES: Final = b"import pytest\n"
 SYNCED: Final = Synced(
     index="stamp",
     parser=Digest("parser"),
-    files=FrozenOrderedDict((
+    files=FrozenOrderedDict(
         (SyncedFilePath("a.py"), Digest("1a")),
         (SyncedFilePath("b.py"), Digest("2b")),
-    )),
+    ),
 )
 
 
@@ -74,19 +74,19 @@ def _resyncs_like_a_fresh_graph(
     edits: OrderedMapping[str, bytes],
 ) -> ImportGraph:
     graph = recorded_repo(files, tmp_path / "graph.db").graph
-    opening = FrozenOrderedDict((*repo_sources(files).items(), *start.items()))
+    opening = FrozenOrderedDict(*repo_sources(files).items(), *start.items())
     _ = stored(graph, opening, mtime_ns=1)
     repo = RecordedRepo(
         graph=graph,
-        tree=file_tree(FrozenList(repo_path(path) for path in opening)),
+        tree=file_tree(FrozenList.of(repo_path(path) for path in opening)),
     )
     before, opened = repo.graph_of(), graph.synced()
     mentions = graph.mentions()
     _ = stored(
-        graph, FrozenOrderedDict((*opening.items(), *edits.items())), mtime_ns=2
+        graph, FrozenOrderedDict(*opening.items(), *edits.items()), mtime_ns=2
     )
     changed = resync_paths(opened, after=graph.synced())
-    assert changed == FrozenOrderedSet(repo_path(path) for path in edits)
+    assert changed == FrozenOrderedSet.of(repo_path(path) for path in edits)
     assert isinstance(changed, FrozenOrderedSet)
     rows = graph.changed_rows(changed, packages=NO_PACKAGES)
     snapshot = without_names(
@@ -123,7 +123,7 @@ def test_an_edited_module_resyncs_to_the_graph_a_fresh_read_gives(
         tmp_path,
         files=billing_files(),
         start=FrozenOrderedDict[str, bytes](),
-        edits=FrozenOrderedDict((("billing.py", BILLING_EDIT),)),
+        edits=FrozenOrderedDict(("billing.py", BILLING_EDIT)),
     )
 
 
@@ -134,11 +134,10 @@ def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
     _ = _resyncs_like_a_fresh_graph(
         tmp_path,
         files=fixtures_files(),
-        start=FrozenOrderedDict((
-            ("conftest.py", ROOT_FIXTURE),
-            (conftest, NO_FIXTURES),
-        )),
-        edits=FrozenOrderedDict(
+        start=FrozenOrderedDict(
+            ("conftest.py", ROOT_FIXTURE), (conftest, NO_FIXTURES)
+        ),
+        edits=FrozenOrderedDict.of_pairs(
             (path, source)
             for path, source in repo_sources(fixtures_files()).items()
             if path == conftest
@@ -162,17 +161,18 @@ def test_quote():
         tmp_path,
         files=shop_files(),
         start=FrozenOrderedDict((
-            (importer, b"import shop.lazy\n\ndef test_total():\n    pass\n"),
+            importer,
+            b"import shop.lazy\n\ndef test_total():\n    pass\n",
         )),
-        edits=FrozenOrderedDict(((importer, edited),)),
+        edits=FrozenOrderedDict((importer, edited)),
     )
     target = repo_path("shop/lazy.py")
     assert target not in imports.targets(symbol(f"{importer}::<toplevel>"))
-    assert imports.importers.get(target) == FrozenOrderedSet((
+    assert imports.importers.get(target) == FrozenOrderedSet(
         symbol(f"{importer}::test_total"),
         symbol(f"{importer}::test_quote"),
         symbol("tests/test_other.py::test_lazy_second"),
-    ))
+    )
 
 
 def test_changing_a_reexport_to_lazy_keeps_external_readers_linked(
@@ -192,13 +192,13 @@ def other():
     imports = _resyncs_like_a_fresh_graph(
         tmp_path,
         files=shop_files(),
-        start=FrozenOrderedDict((
+        start=FrozenOrderedDict(
             (bridge, imported),
             (importer, reader),
             ("eager.py", b"from bridge import amount\n"),
             ("unrelated.py", b"import bridge\n"),
-        )),
-        edits=FrozenOrderedDict(((bridge, b"lazy " + imported),)),
+        ),
+        edits=FrozenOrderedDict((bridge, b"lazy " + imported)),
     )
     target = repo_path("shop/lazy.py")
     assert target in imports.imported(repo_path(bridge))
@@ -218,7 +218,7 @@ def test_importing_a_submodule_member_does_not_read_the_parent_binding(
     imports = _resyncs_like_a_fresh_graph(
         tmp_path,
         files=shop_files(),
-        start=FrozenOrderedDict((
+        start=FrozenOrderedDict(
             ("pkg/__init__.py", b"lazy from shop.lazy import SCALE as n\n"),
             ("pkg/inner.py", b"n = 1\n"),
             ("use.py", b"import pkg\n"),
@@ -226,8 +226,8 @@ def test_importing_a_submodule_member_does_not_read_the_parent_binding(
             ("dotted.py", b"import pkg.inner\nx = pkg.inner.n\n"),
             ("star.py", b"from pkg.inner import *\n"),
             ("parent.py", b"import pkg.inner\nx = pkg.n\n"),
-        )),
-        edits=FrozenOrderedDict((("use.py", b"from pkg.inner import n\n"),)),
+        ),
+        edits=FrozenOrderedDict(("use.py", b"from pkg.inner import n\n")),
     )
     loaded = imports.targets(symbol("use.py::<toplevel>"))
     assert repo_path("pkg/__init__.py") in loaded
@@ -249,11 +249,11 @@ def test_resync_follows_a_lazy_chain_only_for_the_function_reading_it(
     imports = _resyncs_like_a_fresh_graph(
         tmp_path,
         files=shop_files(),
-        start=FrozenOrderedDict((
+        start=FrozenOrderedDict(
             (path, before),
             ("bridge.py", b"lazy from shop.lazy import SCALE as total\n"),
-        )),
-        edits=FrozenOrderedDict(((path, source),)),
+        ),
+        edits=FrozenOrderedDict((path, source)),
     )
     assert not imports.targets(symbol("reader.py::<toplevel>"))
     loaded = imports.targets(symbol("reader.py::cost"))
@@ -266,7 +266,7 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
     tmp_path: Path,
 ) -> None:
     repo = recorded_repo(billing_files(), tmp_path / "graph.db")
-    broken = FrozenOrderedSet((repo_path("billing.py"),))
+    broken = FrozenOrderedSet(repo_path("billing.py"))
     snapshot = Snapshot(
         tree=repo.tree,
         graph=repo.graph_of(),
@@ -289,24 +289,23 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
 def test_resync_lists_the_files_whose_content_changed() -> None:
     edited = replace(
         SYNCED,
-        files=FrozenOrderedDict((
+        files=FrozenOrderedDict(
             (SyncedFilePath("a.py"), Digest("9z")),
             (SyncedFilePath("b.py"), Digest("2b")),
-        )),
+        ),
     )
-    assert resync_paths(SYNCED, after=edited) == FrozenOrderedSet((
-        repo_path("a.py"),
-    ))
+    assert resync_paths(SYNCED, after=edited) == FrozenOrderedSet(
+        repo_path("a.py")
+    )
 
 
 def test_a_new_index_or_a_changed_file_set_rebuilds() -> None:
     reindexed = replace(SYNCED, index="other")
     added = replace(
         SYNCED,
-        files=FrozenOrderedDict((
-            *SYNCED.files.items(),
-            (SyncedFilePath("c.py"), Digest("3c")),
-        )),
+        files=FrozenOrderedDict(
+            *SYNCED.files.items(), (SyncedFilePath("c.py"), Digest("3c"))
+        ),
     )
     assert resync_paths(SYNCED, after=reindexed) == Rebuild()
     assert resync_paths(SYNCED, after=added) == Rebuild()
@@ -323,9 +322,7 @@ def test_reindexed_snapshots_need_matching_resolution_coverage() -> None:
     unchanged = replace(before, index="new")
     incomplete = replace(
         unchanged,
-        resolutions=FrozenOrderedDict((
-            (SyncedFilePath("a.py"), Digest("1a")),
-        )),
+        resolutions=FrozenOrderedDict((SyncedFilePath("a.py"), Digest("1a"))),
     )
     assert resync_paths(before, after=unchanged) == FrozenOrderedSet()
     assert resync_paths(before, after=incomplete) == Rebuild()

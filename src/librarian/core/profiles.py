@@ -16,7 +16,7 @@ Glob = NewType("Glob", str)
 ANY: Final = FrozenList[str]()
 ANYWHERE: Final = FrozenList[Glob]()
 NO_SYNTAX: Final = FrozenOrderedDict[str, Syntax]()
-MOUNTED: Final = FrozenList((Glob("@deps/**"),))
+MOUNTED: Final = FrozenList(Glob("@deps/**"))
 
 
 def matches(path: PurePosixPath, *, globs: OrderedSequence[Glob]) -> bool:
@@ -78,14 +78,12 @@ class Scale:
         return self.categories.get(category, 1.0) * raw
 
 
-DEFAULT_CATEGORIES: Final = FrozenList((
-    Category(
-        name=TESTS, roles=FrozenList(("confirmed_test", "test_candidate"))
-    ),
+DEFAULT_CATEGORIES: Final = FrozenList(
+    Category(name=TESTS, roles=FrozenList("confirmed_test", "test_candidate")),
     Category(
         name=DATA, share=Share(measure="literals", at_least=0.25, over=32)
     ),
-))
+)
 DEFAULT_SCALES: Final[FrozenOrderedDict[str, Scale]] = FrozenOrderedDict.of({
     "weighted": Scale(
         measures=FrozenOrderedDict.of({
@@ -120,7 +118,7 @@ class Profile:
         self,
         counts: OrderedMapping[str, Counts],
     ) -> OrderedMapping[str, float]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (
                 name,
                 sum(

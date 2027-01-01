@@ -21,13 +21,13 @@ lazy from librarian.core.scip import IndexManifest, IndexRevision
 lazy from librarian.shell.index_wire import StoredMeta
 
 MANIFEST: Final = "manifest"
-_MODULES: Final = FrozenList((
+_MODULES: Final = FrozenList(
     __name__,
     ObjectArchive.__module__,
     "librarian.shell.history_objects",
     "librarian.shell.infrastructure.graph",
     "librarian.shell.infrastructure.index.store",
-))
+)
 type Install = Callable[[OrderedSequence[Object]], None]
 
 
@@ -70,8 +70,8 @@ class _Parses:
     nodes: Path
 
     def _rows(self, roots: Roots) -> Roots:
-        names = FrozenOrderedSet(self.inputs.names())
-        return FrozenOrderedDict(
+        names = FrozenOrderedSet.of(self.inputs.names())
+        return FrozenOrderedDict.of_pairs(
             (name, key) for name, key in roots.items() if name in names
         )
 
@@ -84,12 +84,12 @@ class _Parses:
             rows = self._rows(store.roots())
             if not rows:
                 return
-            files = FrozenOrderedDict(
+            files = FrozenOrderedDict.of_pairs(
                 (key, Object(id=key, data=store.read(key)))
                 for key in rows.values()
             )
-        roots = rows | FrozenOrderedDict(((MANIFEST, manifest.id),))
-        snapshots = FrozenOrderedDict(
+        roots = rows | FrozenOrderedDict((MANIFEST, manifest.id))
+        snapshots = FrozenOrderedDict.of_pairs(
             (item.id, item) for item in (*stored.snapshots, manifest)
         )
         _ = self.archive.save(roots, objects=files | snapshots)
@@ -105,7 +105,7 @@ class _Parses:
         rows = self._rows(roots)
         if key is None or not rows or len(rows) + 1 != len(roots):
             return None
-        payload = FrozenOrderedDict(
+        payload = FrozenOrderedDict.of_pairs(
             (node.id, node.checked()) for node in objects
         )
         match payload.get(key):
@@ -116,14 +116,14 @@ class _Parses:
         meta = raised(META.parse(text))
         if not self.inputs.matches(meta):
             return None
-        files = FrozenOrderedSet(rows.values())
-        snapshots = FrozenOrderedSet(ref.digest for ref in meta.files)
-        if files | snapshots | FrozenOrderedSet((key,)) != FrozenOrderedSet(
+        files = FrozenOrderedSet.of(rows.values())
+        snapshots = FrozenOrderedSet.of(ref.digest for ref in meta.files)
+        if files | snapshots | FrozenOrderedSet(key) != FrozenOrderedSet.of(
             payload
         ):
             return None
         install(
-            FrozenList(
+            FrozenList.of(
                 Object(id=d, data=data)
                 for d, data in payload.items()
                 if d in snapshots

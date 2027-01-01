@@ -94,8 +94,8 @@ class Indexed:
     @classmethod
     def by(cls, commands: Iterable[str]) -> Indexed:
         return cls(
-            commands=FrozenList(
-                Invocation(arguments=FrozenList(split(command)))
+            commands=FrozenList.of(
+                Invocation(arguments=FrozenList.of(split(command)))
                 for command in commands
             )
         )
@@ -186,7 +186,7 @@ class IndexerMissing:
 def _failed(last: Build | None, *, planned: Iterable[str]) -> bool:
     match last:
         case FailedBuild(commands=commands):
-            return commands == FrozenList(planned)
+            return commands == FrozenList.of(planned)
         case _:
             return False
 
@@ -197,7 +197,7 @@ def unindexed(
     planned: Iterable[str],
     last: Build | None,
 ) -> NoIndex | IndexerMissing | None:
-    wanted = FrozenList(planned)
+    wanted = FrozenList.of(planned)
     match index:
         case Indexed() if index == Indexed.by(wanted):
             return None
@@ -250,7 +250,7 @@ class Snapshot:
 
     @property
     def project_files(self) -> OrderedMapping[RepoPath, FileDigest]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (path, digest)
             for path, digest in self.files.items()
             if DEPENDENCIES not in path.parts[:1]
@@ -267,14 +267,12 @@ class Snapshot:
     def symbols_in(self, file: File) -> FrozenList[Symbol] | Untracked:
         found = self.graph.defines.get(file.path)
         if found is not None:
-            return FrozenList(found)
+            return FrozenList.of(found)
         match self.content(file.path):
             case None:
                 return Untracked(path=file.path)
             case content:
-                return FrozenList((
-                    symbols.File(path=file.path, content=content),
-                ))
+                return FrozenList(symbols.File(path=file.path, content=content))
 
     def owner(self, file: File, *, line: int) -> Symbol | Untracked:
         match self.symbols_in(file):
@@ -298,7 +296,7 @@ def _resolved(edges: Edges) -> Edges:
 
 def without_names(snapshot: Snapshot) -> Snapshot:
     graph = snapshot.graph
-    guesses = FrozenOrderedSet(
+    guesses = FrozenOrderedSet.of(
         edge
         for edges in graph.uses.values()
         for edge in edges
@@ -337,7 +335,7 @@ def _settings_hashes(built: IndexInfo) -> OrderedMapping[RepoPath, Digest]:
         case None:
             return FrozenOrderedDict()
         case revision:
-            return FrozenOrderedDict(
+            return FrozenOrderedDict.of_pairs(
                 (path, digest)
                 for name, digest in revision.settings.items()
                 if isinstance(path := parse_path(name), RepoPath)
@@ -351,12 +349,12 @@ def index_behind(
 ) -> IndexBehind | None:
     if not built.commands:
         return None
-    hashes = FrozenOrderedDict(
+    hashes = FrozenOrderedDict.of_pairs(
         (snap.path, snap.hash) for snap in built.files
     ) | _settings_hashes(built)
-    wanted = FrozenOrderedSet(
+    wanted = FrozenOrderedSet.of(
         path for path in files if _indexed(path, built=built)
-    ) | FrozenOrderedSet(hashes)
+    ) | FrozenOrderedSet.of(hashes)
 
     def changed(path: RepoPath) -> bool:
         digest = files.get(path)
@@ -366,23 +364,23 @@ def index_behind(
             or (digest.mode is Mode.SYMLINK and _whole_project(built))
         )
 
-    behind = FrozenList(filter(changed, wanted))
+    behind = FrozenList.of(filter(changed, wanted))
     return IndexBehind(paths=behind) if behind else None
 
 
 def lock_of(locked: Iterable[Locked]) -> Lock:
-    listed = FrozenList(locked)
+    listed = FrozenList.of(locked)
     versions = (
-        FrozenList(
+        FrozenList.of(
             (each.name, Version(each.version))
             for each in listed
             if each.version is not None
         )
         ^ related()
     )
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, versions.get(name, NO_VERSIONS))
-        for name in FrozenOrderedSet(each.name for each in listed)
+        for name in FrozenOrderedSet.of(each.name for each in listed)
     )
 
 
@@ -406,7 +404,7 @@ def _activated(
     *,
     requires: OrderedSequence[Requires],
 ) -> FrozenOrderedSet[tuple[PackageName, str | None]]:
-    grown = FrozenOrderedSet(active) | FrozenOrderedSet(
+    grown = FrozenOrderedSet.of(active) | FrozenOrderedSet.of(
         each
         for edge in requires
         if (edge.package, edge.extra) in active
@@ -425,10 +423,10 @@ def _missing(
     *,
     applying: LockGraph,
 ) -> Unlocked | None:
-    present = FrozenOrderedSet(
+    present = FrozenOrderedSet.of(
         distribution_name(each.name) for each in installed
     )
-    roots = FrozenOrderedSet[tuple[PackageName, str | None]](
+    roots = FrozenOrderedSet[tuple[PackageName, str | None]].of(
         (root, None) for root in applying.roots
     )
     wanted = _activated(roots, requires=applying.requires)
@@ -452,7 +450,7 @@ def unlocked(
     lock: Lock,
     applying: LockGraph,
 ) -> Unlocked | None:
-    listed = FrozenList(installed)
+    listed = FrozenList.of(installed)
     found = (_unlocked(each, lock=lock) for each in listed)
     if wrong := next((each for each in found if each is not None), None):
         return wrong
@@ -509,7 +507,7 @@ class PythonRequest:
 
 
 def _parts(version: str) -> FrozenList[str]:
-    return FrozenList(version.split("."))
+    return FrozenList.of(version.split("."))
 
 
 def _request_of(requested: str) -> PythonRequest:

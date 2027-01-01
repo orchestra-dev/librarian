@@ -80,9 +80,9 @@ def fetch[T](
     sql: str,
     parameters: Parameters = (),
 ) -> FrozenList[T]:
-    cursor = db.execute(sql, FrozenList(parameters))
+    cursor = db.execute(sql, FrozenList.of(parameters))
     rows = map(partial(Row, cursor), cursor)
-    records = FrozenList(map(dict, rows))
+    records = FrozenList.of(map(dict, rows))
     return raised(validated(records, schema))
 
 

@@ -90,10 +90,9 @@ class PytestAudit:
 
     @property
     def environment(self) -> FrozenOrderedDict[str, str]:
-        return FrozenOrderedDict((
-            (TRAIL, str(self.trail)),
-            (SESSION, self.session),
-        ))
+        return FrozenOrderedDict(
+            (TRAIL, str(self.trail)), (SESSION, self.session)
+        )
 
 
 def _absent(keyed: Keyed, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
@@ -101,7 +100,7 @@ def _absent(keyed: Keyed, *, snapshot: Snapshot) -> OrderedSet[RepoPath]:
         (each for each in keyed.digests if not isinstance(each, Read)),
         snapshot=snapshot,
     )
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         path
         for paths in lookups.values()
         for path, state in paths.items()
@@ -122,8 +121,8 @@ def prepare(
     keyed = analysis.key(unit for unit in units if _identity(unit) is not None)
     inputs = AuditInputs(
         session=session,
-        files=FrozenList(snapshot.project_files.items()),
-        absent=FrozenList(_absent(keyed, snapshot=snapshot)),
+        files=FrozenList.of(snapshot.project_files.items()),
+        absent=FrozenList.of(_absent(keyed, snapshot=snapshot)),
     )
     raised(inputs >> write(AUDIT_INPUTS) >> trail > run)
     return PytestAudit(
@@ -160,7 +159,7 @@ def _load(execution: PytestRun) -> ReadTrail:
         status=execution.status,
         cases=FrozenList(),
         reads=FrozenList(),
-        gaps=FrozenList((AuditGap.TRAIL_UNAVAILABLE,)),
+        gaps=FrozenList(AuditGap.TRAIL_UNAVAILABLE),
     )
 
 
@@ -249,7 +248,7 @@ def assess(
     ):
         return AuditResult(
             units=FrozenOrderedDict(),
-            gaps=FrozenList((AuditGap.SNAPSHOT_CHANGED,)),
+            gaps=FrozenList(AuditGap.SNAPSHOT_CHANGED),
         )
     keyed = execution.request.keyed
     evidence = _Evidence(
@@ -257,7 +256,7 @@ def assess(
             keyed,
             snapshot=snapshot,
             plan=plan,
-            enforced=FrozenOrderedSet(enforced),
+            enforced=FrozenOrderedSet.of(enforced),
         ),
         trail=report,
         keyed=keyed,
@@ -270,7 +269,7 @@ def assess(
         snapshot=snapshot,
     )
     return AuditResult(
-        units=FrozenOrderedDict(
+        units=FrozenOrderedDict.of_pairs(
             (unit, evidence.test(unit, identity=identity, key=key))
             for unit, key in evidence.keyed.keys.items()
             if (identity := _identity(unit)) is not None
@@ -297,7 +296,7 @@ def publish(
         }
     )
     store.put(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (
                 unit.key,
                 Observed(

@@ -101,17 +101,17 @@ def passing(arm: Arm) -> None:
         name="pass",
     )
     results = check_results(arm.folder / "pass.jsonl")
-    scopes = FrozenOrderedSet(
+    scopes = FrozenOrderedSet.of(
         (row.check, str(row.scope))
         for row in results.checks
         if row.status == "passed"
     )
-    expected = FrozenOrderedSet((
+    expected = FrozenOrderedSet(
         ("bool-rules", "."),
         ("fixture", "."),
         ("test", "test_example.py::test_first"),
         ("test", "test_example.py::test_second"),
-    ))
+    )
     stderr = raised((arm.folder / "pass.stderr") >> read(str) > run)
     if (
         execution.status
@@ -137,10 +137,10 @@ def failing(passing_arm: Arm) -> Arm:
         name="fail",
     )
     results = check_results(arm.folder / "fail.jsonl")
-    rules = FrozenOrderedSet(
+    rules = FrozenOrderedSet.of(
         finding.rule for row in results.checks for finding in row.findings
     )
-    if execution.status != 1 or rules != FrozenOrderedSet(("bool-parameter",)):
+    if execution.status != 1 or rules != FrozenOrderedSet("bool-parameter"):
         message = f"Expected a Boolean finding in {arm.folder}"
         raise ValueError(message)
     return arm

@@ -58,12 +58,11 @@ from librarian.core.tree import (
 )
 lazy from librarian.core.symbols import ParsedSource, Symbol
 
-FIXTURE_DECORATORS: Final = FrozenOrderedSet(("pytest.fixture", "fixture"))
-USEFIXTURES: Final = FrozenOrderedSet((
-    "pytest.mark.usefixtures",
-    "mark.usefixtures",
-))
-COLLECTIONS: Final = FrozenOrderedSet(("list", "tuple", "set"))
+FIXTURE_DECORATORS: Final = FrozenOrderedSet("pytest.fixture", "fixture")
+USEFIXTURES: Final = FrozenOrderedSet(
+    "pytest.mark.usefixtures", "mark.usefixtures"
+)
+COLLECTIONS: Final = FrozenOrderedSet("list", "tuple", "set")
 MODULE_MARKS: Final = "pytestmark"
 HOOK: Final = "pytest_"
 PLUGINS: Final = "pytest_plugins"
@@ -146,7 +145,7 @@ def _expression(decorator: Node) -> Node | None:
 def _decorations(definition: Node) -> OrderedSequence[Node]:
     match definition.parent:
         case Node(type=kind) as parent if kind == DECORATED:
-            return FrozenList(
+            return FrozenList.of(
                 expression
                 for child in parent.named_children
                 if child.type == "decorator"
@@ -171,7 +170,9 @@ def _arguments(expression: Node) -> FrozenList[Node]:
         if expression.type == "call"
         else None
     )
-    return FrozenList(arguments.named_children if arguments is not None else ())
+    return FrozenList.of(
+        arguments.named_children if arguments is not None else ()
+    )
 
 
 def _keyword(argument: Node) -> tuple[str, Node] | None:
@@ -188,7 +189,7 @@ def _keyword(argument: Node) -> tuple[str, Node] | None:
 
 
 def _keywords(expression: Node) -> OrderedMapping[str, Node]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         found
         for argument in _arguments(expression)
         if (found := _keyword(argument)) is not None
@@ -208,7 +209,7 @@ def _string(node: Node | None) -> str | None:
 
 
 def _marked(expressions: OrderedSequence[Node]) -> OrderedSequence[str]:
-    return FrozenList(
+    return FrozenList.of(
         name
         for expression in expressions
         if _callee(expression) in USEFIXTURES
@@ -271,7 +272,7 @@ def _declared(function: FunctionSyntax, *, decorator: Node) -> Declared:
 
 def _module_marks(root: Node) -> OrderedSequence[str]:
     return _marked(
-        FrozenList(
+        FrozenList.of(
             node
             for marks in _assigned(root, name=MODULE_MARKS)
             for node in preorder(marks)
@@ -323,12 +324,12 @@ def collect_ignore(source: bytes, *, directory: RepoPath) -> CollectIgnore:
         for found in _strings(node)
     )
     return CollectIgnore(
-        paths=FrozenList(
+        paths=FrozenList.of(
             path
             for name in ignored
             if isinstance(path := parse_path(name), RepoPath)
         ),
-        patterns=FrozenList(
+        patterns=FrozenList.of(
             CollectionGlob(normalized(f"{directory}/{found}"))
             for node in _assigned(root, name="collect_ignore_glob")
             for found in _strings(node)
@@ -342,14 +343,14 @@ def _applied(
     scope: SymbolId,
     marks: OrderedSequence[str],
 ) -> FrozenList[str]:
-    return FrozenList((
+    return FrozenList(
         *marks,
         *(
             each.fixture.name
             for each in declared
             if each.use is FixtureUse.AUTOMATIC and each.scope == scope
         ),
-    ))
+    )
 
 
 def _class_requests(
@@ -380,7 +381,7 @@ def _requests(function: FunctionSyntax) -> Iterator[FixtureRequest]:
         _callee(expression) == "staticmethod" for expression in decorators
     )
     arguments = islice(parameters, 1, None) if bound else parameters
-    names = FrozenList((*arguments, *_marked(decorators)))
+    names = FrozenList(*arguments, *_marked(decorators))
     for name in names:
         yield FixtureRequest(requester=symbol.id, name=name)
     if not names and symbol.parent is not None:
@@ -395,23 +396,23 @@ def fixture_sites(parsed: ParsedSource) -> FixtureSites:
     if parsed.spec is not PYTHON:
         return NO_SITES
     symbols = parsed.symbols
-    named = FrozenOrderedDict(
+    named = FrozenOrderedDict.of_pairs(
         (symbol.name_at, symbol)
         for symbol in symbols.values()
         if isinstance(symbol, Function | Class)
     )
     root = parsed.root
-    functions = FrozenList(
+    functions = FrozenList.of(
         FunctionSyntax(symbol=found, node=node)
         for node, found in _definitions(parsed.sites.functions, named=named)
         if isinstance(found, Function)
     )
-    declared = FrozenList(
+    declared = FrozenList.of(
         _declared(function, decorator=decorator)
         for function in functions
         if (decorator := _fixture_decorator(function.node)) is not None
     )
-    defined = FrozenOrderedSet(each.fixture.id for each in declared)
+    defined = FrozenOrderedSet.of(each.fixture.id for each in declared)
     collectable = classify(parsed.path).role.collectable
     hooks = (
         hook
@@ -422,8 +423,8 @@ def fixture_sites(parsed: ParsedSource) -> FixtureSites:
     )
     toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
     return FixtureSites(
-        fixtures=FrozenList(each.fixture for each in declared),
-        requests=FrozenList((
+        fixtures=FrozenList.of(each.fixture for each in declared),
+        requests=FrozenList(
             *(
                 request
                 for function in functions
@@ -458,7 +459,7 @@ def fixture_sites(parsed: ParsedSource) -> FixtureSites:
                     declared, scope=toplevel, marks=_module_marks(root)
                 )
             ),
-        )),
+        ),
     )
 
 
@@ -467,7 +468,7 @@ def _module(path: RepoPath) -> SymbolId:
 
 
 def _parent(symbol: SymbolId) -> SymbolId:
-    names = FrozenList(symbol.qualname.parts[:-1])
+    names = FrozenList.of(symbol.qualname.parts[:-1])
     return SymbolId(
         path=symbol.path, qualname=QualName(parts=names) if names else TOPLEVEL
     )
@@ -482,7 +483,7 @@ def _local_base(request: FixtureRequest) -> SymbolId:
     return SymbolId(
         path=owner.path,
         qualname=QualName(
-            parts=FrozenList((*owner.qualname.parts[:-1], Name(request.name)))
+            parts=FrozenList(*owner.qualname.parts[:-1], Name(request.name))
         ),
     )
 
@@ -496,7 +497,7 @@ def _classes(
     if symbol in seen or symbol.qualname == TOPLEVEL:
         return
     yield symbol
-    visited = seen | FrozenOrderedSet((symbol,))
+    visited = seen | FrozenOrderedSet(symbol)
     for base in parents.get(symbol, ()):
         yield from _classes(base, parents=parents, seen=visited)
     yield from _classes(_parent(symbol), parents=parents, seen=visited)
@@ -531,7 +532,7 @@ def _loaded(
     yield path
     for plugin in plugins.get(path, ()):
         yield from _loaded(
-            plugin, plugins=plugins, seen=seen | FrozenOrderedSet((path,))
+            plugin, plugins=plugins, seen=seen | FrozenOrderedSet(path)
         )
 
 
@@ -543,9 +544,9 @@ def _modules(
 ) -> Iterator[SymbolId]:
     file = tree.file(path)
     local = (
-        FrozenList((path, *reversed(conftests(file, tree=tree))))
+        FrozenList(path, *reversed(conftests(file, tree=tree)))
         if isinstance(file, File)
-        else FrozenList((path,))
+        else FrozenList(path)
     )
     yield from map(_module, local)
     for source in local:
@@ -578,9 +579,9 @@ class _Scopes:
         names: OrderedSet[str],
     ) -> Iterator[Edge]:
         input_classes = _classes(_parent(source), parents=self.parents)
-        classes = FrozenOrderedSet(input_classes)
-        scopes = FrozenList((*classes, *self.modules.get(source.path, ())))
-        requested = names | FrozenOrderedSet(
+        classes = FrozenOrderedSet.of(input_classes)
+        scopes = FrozenList(*classes, *self.modules.get(source.path, ()))
+        requested = names | FrozenOrderedSet.of(
             name for scope in classes for name in self.applied.get(scope, ())
         )
         for name in requested:
@@ -599,7 +600,7 @@ def _hook_edges(
     collection: PytestDiscovery,
 ) -> Iterator[Edge]:
     flattened_values = chain.from_iterable(plugins.values())
-    registered = FrozenOrderedSet(flattened_values)
+    registered = FrozenOrderedSet.of(flattened_values)
     for request in requests:
         source = request.requester
         path = source.path
@@ -614,7 +615,7 @@ def _hook_edges(
             source,
             SymbolId(
                 path=path,
-                qualname=QualName(parts=FrozenList((Name(request.name),))),
+                qualname=QualName(parts=FrozenList(Name(request.name))),
             ),
         )
 
@@ -674,7 +675,7 @@ def fixture_edges(
         tree=tree,
         collection=collection,
     )
-    defined = FrozenOrderedSet(fixture.id for fixture in fixtures)
+    defined = FrozenOrderedSet.of(fixture.id for fixture in fixtures)
     lookups = (
         (req.requester, req.name)
         for req in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
@@ -682,12 +683,12 @@ def fixture_edges(
     members = (
         req.requester for req in sites.get(RequestKind.MEMBER, NO_REQUESTS)
     )
-    sources = FrozenOrderedSet(
+    sources = FrozenOrderedSet.of(
         source
         for source in chain(lookups, members)
         if _requester(source, defined=defined, collection=collection)
     )
-    bases = of_kinds(inherited, kinds=FrozenList((EdgeKind.IMPLEMENTS,)))
+    bases = of_kinds(inherited, kinds=FrozenList(EdgeKind.IMPLEMENTS))
     parents_by_class = (
         chain(
             ((edge.src, edge.dst) for edge in bases),
@@ -707,15 +708,18 @@ def fixture_edges(
             )
             ^ related()
         ),
-        fixtures=FrozenOrderedDict(
+        fixtures=FrozenOrderedDict.of_pairs(
             ((_parent(each.id), each.name), each.id) for each in fixtures
         ),
-        modules=FrozenOrderedDict(
-            (path, FrozenOrderedSet(_modules(path, tree=tree, plugins=plugins)))
-            for path in FrozenOrderedSet(source.path for source in sources)
+        modules=FrozenOrderedDict.of_pairs(
+            (
+                path,
+                FrozenOrderedSet.of(_modules(path, tree=tree, plugins=plugins)),
+            )
+            for path in FrozenOrderedSet.of(source.path for source in sources)
         ),
     )
-    return FrozenList((
+    return FrozenList(
         *_hook_edges(
             sites.get(RequestKind.HOOK, NO_REQUESTS),
             tree=tree,
@@ -732,4 +736,4 @@ def fixture_edges(
             for source in sources
             for edge in scopes.uses(source, names=lookups.get(source, NO_NAMES))
         ),
-    ))
+    )

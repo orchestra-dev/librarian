@@ -75,7 +75,7 @@ def verify_it():
 def test_it():
     assert double(1)
 """
-TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict(
     (PYPROJECT, PYPROJECT_TEXT),
     ("pkg/__init__.py", ""),
     (CALC, "def double(value):\n    return value * 2\n"),
@@ -83,7 +83,7 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (NAMED_TEST, REACHING),
     (IGNORED, REACHING),
     (OUTSIDE, REACHING),
-))
+)
 CALLERS: Final = (
     f"{CHECKS}::verify_double",
     f"{CHECKS}::test_double",
@@ -117,10 +117,10 @@ def _collection(text: str) -> CollectionSettings | Miscollected:
 
 
 def _snapshot(pyproject: str) -> Snapshot:
-    texts = FrozenOrderedDict((*TEXTS.items(), (PYPROJECT, pyproject)))
-    items = FrozenList(map(repo_path, texts))
+    texts = FrozenOrderedDict(*TEXTS.items(), (PYPROJECT, pyproject))
+    items = FrozenList.of(map(repo_path, texts))
     tree = file_tree(items)
-    found = FrozenList(
+    found = FrozenList.of(
         each
         for path, text in texts.items()
         if path.endswith(".py")
@@ -129,7 +129,7 @@ def _snapshot(pyproject: str) -> Snapshot:
     collection = _collection(pyproject)
     assert isinstance(collection, CollectionSettings)
     imports = import_graph(FrozenList(), tree=tree)
-    edges = FrozenList(map(_call, CALLERS))
+    edges = FrozenList.of(map(_call, CALLERS))
     return Snapshot(
         tree=tree,
         graph=Graph.of(
@@ -137,7 +137,7 @@ def _snapshot(pyproject: str) -> Snapshot:
             symbols=found,
             edges=edges,
         ),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
@@ -149,7 +149,7 @@ def _candidates(pyproject: str) -> OrderedSequence[str]:
     snapshot = _snapshot(pyproject)
     double = entry(snapshot.graph.by_id, symbol(f"{CALC}::double"))
     keys = keying(Reach(snapshot))
-    return FrozenList(
+    return FrozenList.of(
         str(each.test.id)
         for each in candidates(double, keying=keys)
         if isinstance(each, units.TestCase)
@@ -179,15 +179,15 @@ def test_without_settings_the_pytest_defaults_collect() -> None:
 
 def test_a_skipped_directory_holds_no_collected_file() -> None:
     paths = ("build/test_a.py", ".venv/test_b.py", "src/test_c.py")
-    items = FrozenList(map(repo_path, paths))
+    items = FrozenList.of(map(repo_path, paths))
     tree = file_tree(items)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         path
         for path in paths
         if collected_file(
             tracked_file(tree, path), collection=DEFAULT_COLLECTION
         )
-    ) == FrozenOrderedSet(("src/test_c.py",))
+    ) == FrozenOrderedSet("src/test_c.py")
 
 
 def test_a_pattern_with_a_directory_matches_the_path() -> None:
@@ -195,13 +195,15 @@ def test_a_pattern_with_a_directory_matches_the_path() -> None:
         '[tool.pytest]\npython_files = ["unit/check_*.py"]\n'
     )
     assert isinstance(collection, CollectionSettings)
-    items = FrozenList(map(repo_path, ("tests/unit/check_a.py", "check_b.py")))
+    items = FrozenList.of(
+        map(repo_path, ("tests/unit/check_a.py", "check_b.py"))
+    )
     tree = file_tree(items)
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         path
         for path in ("tests/unit/check_a.py", "check_b.py")
         if collected_file(tracked_file(tree, path), collection=collection)
-    ) == FrozenOrderedSet(("tests/unit/check_a.py",))
+    ) == FrozenOrderedSet("tests/unit/check_a.py")
 
 
 def test_malformed_settings_refuse_collection() -> None:

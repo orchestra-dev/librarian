@@ -42,7 +42,7 @@ lazy from librarian.core.keys import Lock, Unlocked
 lazy from librarian.shell.manifests import Lockfile
 
 VENV: Final = ".venv"
-NO_EXTRA: Final = FrozenOrderedDict[str, str]((("extra", ""),))
+NO_EXTRA: Final = FrozenOrderedDict[str, str](("extra", ""))
 
 
 @final
@@ -85,9 +85,9 @@ class Providers:
     def environment(self) -> Environment:
         distributions = self.distributions.values()
         return Environment(
-            listing=FrozenList(self.listing()),
+            listing=FrozenList.of(self.listing()),
             modules=module_distributions(distributions),
-            plugins=FrozenOrderedSet(pytest_plugins(distributions)),
+            plugins=FrozenOrderedSet.of(pytest_plugins(distributions)),
         )
 
 
@@ -117,7 +117,7 @@ def _evaluate_marker(marker: str) -> bool:
 def applying(graph: LockGraph) -> LockGraph:
     return LockGraph(
         roots=graph.roots,
-        requires=FrozenList(filter(_applies, graph.requires)),
+        requires=FrozenList.of(filter(_applies, graph.requires)),
     )
 
 

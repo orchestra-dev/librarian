@@ -249,7 +249,7 @@ UNDER_SETUP: Final = (
     LOCAL,
 )
 SETUP_TESTED: Final = (*UNDER_SETUP, f"{OUTSIDE}::test_outside")
-TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
+TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict(
     (PYPROJECT, PYPROJECT_TEXT),
     (UV_LOCK, UV_LOCK_TEXT),
     (PACKAGE_INIT, ""),
@@ -264,7 +264,7 @@ TEXTS: Final[FrozenOrderedDict[str, str]] = FrozenOrderedDict((
     (SETUP_TESTS, SETUP_TESTS_TEXT),
     (SETUP_MODULE, SETUP_MODULE_TEXT),
     (OUTSIDE, "def test_outside():\n    assert True\n"),
-))
+)
 TESTED: Final = ("test_double", "test_box")
 DOUBLED: Final = Change(replaced="value * 2", replacement="value / 2")
 TRIPLED: Final = Change(replaced="value * 3", replacement="value / 3")
@@ -291,11 +291,11 @@ EDGES: Final = (
     _edge(f"{CONFTEST}::SEED", f"{CALC}::triple", kind=EdgeKind.CALL),
     _edge(f"{READY}::N_READY", f"{READY}::ready", kind=EdgeKind.CALL),
 )
-IMPORTS: Final = FrozenList((
+IMPORTS: Final = FrozenList(
     FileImport(owner=symbol(f"{TESTS}::<toplevel>"), target=CALC),
     FileImport(owner=symbol(f"{CALC}::<toplevel>"), target=READY),
     FileImport(owner=symbol(f"{CALC}::<toplevel>"), target=EFFECTS),
-))
+)
 
 
 def _fixture_uses(
@@ -308,10 +308,10 @@ def _fixture_uses(
         for path, text in texts.items()
         if path.endswith(".py")
     )
-    sites = FrozenList(map(fixture_sites, sources))
+    sites = FrozenList.of(map(fixture_sites, sources))
     return fixture_edges(
-        FrozenList(request for site in sites for request in site.requests),
-        fixtures=FrozenList(
+        FrozenList.of(request for site in sites for request in site.requests),
+        fixtures=FrozenList.of(
             fixture for site in sites for fixture in site.fixtures
         ),
         tree=tree,
@@ -322,17 +322,17 @@ def _snapshot(
     *edits: tuple[str, str],
     imports: OrderedSequence[FileImport] = IMPORTS,
 ) -> Snapshot:
-    texts = FrozenOrderedDict((*TEXTS.items(), *edits))
-    items = FrozenList(map(repo_path, texts))
+    texts = FrozenOrderedDict(*TEXTS.items(), *edits)
+    items = FrozenList.of(map(repo_path, texts))
     tree = file_tree(items)
-    found = FrozenList(
+    found = FrozenList.of(
         each
         for path, text in texts.items()
         if path.endswith(".py")
         for each in extract(repo_path(path), source=text.encode()).values()
     )
     configs = Configs.of(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (
                 repo_path(path),
                 toml_settings(entry(texts, path)),
@@ -340,38 +340,31 @@ def _snapshot(
             for path in (PYPROJECT, UV_LOCK)
         ),
         imports=FrozenOrderedDict((
-            (
-                repo_path(CALC),
-                FrozenOrderedDict((
-                    (
-                        ThirdParty(ecosystem=Ecosystem.PYTHON, name="yaml"),
-                        UsedBy(
-                            symbols=FrozenOrderedSet((
-                                symbol(f"{CALC}::double"),
-                            ))
-                        ),
-                    ),
-                )),
-            ),
+            repo_path(CALC),
+            FrozenOrderedDict((
+                ThirdParty(ecosystem=Ecosystem.PYTHON, name="yaml"),
+                UsedBy(symbols=FrozenOrderedSet(symbol(f"{CALC}::double"))),
+            )),
         )),
         environment=Environment(
-            listing=FrozenList(("site-packages",)),
+            listing=FrozenList("site-packages"),
             modules=FrozenOrderedDict((
-                ("yaml", FrozenOrderedSet((PackageName("pyyaml"),))),
+                "yaml",
+                FrozenOrderedSet(PackageName("pyyaml")),
             )),
-            plugins=FrozenOrderedSet((PackageName("hypothesis"),)),
+            plugins=FrozenOrderedSet(PackageName("hypothesis")),
         ),
     )
     graph = Graph.of(
         import_graph(imports, tree=tree),
         symbols=found,
-        edges=FrozenList((*EDGES, *_fixture_uses(texts, tree=tree))),
+        edges=FrozenList(*EDGES, *_fixture_uses(texts, tree=tree)),
         configs=configs,
     )
     return Snapshot(
         tree=tree,
         graph=graph,
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), written(text)) for path, text in texts.items()
         ),
         pins=PINS,
@@ -397,17 +390,19 @@ def _test(snapshot: Snapshot, name: str) -> Unit:
 
 
 def _test_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
-    wanted = FrozenOrderedDict((name, _test(snapshot, name)) for name in TESTED)
-    items_values = FrozenList(wanted.values())
+    wanted = FrozenOrderedDict.of_pairs(
+        (name, _test(snapshot, name)) for name in TESTED
+    )
+    items_values = FrozenList.of(wanted.values())
     found = unit_keys(items_values, snapshot=snapshot)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
 
 
 def _rekeyed(*edits: tuple[str, str]) -> OrderedSequence[str]:
     before, after = _test_keys(_snapshot()), _test_keys(_snapshot(*edits))
-    return FrozenList(
+    return FrozenList.of(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
@@ -421,8 +416,8 @@ def test_overlapping_test_closures_have_the_same_keys_together_and_alone() -> (
     None
 ):
     snapshot = _snapshot()
-    tests = FrozenList(_test(snapshot, name) for name in TESTED)
-    assert unit_keys(tests, snapshot=snapshot) == FrozenOrderedDict(
+    tests = FrozenList.of(_test(snapshot, name) for name in TESTED)
+    assert unit_keys(tests, snapshot=snapshot) == FrozenOrderedDict.of_pairs(
         pair
         for test in tests
         for pair in unit_keys((test,), snapshot=snapshot).items()
@@ -439,24 +434,24 @@ def test_parameter_cases_share_the_function_key() -> None:
     snapshot = _snapshot()
     unit = _test(snapshot, "test_double")
     assert isinstance(unit.subject, units.TestCase)
-    cases = FrozenList(
+    cases = FrozenList.of(
         replace(unit, subject=replace(unit.subject, case=case))
         for case in (None, "one", "two")
     )
     keys = unit_keys(cases, snapshot=snapshot)
-    assert FrozenOrderedSet(keys.values()) == FrozenOrderedSet((
-        entry(keys, unit),
-    ))
+    assert FrozenOrderedSet.of(keys.values()) == FrozenOrderedSet(
+        entry(keys, unit)
+    )
 
 
 def _broken(path_text: str) -> OrderedMapping[str, UnitKey]:
-    errors = FrozenOrderedSet((repo_path(path_text),))
+    errors = FrozenOrderedSet(repo_path(path_text))
     revised_snapshot = replace(_snapshot(), syntax_errors=errors)
     return _test_keys(revised_snapshot)
 
 
 def test_a_syntax_error_in_a_tests_closure_leaves_it_unparsed() -> None:
-    assert _broken(CALC) == FrozenOrderedDict(
+    assert _broken(CALC) == FrozenOrderedDict.of_pairs(
         (name, Unparsed(path=repo_path(CALC))) for name in TESTED
     )
 
@@ -466,7 +461,7 @@ def test_a_syntax_error_outside_every_closure_keeps_the_keys() -> None:
 
 
 def test_a_syntax_error_in_an_imported_module_leaves_it_unparsed() -> None:
-    assert _broken(READY) == FrozenOrderedDict(
+    assert _broken(READY) == FrozenOrderedDict.of_pairs(
         (name, Unparsed(path=repo_path(READY))) for name in TESTED
     )
 
@@ -507,9 +502,9 @@ def _imported(
     edits: Iterable[tuple[str, str]] = (),
 ) -> OrderedSequence[str]:
     before = _test_keys(_snapshot(*edits))
-    snapshot = _snapshot(*edits, imports=FrozenList((*IMPORTS, *added)))
+    snapshot = _snapshot(*edits, imports=FrozenList(*IMPORTS, *added))
     after = _test_keys(snapshot)
-    return FrozenList(
+    return FrozenList.of(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
@@ -555,7 +550,7 @@ def test_refreshed_keys_recheck_absent_imports_with_reused_definitions() -> (
 ):
     original = _snapshot()
     keys = _opened(original)
-    tests = FrozenList(_test(original, name) for name in TESTED)
+    tests = FrozenList.of(_test(original, name) for name in TESTED)
     before = keys.analysis.static_unit_keys(tests)
     shadowed = _snapshot(("pkg/calc/__init__.py", ""))
     branched = replace(keys, application=FakeApplication(snapshot=shadowed))
@@ -628,17 +623,17 @@ def _side_effect_keys(
 ) -> OrderedMapping[str, UnitKey]:
     path, _ = edited
     parsed_source = source_of(TESTS, source=source.encode())
-    items_imported_paths = FrozenList(imported_paths(parsed_source))
+    items_imported_paths = FrozenList.of(imported_paths(parsed_source))
     imports = import_rows(
         items_imported_paths,
         names=FrozenList(),
-        files=FrozenList((*TEXTS, path)),
+        files=FrozenList(*TEXTS, path),
         packages=NO_PACKAGES,
     )
     snapshot = _snapshot(
         (TESTS, source),
         edited,
-        imports=FrozenList((*IMPORTS, *imports.files)),
+        imports=FrozenList(*IMPORTS, *imports.files),
     )
     return _test_keys(snapshot)
 
@@ -647,7 +642,7 @@ def _affected_by_import(source: str) -> OrderedSequence[str]:
     path = "pkg/local_effects.py"
     before = _side_effect_keys(source, (path, "print('before')\n"))
     after = _side_effect_keys(source, (path, "raise ImportError\n"))
-    return FrozenList(
+    return FrozenList.of(
         name for name in TESTED if entry(before, name) != entry(after, name)
     )
 
@@ -799,7 +794,7 @@ def test_a_setting_pytest_does_not_read_rekeys_no_test() -> None:
 
 
 def _setup_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
-    wanted = FrozenOrderedDict(
+    wanted = FrozenOrderedDict.of_pairs(
         (
             name,
             Unit(
@@ -811,9 +806,9 @@ def _setup_keys(snapshot: Snapshot) -> OrderedMapping[str, UnitKey]:
         )
         for name in SETUP_TESTED
     )
-    items_values = FrozenList(wanted.values())
+    items_values = FrozenList.of(wanted.values())
     found = unit_keys(items_values, snapshot=snapshot)
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, entry(found, unit)) for name, unit in wanted.items()
     )
 
@@ -823,7 +818,7 @@ def _setup_rekeyed(path_text: str, old: str, new: str) -> OrderedSequence[str]:
     assert old in text
     before = _setup_keys(_snapshot())
     after = _setup_keys(_snapshot((path_text, text.replace(old, new))))
-    return FrozenList(
+    return FrozenList.of(
         name
         for name in SETUP_TESTED
         if entry(before, name) != entry(after, name)
@@ -869,7 +864,7 @@ def _setup_changed(
             *extra, (path_text, source.replace("return 42", "raise ValueError"))
         )
     )
-    return FrozenList(
+    return FrozenList.of(
         name
         for name in SETUP_TESTED
         if entry(before, name) != entry(after, name)
@@ -965,7 +960,7 @@ def _setup_added(path_text: str) -> OrderedSequence[str]:
     assert path_text not in TEXTS
     before = _setup_keys(_snapshot())
     after = _setup_keys(_snapshot((path_text, "")))
-    return FrozenList(
+    return FrozenList.of(
         name
         for name in SETUP_TESTED
         if entry(before, name) != entry(after, name)
@@ -981,10 +976,10 @@ def test_a_tests_reads_probe_the_setup_files_it_found_absent() -> None:
         ),
     )
     analysis = ReadAnalysis(snapshot)
-    plan = analysis.plan(FrozenOrderedSet((unit,)))
+    plan = analysis.plan(FrozenOrderedSet(unit))
     reads = entry(plan.found, unit)
     assert isinstance(reads, FrozenList)
-    probed = FrozenOrderedSet(
+    probed = FrozenOrderedSet.of(
         str(path)
         for read in reads
         if isinstance(read, Probe)
@@ -1094,7 +1089,9 @@ def test_what_a_conftest_reaches_has_every_test_under_it_as_candidate() -> None:
     triple = entry(snapshot.graph.by_id, symbol(f"{CALC}::triple"))
     new_keying = keying(Reach(snapshot))
     found = candidates(triple, keying=new_keying)
-    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
+    assert found == FrozenList.of(
+        _test(snapshot, name).subject for name in TESTED
+    )
 
 
 def test_importers_are_candidates_for_a_function_that_initializes_a_constant() -> (
@@ -1104,7 +1101,9 @@ def test_importers_are_candidates_for_a_function_that_initializes_a_constant() -
     ready = entry(snapshot.graph.by_id, symbol(f"{READY}::ready"))
     new_keying = keying(Reach(snapshot))
     found = candidates(ready, keying=new_keying)
-    assert found == FrozenList(_test(snapshot, name).subject for name in TESTED)
+    assert found == FrozenList.of(
+        _test(snapshot, name).subject for name in TESTED
+    )
 
 
 def test_a_mutant_keys_alike_over_unchanged_files() -> None:
@@ -1154,7 +1153,7 @@ def _configured_mutant(*edits: tuple[str, str]) -> MutantKeys:
         under=ROOT_KEY,
     )
     unit = _mutant(snapshot)
-    check = replace(unit.check, config=FrozenList((config,)))
+    check = replace(unit.check, config=FrozenList(config))
     configured = replace(unit, check=check)
     return _static_mutant(configured, snapshot=snapshot)
 
@@ -1165,9 +1164,9 @@ def test_mutation_settings_rekey_exact_kills_and_survivors() -> None:
     assert default.full != edited.full
     assert default.kills
     assert edited.kills
-    assert not FrozenOrderedSet(default.kills.values()) & FrozenOrderedSet(
-        edited.kills.values()
-    )
+    assert not FrozenOrderedSet.of(
+        default.kills.values()
+    ) & FrozenOrderedSet.of(edited.kills.values())
 
 
 def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
@@ -1180,20 +1179,18 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
         test_check = replace(
             PYTEST,
             rule=RuleGroup(
-                rules=FrozenList((
-                    RuleTool(id=RuleId("pytest")),
-                    RuleCode(symbol=tester),
-                ))
+                rules=FrozenList(
+                    RuleTool(id=RuleId("pytest")), RuleCode(symbol=tester)
+                )
             ),
         )
         unit = _mutant(snapshot)
         adapted = replace(
             unit.check,
             rule=RuleGroup(
-                rules=FrozenList((
-                    RuleTool(id=RuleId("mutmut")),
-                    RuleCode(symbol=mutator),
-                ))
+                rules=FrozenList(
+                    RuleTool(id=RuleId("mutmut")), RuleCode(symbol=mutator)
+                )
             ),
             reach=Composed(by=test_check),
         )
@@ -1210,9 +1207,9 @@ def test_mutator_and_test_adapter_edits_rekey_exact_kills_and_survivors() -> (
         assert before.full != after.full
         assert before.kills
         assert after.kills
-        assert not FrozenOrderedSet(before.kills.values()) & FrozenOrderedSet(
-            after.kills.values()
-        )
+        assert not FrozenOrderedSet.of(
+            before.kills.values()
+        ) & FrozenOrderedSet.of(after.kills.values())
 
 
 def _kept(
@@ -1221,11 +1218,11 @@ def _kept(
 ) -> Kept | None:
     before = _snapshot()
     noted = noting(
-        FrozenOrderedDict(((_tripled(before), fate(before)),)),
+        FrozenOrderedDict((_tripled(before), fate(before))),
         commit=Commit("c1"),
     )
     tripled = _tripled(_snapshot(*edits))
-    new_noted = FrozenOrderedDict[Key, Noted | None](noted.items())
+    new_noted = FrozenOrderedDict[Key, Noted | None].of_pairs(noted.items())
     return kept(
         tripled,
         noted=new_noted,
@@ -1267,12 +1264,10 @@ def _contradictory(
     before: Snapshot,
 ) -> OrderedMapping[Key, Observed]:
     killed = noting(
-        FrozenOrderedDict(((keys, _killed(before)),)), commit=Commit("c1")
+        FrozenOrderedDict((keys, _killed(before))), commit=Commit("c1")
     )
-    survived = noting(
-        FrozenOrderedDict(((keys, SURVIVED),)), commit=Commit("c2")
-    )
-    return FrozenOrderedDict((*killed.items(), *survived.items()))
+    survived = noting(FrozenOrderedDict((keys, SURVIVED)), commit=Commit("c2"))
+    return FrozenOrderedDict(*killed.items(), *survived.items())
 
 
 def test_a_matching_survivor_and_a_killing_witness_require_a_fresh_run() -> (
@@ -1280,7 +1275,7 @@ def test_a_matching_survivor_and_a_killing_witness_require_a_fresh_run() -> (
 ):
     before = _snapshot()
     keys = _tripled(before)
-    both = FrozenOrderedDict[Key, Noted | None](
+    both = FrozenOrderedDict[Key, Noted | None].of_pairs(
         _contradictory(keys, before=before).items()
     )
     assert kept(keys, noted=both) is None
@@ -1292,9 +1287,9 @@ def test_conflicting_killing_evidence_cannot_confirm_a_survivor() -> None:
     before = _snapshot()
     keys = _tripled(before)
     both = _contradictory(keys, before=before)
-    conflict = NonDeterministic(observed=FrozenList(both.values()))
+    conflict = NonDeterministic(observed=FrozenList.of(both.values()))
     for disputed in both:
-        reported = FrozenOrderedDict[Key, Noted | None](
+        reported = FrozenOrderedDict[Key, Noted | None].of_pairs(
             (key, conflict if key == disputed else observed)
             for key, observed in both.items()
         )
@@ -1318,10 +1313,9 @@ def _assert_rejected_kill(keys: Keys, *, killer: Key) -> None:
     )
     assert candidate.rejection is not None
     assert candidate.rejection.key == killer
-    assert FrozenOrderedSet(explained.rejected_tests()) == FrozenOrderedSet((
-        _test(keys.session, "test_box"),
-        _test(keys.session, "test_double"),
-    ))
+    assert FrozenOrderedSet.of(explained.rejected_tests()) == FrozenOrderedSet(
+        _test(keys.session, "test_box"), _test(keys.session, "test_double")
+    )
     assert candidate.kill is not None
     assert candidate.kill.outcome == Observed(
         outcome=Passed(), commit=Commit("c1")
@@ -1335,21 +1329,23 @@ def test_rejecting_an_input_invalidates_only_kills_that_needed_that_test() -> (
     keys = _opened(snapshot)
     mutation = _tripled(snapshot)
     unit = _triple_unit(snapshot)
-    repeated = FrozenOrderedDict(((unit, mutation),))
+    repeated = FrozenOrderedDict((unit, mutation))
     killed = _killed(snapshot)
     keys.observe_fates(
-        FrozenOrderedDict(((mutation, killed),)), commit=Commit("c1")
+        FrozenOrderedDict((mutation, killed)), commit=Commit("c1")
     )
     _ = _reject_test(keys, "test_box")
     assert entry(keys.kept(repeated), unit) == killed
     first = entry(keys.analysis.explain((unit,)), unit)
     assert first.mutation is not None
     assert first.mutation.kept == killed
-    assert FrozenList(first.rejected_tests()) == (_test(snapshot, "test_box"),)
+    assert FrozenList.of(first.rejected_tests()) == (
+        _test(snapshot, "test_box"),
+    )
     killer = _reject_test(keys, "test_double")
     assert _tripled(snapshot) == mutation
     _assert_rejected_kill(keys, killer=killer)
-    assert keys.kept(repeated) == FrozenOrderedDict(((unit, None),))
+    assert keys.kept(repeated) == FrozenOrderedDict((unit, None))
 
 
 def test_a_survivor_loses_reuse_if_any_candidate_had_an_undeclared_read() -> (
@@ -1359,9 +1355,9 @@ def test_a_survivor_loses_reuse_if_any_candidate_had_an_undeclared_read() -> (
     keys = _opened(snapshot)
     mutation = _tripled(snapshot)
     unit = _triple_unit(snapshot)
-    repeated = FrozenOrderedDict(((unit, mutation),))
+    repeated = FrozenOrderedDict((unit, mutation))
     keys.observe_fates(
-        FrozenOrderedDict(((mutation, SURVIVED),)), commit=Commit("c1")
+        FrozenOrderedDict((mutation, SURVIVED)), commit=Commit("c1")
     )
     assert entry(keys.kept(repeated), unit) == SURVIVED
     candidate = _reject_test(keys, "test_box")
@@ -1373,9 +1369,9 @@ def test_a_survivor_loses_reuse_if_any_candidate_had_an_undeclared_read() -> (
     rejected = entry(keys.analysis.explain((test,)), test)
     assert rejected.rejection is not None
     assert rejected.rejection.key == candidate
-    assert FrozenList(rejected.rejected_tests()) == (test,)
+    assert FrozenList.of(rejected.rejected_tests()) == (test,)
     assert rejected.outcome is None
-    assert keys.kept(repeated) == FrozenOrderedDict(((unit, None),))
+    assert keys.kept(repeated) == FrozenOrderedDict((unit, None))
 
 
 def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
@@ -1384,7 +1380,7 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
     initial = _snapshot()
     excluded = symbol(f"{TESTS}::test_box")
     declarations = replace(
-        initial.declarations, always=FrozenOrderedSet((excluded,))
+        initial.declarations, always=FrozenOrderedSet(excluded)
     )
     snapshot = replace(
         initial,
@@ -1393,13 +1389,13 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
     keys = _opened(snapshot)
     profile = RunnerProfile(
         recipe=repo_path(PYPROJECT),
-        inputs=FrozenOrderedDict(
+        inputs=FrozenOrderedDict.of_pairs(
             (effect, FixedInput()) for effect in InputEffect
         ),
     )
     check = replace(
         PYTEST,
-        invocation=Invocation(arguments=FrozenList(("pytest",))),
+        invocation=Invocation(arguments=FrozenList("pytest")),
         execution=profile,
     )
     base = _triple_unit(snapshot)
@@ -1407,7 +1403,7 @@ def test_one_always_run_candidate_cannot_make_an_unindexed_kill_reusable() -> (
         base.check,
         reach=Composed(by=check),
         execution=profile,
-        invocation=Invocation(arguments=FrozenList(("mutmut",))),
+        invocation=Invocation(arguments=FrozenList("mutmut")),
     )
     unit = replace(
         base,
@@ -1432,9 +1428,7 @@ def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> 
     unit = _triple_unit(snapshot)
     mutant = _tripled(snapshot)
     survivor = Commit("survived")
-    before.observe_fates(
-        FrozenOrderedDict(((mutant, SURVIVED),)), commit=survivor
-    )
+    before.observe_fates(FrozenOrderedDict((mutant, SURVIVED)), commit=survivor)
 
     [changed] = before.analysis.compare(after, units=(unit,))
     assert changed.key_change == ChangedKey()
@@ -1448,9 +1442,9 @@ def test_a_mutation_explanation_requires_all_candidate_keys_for_a_survivor() -> 
     assert changed.changes is not None
     edited = ReadFact(target=symbol(f"{TESTS}::test_box"), aspect=Aspect.BODY)
     assert edited in changed.changes.reads
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         changed.after.mutation.candidates
-    ) == FrozenOrderedSet(_test(after.session, name) for name in TESTED)
+    ) == FrozenOrderedSet.of(_test(after.session, name) for name in TESTED)
 
 
 def test_a_mutation_explanation_traces_a_kill_to_the_matching_test() -> None:
@@ -1462,7 +1456,7 @@ def test_a_mutation_explanation_traces_a_kill_to_the_matching_test() -> None:
     killer = _test(snapshot, "test_double")
     killed = Killed(by=killer)
     origin = Commit("killed")
-    before.observe_fates(FrozenOrderedDict(((mutant, killed),)), commit=origin)
+    before.observe_fates(FrozenOrderedDict((mutant, killed)), commit=origin)
     explained = entry(after.analysis.explain((unit,)), unit)
     assert explained.key == entry(
         after.analysis.static_unit_keys((unit,)), unit
@@ -1483,7 +1477,8 @@ def test_a_test_reach_on_a_file_comes_back_unsupported() -> None:
     subject = InFile(file=tracked_file(snapshot.tree, TESTS))
     unit = Unit(check=PYTEST, subject=subject)
     assert unit_keys((unit,), snapshot=snapshot) == FrozenOrderedDict((
-        (unit, Unsupported(reach=Recorded(), subject=subject)),
+        unit,
+        Unsupported(reach=Recorded(), subject=subject),
     ))
 
 
@@ -1505,10 +1500,10 @@ def test_map_names_the_killing_test_and_keeps_execution_limits() -> None:
     unit = _triple_unit(snapshot)
     mutant = _tripled(snapshot)
     before.observe_fates(
-        FrozenOrderedDict(((mutant, _killed(snapshot)),)), commit=Commit("kill")
+        FrozenOrderedDict((mutant, _killed(snapshot))), commit=Commit("kill")
     )
     after = replace(before, session=_snapshot((TESTS, BOX_EDITED)))
-    run = MapRun(base="before", units=FrozenList((unit,)))
+    run = MapRun(base="before", units=FrozenList(unit))
     [found] = verification_map(before, after, run=run).checks
     assert found.reason.startswith("Run check")
     assert "execution profile" in found.reason
@@ -1528,10 +1523,10 @@ def test_map_distinguishes_a_surviving_mutation_from_a_new_candidate_set() -> (
     before = _opened(snapshot)
     unit = _triple_unit(snapshot)
     before.observe_fates(
-        FrozenOrderedDict(((_tripled(snapshot), SURVIVED),)),
+        FrozenOrderedDict((_tripled(snapshot), SURVIVED)),
         commit=Commit("survived"),
     )
-    run = MapRun(base="before", units=FrozenList((unit,)))
+    run = MapRun(base="before", units=FrozenList(unit))
     [same] = verification_map(before, before, run=run).checks
     assert "survived" in same.reason
     assert same.origin == "survived"

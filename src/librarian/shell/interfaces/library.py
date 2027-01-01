@@ -119,7 +119,7 @@ lazy from librarian.shell.tracked_files import source_files
 
 
 def mutations(changes: Iterable[Change]) -> OrderedSequence[Mutation]:
-    return mutants.mutations(FrozenList(changes))
+    return mutants.mutations(FrozenList.of(changes))
 
 
 def _eligible[V](
@@ -127,7 +127,7 @@ def _eligible[V](
     *,
     blocked: OrderedMapping[Unit, AlwaysRuns],
 ) -> OrderedMapping[Unit, V | AlwaysRuns]:
-    return FrozenOrderedDict[Unit, V | AlwaysRuns](
+    return FrozenOrderedDict[Unit, V | AlwaysRuns].of_pairs(
         (unit, blocked.get(unit, key)) for unit, key in keyed.items()
     )
 
@@ -350,7 +350,7 @@ class VerificationPlans(ABC):
         part: keys.Part,
         enforced: Iterable[RunnerProfile] = (),
     ) -> verification.Plan:
-        profiles = FrozenOrderedSet(enforced)
+        profiles = FrozenOrderedSet.of(enforced)
         work = verification.targets(requests, part=part, enforced=profiles)
         keyed = self.reads.key(verification.required(work))
         resolved = verification.Resolution(
@@ -370,7 +370,7 @@ class VerificationPlans(ABC):
         *,
         purpose: verification.Purpose,
     ) -> OrderedMapping[str, FrozenList[verification.Decision]]:
-        wanted = FrozenOrderedSet(plan.keys())
+        wanted = FrozenOrderedSet.of(plan.keys())
         return verification.decisions(
             plan,
             purpose=purpose,
@@ -411,7 +411,7 @@ class VerificationPlans(ABC):
         rejected = self.application.outcomes.rejected_reads(
             key for keys in keyed.values() for key in keys.tests.values()
         )
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (unit, kept(keys, noted=noted, rejected=rejected))
             for unit, keys in keyed.items()
         )
@@ -507,7 +507,7 @@ class Keys(VerificationPlans):
                     synced=Synced(
                         index=None,
                         parser=None,
-                        files=FrozenOrderedDict(
+                        files=FrozenOrderedDict.of_pairs(
                             (SyncedFilePath(str(path)), entry.content)
                             for path, entry in snapshot.files.items()
                         ),
@@ -693,7 +693,7 @@ class CheckAnalysis:
     ) -> OrderedMapping[symbols.Symbol, FrozenList[TestCoverage]]:
         codebase = self.keys.codebase
         covering = codebase.covering_tests(targets, part=part)
-        paths = FrozenOrderedSet(
+        paths = FrozenOrderedSet.of(
             subject_path(test) for tests in covering.values() for test in tests
         )
 
@@ -701,7 +701,9 @@ class CheckAnalysis:
             shared = self.keys.application.graph.shared_of(path)
             return next(iter(shared), None)
 
-        recordings = FrozenOrderedDict((path, latest(path)) for path in paths)
+        recordings = FrozenOrderedDict.of_pairs(
+            (path, latest(path)) for path in paths
+        )
 
         def coverage(
             test: NamedTest | TestCase,
@@ -712,13 +714,15 @@ class CheckAnalysis:
                 test, symbol=symbol, recordings=recordings
             )
             return TestCoverage(
-                subject=test, evidence=FrozenOrderedSet(evidence)
+                subject=test, evidence=FrozenOrderedSet.of(evidence)
             )
 
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (
                 symbol,
-                FrozenList(coverage(test, symbol=symbol.id) for test in tests),
+                FrozenList.of(
+                    coverage(test, symbol=symbol.id) for test in tests
+                ),
             )
             for symbol, tests in covering.items()
         )
@@ -733,7 +737,7 @@ class CheckAnalysis:
             keyed,
             snapshot=self.keys.session,
             plan=self.keys.index_plan,
-            enforced=FrozenOrderedSet(enforced),
+            enforced=FrozenOrderedSet.of(enforced),
         )
 
     def static_unit_keys(
@@ -790,7 +794,7 @@ def _results(
 ) -> OrderedMapping[Unit, CheckExplanation]:
     if not plan.keyed.keys:
         return FrozenOrderedDict()
-    wanted = FrozenOrderedSet(plan.observation_keys())
+    wanted = FrozenOrderedSet.of(plan.observation_keys())
     noted = (
         session.outcomes(wanted)
         if wanted
@@ -812,13 +816,13 @@ def _comparison(
     units: Iterable[Unit | UnitPair],
     enforced: Iterable[RunnerProfile],
 ) -> _Comparison:
-    pairs = FrozenList(
+    pairs = FrozenList.of(
         unit
         if isinstance(unit, UnitPair)
         else UnitPair(before=unit, after=unit)
         for unit in units
     )
-    available = FrozenOrderedSet(enforced)
+    available = FrozenOrderedSet.of(enforced)
     left = explaining(
         (pair.before for pair in pairs if pair.before is not None),
         snapshot=before.session,
@@ -829,7 +833,7 @@ def _comparison(
     )
     before_explained = _results(before, left, enforced=available)
     after_explained = _results(after, right, enforced=available)
-    comparisons = FrozenList(
+    comparisons = FrozenList.of(
         _compared(
             before_explained.get(pair.before)
             if pair.before is not None
@@ -860,7 +864,7 @@ class PytestRunner:
         self,
         wanted: Iterable[keys.Key],
     ) -> OrderedMapping[keys.Key, Observed | None]:
-        return FrozenOrderedDict(
+        return FrozenOrderedDict.of_pairs(
             (key, verification.audited(note))
             for key, note in self.keys.outcomes(wanted).items()
         )
@@ -949,15 +953,17 @@ def verification_map(
     previous = before.session
     current = after.session
     changes = diff_symbols(previous.graph.by_id, new=current.graph.by_id)
-    paths = FrozenList(
+    paths = FrozenList.of(
         str(path)
         for path in sorted(
             previous.files.keys() | current.files.keys(), key=str
         )
         if previous.files.get(path) != current.files.get(path)
     )
-    mapped = FrozenOrderedSet(str(change.symbol_id.path) for change in changes)
-    checked = FrozenList(
+    mapped = FrozenOrderedSet.of(
+        str(change.symbol_id.path) for change in changes
+    )
+    checked = FrozenList.of(
         map_check(
             comparison.after,
             reusable=run.approved(comparison.after),
@@ -967,7 +973,7 @@ def verification_map(
         for comparison in comparisons
         if comparison.after is not None
     )
-    removed = FrozenList(
+    removed = FrozenList.of(
         removed_check(each.before)
         for each in comparisons
         if each.before is not None and each.after is None
@@ -976,14 +982,14 @@ def verification_map(
     inventory = (
         saved_inventory(
             after.application,
-            FrozenList(current.graph.symbols),
+            FrozenList.of(current.graph.symbols),
             name=run.inventory,
             expected=current,
         )
         if isinstance(after.application, Librarian)
         else NO_INVENTORY
     )
-    candidates = FrozenOrderedSet(
+    candidates = FrozenOrderedSet.of(
         test_candidates(
             current.graph.by_id,
             discovery=current.collection,
@@ -997,7 +1003,7 @@ def verification_map(
     input_review_relationships = review_relationships(
         graph,
         before=compared.before,
-        paired=FrozenOrderedDict(
+        paired=FrozenOrderedDict.of_pairs(
             (
                 each.before.unit,
                 each.after.unit if each.after is not None else None,
@@ -1018,18 +1024,18 @@ def verification_map(
         ),
         candidates=candidates,
         test_units=inventory.units,
-        limitations=FrozenList(
+        limitations=FrozenList.of(
             str(error)
             for error in (_index_limit(after), graph.declaration_error)
             if error is not None
         ),
-        unmapped=FrozenList(path for path in paths if path not in mapped),
-        relationships=FrozenList(input_review_relationships),
-        changed_files=FrozenList(map(MapFile, paths)),
+        unmapped=FrozenList.of(path for path in paths if path not in mapped),
+        relationships=FrozenList.of(input_review_relationships),
+        changed_files=FrozenList.of(map(MapFile, paths)),
         verification=FrozenList()
         if checked
-        else FrozenList(("The runner supplied no current checks.",)),
-        checks=FrozenList((*checked, *removed)),
-        files=FrozenList(current.files),
+        else FrozenList("The runner supplied no current checks."),
+        checks=FrozenList(*checked, *removed),
+        files=FrozenList.of(current.files),
         packages=current.graph.packages,
     )

@@ -39,7 +39,7 @@ def granted_writes(
     snapshot: ReadScope,
 ) -> OrderedSet[SymbolId]:
     tree, graph = snapshot.tree, snapshot.graph
-    return FrozenOrderedSet(
+    return FrozenOrderedSet.of(
         write.subject
         for held in granted
         for write in written(
@@ -56,7 +56,7 @@ def _using_files(
     callers: Callers,
 ) -> OrderedSet[RepoPath]:
     tree, graph = snapshot.tree, snapshot.graph
-    seeds = FrozenList(
+    seeds = FrozenList.of(
         subject
         for subject in writes
         if subject in graph.by_id and isinstance(tree.file(subject.path), File)
@@ -78,7 +78,7 @@ def _using_files(
     )
     walks = accumulate(repeat(None), advance, initial=initial)
     result = next(walk for walk in walks if not walk.frontier)
-    return FrozenOrderedSet(symbol.path for symbol in result.reached)
+    return FrozenOrderedSet.of(symbol.path for symbol in result.reached)
 
 
 def hold_tests(
@@ -89,7 +89,7 @@ def hold_tests(
     callers: Callers,
     collection: PytestDiscovery,
 ) -> FrozenList[RepoPath]:
-    current = FrozenOrderedDict(
+    current = FrozenOrderedDict.of_pairs(
         (each.test, each)
         for each in recorded
         if (digest := snapshot.files.get(each.test)) is not None
@@ -107,5 +107,5 @@ def hold_tests(
         if isinstance(node := snapshot.tree.file(path), File)
         and collection.includes(node)
     )
-    ordered = sorted(FrozenOrderedSet((*ran, *static)))
-    return FrozenList(ordered)
+    ordered = sorted(FrozenOrderedSet(*ran, *static))
+    return FrozenList.of(ordered)

@@ -64,7 +64,7 @@ class InProcessLaunch:
 
 
 def dependents(found: Librarian, symbol_id: SymbolId) -> OrderedSet[SymbolId]:
-    return FrozenOrderedSet(edge.src for edge in found.dependents(symbol_id))
+    return FrozenOrderedSet.of(edge.src for edge in found.dependents(symbol_id))
 
 
 def librarian_at(repo: Path) -> Librarian:

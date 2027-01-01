@@ -87,9 +87,9 @@ from librarian.core.tree import (
 )
 lazy from librarian.core.indexers import IndexPlan
 
-TSCONFIG_PATH: Final = RepoPath(parts=FrozenList((Segment(TSCONFIG),)))
-LOCKFILE: Final = RepoPath(parts=FrozenList((Segment(UV_LOCK),)))
-PYPROJECT_PATH: Final = RepoPath(parts=FrozenList((Segment(PYPROJECT),)))
+TSCONFIG_PATH: Final = RepoPath(parts=FrozenList(Segment(TSCONFIG)))
+LOCKFILE: Final = RepoPath(parts=FrozenList(Segment(UV_LOCK)))
+PYPROJECT_PATH: Final = RepoPath(parts=FrozenList(Segment(PYPROJECT)))
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
@@ -97,7 +97,7 @@ CURRENT: Final = "."
 COMMIT: Final = "#"
 DEFAULT_GROUP: Final = "dev"
 PRODUCTS_SECTION: Final = "tool.librarian-products"
-DEDICATED_INI: Final = FrozenOrderedSet(("pytest.ini", ".pytest.ini"))
+DEDICATED_INI: Final = FrozenOrderedSet("pytest.ini", ".pytest.ini")
 IGNORE: Final = "--ignore"
 IGNORE_GLOB: Final = "--ignore-glob"
 
@@ -275,9 +275,9 @@ def _workspace(
             return None
         case members:
             return Workspace(
-                members=FrozenList(members.get("members", ())),
-                exclude=FrozenList(members.get("exclude", ())),
-                provides=FrozenOrderedDict(provides),
+                members=FrozenList.of(members.get("members", ())),
+                exclude=FrozenList.of(members.get("exclude", ())),
+                provides=FrozenOrderedDict.of_pairs(provides),
             )
 
 
@@ -299,7 +299,7 @@ def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
         name=PackageName(name)
         if (name := package.get("name")) is not None
         else None,
-        requires=FrozenList(
+        requires=FrozenList.of(
             found
             for tables in (toml, *targets)
             for found in _cargo_requires(tables)
@@ -340,7 +340,7 @@ def _uv_tool(tools: PythonTools) -> UvTool:
 def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
     project = toml.get("project", Named())
     tool = _uv_tool(toml.get("tool", PythonTools()))
-    sources = FrozenOrderedDict(
+    sources = FrozenOrderedDict.of_pairs(
         (name, declared)
         for text, declared in tool.get("sources", EMPTY).items()
         if (name := _distribution(text)) is not None
@@ -350,7 +350,7 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
         *project.get("optional-dependencies", EMPTY).values(),
         *toml.get("dependency-groups", EMPTY).values(),
     )
-    names = FrozenList(
+    names = FrozenList.of(
         _distribution(text)
         for entries in listed
         for text in entries
@@ -364,7 +364,7 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
     return Manifest(
         path=path,
         name=_distribution(project.get("name")),
-        requires=FrozenList(
+        requires=FrozenList.of(
             found
             for name in names
             if name is not None
@@ -454,7 +454,7 @@ def _requires(
             package=package,
             extra=extra,
             needs=distribution_name(name),
-            extras=FrozenList(dependency.get("extra", ())),
+            extras=FrozenList.of(dependency.get("extra", ())),
             marker=dependency.get("marker"),
         )
         for dependency in dependencies
@@ -499,15 +499,15 @@ def _lock_graph(lock: UvLock) -> LockGraph:
     packages = lock.get("package", ())
     members = _members(lock.get("manifest", LockManifest()))
     return LockGraph(
-        roots=FrozenOrderedSet((
+        roots=FrozenOrderedSet(
             *map(distribution_name, members),
             *(
                 distribution_name(name)
                 for package in packages
                 if _root(package) and (name := package.get("name")) is not None
             ),
-        )),
-        requires=FrozenList(
+        ),
+        requires=FrozenList.of(
             each for package in packages for each in _package_requires(package)
         ),
     )
@@ -523,7 +523,9 @@ class Lockfile:
 def _lock_config(value: ConfigValue | None) -> Lockfile:
     parsed = validated(value, UvLock)
     lock = parsed.value if isinstance(parsed, Ok) else UvLock()
-    return Lockfile(sources=FrozenList(_locked(lock)), graph=_lock_graph(lock))
+    return Lockfile(
+        sources=FrozenList.of(_locked(lock)), graph=_lock_graph(lock)
+    )
 
 
 def read_lock(data: bytes | None) -> Lockfile:
@@ -561,19 +563,19 @@ def _subpaths(exports: Exports) -> FrozenOrderedDict[str, Exports]:
         ):
             return exports
         case _:
-            return FrozenOrderedDict(((CURRENT, exports),))
+            return FrozenOrderedDict((CURRENT, exports))
 
 
 def _entries(json: PackageJson) -> Entries:
     subpaths = _subpaths(json.get("exports"))
-    fallbacks = _targets(FrozenList((json.get("types"), json.get("main"))))
-    return FrozenOrderedDict((
+    fallbacks = _targets(FrozenList(json.get("types"), json.get("main")))
+    return FrozenOrderedDict(
         *(
-            (key, FrozenList(_targets(value)))
+            (key, FrozenList.of(_targets(value)))
             for key, value in subpaths.items()
         ),
-        (CURRENT, FrozenList((*_targets(subpaths.get(CURRENT)), *fallbacks))),
-    ))
+        (CURRENT, FrozenList(*_targets(subpaths.get(CURRENT)), *fallbacks)),
+    )
 
 
 def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
@@ -588,7 +590,7 @@ def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
         name=PackageName(name)
         if (name := json.get("name")) is not None
         else None,
-        requires=FrozenList(
+        requires=FrozenList.of(
             ByName(name=PackageName(name)) for table in tables for name in table
         ),
         workspace=_workspace(_npm_members(json)),
@@ -678,7 +680,7 @@ def _target(text: str) -> RepoPath | SymbolId | Misdeclared:
 
 
 def _valid[T](found: Iterable[T | Misdeclared]) -> Iterator[T] | Misdeclared:
-    listed = FrozenList(found)
+    listed = FrozenList.of(found)
     wrong = (each for each in listed if isinstance(each, Misdeclared))
     if error := next(wrong, None):
         return error
@@ -701,7 +703,7 @@ def _read(
             return found
         case _:
             pass
-    return symbol, FrozenOrderedSet(found)
+    return symbol, FrozenOrderedSet.of(found)
 
 
 def _declarations(tools: DeclaringTools) -> Declarations | Misdeclared:
@@ -728,9 +730,9 @@ def _declarations(tools: DeclaringTools) -> Declarations | Misdeclared:
         case _:
             pass
     return Declarations(
-        data=FrozenOrderedSet(data),
-        reads=FrozenOrderedDict(reads),
-        always=FrozenOrderedSet(always),
+        data=FrozenOrderedSet.of(data),
+        reads=FrozenOrderedDict.of_pairs(reads),
+        always=FrozenOrderedSet.of(always),
         products=_products(tools.get("librarian-products", EMPTY)),
     )
 
@@ -774,10 +776,10 @@ def _product(name: str, entry: ProductTable) -> Product | Misdeclared:
             name=ActionName(name),
             command=entry.command,
         ),
-        inputs=FrozenList(inputs),
+        inputs=FrozenList.of(inputs),
         artifact=artifact,
-        consumers=FrozenList(consumers),
-        verifies=FrozenList(verifies),
+        consumers=FrozenList.of(consumers),
+        verifies=FrozenList.of(verifies),
     )
 
 
@@ -789,7 +791,7 @@ def _products(value: TomlValue) -> FrozenList[Product] | Misdeclared:
             return (
                 replace(found, section=PRODUCTS_SECTION)
                 if isinstance(found, Misdeclared)
-                else FrozenList(found)
+                else FrozenList.of(found)
             )
         case Err(malformed):
             return Misdeclared(
@@ -815,23 +817,23 @@ def read_declarations(value: ConfigValue | None) -> Declarations | Misdeclared:
 def _words(found: Listed | None, *, default: Iterable[str]) -> FrozenList[str]:
     match found:
         case None:
-            return FrozenList(default)
+            return FrozenList.of(default)
         case str():
-            return FrozenList(split(found))
+            return FrozenList.of(split(found))
         case _:
-            return FrozenList(found)
+            return FrozenList.of(found)
 
 
 def _option(tokens: OrderedSequence[str], *, flag: str) -> FrozenList[str]:
     joined = f"{flag}="
-    return FrozenList((
+    return FrozenList(
         *(
             each.removeprefix(joined)
             for each in tokens
             if each.startswith(joined)
         ),
         *(value for each, value in pairwise(tokens) if each == flag),
-    ))
+    )
 
 
 def _glob(text: str) -> CollectionGlob:
@@ -887,7 +889,7 @@ def _collection(
         return Miscollected(
             reason="Declare pythonpath in pytest settings instead of overriding it in addopts"
         )
-    roots = FrozenList(
+    roots = FrozenList.of(
         location.root(text)
         for text in _words(tool.get("pythonpath"), default=())
     )
@@ -910,10 +912,10 @@ def _collection(
     )
     input_mapped_glob = map(_glob, _option(options, flag=IGNORE_GLOB))
     return CollectionSettings(
-        pythonpath=FrozenList(
+        pythonpath=FrozenList.of(
             each for each in roots if isinstance(each, RepoPath)
         ),
-        files=FrozenList(mapped_collection_glob),
+        files=FrozenList.of(mapped_collection_glob),
         classes=_words(
             tool.get("python_classes"),
             default=default.classes,
@@ -922,17 +924,17 @@ def _collection(
             tool.get("python_functions"),
             default=default.functions,
         ),
-        paths=FrozenList(mapped_glob),
+        paths=FrozenList.of(mapped_glob),
         skipped=_words(
             tool.get("norecursedirs"),
             default=default.skipped,
         ),
-        ignored=FrozenOrderedSet(
+        ignored=FrozenOrderedSet.of(
             found
             for each in map(normalized, _option(options, flag=IGNORE))
             if isinstance(found := parse_path(each), RepoPath)
         ),
-        ignored_globs=FrozenList(input_mapped_glob),
+        ignored_globs=FrozenList.of(input_mapped_glob),
     )
 
 
@@ -963,7 +965,7 @@ def read_collection(
             tools = collecting.get("tool", CollectingTools())
             if not (section := tools.get("pytest")):
                 return None
-            native = FrozenOrderedDict(
+            native = FrozenOrderedDict.of_pairs(
                 (key, setting)
                 for key, setting in section.items()
                 if key != "ini_options"
@@ -1005,7 +1007,7 @@ def _ini_collection(
     section = "tool:pytest" if path.name == "setup.cfg" else "pytest"
     options = sections.get(section)
     if options is not None:
-        entries_items = FrozenOrderedDict(options.items())
+        entries_items = FrozenOrderedDict.of_pairs(options.items())
         return _table(entries_items, location=location)
     if path.name == "setup.cfg" and "pytest" in sections:
         return Miscollected(reason=f"{path} requires [tool:pytest]")
@@ -1053,7 +1055,7 @@ class ConfigReads:
         tracked: Iterable[str],
     ) -> None:
         self._contents = contents
-        self.tracked: Final = FrozenOrderedSet(tracked)
+        self.tracked: Final = FrozenOrderedSet.of(tracked)
         self._bytes = FrozenOrderedDict[RepoPath, bytes | None]()
         self._value = cache(config_value)
         self._digest = cache(blob_id)
@@ -1069,7 +1071,7 @@ class ConfigReads:
         *,
         contents: SourceBatch | None = None,
     ) -> None:
-        missing = FrozenList(
+        missing = FrozenList.of(
             path
             for path in paths
             if path not in self._bytes
@@ -1078,9 +1080,9 @@ class ConfigReads:
         if not missing:
             return
         read = contents or self._contents
-        items = FrozenList(map(str, missing))
+        items = FrozenList.of(map(str, missing))
         found = read(items)
-        self._bytes |= FrozenOrderedDict(
+        self._bytes |= FrozenOrderedDict.of_pairs(
             (path, found.get(str(path))) for path in missing
         )
 
@@ -1094,7 +1096,7 @@ class ConfigReads:
             for name in self.tracked
             if PurePosixPath(name).name in PYTEST_CONFIGS
         )
-        paths = FrozenOrderedSet(
+        paths = FrozenOrderedSet.of(
             path
             for path in configs
             if isinstance(path, RepoPath) and classify(path).role.collectable
@@ -1103,13 +1105,13 @@ class ConfigReads:
         return _collection_settings(paths, reads=self)
 
     def plan(self, *, project: str) -> IndexPlan:
-        missing = FrozenOrderedSet(
+        missing = FrozenOrderedSet.of(
             str(path)
             for path in (TSCONFIG_PATH, LOCKFILE)
             if self.data(path) is None
         )
         plan = detected(
-            FrozenList(path for path in self.tracked if path not in missing),
+            FrozenList.of(path for path in self.tracked if path not in missing),
             project=project,
         )
         match self.collection:
@@ -1203,7 +1205,7 @@ def _local_settings(
     *,
     reads: ConfigReads,
 ) -> Iterator[CollectionSettings | Miscollected]:
-    for directory in FrozenOrderedSet(path.parent for path in paths):
+    for directory in FrozenOrderedSet.of(path.parent for path in paths):
         candidates = (
             _from_file(path, reads=reads)
             for name in PYTEST_CONFIGS
@@ -1224,13 +1226,13 @@ def _collection_settings(
     *,
     reads: ConfigReads,
 ) -> PytestDiscovery | Miscollected:
-    local = FrozenList(_local_settings(paths, reads=reads))
+    local = FrozenList.of(_local_settings(paths, reads=reads))
     if wrong := next(
         (each for each in local if isinstance(each, Miscollected)), None
     ):
         return wrong
     collection = PytestDiscovery(
-        settings=FrozenOrderedDict(
+        settings=FrozenOrderedDict.of_pairs(
             (each.root, each)
             for each in local
             if isinstance(each, CollectionSettings)
@@ -1251,23 +1253,23 @@ def collection_ignores(
     files: Iterable[File],
     reads: ConfigReads,
 ) -> PytestDiscovery:
-    conftests = FrozenList(
+    conftests = FrozenList.of(
         file.path
         for file in files
         if file.path.name in CONFTESTS and file.role.collectable
     )
     reads.load(conftests)
-    ignores = FrozenList(
+    ignores = FrozenList.of(
         collect_ignore(source, directory=path.parent)
         for path in conftests
         if (source := reads.data(path)) is not None
     )
     return replace(
         collection,
-        ignored=FrozenOrderedSet(
+        ignored=FrozenOrderedSet.of(
             found for values in ignores for found in values.paths
         ),
-        ignored_globs=FrozenList(
+        ignored_globs=FrozenList.of(
             found for values in ignores for found in values.patterns
         ),
     )

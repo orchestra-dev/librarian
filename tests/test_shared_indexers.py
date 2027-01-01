@@ -45,7 +45,7 @@ class CountingInstaller:
     def installs(self) -> FrozenList[str]:
         if not self.journal.exists():
             return FrozenList()
-        return FrozenList(self.journal.read_text(encoding="utf-8").split())
+        return FrozenList.of(self.journal.read_text(encoding="utf-8").split())
 
 
 @final
@@ -98,10 +98,9 @@ def test_two_repositories_with_the_same_pins_install_once(
     second = SharedInstalls(path=shared, install=installer)
     assert first.tool(SCIP_PYTHON) == second.tool(SCIP_PYTHON)
     assert second.tool(SCIP_TYPESCRIPT).exists()
-    assert installer.installs() == FrozenList((
-        str(SCIP_PYTHON),
-        str(SCIP_TYPESCRIPT),
-    ))
+    assert installer.installs() == FrozenList(
+        str(SCIP_PYTHON), str(SCIP_TYPESCRIPT)
+    )
 
 
 def test_an_install_is_kept_per_indexer_and_version(tmp_path: Path) -> None:
@@ -132,7 +131,7 @@ def test_an_interrupted_install_is_not_used_and_installs_again(
         .tool(SCIP_PYTHON)
         .exists()
     )
-    assert installer.installs() == FrozenList((str(SCIP_PYTHON),))
+    assert installer.installs() == FrozenList(str(SCIP_PYTHON))
 
 
 def test_a_lost_rename_uses_the_winners_install(tmp_path: Path) -> None:
@@ -147,8 +146,8 @@ def test_a_lost_rename_uses_the_winners_install(tmp_path: Path) -> None:
 
     tool = SharedInstalls(path=shared, install=racing).tool(SCIP_PYTHON)
     assert tool == loser.tool(SCIP_PYTHON)
-    assert FrozenList(path.name for path in target.parent.iterdir()) == (
-        FrozenList((PATCHED,))
+    assert FrozenList.of(path.name for path in target.parent.iterdir()) == (
+        FrozenList(PATCHED)
     )
 
 
@@ -159,11 +158,9 @@ def test_bumping_one_pin_installs_only_that_one(tmp_path: Path) -> None:
     _ = installs.tool(SCIP_TYPESCRIPT)
     _ = installs.tool(BUMPED)
     _ = installs.tool(SCIP_TYPESCRIPT)
-    assert installer.installs() == FrozenList((
-        str(SCIP_PYTHON),
-        str(SCIP_TYPESCRIPT),
-        str(BUMPED),
-    ))
+    assert installer.installs() == FrozenList(
+        str(SCIP_PYTHON), str(SCIP_TYPESCRIPT), str(BUMPED)
+    )
     versions = (tmp_path / "shared" / "scip-python").iterdir()
     assert sorted(path.name for path in versions) == sorted((
         PATCHED,
@@ -185,18 +182,18 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
             plan=IndexPlan(
                 project="app",
                 setup=FrozenList(),
-                commands=FrozenList((
-                    f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
-                )),
+                commands=FrozenList(
+                    f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}"
+                ),
                 environment=None,
                 tsconfig=None,
             ),
             output=root / ".git" / "librarian" / "index.scip",
         )
         kept = (root / ".git" / "librarian").iterdir()
-        assert outputs == FrozenList((b"",))
-        assert not FrozenList(kept)
-    assert installer.installs() == FrozenList((str(SCIP_TYPESCRIPT),))
+        assert outputs == FrozenList(b"")
+        assert not FrozenList.of(kept)
+    assert installer.installs() == FrozenList(str(SCIP_TYPESCRIPT))
     started = (tmp_path / "started").read_text(encoding="utf-8").splitlines()
     heads = (line.partition(" --output") for line in started)
     assert [head for head, _, _ in heads] == [
@@ -206,7 +203,7 @@ def test_repositories_run_the_shared_install_and_keep_no_indexer_files(
 
 def test_the_shared_installs_follow_the_user_cache(tmp_path: Path) -> None:
     assert indexer_cache(
-        FrozenOrderedDict[str, str]((("XDG_CACHE_HOME", str(tmp_path)),))
+        FrozenOrderedDict[str, str](("XDG_CACHE_HOME", str(tmp_path)))
     ) == (tmp_path / "librarian" / "indexers")
     assert indexer_cache(FrozenOrderedDict[str, str]()) == (
         Path.home() / ".cache" / "librarian" / "indexers"

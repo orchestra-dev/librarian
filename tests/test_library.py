@@ -116,19 +116,19 @@ AGENT: Final = Agent(name=AgentName("lint"))
 
 
 def _snapshot() -> Snapshot:
-    paths = parse_paths(FrozenList(path for path, _ in FILES))
+    paths = parse_paths(FrozenList.of(path for path, _ in FILES))
     assert not isinstance(paths, InvalidPath)
     tree = file_tree(paths)
     imports = import_graph(
-        FrozenList((
+        FrozenList(
             FileImport(owner=symbol("a.py::<toplevel>"), target="b.py"),
             FileImport(
                 owner=symbol("tests/test_a.py::<toplevel>"), target="a.py"
             ),
-        )),
+        ),
         tree=tree,
     )
-    digests = FrozenOrderedDict(
+    digests = FrozenOrderedDict.of_pairs(
         (repo_path(path), regular(digest)) for path, digest in FILES
     )
     return Snapshot(
@@ -152,12 +152,10 @@ def test_the_library_projects_the_session_without_running_a_check() -> None:
     graph = dependencies(keys, ())
     assert application.log.calls == calls
     assert graph.context == keys.session.pins
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (edge.consumer, edge.kind)
         for edge in graph.consumers(repo_path("b.py"))
-    ) == FrozenOrderedSet((
-        (symbol("a.py::<toplevel>"), DependencyKind.IMPORT),
-    ))
+    ) == FrozenOrderedSet((symbol("a.py::<toplevel>"), DependencyKind.IMPORT))
 
 
 def _keys() -> Keys:
@@ -166,7 +164,7 @@ def _keys() -> Keys:
 
 def _exactly(keys: Keys, *texts: str) -> Union:
     return Union(
-        parts=FrozenList(
+        parts=FrozenList.of(
             Exactly(file=tracked_file(keys.tree, text)) for text in texts
         )
     )
@@ -175,12 +173,12 @@ def _exactly(keys: Keys, *texts: str) -> Union:
 def _module(keys: Keys) -> Selection:
     seed = _exactly(keys, "a.py")
     return Union(
-        parts=FrozenList((
+        parts=FrozenList(
             seed,
             Closure(
                 step=Imports(of=seed, within=Under(directory=keys.tree.root))
             ),
-        ))
+        )
     )
 
 
@@ -192,18 +190,18 @@ def _reaching(keys: Keys) -> Selection:
         ),
         role=Role.TEST,
     )
-    return Union(parts=FrozenList((module, tests)))
+    return Union(parts=FrozenList(module, tests))
 
 
 def _body(selection: Selection) -> FrozenList[Read]:
-    return FrozenList((Read(selection=selection, aspect=Aspect.BODY),))
+    return FrozenList(Read(selection=selection, aspect=Aspect.BODY))
 
 
 def _read_key(keys: Keys, reads: Iterable[Read]) -> Key:
     claim = Claim(
         holder=AGENT,
         writes=FrozenList(),
-        reads=FrozenList(reads),
+        reads=FrozenList.of(reads),
         intent=Stated(text="check"),
     )
     return fingerprint(claim, snapshot=keys.session)
@@ -273,12 +271,12 @@ def test_a_bad_directory_name_comes_back_as_a_value() -> None:
     )
 
 
-OPENING: Final = FrozenList((
+OPENING: Final = FrozenList(
     call("build_index", IndexPolicy.BUILD_IF_NEEDED),
     call("refresh"),
     call("synced"),
     call("keys", None),
-))
+)
 
 
 def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
@@ -325,10 +323,10 @@ def _synced(digest: str) -> Synced:
     return Synced(
         index=None,
         parser=Digest("parser"),
-        files=FrozenOrderedDict((
+        files=FrozenOrderedDict(
             (SyncedFilePath("a.py"), Digest(digest)),
             (SyncedFilePath("b.py"), Digest("2b")),
-        )),
+        ),
     )
 
 
@@ -339,7 +337,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     refreshed = Keys(
         session=keys.session, synced=keys.synced, application=edited
     ).refreshed()
-    assert application.log.calls == FrozenList((
+    assert application.log.calls == FrozenList(
         *OPENING,
         call("build_index", IndexPolicy.BUILD_IF_NEEDED),
         call("refresh"),
@@ -348,10 +346,10 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
             "keys",
             Since(
                 session=keys.session,
-                changed=FrozenOrderedSet((repo_path("a.py"),)),
+                changed=FrozenOrderedSet(repo_path("a.py")),
             ),
         ),
-    ))
+    )
     assert isinstance(refreshed, Keys)
     assert refreshed.session == keys.session
     assert refreshed.application is edited
@@ -363,17 +361,16 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     keys = _opened(application)
     grown = replace(
         keys.synced,
-        files=FrozenOrderedDict((
-            *_synced("1a").files.items(),
-            (SyncedFilePath("c.py"), Digest("3c")),
-        )),
+        files=FrozenOrderedDict(
+            *_synced("1a").files.items(), (SyncedFilePath("c.py"), Digest("3c"))
+        ),
     )
     _ = Keys(
         session=keys.session,
         synced=keys.synced,
         application=replace(application, stored=grown),
     ).refreshed()
-    assert application.log.calls == FrozenList((*OPENING, *OPENING))
+    assert application.log.calls == FrozenList(*OPENING, *OPENING)
 
 
 SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
@@ -381,7 +378,7 @@ SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
 
 def _defined() -> Snapshot:
     snapshot = _snapshot()
-    found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
+    found = FrozenList.of(extract(repo_path("a.py"), source=SOURCE).values())
     graph = replace(
         snapshot.graph,
         defines=((repo_path("a.py"), symbol) for symbol in found) ^ related(),
@@ -397,25 +394,23 @@ def _subjects(snapshot: Snapshot, file: File) -> FrozenList[Symbol]:
 
 def test_the_symbols_in_a_file_include_its_module_body() -> None:
     snapshot = _defined()
-    assert FrozenList(
+    assert FrozenList.of(
         str(found.id)
         for found in _subjects(snapshot, tracked_file(snapshot.tree, "a.py"))
-    ) == FrozenList(("a.py::f", "a.py::<toplevel>"))
+    ) == FrozenList("a.py::f", "a.py::<toplevel>")
 
 
 def test_a_file_without_symbols_is_one_whole_file_subject() -> None:
     snapshot = _defined()
     assert snapshot.symbols_in(
         tracked_file(snapshot.tree, "b.py")
-    ) == FrozenList((
-        symbols.File(path=repo_path("b.py"), content=Digest("2b")),
-    ))
+    ) == FrozenList(symbols.File(path=repo_path("b.py"), content=Digest("2b")))
 
 
 def test_the_owner_of_a_line_is_the_innermost_subject_holding_it() -> None:
     snapshot = _defined()
     file = tracked_file(snapshot.tree, "a.py")
-    subjects = FrozenOrderedDict(
+    subjects = FrozenOrderedDict.of_pairs(
         (found.id, found) for found in _subjects(snapshot, file)
     )
     assert snapshot.owner(file, line=5) == entry(subjects, symbol("a.py::f"))
@@ -433,19 +428,19 @@ def test_a_file_the_session_has_no_content_for_is_untracked() -> None:
 
 
 def _configured(ignored: str) -> Keys:
-    texts = FrozenOrderedDict((
+    texts = FrozenOrderedDict(
         (
             "pyproject.toml",
             f'[tool.ruff.lint.per-file-ignores]\n"a.py" = ["{ignored}"]\n',
         ),
         ("uv.lock", '[[package]]\nname = "b"\nversion = "1"\n'),
-    ))
-    items = FrozenList(map(repo_path, (*texts, "a.py", "b.py")))
+    )
+    items = FrozenList.of(map(repo_path, (*texts, "a.py", "b.py")))
     tree = file_tree(items)
     snapshot = _defined()
     imports = import_graph(FrozenList(), tree=tree)
     configs = Configs.of(
-        FrozenOrderedDict(
+        FrozenOrderedDict.of_pairs(
             (
                 repo_path(path),
                 toml_settings(text),
@@ -455,14 +450,14 @@ def _configured(ignored: str) -> Keys:
     )
     graph = Graph.of(
         imports,
-        symbols=FrozenList(snapshot.graph.symbols),
+        symbols=FrozenList.of(snapshot.graph.symbols),
         edges=FrozenList(),
         configs=configs,
     )
-    digests = FrozenOrderedDict((
+    digests = FrozenOrderedDict(
         *snapshot.files.items(),
         *((repo_path(path), regular(text)) for path, text in texts.items()),
-    ))
+    )
     return _opened(
         FakeApplication(
             snapshot=Snapshot(tree=tree, graph=graph, files=digests, pins=PINS)
@@ -482,7 +477,7 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
     pyproject = Exactly(file=tracked_file(keys.tree, "pyproject.toml"))
     ruff = Settings(of=pyproject, under=ruff_path)
     ignores = Settings(of=pyproject, under=ignores_path)
-    return FrozenOrderedDict((
+    return FrozenOrderedDict(
         ("body", Read(selection=own, aspect=Aspect.BODY)),
         (
             "signatures",
@@ -502,11 +497,11 @@ def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
             ),
         ),
         ("locked", Read(selection=Locked(of=own), aspect=Aspect.BODY)),
-    ))
+    )
 
 
 def _claim_keys(keys: Keys) -> OrderedMapping[str, Key]:
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (name, _read_key(keys, (read,)))
         for name, read in _claim_reads(keys).items()
     )
@@ -515,21 +510,19 @@ def _claim_keys(keys: Keys) -> OrderedMapping[str, Key]:
 def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
     before = _claim_keys(_configured("F401"))
     after = _claim_keys(_configured("E501"))
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         name for name, was in before.items() if after.get(name) != was
-    ) == FrozenOrderedSet(("settings", "by path"))
+    ) == FrozenOrderedSet("settings", "by path")
 
 
 def test_outcomes_include_every_requested_key() -> None:
     keys = _keys()
     passed = Observed(outcome=Passed(), commit=Commit("c1"))
     first, second, missing = Key("5e" * 32), Key("6f" * 32), Key("ca" * 32)
-    keys.observe_all(FrozenOrderedDict(((first, passed), (second, passed))))
-    assert keys.outcomes((second, missing, first)) == FrozenOrderedDict((
-        (second, passed),
-        (missing, None),
-        (first, passed),
-    ))
+    keys.observe_all(FrozenOrderedDict((first, passed), (second, passed)))
+    assert keys.outcomes((second, missing, first)) == FrozenOrderedDict(
+        (second, passed), (missing, None), (first, passed)
+    )
 
 
 def _lint(keys: Keys) -> Unit:
@@ -553,14 +546,14 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
     path = repo_path("a.py")
     edited = replace(
         snapshot,
-        files=snapshot.files | FrozenOrderedDict(((path, regular("ac")),)),
+        files=snapshot.files | FrozenOrderedDict((path, regular("ac"))),
     )
     after = _opened(replace(application, snapshot=edited))
     unit = _lint(before)
     key = entry(before.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     noted = Observed(outcome=Passed(), commit=Commit("original"))
-    before.observe_all(FrozenOrderedDict(((key, noted),)))
+    before.observe_all(FrozenOrderedDict((key, noted)))
 
     [restored] = after.analysis.compare(before, units=(unit,))
     assert restored.before is not None
@@ -568,7 +561,7 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
     assert restored.before.outcome is None
     assert restored.after.outcome == noted
     assert restored.after.key == key
-    assert application.log.calls == FrozenList((*OPENING, *OPENING))
+    assert application.log.calls == FrozenList(*OPENING, *OPENING)
 
 
 def test_observations_are_independent_of_the_key_comparison() -> None:
@@ -583,16 +576,16 @@ def test_observations_are_independent_of_the_key_comparison() -> None:
         rest=FrozenList(),
     )
     original = Observed(outcome=failed, commit=Commit("failed"))
-    keys.observe_all(FrozenOrderedDict(((key, original),)))
+    keys.observe_all(FrozenOrderedDict((key, original)))
     assert entry(keys.analysis.explain((unit,)), unit).outcome == original
 
     passed = Observed(outcome=Passed(), commit=Commit("passed"))
-    keys.observe_all(FrozenOrderedDict(((key, passed),)))
+    keys.observe_all(FrozenOrderedDict((key, passed)))
     [same] = keys.analysis.compare(keys, units=(unit,))
     assert same.key_change == UnchangedKey()
     assert same.after is not None
     assert same.after.outcome == NonDeterministic(
-        observed=FrozenList((original, passed))
+        observed=FrozenList(original, passed)
     )
 
 
@@ -619,15 +612,15 @@ def test_a_kill_observed_through_keys_is_kept_by_its_mutant() -> None:
     )
     mutant = MutantKeys(
         full=Key("5e" * 32),
-        kills=FrozenOrderedDict(((killer, Key("6f" * 32)),)),
-        tests=FrozenOrderedDict(((killer, Key("7a" * 32)),)),
+        kills=FrozenOrderedDict((killer, Key("6f" * 32))),
+        tests=FrozenOrderedDict((killer, Key("7a" * 32))),
     )
-    kept = FrozenOrderedDict(((killer, mutant),))
-    assert keys.kept(kept) == FrozenOrderedDict(((killer, None),))
+    kept = FrozenOrderedDict((killer, mutant))
+    assert keys.kept(kept) == FrozenOrderedDict((killer, None))
     keys.observe_fates(
-        FrozenOrderedDict(((mutant, Killed(by=killer)),)), commit=Commit("c1")
+        FrozenOrderedDict((mutant, Killed(by=killer))), commit=Commit("c1")
     )
-    assert keys.kept(kept) == FrozenOrderedDict(((killer, Killed(by=killer)),))
+    assert keys.kept(kept) == FrozenOrderedDict((killer, Killed(by=killer)))
 
 
 DOUBLED: Final = Change(replaced="value * 2", replacement="value / 2")
@@ -654,15 +647,15 @@ def test_map_keeps_a_matching_pass_ineligible_without_runner_confirmation() -> (
     key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
-    keys.observe_all(FrozenOrderedDict(((key, recorded),)))
+    keys.observe_all(FrozenOrderedDict((key, recorded)))
 
     found = verification_map(
         keys,
         keys,
         run=MapRun(
             base="baseline",
-            units=FrozenList((unit,)),
-            reusable=FrozenOrderedDict(((key, recorded),)),
+            units=FrozenList(unit),
+            reusable=FrozenOrderedDict((key, recorded)),
         ),
     )
 
@@ -683,11 +676,11 @@ def test_review_retains_the_result_and_inputs_of_a_removed_check() -> None:
     key = entry(keys.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
     recorded = Observed(outcome=Passed(), commit=Commit("baseline"))
-    keys.observe_all(FrozenOrderedDict(((key, recorded),)))
+    keys.observe_all(FrozenOrderedDict((key, recorded)))
     run = MapRun(
         base="baseline",
-        units=FrozenList((UnitPair(before=unit, after=None),)),
-        reusable=FrozenOrderedDict(((key, recorded),)),
+        units=FrozenList(UnitPair(before=unit, after=None)),
+        reusable=FrozenOrderedDict((key, recorded)),
     )
     found = verification_map(keys, keys, run=run)
     [check] = found.checks
@@ -713,15 +706,15 @@ def test_review_connects_a_lost_input_to_the_paired_check() -> None:
     )
     run = MapRun(
         base="original",
-        units=FrozenList((UnitPair(before=before, after=after),)),
+        units=FrozenList(UnitPair(before=before, after=after)),
     )
     found = verification_map(keys, keys, run=run)
     [check] = found.checks
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         (edge.input, edge.kind)
         for edge in found.relationships
         if edge.consumer == check.id
-    ) == FrozenOrderedSet((("b.py", "read"), ("a.py", "previous_read")))
+    ) == FrozenOrderedSet(("b.py", "read"), ("a.py", "previous_read"))
 
 
 def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
@@ -734,7 +727,7 @@ def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
         keys,
         run=MapRun(
             base="original",
-            units=FrozenList((UnitPair(before=unit, after=after),)),
+            units=FrozenList(UnitPair(before=unit, after=after)),
         ),
     )
     [check] = found.checks
@@ -752,7 +745,7 @@ def test_review_reports_a_missing_index_even_without_a_runner_profile() -> None:
     found = verification_map(
         keys,
         keys,
-        run=MapRun(base="original", units=FrozenList((_lint(keys),))),
+        run=MapRun(base="original", units=FrozenList(_lint(keys))),
     )
     missing = "no index is built for this checkout"
     assert any(missing in reason for reason in found.limitations)
@@ -767,15 +760,15 @@ def test_codebase_queries_share_the_pinned_files_and_transitive_imports() -> (
     tests = Part(path=repo_path("tests"))
     [test] = code.files_in(tests)
     assert test.path == repo_path("tests/test_a.py")
-    assert FrozenList(code.tests_in(test)) == (
+    assert FrozenList.of(code.tests_in(test)) == (
         units.NamedTest(file=test, name=""),
     )
-    assert FrozenOrderedSet(
+    assert FrozenOrderedSet.of(
         str(each.path) for each in code.dependencies_of(test)
-    ) == FrozenOrderedSet(("a.py", "b.py"))
+    ) == FrozenOrderedSet("a.py", "b.py")
     assert entry(
         code.consumers((test,)), repo_path("b.py")
-    ) == FrozenOrderedSet((test,))
+    ) == FrozenOrderedSet(test)
     assert code.symbol("a", qualname="bad..name") is None
     defined = _opened(FakeApplication(snapshot=_defined())).codebase
     found = defined.symbol("a", qualname="f")
@@ -794,8 +787,8 @@ def _tested_snapshot() -> Snapshot:
     )
     graph = Graph.of(
         snapshot.graph.files,
-        symbols=FrozenList((target, *definitions.values())),
-        edges=FrozenList(
+        symbols=FrozenList(target, *definitions.values()),
+        edges=FrozenList.of(
             Edge(
                 src=symbol(f"{test}::{name}"),
                 dst=target.id,
@@ -823,7 +816,7 @@ def _recorded_tests(snapshot: Snapshot) -> FakeApplication:
         cases=ran_case(f"{test}::test_b", ran=(target.id,)),
     )
     return FakeApplication(
-        snapshot=snapshot, recordings=FrozenOrderedDict(((path, recording),))
+        snapshot=snapshot, recordings=FrozenOrderedDict((path, recording))
     )
 
 
@@ -838,10 +831,10 @@ def test_coverage_distinguishes_calls_from_a_current_case_recording() -> None:
     tests = keys.codebase.tests_in(tracked_file(keys.tree, test))
     coverage = keys.analysis.test_coverage((target, target), part=part)
     hits = entry(coverage, target)
-    assert FrozenList(hit.subject for hit in hits) == FrozenList(tests)
-    assert FrozenList(hit.evidence for hit in hits) == (
-        FrozenOrderedSet((CoverageEvidence.DIRECT_CALL,)),
-        FrozenOrderedSet((CoverageEvidence.RECORDED,)),
+    assert FrozenList.of(hit.subject for hit in hits) == FrozenList.of(tests)
+    assert FrozenList.of(hit.evidence for hit in hits) == (
+        FrozenOrderedSet(CoverageEvidence.DIRECT_CALL),
+        FrozenOrderedSet(CoverageEvidence.RECORDED),
     )
     assert app.log.calls.count(call("recording", path)) == 1
     outside = keys.analysis.test_coverage(
@@ -859,7 +852,7 @@ def test_an_edit_to_the_test_file_invalidates_its_recording() -> None:
     part = Part(path=repo_path("tests"))
     edited = replace(
         snapshot,
-        files=snapshot.files | FrozenOrderedDict(((path, regular("changed")),)),
+        files=snapshot.files | FrozenOrderedDict((path, regular("changed"))),
     )
     fresh = _opened(replace(app, snapshot=edited))
     assert keys.codebase.changed(fresh.codebase, paths=(path,))

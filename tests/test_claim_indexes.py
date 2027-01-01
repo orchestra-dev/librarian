@@ -28,11 +28,11 @@ def _section(data: bytes, start: int, stop: int) -> bytes:
 
 def _project(root: Path) -> BuildSources:
     initial = projections.sources(root)
-    manifest = FrozenOrderedDict[str, bytes]((("Cargo.toml", b"workspace"),))
+    manifest = FrozenOrderedDict[str, bytes](("Cargo.toml", b"workspace"))
     sources = (
         initial.sources
         | manifest
-        | FrozenOrderedDict((("main.rs", b"fn main() {}"),))
+        | FrozenOrderedDict(("main.rs", b"fn main() {}"))
     )
     for name, data in sources.items():
         _ = (root / name).write_bytes(data)
@@ -40,12 +40,12 @@ def _project(root: Path) -> BuildSources:
         initial,
         sources=sources,
         settings=initial.settings | manifest,
-        tracked=initial.tracked | FrozenOrderedSet(sources),
+        tracked=initial.tracked | FrozenOrderedSet.of(sources),
     )
 
 
 def _view(runtime: NodeRuntime, taken: BuildSources) -> ProjectedIndex:
-    plan = detected(FrozenList(taken.tracked), project="mixed")
+    plan = detected(FrozenList.of(taken.tracked), project="mixed")
     inputs = claim_inputs(runtime.root, taken=taken, plan=plan)
     assert inputs is not None
     available = ((command, runtime) for command in inputs.selection)
@@ -56,11 +56,11 @@ def _view(runtime: NodeRuntime, taken: BuildSources) -> ProjectedIndex:
 
 def _proofs(view: ProjectedIndex) -> OrderedMapping[str, Digest]:
     controls = Controls(files=FrozenOrderedDict())
-    return FrozenOrderedDict(
+    return FrozenOrderedDict.of_pairs(
         (command, projection.complete_digest(invocation))
         for command, projection in view.commands.items()
         for invocation in (
-            projection.digest(FrozenList((command,)), configuration=controls),
+            projection.digest(FrozenList(command), configuration=controls),
         )
     )
 
@@ -71,7 +71,7 @@ def _product(
     python: bytes = PYTHON,
 ) -> IndexPublication:
     commands = detected(
-        FrozenList(view.inputs.captured.tracked), project="mixed"
+        FrozenList.of(view.inputs.captured.tracked), project="mixed"
     ).commands
     return product_of(commands, python=python)
 
@@ -98,7 +98,7 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
     rust = b"pub fn main() {}"
     _ = (runtime.root / "main.rs").write_bytes(rust)
     edited = replace(
-        taken, sources=taken.sources | FrozenOrderedDict((("main.rs", rust),))
+        taken, sources=taken.sources | FrozenOrderedDict(("main.rs", rust))
     )
     current = _proofs(_view(runtime, edited))
     assert current == _proofs(first)
@@ -108,14 +108,14 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
         reads.add("read", start, stop)
         return product.data[start:stop]
 
-    kept = FrozenOrderedDict(
+    kept = FrozenOrderedDict.of_pairs(
         proofs.matching(GENERATION, read=read, inputs=current)
     )
     assert reads.calls == (
         call("read", 0, len(PYTHON)),
         call("read", len(PYTHON), len(PYTHON) + len(SCRIPT)),
     )
-    assert FrozenList(kept.values()) == (PYTHON, SCRIPT)
+    assert FrozenList.of(kept.values()) == (PYTHON, SCRIPT)
 
 
 def test_command_proofs_bind_the_generation_command_and_output(
@@ -140,20 +140,20 @@ def test_command_proofs_bind_the_generation_command_and_output(
         reads.add("read", start, stop)
         return replaced[start:stop]
 
-    assert not FrozenList(proofs.matching(other, read=read, inputs=current))
+    assert not FrozenList.of(proofs.matching(other, read=read, inputs=current))
     (python, one), (typescript, two) = current.items()
-    swapped = FrozenOrderedDict(((python, two), (typescript, one)))
-    assert not FrozenList(
+    swapped = FrozenOrderedDict((python, two), (typescript, one))
+    assert not FrozenList.of(
         proofs.matching(GENERATION, read=read, inputs=swapped)
     )
     assert not reads.calls
     found = proofs.matching(GENERATION, read=read, inputs=current)
-    assert FrozenList(data for _, data in found) == (SCRIPT,)
+    assert FrozenList.of(data for _, data in found) == (SCRIPT,)
 
     def unreadable(_start: int, _stop: int) -> None:
         return None
 
-    assert not FrozenList(
+    assert not FrozenList.of(
         proofs.matching(GENERATION, read=unreadable, inputs=current)
     )
 
@@ -169,7 +169,7 @@ def test_script_edit_invalidates_its_analyzer_and_common_inputs_invalidate_both(
     _ = (runtime.root / "app.ts").write_bytes(b"changed")
     edited = replace(
         taken,
-        sources=taken.sources | FrozenOrderedDict((("app.ts", b"changed"),)),
+        sources=taken.sources | FrozenOrderedDict(("app.ts", b"changed")),
     )
     current = _proofs(_view(runtime, edited))
     assert original.get(python) == current.get(python)
@@ -200,9 +200,9 @@ def test_missing_duplicate_and_unexpected_documents_cannot_supply_a_command(
         found = proofs.matching(
             GENERATION, read=partial(_section, product.data), inputs=inputs
         )
-        assert FrozenList(kept for _, kept in found) == (SCRIPT,)
+        assert FrozenList.of(kept for _, kept in found) == (SCRIPT,)
     diagnosed = replace(
-        product.meta, syntax_errors=FrozenList((repo_path("app.ts"),))
+        product.meta, syntax_errors=FrozenList(repo_path("app.ts"))
     )
     invalid = replace(product, meta=diagnosed)
     assert (
@@ -222,16 +222,16 @@ def test_mixed_projection_requires_consistent_manifests_and_a_known_plan(
     runtime = projections.fixture_runtime(tmp_path)
     root = runtime.root
     taken = _project(root)
-    plan = detected(FrozenList(taken.tracked), project="mixed")
+    plan = detected(FrozenList.of(taken.tracked), project="mixed")
     view = _view(runtime, taken)
     assert view.inputs.captured.settings.get("Cargo.toml") == b"workspace"
-    conflict = FrozenOrderedDict[str, bytes]((("Cargo.toml", b"conflict"),))
+    conflict = FrozenOrderedDict[str, bytes](("Cargo.toml", b"conflict"))
     for broken in (
         replace(taken, settings=taken.settings | conflict),
         replace(taken, sources=taken.sources | conflict),
     ):
         assert claim_inputs(root, plan=plan, taken=broken) is None
-    reversed_commands = FrozenList(reversed(plan.commands))
+    reversed_commands = FrozenList.of(reversed(plan.commands))
     given = replace(plan, commands=reversed_commands)
     assert claim_inputs(root, plan=given, taken=taken) is None
     (root / "unknown.py").touch()

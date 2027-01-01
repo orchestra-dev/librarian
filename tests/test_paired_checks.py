@@ -41,7 +41,7 @@ from tools.measure.paired_workload import (
 
 def test_predeclared_edits_have_balanced_order() -> None:
     assert len(EDITS) == 6
-    assert len(FrozenOrderedSet(edit.path for edit in EDITS)) == 6
+    assert len(FrozenOrderedSet.of(edit.path for edit in EDITS)) == 6
     assert sum(edit.order is Order.BASELINE_FIRST for edit in EDITS) == 3
 
 
@@ -100,7 +100,7 @@ def test_comparison_keeps_both_exit_statuses(
     tmp_path: Path,
 ) -> None:
     checkout = Checkout(commit="commit", tree="tree", index="index")
-    coverage = Coverage(executions=FrozenList(("execution",)))
+    coverage = Coverage(executions=FrozenList("execution"))
     baseline_receipt = Receipt(
         run="first", checkout=checkout, coverage=coverage
     )
@@ -132,11 +132,11 @@ def test_comparison_keeps_both_exit_statuses(
 
 @pytest.mark.parametrize(
     ("differences", "probability", "decision"),
-    FrozenList((
+    FrozenList(
         ((1.0,) * 7 + (-1.0,), 9 / 256, "pass"),
         ((1.0,) * 7 + (-8.0,), 9 / 256, "block"),
         ((1.0,) * 6 + (-1.0, 0.0), 37 / 256, "block"),
-    )),
+    ),
 )
 def test_small_edit_release_requires_significance_and_total_saving(
     differences: OrderedSequence[float],
@@ -157,7 +157,7 @@ def test_equal_coverage_cannot_validate_a_stale_receipt() -> None:
     stale = Receipt(
         run="current",
         checkout=Checkout(commit="before", tree="edited", index="edited"),
-        coverage=Coverage(executions=FrozenList(("execution",))),
+        coverage=Coverage(executions=FrozenList("execution")),
     )
     assert (
         receipt_issue(stale, checkout=checkout, run_name="current", status=0)
@@ -230,7 +230,7 @@ def test_verify_must_confirm_the_specific_receipt_run(tmp_path: Path) -> None:
     proof = Receipt(
         run="current",
         checkout=checkout,
-        coverage=Coverage(executions=FrozenList(("execution",))),
+        coverage=Coverage(executions=FrozenList("execution")),
     )
     notes = tmp_path / "verify.stderr"
     _ = notes.write_text(
@@ -282,12 +282,12 @@ def test_verified_receipts_compare_logical_coverage_across_runner_pins(
     first = Receipt(
         run="first",
         checkout=checkout,
-        coverage=Coverage(executions=FrozenList(("first-key",))),
+        coverage=Coverage(executions=FrozenList("first-key")),
     )
     second = Receipt(
         run="second",
         checkout=checkout,
-        coverage=Coverage(executions=FrozenList(("second-key",))),
+        coverage=Coverage(executions=FrozenList("second-key")),
     )
     baseline = write_verified_receipt(
         tmp_path / "baseline", receipt=first, scope="test_x.py::test_x"
@@ -337,8 +337,8 @@ def test_score_summary_includes_visit_counts_and_losses() -> None:
         candidate_reuses=3,
     )
     report = Score(
-        pairs=FrozenList((pair,)),
-        timing=savings(FrozenList((-1.0,))),
+        pairs=FrozenList(pair),
+        timing=savings(FrozenList(-1.0)),
         baseline_seconds=2.0,
         candidate_seconds=3.0,
         validation_seconds=0.25,

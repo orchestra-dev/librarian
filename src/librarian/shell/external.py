@@ -135,7 +135,7 @@ def _observed(
             if digest is not None:
                 yield name, digest
 
-    changes = FrozenOrderedDict(changed())
+    changes = FrozenOrderedDict.of_pairs(changed())
     if not raised(_listings(queries, reads=reads) > run):
         raise ValueError(queries.directories)
     return changes
@@ -146,8 +146,8 @@ def _tree(source: InputTree) -> bytes:
     if found is None:
         raise ValueError(source)
     inputs = (
-        FrozenList(map(str, found.directories)),
-        FrozenList(
+        FrozenList.of(map(str, found.directories)),
+        FrozenList.of(
             (str(name), file.mode, file.content)
             for name, file in found.files.items()
         ),
@@ -227,7 +227,7 @@ class ExternalCall:
             and result.covered()
             and (
                 result.analysis is None
-                or FrozenOrderedSet(result.analysis.imports) == self.subjects
+                or FrozenOrderedSet.of(result.analysis.imports) == self.subjects
             )
         )
 
@@ -270,12 +270,12 @@ class ExternalCall:
         changes: OrderedMapping[PurePosixPath, Digest],
         binding: LocalBinding,
     ) -> Recheck | None:
-        changed = FrozenOrderedSet(changes)
+        changed = FrozenOrderedSet.of(changes)
         analysis = result.analysis
         if not changed or analysis is None or changed - self.subjects:
             return None
         affected = analysis.affected(changed)
-        selected = FrozenList(
+        selected = FrozenList.of(
             path for path in self.subjects if path in affected
         )
         limited = analysis.limited(changed, selected=selected)
@@ -300,7 +300,7 @@ class ExternalCall:
         earlier: ExternalResult,
         recheck: Recheck,
     ) -> ExternalResult | None:
-        changes = FrozenOrderedDict(
+        changes = FrozenOrderedDict.of_pairs(
             (name, digest)
             for name, digest in recheck.queries.files.items()
             if earlier.queries.files.get(name) != digest
@@ -348,8 +348,9 @@ class LocalExternal:
         recheck: Recheck | None,
     ) -> ExternalResult | None:
         if recheck is None:
-            if result.analysis is None or result.analysis.checked == FrozenList(
-                self.call.subjects
+            if (
+                result.analysis is None
+                or result.analysis.checked == FrozenList.of(self.call.subjects)
             ):
                 return result
             return None
@@ -371,7 +372,7 @@ class LocalExternal:
         complete = self._complete(result, recheck=recheck)
         if complete is None or not self.call.matches(complete, reads=reads):
             return None
-        match self.store.save(FrozenList((complete,))):
+        match self.store.save(FrozenList(complete)):
             case Ok(binding) if binding is not None:
                 return complete, binding
             case _:
@@ -409,7 +410,8 @@ class ExternalAdapter:
             case ReadView():
                 return (
                     process.available()
-                    and self.roots == FrozenOrderedSet(process.roots.values())
+                    and self.roots
+                    == FrozenOrderedSet.of(process.roots.values())
                     and all(path in self.required for path in process.programs)
                 )
             case ProcessEvidence():
@@ -438,10 +440,10 @@ class ExternalAdapter:
             invocation_digest(self.command, environment=self.environment),
             self.policy,
             chunks_digest(_runtime(self.sources, reads=reads)),
-            FrozenList(map(str, self.roots)),
-            FrozenList(map(str, self.required)),
-            FrozenList(map(str, self.subjects)),
-            FrozenList(
+            FrozenList.of(map(str, self.roots)),
+            FrozenList.of(map(str, self.required)),
+            FrozenList.of(map(str, self.subjects)),
+            FrozenList.of(
                 (str(path), digest) for path, digest in self.reviewed.items()
             ),
         )

@@ -134,14 +134,14 @@ def test_a_checkout_keeps_the_link_itself_and_the_executable_bit(
             files=source_files(tmp_path, paths),
         )
         assert history.revision(first).source != history.revision(second).source
-        assert history.files(first) == FrozenList((
+        assert history.files(first) == FrozenList(
             SourceFile(
                 path=repo_path("link"), mode=Mode.SYMLINK, data=b"../missing"
             ),
             SourceFile(
                 path=repo_path("run"), mode=Mode.EXECUTABLE, data=FILE.data
             ),
-        ))
+        )
 
 
 def _interrupted(item: Object) -> Iterator[Object]:

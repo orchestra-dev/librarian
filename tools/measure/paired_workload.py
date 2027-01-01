@@ -25,7 +25,7 @@ class Edit:
     order: Order
 
 
-EDITS: Final = FrozenList((
+EDITS: Final = FrozenList(
     Edit(
         name="diff-label",
         path=PurePosixPath("src/librarian/core/diff.py"),
@@ -68,4 +68,4 @@ EDITS: Final = FrozenList((
         after="return Named(name=AgentName(named.strip()))",
         order=Order.CANDIDATE_FIRST,
     ),
-))
+)

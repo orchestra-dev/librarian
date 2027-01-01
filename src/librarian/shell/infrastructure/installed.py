@@ -14,14 +14,14 @@ lazy from librarian.core.dependencies import Dependency
 @final
 class InstalledFiles:
     def __init__(self, dependencies: Iterable[Dependency]) -> None:
-        self.files: Final = FrozenOrderedDict(
+        self.files: Final = FrozenOrderedDict.of_pairs(
             (str(path), Path(dependency.location) / file)
             for dependency in dependencies
             for path, file in dependency.mounts().items()
         )
 
     def stats(self) -> FrozenOrderedDict[str, FileStat]:
-        return FrozenOrderedDict(self._stats())
+        return FrozenOrderedDict.of_pairs(self._stats())
 
     def _stats(self) -> Iterator[tuple[str, FileStat]]:
         return (
@@ -33,7 +33,7 @@ class InstalledFiles:
         self,
         path_names: Iterable[str],
     ) -> FrozenOrderedDict[str, bytes]:
-        wanted = FrozenOrderedDict(
+        wanted = FrozenOrderedDict.of_pairs(
             (path, installed)
             for path in path_names
             if (installed := self.files.get(path)) is not None

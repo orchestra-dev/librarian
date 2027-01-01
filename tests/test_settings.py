@@ -82,7 +82,7 @@ def _path(text: str) -> KeyPath:
 
 def _named(*names: str) -> KeyPath:
     return KeyPath(
-        parts=FrozenList(Named(name=ConfigKey(name)) for name in names)
+        parts=FrozenList.of(Named(name=ConfigKey(name)) for name in names)
     )
 
 
@@ -97,7 +97,7 @@ def _reading(under: str) -> Claim:
     return Claim(
         holder=RUN,
         writes=FrozenList(),
-        reads=FrozenList((Read(selection=selection, aspect=Aspect.BODY),)),
+        reads=FrozenList(Read(selection=selection, aspect=Aspect.BODY)),
         intent=Stated(text="check"),
     )
 
@@ -111,17 +111,17 @@ def test_a_key_path_names_tables_items_and_quoted_keys() -> None:
         "tool", "ruff", "lint", "per-file-ignores", "tests/**"
     )
     assert _path("package[zope.interface].version") == KeyPath(
-        parts=FrozenList((
+        parts=FrozenList(
             Named(name=ConfigKey("package")),
             Item(name=ConfigKey("zope.interface")),
             Named(name=ConfigKey("version")),
-        ))
+        )
     )
     assert key_path("") == ROOT_KEY
 
 
 @pytest.mark.parametrize(
-    "text", FrozenList(("a..b", "a.", ".a", "a[", "a b", "a[]"))
+    "text", FrozenList("a..b", "a.", ".a", "a[", "a b", "a[]")
 )
 def test_a_malformed_key_path_is_refused(text: str) -> None:
     assert key_path(text) == InvalidKeyPath(text=text)
@@ -129,12 +129,7 @@ def test_a_malformed_key_path_is_refused(text: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    FrozenList((
-        "tool.ruff",
-        'tool."tests/**"',
-        "package[ruff].version",
-        "[x]",
-    )),
+    FrozenList("tool.ruff", 'tool."tests/**"', "package[ruff].version", "[x]"),
 )
 def test_a_key_path_renders_as_it_parses(text: str) -> None:
     assert str(_path(text)) == text
@@ -157,30 +152,30 @@ def test_a_json_config_digests_its_values_whatever_their_order() -> None:
 
 
 def test_named_array_entries_are_items() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         configured_snapshot.settings(LOCK, "uv.lock")
-    ) == FrozenList((
+    ) == FrozenList(
         _path("package[ruff].name"),
         _path("package[ruff].version"),
         _path("package[pydantic].name"),
         _path("package[pydantic].version"),
-    ))
+    )
 
 
 def test_entries_sharing_a_name_are_one_setting() -> None:
-    assert FrozenList(
+    assert FrozenList.of(
         configured_snapshot.settings(TWICE, "uv.lock")
-    ) == FrozenList((
+    ) == FrozenList(
         _path("package[ruff]"),
         _path("package[pydantic].name"),
         _path("package[pydantic].version"),
-    ))
+    )
 
 
 def test_an_unreadable_config_is_one_setting_of_its_content() -> None:
     assert configured_snapshot.settings(
         "[tool", PYPROJECT
-    ) == FrozenOrderedDict(((ROOT_KEY, Digest("whole")),))
+    ) == FrozenOrderedDict((ROOT_KEY, Digest("whole")))
 
 
 def test_settings_select_what_lies_at_or_below_the_path() -> None:
@@ -188,12 +183,12 @@ def test_settings_select_what_lies_at_or_below_the_path() -> None:
     found = select(
         _under("tool.importlinter"), tree=snapshot.tree, graph=snapshot.graph
     )
-    assert found == FrozenOrderedSet((
+    assert found == FrozenOrderedSet(
         Setting(
             file=tracked_file(TREE, PYPROJECT),
             path=_path("tool.importlinter.root_package"),
-        ),
-    ))
+        )
+    )
 
 
 def test_a_path_inside_a_value_selects_the_value() -> None:
@@ -201,9 +196,9 @@ def test_a_path_inside_a_value_selects_the_value() -> None:
     found = select(
         _under("project.name.deeper"), tree=snapshot.tree, graph=snapshot.graph
     )
-    assert FrozenList(found) == FrozenList((
-        Setting(file=tracked_file(TREE, PYPROJECT), path=_path("project.name")),
-    ))
+    assert FrozenList.of(found) == FrozenList(
+        Setting(file=tracked_file(TREE, PYPROJECT), path=_path("project.name"))
+    )
 
 
 def test_an_edit_changes_only_keys_that_read_the_changed_setting() -> None:
@@ -259,17 +254,17 @@ WIDE_EDITED: Final = WIDE.replace('["S101"]', '["S101", "D"]')
 NESTED: Final = "packages/demo/pyproject.toml"
 
 
-FILES: Final = FrozenList((
+FILES: Final = FrozenList(
     "src/a.py",
     "src/x/gen_b.py",
     "src/x/__init__.py",
     "tests/test_a.py",
     "tests/a/b.py",
     "packages/demo/tests/test_b.py",
-))
+)
 
 
-_ITEMS: Final = FrozenList(map(repo_path, (PYPROJECT, NESTED, *FILES)))
+_ITEMS: Final = FrozenList.of(map(repo_path, (PYPROJECT, NESTED, *FILES)))
 
 
 IGNORED_TREE: Final = file_tree(_ITEMS)
@@ -288,7 +283,7 @@ def _ignores_session(text: str) -> Snapshot:
                 for path in (PYPROJECT, NESTED)
             ),
         ),
-        files=FrozenOrderedDict(
+        files=FrozenOrderedDict.of_pairs(
             (repo_path(path), regular(text)) for path in (PYPROJECT, NESTED)
         ),
         pins=PINS,
@@ -310,7 +305,7 @@ def _entries(
     *,
     snapshot: Snapshot,
 ) -> OrderedSequence[str]:
-    return FrozenList(
+    return FrozenList.of(
         str(node.path)
         for node in select(selection, tree=snapshot.tree, graph=snapshot.graph)
         if isinstance(node, Setting)
@@ -321,7 +316,7 @@ def _ignores_key(file: str, *, snapshot: Snapshot) -> Key:
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
-        reads=FrozenList((Read(selection=_by_path(file), aspect=Aspect.BODY),)),
+        reads=FrozenList(Read(selection=_by_path(file), aspect=Aspect.BODY)),
         intent=Stated(text="check"),
     )
     return fingerprint(claim, snapshot=snapshot)
@@ -329,7 +324,7 @@ def _ignores_key(file: str, *, snapshot: Snapshot) -> Key:
 
 @pytest.mark.parametrize(
     ("file", "config", "entries"),
-    FrozenList((
+    FrozenList(
         ("tests/test_a.py", PYPROJECT, ('"tests/**"',)),
         ("src/a.py", PYPROJECT, ()),
         ("src/x/gen_b.py", PYPROJECT, ('"src/**/gen_*.py"',)),
@@ -337,7 +332,7 @@ def _ignores_key(file: str, *, snapshot: Snapshot) -> Key:
         ("packages/demo/tests/test_b.py", PYPROJECT, ()),
         ("packages/demo/tests/test_b.py", NESTED, ('"tests/**"',)),
         ("tests/test_a.py", NESTED, ()),
-    )),
+    ),
 )
 def test_path_keyed_entries_apply_to_the_files_their_globs_match(
     file: str,
@@ -348,13 +343,13 @@ def test_path_keyed_entries_apply_to_the_files_their_globs_match(
         _by_path(file, config=config), snapshot=_ignores_session(IGNORES)
     )
     table = "tool.ruff.lint.per-file-ignores"
-    assert found == FrozenList(f"{table}.{entry}" for entry in entries)
+    assert found == FrozenList.of(f"{table}.{entry}" for entry in entries)
 
 
 def test_by_path_keeps_a_table_without_entries() -> None:
     empty = "[tool.ruff.lint.per-file-ignores]\n"
     found = _entries(_by_path("src/a.py"), snapshot=_ignores_session(empty))
-    assert found == FrozenList(("tool.ruff.lint.per-file-ignores",))
+    assert found == FrozenList("tool.ruff.lint.per-file-ignores")
 
 
 def test_editing_a_path_entry_changes_only_keys_of_files_it_matches() -> None:
@@ -410,7 +405,7 @@ EXCEPTION_INSERTED: Final = EXCEPTIONS.replace(
 )
 
 
-SECOND_ITEMS: Final = FrozenList(map(repo_path, (EXCEPTIONS_FILE, *FILES)))
+SECOND_ITEMS: Final = FrozenList.of(map(repo_path, (EXCEPTIONS_FILE, *FILES)))
 
 
 EXCEPTION_TREE: Final = file_tree(SECOND_ITEMS)
@@ -431,7 +426,7 @@ def _exceptions_session(text: str) -> Snapshot:
                 ),
             )),
         ),
-        files=FrozenOrderedDict(((repo_path(EXCEPTIONS_FILE), regular(text)),)),
+        files=FrozenOrderedDict((repo_path(EXCEPTIONS_FILE), regular(text))),
         pins=PINS,
     )
 
@@ -449,7 +444,7 @@ def _by_field(file: str) -> ByField:
 
 def _field_paths(file: str, *, text: str) -> OrderedSequence[str | None]:
     snapshot = _exceptions_session(text)
-    return FrozenList(
+    return FrozenList.of(
         part.fields.get(ConfigKey("path"))
         for node in select(
             _by_field(file), tree=snapshot.tree, graph=snapshot.graph
@@ -464,9 +459,7 @@ def _exception_key(file: str, *, text: str) -> Key:
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
-        reads=FrozenList((
-            Read(selection=_by_field(file), aspect=Aspect.BODY),
-        )),
+        reads=FrozenList(Read(selection=_by_field(file), aspect=Aspect.BODY)),
         intent=Stated(text="check"),
     )
     return fingerprint(claim, snapshot=_exceptions_session(text))
@@ -474,17 +467,17 @@ def _exception_key(file: str, *, text: str) -> Key:
 
 @pytest.mark.parametrize(
     ("file", "path_names"),
-    FrozenList((
+    FrozenList(
         ("src/a.py", ("src/a.py",)),
         ("tests/a/b.py", ("tests/**",)),
         ("src/x/gen_b.py", ()),
-    )),
+    ),
 )
 def test_field_keyed_entries_apply_to_the_files_their_paths_match(
     file: str,
     path_names: OrderedSequence[str],
 ) -> None:
-    assert _field_paths(file, text=EXCEPTIONS) == FrozenList(path_names)
+    assert _field_paths(file, text=EXCEPTIONS) == FrozenList.of(path_names)
 
 
 def test_editing_a_field_keyed_entry_changes_only_keys_of_files_it_matches() -> (
@@ -501,10 +494,12 @@ def test_editing_a_field_keyed_entry_changes_only_keys_of_files_it_matches() -> 
 def test_inserting_an_entry_keeps_the_other_entries_settings() -> None:
     before = configured_snapshot.settings(EXCEPTIONS, EXCEPTIONS_FILE)
     after = configured_snapshot.settings(EXCEPTION_INSERTED, EXCEPTIONS_FILE)
-    assert FrozenOrderedSet(before.items()) < FrozenOrderedSet(after.items())
+    assert FrozenOrderedSet.of(before.items()) < FrozenOrderedSet.of(
+        after.items()
+    )
     assert _exception_key("src/a.py", text=EXCEPTIONS) == _exception_key(
         "src/a.py", text=EXCEPTION_INSERTED
     )
     assert _field_paths("src/x/gen_b.py", text=EXCEPTION_INSERTED) == (
-        FrozenList(("src/x/**",))
+        FrozenList("src/x/**")
     )

@@ -150,7 +150,7 @@ def _interface(
     if visible is None:
         return None
     leaf = replace(selected, digest=visible.digest)
-    providers = FrozenList((*parents, leaf))
+    providers = FrozenList(*parents, leaf)
     inputs = replace(search, providers=providers)
     digest = _signature(
         ModuleEvidence(search=inputs, selected=file), files=files
@@ -182,7 +182,7 @@ def _interpreter_libraries() -> Iterator[Path]:
         *(glob_paths(libraries, "libpython*.dylib") > run).value,
         *(glob_paths(Path(base_exec_prefix), "python*.dll") > run).value,
     )
-    yield from FrozenOrderedSet(
+    yield from FrozenOrderedSet.of(
         raised(file >> resolved_path > run) for file in candidates
     )
 
@@ -231,7 +231,7 @@ def parser_environment() -> ParserEnvironment | None:
         library / "_py_warnings.py",
         *sorted(_interpreter_libraries()),
     )
-    files = FrozenOrderedSet(path.resolve(strict=True) for path in sources)
+    files = FrozenOrderedSet.of(path.resolve(strict=True) for path in sources)
     return ParserEnvironment(settings=settings, files=files)
 
 
@@ -256,8 +256,8 @@ def _snapshot(
             return None
     metadata = repr((
         policy,
-        FrozenList(sys.path),
-        FrozenList(paths),
+        FrozenList.of(sys.path),
+        FrozenList.of(paths),
         prefix,
         base_prefix,
         typeshed,
@@ -267,13 +267,13 @@ def _snapshot(
         Path(__file__).parent.parent,
         *(glob_paths(typeshed.parent, "*.py") > run).value,
     ))
-    unique = FrozenOrderedSet(manifests)
+    unique = FrozenOrderedSet.of(manifests)
     files = sorted(unique)
-    blocks = FrozenList((
+    blocks = FrozenList(
         *source_chunks("environment", data=metadata.encode()),
         *parser.chunks(reads=reads),
-    ))
-    digests = FrozenOrderedDict(
+    )
+    digests = FrozenOrderedDict.of_pairs(
         (file, content_digest(found.value))
         for file in files
         if isinstance(found := inputs.read(file), Ok)
@@ -304,7 +304,7 @@ def _typeshed() -> Result[Path, MissingTypeStubsError]:
 class _ScanInputs:
     def __init__(self, root: Path, *, files: Iterable[PurePosixPath]) -> None:
         typeshed = raised(_typeshed())
-        self._selected = FrozenOrderedSet[PurePath](
+        self._selected = FrozenOrderedSet[PurePath].of(
             root / file for file in files
         )
         self.source = python_sources.SourceInputs(
@@ -393,7 +393,7 @@ class PythonImports:
         if self._reads is None:
             return
         expected = self._inputs.source.root / file
-        names = FrozenList(
+        names = FrozenList.of(
             name
             for name, lookup in self.observed.items()
             if lookup.source is not None and lookup.source.file == expected
@@ -472,11 +472,11 @@ class _Features:
         ):
             self.evidence = previous
             return
-        names = FrozenOrderedSet(query.evaluate(self.reader))
+        names = FrozenOrderedSet.of(query.evaluate(self.reader))
         self.evidence = PythonFeatures(
             snapshot=snapshot,
             names=names,
-            imports=FrozenOrderedDict(self.reader.answers()),
+            imports=FrozenOrderedDict.of_pairs(self.reader.answers()),
         )
 
     @property
@@ -507,7 +507,7 @@ class PythonCleanPlan:
         reads: DirectoryReads | None,
     ) -> None:
         self._root = root.absolute()
-        self._files = FrozenOrderedDict(files.items())
+        self._files = FrozenOrderedDict.of_pairs(files.items())
         self._policy = policy
         self._local = local
         self._directories = reads
@@ -535,7 +535,7 @@ class PythonCleanPlan:
             local=local,
         )
         self.provided = self._features.names
-        self.decisions = FrozenOrderedDict(
+        self.decisions = FrozenOrderedDict.of_pairs(
             (
                 file,
                 self._decision(file, previous=self._previous.files.get(file)),
@@ -558,7 +558,7 @@ class PythonCleanPlan:
             or self._features.evidence != self._previous.features
         ):
             return None
-        evidence = FrozenOrderedDict(
+        evidence = FrozenOrderedDict.of_pairs(
             (file, proof)
             for file, decision in self.decisions.items()
             if (
@@ -623,7 +623,7 @@ class PythonCleanPlan:
             return PythonCleanDecision(reason="missing-evidence")
         reason = self._reason(file, previous=previous)
         if reason == "proven" and previous.interfaces:
-            refreshed = previous.imports | FrozenOrderedDict(
+            refreshed = previous.imports | FrozenOrderedDict.of_pairs(
                 (name, digest)
                 for name in previous.interfaces
                 if (digest := self._inputs.replayed(name)) is not None
@@ -681,8 +681,8 @@ class PythonCleanPlan:
             snapshot=snapshot,
             role=role,
             content=content,
-            imports=FrozenOrderedDict(imports.answers()),
-            interfaces=FrozenOrderedDict(imports.interfaces()),
+            imports=FrozenOrderedDict.of_pairs(imports.answers()),
+            interfaces=FrozenOrderedDict.of_pairs(imports.interfaces()),
         )
 
     def _unchanged(self, current: _ScanInputs) -> bool:
@@ -701,7 +701,7 @@ class PythonCleanPlan:
             if decision.reuse and decision.evidence is not None
         ):
             return False
-        observed = FrozenOrderedDict(
+        observed = FrozenOrderedDict.of_pairs(
             (name, found)
             for imports in (*self._imports.values(), self._features.reader)
             for name, found in imports.observed.items()
@@ -734,21 +734,21 @@ class PythonCleanPlan:
             and self._snapshot is not None
             and self._features.reader.complete
         ):
-            fresh = FrozenOrderedDict(
+            fresh = FrozenOrderedDict.of_pairs(
                 (file, proof)
                 for file, complete in self._completed.items()
                 if complete
                 and (proof := self._proof(file, snapshot=self._snapshot))
                 is not None
             )
-            kept = FrozenOrderedDict(
+            kept = FrozenOrderedDict.of_pairs(
                 (file, evidence)
                 for file, decision in self.decisions.items()
                 if (evidence := self._retained(file, decision=decision))
                 is not None
             )
             proofs = PythonScanEvidence(
-                files=FrozenOrderedDict((*kept.items(), *fresh.items())),
+                files=FrozenOrderedDict(*kept.items(), *fresh.items()),
                 features=self._features.evidence,
             )
             if proofs == self._previous or self._store.save(proofs) == Ok(True):

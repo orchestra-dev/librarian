@@ -17,9 +17,9 @@ def files(tmp_path: Path) -> Iterator[Filesystem]:
     _ = program.write_bytes(b"program")
     with Runner() as runner:
         yield Filesystem(
-            FrozenList((tmp_path,)),
+            FrozenList(tmp_path),
             runner=runner,
-            programs=FrozenOrderedSet((program,)),
+            programs=FrozenOrderedSet(program),
         )
 
 
@@ -28,7 +28,7 @@ def test_only_consumed_files_can_cover_a_check(
     files: Filesystem,
 ) -> None:
     path = tmp_path / "src/input"
-    required = FrozenOrderedSet((path,))
+    required = FrozenOrderedSet(path)
     assert files.getattr("/0/tool").get("st_mode", 0) & 0o111
     assert not files.getattr("/0/src/input").get("st_mode", 0) & 0o222
     assert files.queries(required) is None
@@ -51,17 +51,12 @@ def test_a_missed_lookup_is_stable_for_the_run(
         _ = files.getattr("/0/new")
     seen = files.queries(FrozenOrderedSet())
     assert seen is not None
-    assert seen.missing == FrozenList((PurePosixPath(tmp_path / "new"),))
+    assert seen.missing == FrozenList(PurePosixPath(tmp_path / "new"))
 
 
 @pytest.mark.parametrize(
     "name",
-    FrozenList((
-        "/0/../outside",
-        "/1/input",
-        "/0/.git/config",
-        "/0/link/input",
-    )),
+    FrozenList("/0/../outside", "/1/input", "/0/.git/config", "/0/link/input"),
 )
 def test_unknown_lookups_disqualify_the_whole_run(
     tmp_path: Path,

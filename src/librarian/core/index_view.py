@@ -15,7 +15,7 @@ lazy from librarian.core.tree import RepoPath
 
 
 def ordered_files(dependency: Dependency) -> Dependency:
-    files = FrozenList(sorted(dependency.files))
+    files = FrozenList.of(sorted(dependency.files))
     return replace(dependency, files=files)
 
 
@@ -106,8 +106,8 @@ class IndexState:
         self,
         wanted: Iterable[Dependency],
     ) -> OrderedMapping[PackageName, IndexManifest]:
-        selected = FrozenOrderedSet(map(ordered_files, wanted))
-        return FrozenOrderedDict(
+        selected = FrozenOrderedSet.of(map(ordered_files, wanted))
+        return FrozenOrderedDict.of_pairs(
             (each.name, meta)
             for each in self.dependencies
             if each in selected

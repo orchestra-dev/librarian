@@ -56,7 +56,7 @@ select = ["E"]
 [tool.importlinter]
 root_package = "demo"
 """
-TREE: Final = file_tree(FrozenList((repo_path(PYPROJECT), repo_path("a.py"))))
+TREE: Final = file_tree(FrozenList(repo_path(PYPROJECT), repo_path("a.py")))
 FILE: Final = tracked_file(TREE, PYPROJECT)
 INTENT: Final = Stated(text="tidy")
 
@@ -69,7 +69,7 @@ def _settings(text: str) -> SettingDigests:
 def _graph(text: str) -> Graph:
     imports = import_graph(FrozenList(), tree=TREE)
     configs = Configs.of(
-        FrozenOrderedDict(((repo_path(PYPROJECT), _settings(text)),))
+        FrozenOrderedDict((repo_path(PYPROJECT), _settings(text)))
     )
     return Graph.of(
         imports,
@@ -104,11 +104,11 @@ def _claim(
     return claim_of(
         AgentName(agent),
         terms=Terms(
-            edits=FrozenOrderedSet(
+            edits=FrozenOrderedSet.of(
                 Edit(target=_setting(text), aspect=Aspect.BODY)
                 for text in writes
             ),
-            reads=FrozenList(
+            reads=FrozenList.of(
                 Reading(target=_setting(text), aspect=Aspect.SIGNATURE)
                 for text in reads
             ),
@@ -122,14 +122,14 @@ def _ruff(aspect: Aspect) -> Claim:
     return Claim(
         holder=Agent(name=AgentName("a")),
         writes=FrozenList(),
-        reads=FrozenList((
+        reads=FrozenList(
             Read(
                 selection=Settings(
                     of=Exactly(file=FILE), under=_path("tool.ruff")
                 ),
                 aspect=aspect,
-            ),
-        )),
+            )
+        ),
         intent=INTENT,
     )
 
@@ -142,14 +142,15 @@ def _conflicts(mine: Claim, theirs: Claim) -> FrozenList[str]:
         mine,
         subjects=claim_subjects(mine, tree=TREE, graph=GRAPH),
         holds=FrozenOrderedDict((
-            (hold, claim_subjects(theirs, tree=TREE, graph=GRAPH)),
+            hold,
+            claim_subjects(theirs, tree=TREE, graph=GRAPH),
         )),
     )
     mapped_describe = map(
         describe,
         input_conflicts,
     )
-    return FrozenList(mapped_describe)
+    return FrozenList.of(mapped_describe)
 
 
 def test_a_config_symbol_id_names_a_setting_by_its_key_path() -> None:
@@ -163,9 +164,9 @@ def test_two_writes_to_one_setting_conflict() -> None:
     assert _conflicts(
         _claim("b", writes=("tool.ruff",)),
         _claim("a", writes=("tool.ruff",)),
-    ) == FrozenList((
-        "pyproject.toml::tool.ruff: you write its value, a writes its value (intent: 'tidy')",
-    ))
+    ) == FrozenList(
+        "pyproject.toml::tool.ruff: you write its value, a writes its value (intent: 'tidy')"
+    )
 
 
 def test_writes_to_sibling_settings_do_not_conflict() -> None:
@@ -186,18 +187,18 @@ def test_a_write_to_a_setting_conflicts_with_a_read_above_it() -> None:
     assert _conflicts(
         _claim("b", writes=("tool.ruff.lint.select",)),
         _claim("a", reads=("tool.ruff",)),
-    ) == FrozenList((
-        "pyproject.toml::tool.ruff.lint.select: you change its value, which a reads (intent: 'tidy')",
-    ))
+    ) == FrozenList(
+        "pyproject.toml::tool.ruff.lint.select: you change its value, which a reads (intent: 'tidy')"
+    )
 
 
 def test_a_read_of_a_setting_conflicts_with_a_held_write_below_it() -> None:
     assert _conflicts(
         _claim("b", reads=("tool.ruff",)),
         _claim("a", writes=("tool.ruff.line-length",)),
-    ) == FrozenList((
-        "pyproject.toml::tool.ruff.line-length: a changes its value, which you read (intent: 'tidy')",
-    ))
+    ) == FrozenList(
+        "pyproject.toml::tool.ruff.line-length: a changes its value, which you read (intent: 'tidy')"
+    )
 
 
 def test_reads_of_one_setting_do_not_conflict() -> None:
@@ -215,22 +216,21 @@ def _edited(before: str, after: str) -> OrderedSequence[str]:
         after=_settings(after),
     )
     assert all(edit.aspect is Aspect.BODY for edit in proposal.edits)
-    return FrozenList(str(edit.target) for edit in proposal.edits)
+    return FrozenList.of(str(edit.target) for edit in proposal.edits)
 
 
 def test_a_config_edit_claims_the_settings_it_changes() -> None:
     edited = CONFIG.replace("line-length = 80", "line-length = 90\nfix = true")
-    assert _edited(CONFIG, edited) == FrozenList((
-        "pyproject.toml::tool.ruff.line-length",
-        "pyproject.toml::tool.ruff.fix",
-    ))
+    assert _edited(CONFIG, edited) == FrozenList(
+        "pyproject.toml::tool.ruff.line-length", "pyproject.toml::tool.ruff.fix"
+    )
 
 
 def test_a_config_edit_that_drops_a_table_claims_its_settings() -> None:
     dropped = CONFIG.replace('[tool.importlinter]\nroot_package = "demo"\n', "")
-    assert _edited(CONFIG, dropped) == FrozenList((
-        "pyproject.toml::tool.importlinter.root_package",
-    ))
+    assert _edited(CONFIG, dropped) == FrozenList(
+        "pyproject.toml::tool.importlinter.root_package"
+    )
 
 
 def test_a_reformatting_config_edit_claims_nothing() -> None:
@@ -267,6 +267,6 @@ def test_a_write_below_a_presence_read_of_settings_conflicts() -> None:
     assert _conflicts(
         _claim("b", writes=("tool.ruff.line-length",)),
         _ruff(Aspect.PRESENCE),
-    ) == FrozenList((
-        "pyproject.toml::tool.ruff.line-length: you change its value, which a reads (intent: 'tidy')",
-    ))
+    ) == FrozenList(
+        "pyproject.toml::tool.ruff.line-length: you change its value, which a reads (intent: 'tidy')"
+    )
