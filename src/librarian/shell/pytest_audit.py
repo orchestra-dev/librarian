@@ -212,6 +212,7 @@ class _Evidence:
             for gap in (
                 AuditGap.SUBPROCESS,
                 AuditGap.NATIVE_IO,
+                AuditGap.NETWORK,
                 AuditGap.UNRESOLVED_PATH,
                 AuditGap.CONCURRENT_IO,
             )
@@ -220,6 +221,8 @@ class _Evidence:
         if blocked := self.blocked.get(unit):
             return AuditedUnit(key=blocked, status=AuditStatus.UNKEYABLE)
         found_identity = self.cases.get(identity, FrozenOrderedSet())
+        if any(case.gaps for case in found_identity):
+            return AuditedUnit(key=key, status=AuditStatus.UNRESOLVED_READS)
         status = _status(found_identity, trail=self.trail)
         return AuditedUnit(key=key, status=status)
 

@@ -57,8 +57,19 @@ NATIVE_EVENTS: Final = FrozenOrderedSet((
     "mmap.__new__",
     "sqlite3.connect",
 ))
+NETWORK_EVENTS: Final = FrozenOrderedSet((
+    "socket.connect",
+    "socket.bind",
+    "socket.getaddrinfo",
+    "socket.gethostbyname",
+    "socket.gethostbyaddr",
+    "socket.sendto",
+))
 ACCESS_EVENTS: Final = (
-    PROCESS_EVENTS | NATIVE_EVENTS | FrozenOrderedSet(("open",))
+    PROCESS_EVENTS
+    | NATIVE_EVENTS
+    | NETWORK_EVENTS
+    | FrozenOrderedSet(("open",))
 )
 type Phase = Literal["setup", "call", "teardown"]
 PHASES: Final = FrozenOrderedSet[Phase](("setup", "call", "teardown"))
@@ -146,6 +157,9 @@ class _Audit:
         self.session = session
         self.reads = FrozenOrderedSet[FileRead]()
         self.gaps = FrozenOrderedSet[AuditGap]()
+        self.touched = FrozenOrderedDict[
+            SymbolId, FrozenOrderedSet[AuditGap]
+        ]()
         self.tests = FrozenOrderedDict[str, SymbolId]()
         self.phases = FrozenOrderedDict[str, FrozenOrderedSet[Phase]]()
         self.nonpassing = FrozenOrderedSet[str]()
@@ -194,9 +208,21 @@ class _Audit:
         if event == "open":
             self._opened(FrozenList(arguments), frame=caller)
         elif event in PROCESS_EVENTS:
-            self.gap(AuditGap.SUBPROCESS)
+            self._touched(AuditGap.SUBPROCESS, frame=caller)
         elif event in NATIVE_EVENTS:
-            self.gap(AuditGap.NATIVE_IO)
+            self._touched(AuditGap.NATIVE_IO, frame=caller)
+        elif event in NETWORK_EVENTS:
+            self._touched(AuditGap.NETWORK, frame=caller)
+
+    def _touched(self, gap: AuditGap, *, frame: FrameType) -> None:
+        own = self.scope.get()
+        if own is None or _module(frame):
+            self.gap(gap)
+            return
+        seen = self.touched.get(own, FrozenOrderedSet())
+        self.touched |= FrozenOrderedDict((
+            (own, seen | FrozenOrderedSet((gap,))),
+        ))
 
     def _opened(
         self,
@@ -264,7 +290,11 @@ class _Audit:
         if status not in TEST_RESULTS:
             self.gap(AuditGap.UNSUPPORTED_RUN)
         cases = FrozenList(
-            Case(test=test, result=self.result(nodeid))
+            Case(
+                test=test,
+                result=self.result(nodeid),
+                gaps=FrozenList(self.touched.get(test, FrozenOrderedSet())),
+            )
             for nodeid, test in self.tests.items()
         )
         trail = ReadTrail(
