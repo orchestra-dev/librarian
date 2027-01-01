@@ -451,8 +451,8 @@ requires-dist = [
     { name = "mfusepy", marker = "sys_platform == 'linux'", specifier = ">=3.2,<4" },
     { name = "packaging", specifier = ">=26" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "standards-cli", git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=1de73fa81acc176dff4f0bd49d161a6fb1f9968d" },
-    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=3ee7df71d1e5f15f796e32d145db31837d5fe334" },
+    { name = "standards-cli", git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=4f91832d532430ba4e5ff437757d34635650227d" },
+    { name = "std", extras = ["protobuf", "shell"], git = "https://github.com/orchestra-dev/std.git?rev=bf3feb2a48b018110e6a4f9751a932058f39a4ec" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -992,7 +992,7 @@ wheels = [
 [[package]]
 name = "standards-cli"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=1de73fa81acc176dff4f0bd49d161a6fb1f9968d#1de73fa81acc176dff4f0bd49d161a6fb1f9968d" }
+source = { git = "https://github.com/orchestra-dev/standards.git?subdirectory=packages%2Fcli&rev=4f91832d532430ba4e5ff437757d34635650227d#4f91832d532430ba4e5ff437757d34635650227d" }
 dependencies = [
     { name = "std", extra = ["shell"] },
 ]
@@ -1012,7 +1012,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=3ee7df71d1e5f15f796e32d145db31837d5fe334#3ee7df71d1e5f15f796e32d145db31837d5fe334" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=bf3feb2a48b018110e6a4f9751a932058f39a4ec#bf3feb2a48b018110e6a4f9751a932058f39a4ec" }
 dependencies = [
     { name = "anyio" },
 ]
