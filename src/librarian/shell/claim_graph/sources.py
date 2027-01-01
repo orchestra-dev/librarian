@@ -26,6 +26,7 @@ _MODULES: Final = FrozenList((
     ObjectArchive.__module__,
     "librarian.shell.history_objects",
     "librarian.shell.infrastructure.graph",
+    "librarian.shell.infrastructure.index.analyses",
     "librarian.shell.infrastructure.index.catalog",
     "librarian.shell.infrastructure.index.snapshots",
     "librarian.shell.infrastructure.index.store",
