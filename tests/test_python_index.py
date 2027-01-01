@@ -1,8 +1,8 @@
-from dataclasses import replace
 from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 lazy from std.collections import OrderedSequence
 
 from librarian.core.digests import content_digest

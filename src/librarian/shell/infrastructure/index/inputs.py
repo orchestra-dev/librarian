@@ -1,4 +1,3 @@
-from dataclasses import replace
 from errno import EIO
 from pathlib import Path, PurePosixPath
 from stat import S_ISDIR, S_ISREG
@@ -7,7 +6,7 @@ lazy from collections.abc import Iterator
 
 from std import blocking
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, replace
 from std.result import Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.effect import Effect

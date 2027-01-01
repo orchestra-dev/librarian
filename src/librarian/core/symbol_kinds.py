@@ -11,14 +11,13 @@ from ast import (
     TypeAlias,
     expr,
 )
-from dataclasses import replace
 from enum import Enum, auto
 from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet, OrderedSet
-from std.record import record, stateful
+from std.record import record, replace, stateful
 lazy from std.collections import OrderedMapping
 
 from librarian.core.python_bindings import (

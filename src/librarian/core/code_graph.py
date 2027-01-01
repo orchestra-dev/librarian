@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import StrEnum, auto
 from functools import reduce
 from itertools import accumulate, repeat
@@ -13,7 +12,7 @@ from std.collections import (
     grouped,
     tally,
 )
-from std.record import record
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.closures import connected, fixed_point

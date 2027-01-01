@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import partial
 from os import utime
 from pathlib import Path
@@ -6,6 +5,7 @@ from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 
 from librarian.core import units, verification
 from librarian.core.declarations import AlwaysRuns

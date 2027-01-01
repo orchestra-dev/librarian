@@ -1,5 +1,4 @@
 from contextlib import closing
-from dataclasses import replace
 from functools import partial
 from sqlite3 import connect
 from typing import Final
@@ -13,6 +12,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
+from std.record import replace
 from std.result import FailureError
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence

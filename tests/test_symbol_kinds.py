@@ -1,10 +1,10 @@
 from ast import ClassDef, Expr, Module, TypeAlias, expr, parse, walk
-from dataclasses import replace
 from functools import cache, partial
 from pathlib import Path
 
 from std import blocking, runtime
 from std.collections import FrozenList, FrozenOrderedSet
+from std.record import replace
 from std.result import raised, value
 lazy from std.collections import OrderedSequence
 

@@ -1,10 +1,10 @@
-from dataclasses import replace
 from typing import Final
 lazy from pathlib import Path
 
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedSequence
 
 from librarian.core import units

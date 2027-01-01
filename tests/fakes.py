@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import field
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Final, final, override
@@ -14,7 +13,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import stateful
+from std.record import field, stateful
 
 from librarian.core.affects import RecordedTest
 from librarian.core.agents import ToolUseId

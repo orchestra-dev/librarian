@@ -1,4 +1,3 @@
-from dataclasses import replace
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal, final
@@ -6,7 +5,7 @@ from typing import Final, Literal, final
 from std.codec import Json
 from std.collections import FrozenList
 from std.files import read
-from std.record import record
+from std.record import record, replace
 from std.result import Ok, raised
 
 from librarian.core.verification import ScopeName

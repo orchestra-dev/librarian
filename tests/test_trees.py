@@ -1,10 +1,10 @@
-from dataclasses import replace
 from os import utime
 from pathlib import Path, PurePosixPath
 
 import pytest
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 
 from librarian.core.hermetic import (
     EnvironmentFailed,

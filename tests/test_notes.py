@@ -1,10 +1,10 @@
-from dataclasses import replace
 from typing import Final
 
 import pytest
 from pygit2 import Blob, Commit, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict
+from std.record import replace
 from std.result import raised
 lazy from std.collections import OrderedMapping
 

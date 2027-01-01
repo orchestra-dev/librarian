@@ -1,5 +1,4 @@
 from bisect import bisect_right
-from dataclasses import replace
 from enum import StrEnum, auto
 from functools import cache
 from pathlib import PurePosixPath
@@ -10,7 +9,7 @@ import tree_sitter_python
 import tree_sitter_rust
 import tree_sitter_typescript
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from tree_sitter import Language, Node, Parser, Query, QueryCursor, Tree
 lazy from std.collections import OrderedSequence, OrderedSet
 lazy from tree_sitter import TreeCursor

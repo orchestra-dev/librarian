@@ -1,10 +1,10 @@
 from compression.zstd import compress, decompress
-from dataclasses import replace
 from functools import partial
 from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import RUST_ANALYZER

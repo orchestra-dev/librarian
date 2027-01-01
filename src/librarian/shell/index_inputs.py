@@ -1,9 +1,8 @@
-from dataclasses import replace
 from typing import Final, final
 lazy from collections.abc import Callable
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record, stateful
+from std.record import record, replace, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import Digest

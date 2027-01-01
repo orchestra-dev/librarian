@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import partial, reduce
 from time import monotonic
 from typing import final
@@ -6,7 +5,7 @@ lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import stateful
+from std.record import replace, stateful
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core import execution, verification

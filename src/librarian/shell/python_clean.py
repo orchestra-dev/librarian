@@ -1,6 +1,5 @@
 import sys
 import warnings
-from dataclasses import replace
 from enum import Enum, auto
 from functools import cache, partial
 from pathlib import Path
@@ -25,7 +24,7 @@ lazy from pathlib import PurePath, PurePosixPath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.files import resolved_path
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 lazy from std.result import Result

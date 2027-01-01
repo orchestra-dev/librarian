@@ -1,10 +1,9 @@
-from dataclasses import replace
 from typing import Final, final
 lazy from collections.abc import Iterator
 
 from std.codec import Json, Utf8
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.record import record, replace
 from std.result import Ok, Steps, catching, do, raised
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence

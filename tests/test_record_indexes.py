@@ -1,10 +1,10 @@
-from dataclasses import replace
 from shutil import copytree
 lazy from pathlib import Path
 
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList
+from std.record import replace
 from std.result import raised
 
 from tests.examples import billing_files, narrowed_files

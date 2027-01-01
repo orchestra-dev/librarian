@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import cache
 from json import dumps
 from pathlib import Path, PurePosixPath
@@ -8,7 +7,7 @@ lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.effect import Steps, do
-from std.record import record
+from std.record import record, replace
 from std.result import Err, Ok, catching, raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 

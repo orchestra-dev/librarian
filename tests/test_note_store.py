@@ -1,9 +1,9 @@
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
 from typing import Final
 
 from pygit2 import Commit, Repository, Tree
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedSequence
 
 from librarian.core import holds

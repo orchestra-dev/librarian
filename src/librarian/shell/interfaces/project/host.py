@@ -1,6 +1,5 @@
 from asyncio import TaskGroup, gather, get_running_loop
 from contextvars import copy_context
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from socket import (
@@ -19,7 +18,7 @@ lazy from collections.abc import Callable, Iterator
 from anyio import wait_readable
 from std.collections import FrozenOrderedDict
 from std.effect import effect
-from std.record import stateful
+from std.record import replace, stateful
 from std.result import Ok, catching, value
 
 from librarian.core.agents import committer

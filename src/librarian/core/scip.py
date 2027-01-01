@@ -1,6 +1,5 @@
 import re
 from bisect import bisect_right
-from dataclasses import replace
 from enum import Enum, StrEnum, auto
 from functools import partial, reduce
 from itertools import chain
@@ -22,7 +21,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, Result, Steps, collected, do
 from std.schema import Malformed
 
@@ -186,7 +185,10 @@ class Occurrence:
 
 
 def _aligned_enclosure(
-    span: Span | None, *, lines: Columns, encoding: PositionEncoding
+    span: Span | None,
+    *,
+    lines: Columns,
+    encoding: PositionEncoding,
 ) -> Span | None:
     if span is None:
         return None
@@ -1100,7 +1102,9 @@ def _references(
 
 
 def _enclosed(
-    doc: Document, *, container: Container
+    doc: Document,
+    *,
+    container: Container,
 ) -> OrderedMapping[tuple[str, Span], Enclosed]:
     spec = spec_for(doc.relative_path)
     if spec is None or spec.grammar is not Grammar.RUST:

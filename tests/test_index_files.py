@@ -1,5 +1,4 @@
 from contextlib import closing
-from dataclasses import replace
 from fcntl import LOCK_EX, flock
 from functools import partial
 from os import utime
@@ -10,7 +9,7 @@ from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.record import record, replace
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
@@ -173,7 +172,8 @@ def test_snapshot_reuse_rechecks_each_file_and_rejects_a_link_to_the_same_bytes(
     path.unlink()
     _ = saved.rename(path)
     restored = files.store.current()
-    assert restored is not None and restored == before
+    assert restored is not None
+    assert restored == before
     changed, same = restored.stored.snapshots
     assert changed is not first
     assert same is second

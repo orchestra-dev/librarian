@@ -1,9 +1,9 @@
-from dataclasses import replace
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
 from std.collections import FrozenList
+from std.record import replace
 
 from librarian.core import units
 from librarian.core.dependency_graph import Resolution

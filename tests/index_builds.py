@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from shlex import join
@@ -6,7 +5,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core.digests import content_digest

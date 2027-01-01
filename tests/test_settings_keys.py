@@ -1,10 +1,10 @@
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 lazy from collections.abc import Iterator
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 
 from librarian.core import units
 from librarian.core.collection import Miscollected

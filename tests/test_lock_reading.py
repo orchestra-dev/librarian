@@ -1,6 +1,5 @@
-from dataclasses import replace
-
 from std.collections import FrozenList
+from std.record import replace
 
 from librarian.core.dependencies import (
     Dependency,

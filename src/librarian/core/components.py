@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import partial, reduce
 from hashlib import sha256
 from json import dumps
@@ -13,7 +12,7 @@ from std.collections import (
     OrderedSequence,
     grouped,
 )
-from std.record import record
+from std.record import record, replace
 
 from librarian.core.closures import connected
 from librarian.core.grouping import group

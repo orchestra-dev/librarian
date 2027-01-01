@@ -1,4 +1,3 @@
-from dataclasses import field, replace
 from enum import Enum
 from typing import Final, final
 lazy from collections.abc import Iterable
@@ -10,7 +9,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSet,
 )
-from std.record import stateful
+from std.record import field, replace, stateful
 
 from librarian.core.agents import AgentName, Named
 from librarian.core.claims import ClaimRequest, ClaimResult, SymbolAspect

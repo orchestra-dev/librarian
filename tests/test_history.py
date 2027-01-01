@@ -1,7 +1,7 @@
-from dataclasses import replace
 lazy from pathlib import Path
 
 from std.collections import FrozenList
+from std.record import replace
 
 from librarian.core.edges import Edge, EdgeKind
 from librarian.shell.history import Advance, History, Observation

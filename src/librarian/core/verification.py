@@ -1,4 +1,3 @@
-from dataclasses import field, replace
 from enum import Enum, auto
 from itertools import chain
 from json import dumps
@@ -11,7 +10,7 @@ from std.collections import (
     FrozenOrderedSet,
     duplicates,
 )
-from std.record import record
+from std.record import field, record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.declarations import AlwaysRuns

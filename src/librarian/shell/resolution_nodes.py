@@ -1,4 +1,3 @@
-from dataclasses import replace
 from functools import partial
 from itertools import accumulate, chain
 from typing import Final, final
@@ -11,7 +10,7 @@ from std.collections import (
     FrozenOrderedSet,
     grouped,
 )
-from std.record import record
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
 from librarian.core.digests import Digest, content_digest
@@ -466,7 +465,9 @@ class _Step:
 
 
 def _exact_declarations(
-    bindings: Bindings, *, file: _File
+    bindings: Bindings,
+    *,
+    file: _File,
 ) -> Iterator[SymbolId]:
     incomplete = FrozenOrderedSet(
         owner

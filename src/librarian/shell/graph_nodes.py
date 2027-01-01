@@ -1,6 +1,5 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
 from functools import lru_cache
 from itertools import chain
 from threading import Lock
@@ -9,7 +8,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import raised
 lazy from std.collections import OrderedMapping
 

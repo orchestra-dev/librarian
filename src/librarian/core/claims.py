@@ -1,4 +1,3 @@
-from dataclasses import field, replace
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Iterable, Iterator
 
@@ -9,7 +8,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record
+from std.record import field, record, replace
 from std.result import Err, Ok, Result, Steps, collected, do
 lazy from std.collections import OrderedSet
 

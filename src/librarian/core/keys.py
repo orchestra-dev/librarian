@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import StrEnum, auto
 from shlex import split
 from typing import Final, NewType, final, override
@@ -7,7 +6,7 @@ lazy from collections.abc import Iterable, Iterator
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, replace
 from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 

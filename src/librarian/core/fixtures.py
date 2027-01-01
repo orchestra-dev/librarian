@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import Enum, StrEnum, auto
 from itertools import chain, islice
 from typing import Final, final
@@ -13,7 +12,7 @@ from std.collections import (
     OrderedSet,
     grouped,
 )
-from std.record import record
+from std.record import record, replace
 from tree_sitter import Node
 
 from librarian.core.collection import (

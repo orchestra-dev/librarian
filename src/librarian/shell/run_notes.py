@@ -1,4 +1,3 @@
-from dataclasses import replace
 from hashlib import sha1
 from json import dumps
 from typing import Final, final
@@ -6,7 +5,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Codec, Json
 from std.collections import FrozenList, FrozenOrderedSet, grouped
-from std.record import record
+from std.record import record, replace
 from std.result import Ok, raised
 lazy from std.collections import OrderedSet
 

@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import field, replace
 from enum import Enum
 from hashlib import sha256
 from itertools import chain
@@ -16,7 +15,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record, stateful
+from std.record import field, record, replace, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core.affects import RecordedTest

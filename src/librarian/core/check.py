@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import Enum, auto
 from itertools import chain
 from typing import Final, assert_never, final
@@ -9,7 +8,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record
+from std.record import record, replace
 
 from librarian.core.claims import Edit, Module, Terms, describe
 from librarian.core.diff import (

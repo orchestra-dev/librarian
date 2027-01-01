@@ -40,8 +40,8 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-standards-cli = { git = "https://github.com/orchestra-dev/standards.git", rev = "6428f4a51572e110361f4884eba04cb8d3fc8685", subdirectory = "packages/cli" }
-std = { git = "https://github.com/orchestra-dev/std.git", rev = "707cf040cefbe195da3369192a3ef2dfea8f225d" }
+standards-cli = { git = "https://github.com/orchestra-dev/standards.git", rev = "aaa5fdbda5a43f100bd23f0483a0ea7f6912e841", subdirectory = "packages/cli" }
+std = { git = "https://github.com/orchestra-dev/std.git", rev = "b1e8faee319b9b5dc7d79a4bcbc137e84d4c506f" }
 
 [tool.importlinter]
 root_package = "librarian"

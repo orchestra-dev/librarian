@@ -1,4 +1,3 @@
-from dataclasses import replace
 from hashlib import sha256
 from os import scandir, utime
 from pathlib import Path, PurePosixPath
@@ -8,6 +7,7 @@ lazy from collections.abc import Callable
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 
 from librarian.core.hermetic import (
     EnvironmentFailed,

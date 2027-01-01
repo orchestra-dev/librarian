@@ -1,11 +1,10 @@
-from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from typing import Final, final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import record
+from std.record import record, replace
 
 from librarian.core.indexers import (
     NO_ENVIRONMENT,

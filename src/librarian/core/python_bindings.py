@@ -42,7 +42,6 @@ from ast import (
     type_param,
     walk,
 )
-from dataclasses import field
 from enum import Enum, auto
 from functools import cache
 from itertools import chain
@@ -56,7 +55,7 @@ from std.collections import (
     FrozenOrderedSet,
     grouped,
 )
-from std.record import record, stateful
+from std.record import field, record, stateful
 lazy from std.collections import OrderedSet
 
 from librarian.core.symbols import SymbolKind

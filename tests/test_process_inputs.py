@@ -1,4 +1,3 @@
-from dataclasses import replace
 from io import DEFAULT_BUFFER_SIZE
 from os import mkfifo
 from pathlib import Path, PurePosixPath
@@ -8,6 +7,7 @@ lazy from collections.abc import Iterator
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 from std.result import Err, raised
 from std.runtime import run
 

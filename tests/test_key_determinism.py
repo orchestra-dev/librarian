@@ -1,4 +1,3 @@
-from dataclasses import replace
 from os import environ, utime
 from shutil import copytree, rmtree
 from typing import Final, assert_never, final
@@ -10,7 +9,7 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import executed
-from std.record import record
+from std.record import record, replace
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 

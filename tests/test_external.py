@@ -1,4 +1,3 @@
-from dataclasses import replace
 from os import utime
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -6,6 +5,7 @@ from typing import Final
 import pytest
 from pygit2 import init_repository
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 from std.result import raised
 
 from librarian.core.digests import Digest, FileDigest, Mode, content_digest

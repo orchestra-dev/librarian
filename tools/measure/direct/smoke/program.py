@@ -1,10 +1,10 @@
-from dataclasses import replace
 from pathlib import Path
 from sys import argv, stderr
 from typing import Final
 
 from std.collections import FrozenOrderedDict, FrozenOrderedSet
 from std.files import read, resolved_path
+from std.record import replace
 from std.result import raised
 
 from librarian.shell.runtime import run

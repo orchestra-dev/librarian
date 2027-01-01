@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Final
 
 from std.collections import (
@@ -8,6 +7,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
+from std.record import replace
 
 from librarian.core import units
 from librarian.core.declarations import (

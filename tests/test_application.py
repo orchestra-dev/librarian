@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import Enum
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -12,6 +11,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
+from std.record import replace
 
 from librarian.core.agents import AgentName, Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, describe

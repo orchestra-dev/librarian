@@ -1,6 +1,5 @@
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import replace
 from functools import cache, cached_property, partial, reduce
 from itertools import chain, pairwise, starmap
 from pathlib import PurePosixPath, PureWindowsPath
@@ -17,7 +16,7 @@ from std.collections import (
     OrderedSequence,
     OrderedSet,
 )
-from std.record import record
+from std.record import record, replace
 from std.result import Err, Ok, Result, catching
 from std.schema import Malformed
 

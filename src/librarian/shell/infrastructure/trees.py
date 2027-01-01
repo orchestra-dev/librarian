@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from dataclasses import replace
 from enum import Enum
 from functools import cache, partial
 from importlib.resources import as_file, files
@@ -24,7 +23,7 @@ from std.collections import (
     OrderedSet,
 )
 from std.files import read, unlinked, write
-from std.record import record, stateful
+from std.record import record, replace, stateful
 from std.result import Err, Ok, Result, catching, raised, value
 lazy from std.collections import OrderedSequence
 

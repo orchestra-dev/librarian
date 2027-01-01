@@ -1,9 +1,9 @@
-from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import replace
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest, content_digest

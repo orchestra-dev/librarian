@@ -1,4 +1,3 @@
-from dataclasses import replace
 from enum import StrEnum, auto
 from functools import cache
 from hashlib import sha256
@@ -13,7 +12,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.record import record
+from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSet
 
 from librarian.core import outcomes

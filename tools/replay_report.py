@@ -1,6 +1,5 @@
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import field
 from heapq import nlargest
 from itertools import batched
 from pathlib import PurePosixPath
@@ -14,7 +13,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import record
+from std.record import field, record
 
 from librarian.core.collection import DEFAULT_DISCOVERY, PytestDiscovery
 from librarian.core.symbols import SymbolId

@@ -1,4 +1,3 @@
-from dataclasses import replace
 from itertools import accumulate, chain, pairwise
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final
@@ -6,7 +5,7 @@ lazy from collections.abc import Iterator
 
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
+from std.record import record, replace
 from std.result import Err, Ok, collected
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
