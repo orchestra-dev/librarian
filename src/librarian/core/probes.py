@@ -1,9 +1,10 @@
 from enum import StrEnum, auto
+from functools import cache
 from hashlib import sha256
 from itertools import accumulate
 from json import dumps
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -21,7 +22,6 @@ lazy from librarian.core.symbols import SymbolId
 LOCK_NAMES: Final = FrozenOrderedSet(Segment(name) for name in LOCKFILES)
 MODULE_SUFFIXES: Final = (".py", ".pyi")
 NO_NAMES: Final = FrozenOrderedSet[Segment]()
-NO_SHADOWS: Final = FrozenOrderedDict[RepoPath, FrozenList[RepoPath]]()
 
 
 @final
@@ -154,37 +154,76 @@ def _shadows(
     ))
 
 
+@final
+@record
+class _Shadow:
+    target: RepoPath
+    paths: FrozenList[RepoPath]
+
+
+@final
+@record
+class _Imports:
+    shadows: FrozenList[_Shadow]
+
+
 def _import_shadows(
-    importer: SymbolId,
+    importers: Iterable[SymbolId],
     *,
     snapshot: Snapshot,
-) -> OrderedMapping[RepoPath, FrozenList[RepoPath]]:
+) -> OrderedMapping[SymbolId, _Imports]:
     files = snapshot.graph.files
-    roots = FrozenList(
-        _root(each)
-        for each in search_roots(
-            str(importer.path),
-            layout=files.modules,
-            python_roots=snapshot.graph.packages.python_roots,
+
+    @cache
+    def roots(importer: RepoPath) -> OrderedSequence[RepoPath]:
+        return FrozenList(
+            _root(each)
+            for each in search_roots(
+                str(importer),
+                layout=files.modules,
+                python_roots=snapshot.graph.packages.python_roots,
+            )
         )
-    )
+
+    @cache
+    def shadow(target: RepoPath, search: OrderedSequence[RepoPath]) -> _Shadow:
+        return _Shadow(target=target, paths=_shadows(target, roots=search))
+
+    @cache
+    def imports(shadows: OrderedSequence[_Shadow]) -> _Imports:
+        return _Imports(shadows=FrozenList(shadows))
+
+    def imported(importer: SymbolId) -> _Imports:
+        search = roots(importer.path)
+        return imports(
+            FrozenList(
+                shadow(target, search) for target in files.targets(importer)
+            )
+        )
+
     return FrozenOrderedDict(
-        (target, _shadows(target, roots=roots))
-        for target in files.targets(importer)
+        (importer, imported(importer)) for importer in importers
     )
 
 
 def _observed(
-    shadows: OrderedMapping[RepoPath, FrozenList[RepoPath]],
+    importers: Iterable[SymbolId],
     *,
+    shadows: OrderedMapping[SymbolId, _Imports],
     observed: OrderedSet[RepoPath],
-) -> OrderedSequence[RepoPath]:
-    return FrozenList(
-        path
-        for target, paths in shadows.items()
-        if target in observed
-        for path in paths
+) -> Iterator[RepoPath]:
+    shared = FrozenOrderedSet(
+        imports
+        for importer in importers
+        if (imports := shadows.get(importer)) is not None
     )
+    seen = FrozenOrderedSet(
+        shadow
+        for imports in shared
+        for shadow in imports.shadows
+        if shadow.target in observed
+    )
+    return (path for shadow in seen for path in shadow.paths)
 
 
 def _presence(
@@ -211,9 +250,7 @@ def _listed(directory: RepoPath, *, snapshot: Snapshot) -> Probe:
 def _probe(
     lookup: Lookup,
     *,
-    shadows: OrderedMapping[
-        SymbolId, OrderedMapping[RepoPath, FrozenList[RepoPath]]
-    ],
+    shadows: OrderedMapping[SymbolId, _Imports],
     snapshot: Snapshot,
 ) -> Probe:
     match lookup:
@@ -224,11 +261,7 @@ def _probe(
         case ImportProbes(importers=importers, observed=observed):
             return Probe(
                 paths=FrozenOrderedSet(
-                    path
-                    for importer in importers
-                    for path in _observed(
-                        shadows.get(importer, NO_SHADOWS), observed=observed
-                    )
+                    _observed(importers, shadows=shadows, observed=observed)
                 )
             )
         case _:
@@ -255,10 +288,7 @@ def lookup_presences(
         if isinstance(lookup, ImportProbes)
         for importer in lookup.importers
     )
-    shadows = FrozenOrderedDict(
-        (importer, _import_shadows(importer, snapshot=snapshot))
-        for importer in importers
-    )
+    shadows = _import_shadows(importers, snapshot=snapshot)
     trees = snapshot.trees.keys()
     return FrozenOrderedDict(
         (
