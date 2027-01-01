@@ -14,8 +14,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    duplicates,
 )
+from std.consumers import duplicated
 from std.effect import Steps, do, effect
 from std.record import record, replace
 from std.result import catching
@@ -73,8 +73,8 @@ class InputTree:
     @catching(OSError, ValueError, RuntimeError)
     def contents(self) -> OrderedMapping[PurePosixPath, bytes] | None:
         entries = _inventory(PurePosixPath(), source=self)
-        if entries is None or duplicates(
-            (entry.path for entry in entries), at_most=1
+        if entries is None or (
+            (entry.path for entry in entries) ^ duplicated(at_most=1)
         ):
             return None
         directories = FrozenOrderedSet(_directories(entries))
@@ -393,8 +393,8 @@ def _mounted(
 ) -> InputSnapshot | None:
     destination, source = declaration
     listed = _inventory(destination, source=source)
-    if listed is None or duplicates(
-        (entry.path for entry in listed), at_most=1
+    if listed is None or (
+        (entry.path for entry in listed) ^ duplicated(at_most=1)
     ):
         return None
     ordered = sorted(listed, key=attrgetter("path"))

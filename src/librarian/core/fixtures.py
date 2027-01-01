@@ -10,9 +10,8 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
     OrderedSet,
-    grouped,
 )
-from std.consumers import related
+from std.consumers import grouped, related
 from std.record import record, replace
 from tree_sitter import Node
 
@@ -102,7 +101,7 @@ class FixtureSites:
     requests: FrozenList[FixtureRequest]
 
     def module_lookups(self) -> Iterator[FixtureRequest]:
-        sites = grouped(self.requests, by=_kind)
+        sites = self.requests ^ grouped(by=_kind)
         return (
             request
             for request in sites.get(RequestKind.LOOKUP, NO_REQUESTS)
@@ -631,7 +630,9 @@ NO_NAMES: Final = FrozenOrderedSet[str]()
 def plugin_imports(
     requests: Iterable[FixtureRequest],
 ) -> Iterator[ImportedPath]:
-    plugins = grouped(requests, by=_kind).get(RequestKind.PLUGIN, NO_REQUESTS)
+    plugins = (iter(requests) ^ grouped(by=_kind)).get(
+        RequestKind.PLUGIN, NO_REQUESTS
+    )
     return (
         ImportedPath(
             owner=plugin.requester,
@@ -667,7 +668,7 @@ def fixture_edges(
     collection: PytestDiscovery = DEFAULT_DISCOVERY,
     inherited: OrderedSequence[Edge] = NO_INHERITANCE,
 ) -> OrderedSequence[Edge]:
-    sites = grouped(requests, by=_kind)
+    sites = requests ^ grouped(by=_kind)
     plugins = _plugins(
         sites.get(RequestKind.PLUGIN, NO_REQUESTS),
         tree=tree,

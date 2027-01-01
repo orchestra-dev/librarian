@@ -53,8 +53,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import field, record, stateful
 lazy from std.collections import OrderedSet
 
@@ -699,7 +699,11 @@ class ModuleBindings:
         )
 
 
-def _frame(entry: Declaration | Directive) -> Frame:
+def _frame(entry: Declaration) -> Frame:
+    return entry.frame
+
+
+def _directive_frame(entry: Directive) -> Frame:
     return entry.frame
 
 
@@ -710,8 +714,8 @@ def _name(entry: Declaration) -> str:
 def _group_names(
     entries: Iterable[Declaration],
 ) -> Iterator[tuple[Frame, FrozenOrderedDict[str, FrozenList[Declaration]]]]:
-    for frame, declarations in grouped(entries, by=_frame).items():
-        yield frame, grouped(declarations, by=_name)
+    for frame, declarations in (iter(entries) ^ grouped(by=_frame)).items():
+        yield frame, (declarations ^ grouped(by=_name))
 
 
 def _indexed(source: ModuleSource) -> ModuleBindings:
@@ -743,9 +747,9 @@ def _indexed(source: ModuleSource) -> ModuleBindings:
             for entry in entries
             if isinstance(entry, ClassBody)
         ),
-        directives=grouped(
-            (entry for entry in entries if isinstance(entry, Directive)),
-            by=_frame,
+        directives=(
+            (entry for entry in entries if isinstance(entry, Directive))
+            ^ grouped(by=_directive_frame)
         ),
     )
 

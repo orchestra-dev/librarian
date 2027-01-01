@@ -3,7 +3,8 @@ from itertools import pairwise
 from typing import final
 lazy from collections.abc import Iterable
 
-from std.collections import FrozenList, duplicates
+from std.collections import FrozenList
+from std.consumers import duplicated
 from std.record import record
 
 from librarian.core.digests import content_digest
@@ -99,7 +100,7 @@ def combined(
     covered = coverage(item.coverage for item in groups)
     if (
         not groups
-        or duplicates((item.step for item in groups), at_most=1)
+        or ((item.step for item in groups) ^ duplicated(at_most=1))
         or not covered.valid()
     ):
         return Refused.INCOMPLETE

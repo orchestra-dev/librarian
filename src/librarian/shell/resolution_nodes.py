@@ -9,8 +9,8 @@ from std.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
     Relation,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -70,7 +70,7 @@ class _Directory:
         return Relation()
 
     def paths(self, store: Store, *, names: OrderedSet[str]) -> Iterator[str]:
-        for name, keys in grouped(names, by=_bucket).items():
+        for name, keys in (names ^ grouped(by=_bucket)).items():
             links = self.bucket(store, name=name)
             yield from (path for key in keys for path in links.at(key))
 
@@ -82,8 +82,8 @@ class _Directory:
         after: Iterable[tuple[str, str]],
     ) -> _Changes:
         old, new = FrozenOrderedSet(before), FrozenOrderedSet(after)
-        removed = grouped(old - new, by=_partition)
-        added = grouped(new - old, by=_partition)
+        removed = (old - new) ^ grouped(by=_partition)
+        added = (new - old) ^ grouped(by=_partition)
 
         def updated_bucket(name: str) -> Object:
             previous = self.bucket(store, name=name)

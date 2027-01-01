@@ -6,8 +6,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSet
 
@@ -209,7 +209,7 @@ def _symbol_path(symbol: Symbol) -> RepoPath:
 def declared(symbols: Iterable[Symbol]) -> Declared:
     return FrozenOrderedDict(
         (path, FrozenList(declarations(found)))
-        for path, found in grouped(symbols, by=_symbol_path).items()
+        for path, found in (iter(symbols) ^ grouped(by=_symbol_path)).items()
     )
 
 

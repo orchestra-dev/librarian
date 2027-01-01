@@ -4,7 +4,8 @@ from typing import Annotated, Final, Literal, final
 
 from pygit2 import Commit, Repository
 from std.codec import Json
-from std.collections import FrozenList, duplicates
+from std.collections import FrozenList
+from std.consumers import duplicated
 from std.files import read
 from std.record import record
 from std.result import Err, Ok, raised
@@ -35,7 +36,7 @@ class InvalidPlanError(ValueError):
 
 
 def _validate_keys(plan: OutcomePlan) -> OutcomePlan:
-    if duplicates(plan.keys, at_most=1):
+    if plan.keys ^ duplicated(at_most=1):
         raise InvalidPlanError(reason="an outcome plan cannot repeat keys")
     return plan
 

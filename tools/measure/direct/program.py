@@ -7,8 +7,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     OrderedSequence,
-    tally,
 )
+from std.consumers import tallied
 from std.files import ensured_directory, read, resolved_path
 from std.record import record
 from std.result import Ok, raised
@@ -79,8 +79,8 @@ def check_label(row: Check) -> str:
 
 
 def coverage_gaps(expected: Results, direct: Results) -> FrozenList[str]:
-    wanted = tally(map(check_label, expected.checks))
-    actual = tally(map(check_label, direct.checks))
+    wanted = map(check_label, expected.checks) ^ tallied()
+    actual = map(check_label, direct.checks) ^ tallied()
     return FrozenList((
         *(
             f"Missing direct result for {key}"

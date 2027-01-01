@@ -10,9 +10,8 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
     OrderedSequence,
-    grouped,
 )
-from std.consumers import related
+from std.consumers import grouped, related
 from std.record import record, replace
 
 from librarian.core.closures import connected
@@ -40,7 +39,7 @@ def _get[V](table: _Table[V], node: int) -> V | None:
 
 
 def _put[V](table: _Table[V], entries: Iterable[tuple[int, V]]) -> _Table[V]:
-    buckets = grouped(entries, by=_bucket)
+    buckets = iter(entries) ^ grouped(by=_bucket)
     return table | FrozenOrderedDict(
         (
             bucket,

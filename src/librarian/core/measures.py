@@ -7,9 +7,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
-    tally,
 )
+from std.consumers import grouped, tallied
 from std.record import record
 from std.result import Err, catching
 from tree_sitter import QueryError
@@ -194,7 +193,7 @@ def _owner(pair: tuple[SymbolId, int]) -> SymbolId:
 def _summed(
     owned: Iterable[tuple[SymbolId, int]],
 ) -> Iterator[tuple[SymbolId, int]]:
-    by_owner = grouped(owned, by=_owner)
+    by_owner = iter(owned) ^ grouped(by=_owner)
     yield from (
         (owner, total)
         for owner, amounts in by_owner.items()
@@ -231,8 +230,8 @@ def _written(
         (owners.owner(token), token.start_point.row)
         for token in tokens(root, spec=spec)
     )
-    yield TOKENS, tally(owner for owner, _ in placed)
-    yield LINES, tally(owner for owner, _ in FrozenOrderedSet(placed))
+    yield TOKENS, ((owner for owner, _ in placed) ^ tallied())
+    yield LINES, ((owner for owner, _ in FrozenOrderedSet(placed)) ^ tallied())
 
 
 def measured(

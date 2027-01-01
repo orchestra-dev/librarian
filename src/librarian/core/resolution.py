@@ -6,9 +6,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
-from std.consumers import related
+from std.consumers import grouped, related
 from std.record import record
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -75,8 +74,8 @@ class Facts:
     def changes(self, other: Facts) -> Iterator[str]:
         if self.symbols.defined != other.symbols.defined:
             yield from _changed(
-                grouped(self.symbols.defined, by=_symbol_name),
-                grouped(other.symbols.defined, by=_symbol_name),
+                (self.symbols.defined ^ grouped(by=_symbol_name)),
+                (other.symbols.defined ^ grouped(by=_symbol_name)),
             )
         yield from self.symbols.crates ^ other.symbols.crates
         if self.symbols.aliases != other.symbols.aliases:

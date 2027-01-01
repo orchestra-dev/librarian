@@ -15,8 +15,8 @@ from std.collections import (
     FrozenOrderedDict,
     OrderedMapping,
     OrderedSequence,
-    duplicates,
 )
+from std.consumers import duplicated
 from std.files import FileKind, resolved_path
 from std.record import record
 from std.result import Err, Ok, catching, raised
@@ -274,7 +274,7 @@ def _inventory(
         for item in _packages(parent, venv=venv, details=details, reads=reads)
     )
     names = (package.installed.name for package in packages.values())
-    if repeated := duplicates(names, at_most=1):
+    if repeated := (names ^ duplicated(at_most=1)):
         raise ValueError(repeated)
     return packages
 

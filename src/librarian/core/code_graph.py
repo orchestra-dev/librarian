@@ -9,10 +9,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
-    tally,
 )
-from std.consumers import related
+from std.consumers import grouped, related, tallied
 from std.record import record, replace
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -157,8 +155,8 @@ def _category_of(placed: _Placed) -> str:
 
 
 def _total(counts: Iterable[Counts]) -> Counts:
-    amounts = grouped(
-        (pair for found in counts for pair in found.items()), by=_name
+    amounts = (pair for found in counts for pair in found.items()) ^ grouped(
+        by=_name
     )
     return FrozenOrderedDict(
         (name, sum(amount for _, amount in pairs))
@@ -197,7 +195,7 @@ def _graph_node(
     kind, file = _described(members, level=level)
     counts = FrozenOrderedDict(
         (category, _total(each.counts for each in found))
-        for category, found in grouped(members, by=_category_of).items()
+        for category, found in (members ^ grouped(by=_category_of)).items()
     )
     packages = FrozenOrderedSet(each.package.name for each in members)
     kinds = sorted(each.symbol.kind for each in members)
@@ -207,7 +205,7 @@ def _graph_node(
         file=file,
         package=next(iter(packages), ""),
         symbols=len(members),
-        kinds=tally(kinds),
+        kinds=(kinds ^ tallied()),
         counts=counts,
         scores=FrozenOrderedDict.of(profile.scores(counts)),
     )
@@ -247,9 +245,9 @@ def _ends(pair: tuple[tuple[int, int], str]) -> tuple[int, int]:
 def _graph_links(
     linked: Iterable[tuple[tuple[int, int], str]],
 ) -> Iterator[GraphLink]:
-    by_ends = grouped(linked, by=_ends)
+    by_ends = iter(linked) ^ grouped(by=_ends)
     for (source, target), found in sorted(by_ends.items()):
-        kinds = tally(sorted(kind for _, kind in found))
+        kinds = sorted(kind for _, kind in found) ^ tallied()
         yield GraphLink(source=source, target=target, kinds=kinds)
 
 
@@ -327,7 +325,7 @@ def code_graph(
     level: Level,
 ) -> CodeGraph:
     placed = _placed(data, measured=measured, profile=profile, level=level)
-    members = sorted(grouped(placed, by=_node_of).items())
+    members = sorted((placed ^ grouped(by=_node_of)).items())
     places = FrozenOrderedDict(
         (str(each.symbol.id), place)
         for place, (_, found) in enumerate(members)

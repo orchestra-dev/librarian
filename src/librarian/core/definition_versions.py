@@ -7,8 +7,8 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    grouped,
 )
+from std.consumers import grouped
 from std.record import record
 lazy from std.collections import OrderedSequence
 
@@ -67,7 +67,7 @@ def ordered_edges(edges: Iterable[Edge]) -> FrozenList[Edge]:
 
 
 def definitions(graph: Graph) -> Iterator[Definition]:
-    declared = grouped(graph.symbols, by=_name)
+    declared = graph.symbols ^ grouped(by=_name)
     references = FrozenOrderedDict(
         (name, ordered_edges(graph.uses.get(name, ())))
         for name in sorted(declared)
