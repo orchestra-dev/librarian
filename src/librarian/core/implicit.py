@@ -785,17 +785,30 @@ def implicit_facts(source: ParsedSource | None) -> ImplicitFacts:
     )
 
 
-def _present[T](found: Iterable[T | None]) -> FrozenList[T]:
-    return FrozenList(each for each in found if each is not None)
-
-
 def _dispatch(nodes: OrderedSequence[Node]) -> Dispatch:
     return Dispatch(
-        declared=_present(chain.from_iterable(map(_declared, nodes))),
-        returns=_present(map(_returned, nodes)),
-        aliases=_present(map(_alias, nodes)),
-        iterations=_present(map(_iteration, nodes)),
-        accesses=_present(map(_access, nodes)),
+        declared=FrozenList(
+            found
+            for node in nodes
+            for found in _declared(node)
+            if found is not None
+        ),
+        returns=FrozenList(
+            returned
+            for node in nodes
+            if (returned := _returned(node)) is not None
+        ),
+        aliases=FrozenList(
+            alias for node in nodes if (alias := _alias(node)) is not None
+        ),
+        iterations=FrozenList(
+            iteration
+            for node in nodes
+            if (iteration := _iteration(node)) is not None
+        ),
+        accesses=FrozenList(
+            access for node in nodes if (access := _access(node)) is not None
+        ),
     )
 
 
