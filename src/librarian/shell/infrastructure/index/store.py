@@ -3,13 +3,12 @@ from functools import lru_cache, partial
 from itertools import chain
 from logging import getLogger
 from pathlib import Path, PurePosixPath
-from re import fullmatch
 from sqlite3 import DatabaseError
 from stat import S_ISREG
 from subprocess import CalledProcessError, SubprocessError
 from sys import executable
 from typing import Final, Protocol, assert_never, final, override
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Iterator
 lazy from sqlite3 import Connection
 
 from std.codec import Json, Tags, Utf8
@@ -21,8 +20,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.command import CommandFailed, detached
-from std.effect import effect
-from std.files import read, renamed, unlinked, write
+from std.files import renamed, write
 from std.record import record, replace, stateful
 from std.result import (
     Err,
@@ -101,12 +99,9 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.shell.file_reads import (
-    FILE_BYTES,
     FILE_LSTAT,
     file_stamp,
-    glob_paths,
     read_all,
-    read_values,
 )
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.index_command import REBUILD
@@ -120,18 +115,27 @@ from librarian.shell.index_inputs import (
 )
 from librarian.shell.index_progress import record_stage, report
 from librarian.shell.index_wire import (
-    ANALYSIS,
     SNAPSHOT,
     DependencyIndex,
     EncodedMeta,
     StoredMeta,
     WireSnapshot,
-    analysis_bytes,
     decoded_meta,
     dependency_bytes,
     dependency_manifest,
 )
 from librarian.shell.infrastructure.index.activity import IndexMonitor
+from librarian.shell.infrastructure.index.analyses import (
+    Analysis,
+    AnalysisFiles,
+    Publication,
+)
+from librarian.shell.infrastructure.index.catalog import (
+    NOTHING_REPORTED,
+    Catalog,
+    CatalogFiles,
+    Reference,
+)
 from librarian.shell.infrastructure.index.commands import (
     ENVIRONMENT,
     INDEX,
@@ -144,22 +148,14 @@ from librarian.shell.infrastructure.index.commands import (
     staging_for,
 )
 from librarian.shell.infrastructure.index.inputs import stage_dependency
-from librarian.shell.infrastructure.index.payload import (
-    IndexPayload,
-    InvalidAnalysisError,
-    PayloadVersion,
-    open_payload,
-)
 from librarian.shell.infrastructure.index.proofs import (
-    GENERATION,
-    PROOF_SUFFIX,
     CommandStore,
 )
+from librarian.shell.infrastructure.index.snapshots import SnapshotFiles
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
     cache_home,
-    ensure_directory,
     ensure_parents,
     read_optional,
     resolved,
@@ -414,162 +410,23 @@ def index_documents(
     )
 
 
-@lru_cache(maxsize=128)
-def _digest(path: Path, _stamp: str) -> Digest | None:
-    data = read_optional(path)
-    return content_digest(data) if data is not None else None
-
-
-def _matches(path: Path, *, digest: Digest | None) -> bool:
-    found = stat_optional(path)
-    return (
-        digest is not None
-        and found is not None
-        and S_ISREG(found.st_mode)
-        and _digest(path, file_stamp(found)) == digest
-    )
-
-
-@final
-@record
-class Reference:
-    identity: Digest
-    generation: Digest
-    parser: Digest | None
-
-
-@final
-@record
-class Catalog:
-    commit: str | None = None
-    recent: FrozenList[Reference] = FrozenList()
-    failed: FailedBuild | None = None
-
-    def selected(self, entry: Reference, *, commit: str | None) -> Catalog:
-        others = (ref for ref in self.recent if ref.identity != entry.identity)
-        return Catalog(
-            commit=commit,
-            recent=FrozenList((entry, *others))[:RETAINED],
-        )
-
-
-@final
-@record
-class _FailureReport:
-    stamp: str
-    problem: IndexFailure
-
-
-@final
-@record
-class _FailedInputs:
-    stamp: str
-    digest: Digest
-
-
-RETAINED: Final = 4
-CATALOG: Final = Json(Catalog, tags=Tags.OMITTED)
-FAILURE_REPORT: Final = Json(_FailureReport, tags=Tags.OMITTED)
-FAILED_INPUTS: Final = Json(_FailedInputs, tags=Tags.OMITTED)
 SNAPSHOTS: Final = "snapshots"
-
-
-@final
-@record
-class _Verified:
-    stamp: str
-    node: Object
-
-
-type VerifiedFiles = OrderedMapping[str, _Verified]
-
-
-@catching(OSError)
-def _snapshot_file(path: Path, *, previous: VerifiedFiles) -> _Verified:
-    found = raised(FILE_LSTAT(path))
-    if not S_ISREG(found.st_mode):
-        raise InvalidAnalysisError(path)
-    stamp = file_stamp(found)
-    known = previous.get(path.name)
-    if known is not None and known.stamp == stamp:
-        return known
-    data = raised(FILE_BYTES(path))
-    node = Object.of(data)
-    after = raised(FILE_LSTAT(path))
-    if node.id != path.name or file_stamp(after) != stamp:
-        raise InvalidAnalysisError(path)
-    return _Verified(stamp=stamp, node=node)
-
-
-@effect
-async def _write_snapshots(
-    root: Path,
-    additions: OrderedSequence[Object],
-) -> Ok[None]:
-    for item in additions:
-        path = root / item.id
-        raised(await (item.data >> write(bytes, mode="replace") >> path))
-    return Ok(None)
 
 
 @final
 class _Snapshots:
     def __init__(self, directory: Path) -> None:
-        self.root = directory / SNAPSHOTS
-        self.previous: VerifiedFiles = FrozenOrderedDict()
-
-    def _observed(self, keys: Iterable[Digest]) -> VerifiedFiles:
-        read_file = partial(_snapshot_file, previous=self.previous)
-        return read_values(self.root, keys, reader=read_file)
-
-    def _required(self, meta: IndexManifest) -> StoredMeta:
-        keys = FrozenOrderedSet(ref.digest for ref in meta.files)
-        if not all(fullmatch(GENERATION, key) for key in keys):
-            raise InvalidAnalysisError(self.root)
-        found = self._observed(keys)
-        self.previous = found
-        snapshots = FrozenList(
-            file.node
-            for ref in meta.files
-            if (file := found.get(ref.digest)) is not None
-        )
-        if len(snapshots) != len(meta.files):
-            raise InvalidAnalysisError(self.root)
-        return StoredMeta(meta=meta, snapshots=snapshots)
+        self.files: Final = SnapshotFiles(directory / SNAPSHOTS)
 
     def stored(self, meta: IndexManifest) -> StoredMeta | None:
-        match catching(OSError)(self._required)(meta):
-            case Ok(stored):
-                return stored
-            case _:
-                return None
+        return value(self.files.stored(meta) > run)
 
     def install(self, items: OrderedSequence[Object]) -> None:
-        if not items:
-            return
-        ensure_directory(self.root.parent)
-        ensure_directory(self.root)
-        additions = FrozenOrderedSet(item.id for item in items)
-        found = self._observed(additions)
-        if missing := FrozenList(
-            item for item in items if item.id not in found
-        ):
-            value(_write_snapshots(self.root, missing) > run)
-        if found:
-            self.previous = FrozenOrderedDict.of(self.previous) | found
+        if items:
+            raised(self.files.install(items) > run)
 
     def publish(self, meta: IndexUpdate) -> EncodedMeta:
-        encoded = EncodedMeta.of(meta)
-        self.install(encoded.additions)
-        _ = self._required(encoded.manifest)
-        return encoded
-
-
-@final
-@record
-class _Selected:
-    meta: IndexManifest
-    dependencies: FrozenList[DependencyIndex]
+        return raised(self.files.publish(meta) > run)
 
 
 @final
@@ -580,108 +437,44 @@ class Published:
 
 
 @final
-@stateful
-class Analysis:
-    entry: Reference
-    payload: IndexPayload
-    stored: StoredMeta
-    dependencies: FrozenList[DependencyIndex]
-    parsed: ParsedInputs = NO_INPUTS
-
-    @property
-    def data(self) -> bytes:
-        return raised(self.payload.validated() > run)
-
-    @override
-    def __eq__(self, other: object) -> bool:
-        return (
-            isinstance(other, Analysis)
-            and self.entry == other.entry
-            and self.stored == other.stored
-            and self.dependencies == other.dependencies
-            and self.parsed == other.parsed
-        )
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.entry)
-
-
-@final
-@record
-class _AnalysisRead:
-    path: Path
-    entry: Reference
-    commit: str | None
-    stamp: str
-
-
-@do
-def _analysis(request: _AnalysisRead) -> Steps[_Selected | None, Malformed]:
-    path = request.path
-    entry = request.entry
-    payload = read_optional(path)
-    if payload is None or content_digest(payload) != entry.generation:
-        return None
-    text = yield from Utf8.parse(payload)
-    wire = yield from ANALYSIS.parse(text)
-    if wire.identity != entry.identity:
-        return None
-    revision = wire.meta.revision
-    if revision is not None and revision.context.parser != entry.parser:
-        return None
-    return _Selected(
-        meta=replace(wire.meta, commit=request.commit),
-        dependencies=FrozenList(each.indexed for each in wire.dependencies),
-    )
-
-
-@final
 class AnalysisStore:
     def __init__(self, *, path: Path) -> None:
         self.path: Final = path
         self.directory: Final = path.with_name(f"{path.name}.analyses-v5")
-        self.catalog_path: Final = self.directory / "catalog.json"
-        self.failure_path: Final = self.directory / "failure.json"
-        self.inputs_path: Final = self.directory / "failed-inputs.json"
+        self.files: Final = CatalogFiles(directory=self.directory)
+        self.catalog_path: Final = self.files.catalog_path
+        self.failure_path: Final = self.files.failure_path
+        self.inputs_path: Final = self.files.inputs_path
         self.lock_path: Final = path.with_name(f"{path.name}.lock")
         self.log_path: Final = path.with_name(f"{path.name}.log")
         self.monitor: Final = IndexMonitor(
             path=path.with_name(f"{path.name}.claim.json")
         )
-        self._read = lru_cache(maxsize=1)(_analysis)
-        self._verified: PayloadVersion | None = None
         self.snapshots: Final = _Snapshots(self.directory)
+        self.analyses: Final = AnalysisFiles(
+            self.directory, catalog=self.files, snapshots=self.snapshots.files
+        )
 
     def catalog(self) -> Catalog:
-        found = self.catalog_path >> read(CATALOG) > run
-        return found.value if isinstance(found, Ok) else Catalog()
+        return value(self.files.catalog() > run)
 
     def failure_stamp(self, catalog: Catalog) -> str | None:
-        if catalog.failed is None:
-            return None
-        found = stat_optional(self.catalog_path)
-        return file_stamp(found) if found is not None else None
+        return (
+            value(self.files.failure_stamp(catalog) > run)
+            if catalog.failed is not None
+            else None
+        )
 
     def superseded(self, catalog: Catalog, *, stamp: str | None) -> bool:
-        return catalog != self.catalog() or self.failure_stamp(catalog) != stamp
+        return value(self.files.superseded(catalog, stamp=stamp) > run)
 
     def reported(
         self,
         stamp: str | None,
     ) -> tuple[IndexFailure | None, Digest | None]:
         if stamp is None:
-            return None, None
-        report = self.failure_path >> read(FAILURE_REPORT) > run
-        inputs = self.inputs_path >> read(FAILED_INPUTS) > run
-        return (
-            report.value.problem
-            if isinstance(report, Ok) and report.value.stamp == stamp
-            else None,
-            inputs.value.digest
-            if isinstance(inputs, Ok) and inputs.value.stamp == stamp
-            else None,
-        )
+            return NOTHING_REPORTED
+        return value(self.files.reported(stamp) > run)
 
     def failure(
         self,
@@ -690,29 +483,7 @@ class AnalysisStore:
         problem: IndexFailure,
         inputs: Digest | None,
     ) -> None:
-        ensure_directory(self.directory)
-        revised_catalog = replace(self.catalog(), failed=failed)
-        self._save(revised_catalog)
-        stamp = self.failure_stamp(revised_catalog)
-        if stamp is None:
-            return
-        report = _FailureReport(stamp=stamp, problem=problem)
-        _ = (
-            report >> write(FAILURE_REPORT, mode="replace") >> self.failure_path
-            > run
-        )
-        if inputs is None:
-            return
-        recorded = _FailedInputs(stamp=stamp, digest=inputs)
-        _ = (
-            recorded >> write(FAILED_INPUTS, mode="replace") >> self.inputs_path
-            > run
-        )
-
-    def _save(self, catalog: Catalog) -> None:
-        raised(
-            catalog >> write(CATALOG, mode="replace") >> self.catalog_path > run
-        )
+        raised(self.files.failure(failed, problem=problem, inputs=inputs) > run)
 
     def current(self) -> Analysis | None:
         return self.selected(self.catalog())
@@ -745,60 +516,14 @@ class AnalysisStore:
         published: Published | None = None,
     ) -> Analysis | None:
         fresh = (
-            published
+            published.parsed
             if published is not None and published.entry == entry
             else None
         )
-        if (
-            not fullmatch(GENERATION, entry.generation)
-            or entry.parser != parser_digest()
-            or (entry.parser is None and fresh is None)
-        ):
-            return None
-        path = self.directory / f"{entry.generation}.json"
-        found = stat_optional(path)
-        if found is None or not S_ISREG(found.st_mode):
-            return None
-        request = _AnalysisRead(
-            path=path, entry=entry, commit=commit, stamp=file_stamp(found)
+        opening = self.analyses.open(
+            entry, commit=commit, parser=parser_digest(), fresh=fresh
         )
-        match self._read(request):
-            case Ok(_Selected() as selected):
-                return self._opened(
-                    request,
-                    selected,
-                    parsed=fresh.parsed if fresh is not None else NO_INPUTS,
-                )
-            case _:
-                return None
-
-    def _opened(
-        self,
-        request: _AnalysisRead,
-        selected: _Selected,
-        *,
-        parsed: ParsedInputs,
-    ) -> Analysis | None:
-        digest = selected.meta.data
-        if digest is None:
-            return None
-        attempt = open_payload(
-            request.path.with_suffix(".scip"),
-            digest=digest,
-            previous=self._verified,
-        )
-        match attempt > run:
-            case Ok(payload) if stored := self.snapshots.stored(selected.meta):
-                self._verified = payload.version
-                return Analysis(
-                    entry=request.entry,
-                    payload=payload,
-                    stored=stored,
-                    dependencies=selected.dependencies,
-                    parsed=parsed,
-                )
-            case _:
-                return None
+        return value(opening > run)
 
     def publish(
         self,
@@ -809,51 +534,26 @@ class AnalysisStore:
         dependencies: OrderedSequence[DependencyIndex],
         parsed: ParsedInputs = NO_INPUTS,
     ) -> Published:
-        if not _matches(staging, digest=meta.data):
-            raise InvalidAnalysisError(staging)
-        ensure_directory(self.directory)
-        encoded = self.snapshots.publish(meta)
-        payload = analysis_bytes(
-            identity, meta=encoded.manifest, dependencies=dependencies
-        )
         parser = (
             meta.revision.context.parser
             if meta.revision is not None
             else parser_digest()
         )
-        entry = Reference(
-            identity=identity, generation=content_digest(payload), parser=parser
+        request = Publication(
+            staging=staging,
+            identity=identity,
+            meta=meta,
+            dependencies=FrozenList(dependencies),
+            parser=parser,
         )
-        target = self.directory / entry.generation
-        raised(renamed(staging, to=target.with_suffix(".scip")) > run)
-        raised(
-            payload
-            >> write(bytes, mode="replace")
-            >> target.with_suffix(".json")
-            > run
-        )
-        self.select(entry, commit=meta.commit)
+        placed = raised(self.analyses.publish(request) > run)
         return Published(
-            entry=entry,
-            parsed=replace(parsed, snapshots=encoded.snapshots),
+            entry=placed.entry,
+            parsed=replace(parsed, snapshots=placed.snapshots),
         )
 
     def select(self, entry: Reference, *, commit: str | None) -> None:
-        catalog = self.catalog()
-        selected = catalog.selected(entry, commit=commit)
-        if selected != catalog:
-            self._save(selected)
-        if catalog.failed is not None:
-            _ = self.failure_path >> unlinked > run
-            _ = self.inputs_path >> unlinked > run
-        retained = FrozenOrderedSet(ref.generation for ref in selected.recent)
-        for path in value(glob_paths(self.directory, "*") > run):
-            if (
-                path.suffix in {".json", ".scip", PROOF_SUFFIX}
-                and path.stem not in retained
-                and fullmatch(GENERATION, path.stem)
-            ):
-                _ = path >> unlinked > run
+        raised(self.files.select(entry, commit=commit) > run)
 
 
 def _index_stamp(path: Path, meta: Path) -> str:
