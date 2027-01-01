@@ -9,7 +9,7 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 from pygit2 import Commit, Diff, GitError, init_repository
 from pygit2.enums import ApplyLocation, ResetMode
 from std import blocking
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -122,10 +122,10 @@ class TsconfigFile(TypedDict, closed=True):
 
 
 type Packages = FrozenList[Package]
-CONFIG: Final = Json(PyrightFile, preserve_type=False)
-TSCONFIG_FILE: Final = Json(TsconfigFile, preserve_type=False)
-ENVIRONMENT: Final = Json(PythonEnvironment, preserve_type=False)
-PACKAGES: Final = Json(Packages, preserve_type=False)
+CONFIG: Final = Json(PyrightFile, tags=Tags.OMITTED)
+TSCONFIG_FILE: Final = Json(TsconfigFile, tags=Tags.OMITTED)
+ENVIRONMENT: Final = Json(PythonEnvironment, tags=Tags.OMITTED)
+PACKAGES: Final = Json(Packages, tags=Tags.OMITTED)
 INDEX: Final = "index.scip"
 INDEXER_CACHE: Final = "librarian/indexers"
 NPM_CACHE: Final = "npm_config_cache"

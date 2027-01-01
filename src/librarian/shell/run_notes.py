@@ -3,7 +3,7 @@ from json import dumps
 from typing import Final, final
 lazy from collections.abc import Iterator
 
-from std.codec import Codec, Json
+from std.codec import Codec, Json, Tags
 from std.collections import FrozenList, FrozenOrderedSet
 from std.consumers import grouped
 from std.record import record, replace
@@ -78,13 +78,13 @@ class WireModuleRun:
         return ModuleName(path=self.path, body=self.body)
 
 
-RUN_FILE: Final = Json(WireRunFile, preserve_type=False)
-CLOSURE: Final = Json(WireClosure, preserve_type=False)
-OPENED: Final = Json(WireOpened, preserve_type=False)
-CASE: Final = Json(WireCaseRun, preserve_type=False)
-MODULE: Final = Json(WireModuleRun, preserve_type=False)
+RUN_FILE: Final = Json(WireRunFile, tags=Tags.OMITTED)
+CLOSURE: Final = Json(WireClosure, tags=Tags.OMITTED)
+OPENED: Final = Json(WireOpened, tags=Tags.OMITTED)
+CASE: Final = Json(WireCaseRun, tags=Tags.OMITTED)
+MODULE: Final = Json(WireModuleRun, tags=Tags.OMITTED)
 type WireRun = WireCaseRun | WireModuleRun
-RUN: Final = Json(WireRun, preserve_type=False)
+RUN: Final = Json(WireRun, tags=Tags.OMITTED)
 
 
 def _about_names(*names: str | None) -> Digest:

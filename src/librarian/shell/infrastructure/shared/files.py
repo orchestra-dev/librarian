@@ -20,7 +20,7 @@ from os import (
 from pathlib import Path
 from shutil import rmtree
 from time import sleep
-from typing import Final, final
+from typing import Final, Never, final
 lazy from collections.abc import Callable, Generator
 lazy from os import stat_result
 
@@ -63,7 +63,7 @@ def common_git_dir(git_dir: Path) -> Path:
 
 
 def stat_optional(path: Path) -> stat_result | None:
-    found = path >> file_stat(follow_symlinks=True) > run
+    found = path >> file_stat > run
     return found.value if isinstance(found, Ok) else None
 
 
@@ -95,7 +95,7 @@ async def _worktree_state(
     git_dir: Path,
     path: Path,
 ) -> Ok[None]:
-    _ = raised(await (workdir >> file_stat(follow_symlinks=True)))
+    _ = raised(await (workdir >> file_stat))
     value(await directories_below(git_dir, path))
     return Ok(None)
 
@@ -310,16 +310,31 @@ def exclusively[T, E](lock: Path, work: Effect[T, E]) -> Steps[T, E]:
     return done
 
 
+def _idle(_taken: None) -> bool:
+    return False
+
+
+def _contended(descriptor: int) -> Effect[bool]:
+    probing = partial(flock, descriptor, LOCK_SH | LOCK_NB)
+    probe = blocking.call(probing, catching=OSError) >> _idle
+    return (probe.on(BlockingIOError) | Ok(True)) | Ok(False)
+
+
+@do
+def writer_busy(lock: Path) -> Steps[bool, Never]:
+    opening = partial(os.open, lock, O_RDONLY | O_NOFOLLOW)
+    descriptor = yield from (
+        blocking.call(opening, catching=OSError) | Ok(None)
+    )
+    if descriptor is None:
+        return False
+    closing = blocking.call(partial(close, descriptor))
+    busy = yield from _contended(descriptor).ensuring(closing)
+    return busy
+
+
 def writer_active(lock: Path) -> bool:
-    with ExitStack() as stack:
-        probe = _locked(
-            lock, mode=LOCK_SH | LOCK_NB, flags=O_RDONLY | O_NOFOLLOW
-        )
-        match catching(OSError)(stack.enter_context)(probe):
-            case Err(BlockingIOError()):
-                return True
-            case _:
-                return False
+    return value(writer_busy(lock) > run)
 
 
 @contextmanager

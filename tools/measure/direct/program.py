@@ -2,7 +2,7 @@ from pathlib import Path
 from sys import argv, stderr
 from typing import Final, Literal, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -139,7 +139,7 @@ class Paired:
 
 
 def paired_samples(folder: Path) -> Paired:
-    codec = Json(Sample, preserve_type=False)
+    codec = Json(Sample, tags=Tags.OMITTED)
     return Paired(
         baseline=optional_report(
             folder / "baseline" / "sample.json", codec=codec
@@ -382,7 +382,7 @@ def run_edit(
     save_report(
         arm.folder / "direct.json",
         report,
-        codec=Json(Report, preserve_type=False),
+        codec=Json(Report, tags=Tags.OMITTED),
     )
     save_text(
         arm.folder / "state",

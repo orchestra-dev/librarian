@@ -5,9 +5,9 @@ from typing import Final, final
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
-from std.codec import Json, Utf8
+from std.codec import Json, Tags, Utf8
 from std.collections import FrozenOrderedDict
-from std.files import file_stat, write
+from std.files import link_stat, write
 from std.record import record
 from std.result import Err, FailureError, Ok, catching, raised
 lazy from std.collections import OrderedMapping
@@ -51,7 +51,7 @@ class _Directory:
             raise HistoryError(reason="Unexpected archive data")
 
 
-_DIRECTORY: Final = Json(_Directory, preserve_type=False)
+_DIRECTORY: Final = Json(_Directory, tags=Tags.OMITTED)
 
 
 @final
@@ -74,7 +74,7 @@ class ObjectArchive:
             OverflowError,
         )
         def attempt() -> T | None:
-            info = raised(self.path >> file_stat(follow_symlinks=False) > run)
+            info = raised(self.path >> link_stat > run)
             if not S_ISREG(info.st_mode) or info.st_nlink != 1:
                 return None
             raw = raised(view_contents(self.path) > run)
@@ -99,7 +99,7 @@ class ObjectArchive:
         *,
         objects: OrderedMapping[Digest, Object],
     ) -> None:
-        match self.path >> file_stat(follow_symlinks=False) > run:
+        match self.path >> link_stat > run:
             case Ok(info) if S_ISREG(info.st_mode) and info.st_nlink == 1:
                 pass
             case Err(FileNotFoundError()):

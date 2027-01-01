@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Annotated, Final, Literal, final
 
 from pygit2 import Commit, Repository
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import FrozenList
 from std.consumers import duplicated
 from std.files import read
@@ -26,7 +26,7 @@ class OutcomePlan:
     version: Literal[1] = 1
 
 
-PLAN: Final = Json(OutcomePlan, preserve_type=False)
+PLAN: Final = Json(OutcomePlan, tags=Tags.OMITTED)
 
 
 @final

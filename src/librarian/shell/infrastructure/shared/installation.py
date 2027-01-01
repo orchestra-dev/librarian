@@ -14,7 +14,13 @@ lazy from os import DirEntry, stat_result
 
 from std import blocking, effect
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.files import file_stat, renamed, resolved_path, unlinked, write
+from std.files import (
+    link_stat,
+    renamed,
+    resolved_path,
+    unlinked,
+    write,
+)
 from std.record import record
 from std.result import Err, Ok, catching, raised, value
 lazy from std.collections import OrderedSequence
@@ -121,7 +127,7 @@ async def installation_fingerprint(
     synced: stat_result | None = None,
     links: Links = Links.FOLLOW,
 ) -> bytes:
-    root = raised(await (folder >> file_stat(follow_symlinks=False)))
+    root = raised(await (folder >> link_stat))
     if not S_ISDIR(root.st_mode):
         raise NotADirectoryError(folder)
     entries = _entries(str(folder), synced=synced, links=links)

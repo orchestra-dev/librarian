@@ -4,17 +4,20 @@ from typing import Final, final
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
 
-from std.codec import Json
-from std.files import read, unlinked, write
+from std.codec import Json, Tags
+from std.effect import do
+from std.files import optional, read, unlinked, write
 from std.record import field, stateful
 from std.result import Err, Ok, catching
+from std.schema import Malformed
+lazy from std.effect import Steps
 
 from librarian.core.index_view import IndexActivity
 from librarian.shell.index_progress import tracking
-from librarian.shell.infrastructure.shared.files import available, writer_active
+from librarian.shell.infrastructure.shared.files import available, writer_busy
 from librarian.shell.runtime import run
 
-ACTIVITY: Final = Json(IndexActivity, preserve_type=False)
+ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
 
 
 @final
@@ -27,14 +30,14 @@ class IndexMonitor:
     def _lock(self) -> Path:
         return self.path.with_name(f"{self.path.name}.lock")
 
-    def current(self) -> IndexActivity | None:
-        if not writer_active(self._lock):
+    @do
+    def current(self) -> Steps[IndexActivity | None, OSError]:
+        if not (yield from writer_busy(self._lock)):
             return None
-        match self.path >> read(ACTIVITY) > run:
-            case Ok(stage) if writer_active(self._lock):
-                return stage
-            case _:
-                return None
+        found = self.path >> optional(read(ACTIVITY))
+        stage = yield from (found.on(Malformed) | Ok(None))
+        still = yield from writer_busy(self._lock)
+        return stage if still else None
 
     def _update(self, message: str) -> None:
         activity = IndexActivity(stage=message, started_at=self.clock())

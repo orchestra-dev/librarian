@@ -3,7 +3,7 @@ from itertools import accumulate, chain
 from typing import Final, final
 lazy from collections.abc import Iterable, Iterator
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -172,12 +172,12 @@ class _Graph:
         )
 
 
-GRAPH: Final = Json(_Graph, preserve_type=False)
-FACTS: Final = Json(Facts, preserve_type=False)
-ANSWERS: Final = Json(Answers, preserve_type=False)
-DEFINITIONS: Final = Json(Definitions, preserve_type=False)
-LINKS: Final = Json(Links, preserve_type=False)
-CONTEXT: Final = Json(Context, preserve_type=False)
+GRAPH: Final = Json(_Graph, tags=Tags.OMITTED)
+FACTS: Final = Json(Facts, tags=Tags.OMITTED)
+ANSWERS: Final = Json(Answers, tags=Tags.OMITTED)
+DEFINITIONS: Final = Json(Definitions, tags=Tags.OMITTED)
+LINKS: Final = Json(Links, tags=Tags.OMITTED)
+CONTEXT: Final = Json(Context, tags=Tags.OMITTED)
 
 
 @final

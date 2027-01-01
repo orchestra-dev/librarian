@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 from string import hexdigits
 from typing import Final, Literal, assert_never, final
 
-from std.codec import Json
+from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -103,7 +103,7 @@ class Observation:
 
 
 SHA256_LENGTH: Final = 64
-TRACE: Final = Json(Begin | Visit | Reuse | End, preserve_type=False)
+TRACE: Final = Json(Begin | Visit | Reuse | End, tags=Tags.OMITTED)
 
 
 def digest(value: str) -> bool:

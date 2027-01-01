@@ -9,7 +9,7 @@ lazy from typing import IO
 
 from standards_cli.arguments import build
 from standards_cli.schema import Flag, Help, Positional
-from std.codec import Json, Toml
+from std.codec import Json, Tags, Toml
 from std.files import read
 from std.record import record, stateful
 from std.result import Err, Ok, catching, raised
@@ -155,7 +155,7 @@ class MapOutput(Enum):
     GRAPH = "graph"
 
 
-GRAPH: Final = Json(CodeGraph, preserve_type=False)
+GRAPH: Final = Json(CodeGraph, tags=Tags.OMITTED)
 PROFILE: Final = Toml(Profile)
 
 
