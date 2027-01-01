@@ -7,7 +7,7 @@ import pytest
 
 OPTION: Final = "--runtime-starts"
 PLUGIN: Final = "tools.runtime_starts.plugin"
-RUNTIME: Final = str(PurePath("librarian", "shell", "runtime.py"))
+RUNTIME: Final = str(PurePath("librarian") / "shell" / "runtime.py")
 STARTED: Final = "_Run._run"
 TOOL: Final = monitoring.OPTIMIZER_ID
 
