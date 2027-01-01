@@ -7,7 +7,8 @@ lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import units
 from librarian.core.agents import AgentName
-from librarian.core.declarations import Declarations
+from librarian.core.capabilities import language_capability
+from librarian.core.declarations import Declarations, Limit
 from librarian.core.dependency_graph import (
     Annotations,
     AspectLink,
@@ -545,3 +546,27 @@ def test_a_rule_reports_a_new_entry_to_the_same_recursive_group() -> None:
     assert not redirect.targets
     assert redirect.starts.before == FrozenOrderedSet((FIXTURE,))
     assert redirect.starts.after == FrozenOrderedSet((GUESSED,))
+
+
+def _inspecting(snapshot: Snapshot, path_text: str) -> Unit:
+    file = snapshot.tree.file(repo_path(path_text))
+    assert isinstance(file, File)
+    return Unit(
+        check=Check(
+            tool=Tool(name=ToolName("checker"), version=Version("1")),
+            rule=RuleTool(id=RuleId("checker")),
+            config=FrozenList(),
+            reach=units.Interface(),
+        ),
+        subject=units.InFile(file=file),
+    )
+
+
+def test_a_parsed_lock_file_is_resolved_without_a_language_index() -> None:
+    snapshot = _snapshot(TEST_SOURCES)
+    locked = language_capability(_inspecting(snapshot, LOCK), snapshot=snapshot)
+    data = language_capability(_inspecting(snapshot, RATES), snapshot=snapshot)
+    assert Limit.LANGUAGE_RESOLUTION not in locked.limits
+    assert not locked.unresolved_sources
+    assert Limit.LANGUAGE_RESOLUTION in data.limits
+    assert data.unresolved_sources == FrozenOrderedSet((repo_path(RATES),))
