@@ -3159,11 +3159,12 @@ Passes:
 ```python
 from collections.abc import Iterable
 
-from std.collections import OrderedMapping, tally
+from std.collections import OrderedMapping
+from std.consumers import tallied
 
 
 def counts(words: Iterable[str]) -> OrderedMapping[str, int]:
-    return tally(words)
+    return words ^ tallied()
 ```
 
 ## `manual-find-return-none`
