@@ -1,5 +1,5 @@
 from std.collections import FrozenList
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.dependencies import (
     Dependency,
@@ -123,9 +123,12 @@ def test_every_file_a_git_or_local_package_ships_is_mounted() -> None:
         ),
     ))
     registry, *others = installed
-    renamed = replace(
+    renamed = amend(
         registry,
-        files=FrozenList((DistributionFile("pydantic/renamed.py"),)),
+        to(
+            Installed,
+            files=FrozenList((DistributionFile("pydantic/renamed.py"),)),
+        ),
     )
     changed = FrozenList((renamed, *others))
     assert all(

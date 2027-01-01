@@ -9,7 +9,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import replace
+from std.record import amend, replace, to
 
 from librarian.core import declared_reads
 from librarian.core.agents import AgentName
@@ -349,7 +349,9 @@ def test_a_holder_does_not_conflict_with_its_own_holds() -> None:
 def test_a_hold_drifts_when_a_read_symbol_changes_signature(
     digest: str,
 ) -> None:
-    changed = replace(HELPER, signature=Digest(f"{HELPER.signature}{digest}"))
+    changed = amend(
+        HELPER, to(Function, signature=Digest(f"{HELPER.signature}{digest}"))
+    )
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
     assert drifted(hold, snapshot=_changed(HELPER, changed))
 
@@ -358,7 +360,9 @@ def test_a_hold_drifts_when_a_read_symbol_changes_signature(
 def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
     digest: str,
 ) -> None:
-    changed = replace(LEAF, signature=Digest(f"{LEAF.signature}{digest}"))
+    changed = amend(
+        LEAF, to(Function, signature=Digest(f"{LEAF.signature}{digest}"))
+    )
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
     assert not drifted(hold, snapshot=_changed(LEAF, changed))
 
@@ -395,7 +399,7 @@ def test_a_hold_drifts_when_a_read_file_changes() -> None:
 def test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature() -> (
     None
 ):
-    changed = replace(MODEL, signature=Digest("changed"))
+    changed = amend(MODEL, to(Class, signature=Digest("changed")))
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
     assert not drifted(hold, snapshot=_changed(MODEL, changed))
 
@@ -411,7 +415,9 @@ def _keyed(aspect: Aspect, target: Symbol, snapshot: Snapshot) -> Key:
 
 
 def test_a_body_change_changes_a_body_read_and_not_a_signature_read() -> None:
-    changed = _changed(HELPER, replace(HELPER, body=Digest("edited")))
+    changed = _changed(
+        HELPER, amend(HELPER, to(Function, body=Digest("edited")))
+    )
     assert _keyed(Aspect.BODY, HELPER, changed) != _keyed(
         Aspect.BODY, HELPER, SNAPSHOT
     )
@@ -423,7 +429,10 @@ def test_a_body_change_changes_a_body_read_and_not_a_signature_read() -> None:
 def test_a_presence_read_of_a_symbol_ignores_its_signature_and_body() -> None:
     changed = _changed(
         HELPER,
-        replace(HELPER, signature=Digest("edited"), body=Digest("edited")),
+        amend(
+            HELPER,
+            to(Function, signature=Digest("edited"), body=Digest("edited")),
+        ),
     )
     assert _keyed(Aspect.PRESENCE, HELPER, changed) == _keyed(
         Aspect.PRESENCE, HELPER, SNAPSHOT
@@ -431,7 +440,9 @@ def test_a_presence_read_of_a_symbol_ignores_its_signature_and_body() -> None:
 
 
 def test_adding_a_method_changes_a_members_read() -> None:
-    method = replace(_symbol("src/b.py::Model.save"), parent=MODEL.id)
+    method = amend(
+        _symbol("src/b.py::Model.save"), to(Function, parent=MODEL.id)
+    )
     added = _snapshot(FrozenList((*SYMBOLS, method)))
     assert _keyed(Aspect.MEMBERS, MODEL, added) != _keyed(
         Aspect.MEMBERS, MODEL, SNAPSHOT
@@ -441,7 +452,9 @@ def test_adding_a_method_changes_a_members_read() -> None:
 def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
     indexed = replace(PINS, index=Indexed(commands=FrozenList()))
-    assert not drifted(hold, snapshot=replace(SNAPSHOT, pins=indexed))
+    assert not drifted(
+        hold, snapshot=amend(SNAPSHOT, to(Snapshot, pins=indexed))
+    )
 
 
 def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:
@@ -473,8 +486,8 @@ def _closure_of(start: Function) -> Read:
 
 
 def test_overlapping_walks_preserve_each_callers_position_evidence() -> None:
-    snapshot = replace(
-        SNAPSHOT, position_readers=FrozenOrderedSet((HELPER.id,))
+    snapshot = amend(
+        SNAPSHOT, to(Snapshot, position_readers=FrozenOrderedSet((HELPER.id,)))
     )
     whole = _closure_of(RUN)
     tail = _closure_of(HELPER)
@@ -519,7 +532,7 @@ def test_a_deep_chain_can_be_explained_as_far_as_it_can_be_keyed() -> None:
         for caller, callee in pairwise(functions)
     )
     graph = Graph.of(symbols=functions, edges=edges)
-    snapshot = replace(SNAPSHOT, graph=graph)
+    snapshot = amend(SNAPSHOT, to(Snapshot, graph=graph))
     read = _closure_of(RUN)
     [facts] = read_facts((read,), snapshot=snapshot).values()
     assert len(facts) == len(functions)
@@ -540,7 +553,9 @@ def test_deep_declared_reads_reach_the_same_endpoints_in_both_directions() -> (
         ),
     )
     graph = Graph.of(symbols=functions, edges=FrozenList())
-    snapshot = replace(SNAPSHOT, graph=graph, declarations=declarations)
+    snapshot = amend(
+        SNAPSHOT, to(Snapshot, graph=graph, declarations=declarations)
+    )
     reach = declared_reads.Reach(snapshot)
     inputs = declared_reads.test_reads(
         FrozenList((One(symbol=RUN),)), reach=reach
@@ -579,9 +594,12 @@ def _recursive(target: Function) -> Snapshot:
             ),
         )),
     )
-    return replace(
+    return amend(
         SNAPSHOT,
-        graph=graph,
+        to(
+            Snapshot,
+            graph=graph,
+        ),
     )
 
 

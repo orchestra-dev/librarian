@@ -4,7 +4,7 @@ lazy from collections.abc import Iterator
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 
 from librarian.core import units
 from librarian.core.collection import Miscollected
@@ -62,11 +62,14 @@ def test_a_snapshot_pins_the_index_its_graph_holds_and_the_python() -> None:
     built = replace(
         NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
     )
-    indexed = replace(
+    indexed = amend(
         configured_workspace.librarian(worktree),
-        index=FakeIndex(stored=built),
-        tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED),
-        indexers=Commands(steps=commands),
+        to(
+            Librarian,
+            index=FakeIndex(stored=built),
+            tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED),
+            indexers=Commands(steps=commands),
+        ),
     )
     assert configured_workspace.opened(indexed).pins == Pins(
         key_format=KEY_FORMAT,
@@ -85,12 +88,16 @@ def test_an_unchanged_lock_cannot_conceal_an_interpreter_change() -> None:
     )
     app = configured_workspace.librarian(worktree)
     command = CommandGraph(policy=IndexPolicy.LOCAL)
-    current = replace(app, tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED))
+    current = amend(
+        app, to(Librarian, tree=FakeTree(root=TREE_ROOT, resolved=RESOLVED))
+    )
     before = Keys.opened(current, command=command)
     assert isinstance(before, Keys)
     assert before.session.pins.interpreter == RESOLVED
     lagging = replace(RESOLVED, version=Version("3.14.1"))
-    changed = replace(app, tree=FakeTree(root=TREE_ROOT, resolved=lagging))
+    changed = amend(
+        app, to(Librarian, tree=FakeTree(root=TREE_ROOT, resolved=lagging))
+    )
     assert Keys.opened(changed, command=command) == InterpreterLags(
         requested=Version("3.15"), resolved=lagging
     )
@@ -369,7 +376,7 @@ def _with_pytest_options(root: Path, *, source: str) -> Librarian:
         )),
     )
     assert instance is not None
-    return replace(instance, indexers=Disabled())
+    return amend(instance, to(Librarian, indexers=Disabled()))
 
 
 @pytest.mark.parametrize("source", FrozenList(("main.ts", "main.rs")))
@@ -416,9 +423,12 @@ def test_local_stages_recheck_nested_providers_and_their_record(
         tmp_path,
         FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
     )
-    app = replace(
+    app = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     marker = tmp_path / "command"
     marker.mkdir()
@@ -453,9 +463,12 @@ def test_providers_follow_the_files_present_under_an_unchanged_record(
         tmp_path,
         FrozenOrderedDict((("a.py", "import six\n"), ("uv.lock", LOCKED))),
     )
-    app = replace(
+    app = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     before = Keys.opened(app)
     assert isinstance(before, Keys)
@@ -674,8 +687,8 @@ def test_changing_just_pytest_ini_relinks_custom_fixture_requests(
         )),
     )
     graph = GraphStore.open(tmp_path / "graph.db")
-    revised_librarian = replace(
-        configured_workspace.librarian(worktree), graph=graph
+    revised_librarian = amend(
+        configured_workspace.librarian(worktree), to(Librarian, graph=graph)
     )
     before = Keys.opened(revised_librarian)
     assert isinstance(before, Keys)
@@ -785,7 +798,9 @@ def test_a_conflict_in_shared_setup_only_affects_tests_below_it(
         )),
     )
     graph = GraphStore.open(tmp_path / "graph.db")
-    application = replace(configured_workspace.librarian(worktree), graph=graph)
+    application = amend(
+        configured_workspace.librarian(worktree), to(Librarian, graph=graph)
+    )
     before = Keys.opened(application)
     assert isinstance(before, Keys)
     affected = "spec/test_one.py::test_one"
@@ -825,9 +840,12 @@ def price():
             ),
         )),
     )
-    application = replace(
+    application = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     before = Keys.opened(application)
     assert isinstance(before, Keys)
@@ -862,9 +880,12 @@ def test_a_provider_outside_the_tests_search_path_does_not_justify_reuse(
             ("test_billing.py", BILLING_TESTS),
         )),
     )
-    application = replace(
+    application = amend(
         configured_workspace.librarian(worktree),
-        graph=GraphStore.open(tmp_path / "graph.db"),
+        to(
+            Librarian,
+            graph=GraphStore.open(tmp_path / "graph.db"),
+        ),
     )
     before = Keys.opened(application)
     assert isinstance(before, Keys)

@@ -2,7 +2,7 @@ from pathlib import Path
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence
 
@@ -35,7 +35,7 @@ def _running() -> Keys:
     keys = unit_plans.profile_keys()
     assert keys.index_plan is not None
     application = FakeApplication(snapshot=keys.session, plan=keys.index_plan)
-    return replace(keys, application=application)
+    return amend(keys, to(Keys, application=application))
 
 
 def _definitions(

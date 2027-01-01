@@ -4,7 +4,7 @@ lazy from pathlib import Path
 from pygit2 import Commit, Oid, Repository, Signature, Tree, init_repository
 from std.codec import Json
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core import holds
 from librarian.core.digests import Digest
@@ -150,12 +150,19 @@ SHOP: Final = symbols("shop.py::price", "shop.py::fee", "b.py::rate")
 DATA: Final = (repo_path("z.csv"), repo_path("a.csv"))
 
 
-SHOP_CASE: Final = replace(
-    CENTS, symbols=FrozenOrderedSet(SHOP), opened=FrozenOrderedSet(DATA)
+SHOP_CASE: Final = amend(
+    CENTS,
+    to(
+        CaseRecording,
+        symbols=FrozenOrderedSet(SHOP),
+        opened=FrozenOrderedSet(DATA),
+    ),
 )
 
 
-SHOP_RECORDING: Final = replace(NOTED_RECORDING, cases=FrozenList((SHOP_CASE,)))
+SHOP_RECORDING: Final = amend(
+    NOTED_RECORDING, to(Recording, cases=FrozenList((SHOP_CASE,)))
+)
 
 
 def notes_tree(repository: Repository) -> Tree:

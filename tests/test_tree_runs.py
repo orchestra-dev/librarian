@@ -7,7 +7,7 @@ lazy from collections.abc import Callable
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -126,8 +126,10 @@ def test_a_run_cannot_substitute_another_interpreter(tmp_path: Path) -> None:
     )
     assert pinned is not None
     session = keyed.session
-    expected = replace(session, pins=replace(session.pins, interpreter=pinned))
-    with replace(keyed, session=expected).tree_run() as changed:
+    expected = amend(
+        session, to(Snapshot, pins=replace(session.pins, interpreter=pinned))
+    )
+    with amend(keyed, to(Keys, session=expected)).tree_run() as changed:
         assert changed == EnvironmentFailed(
             command=UV_SYNC, reason=PreparationFailure.INTERPRETER_CHANGED
         )
@@ -311,16 +313,19 @@ def test_namespaces_reject_ambiguous_paths_and_writable_overlays() -> None:
     ):
         path = PurePosixPath(name)
         mounts = FrozenOrderedDict(((path, source),))
-        assert replace(layout, readonly=mounts).prefix() is None
-        assert replace(layout, directory=path).prefix() is None
+        assert amend(layout, to(Namespace, readonly=mounts)).prefix() is None
+        assert amend(layout, to(Namespace, directory=path)).prefix() is None
     for origin in ("/", "../outside", "/source/../outside"):
         sources = FrozenOrderedDict(((directory, PurePosixPath(origin)),))
-        assert replace(layout, readonly=sources).prefix() is None
+        assert amend(layout, to(Namespace, readonly=sources)).prefix() is None
     scratch = Scratch.within(directory / "writable")
-    assert replace(layout, scratch=scratch).prefix() is None
-    linked = replace(layout, executable=directory / "program")
-    assert replace(linked, system=SystemFiles.PROCESS).prefix() is None
-    assert replace(linked, executable=source).prefix() is None
+    assert amend(layout, to(Namespace, scratch=scratch)).prefix() is None
+    linked = amend(layout, to(Namespace, executable=directory / "program"))
+    assert (
+        amend(linked, to(Namespace, system=SystemFiles.PROCESS)).prefix()
+        is None
+    )
+    assert amend(linked, to(Namespace, executable=source)).prefix() is None
 
 
 def test_writable_output_is_independent_of_the_read_only_tree() -> None:
@@ -329,14 +334,19 @@ def test_writable_output_is_independent_of_the_read_only_tree() -> None:
     layout = Namespace(
         directory=directory, readonly=FrozenOrderedDict(((directory, source),))
     )
-    assert replace(layout, scratch_source=source).prefix() is None
+    assert amend(layout, to(Namespace, scratch_source=source)).prefix() is None
     output = Scratch.within(PurePosixPath("/output"))
     outside = PurePosixPath("../outside")
     assert (
-        replace(layout, scratch=output, scratch_source=outside).prefix() is None
+        amend(
+            layout, to(Namespace, scratch=output, scratch_source=outside)
+        ).prefix()
+        is None
     )
     scratch = PurePosixPath("/private")
-    placed = replace(layout, scratch=output, scratch_source=scratch)
+    placed = amend(
+        layout, to(Namespace, scratch=output, scratch_source=scratch)
+    )
     prefix = placed.prefix()
     assert prefix is not None
     assert "--bind /private /output" in " ".join(prefix)
@@ -723,7 +733,9 @@ def test_a_missing_interpreter_pin_keeps_the_run_private(
 ) -> None:
     keys = _local_project(tmp_path / "project", CallLog())
     pins = replace(keys.session.pins, interpreter=None)
-    unpinned = replace(keys, session=replace(keys.session, pins=pins))
+    unpinned = amend(
+        keys, to(Keys, session=amend(keys.session, to(Snapshot, pins=pins)))
+    )
     with unpinned.tree_run(installation=InstallationScope.CHECKOUT) as tree:
         assert isinstance(tree, TreeRun)
         assert _venv(tree).parent == Path(tree.root).parent

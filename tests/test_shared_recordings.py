@@ -4,7 +4,7 @@ lazy from pathlib import Path
 from pygit2 import Repository, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core import units
@@ -62,7 +62,8 @@ def _codes(
     ran: OrderedSequence[Code],
 ) -> OrderedSequence[Code]:
     return FrozenList(
-        replace(code, co_filename=str(repo / code.co_filename)) for code in ran
+        amend(code, to(Code, co_filename=str(repo / code.co_filename)))
+        for code in ran
     )
 
 

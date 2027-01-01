@@ -2,7 +2,7 @@ from functools import partial
 from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest, content_digest
@@ -36,11 +36,14 @@ def _project(root: Path) -> BuildSources:
     )
     for name, data in sources.items():
         _ = (root / name).write_bytes(data)
-    return replace(
+    return amend(
         initial,
-        sources=sources,
-        settings=initial.settings | manifest,
-        tracked=initial.tracked | FrozenOrderedSet(sources),
+        to(
+            BuildSources,
+            sources=sources,
+            settings=initial.settings | manifest,
+            tracked=initial.tracked | FrozenOrderedSet(sources),
+        ),
     )
 
 
@@ -97,8 +100,12 @@ def test_rust_edits_keep_only_the_two_isolated_index_commands(
     proofs = _published(first)
     rust = b"pub fn main() {}"
     _ = (runtime.root / "main.rs").write_bytes(rust)
-    edited = replace(
-        taken, sources=taken.sources | FrozenOrderedDict((("main.rs", rust),))
+    edited = amend(
+        taken,
+        to(
+            BuildSources,
+            sources=taken.sources | FrozenOrderedDict((("main.rs", rust),)),
+        ),
     )
     current = _proofs(_view(runtime, edited))
     assert current == _proofs(first)
@@ -167,9 +174,13 @@ def test_script_edit_invalidates_its_analyzer_and_common_inputs_invalidate_both(
     original = _proofs(view)
     python, typescript = original
     _ = (runtime.root / "app.ts").write_bytes(b"changed")
-    edited = replace(
+    edited = amend(
         taken,
-        sources=taken.sources | FrozenOrderedDict((("app.ts", b"changed"),)),
+        to(
+            BuildSources,
+            sources=taken.sources
+            | FrozenOrderedDict((("app.ts", b"changed"),)),
+        ),
     )
     current = _proofs(_view(runtime, edited))
     assert original.get(python) == current.get(python)
@@ -204,7 +215,7 @@ def test_missing_duplicate_and_unexpected_documents_cannot_supply_a_command(
     diagnosed = replace(
         product.meta, syntax_errors=FrozenList((repo_path("app.ts"),))
     )
-    invalid = replace(product, meta=diagnosed)
+    invalid = amend(product, to(IndexPublication, meta=diagnosed))
     assert (
         CommandProofs.published(
             GENERATION,
@@ -227,8 +238,8 @@ def test_mixed_projection_requires_consistent_manifests_and_a_known_plan(
     assert view.inputs.captured.settings.get("Cargo.toml") == b"workspace"
     conflict = FrozenOrderedDict[str, bytes]((("Cargo.toml", b"conflict"),))
     for broken in (
-        replace(taken, settings=taken.settings | conflict),
-        replace(taken, sources=taken.sources | conflict),
+        amend(taken, to(BuildSources, settings=taken.settings | conflict)),
+        amend(taken, to(BuildSources, sources=taken.sources | conflict)),
     ):
         assert claim_inputs(root, plan=plan, taken=broken) is None
     reversed_commands = FrozenList(reversed(plan.commands))

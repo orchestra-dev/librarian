@@ -2,7 +2,7 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.digests import Digest
@@ -108,7 +108,7 @@ def _resyncs_like_a_fresh_graph(
         ),
         environment=NO_ENVIRONMENT,
     )
-    revised_snapshot = replace(snapshot, graph=repo.graph_of())
+    revised_snapshot = amend(snapshot, to(Snapshot, graph=repo.graph_of()))
     assert after.graph == (without_names(revised_snapshot).graph)
     fresh = graph.mentions()
     assert after.literals == fresh.literals
@@ -287,12 +287,15 @@ def test_a_resynced_snapshot_keeps_the_files_with_syntax_errors(
 
 
 def test_resync_lists_the_files_whose_content_changed() -> None:
-    edited = replace(
+    edited = amend(
         SYNCED,
-        files=FrozenOrderedDict((
-            (SyncedFilePath("a.py"), Digest("9z")),
-            (SyncedFilePath("b.py"), Digest("2b")),
-        )),
+        to(
+            Synced,
+            files=FrozenOrderedDict((
+                (SyncedFilePath("a.py"), Digest("9z")),
+                (SyncedFilePath("b.py"), Digest("2b")),
+            )),
+        ),
     )
     assert resync_paths(SYNCED, after=edited) == FrozenOrderedSet((
         repo_path("a.py"),
@@ -300,32 +303,38 @@ def test_resync_lists_the_files_whose_content_changed() -> None:
 
 
 def test_a_new_index_or_a_changed_file_set_rebuilds() -> None:
-    reindexed = replace(SYNCED, index="other")
-    added = replace(
+    reindexed = amend(SYNCED, to(Synced, index="other"))
+    added = amend(
         SYNCED,
-        files=FrozenOrderedDict((
-            *SYNCED.files.items(),
-            (SyncedFilePath("c.py"), Digest("3c")),
-        )),
+        to(
+            Synced,
+            files=FrozenOrderedDict((
+                *SYNCED.files.items(),
+                (SyncedFilePath("c.py"), Digest("3c")),
+            )),
+        ),
     )
     assert resync_paths(SYNCED, after=reindexed) == Rebuild()
     assert resync_paths(SYNCED, after=added) == Rebuild()
 
 
 def test_changed_fixture_settings_rule_out_an_unchanged_graph() -> None:
-    before = replace(SYNCED, projection=Digest("before"))
-    after = replace(SYNCED, projection=Digest("after"))
+    before = amend(SYNCED, to(Synced, projection=Digest("before")))
+    after = amend(SYNCED, to(Synced, projection=Digest("after")))
     assert resync_paths(before, after=after) == Rebuild()
 
 
 def test_reindexed_snapshots_need_matching_resolution_coverage() -> None:
-    before = replace(SYNCED, resolutions=SYNCED.files)
-    unchanged = replace(before, index="new")
-    incomplete = replace(
+    before = amend(SYNCED, to(Synced, resolutions=SYNCED.files))
+    unchanged = amend(before, to(Synced, index="new"))
+    incomplete = amend(
         unchanged,
-        resolutions=FrozenOrderedDict((
-            (SyncedFilePath("a.py"), Digest("1a")),
-        )),
+        to(
+            Synced,
+            resolutions=FrozenOrderedDict((
+                (SyncedFilePath("a.py"), Digest("1a")),
+            )),
+        ),
     )
     assert resync_paths(before, after=unchanged) == FrozenOrderedSet()
     assert resync_paths(before, after=incomplete) == Rebuild()

@@ -2,7 +2,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 from std.result import Err, raised
 
 from librarian.core.indexers import BuildSources
@@ -100,7 +100,7 @@ def test_a_runtime_probe_precedes_indexing_in_the_same_view(
 ) -> None:
     base = projections.fixture_runtime(tmp_path)
     probe = FrozenList((str(base.node), "--version"))
-    runtime = replace(base, probe=probe)
+    runtime = amend(base, to(NodeRuntime, probe=probe))
     assert raised(runtime.fingerprint()) != raised(base.fingerprint())
     view = _project(runtime, taken=projections.sources(runtime.root))
     assert view is not None
@@ -124,7 +124,7 @@ def test_changing_the_interpreter_link_invalidates_the_runtime(
     entry.symlink_to(runtime.node)
     link = PurePosixPath(entry)
     aliases = FrozenOrderedDict(((link, PurePosixPath(runtime.node)),))
-    linked = replace(runtime, aliases=aliases)
+    linked = amend(runtime, to(NodeRuntime, aliases=aliases))
     marker = raised(linked.fingerprint())
     assert marker != raised(runtime.fingerprint())
     entry.unlink()
@@ -307,12 +307,15 @@ def _script_tool(tmp_path: Path) -> NodeRuntime:
     source = package / "tool.js"
     _ = source.write_text("tool")
     installed = Packages.installed(entry)
-    return replace(
+    return amend(
         runtime,
-        program=program,
-        directories=installed.directories,
-        modules=installed,
-        marker=None,
+        to(
+            NodeRuntime,
+            program=program,
+            directories=installed.directories,
+            modules=installed,
+            marker=None,
+        ),
     )
 
 
@@ -380,12 +383,15 @@ def test_a_python_only_projection_keeps_all_other_inputs(
     runtime = projections.fixture_runtime(tmp_path)
     mixed = projections.sources(runtime.root)
     (runtime.root / "app.ts").unlink()
-    python = replace(
+    python = amend(
         mixed,
-        tracked=FrozenOrderedSet(
-            path for path in mixed.tracked if path != "app.ts"
+        to(
+            BuildSources,
+            tracked=FrozenOrderedSet(
+                path for path in mixed.tracked if path != "app.ts"
+            ),
+            sources=FrozenOrderedDict((("pkg/app.py", b"visible"),)),
         ),
-        sources=FrozenOrderedDict((("pkg/app.py", b"visible"),)),
     )
     projection = projections.prepared(runtime, taken=python)
     assert projection is not None

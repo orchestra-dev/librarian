@@ -9,7 +9,7 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from pygit2.enums import ResetMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.command import executed
-from std.record import record, replace
+from std.record import amend, record, replace, to
 from std.result import raised
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
 
@@ -279,10 +279,14 @@ def _function_units(keys: Keys) -> OrderedSequence[Unit]:
         arguments=FrozenList((PYTHON, "-m", "pytest", "-p", PYTEST_READS))
     )
     return FrozenList(
-        replace(
+        amend(
             unit,
-            check=replace(
-                unit.check, execution=SHOP_PROFILE, invocation=invocation
+            to(
+                Unit,
+                check=amend(
+                    unit.check,
+                    to(Check, execution=SHOP_PROFILE, invocation=invocation),
+                ),
             ),
         )
         for unit in _units(keys)
@@ -517,7 +521,7 @@ def test_declaring_the_shop_read_restores_selective_reuse(
     )
     assert map_data(report).checks == report.checks
     assert summary(report).count("Reuse recorded pass") == 2
-    unenforced = replace(run, enforced=FrozenList())
+    unenforced = amend(run, to(MapRun, enforced=FrozenList()))
     report_only = verification_map(fixed, changed, run=unenforced)
     assert not any(
         check.reason.startswith("Reuse") for check in report_only.checks
@@ -844,7 +848,7 @@ def _keys(
 ) -> Keys:
     librarian = Librarian.at(clone, environment=environment)
     assert librarian is not None
-    keys = Keys.opened(replace(librarian, indexer=indexer))
+    keys = Keys.opened(amend(librarian, to(Librarian, indexer=indexer)))
     assert isinstance(keys, Keys)
     return keys
 
@@ -858,9 +862,12 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
 
     def start(process: Process) -> str:
         if process.inherit is Inherit.NONE:
-            revised_process = replace(
+            revised_process = amend(
                 process,
-                arguments=FrozenList((PYTHON, *process.arguments[1:])),
+                to(
+                    Process,
+                    arguments=FrozenList((PYTHON, *process.arguments[1:])),
+                ),
             )
             return start_process(
                 revised_process,
@@ -869,8 +876,10 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
         return ""
 
     tracked_tree = TrackedTree.of(Repository(clone))
-    tree = replace(tracked_tree, start=start)
-    keys = Keys.opened(replace(librarian, indexer=INDEXED, tree=tree))
+    tree = amend(tracked_tree, to(TrackedTree, start=start))
+    keys = Keys.opened(
+        amend(librarian, to(Librarian, indexer=INDEXED, tree=tree))
+    )
     assert isinstance(keys, Keys)
     return keys
 
@@ -890,7 +899,9 @@ def test_shop_quotes_use_the_tracked_tree_in_both_caller_environments(
         if isinstance(unit.subject, units.TestCase)
         and str(unit.subject.test.id).endswith("::test_quote")
     )
-    profiled = replace(quote, check=replace(quote.check, execution=profile))
+    profiled = amend(
+        quote, to(Unit, check=amend(quote.check, to(Check, execution=profile)))
+    )
     assert ordinary.analysis.static_unit_keys((
         profiled,
     )) == fast.analysis.static_unit_keys((profiled,))
@@ -955,9 +966,12 @@ def _repinned(keys: Keys, pin: IndexerPin) -> Keys:
         pin,
     ))
     session = replace(snapshot, pins=replace(snapshot.pins, indexers=pins))
-    return replace(
+    return amend(
         keys,
-        session=session,
+        to(
+            Keys,
+            session=session,
+        ),
     )
 
 
@@ -969,8 +983,12 @@ def test_shop_keys_ignore_rust_analyzer_and_recover_after_a_python_pin_revert(
     wanted = _units(keys)
     baseline = keys.analysis.static_unit_keys(wanted)
     assert all(isinstance(key, str) for key in baseline.values())
-    rust = _repinned(keys, replace(RUST_ANALYZER, version="other"))
-    python = _repinned(keys, replace(SCIP_PYTHON, version="other"))
+    rust = _repinned(
+        keys, amend(RUST_ANALYZER, to(IndexerPin, version="other"))
+    )
+    python = _repinned(
+        keys, amend(SCIP_PYTHON, to(IndexerPin, version="other"))
+    )
     assert rust.analysis.static_unit_keys(wanted) == baseline
     changed = python.analysis.static_unit_keys(wanted)
     assert FrozenOrderedSet(

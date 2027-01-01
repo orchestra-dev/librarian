@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.digests import content_digest
 from librarian.core.index_parts import CommandProofs
@@ -57,7 +57,7 @@ def test_saved_commands_require_the_same_worktree_generation_and_implementation(
     checkout.mkdir()
     _ = (checkout / original.name).write_bytes(data)
     assert _store(checkout).load(GENERATION) is None
-    changed = replace(store, implementation=other)
+    changed = amend(store, to(CommandStore, implementation=other))
     assert changed.load(GENERATION) is None
     changed.save(proofs)
     assert store.load(GENERATION) == proofs

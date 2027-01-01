@@ -11,7 +11,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.record import replace
+from std.record import amend, replace, to
 
 from librarian.core.agents import AgentName, Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, describe
@@ -313,7 +313,9 @@ def test_an_incomplete_installation_limits_the_map_to_source_symbols(
 def test_a_claim_refuses_an_index_that_still_predates_the_edit() -> None:
     worktree = FakeWorktree(ROOT, FILES)
     stored = billing_workspace.billing_contents()
-    old = replace(stored, meta=replace(stored.meta, commands=INDEX))
+    old = amend(
+        stored, to(IndexContents, meta=replace(stored.meta, commands=INDEX))
+    )
     index = FakeIndex(
         stored=old, failed=FailedBuild(commit="0", commands=INDEX)
     )
@@ -770,7 +772,7 @@ def test_the_map_counts_sources_only_for_the_measures_it_is_given() -> None:
     names = FrozenOrderedSet(str(symbol.id) for symbol in measured.symbols)
     assert str(TOTAL) in measured.counts
     assert all(name in names for name in measured.counts)
-    assert replace(measured, counts=plain.counts) == plain
+    assert amend(measured, to(CodeMap, counts=plain.counts)) == plain
 
 
 def test_opening_a_map_with_no_index_keeps_the_symbols_without_running_a_build() -> (
@@ -842,7 +844,9 @@ def _planned(librarian: Librarian) -> IndexPlan:
 
 def test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan() -> None:
     worktree = FakeWorktree(ROOT, FILES)
-    detected = replace(billing_workspace.librarian(worktree), indexers=Detect())
+    detected = amend(
+        billing_workspace.librarian(worktree), to(Librarian, indexers=Detect())
+    )
     before = _planned(detected)
     worktree.write(PYPROJECT, b'[project]\nname = "ignored"\n')
     worktree.write("uv.lock", b"version = 1\n")
@@ -863,8 +867,8 @@ def test_the_index_uses_the_active_pytest_paths_in_declaration_order() -> None:
             (PYPROJECT, '[tool.pytest]\npythonpath = ["lib2", "lib one"]\n'),
         )),
     )
-    librarian = replace(
-        billing_workspace.librarian(worktree), indexers=Detect()
+    librarian = amend(
+        billing_workspace.librarian(worktree), to(Librarian, indexers=Detect())
     )
     declared = FrozenList((repo_path("lib2"), repo_path("lib one")))
     assert _planned(librarian).python_roots == declared
@@ -928,7 +932,7 @@ def test_keying_refuses_a_rust_index_built_with_another_analyzer() -> None:
         indexers=FrozenList((replace(RUST_ANALYZER, version="other"),)),
     )
     index = FakeIndex(
-        stored=replace(NO_CONTENTS, meta=built),
+        stored=amend(NO_CONTENTS, to(IndexContents, meta=built)),
         failed=FailedBuild(commit="0", commands=commands),
     )
     fake_worktree = FakeWorktree(ROOT, FrozenOrderedDict())

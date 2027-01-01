@@ -1,7 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedSet, OrderedSequence
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.agents import AgentName
 from librarian.core.check import (
@@ -176,7 +176,9 @@ def test_conflicts_block_with_each_holder_listed() -> None:
 
 
 def test_a_conflict_with_a_hook_hold_names_the_hook() -> None:
-    hooked = replace(OTHER, claim=replace(OTHER.claim, intent=Auto()))
+    hooked = amend(
+        OTHER, to(Hold, claim=amend(OTHER.claim, to(Claim, intent=Auto())))
+    )
     assert describe(
         BothWrite(hold=hooked, subject=F, wanted=Aspect.BODY, held=Aspect.BODY)
     ) == (

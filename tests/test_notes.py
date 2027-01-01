@@ -4,7 +4,7 @@ import pytest
 from pygit2 import Blob, Commit, Oid, Repository, Signature, Tree
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, replace, to
 from std.result import raised
 lazy from std.collections import OrderedMapping
 
@@ -131,7 +131,7 @@ def test_sync_shares_the_closure_but_keeps_distinct_opened_paths(
     RecordingNotes(repository=clones.ours).put((SHOP_RECORDING,))
     other = replace(SHOP_CASE, opened=CENTS.opened)
     RecordingNotes(repository=clones.theirs).put((
-        replace(SHOP_RECORDING, cases=FrozenList((other,))),
+        amend(SHOP_RECORDING, to(Recording, cases=FrozenList((other,)))),
     ))
     for repository in (clones.ours, clones.theirs):
         assert sync(
@@ -206,7 +206,9 @@ def _from_source(data: bytes) -> Recording:
     module = replace(NOTED_RECORDING.module, body=body_of(toplevel))
     body = body_of(entry(defined, CENTS.test))
     ran = replace(CENTS, body=body)
-    return replace(NOTED_RECORDING, module=module, cases=FrozenList((ran,)))
+    return amend(
+        NOTED_RECORDING, to(Recording, module=module, cases=FrozenList((ran,)))
+    )
 
 
 def _old_run(repository: Repository, data: bytes) -> Recording:
@@ -447,7 +449,7 @@ def test_local_and_published_evidence_must_agree(
     Outcomes(repository=clones.remote).put(FrozenOrderedDict(((UNIT, FAILED),)))
     tip = clones.remote.lookup_reference(LOCAL_OUTCOMES).peel(Commit).id
     _ = clones.remote.references.create(MAIN_REF, tip)
-    later = replace(other, commit=holds.Commit("c9"))
+    later = amend(other, to(Observed, commit=holds.Commit("c9")))
     Outcomes(repository=clones.ours).put(FrozenOrderedDict(((UNIT, later),)))
     assert isinstance(
         fetched(

@@ -3,7 +3,7 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 lazy from std.collections import OrderedMapping, OrderedSequence
 
 from librarian.core import tree, units, verification
@@ -276,11 +276,14 @@ def failed() -> Observed:
 
 
 def pytest_check(keys: Keys) -> Check:
-    return replace(
+    return amend(
         check(keys, RuleTool(id=RuleId("pytest"))),
-        tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
-        invocation=Invocation(arguments=FrozenList(("pytest",))),
-        reach=Recorded(),
+        to(
+            Check,
+            tool=Tool(name=ToolName("pytest"), version=Version("9.0.0")),
+            invocation=Invocation(arguments=FrozenList(("pytest",))),
+            reach=Recorded(),
+        ),
     )
 
 
@@ -292,14 +295,17 @@ def profile_keys(*edits: tuple[str, str]) -> Keys:
         index=Indexed.by(plan.commands),
         indexers=indexer_pins(plan.commands),
     )
-    snapshot = replace(
+    snapshot = amend(
         keys.session,
-        pins=pins,
-        indexed_sources=FrozenOrderedSet(
-            repo_path(path) for path in TEXTS if path.endswith(".py")
+        to(
+            Snapshot,
+            pins=pins,
+            indexed_sources=FrozenOrderedSet(
+                repo_path(path) for path in TEXTS if path.endswith(".py")
+            ),
         ),
     )
-    return replace(keys, session=snapshot, index_plan=plan)
+    return amend(keys, to(Keys, session=snapshot, index_plan=plan))
 
 
 def runner_profile() -> RunnerProfile:
@@ -350,7 +356,9 @@ def controlled_requests(
     profile: RunnerProfile,
 ) -> FrozenOrderedDict[str, verification.Request]:
     scan = file_scan(keys)
-    controlled = replace(scan, check=replace(scan.check, execution=profile))
+    controlled = replace(
+        scan, check=amend(scan.check, to(Check, execution=profile))
+    )
     return FrozenOrderedDict(((CHECK_NAME, controlled),))
 
 
@@ -362,7 +370,7 @@ def pytest_requests(
 ) -> FrozenOrderedDict[str, verification.Request]:
     test = entry(keys.session.graph.by_id, symbol(f"{TEST_HELPER}::test_plain"))
     unit = Unit(
-        check=replace(pytest_check(keys), execution=profile),
+        check=amend(pytest_check(keys), to(Check, execution=profile)),
         subject=units.TestCase(test=test, case=case),
     )
     request = verification.Target(

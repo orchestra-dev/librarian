@@ -15,7 +15,7 @@ from std.collections import (
     OrderedMapping,
     OrderedSequence,
 )
-from std.record import field, record, replace, stateful
+from std.record import amend, field, record, stateful, to
 lazy from std.collections import OrderedSet
 
 from librarian.core.affects import RecordedTest
@@ -326,7 +326,9 @@ class FakeHolds:
         found = plan(self._holds)
         rebased = FrozenOrderedDict((each.hold, each) for each in found.rebased)
         self._holds = FrozenList(
-            replace(held, fingerprint=moved.fingerprint, base=moved.base)
+            amend(
+                held, to(Held, fingerprint=moved.fingerprint, base=moved.base)
+            )
             if (moved := rebased.get(held.id)) is not None
             else held
             for held in self._holds

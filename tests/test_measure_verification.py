@@ -1,7 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.holds import Commit
 from librarian.core.keys import Key
@@ -69,7 +69,7 @@ def test_a_function_pass_only_covers_its_recorded_cases() -> None:
         FrozenList((BILLING_CASE, BILLING_CASE)),
     ):
         decisions = plan(
-            FrozenList((replace(unit, cases=inventory),)),
+            FrozenList((amend(unit, to(KeyedUnit, cases=inventory)),)),
             noted=FrozenOrderedDict(((key, PASS),)),
             previous=FrozenOrderedDict(((key, FrozenList((prior,))),)),
         )
@@ -201,12 +201,15 @@ def test_higher_reuse_can_take_longer() -> None:
         paired_saving=0.2,
         stale_passes=0,
     )
-    warm = replace(
+    warm = amend(
         cold,
-        incremental=Distribution(count=5, median=2.0, p95=None),
-        reused=20,
-        executed=0,
-        paired_saving=-0.8,
+        to(
+            Summary,
+            incremental=Distribution(count=5, median=2.0, p95=None),
+            reused=20,
+            executed=0,
+            paired_saving=-0.8,
+        ),
     )
     rows = FrozenOrderedDict[Scenario, Summary]((
         (Scenario.COLD, cold),
@@ -240,7 +243,7 @@ def test_one_stale_pass_invalidates_the_timing_saving_for_the_scenario() -> (
         fresh=fresh,
         comparison=Comparison(stale=FrozenList((BILLING_CASE,))),
     )
-    consistent = replace(sample, round=2, comparison=Comparison())
+    consistent = amend(sample, to(Sample, round=2, comparison=Comparison()))
     summary = summarize(FrozenList((sample, consistent)))
     assert summary.paired_saving is None
     assert summary.stale_passes == 1

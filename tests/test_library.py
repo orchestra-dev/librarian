@@ -3,7 +3,7 @@ from typing import Final
 lazy from collections.abc import Iterable
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core import symbols, units
@@ -334,7 +334,7 @@ def _synced(digest: str) -> Synced:
 def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
-    edited = replace(application, stored=_synced("9z"))
+    edited = amend(application, to(FakeApplication, stored=_synced("9z")))
     refreshed = Keys(
         session=keys.session, synced=keys.synced, application=edited
     ).refreshed()
@@ -360,17 +360,20 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
 def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     application = FakeApplication(snapshot=_snapshot(), stored=_synced("1a"))
     keys = _opened(application)
-    grown = replace(
+    grown = amend(
         keys.synced,
-        files=FrozenOrderedDict((
-            *_synced("1a").files.items(),
-            (SyncedFilePath("c.py"), Digest("3c")),
-        )),
+        to(
+            Synced,
+            files=FrozenOrderedDict((
+                *_synced("1a").files.items(),
+                (SyncedFilePath("c.py"), Digest("3c")),
+            )),
+        ),
     )
     _ = Keys(
         session=keys.session,
         synced=keys.synced,
-        application=replace(application, stored=grown),
+        application=amend(application, to(FakeApplication, stored=grown)),
     ).refreshed()
     assert application.log.calls == FrozenList((*OPENING, *OPENING))
 
@@ -381,13 +384,16 @@ SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
 def _defined() -> Snapshot:
     snapshot = _snapshot()
     found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
-    graph = replace(
+    graph = amend(
         snapshot.graph,
-        defines=FrozenOrderedDict((
-            (repo_path("a.py"), FrozenOrderedSet(found)),
-        )),
+        to(
+            Graph,
+            defines=FrozenOrderedDict((
+                (repo_path("a.py"), FrozenOrderedSet(found)),
+            )),
+        ),
     )
-    return replace(snapshot, graph=graph)
+    return amend(snapshot, to(Snapshot, graph=graph))
 
 
 def _subjects(snapshot: Snapshot, file: File) -> FrozenList[Symbol]:
@@ -428,7 +434,7 @@ def test_the_owner_of_a_line_is_the_innermost_subject_holding_it() -> None:
 def test_a_file_the_session_has_no_content_for_is_untracked() -> None:
     snapshot = _defined()
     file = tracked_file(snapshot.tree, "b.py")
-    gone = replace(snapshot, files=FrozenOrderedDict())
+    gone = amend(snapshot, to(Snapshot, files=FrozenOrderedDict()))
     assert gone.symbols_in(file) == Untracked(path=file.path)
     assert gone.owner(file, line=1) == Untracked(path=file.path)
 
@@ -552,11 +558,14 @@ def test_an_explanation_recovers_the_original_observation_after_a_revert() -> (
     application = FakeApplication(snapshot=snapshot)
     before = _opened(application)
     path = repo_path("a.py")
-    edited = replace(
+    edited = amend(
         snapshot,
-        files=snapshot.files | FrozenOrderedDict(((path, regular("ac")),)),
+        to(
+            Snapshot,
+            files=snapshot.files | FrozenOrderedDict(((path, regular("ac")),)),
+        ),
     )
-    after = _opened(replace(application, snapshot=edited))
+    after = _opened(amend(application, to(FakeApplication, snapshot=edited)))
     unit = _lint(before)
     key = entry(before.analysis.static_unit_keys((unit,)), unit)
     assert isinstance(key, str)
@@ -600,7 +609,9 @@ def test_observations_are_independent_of_the_key_comparison() -> None:
 def test_a_refused_key_has_a_reason_and_no_observation() -> None:
     keys = _keys()
     unit = _lint(keys)
-    refused = replace(unit, check=replace(unit.check, reach=Recorded()))
+    refused = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, reach=Recorded())))
+    )
     explained = entry(keys.analysis.explain((refused,)), refused)
     assert explained.key == Unsupported(reach=Recorded(), subject=unit.subject)
     assert explained.outcome is None
@@ -709,8 +720,8 @@ def test_review_retains_the_result_and_inputs_of_a_removed_check() -> None:
 def test_review_connects_a_lost_input_to_the_paired_check() -> None:
     keys = _keys()
     before = _lint(keys)
-    after = replace(
-        before, subject=InFile(file=tracked_file(keys.tree, "b.py"))
+    after = amend(
+        before, to(Unit, subject=InFile(file=tracked_file(keys.tree, "b.py")))
     )
     run = MapRun(
         base="original",
@@ -728,8 +739,10 @@ def test_review_connects_a_lost_input_to_the_paired_check() -> None:
 def test_review_distinguishes_a_new_tool_version_from_a_source_change() -> None:
     keys = _keys()
     unit = _lint(keys)
-    changed = replace(unit.check.tool, version=Version("2"))
-    after = replace(unit, check=replace(unit.check, tool=changed))
+    changed = amend(unit.check.tool, to(Tool, version=Version("2")))
+    after = amend(
+        unit, to(Unit, check=amend(unit.check, to(Check, tool=changed)))
+    )
     found = verification_map(
         keys,
         keys,
@@ -809,7 +822,7 @@ def _tested_snapshot() -> Snapshot:
             )
         ),
     )
-    return replace(snapshot, graph=graph)
+    return amend(snapshot, to(Snapshot, graph=graph))
 
 
 def _recorded_tests(snapshot: Snapshot) -> FakeApplication:
@@ -858,11 +871,15 @@ def test_an_edit_to_the_test_file_invalidates_its_recording() -> None:
     path = repo_path("tests/test_a.py")
     target = entry(snapshot.graph.by_id, symbol("b.py::cost"))
     part = Part(path=repo_path("tests"))
-    edited = replace(
+    edited = amend(
         snapshot,
-        files=snapshot.files | FrozenOrderedDict(((path, regular("changed")),)),
+        to(
+            Snapshot,
+            files=snapshot.files
+            | FrozenOrderedDict(((path, regular("changed")),)),
+        ),
     )
-    fresh = _opened(replace(app, snapshot=edited))
+    fresh = _opened(amend(app, to(FakeApplication, snapshot=edited)))
     assert keys.codebase.changed(fresh.codebase, paths=(path,))
     assert not keys.codebase.changed(fresh.codebase, paths=(target.id.path,))
     after = fresh.analysis.test_coverage((target,), part=part)

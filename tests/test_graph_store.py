@@ -12,7 +12,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedMapping,
 )
-from std.record import replace
+from std.record import amend, replace, to
 from std.result import FailureError
 from std.schema import Malformed
 lazy from std.collections import OrderedSequence
@@ -491,10 +491,13 @@ def test_interrupted_refresh_keeps_the_previous_index_and_parses(
 
 def _redirected(files: RecordingFiles, *, edge: Edge) -> IndexContents:
     original = recorded_contents(files, repo_sources(files))
-    return replace(
+    return amend(
         original,
-        edges=FrozenList(
-            edge if item == CALLS else item for item in original.edges
+        to(
+            IndexContents,
+            edges=FrozenList(
+                edge if item == CALLS else item for item in original.edges
+            ),
         ),
     )
 
@@ -505,7 +508,7 @@ def test_retargeting_an_unchanged_caller_replaces_both_directions(
     files = billing_files()
     graph = _indexed(tmp_path, files)
     before = graph.synced()
-    redirected = replace(CALLS, dst=AMOUNT)
+    redirected = amend(CALLS, to(Edge, dst=AMOUNT))
     with graph.updating() as writer:
         assert writer.load_index(
             "redirected", contents=partial(_redirected, files, edge=redirected)

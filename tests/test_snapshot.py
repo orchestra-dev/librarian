@@ -1,7 +1,7 @@
 from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 lazy from std.collections import OrderedMapping
 
 from librarian.core.dependencies import (
@@ -344,12 +344,16 @@ def test_mounted_files_of_a_dependency_the_lock_dropped_are_behind() -> None:
 
 
 def test_a_package_installed_from_its_locked_source_is_kept() -> None:
-    installed = replace(_installed("std", "0.1.0"), source=Git(commit=PINNED))
+    installed = amend(
+        _installed("std", "0.1.0"), to(Installed, source=Git(commit=PINNED))
+    )
     assert reinstalled(FrozenList((installed,)), locked=STD_LOCK) is None
 
 
 def test_a_package_installed_from_another_source_is_named() -> None:
-    elsewhere = replace(_installed("std", "0.1.0"), source=Git(commit="b" * 40))
+    elsewhere = amend(
+        _installed("std", "0.1.0"), to(Installed, source=Git(commit="b" * 40))
+    )
     found = reinstalled(
         FrozenList((elsewhere, _installed("ruff", "0.9.1"))), locked=STD_LOCK
     )

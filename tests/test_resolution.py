@@ -4,7 +4,7 @@ from typing import Final
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import replace
+from std.record import amend, replace, to
 lazy from std.collections import OrderedSequence
 
 from librarian.core.indexers import RUST_ANALYZER
@@ -89,7 +89,7 @@ def _observed(source: IndexDocuments, *, log: CallLog) -> IndexDocuments:
         log.add("snapshot", str(found.path))
         return found
 
-    return replace(source, read=read, stored=snapshot)
+    return amend(source, to(IndexDocuments, read=read, stored=snapshot))
 
 
 def _refresh(
@@ -318,9 +318,12 @@ def _resolved_claim(
     stamp: str,
     log: CallLog,
 ) -> GraphStore:
-    graph = replace(
+    graph = amend(
         GraphStore.open(root / f"{stamp}.db"),
-        claim_cache=root / "claim-resolution.zst",
+        to(
+            GraphStore,
+            claim_cache=root / "claim-resolution.zst",
+        ),
     )
     observed = partial(_observed, source, log=log)
     with graph.updating() as writer:
@@ -413,7 +416,9 @@ def test_same_compiler_documents_with_different_snapshot_inputs_resolve_again(
 ) -> None:
     source = _compiler_outputs(tmp_path)
     _ = _resolved_claim(tmp_path, source=source, stamp="first", log=CallLog())
-    changed = replace(source, meta=replace(source.meta, commit="a" * 40))
+    changed = amend(
+        source, to(IndexDocuments, meta=replace(source.meta, commit="a" * 40))
+    )
     log = CallLog()
     _ = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
     assert log.calls
@@ -428,7 +433,7 @@ def test_a_changed_compiler_document_invalidates_the_saved_resolution(
     )
     data = index(document("a.py"), PROVIDER) + _mixed_documents()
     alternate = _source(data, *_mixed_sources().items())
-    changed = replace(source, versions=alternate.versions)
+    changed = amend(source, to(IndexDocuments, versions=alternate.versions))
     log = CallLog()
     current = _resolved_claim(tmp_path, source=changed, stamp="second", log=log)
     assert log.calls
@@ -690,7 +695,7 @@ def test_reordered_competing_providers_rebind_the_caller(
 def _rust_source(data: bytes, *sources: tuple[str, bytes]) -> IndexDocuments:
     source = _source(data, *sources)
     meta = replace(source.meta, indexers=FrozenList((RUST_ANALYZER,)))
-    return replace(source, meta=meta)
+    return amend(source, to(IndexDocuments, meta=meta))
 
 
 def test_rust_collisions_only_invalidate_calls_without_local_evidence(

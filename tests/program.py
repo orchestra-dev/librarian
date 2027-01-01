@@ -8,7 +8,7 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSet,
 )
-from std.record import field, replace, stateful
+from std.record import amend, field, stateful, to
 
 from librarian.core.digests import content_digest
 from librarian.core.scip import decode_index, index_meta, indexable
@@ -47,11 +47,14 @@ class InProcessLaunch:
 
     def wired(self, found: Librarian) -> Librarian:
         assert isinstance(found.index, IndexFiles)
-        return replace(
+        return amend(
             found,
-            index=replace(found.index, launch=self),
-            indexer=self.indexer,
-            indexers=configured(self.commands),
+            to(
+                Librarian,
+                index=amend(found.index, to(IndexFiles, launch=self)),
+                indexer=self.indexer,
+                indexers=configured(self.commands),
+            ),
         )
 
     def __call__(self, detached: Detached) -> None:

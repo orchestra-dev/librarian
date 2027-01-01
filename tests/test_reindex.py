@@ -4,7 +4,7 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.record import replace
+from std.record import amend, to
 
 from librarian.core.incremental import (
     AnalysisEnvironment,
@@ -44,7 +44,9 @@ ENVIRONMENT: Final = AnalysisEnvironment(
 def test_a_missing_planned_source_does_not_match_an_empty_module() -> None:
     plan = detected(FrozenList(("app.py",)), project="app")
     missing = BuildSources(commit=None, sources=FrozenOrderedDict())
-    empty = replace(missing, sources=FrozenOrderedDict((("app.py", b""),)))
+    empty = amend(
+        missing, to(BuildSources, sources=FrozenOrderedDict((("app.py", b""),)))
+    )
     absent = analysis_identity(plan, taken=missing, environment=ENVIRONMENT)
     present = analysis_identity(plan, taken=empty, environment=ENVIRONMENT)
     assert absent is not None
@@ -58,12 +60,15 @@ def test_import_order_changes_the_analysis_context_and_retained_index() -> None:
     taken = BuildSources(commit=None, sources=FrozenOrderedDict())
     roots = FrozenList((repo_path("app"), repo_path("vendor")))
     input_detected = detected(FrozenList(("test_app.py",)), project="app")
-    plan = replace(
+    plan = amend(
         input_detected,
-        python_roots=roots,
+        to(
+            IndexPlan,
+            python_roots=roots,
+        ),
     )
     python_roots = FrozenList(reversed(roots))
-    reordered = replace(plan, python_roots=python_roots)
+    reordered = amend(plan, to(IndexPlan, python_roots=python_roots))
     first = analysis_identity(plan, taken=taken, environment=ENVIRONMENT)
     second = analysis_identity(reordered, taken=taken, environment=ENVIRONMENT)
     assert first is not None
@@ -76,10 +81,13 @@ def test_import_order_changes_the_analysis_context_and_retained_index() -> None:
 def test_setup_and_index_commands_have_distinct_roles_in_the_identity() -> None:
     taken = BuildSources(commit=None, sources=FrozenOrderedDict())
     commands = given(("prepare", "index"), project="app")
-    setup = replace(
+    setup = amend(
         commands,
-        setup=FrozenList(("prepare",)),
-        commands=FrozenList(("index",)),
+        to(
+            IndexPlan,
+            setup=FrozenList(("prepare",)),
+            commands=FrozenList(("index",)),
+        ),
     )
     first = analysis_identity(commands, taken=taken, environment=ENVIRONMENT)
     second = analysis_identity(setup, taken=taken, environment=ENVIRONMENT)
