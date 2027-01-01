@@ -65,12 +65,12 @@ NETWORK_EVENTS: Final = FrozenOrderedSet((
     "socket.gethostbyaddr",
     "socket.sendto",
 ))
-ACCESS_EVENTS: Final = (
-    PROCESS_EVENTS
-    | NATIVE_EVENTS
-    | NETWORK_EVENTS
-    | FrozenOrderedSet(("open",))
-)
+EFFECTS: Final = FrozenOrderedDict[str, AuditGap]((
+    *((event, AuditGap.SUBPROCESS) for event in PROCESS_EVENTS),
+    *((event, AuditGap.NATIVE_IO) for event in NATIVE_EVENTS),
+    *((event, AuditGap.NETWORK) for event in NETWORK_EVENTS),
+))
+ACCESS_EVENTS: Final = FrozenOrderedSet((*EFFECTS, "open"))
 type Phase = Literal["setup", "call", "teardown"]
 PHASES: Final = FrozenOrderedSet[Phase](("setup", "call", "teardown"))
 PROBE: Final = "librarian.pytest_reads.probe"
@@ -156,10 +156,7 @@ class _Audit:
         self.trail = trail
         self.session = session
         self.reads = FrozenOrderedSet[FileRead]()
-        self.gaps = FrozenOrderedSet[AuditGap]()
-        self.touched = FrozenOrderedDict[
-            SymbolId, FrozenOrderedSet[AuditGap]
-        ]()
+        self.gaps = FrozenOrderedSet[tuple[SymbolId | None, AuditGap]]()
         self.tests = FrozenOrderedDict[str, SymbolId]()
         self.phases = FrozenOrderedDict[str, FrozenOrderedSet[Phase]]()
         self.nonpassing = FrozenOrderedSet[str]()
@@ -188,8 +185,8 @@ class _Audit:
         elif not _matches(self.inputs, root=self.root):
             self.gap(AuditGap.SNAPSHOT_CHANGED)
 
-    def gap(self, gap: AuditGap) -> None:
-        self.gaps |= FrozenOrderedSet((gap,))
+    def gap(self, gap: AuditGap, *, test: SymbolId | None = None) -> None:
+        self.gaps |= FrozenOrderedSet(((test, gap),))
 
     def listen(self, event: str, arguments: Iterable[object]) -> None:
         if not self.active:
@@ -207,22 +204,9 @@ class _Audit:
             return
         if event == "open":
             self._opened(FrozenList(arguments), frame=caller)
-        elif event in PROCESS_EVENTS:
-            self._touched(AuditGap.SUBPROCESS, frame=caller)
-        elif event in NATIVE_EVENTS:
-            self._touched(AuditGap.NATIVE_IO, frame=caller)
-        elif event in NETWORK_EVENTS:
-            self._touched(AuditGap.NETWORK, frame=caller)
-
-    def _touched(self, gap: AuditGap, *, frame: FrameType) -> None:
-        own = self.scope.get()
-        if own is None or _module(frame):
-            self.gap(gap)
-            return
-        seen = self.touched.get(own, FrozenOrderedSet())
-        self.touched |= FrozenOrderedDict((
-            (own, seen | FrozenOrderedSet((gap,))),
-        ))
+        else:
+            own = None if _module(caller) else self.scope.get()
+            self.gap(EFFECTS[event], test=own)
 
     def _opened(
         self,
@@ -293,7 +277,7 @@ class _Audit:
             Case(
                 test=test,
                 result=self.result(nodeid),
-                gaps=FrozenList(self.touched.get(test, FrozenOrderedSet())),
+                gaps=FrozenList(gap for own, gap in self.gaps if own == test),
             )
             for nodeid, test in self.tests.items()
         )
@@ -304,7 +288,7 @@ class _Audit:
             status=status,
             cases=cases,
             reads=FrozenList(self.reads),
-            gaps=FrozenList(self.gaps),
+            gaps=FrozenList(gap for own, gap in self.gaps if own is None),
         )
         raised(_write(self.trail, trail) > run)
 
