@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_transport.py","names":["<toplevel>","DROPPED","MERGED","OBSERVATION","OLD","ONLY_PR","Repositories.current_merged","_reply","repos","test_newer_main_publication_wins_against_stale_writer"]}

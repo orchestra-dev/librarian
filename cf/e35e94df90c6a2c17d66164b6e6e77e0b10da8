@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_continue","_edit_while_waiting","_queued_worker","test_an_edit_while_queued_never_launches_rust_on_the_old_source"]}

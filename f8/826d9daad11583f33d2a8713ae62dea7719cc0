@@ -1,0 +1,1 @@
+{"path":"tests/test_codemap.py","names":["<toplevel>","CALL","CHANGED","NAMED","PLAIN","SOURCE","TEST","TOTAL","test_map_order_compares_full_file_names_before_qualified_names"]}

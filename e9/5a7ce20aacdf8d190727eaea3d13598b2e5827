@@ -1,0 +1,1 @@
+{"test":"tests/test_process_inputs.py::test_missing_or_conflicting_outcomes_invalidate_the_entire_group","case":null,"body":"545d30ef76698ccf","module":"13f86701ff137c4e","closure":"45afaa35bf1dfb94dc16b4f3d0e797c81c4fd82f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}

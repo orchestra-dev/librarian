@@ -1,0 +1,1 @@
+{"path":"tests/test_snapshot.py","names":["<toplevel>","APP","CPYTHON","INDEXED","LOCK","NOTHING_REQUIRED","PINNED","SOURCES","STD","STD_FILES","STD_LOCK","test_a_python_pin_matches_the_releases_it_names"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_deferred","test_cancelling_a_deferred_checkout_drops_its_preparation_ticket"]}

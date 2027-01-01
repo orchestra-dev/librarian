@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/claim_graph/pending.py","names":["<toplevel>","_PENDING","_PendingGraph.__init__","_PendingGraph.read","_PendingGraph.remember","_Source.matches","pending_graph","project_graphs"]}

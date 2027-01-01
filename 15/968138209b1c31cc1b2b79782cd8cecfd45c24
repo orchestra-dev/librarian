@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","_stored","test_removing_a_generic_alias_drops_the_implicit_element_method"]}

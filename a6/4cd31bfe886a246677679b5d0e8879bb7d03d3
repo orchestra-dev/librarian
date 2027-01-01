@@ -1,0 +1,1 @@
+{"test":"tests/test_typescript_rust.py::test_rust_macro_changes_affect_the_contract","case":"+ 1-+1","body":"5be0008afc3d6eb0","module":"2dd45c9d9d60b1e7","closure":"fa9583207366dd2d06a3452585f9fce2eef85b83","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

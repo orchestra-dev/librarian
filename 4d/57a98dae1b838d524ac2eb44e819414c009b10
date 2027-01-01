@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp_tools.py::test_server_names_itself_and_describes_every_tool","case":null,"body":"67584aace86f7663","module":"e3f9adeac3aacb91","closure":"4a89bd9926d9abe985b96739fc67cf6050a3cf01","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}
+{"test":"tests/test_mcp_tools.py::test_server_names_itself_and_describes_every_tool","case":null,"body":"67584aace86f7663","module":"e3f9adeac3aacb91","closure":"c6aa03d24425bf9a4fedc0973052204a66f52c0a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

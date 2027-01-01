@@ -1,0 +1,1 @@
+{"path":"tests/test_external.py","names":["<toplevel>","PROGRAM","TOOL","clean","edited","interfaces","modules","prepared","test_an_interface_cannot_hide_a_change_reaching_it_through_a_cycle"]}

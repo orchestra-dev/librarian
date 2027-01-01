@@ -1,0 +1,1 @@
+{"test":"tests/test_core_sync.py::test_read_files_split_into_changed_and_only_touched","case":null,"body":"1de27c58dc01fa09","module":"a6531b8d126ae63b","closure":"1f7ab80968b5d8c960ce2ec904050f075334bc72","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797721799}

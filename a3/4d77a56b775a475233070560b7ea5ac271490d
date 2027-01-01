@@ -1,0 +1,1 @@
+{"path":"tests/test_locked.py","names":["<toplevel>","BUMPED","CARGO_LOCK","DISTRIBUTIONS","INSTALLED","LOCAL","LOCKFILES","NPM_LOCK","RUN","SOURCES","TREE","UV_LOCK","_ITEMS","test_each_symbol_reads_the_entries_of_every_package_it_uses"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_snapshot.py","names":["<toplevel>","APP","CPYTHON","INDEXED","LOCK","NOTHING_REQUIRED","PINNED","SOURCES","STD","STD_FILES","STD_LOCK","_pins","test_without_a_pin_or_an_interpreter_keying_goes_on"]}

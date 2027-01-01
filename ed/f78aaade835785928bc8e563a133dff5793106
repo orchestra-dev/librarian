@@ -1,0 +1,2 @@
+{"test":"tests/test_snapshot.py::test_a_locked_dependency_without_an_index_is_named","case":null,"body":"a85e5a7e3a5529fe","module":"1893fc9651d1dd71","closure":"450b6adfa004da7dc6576f585fcb93c76da8acac","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797729950}
+{"test":"tests/test_snapshot.py::test_a_locked_dependency_without_an_index_is_named","case":null,"body":"a85e5a7e3a5529fe","module":"1893fc9651d1dd71","closure":"6d3d0b05dfcc63738d8a6f743eab647c593fa627","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

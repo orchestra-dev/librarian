@@ -1,0 +1,2 @@
+{"test":"tests/test_application.py::test_an_aspect_the_kind_lacks_is_refused","case":null,"body":"37b377fa59c71e8b","module":"5bf605ee52f8fde8","closure":"2fddad48a5224bc627c3fdbf1fc54a9e94394a85","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797880137}
+{"test":"tests/test_application.py::test_an_aspect_the_kind_lacks_is_refused","case":null,"body":"37b377fa59c71e8b","module":"5bf605ee52f8fde8","closure":"9b1ad4d674ddb195258374af6753400ea60c74a7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}

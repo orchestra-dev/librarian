@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/inventory.py","names":["<toplevel>","COLLECT_ONLY","Exclusions","INVALID_NAME","NAME_OPTION","NOT_COLLECTING","STARTED","Started","_excluded","_invocation","_name","_path","pytest_addoption","pytest_cmdline_main","pytest_load_initial_conftests","pytest_sessionfinish"]}

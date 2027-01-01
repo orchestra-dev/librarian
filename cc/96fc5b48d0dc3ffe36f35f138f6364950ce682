@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_a_package_cannot_name_an_outside_or_untracked_python_root","case":"../missing","body":"618db87df7171819","module":"aba81c8a272bbefb","closure":"ae29ac25284238291c7ea1b86259dd6cb3598eb4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797884406}

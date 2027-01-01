@@ -1,0 +1,1 @@
+{"test":"tests/test_process_inputs.py::test_staging_cannot_become_a_dependency_of_its_own_scan","case":null,"body":"b6a7e5315898e803","module":"13f86701ff137c4e","closure":"4ddbb4c371ae83fb2e4947b39d4830c9e8685f50","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}

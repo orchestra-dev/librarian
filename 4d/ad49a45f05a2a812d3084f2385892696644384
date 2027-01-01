@@ -1,0 +1,2 @@
+{"test":"tests/test_cli.py::test_help_names_every_command","case":null,"body":"a2a4cef1687df048","module":"01726fd0d7cd9806","closure":"228d367e951376f1429128b12219d2a7ca960bbe","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797849719}
+{"test":"tests/test_cli.py::test_help_names_every_command","case":null,"body":"a2a4cef1687df048","module":"01726fd0d7cd9806","closure":"bdf051baa45d7866981439cd38cd933400ef4a17","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797757257}

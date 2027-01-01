@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/profiles.py","names":["<toplevel>","ANY","ANYWHERE","CODE","Category.holds","DATA","DEFAULT_CATEGORIES","DEFAULT_PROFILE","DEFAULT_SCALES","Glob","MOUNTED","NO_SYNTAX","Profile.category","Profile.scores","Profile.syntax","Scale.score","Share.holds","TESTS","matches","measure_names"]}

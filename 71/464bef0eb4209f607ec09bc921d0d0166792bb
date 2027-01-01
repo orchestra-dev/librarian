@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_failing","_failing_indexer","test_a_failure_report_is_bound_to_one_catalog_write"]}

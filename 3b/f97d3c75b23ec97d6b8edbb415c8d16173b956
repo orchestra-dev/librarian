@@ -1,0 +1,1 @@
+{"test":"tests/test_shell_runtime.py::test_sync_entry_point_can_be_called_from_an_effect_on_worker","case":null,"body":"c5f5aa8f896a55ee","module":"e3b0c44298fc1c14","closure":"02177c9216ef12fd8585b0fef82f5f9a0083046e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

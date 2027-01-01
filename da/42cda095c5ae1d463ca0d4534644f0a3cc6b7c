@@ -1,0 +1,1 @@
+{"test":"tests/test_receipts.py::test_a_checkout_probe_cannot_confirm_a_superseded_receipt","case":null,"body":"a324bb617bcf39aa","module":"bc6ae1c5a9bf1166","closure":"723c64715fb784eeb277b5205da215f3377871f2","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

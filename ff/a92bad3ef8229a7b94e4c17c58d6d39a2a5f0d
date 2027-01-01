@@ -1,0 +1,1 @@
+{"test":"tests/test_index_worker.py::test_cancelling_a_deferred_checkout_drops_its_preparation_ticket","case":null,"body":"0ee4e6e84db617e0","module":"bdc59c69970146d9","closure":"b3bf63a283693685e0f669b2e2901078284f4f28","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_abandoned_request","_cancel_claim","test_cancellation_waits_for_the_next_compiler_checkpoint"]}

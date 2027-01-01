@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_part","_refresh","_source","_stored","test_a_type_alias_reaches_implicit_dispatch_by_qualified_module_name"]}

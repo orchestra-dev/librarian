@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/sync.py","names":["<toplevel>","NO_PARSES","ReadFile.only_touched","StoredFile.stat","WorktreePath","changed","touched"]}

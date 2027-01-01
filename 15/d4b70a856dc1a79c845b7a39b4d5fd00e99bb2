@@ -1,0 +1,1 @@
+{"test":"tests/test_paired_checks.py::test_failed_checks_preserve_item_and_column_in_final_diagnostics","case":null,"body":"db9889276ddc6032","module":"e3b0c44298fc1c14","closure":"efb1eb48dd2857ea30b45659dcf28e5b67a20fb6","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798056454}

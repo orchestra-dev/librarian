@@ -1,0 +1,1 @@
+{"path":"tests/test_receipts.py","names":["<toplevel>","BOTH","CHECKOUT","FIRST","LAST","_fresh","_runs","test_several_new_runs_cannot_revive_a_superseded_step"]}

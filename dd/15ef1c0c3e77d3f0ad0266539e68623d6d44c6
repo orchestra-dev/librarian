@@ -1,0 +1,1 @@
+{"test":"tests/test_index_worker.py::test_only_a_preparation_handoff_can_advance_the_next_checkout","case":null,"body":"f51b6c5fb6ef0e0f","module":"bdc59c69970146d9","closure":"82ad818406ad186db6df268288a9aada87c282aa","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

@@ -1,0 +1,1 @@
+{"path":"tests/test_integration.py","names":["<toplevel>","AMOUNT","AS_A","CALLER","CLAIMED","HOLDS","LINE","Lane.__init__","Lane.call","Lane.claim","Lane.holders","Lane.symbols","ONLY_IN_WT","PLAIN","PRICE","PRICING","REPORT","SCIP_PRICE","SESSION","SHOP_INDEX","SIG_EDIT","SYMBOLS","TOTAL","_served","_state","test_a_server_started_outside_any_repository_serves_one_below_it"]}

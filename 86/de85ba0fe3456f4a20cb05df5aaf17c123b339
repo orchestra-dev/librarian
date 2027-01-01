@@ -1,0 +1,1 @@
+{"test":"tests/test_command_store.py::test_damaged_or_missing_command_evidence_requires_fresh_work","case":null,"body":"a9d661675922700d","module":"e6cd5f79ad7f4a99","closure":"1820b22069efc63c5997ae37f304162e2de73821","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

@@ -1,0 +1,1 @@
+{"path":"tests/test_process_inputs.py","names":["<toplevel>","CHECK","DEPENDENCIES","LIBRARY","PROGRAM","SOURCE","SUBJECT","WORK","evaluated","evidence","process","test_reordering_changes_the_receipt_but_keeps_clean_calls"]}

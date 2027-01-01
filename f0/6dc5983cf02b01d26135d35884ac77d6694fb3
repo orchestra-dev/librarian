@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_mixed_build","_mixed_documents","_mixed_sources","test_working_files_reuse_only_the_indexed_path_and_bytes"]}

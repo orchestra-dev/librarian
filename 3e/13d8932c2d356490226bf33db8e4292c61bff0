@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_new_call_follows_the_return_type_and_base_without_reading_unrelated_facts","case":null,"body":"b555f0b6ea48197a","module":"e01b78f73abf58b5","closure":"9a0f678e2282b0d8f240d1c8d3c596e383335ee4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

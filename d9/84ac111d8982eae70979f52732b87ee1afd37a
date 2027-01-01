@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/cli.py","names":["<toplevel>","Arguments.notes","Arguments.parsed","DAY_SECONDS","NOT_A_REPOSITORY","NO_AGENT","NotesSyncCommand.run","OK","REFUSED","_notes_parser","build_parser","main","parse"]}

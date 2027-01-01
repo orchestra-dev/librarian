@@ -1,0 +1,1 @@
+{"test":"tests/test_holds.py::test_a_presence_read_of_a_symbol_ignores_its_signature_and_body","case":null,"body":"3829903ae226608e","module":"2445227b9c1e9fa7","closure":"2ac27f3180b86c89936b68985ca318e5c4489a42","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

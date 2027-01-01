@@ -1,0 +1,1 @@
+{"path":"tests/test_python_clean_plan.py","names":["<toplevel>","BOOLEAN","CALLER","DEFAULT","PROVIDER","SYMBOLS","_decision","_inspect","test_each_caller_proves_only_the_interface_it_observed"]}

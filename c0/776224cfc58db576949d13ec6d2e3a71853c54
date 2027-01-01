@@ -1,0 +1,1 @@
+{"path":"tests/test_shell_runtime.py","names":["<toplevel>","_on_loop","_run_inside_loop","test_sync_entry_point_propagates_exception_from_worker"]}

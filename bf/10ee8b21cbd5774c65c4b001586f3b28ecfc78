@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/cli.py","names":["<toplevel>","Arguments","DAY_SECONDS","GRAPH","Gate","Hook","Map","Mcp","NOT_A_REPOSITORY","NO_AGENT","Notes","OK","PROFILE","Prune","Publish","REFUSED","Retire","Sync","main","parse"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_position_keys.py","names":["<toplevel>","EDGES","PYTEST","TESTED","TESTS","TESTS_TEXT","TEXTS","WHERE","WHERE_TEXT","_keys","_rekeyed_by_blank_line_before","_snapshot","test_a_line_inside_an_ordinary_function_rekeys_nothing"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_checkout.py::test_staged_uses_one_diff_between_head_and_index_even_after_worktree_edits","case":null,"body":"5d88b0fa07d6bd86","module":"e3b0c44298fc1c14","closure":"3f483357730b75fd8e855efce2d95be6cd2436e0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

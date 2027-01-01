@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_indexer","test_an_unwritable_status_file_cannot_break_an_index_build"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_claim_indexes.py::test_compilation_can_only_add_an_untracked_cargo_output_directory","case":null,"body":"14b5862ec9c0fdf5","module":"e3b0c44298fc1c14","closure":"defbead340a89354af223bf04f7bf4f7cc8d1e51","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

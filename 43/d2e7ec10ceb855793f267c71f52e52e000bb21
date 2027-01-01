@@ -1,0 +1,1 @@
+{"test":"tests/test_receipts.py::test_read_only_import_requires_an_exact_checkout_and_no_local_run","case":null,"body":"f962204c1f61baa2","module":"bc6ae1c5a9bf1166","closure":"3b115b5e837ab5de692c5fa465c377ac105f1c2e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

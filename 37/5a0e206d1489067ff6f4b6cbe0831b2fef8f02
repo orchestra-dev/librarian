@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/notes/store.py","names":["<toplevel>","BACKOFF_SECONDS","BRANCHES","CONTENDED_ATTEMPTS","CONTENDED_SECONDS","KEEP_REFS","KINDS","LOCAL_OUTCOMES","OUTCOMES","Outcomes._rejections","Outcomes.noted","Outcomes.put","READ_REJECTION","READ_REJECTIONS","RUNS","WORKTREE_OUTCOMES","_noted_tree","_tip","outcomes_at","source_refs"]}

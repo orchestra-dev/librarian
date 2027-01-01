@@ -1,0 +1,1 @@
+{"path":"tests/test_workspace_keys.py","names":["<toplevel>","MANDATORY","OPTIONAL","TWO_HOPS","_configured","_scan","_workspace_plan","test_a_projected_check_has_the_same_plan_and_no_reusable_key"]}

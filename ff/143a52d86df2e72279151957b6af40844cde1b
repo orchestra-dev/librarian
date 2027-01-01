@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip","case":null,"body":"6ef4e192eadb5842","module":"9b12c47e755d1c47","closure":"a1eb6d5942446e81e6333dec89c7cec834aed5ca","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402064}

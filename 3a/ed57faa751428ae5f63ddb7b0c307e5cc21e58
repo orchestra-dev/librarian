@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_read","test_the_worker_forwards_stages_and_cancellation_checks"]}

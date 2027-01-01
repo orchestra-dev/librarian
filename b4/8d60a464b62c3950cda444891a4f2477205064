@@ -1,0 +1,1 @@
+{"test":"tests/test_reindex.py::test_setup_and_index_commands_have_distinct_roles_in_the_identity","case":null,"body":"56141bcce1b4c4b3","module":"4be3376bc7d2f148","closure":"88eb9627ee52ca46aa613b81d2b230a27ef637c6","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

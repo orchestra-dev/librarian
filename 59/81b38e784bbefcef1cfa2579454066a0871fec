@@ -1,0 +1,1 @@
+{"test":"tests/test_reindex.py::test_empty_index_without_indexed_changes_is_fresh","case":null,"body":"f889563efdf479f2","module":"36d590bc4bdb5191","closure":"9ee71946446cf42b2521a9fbf860bd4edcc634d5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797783847}

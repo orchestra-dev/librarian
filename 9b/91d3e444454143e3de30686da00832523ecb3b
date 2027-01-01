@@ -1,0 +1,1 @@
+{"path":"tests/test_claim_recovery.py","names":["<toplevel>","AGENT_A","AGENT_B","BROKEN","CONTENT","DONE","INDEX","INTERRUPTED","RECORDED","TARGET","test_a_recovered_index_ends_source_only_claims"]}

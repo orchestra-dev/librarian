@@ -1,0 +1,1 @@
+{"test":"tests/test_units.py::test_a_process_requires_execution_even_when_the_requested_isolation_succeeds","case":null,"body":"183a306ad1eb2a4e","module":"c826dd3f4142b1c4","closure":"8751afc8427fa484d049aa6dc69df2d7a7a9f661","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402063}

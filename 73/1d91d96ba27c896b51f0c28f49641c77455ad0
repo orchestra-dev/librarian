@@ -1,0 +1,2 @@
+{"test":"tests/test_shell_runtime.py::test_sync_entry_point_propagates_exception_from_worker","case":null,"body":"b80257a3a4e5dd85","module":"e3b0c44298fc1c14","closure":"2c80780e9061e6b64efc2081e1552343fd58d1b4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}
+{"test":"tests/test_shell_runtime.py::test_sync_entry_point_propagates_exception_from_worker","case":null,"body":"b80257a3a4e5dd85","module":"e3b0c44298fc1c14","closure":"bd8dd6ebdf156d0225657fdf88729f4352d12066","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797777769}

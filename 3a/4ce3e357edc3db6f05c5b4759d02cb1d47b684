@@ -1,0 +1,1 @@
+{"test":"tests/test_reindex.py::test_rust_index_metadata_from_before_source_coverage_is_stale","case":null,"body":"3527a747350de6d4","module":"cb8ca1cd78b2d421","closure":"d18ae2efad2fe3f247e3cdb0da1692beddb2b32b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797740462}

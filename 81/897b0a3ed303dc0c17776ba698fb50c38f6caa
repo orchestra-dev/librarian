@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_keys.py::test_a_provider_outside_the_tests_search_path_does_not_justify_reuse","case":null,"body":"ca65ae268827c75e","module":"4379404abdf20159","closure":"35c73775354db8cb2738a48d27bd4ba548542157","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012412}

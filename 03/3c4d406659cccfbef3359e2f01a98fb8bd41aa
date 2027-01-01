@@ -1,0 +1,1 @@
+{"path":"tests/test_shared_indexers.py","names":["<toplevel>","BUMPED","CountingInstaller.__call__","OTHER_PATCH","PATCHED","REPATCHED","_installer","test_an_install_is_kept_per_indexer_and_version"]}

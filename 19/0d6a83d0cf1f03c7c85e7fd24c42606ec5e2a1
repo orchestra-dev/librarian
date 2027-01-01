@@ -1,0 +1,1 @@
+{"test":"tests/test_direct_qa.py::test_direct_runner_command_uses_pinned_interpreter_in_isolation","case":null,"body":"3e7f65384803d8ff","module":"e3b0c44298fc1c14","closure":"fb3c1b56f438b2dffafeadcec941cb1c537dc911","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798061682}

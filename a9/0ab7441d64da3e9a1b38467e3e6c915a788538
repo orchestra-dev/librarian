@@ -1,0 +1,1 @@
+{"path":"tests/test_workers.py","names":["<toplevel>","STAGES","_collected","_crash","_say","test_one_failed_task_keeps_its_cause_and_the_last_group"]}

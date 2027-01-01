@@ -1,0 +1,1 @@
+{"test":"tests/test_read_view.py::test_aliases_cannot_shadow_mounts_or_expose_undeclared_paths","case":null,"body":"ce27d6f49ed804c4","module":"e3b0c44298fc1c14","closure":"27c64a6c1f0fbf9052b0daf9704a1cf484086a32","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402064}

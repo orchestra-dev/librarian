@@ -1,0 +1,1 @@
+{"test":"tests/test_agents.py::test_a_session_owns_its_subagents_holds_in_its_worktree_only","case":"committer0","body":"002507eace73027e","module":"c86ea7fe328d5dcf","closure":"2aa1481a5d61914f53fb55245dacbe8b46ddbe3f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828242}

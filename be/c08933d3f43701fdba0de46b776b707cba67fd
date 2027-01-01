@@ -1,0 +1,1 @@
+{"path":"tests/test_fixtures.py","names":["<toplevel>","CYCLE","FIXTURE","MODULE_OVERRIDE","OVERRIDE","REQUESTING","SAME_MODULE","TEST","_edges","_use","test_a_fixture_in_the_same_module_wins_over_a_conftest"]}

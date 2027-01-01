@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_removed_rule_or_mutation_target_cannot_be_keyed","case":null,"body":"5b11b578db69b452","module":"c826dd3f4142b1c4","closure":"e8236fcba308f94a7dafd24a2690a37c522c74f1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}
+{"test":"tests/test_units.py::test_a_removed_rule_or_mutation_target_cannot_be_keyed","case":null,"body":"5b11b578db69b452","module":"c826dd3f4142b1c4","closure":"fafff8d68b45d2b7ae1465f2776917f4847813c0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830443}

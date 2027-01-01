@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","_DOCUMENT","_FIELD","test_a_reader_recovers_after_metadata_damage_or_removal"]}

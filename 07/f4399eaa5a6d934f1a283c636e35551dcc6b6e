@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_observed","test_a_partial_build_reads_only_the_retained_inputs"]}

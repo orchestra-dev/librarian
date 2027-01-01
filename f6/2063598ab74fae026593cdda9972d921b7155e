@@ -1,0 +1,1 @@
+{"test":"tests/test_admission.py::test_a_redirected_queue_cannot_remove_another_queues_tickets","case":null,"body":"bfc02d8463dfb825","module":"e3b0c44298fc1c14","closure":"efdacd170a3057292c990de42f6ab4d345257a15","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828242}

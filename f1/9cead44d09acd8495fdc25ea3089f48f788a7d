@@ -1,0 +1,1 @@
+{"path":"tests/test_holds.py","names":["<toplevel>","ALICE","BOB","CLASHING","DIGESTS","EDGES","GRAPH","HELPER","INTENT","LEAF","MODEL","PATHS","RUN","SNAPSHOT","SYMBOLS","TREE","USES_OF_RUN","_graph","_keyed","_snapshot","_symbol","test_adding_a_method_changes_a_members_read"]}

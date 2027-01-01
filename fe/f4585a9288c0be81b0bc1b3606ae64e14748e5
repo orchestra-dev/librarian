@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/isolation.py","names":["<toplevel>","LAUNCHER","Namespace._disjoint","Namespace._executable_visible","Namespace._mounts","Namespace._writable","Namespace.prefix","PRIVATE","PROGRAM","_absolute","_destination","library_probe"]}

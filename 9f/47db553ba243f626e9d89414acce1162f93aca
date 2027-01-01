@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/holds.py","names":["<toplevel>","AgentName","CLASHES","Commit","EVERY_MUTATION","HoldId","NO_READ_VERSIONS","SettingFile","SettingPath","WorktreeRoot","_merkles","_walked","read_traces","unit_keyer","versioned_reads"]}

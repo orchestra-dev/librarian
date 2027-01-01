@@ -1,0 +1,1 @@
+{"path":"tests/test_snapshot.py","names":["<toplevel>","APP","CPYTHON","INDEXED","LOCK","NOTHING_REQUIRED","PINNED","SOURCES","STD","STD_FILES","STD_LOCK","_files","_mounted","_std","test_a_locked_dependency_without_an_index_is_named"]}

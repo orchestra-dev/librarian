@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/project_protocol.py","names":["<toplevel>","ANALYZE","ATTACH","BOOT","FD_SIZE","INVALID","MAX_PACKET","PEER","PENDING_REPOSITORY","RESULT","STARTED","WRONG_USER","_same_user","checked_peer","decoded","receive","send"]}

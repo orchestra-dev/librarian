@@ -1,0 +1,1 @@
+{"test":"tests/test_scip.py::test_decoder_reads_both_range_encodings","case":"RangeEncoding.LEGACY","body":"96776fb23a0a6806","module":"3c97f822b26e0cc5","closure":"ec512b1633aac49aaab416f9add995c880d26c31","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797725263}

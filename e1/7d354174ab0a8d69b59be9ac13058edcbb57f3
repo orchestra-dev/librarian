@@ -1,0 +1,1 @@
+{"test":"tests/test_lock_reading.py::test_every_file_a_git_or_local_package_ships_is_mounted","case":null,"body":"586cbd156070d88e","module":"e3b0c44298fc1c14","closure":"b2439f0bc654d10d029472a5ac0ceeef0916143c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

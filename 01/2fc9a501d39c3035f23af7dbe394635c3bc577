@@ -1,0 +1,1 @@
+{"path":"tests/test_selection.py","names":["<toplevel>","CONFTEST_TREE","GRAPH","IMPORTABLE","IMPORTS","OWN_PACKAGE_TREE","PACKAGE_TREE","RANDOM_IMPORTS","ROOT_DIRECTORY","SELECTIONS","SOURCE","STEPS","TRACKED","TREE","_file","_files","_selected","test_of_language_keeps_the_files_in_that_language"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_integration.py","names":["<toplevel>","AMOUNT","AS_A","CALLER","CLAIMED","HOLDS","LINE","ONLY_IN_WT","PLAIN","PRICE","PRICING","REPORT","SCIP_PRICE","SESSION","SHOP_INDEX","SIG_EDIT","SYMBOLS","TOTAL","test_a_hold_reads_no_same_named_symbol_of_another_file"]}

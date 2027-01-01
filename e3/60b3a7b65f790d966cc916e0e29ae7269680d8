@@ -1,0 +1,1 @@
+{"path":"tests/test_tracked_content.py","names":["<toplevel>","test_an_edit_hidden_by_git_status_cannot_use_the_staged_blob"]}

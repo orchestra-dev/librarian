@@ -1,0 +1,1 @@
+{"test":"tests/test_staged_outcomes.py::test_a_scope_cannot_stage_outcomes_before_the_first_commit","case":null,"body":"a3063d23e011cd71","module":"e3b0c44298fc1c14","closure":"518febcce7793f7896bccac6493309dd23953315","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

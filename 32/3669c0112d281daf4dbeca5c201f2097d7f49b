@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/index/runtime.py","names":["<toplevel>","CommandProjection.digest","NodeRuntime._materials","NodeRuntime._synced","NodeRuntime.fingerprint","NodeRuntime.namespace","OUTPUT","ProjectedIndex.intact","ProjectedIndex.prepare","ProjectedIndex.root","ProjectedIndex.runtimes_intact","SYSTEM","_reader","distinct","project_inputs"]}

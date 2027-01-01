@@ -1,0 +1,2 @@
+{"test":"tests/test_resolution.py::test_only_missing_workspace_methods_reduce_rust_coverage","case":null,"body":"0110279e59ed2756","module":"e01b78f73abf58b5","closure":"28728fa44348562b0164097c28b0827216c61721","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830444}
+{"test":"tests/test_resolution.py::test_only_missing_workspace_methods_reduce_rust_coverage","case":null,"body":"0110279e59ed2756","module":"e01b78f73abf58b5","closure":"a92806fd02a5fd004efca073084f928c207ee544","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/holds.py","names":["<toplevel>","AgentName","CLASHES","Commit","EVERY_MUTATION","HoldId","SettingFile","SettingPath","WorktreeRoot","_against","_found","_subjects","_under_reads","agent_claim","claim_subjects","conflicts","read_subjects","widened","written"]}

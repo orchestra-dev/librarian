@@ -1,0 +1,1 @@
+{"test":"tests/test_closures.py::test_reaching_the_end_of_a_deep_chain_does_not_require_recursion","case":null,"body":"d38e5e35ad94fa58","module":"f02d78f6a3e8c741","closure":"367ea39ca7d9e9cd75f7040f7d01cdd80bebe78b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

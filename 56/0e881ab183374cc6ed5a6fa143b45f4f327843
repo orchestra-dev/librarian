@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_an_unresolved_call_gains_a_target_and_loses_it_again","case":null,"body":"f5d8b596f4dfd204","module":"9b12c47e755d1c47","closure":"26dfd2a7c74e61ec95c851ebafeb4a1467734d02","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797808557}

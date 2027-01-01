@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/history.py","names":["<toplevel>","Advance.ancestry","BLOB","History._publish","History.record","History.revision","History.sqlite","History.view","Observation.project","REVISION","Revision","RevisionInfo","SOURCE","_Entry","_Source","_head","_manifest","_view"]}

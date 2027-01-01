@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","test_a_new_call_reuses_its_sibling_even_when_the_lines_shift"]}

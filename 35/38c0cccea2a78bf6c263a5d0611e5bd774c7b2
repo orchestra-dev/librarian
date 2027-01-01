@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/capabilities.py","names":["<toplevel>","BuildContext","BuildEvidence","LanguageCapability","NO_EVIDENCE","NoTestDiscovery","ReuseScope","SCRIPT_LANGUAGES","SourceEvidence","_Coverage"]}

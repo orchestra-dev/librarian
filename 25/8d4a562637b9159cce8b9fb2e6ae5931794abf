@@ -1,0 +1,1 @@
+{"path":"tests/test_direct_qa.py","names":["<toplevel>","test_a_missing_case_and_an_extra_check_make_direct_incomparable","test_direct_runner_command_uses_pinned_interpreter_in_isolation","test_same_checks_require_paired_observation_before_compared","test_summary_explains_coverage_gaps_and_omitted_costs"]}

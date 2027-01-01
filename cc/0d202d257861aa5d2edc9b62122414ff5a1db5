@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan","case":"@memoize\\ndef price(x: int) -> int:\\n    return x - 1\\n","body":"1cde6b915d90e7be","module":"d00180d779c93154","closure":"aeac8a44b69a7203c1a670bbb0f752114276011b","opened":"fef3e965f4f822d7d993f2d3a1a92c5255100766","noted_at":1798828224}

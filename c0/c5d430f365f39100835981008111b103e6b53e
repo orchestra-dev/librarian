@@ -1,0 +1,1 @@
+{"path":"tests/test_keys.py","names":["<toplevel>","AGENT","CHANGED","FILES","INTENT","TRACKED","TRACKED_TREE","TREE","UNIT","_claim","_edited","_key","_reads","_snapshot","test_changing_a_listed_file_changes_the_key"]}

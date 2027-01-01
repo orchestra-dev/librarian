@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_extraction.py::test_calls_literals_and_position_readers_share_the_same_scope","case":null,"body":"adc335f9d2492733","module":"01a36869b08e6351","closure":"c62ac47ce3ea6da602922b46c71bf2d4b75012bc","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

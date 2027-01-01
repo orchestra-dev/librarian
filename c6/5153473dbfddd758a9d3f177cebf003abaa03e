@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/notes/process_inputs.py","names":["<toplevel>","ProcessStore._load","ProcessStore.external","ProcessStore.save","_Group","_Group.binding","_Group.results","_STORED","_Stored","private_processes"]}

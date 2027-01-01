@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp_tools.py::test_a_named_claim_records_the_callers_session","case":null,"body":"00669220892d2958","module":"e3f9adeac3aacb91","closure":"3ac1b7a8b7f5f375d86a5371fc3251ec7417181b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}
+{"test":"tests/test_mcp_tools.py::test_a_named_claim_records_the_callers_session","case":null,"body":"00669220892d2958","module":"e3f9adeac3aacb91","closure":"d5727c068b9dcbb87f7d1b9a70c3e4ce2e118a16","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

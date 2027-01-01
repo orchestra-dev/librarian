@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_a_malformed_output_still_prevents_publication","case":null,"body":"21047ad88a4a9f91","module":"7991f79952dfd8a1","closure":"358b0f857d2e7e658825dcc79e5333f4f0ea6f50","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

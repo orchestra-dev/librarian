@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/index/store.py","names":["<toplevel>","CATALOG","DEPENDENCY_CACHE","DOCUMENT","GENERATION","LOCK","META_FILE","NO_MOUNTS","REBUILD","RETAINED","SNAPSHOTS","SOURCE","STAGING","STAMP_SEPARATOR","TABLE","unwrapped"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_a_cold_claim_waits_only_for_the_shared_rust_invocation","case":null,"body":"29f44861e78e43ee","module":"7991f79952dfd8a1","closure":"7e93b89238a57773a9189350d16b13cfb12c1496","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

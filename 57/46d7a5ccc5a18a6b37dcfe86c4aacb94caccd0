@@ -1,0 +1,1 @@
+{"test":"tests/test_claim_recovery.py::test_a_bad_installation_cannot_authorize_source_only_claims","case":null,"body":"1f80d1d1f5acd9d5","module":"d7a87af747f1ef43","closure":"6aef09c4feaf4f8378426934b4e8818d13a8399c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

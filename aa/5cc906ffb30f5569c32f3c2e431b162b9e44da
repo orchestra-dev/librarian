@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/installations.py","names":["<toplevel>","DIRECT_URL","FILE_URL","InstallationError.__init__","Inventory.at","Inventory.for_checkout","PYTEST_PLUGINS","SOURCE_KINDS","_files","_inventory","_located","_packages","_provider","_source","_text","site_packages"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_integration.py::test_hook_records_who_calls_a_librarian_tool","case":null,"body":"e241d6cf686720c3","module":"5ffe40970b12d870","closure":"9124e75bec252620849c29596008eda2581484c0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798058043}
+{"test":"tests/test_integration.py::test_hook_records_who_calls_a_librarian_tool","case":null,"body":"e241d6cf686720c3","module":"5ffe40970b12d870","closure":"b44f006c10fcae640ffc1c29fe9766730334a6fc","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}

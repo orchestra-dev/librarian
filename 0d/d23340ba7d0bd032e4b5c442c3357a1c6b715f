@@ -1,0 +1,1 @@
+{"test":"tests/test_python_locals.py::test_a_reference_in_an_assignment_can_reach_the_documentation","case":"NewType(kind, count)-26","body":"ca2c2e1f77471267","module":"9bcd54e78eda6dd0","closure":"c6a339672da2d7b2ad4ad938812033e27571d38a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

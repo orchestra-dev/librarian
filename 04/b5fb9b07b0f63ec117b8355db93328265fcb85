@@ -1,0 +1,1 @@
+{"path":"tests/test_scip_decode.py","names":["<toplevel>","_occurrence","test_a_numeric_range_keeps_packed_and_loose_values_in_order"]}

@@ -1,0 +1,1 @@
+{"path":"tests/scip_fixtures.py","names":["<toplevel>","AMOUNT","CALLER","IMPL_SRC","INVOICE","OccurrenceRole","RUST_RUN","Range","RangeEncoding","TOTAL","field_bytes","field_int","occ","tag","varint"]}

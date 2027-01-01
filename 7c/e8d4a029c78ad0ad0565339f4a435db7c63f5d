@@ -1,0 +1,1 @@
+{"path":"tests/test_mcp_tools.py","names":["<toplevel>","A","AMOUNT","B","DESCRIPTIONS","EMPTY_CLAIM","NAMED_A","REPORT","START","TOTAL","_answered","_tools","test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim"]}

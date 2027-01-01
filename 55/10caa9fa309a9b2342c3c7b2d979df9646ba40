@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","test_a_rust_trait_method_reaches_its_implementation_in_another_file"]}

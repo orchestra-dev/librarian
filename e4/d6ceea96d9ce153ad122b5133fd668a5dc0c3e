@@ -1,0 +1,1 @@
+{"test":"tests/test_callers.py::test_a_recorded_caller_is_read_once","case":"caller1","body":"395cedd37d813941","module":"e3b0c44298fc1c14","closure":"d62c8707cd218ca4a416faecbaf91bd60b339152","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

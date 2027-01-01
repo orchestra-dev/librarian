@@ -1,0 +1,1 @@
+{"test":"tests/test_mcp_tools.py::test_unverified_ownership_cannot_report_a_free_symbol_or_grant_a_claim","case":null,"body":"cf3d0b04724be0dc","module":"cf74efbd327429bb","closure":"46477d289b62add01fdeaf08cd7c3dbf5c89df25","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828355}

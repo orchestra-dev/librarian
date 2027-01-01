@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_built","_indexer","_rust_probe","test_rust_analyzer_indexes_only_with_the_pinned_release"]}

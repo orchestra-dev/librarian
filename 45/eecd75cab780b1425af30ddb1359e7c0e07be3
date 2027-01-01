@@ -1,0 +1,1 @@
+{"test":"tests/test_graph_store.py::test_a_parser_change_invalidates_the_working_graph_and_its_retained_rows","case":null,"body":"154b2f95913d5855","module":"4fd0fa0915b97752","closure":"482a9020b5d659caef32aaf4f10a82643f8643f6","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798828217}

@@ -1,0 +1,1 @@
+{"path":"tests/test_selection.py","names":["<toplevel>","CONFTEST_TREE","GRAPH","IMPORTABLE","IMPORTS","OWN_PACKAGE_TREE","PACKAGE_TREE","RANDOM_IMPORTS","ROOT_DIRECTORY","SELECTIONS","SOURCE","STEPS","TRACKED","TREE","_file","_files","_generated_imports","_of_files","_repeated","_selected","test_a_closure_repeats_its_step_to_a_fixed_point"]}

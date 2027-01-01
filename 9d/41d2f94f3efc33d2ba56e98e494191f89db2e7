@@ -1,0 +1,1 @@
+{"test":"tests/test_measure_verification.py::test_a_missing_inventory_entry_invalidates_even_matching_runs","case":null,"body":"76f10b9a7037a6b8","module":"08c9a84f0498247f","closure":"6ab36ad366b43d6f7fad08982166f111ac72c4a3","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

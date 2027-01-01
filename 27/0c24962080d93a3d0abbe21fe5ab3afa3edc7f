@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_installation_follows_a_missing_toolchain_and_stops_on_a_signal","case":"1-23","body":"ca23ec5a49ba9135","module":"7991f79952dfd8a1","closure":"e2ec4d7c82f8d54b8da0e5de5cc0d42c55ca5ed2","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

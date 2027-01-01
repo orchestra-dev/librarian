@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/claims.py","names":["<toplevel>","ClaimRequest.targets","ClaimRequest.terms","DEFAULT_MAX_PER_AGENT","DEFAULT_TTL","Edit.lexical_scope","SymbolAspect.edit","_scopes","resolve","subject_of"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_python_clean_plan.py","names":["<toplevel>","BOOLEAN","CALLER","DEFAULT","PROVIDER","SYMBOLS","_decision","_feature_plan","_scanned","test_feature_answers_follow_their_own_reads_and_request"]}

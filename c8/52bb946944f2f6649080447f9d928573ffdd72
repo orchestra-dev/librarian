@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_part","_refresh","_rust_source","_source","_stored","test_rust_self_does_not_require_a_separate_method_definition"]}

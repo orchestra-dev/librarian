@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/resolution.py","names":["<toplevel>","Answers.of","Answers.reusable","Resolution.of","Source.bindings","Source.dispatch","Source.indexed","Source.queries","_bases","_changed","_changes","_classes","_declarations","_holding","_implementations","_relations","_scope","_supplied","answered","questions"]}

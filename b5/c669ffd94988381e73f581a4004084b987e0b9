@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/index/payload.py","names":["<toplevel>","IndexPayload.__init__","IndexPayload._read","IndexPayload.validated","InvalidAnalysisError.__init__","open_payload"]}

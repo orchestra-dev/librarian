@@ -1,0 +1,1 @@
+{"path":"tests/test_workers.py","names":["<toplevel>","STAGES","_collected","_say","test_a_task_cannot_exit_the_coordinator_with_success"]}

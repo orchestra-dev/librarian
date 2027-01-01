@@ -1,0 +1,1 @@
+{"test":"tests/test_mcp.py::test_a_read_without_an_aspect_is_refused_before_claiming","case":null,"body":"eea2d8f68fcee5d3","module":"677628b8757176a7","closure":"2c79fbcfa7fe0e93f7214f24fea5cccba778b974","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

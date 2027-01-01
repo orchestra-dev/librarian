@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_reopening_keeps_only_snapshot_references_until_resolution","case":null,"body":"5bc7fe64dc64f6b2","module":"9d20c3b8cfdb094e","closure":"91fcac23b1e5b406a490f94300971c0a65a1a73a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402069}

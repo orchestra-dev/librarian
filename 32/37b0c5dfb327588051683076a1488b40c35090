@@ -1,0 +1,1 @@
+{"path":"tests/test_admission.py","names":["<toplevel>","_cancel","_continue","test_a_cancelled_request_leaves_no_ticket"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_history_storage.py","names":["<toplevel>","test_recording_rejects_drift_and_conflicting_bindings_before_advancing"]}

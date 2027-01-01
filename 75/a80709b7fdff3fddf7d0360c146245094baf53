@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_compiler_outputs","_mixed_build","_mixed_documents","_mixed_sources","_observed","_resolved_claim","test_a_truncated_resolution_is_discarded_before_resolving_again"]}

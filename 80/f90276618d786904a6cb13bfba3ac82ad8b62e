@@ -1,0 +1,1 @@
+{"path":"tests/test_python_clean_plan.py","names":["<toplevel>","BOOLEAN","CALLER","DEFAULT","PROVIDER","SYMBOLS","_decision","_scanned","test_each_check_binds_its_own_verified_files"]}

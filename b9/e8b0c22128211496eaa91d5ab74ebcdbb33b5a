@@ -1,0 +1,1 @@
+{"test":"tests/test_profiles.py::test_an_empty_profile_is_the_default_and_unknown_keys_are_refused","case":null,"body":"015a7a97497c9c9b","module":"2447b209681360f4","closure":"0cfc6345f25f8a0f6b1a759fcf1287051efb75f5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828224}

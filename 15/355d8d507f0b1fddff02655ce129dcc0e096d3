@@ -1,0 +1,1 @@
+{"path":"tests/test_resync.py","names":["<toplevel>","BILLING_EDIT","NO_FIXTURES","ROOT_FIXTURE","SYNCED","_resyncs_like_a_fresh_graph","test_changing_a_reexport_to_lazy_keeps_external_readers_linked"]}

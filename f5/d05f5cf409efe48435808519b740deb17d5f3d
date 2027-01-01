@@ -1,0 +1,1 @@
+{"test":"tests/test_settings_keys.py::test_an_unchanged_lock_cannot_conceal_an_interpreter_change","case":null,"body":"fa611914d833a9bd","module":"4379404abdf20159","closure":"e4119de79436fac662a0fa386669a053b15e627a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402069}

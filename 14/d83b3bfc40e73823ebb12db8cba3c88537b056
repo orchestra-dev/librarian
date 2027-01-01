@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_a_changed_analyzer_input_explains_the_affected_key_in_both_directions","case":null,"body":"88336fe36e41660c","module":"16da8e70954ebff2","closure":"1a73ebdc0ebe50c879412ccf473bf249dea5a881","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797750913}

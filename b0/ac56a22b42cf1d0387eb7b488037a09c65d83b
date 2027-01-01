@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/incremental.py","names":["<toplevel>","AnalysisIdentity.matches","IndexProducts.documents","PLAN","PYTHON_COMMANDS","SourceSnapshots.of","_Source.of","_parse_keys","_retained","_sources","analysis_identity","index_products","known_columns","revision"]}

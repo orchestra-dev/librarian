@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/selection.py","names":["<toplevel>","CONFTESTS","ImportGraph.imported","NO_FILE_IMPORTS","NO_IMPORTS","NO_LINKS","NO_REEXPORTS","PACKAGE_INIT","_inits","_own_edges","_reexports","_tracked","conftests","enclosing","import_edges","import_graph","imports_by_path","modules_of","package_inits","tree_files"]}

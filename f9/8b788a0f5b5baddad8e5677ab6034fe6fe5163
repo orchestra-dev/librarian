@@ -1,0 +1,1 @@
+{"test":"tests/test_graph_store.py::test_an_open_graph_keeps_its_rows_when_another_writer_moves_the_root","case":null,"body":"2377566554431155","module":"4fd0fa0915b97752","closure":"d2b30dc8c38c68935cf9d98ee69ffd908c842af3","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798402061}

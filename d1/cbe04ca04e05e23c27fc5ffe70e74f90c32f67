@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_mixed_build","_mixed_documents","_mixed_sources","_observed","test_a_fresh_build_resolves_from_the_parsed_inputs"]}

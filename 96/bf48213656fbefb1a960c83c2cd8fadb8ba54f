@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/incremental.py","names":["<toplevel>","LOCAL_EXPRESSIONS","PYTHON_COMMANDS","_changed","_interface","_matches","_ordinary_function","_parts","_single_return","_sources","_surface","_valid","index_context","narrowed","refreshed_index","revision","updated_meta"]}

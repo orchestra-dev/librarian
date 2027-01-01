@@ -1,0 +1,1 @@
+{"test":"tests/test_trees.py::test_indexing_keeps_only_a_verified_tree_after_a_source_edit","case":null,"body":"8d13377376e6763c","module":"e3b0c44298fc1c14","closure":"c71dbe79b0d6512cb182dafb30a0d0519e9d2410","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

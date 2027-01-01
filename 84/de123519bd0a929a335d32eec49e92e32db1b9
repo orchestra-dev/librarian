@@ -1,0 +1,1 @@
+{"test":"tests/test_cli.py::test_map_refuses_an_explicit_build_when_the_installation_is_unverified","case":null,"body":"3acf22a14d96f4a5","module":"0f74cf7835730a8b","closure":"02b9cc893a5bef27b6d5a066b607a4124297c1c8","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}

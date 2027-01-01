@@ -1,0 +1,1 @@
+{"test":"tests/test_file_presence.py::test_a_directory_newer_than_the_command_cannot_keep_a_listing","case":null,"body":"093f2a4aadf64dc0","module":"e3b0c44298fc1c14","closure":"e11d55a0920c714d525117d3baf5d6a2c3c26c20","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402074}

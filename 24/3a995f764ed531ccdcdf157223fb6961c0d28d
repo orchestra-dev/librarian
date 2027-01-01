@@ -1,0 +1,1 @@
+{"test":"tests/test_snapshot.py::test_an_incremental_index_detects_edited_added_and_removed_settings","case":null,"body":"5907b49381f121af","module":"1893fc9651d1dd71","closure":"23646dc6c2945bedd8c2fb32308f69c211961563","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012402}

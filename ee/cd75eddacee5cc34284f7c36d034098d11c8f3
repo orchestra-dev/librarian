@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan","case":"def price(x: int) -> int:\\n    global default\\n    return x - 1\\n","body":"61c0f548b11b18bb","module":"d9c09d9729f43567","closure":"464dd52c39f6cd15ee36acc02f0030c04b358bbc","opened":"fef3e965f4f822d7d993f2d3a1a92c5255100766","noted_at":1798012416}

@@ -1,0 +1,1 @@
+{"test":"tests/test_receipts.py::test_each_checkout_projection_must_stay_fixed","case":"commit","body":"84e72bfd83ce8769","module":"bc6ae1c5a9bf1166","closure":"fb133bc1ad8a80820e92415593cd1f9817c0c605","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

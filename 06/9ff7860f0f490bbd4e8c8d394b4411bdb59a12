@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_decoded_paths","_indexer","_published_sources","_rust_build","_rust_output","_shared_sources","test_shared_parses_cannot_supply_compiler_results"]}

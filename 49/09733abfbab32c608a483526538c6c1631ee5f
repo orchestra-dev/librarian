@@ -1,0 +1,1 @@
+{"test":"tests/test_external.py::test_shared_dependencies_and_unobserved_consumers_need_the_whole_check","case":null,"body":"1003e91373030013","module":"40868823f8c9f00a","closure":"8b878f545b1b51b4c2f3376ee9ae84a702662581","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_part","_refresh","_source","_stored","test_new_parse_facts_invalidate_a_lookup_with_unchanged_source_and_scip"]}

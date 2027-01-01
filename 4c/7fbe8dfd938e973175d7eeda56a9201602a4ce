@@ -1,0 +1,1 @@
+{"path":"tests/test_resync.py","names":["<toplevel>","BILLING_EDIT","NO_FIXTURES","ROOT_FIXTURE","SYNCED","_resyncs_like_a_fresh_graph","test_importing_a_submodule_member_does_not_read_the_parent_binding"]}

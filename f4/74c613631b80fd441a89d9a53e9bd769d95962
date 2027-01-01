@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_rust_macro_release_keeps_the_body_until_the_last_definition","case":null,"body":"a206358f719577b7","module":"7991f79952dfd8a1","closure":"1aa540ed783a6f2af3b3cc2ef2b66d647051fa80","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828244}

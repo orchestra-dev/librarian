@@ -1,0 +1,1 @@
+{"test":"tests/test_code_graph.py::test_symbols_keep_their_kind_and_their_own_recursion","case":null,"body":"12b27350b638b84f","module":"374146573ce1bf80","closure":"a717dfa6f71df3d0fc05df2467bd4140549f2a72","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

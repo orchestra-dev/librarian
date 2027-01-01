@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_a_key_path_renders_as_it_parses","case":"package[ruff].version","body":"50528ec22fa743e9","module":"aba81c8a272bbefb","closure":"3ad08d0c47f75bcb377363ebb1cd98e28cbe6bb5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797721799}

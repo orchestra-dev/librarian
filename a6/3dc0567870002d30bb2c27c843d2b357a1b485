@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/languages.py","names":["<toplevel>","COMMENTS","IDENTIFIERS","LanguageSpec.symbol_name","NAMED_PARAMETERS","NO_FIELDS","NO_TYPES","PYTHON","REGISTRY","RUST","SyntaxSites.of","TSX","TYPESCRIPT","_advance","_atoms","_beside","_onward","_outer_first","_start","_whole","captured","in_import","parser_for","preorder","query","spec_for","text","tokens"]}

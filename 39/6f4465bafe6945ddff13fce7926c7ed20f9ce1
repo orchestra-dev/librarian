@@ -1,0 +1,1 @@
+{"path":"tests/test_library.py","names":["<toplevel>","AGENT","DOUBLED","FILES","OPENING","ROOT","SOURCE","_opened","_snapshot","_synced","test_refreshed_resyncs_the_files_changed_since_the_session_opened"]}

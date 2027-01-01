@@ -1,0 +1,1 @@
+{"test":"tests/test_integration.py::test_an_indexer_can_open_the_workspace_during_a_graph_update","case":null,"body":"d64dbedfbc0083f2","module":"f3e99ba978b88524","closure":"def192029ca2f16517cb305a413b2f6b7d54c82c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

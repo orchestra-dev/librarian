@@ -1,0 +1,1 @@
+{"test":"tests/test_holds.py::test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature","case":null,"body":"ba6426840234ad87","module":"2445227b9c1e9fa7","closure":"98f77c6420cae3f58aaafcd99331d4ed92f7feb8","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

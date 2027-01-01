@@ -1,0 +1,1 @@
+{"path":"tests/test_selection.py","names":["<toplevel>","CONFTEST_TREE","GRAPH","IMPORTABLE","IMPORTS","OWNERS","OWN_PACKAGE_TREE","PACKAGE_TREE","RANDOM_IMPORT","RANDOM_IMPORTS","ROOT_DIRECTORY","SELECTIONS","SOURCE","STEPS","TRACKED","TREE","_SEQUENCES","_linked","test_a_test_imports_the_conftests_above_it"]}

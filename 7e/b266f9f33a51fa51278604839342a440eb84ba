@@ -1,0 +1,1 @@
+{"test":"tests/test_integration.py::test_a_session_commits_as_its_subagent_last_seen_in_the_worktree","case":null,"body":"a52e992503b2402a","module":"f3e99ba978b88524","closure":"61c0830c48c1a9146c2aca63a461609ea193be00","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828234}

@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_observed","_part","_refresh","_source","_stored","test_a_scip_only_edit_keeps_dependencies_as_context_and_skips_their_other_users"]}

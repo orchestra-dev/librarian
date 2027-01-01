@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_an_interrupted_build_discards_parts_and_keeps_the_published_index","case":null,"body":"a606c25ebcd0d4c8","module":"7991f79952dfd8a1","closure":"d55021e4f38ab1a4ac9274d88daedf2924485687","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

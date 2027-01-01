@@ -1,0 +1,2 @@
+{"test":"tests/test_resync.py::test_a_resynced_snapshot_keeps_the_files_with_syntax_errors","case":null,"body":"562efbbe6e2a47b1","module":"ad09b683cf02755a","closure":"8c390b734b640a9b5bdda3d68b6d86b73bf7f1c0","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798830446}
+{"test":"tests/test_resync.py::test_a_resynced_snapshot_keeps_the_files_with_syntax_errors","case":null,"body":"562efbbe6e2a47b1","module":"ad09b683cf02755a","closure":"da425a46c9873c66777f3beb607b5b828c24661c","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798828223}

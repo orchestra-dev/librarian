@@ -1,0 +1,1 @@
+{"path":"tests/test_python_clean_plan.py","names":["<toplevel>","BOOLEAN","CALLER","DEFAULT","PROVIDER","SYMBOLS","_decision","_scanned","test_parser_changes_invalidate_reuse_and_publication"]}

@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/application.py","names":["<toplevel>","DB_ENV","INDEX_ENV","Librarian._base","Librarian._check","Librarian._check_edit","Librarian._contents","Librarian._planned","Librarian._refreshed","Librarian._worktree","Librarian.check_write","MODULE_CODE","NO_CANDIDATES","PYTEST_CACHE","PYTHON_VERSION","_NOTHING","_fixtures","_proposed"]}

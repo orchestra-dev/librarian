@@ -1,0 +1,1 @@
+{"test":"tests/test_graph_store.py::test_a_damaged_symbol_id_aborts_index_replacement","case":null,"body":"e91b2d3b79ca4ad3","module":"4fd0fa0915b97752","closure":"645d31aa944da6ca6820a4c5d52a852da87b083d","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798828217}

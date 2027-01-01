@@ -1,0 +1,1 @@
+{"path":"tests/test_native.py","names":["<toplevel>","LIBRARY","LOADER","VALID","VIRTUAL","test_only_the_libs_and_interpreter_are_exposed","test_unrecognized_links_cannot_supply_mounts"]}

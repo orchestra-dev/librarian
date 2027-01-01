@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_an_edit_that_can_change_resolution_rebuilds_the_whole_plan","case":"def price(x: int) -> float:\\n    return x - 1\\n","body":"142e63d0e5388f70","module":"d00180d779c93154","closure":"946bfd69f8142ccf7e88b06d857887aa4997b526","opened":"fef3e965f4f822d7d993f2d3a1a92c5255100766","noted_at":1798402065}

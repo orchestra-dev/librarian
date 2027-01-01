@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_ambiguous_rust_alias","_queued_worker","_rust_output","test_a_rust_alias_with_two_targets_protects_both_signatures"]}

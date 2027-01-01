@@ -1,0 +1,1 @@
+{"test":"tests/test_process_inputs.py::test_the_program_can_locate_its_own_library_without_a_process_filesystem","case":null,"body":"de3d2d6c7f62c0df","module":"13f86701ff137c4e","closure":"f8fdb602025b03473de52baad52a472af95bd31d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828224}

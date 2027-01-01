@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","test_an_unresolved_call_gains_a_target_and_loses_it_again"]}

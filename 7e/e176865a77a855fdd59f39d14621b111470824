@@ -1,0 +1,1 @@
+{"test":"tests/test_python_locals.py::test_a_reference_in_an_assignment_can_reach_the_documentation","case":"TypeVar(kind, count, str)-26","body":"a3f76ec78549fa2c","module":"9bcd54e78eda6dd0","closure":"53368bf19ba7afe308fa7b4e5b4004603d2f823d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402064}

@@ -1,0 +1,1 @@
+{"path":"tests/test_core_edges.py","names":["<toplevel>","test_a_path_picks_the_language_of_its_suffix","test_each_language_parses_its_own_grammar","test_edges_of_kinds_filter_and_sort_by_source_target_and_kind","test_group_keeps_first_seen_order_and_drops_repeats"]}

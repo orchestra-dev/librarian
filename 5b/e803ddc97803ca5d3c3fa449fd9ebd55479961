@@ -1,0 +1,1 @@
+{"path":"tests/test_setting_holds.py","names":["<toplevel>","CONFIG","FILE","GRAPH","INTENT","PYPROJECT","TREE","_claim","_conflicts","_setting","test_two_writes_to_one_setting_conflict"]}

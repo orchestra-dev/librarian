@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_uncovered_rust_calls_still_protect_both_claim_directions","case":"orphan.rs","body":"8eb0516054511120","module":"7991f79952dfd8a1","closure":"c3b207e9da6dfaa1be62024816242fa42caccb40","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828244}

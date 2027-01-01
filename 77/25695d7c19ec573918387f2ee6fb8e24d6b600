@@ -1,0 +1,1 @@
+{"test":"tests/test_graph_store.py::test_reverting_an_edit_restores_exactness","case":null,"body":"19ba2a48cf4f2e09","module":"4fd0fa0915b97752","closure":"7ce808f9d79b8d487d0611641eefec84985d77b7","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798828217}

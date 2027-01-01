@@ -1,0 +1,1 @@
+{"test":"tests/test_claim_recovery.py::test_a_failed_first_index_allows_only_warned_coordination","case":null,"body":"ebba41bb9e7705e0","module":"d7a87af747f1ef43","closure":"ddcbf87fbcfa97882622b17997b89f76c2a862f1","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

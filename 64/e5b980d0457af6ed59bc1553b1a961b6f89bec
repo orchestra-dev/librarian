@@ -1,0 +1,2 @@
+{"test":"tests/test_claim_indexes.py::test_rust_edits_keep_only_the_two_isolated_index_commands","case":null,"body":"9b90c5374af681f6","module":"e3b0c44298fc1c14","closure":"39787b4503dae575037a37e772ea1b4b1ff39464","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}
+{"test":"tests/test_claim_indexes.py::test_rust_edits_keep_only_the_two_isolated_index_commands","case":null,"body":"9b90c5374af681f6","module":"e3b0c44298fc1c14","closure":"a60da7deafa93c0f6bcc6929cf6553ec8f7af3f9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830443}

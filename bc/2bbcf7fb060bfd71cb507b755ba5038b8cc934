@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/claims.py","names":["<toplevel>","ClaimResult.ok","DEFAULT_MAX_PER_AGENT","DEFAULT_TTL","Held.agent","Terms.size","_against","_granted","_resolved","_selection","_subjects","claim_of","hold_of","plan_claim","resolve","subject_of"]}

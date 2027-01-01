@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_mixed_build","_mixed_documents","_mixed_sources","_part","_source","_stored","test_a_rust_edit_rebuilds_bindings_without_reparsing_unchanged_sources"]}

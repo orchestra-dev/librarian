@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp.py::test_a_tool_acts_for_the_caller_its_hook_recorded","case":null,"body":"7fc7a8279e33c710","module":"b0adbe2087473a53","closure":"0fa85a5a13a8b06452bc58852d2d92453c35131a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}
+{"test":"tests/test_mcp.py::test_a_tool_acts_for_the_caller_its_hook_recorded","case":null,"body":"7fc7a8279e33c710","module":"b0adbe2087473a53","closure":"c423c5d157fc636a1d4d937d7aacda88d26eb3f5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

@@ -1,0 +1,1 @@
+{"path":"tests/test_admission.py","names":["<toplevel>","test_a_cancelled_request_leaves_no_ticket","test_a_dead_waiter_cannot_block_the_next_claim","test_a_later_request_cannot_take_the_slot_from_a_waiter","test_a_redirected_queue_cannot_remove_another_queues_tickets"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","TYPESCRIPT","test_an_edit_skips_cached_payloads_and_keeps_them_for_later_reads"]}

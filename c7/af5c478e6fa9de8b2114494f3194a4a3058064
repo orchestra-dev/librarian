@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_missing_index_and_known_empty_links_have_distinct_coverage","case":null,"body":"f4b6b8642761073a","module":"408e963741884b4b","closure":"701c57fc2fb2a942b591e37c2d40da437123c70c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797735532}

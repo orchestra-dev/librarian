@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/hermetic.py","names":["<toplevel>","HERMETIC_PLUGIN","InputEffect.controlled","LOCALE","NO_CACHE","PYTEST","RequiresExecution.__str__","SYSTEM_PATH","Scratch.folders","Scratch.within","TRACKED_PROCESS","_plugin","process_limitation","tree_run"]}

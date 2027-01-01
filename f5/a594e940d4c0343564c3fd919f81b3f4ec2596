@@ -1,0 +1,1 @@
+{"test":"tests/test_measure_verification.py::test_a_missing_case_and_an_outcome_disagreement_invalidate_savings","case":null,"body":"1252c698ca2be72f","module":"08c9a84f0498247f","closure":"3a66d49198123c95a57b49c83e099a0dc6f30097","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797718954}

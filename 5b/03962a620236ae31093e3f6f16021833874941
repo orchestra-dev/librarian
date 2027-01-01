@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_rust_collisions_only_invalidate_calls_without_local_evidence","case":null,"body":"fcfd966a5e51377e","module":"e01b78f73abf58b5","closure":"32bff05cc313ce5e143a3ee13d6a200da8c7d5f9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

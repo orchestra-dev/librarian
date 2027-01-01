@@ -1,0 +1,1 @@
+{"test":"tests/test_process_inputs.py::test_only_changed_operations_remain_on_a_previously_clean_file","case":null,"body":"26404c5d37bd3b18","module":"13f86701ff137c4e","closure":"6b1b20f4b93b0d1eae04f4f9aa2426c9669683ae","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}

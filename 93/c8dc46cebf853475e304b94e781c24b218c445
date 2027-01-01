@@ -1,0 +1,2 @@
+{"test":"tests/test_core_implicit.py::test_a_local_name_takes_the_type_declared_in_its_own_file","case":null,"body":"8ee8ea9a5b297bb8","module":"f6facc1f7fb613b1","closure":"16266f4c2fa4d02139aa74004ed929118e0ad09a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}
+{"test":"tests/test_core_implicit.py::test_a_local_name_takes_the_type_declared_in_its_own_file","case":null,"body":"8ee8ea9a5b297bb8","module":"f6facc1f7fb613b1","closure":"8c0770d589dcbc8db370b3df589ea88cb4e22f52","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797804375}

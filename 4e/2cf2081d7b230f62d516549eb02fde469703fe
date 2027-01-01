@@ -1,0 +1,1 @@
+{"path":"tests/test_units.py","names":["<toplevel>","DOUBLED","RULES","_plan","test_a_missing_rule_definition_refuses_execution_despite_the_file_remaining"]}

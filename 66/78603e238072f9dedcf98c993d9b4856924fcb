@@ -1,0 +1,1 @@
+{"path":"tests/test_process_inputs.py","names":["<toplevel>","CHECK","DEPENDENCIES","LIBRARY","PROGRAM","SOURCE","SUBJECT","WORK","process","projected","test_staging_is_exclusive_and_rechecks_even_undeclared_files"]}

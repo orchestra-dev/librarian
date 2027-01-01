@@ -1,0 +1,1 @@
+{"test":"tests/test_admission.py::test_a_dead_waiter_cannot_block_the_next_claim","case":null,"body":"1ec724a960474154","module":"e3b0c44298fc1c14","closure":"e66923ca3943fca33472f3c793eb98a4936e68ba","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828242}

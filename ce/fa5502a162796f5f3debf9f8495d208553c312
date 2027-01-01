@@ -1,0 +1,1 @@
+{"test":"tests/test_python_index.py::test_an_incomplete_or_malformed_output_cannot_replace_typescript","case":"\\n\\x00\\x12\\n\\n\\x08table.ts\\x12\\n\\n\\x08table.ts","body":"d64930d773d561f5","module":"4bc7c5529d02ac82","closure":"e09a48284a8fa27aabc9c40c76c4b6385514e663","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

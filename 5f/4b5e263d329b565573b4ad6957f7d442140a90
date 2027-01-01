@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/syntax.py","names":["<toplevel>","MODULES","ParserIdentity.current","ParserIdentity.read","_current","_fingerprint","_inputs","_paths","_source","_stamped","implementation_digest","parser_digest"]}

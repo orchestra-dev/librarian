@@ -1,0 +1,1 @@
+{"test":"tests/test_cli.py::test_map_graph_without_a_merge_base_is_refused","case":null,"body":"a461d92614335315","module":"e9c8538383bed34f","closure":"820cd83a507312a2cf3d11f5643f43ed085b06e9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

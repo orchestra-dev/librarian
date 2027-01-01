@@ -1,0 +1,1 @@
+{"path":"tests/test_command_store.py","names":["<toplevel>","SOURCES","test_damaged_or_missing_command_evidence_requires_fresh_work","test_links_cannot_supply_command_proofs","test_saved_commands_require_the_same_worktree_generation_and_implementation"]}

@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/dependency_graph.py","names":["<toplevel>","Dependency.aspect","Dependency.kind","NO_ANNOTATIONS","NO_KEYS","_blocked","_declarations","_held","_located","_relationships","_symbols","_unit_edges","dependency_graph"]}

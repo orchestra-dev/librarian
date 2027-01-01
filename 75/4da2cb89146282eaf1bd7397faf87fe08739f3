@@ -1,0 +1,1 @@
+{"path":"tests/test_parser_identity.py","names":["<toplevel>","test_a_change_during_parser_capture_cannot_establish_a_new_identity","test_a_changed_parser_cannot_replace_the_loaded_identity","test_a_link_during_capture_requires_a_stable_second_read","test_another_installation_can_link_and_unlink_a_loaded_parser"]}

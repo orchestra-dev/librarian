@@ -1,0 +1,1 @@
+{"test":"tests/test_settings.py::test_a_lazy_import_conflict_follows_reads_of_the_binding","case":"import bridge as source","body":"6c46e315066a5181","module":"aba81c8a272bbefb","closure":"b6d88259fd165851f46561924179c7e296d761fd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797884406}

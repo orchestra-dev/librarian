@@ -1,0 +1,1 @@
+{"path":"tests/test_process_inputs.py","names":["<toplevel>","CHECK","DEPENDENCIES","LIBRARY","PROGRAM","SOURCE","SUBJECT","WORK","evidence","process","test_the_program_can_locate_its_own_library_without_a_process_filesystem"]}

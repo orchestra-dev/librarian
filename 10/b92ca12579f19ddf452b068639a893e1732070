@@ -1,0 +1,1 @@
+{"test":"tests/test_integration.py::test_a_signature_change_under_a_dependent_hold_is_refused","case":null,"body":"88bf863e5f9c783a","module":"f3e99ba978b88524","closure":"94993d9449fbbbb35daf3ad675698e45a2c06828","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

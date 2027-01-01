@@ -1,0 +1,1 @@
+{"path":"tests/test_checkout_state.py","names":["<toplevel>","_remove_worktree","test_delayed_writers_cannot_restore_a_removed_worktree"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_an_edit_while_the_linked_graph_opens_blocks_the_hold","case":"lib.rs","body":"46cf35ecefe82cf2","module":"7991f79952dfd8a1","closure":"b29df9b8be2f55e8f8d535bdb1295a03c2b65d1f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828244}

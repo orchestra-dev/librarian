@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/external.py","names":["<toplevel>","ExternalAdapter._complete","ExternalAdapter._ready","ExternalAdapter.call","ExternalCall._compatible","ExternalCall._covered","ExternalCall.confirmed","ExternalCall.content","ExternalCall.matches","_answer","_controlled","_listings","_mode","_observed","_runtime","runtime_file"]}

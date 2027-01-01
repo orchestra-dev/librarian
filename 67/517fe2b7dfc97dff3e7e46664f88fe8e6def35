@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_an_unusable_partial_index_falls_back_to_a_full_build","case":"\\n\\x00\\x12\\x0e\\n\\x07item.py\\x12\\x03\\x12\\x01\\xff","body":"6b7f8140aa0a529a","module":"72759ff44e025684","closure":"eaeef5e82632ffa5aa010648e11c69b1c85aa608","opened":"fef3e965f4f822d7d993f2d3a1a92c5255100766","noted_at":1797702800}

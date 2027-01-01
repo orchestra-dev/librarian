@@ -1,0 +1,2 @@
+{"test":"tests/test_codemap_render.py::test_embedded_data_escapes_the_start_of_a_tag","case":null,"body":"9bbf1b6c585c4de8","module":"edeaf85554bd7cc4","closure":"536e2d69b9c078cea74b7c224776ae724217d37a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797777769}
+{"test":"tests/test_codemap_render.py::test_embedded_data_escapes_the_start_of_a_tag","case":null,"body":"9bbf1b6c585c4de8","module":"edeaf85554bd7cc4","closure":"c2e11f5229babdf9617ef01cddfa9703a2f7cc80","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797757257}

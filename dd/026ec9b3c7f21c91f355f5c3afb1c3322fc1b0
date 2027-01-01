@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/notes/proofs.py","names":["<toplevel>","Snapshot._exact_sources","Snapshot._replace","Snapshot._same_tree","Snapshot.proof","Snapshot.publish","Snapshot.versions","snapshot"]}

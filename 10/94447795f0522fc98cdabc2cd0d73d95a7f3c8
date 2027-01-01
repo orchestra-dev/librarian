@@ -1,0 +1,1 @@
+{"test":"tests/test_resync.py::test_moving_an_import_into_functions_resyncs_its_owners","case":null,"body":"fbbe98272150db91","module":"ad09b683cf02755a","closure":"933739520174757fdbf42f14cf9508b816ec389d","opened":"2035e943889fd1036911fbb0a60b63da831f277f","noted_at":1798828223}

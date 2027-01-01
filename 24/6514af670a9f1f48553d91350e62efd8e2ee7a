@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_extraction.py::test_crossing_declarations_keep_the_first_tie_and_restore_the_outer_owner","case":null,"body":"801ec7dc1d2818ae","module":"01a36869b08e6351","closure":"aae1e8b2824c97cd1335be8abecb5990b25cb024","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

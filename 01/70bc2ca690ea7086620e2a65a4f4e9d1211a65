@@ -1,0 +1,1 @@
+{"path":"tests/test_unindexed_keys.py","names":["<toplevel>","ADDED","CALLER","CALLING","INTERFACE","LOCAL","MUTMUT","PYTEST","SAME_NAMED","_check","test_a_file_without_an_index_leaves_its_interface_unkeyable","test_a_rust_file_in_the_index_has_an_interface_key","test_a_same_named_symbol_changes_no_key_outside_its_file"]}

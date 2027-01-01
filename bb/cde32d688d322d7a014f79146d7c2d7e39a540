@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_snapshot_fingerprints_survive_reopen_and_match_a_fresh_build","case":null,"body":"cded007519c5b4ab","module":"d9c09d9729f43567","closure":"4b01991805f3de5fdac94e8ab5f4abaae6d75681","opened":"fef3e965f4f822d7d993f2d3a1a92c5255100766","noted_at":1798012416}

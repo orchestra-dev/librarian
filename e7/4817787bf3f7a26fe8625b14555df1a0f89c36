@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/checkout.py","names":["<toplevel>","ACROSS_FILESYSTEMS","CEILING_ENV","Checkout._index","Checkout.at","DATABASE","WORKTREE_CHANGES","_WorkingFiles._entries","_WorkingFiles._indexed","_WorkingFiles.tree","_blob_ids","_existing","_repository"]}

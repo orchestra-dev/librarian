@@ -1,0 +1,1 @@
+{"test":"tests/test_symbol_extraction.py::test_nested_calls_keep_outer_first_order","case":null,"body":"7c447d72af253e8f","module":"01a36869b08e6351","closure":"249211a81c76501c6e554f6a1ecaa3605a13cf7d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

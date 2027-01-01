@@ -1,0 +1,1 @@
+{"path":"tools/measure/paired_observations.py","names":["<toplevel>","Proof.valid","SHA256_LENGTH","TRACE","collect","digest","observation","proofs_match_inventory","valid_decision","valid_file"]}

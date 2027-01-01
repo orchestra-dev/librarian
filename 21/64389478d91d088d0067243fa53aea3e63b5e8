@@ -1,0 +1,1 @@
+{"test":"tests/test_index_worker.py::test_cancellation_waits_for_the_next_compiler_checkpoint","case":null,"body":"4ddcc2ddb46ccc12","module":"bdc59c69970146d9","closure":"c327aa73d3ded3af074b063c130622bbda04cc59","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_an_ordinary_unit_cannot_claim_extra_test_coverage","case":null,"body":"180c4c29aba4a20b","module":"c826dd3f4142b1c4","closure":"0f457b99db7e2cc481e1e5518faa626358205fef","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}
+{"test":"tests/test_units.py::test_an_ordinary_unit_cannot_claim_extra_test_coverage","case":null,"body":"180c4c29aba4a20b","module":"c826dd3f4142b1c4","closure":"dcf7101cfdfed7cc2175e4e6ce2361ff0f9c4edf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830443}

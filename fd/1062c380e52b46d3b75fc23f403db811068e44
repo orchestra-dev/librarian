@@ -1,0 +1,1 @@
+{"path":"tests/test_claim_recovery.py","names":["<toplevel>","AGENT_A","AGENT_B","BROKEN","CONTENT","DONE","INDEX","INTERRUPTED","RECORDED","TARGET","test_a_claim_can_retry_a_failed_index_on_the_same_checkout"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_queued_request","_repeat","test_a_repeat_claim_shares_the_queued_job_and_returns_before_admission"]}

@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/resolution.py","names":["<toplevel>","Context.facts","EMPTY","Facts.compatible","Facts.provides","Resolution.local","Resolution.of","Source.bindings","Source.dispatch","Source.indexed","Source.queries","_bases","_changed","_changes","_holding","_relations","_shared","_supplied","answered","questions","scope_for"]}

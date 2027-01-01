@@ -1,0 +1,1 @@
+{"test":"tests/test_code_graph.py::test_cycles_are_the_groups_that_reach_themselves","case":null,"body":"a9dcf4967ae16e63","module":"374146573ce1bf80","closure":"0f1cbc27ec421dd087b9296ff0fecc73de847848","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

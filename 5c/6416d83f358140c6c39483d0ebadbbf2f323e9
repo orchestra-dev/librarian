@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_a_declared_cargo_build_input_rekeys_the_python_test_that_reads_it","case":null,"body":"f935feb6d40d8128","module":"16da8e70954ebff2","closure":"121f7d27bfdde12d7cefda3c3d778d210f0c7326","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797750913}

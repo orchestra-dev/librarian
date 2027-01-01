@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_kinds.py","names":["<toplevel>","_kind","test_resolving_an_alias_target_preserves_its_type_parameter_scope"]}

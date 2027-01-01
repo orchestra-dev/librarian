@@ -1,0 +1,2 @@
+{"test":"tests/test_callers.py::test_a_caller_unread_for_an_hour_goes_stale","case":null,"body":"a56b7f81b08a68cf","module":"e3b0c44298fc1c14","closure":"c7bdf76fd59899b66792a427768dfbb12dea689d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}
+{"test":"tests/test_callers.py::test_a_caller_unread_for_an_hour_goes_stale","case":null,"body":"a56b7f81b08a68cf","module":"e3b0c44298fc1c14","closure":"fd9490b9e592efb1328277b5d8153d6c00902fea","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

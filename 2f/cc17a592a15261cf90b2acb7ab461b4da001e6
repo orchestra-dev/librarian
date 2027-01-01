@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/notes/data.py","names":["<toplevel>","ATTEMPTS","FANOUT","MAX_LEAVES","RECORDER","TOKENS","WIRE_OBSERVATION","_oid","about_key","found_notes","note_commit","notes_tree","outcome_oid","subtree"]}

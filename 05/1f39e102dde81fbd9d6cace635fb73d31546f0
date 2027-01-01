@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/index_progress.py","names":["<toplevel>","IndexProgress.__call__","_ACTIVITY","_OBSERVER","check_request","observer","observing","queued","record_stage","release_preparation","report","tracking"]}

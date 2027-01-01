@@ -1,0 +1,1 @@
+{"test":"tests/test_snapshot.py::test_a_package_installed_from_its_locked_source_is_kept","case":null,"body":"0bce445b7c4d241a","module":"1893fc9651d1dd71","closure":"28891c8679368685983f6fd933ea68d6b3155bc7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

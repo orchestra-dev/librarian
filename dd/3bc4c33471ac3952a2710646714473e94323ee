@@ -1,0 +1,1 @@
+{"path":"tests/test_recorder.py","names":["<toplevel>","COLLECTED","MODULE","SIBLINGS","SOURCE","Saved","TEST","UNCALLED","test_a_test_function_records_only_what_it_ran","test_a_test_function_records_the_code_it_ran_with_its_fixtures","test_a_test_function_records_the_files_it_opened","test_each_case_records_apart_with_the_fixtures_it_shares"]}

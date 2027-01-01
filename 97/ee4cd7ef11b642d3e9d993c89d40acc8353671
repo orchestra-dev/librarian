@@ -1,0 +1,1 @@
+{"test":"tests/test_snapshot.py::test_a_package_the_lock_requires_but_isnt_installed_is_named","case":null,"body":"a5c58aad7bf4ca1e","module":"1893fc9651d1dd71","closure":"f820597d9e18f16337b2e4b0b87574177ba7a747","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797748426}

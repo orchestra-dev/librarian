@@ -1,0 +1,2 @@
+{"test":"tests/test_workspace_keys.py::test_mandatory_checks_and_nonlocal_runs_require_symbols","case":null,"body":"720d07b398beddc6","module":"50ecc2c7a98d0114","closure":"0382ead22e68917f35dcd005eec00f685bc9c579","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402064}
+{"test":"tests/test_workspace_keys.py::test_mandatory_checks_and_nonlocal_runs_require_symbols","case":null,"body":"720d07b398beddc6","module":"50ecc2c7a98d0114","closure":"19751cf6bda065d9c04f57adc88e4ee5a9b05563","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

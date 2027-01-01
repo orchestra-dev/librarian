@@ -1,0 +1,1 @@
+{"test":"tests/test_outcome_publication.py::test_publication_keeps_only_staged_keys_in_the_attested_plan","case":null,"body":"832cfcde98f57fe3","module":"3495080901f2caeb","closure":"029d0ba884da546021fd5e49b296ddb08aaa0277","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

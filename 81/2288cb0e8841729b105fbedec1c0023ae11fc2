@@ -1,0 +1,1 @@
+{"path":"tests/test_checkout.py","names":["<toplevel>","_checkout","test_untracked_files_are_listed_only_when_asked_for"]}

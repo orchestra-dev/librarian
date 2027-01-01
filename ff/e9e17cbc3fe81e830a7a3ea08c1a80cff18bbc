@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers","case":null,"body":"3a13b4796d9e36b8","module":"9b12c47e755d1c47","closure":"54bb9d949d027bf88a0f4a69cd1cb03e229a143e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402064}

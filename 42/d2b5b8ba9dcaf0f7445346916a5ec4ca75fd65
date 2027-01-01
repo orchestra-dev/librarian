@@ -1,0 +1,1 @@
+{"path":"tests/test_checkout.py","names":["<toplevel>","test_staged_uses_one_diff_between_head_and_index_even_after_worktree_edits"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_dependencies.py::test_every_file_a_git_or_local_package_ships_is_mounted","case":null,"body":"aaf2385d25dc6fee","module":"ec4e7d705497581c","closure":"38a4a80b3285f77a03bc40a516f83da196f06453","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797721799}

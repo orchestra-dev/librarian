@@ -1,0 +1,2 @@
+{"test":"tests/test_paired_checks.py::test_an_interrupted_pair_keeps_its_slot","case":null,"body":"594016c0bec84eaf","module":"e3b0c44298fc1c14","closure":"fc10bd9340fa77f3cc75d14b9ac919b54976d84d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798045601}
+{"test":"tests/test_paired_checks.py::test_an_interrupted_pair_keeps_its_slot","case":null,"body":"594016c0bec84eaf","module":"e3b0c44298fc1c14","closure":"fd3324a38f334036d9bfe0f824954669cc504f37","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798056762}

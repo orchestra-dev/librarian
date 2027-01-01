@@ -1,0 +1,1 @@
+{"path":"tests/test_note_store.py","names":["<toplevel>","KEYS_PER_WRITER","MANY_KEYS","OBSERVED_AT_ONCE","THREE","UNWANTED","WRITERS","test_a_reader_observes_changes_to_the_outcomes_ref"]}

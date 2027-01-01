@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_an_unwritable_status_file_cannot_break_an_index_build","case":null,"body":"7be2d52a02ab47c0","module":"7991f79952dfd8a1","closure":"32ef56c666cf544899bf9e7eba494fa39ed86133","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

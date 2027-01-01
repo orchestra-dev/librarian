@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_rust_trait_method_reaches_its_implementation_in_another_file","case":null,"body":"3d01939f063808ea","module":"e01b78f73abf58b5","closure":"778df2ada5d7be2e1aee54c3465ce71bab04cbd2","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

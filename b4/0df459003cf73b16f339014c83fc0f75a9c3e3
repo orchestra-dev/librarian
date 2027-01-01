@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_extraction.py","names":["<toplevel>","BOUND","OWNED","PY","PY_PATH","RS","RS_PATH","RUST_SLICE_IMPL","TS","TS_PATH","function","test_crossing_declarations_keep_the_first_tie_and_restore_the_outer_owner"]}

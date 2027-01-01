@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","CountingIndex.__init__","CountingIndex.index","CountingIndex.starts","IN_VENV","META_SOURCE","NO_SOURCES","ONE","OUTPUT","REBUILT","TWO","TYPESCRIPT","VENV","VERSION","_at_commit","_billing_project","_files","_plan","_project","_rebuilt","_taken","test_a_kept_index_records_the_new_commit"]}

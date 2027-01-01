@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_rust_and_typescript_body_changes_keep_their_compiler_bindings","case":null,"body":"6b9f1041fa54d0a5","module":"9b12c47e755d1c47","closure":"ccb80436b3f9bddc55b06b6fc5ad78de6195c08f","opened":"215f1ae5cecd9519b60b7fe5efae10d4af1d43c8","noted_at":1798402064}

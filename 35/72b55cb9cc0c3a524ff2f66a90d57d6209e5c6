@@ -1,0 +1,1 @@
+{"path":"tests/test_scip_positions.py","names":["<toplevel>","EXPECTED","PROBE","TEST","_build","_index","_probe","test_an_index_cannot_claim_utf16_positions_in_undecodable_source"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_dependency_graph.py","names":["<toplevel>","CHECKS","FIXTURE","GUESSED","LOCK","NO_EDGES","PROJECT","RATES","SOURCE","TEST","TESTS","TEST_SOURCES","_snapshot","_viewer_sources","test_a_missing_verification_setting_keeps_its_declared_relationship"]}

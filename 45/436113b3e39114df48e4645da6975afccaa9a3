@@ -1,0 +1,1 @@
+{"path":"tests/test_history_storage.py","names":["<toplevel>","_atomic","_interrupted","test_a_failed_publication_does_not_discard_the_other_writes_in_a_refresh"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_closures.py::test_a_closure_follows_links_through_a_cycle_in_the_given_order","case":null,"body":"0ab8b69e8c454798","module":"f02d78f6a3e8c741","closure":"454e8d8ff80e73dc897362e1f55a150738dbdf8d","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

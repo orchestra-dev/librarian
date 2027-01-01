@@ -1,0 +1,1 @@
+{"path":"tests/test_hold_tests.py","names":["<toplevel>","CALC","CALLS","DOUBLE","SOURCES","STATIC","TRIPLE","_callers","_digest","_recorded","_snapshot","test_a_hold_follows_callers_through_cycles_and_skips_missing_links"]}

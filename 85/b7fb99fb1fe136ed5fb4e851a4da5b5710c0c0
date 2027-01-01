@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/environment.py","names":["<toplevel>","LockMarkerError.__init__","NO_EXTRA","VENV","_applies","_evaluate_marker","_evaluated","applying"]}

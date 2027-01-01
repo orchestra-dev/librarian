@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/python_sources.py","names":["<toplevel>","SourceInputs.__init__","SourceInputs.read","_RESOLVE","_paths","_source_paths","_workspace","controlled_paths","typeshed_root"]}

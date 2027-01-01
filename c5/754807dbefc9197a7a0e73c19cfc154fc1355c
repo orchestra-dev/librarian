@@ -1,0 +1,1 @@
+{"test":"tests/test_units.py::test_selected_files_with_no_rules_cannot_pass_an_empty_scan","case":null,"body":"514c8625613d3ee4","module":"c826dd3f4142b1c4","closure":"b6e208058e501923806770905c2253b183e078bb","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

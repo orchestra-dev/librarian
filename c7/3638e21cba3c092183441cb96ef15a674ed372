@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","CountingIndex.__init__","CountingIndex.index","CountingIndex.starts","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","_DOCUMENT","_FIELD","_billing_project","_rebuilt","test_a_kept_index_records_the_new_commit"]}

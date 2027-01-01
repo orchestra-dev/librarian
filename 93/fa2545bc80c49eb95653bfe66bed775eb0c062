@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_read","test_a_failed_exit_invalidates_the_reported_generation"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_index_projection.py","names":["<toplevel>","test_runtime_bytes_are_read_again_even_when_paths_and_stamps_match"]}

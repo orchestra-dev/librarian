@@ -1,0 +1,1 @@
+{"test":"tests/test_index_files.py::test_a_reader_recovers_after_metadata_damage_or_removal","case":null,"body":"e13dabc6c670b306","module":"d9c09d9729f43567","closure":"04b515d66a3e4e4146998e0cd77f3e1dfb099505","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}

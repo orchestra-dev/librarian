@@ -1,0 +1,2 @@
+{"test":"tests/test_measures.py::test_the_built_in_queries_compile_for_every_grammar","case":null,"body":"2133cbfcf730624a","module":"aca36a6b7aceac51","closure":"0b49f4b99f78223af4c1e77c6510c606ad5720f7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830444}
+{"test":"tests/test_measures.py::test_the_built_in_queries_compile_for_every_grammar","case":null,"body":"2133cbfcf730624a","module":"aca36a6b7aceac51","closure":"f43193a072db08e1b9bdd41f88bb6947f06c7658","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

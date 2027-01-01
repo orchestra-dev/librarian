@@ -1,0 +1,1 @@
+{"test":"tests/test_key_determinism.py::test_shop_quotes_use_the_tracked_tree_in_both_caller_environments","case":null,"body":"5b90065d0853f5ec","module":"abeeed5943f43dab","closure":"b50269478fe1919698867a0f26933463fd10db01","opened":"738b8399c5ab90c75c22c8f679d1dec3809e6226","noted_at":1798012453}

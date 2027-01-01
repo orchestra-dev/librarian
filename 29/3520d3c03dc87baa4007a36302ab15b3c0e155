@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/file_reads.py","names":["<toplevel>","FILE_BYTES","FILE_LSTAT","_observed","_paths","glob_paths","lstat_all","read_all","read_paths","read_values","stat_all","stat_paths"]}

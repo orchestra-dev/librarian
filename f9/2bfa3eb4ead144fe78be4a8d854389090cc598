@@ -1,0 +1,1 @@
+{"test":"tests/test_scip.py::test_only_the_changed_signature_loses_exactness","case":null,"body":"93e03fa3766d8e0b","module":"3c97f822b26e0cc5","closure":"1c15f90ef75431540c2fe1a059248a7fa8540855","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

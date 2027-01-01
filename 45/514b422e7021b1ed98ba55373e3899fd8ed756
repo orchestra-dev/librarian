@@ -1,0 +1,1 @@
+{"test":"tests/test_process_inputs.py::test_reordering_changes_the_receipt_but_keeps_clean_calls","case":null,"body":"2ecb74e799d34008","module":"13f86701ff137c4e","closure":"c667f38077d41bd797ef6f01fa50b476771e50cf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}

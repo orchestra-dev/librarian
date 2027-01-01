@@ -1,0 +1,1 @@
+{"path":"tests/test_claim_recovery.py","names":["<toplevel>","AGENT_A","AGENT_B","BROKEN","CONTENT","DONE","INDEX","INTERRUPTED","RECORDED","TARGET","_automatic","_checkout","test_a_worker_failure_is_returned_without_a_second_build"]}

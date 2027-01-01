@@ -1,0 +1,1 @@
+{"test":"tests/test_integration.py::test_old_graph_schema_is_rebuilt_without_touching_holds","case":null,"body":"2a05c1f8271a0e3a","module":"f3e99ba978b88524","closure":"3be43e600265a30d8ae4da5513bad7bd4694e85e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

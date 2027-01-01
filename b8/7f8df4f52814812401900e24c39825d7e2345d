@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_removed_definition_in_an_indexed_file_cannot_be_reused","case":null,"body":"910ef9dc161c94e2","module":"c826dd3f4142b1c4","closure":"1267b531a082b3c1097535460ef9eb71bf45b0b0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}
+{"test":"tests/test_units.py::test_a_removed_definition_in_an_indexed_file_cannot_be_reused","case":null,"body":"910ef9dc161c94e2","module":"c826dd3f4142b1c4","closure":"834e3421020a8adc671f2517b4a8e6e57bd471f9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830444}

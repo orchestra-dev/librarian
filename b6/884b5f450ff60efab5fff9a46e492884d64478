@@ -1,0 +1,1 @@
+{"test":"tests/test_language_capabilities.py::test_rust_scip_links_are_available_as_navigation_without_cargo_evidence","case":null,"body":"a26f04c25fe9af3d","module":"408e963741884b4b","closure":"ef0b9562f9edc400cab4096a47ca877801048b12","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797735532}

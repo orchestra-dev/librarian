@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/index_worker.py","names":["<toplevel>","ClaimWorker.__call__","ClaimWorker.__init__","ClaimWorker._job","ClaimWorker._notice","ClaimWorker._stage","ClaimWorker._start","INCOMPLETE","MESSAGES","STARTING","WAITING","_Reply.finish","_Reply.progress","_Reply.receive","_awaited","_on_loop"]}

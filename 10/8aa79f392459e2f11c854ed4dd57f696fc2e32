@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/index_wire.py","names":["<toplevel>","ANALYSIS","DEPENDENCIES","ENVELOPE","META","SITES","SNAPSHOT","WireDeclared","WireDeclared.found","WireDeclaredType","WireDeclaredType.declared_type","WireDispatch","WireDispatch.dispatch","WireElements","WireElements.elements","WireTypeAlias","_wire_declared","_wire_declared_type","wire_dispatch"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_hold_tests.py::test_a_hold_follows_callers_through_cycles_and_skips_missing_links","case":null,"body":"44cdfeb2fef1cbd9","module":"9841329f062bcf9d","closure":"e0482efcedf25b541c91cd12b768d00eab03fe05","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828355}

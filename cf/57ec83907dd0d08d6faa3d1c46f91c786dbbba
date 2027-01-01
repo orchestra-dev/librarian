@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_snapshots.py","names":["<toplevel>","CONFLICT","EDITED","FAILED","FANOUT_PREFIX_LENGTH","NEW","PASSED","REF","REMOVED","UNCHANGED","UNPROVEN","test_a_read_rejection_hides_a_published_pass"]}

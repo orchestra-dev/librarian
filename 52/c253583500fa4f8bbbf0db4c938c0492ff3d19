@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_unknown_symbols_are_refused_before_granting_any_writes","case":null,"body":"220a5c11b9ae4aaf","module":"08f62ed565d8ba7e","closure":"f8da9d9cde1d5daad14fa2ac303d791aa113186a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

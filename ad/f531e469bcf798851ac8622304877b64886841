@@ -1,0 +1,2 @@
+{"test":"tests/test_shared_indexers.py::test_two_repositories_with_the_same_pins_install_once","case":null,"body":"abe11df03430d203","module":"42cb1f1013760957","closure":"8e9dfe8d982832360e1a33e51b16d16c3ed0a65e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}
+{"test":"tests/test_shared_indexers.py::test_two_repositories_with_the_same_pins_install_once","case":null,"body":"abe11df03430d203","module":"42cb1f1013760957","closure":"c3d76f4ac8d71b46aeb72ed45b05822799507bf7","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

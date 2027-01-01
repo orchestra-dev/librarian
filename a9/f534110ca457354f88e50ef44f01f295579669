@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_read","test_one_final_result_is_required_even_after_valid_progress"]}

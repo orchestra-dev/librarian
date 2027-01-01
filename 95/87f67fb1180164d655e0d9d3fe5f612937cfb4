@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/mcp.py","names":["<toplevel>","CLAIM","DEPENDENCIES","DEPENDENTS","IMPACT","INDEX_STATUS","MY_HOLDS","NOTICES","NO_AGENT","OWNED_FORM","PREVIEW","RELEASE","RENEW","RETRY_INDEX","SYMBOLS","TOOL_USE","Tools._context","Tools.indexing","WHO_OWNS","_NO_ITEMS","_server","build_server"]}

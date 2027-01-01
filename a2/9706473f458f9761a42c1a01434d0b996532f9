@@ -1,0 +1,1 @@
+{"path":"tests/stores.py","names":["<toplevel>","FakeHolds.__init__","FakeWorktree.read","HEAD","INDEX_STAMP","_GraphState.__init__","_WorkingCopy.__init__","_WorkingCopy._revision","_WorkingCopy.read_revision","_WorkingCopy.write"]}

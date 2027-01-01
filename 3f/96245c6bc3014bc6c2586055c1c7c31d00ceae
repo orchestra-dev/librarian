@@ -1,0 +1,1 @@
+{"path":"tests/test_settings_keys.py","names":["<toplevel>","BILLING_IMPORT","BILLING_TESTS","COLLECTED_CHECK","INI_CHECKS","TEST_IMPORT","TEST_NAMES","TEST_OTHER","WORKSPACE","_collected_names","_keys","test_conftest_ignores_stay_relative_to_their_own_directory"]}

@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/file_reads.py","names":["<toplevel>","FILE_BYTES","FILE_LSTAT","FILE_STAT","OpenDirectory.entries","OpenDirectory.kind","_LIST","_STAT","_VIEW_FLAGS","_directory","_kind","binary_digest","directory_entries","file_stamp","in_directory","sha256"]}

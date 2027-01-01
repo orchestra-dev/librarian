@@ -1,0 +1,1 @@
+{"test":"tests/test_index_worker.py::test_a_failed_exit_invalidates_the_reported_generation","case":null,"body":"d2ee6c0164ea7d32","module":"bdc59c69970146d9","closure":"a9925edb60641dac2b9fdea0e3e402c8d5ccab39","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

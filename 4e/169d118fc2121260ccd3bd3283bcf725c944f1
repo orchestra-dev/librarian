@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_type_alias_reaches_implicit_dispatch_by_qualified_module_name","case":null,"body":"1d7ad2271ea13ea0","module":"e01b78f73abf58b5","closure":"2f556fb53a174bd1577df196fe6f1a0747f7b9e4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

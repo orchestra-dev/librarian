@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_rust_analyzer_indexes_only_with_the_pinned_release","case":"1.100.0 (0ef1bc3 2026-11-09)","body":"7140d1616d64a401","module":"7991f79952dfd8a1","closure":"c373c4e53ea7dc0dc2e820a5f82682275eeef73e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

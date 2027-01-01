@@ -1,0 +1,1 @@
+{"path":"tests/test_application.py","names":["<toplevel>","AGENT_A","AGENT_B","CALC","INDEX","INVOICE","LANE_X","LANE_Y","MODULE","MODULE_CODE","RS","SESSION_S","SIG_EDIT","SRC","TEST_CALC","TEST_FILE","TOPLEVEL","UNCALLED","VAT","test_a_read_renamed_during_index_validation_refuses_the_entire_claim"]}

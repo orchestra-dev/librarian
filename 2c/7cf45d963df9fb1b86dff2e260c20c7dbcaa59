@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_a_rust_alias_with_two_targets_protects_both_signatures","case":null,"body":"6d6c4b3a37c69a02","module":"7991f79952dfd8a1","closure":"76a0bba8c5858c7c085c505e0ce145e117318f11","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828244}

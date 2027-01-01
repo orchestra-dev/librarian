@@ -1,0 +1,1 @@
+{"path":"tests/test_history.py","names":["<toplevel>","BASE","CALLER","FILE","ORIGINAL","OTHER","SOURCE","START","TEXT","_atomic","_interrupted","test_git_exposes_only_complete_writes_from_the_expected_tip"]}

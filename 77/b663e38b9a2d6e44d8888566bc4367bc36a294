@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/declared_reads.py","names":["<toplevel>","Reach.__init__","Reach._order","Reach.backward","Reach.forward","Reach.modules","Reach.to_readers","_expanded","declared_reaching"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_an_untracked_manifest_or_lock_cannot_switch_the_index_plan","case":null,"body":"7552acc2c0ff2442","module":"08f62ed565d8ba7e","closure":"2730454b38765fe6b51e77101dc89f199ca4acf5","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402065}

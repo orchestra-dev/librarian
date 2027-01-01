@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_new_call_reuses_its_sibling_even_when_the_lines_shift","case":null,"body":"41310dff0cff8fad","module":"e01b78f73abf58b5","closure":"3142083d79b4e0632c4aedca6c0d1ec5bea4394c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

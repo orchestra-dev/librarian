@@ -1,0 +1,1 @@
+{"test":"tests/test_python_locals.py::test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence","case":"doc5","body":"bc55a332b8bf91a3","module":"9bcd54e78eda6dd0","closure":"64266556975e982c0eff38efff0f0abc890c99aa","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

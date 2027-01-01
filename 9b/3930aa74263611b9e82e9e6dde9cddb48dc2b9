@@ -1,0 +1,2 @@
+{"test":"tests/test_symbol_extraction.py::test_a_declaration_contains_both_ends","case":null,"body":"e13ae92aac743b90","module":"01a36869b08e6351","closure":"3cc383c184b85b58e06da6a47240f26c5e6093cf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}
+{"test":"tests/test_symbol_extraction.py::test_a_declaration_contains_both_ends","case":null,"body":"e13ae92aac743b90","module":"01a36869b08e6351","closure":"815068f57f5bc96450e317bf6edcea96fc4d8e55","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830444}

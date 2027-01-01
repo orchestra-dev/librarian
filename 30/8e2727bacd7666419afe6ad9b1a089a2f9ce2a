@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_mutant_whose_covering_test_is_unsupported_comes_back_so","case":null,"body":"106bfe97974f1804","module":"c826dd3f4142b1c4","closure":"1c0ae2d6c5ab299871db9908dc8cdf9fd7aa9d09","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}
+{"test":"tests/test_units.py::test_a_mutant_whose_covering_test_is_unsupported_comes_back_so","case":null,"body":"106bfe97974f1804","module":"c826dd3f4142b1c4","closure":"5b7d9f0709f310f33d374a785246b3842613c342","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830440}

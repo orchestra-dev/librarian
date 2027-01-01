@@ -1,0 +1,1 @@
+{"test":"tests/test_scip_edges.py::test_references_become_typed_edges_from_their_innermost_owner","case":null,"body":"79b0c9a75d3051f9","module":"94fc65aad9af0e62","closure":"d1d54d3fc095bf5e5c44d45aa70bc19c3daa0699","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

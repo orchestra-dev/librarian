@@ -1,0 +1,1 @@
+{"path":"tests/test_cli.py","names":["<toplevel>","AS_A","BLOCKED","BUILT_IN_NAMES","CHANGED_MAP","GRAPH_PROFILE","MEASURED_MAP","MEASURED_NODES","QUIET","SILENT","_run","test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout"]}

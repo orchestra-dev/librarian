@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/interfaces/read_view/filesystem.py","names":["<toplevel>","DIRECTORY","Filesystem.__init__","Filesystem._load","Filesystem._source","Filesystem.getattr","Filesystem.queries"]}

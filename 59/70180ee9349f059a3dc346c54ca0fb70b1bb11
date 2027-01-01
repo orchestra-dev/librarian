@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_an_omitted_runner_input_requires_execution","case":null,"body":"1e0bd7f12a6c0ae2","module":"c826dd3f4142b1c4","closure":"490a8bb377c35c9fc69483aeb5a5033c1fe44d59","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830444}
+{"test":"tests/test_units.py::test_an_omitted_runner_input_requires_execution","case":null,"body":"1e0bd7f12a6c0ae2","module":"c826dd3f4142b1c4","closure":"68476693a288fb3d76dca4dea98b6bbfc79e3ebd","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

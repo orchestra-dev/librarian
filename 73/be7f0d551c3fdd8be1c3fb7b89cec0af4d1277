@@ -1,0 +1,1 @@
+{"path":"tests/test_check_hook_gate.py","names":["<toplevel>","AS_A","NEW","OLD","REFUSED","_nowhere","_payload","test_hook_asks_the_application_and_allows"]}

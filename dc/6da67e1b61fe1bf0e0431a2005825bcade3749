@@ -1,0 +1,1 @@
+{"path":"tests/test_history.py","names":["<toplevel>","BASE","CALLER","FILE","ORIGINAL","OTHER","SOURCE","START","TEXT","_snapshot","test_edits_propagate_to_callers_and_a_revert_uses_the_original_view"]}

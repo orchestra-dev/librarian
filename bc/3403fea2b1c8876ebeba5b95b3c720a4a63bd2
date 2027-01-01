@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/reaches.py","names":["<toplevel>","PYTEST_SECTION","ReadAnalysis.__init__","ReadAnalysis._digests","ReadAnalysis._scope","ReadAnalysis.key","ReadAnalysis.plan","ReadPlan.eligible","ReadPlan.reads","SIGNATURES","WHOLE_FILE","_analyzer_scopes","_checked_reads","_covering","_keyed","_local","_profile_reads","_reached","unit_reads"]}

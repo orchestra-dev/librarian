@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_refresh","_source","test_a_body_edit_in_a_cycle_keeps_the_bindings_of_all_its_callers"]}

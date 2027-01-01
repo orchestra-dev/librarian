@@ -1,0 +1,2 @@
+{"test":"tests/test_typescript_rust.py::test_ts_family_extensions","case":"app.tsx","body":"ab8890358da414db","module":"2dd45c9d9d60b1e7","closure":"657687d1ba1bf2f8a97b4890182eb9260a1091d5","opened":"215f1ae5cecd9519b60b7fe5efae10d4af1d43c8","noted_at":1797721799}
+{"test":"tests/test_typescript_rust.py::test_ts_family_extensions","case":"app.tsx","body":"ab8890358da414db","module":"2dd45c9d9d60b1e7","closure":"536b2d841b78a4a043f54580c0585a3353d91ecc","opened":"215f1ae5cecd9519b60b7fe5efae10d4af1d43c8","noted_at":1797748426}

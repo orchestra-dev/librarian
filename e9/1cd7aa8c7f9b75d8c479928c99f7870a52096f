@@ -1,0 +1,2 @@
+{"test":"tests/test_integration.py::test_gate_names_the_subagent_the_hook_saw_in_the_worktree","case":null,"body":"8fbef449c3093ddb","module":"5ffe40970b12d870","closure":"02f3c39f6d3ea7cfa7002b56ad11f588a1f8d0b0","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015999}
+{"test":"tests/test_integration.py::test_gate_names_the_subagent_the_hook_saw_in_the_worktree","case":null,"body":"8fbef449c3093ddb","module":"5ffe40970b12d870","closure":"5e8329b88ca75d16d11948ff104291a2a4a3af3f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012453}

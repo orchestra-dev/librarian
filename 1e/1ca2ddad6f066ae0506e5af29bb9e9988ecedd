@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/holds.py","names":["<toplevel>","HoldStore.__post_init__","HoldStore.active","HoldStore.drift","IDENTITY","SCHEMA","TERMS","_holds","_purge"]}

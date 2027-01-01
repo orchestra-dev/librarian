@@ -1,0 +1,2 @@
+{"test":"tests/test_mcp.py::test_a_caller_outside_any_repository_hears_its_own_folder","case":null,"body":"3ad250d60a3cbf86","module":"677628b8757176a7","closure":"4abe2be57edf496329f8f11c609e7cc2e9e2d64a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828355}
+{"test":"tests/test_mcp.py::test_a_caller_outside_any_repository_hears_its_own_folder","case":null,"body":"3ad250d60a3cbf86","module":"677628b8757176a7","closure":"ea4157402a98659f0dea31733e621bceab42d285","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830445}

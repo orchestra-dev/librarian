@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_rust_edit_rebuilds_bindings_without_reparsing_unchanged_sources","case":null,"body":"e0c96a556b8bbf68","module":"e01b78f73abf58b5","closure":"b316e28a53a4e776b228414ed20e6aab064518c9","opened":"215f1ae5cecd9519b60b7fe5efae10d4af1d43c8","noted_at":1798828221}

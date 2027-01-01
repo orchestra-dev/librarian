@@ -1,0 +1,1 @@
+{"test":"tests/test_resync.py::test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives","case":null,"body":"dfc7db0559f01a3c","module":"ad09b683cf02755a","closure":"7c0d5e634b1143fb4bbc06fba7a298541ec6fd66","opened":"a8ab4475f712382b3c52c140c0f7072cafe84086","noted_at":1798828223}

@@ -1,0 +1,2 @@
+{"test":"tests/test_units.py::test_a_mutant_key_follows_a_test_whose_closure_reaches_its_symbol","case":null,"body":"fe1db47d12309692","module":"c826dd3f4142b1c4","closure":"691f56e8878379a9a3fce2706840df0ad4ef533c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}
+{"test":"tests/test_units.py::test_a_mutant_key_follows_a_test_whose_closure_reaches_its_symbol","case":null,"body":"fe1db47d12309692","module":"c826dd3f4142b1c4","closure":"aecd1a0191de144dfce0614fbea35e2283611d3f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830446}

@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_publication.py","names":["<toplevel>","LIVE","NO_ENVIRONMENT","OTHER","REMOVED","checkout","pending_pull","test_github_state_authorizes_only_the_reported_merge_commit","test_lifecycle_flags_refuse_incompatible_requests","test_migration_includes_local_legacy_without_publishing_it","test_publication_refuses_an_edited_plan"]}

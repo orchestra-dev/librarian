@@ -1,0 +1,1 @@
+{"test":"tests/test_units.py::test_a_missing_rule_definition_refuses_execution_despite_the_file_remaining","case":null,"body":"fa7cc05e13f3db9b","module":"c826dd3f4142b1c4","closure":"96cc2478e20aa1f365e84c144ba25e43abeae08e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","_DOCUMENT","_FIELD","test_an_unusable_partial_index_falls_back_to_a_full_build"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","SOURCES","UNRELATED","_part","_refresh","_source","_stored","test_an_unnamed_base_still_tracks_the_constructor_lookup"]}

@@ -1,0 +1,1 @@
+{"test":"tests/test_library.py::test_an_unspecified_environment_uses_the_same_default_as_an_omitted_one","case":null,"body":"fdf0098c3f445891","module":"0921b8defbb356a2","closure":"69db6da4473a6f4d087ef73878e5ae574e75d76a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

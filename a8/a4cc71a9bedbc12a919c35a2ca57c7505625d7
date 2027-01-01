@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_a_failing_command_records_the_failed_build","case":null,"body":"8485e04bc86d4339","module":"7991f79952dfd8a1","closure":"a3f3b9fccdd0d57e7d17eecf4ee3fc383cfe1e88","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

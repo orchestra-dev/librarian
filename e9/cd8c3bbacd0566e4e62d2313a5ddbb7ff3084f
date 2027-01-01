@@ -1,0 +1,1 @@
+{"path":"tests/test_resync.py","names":["<toplevel>","BILLING_EDIT","NO_FIXTURES","ROOT_FIXTURE","SYNCED","test_resync_lists_the_files_whose_content_changed"]}

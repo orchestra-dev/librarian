@@ -1,0 +1,1 @@
+{"path":"tests/test_fixtures.py","names":["<toplevel>","CYCLE","FIXTURE","MODULE_OVERRIDE","OVERRIDE","REQUESTING","SAME_MODULE","TEST","test_suite_routes_follow_only_requested_helpers_and_stop_at_cycles"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_dependency_graph.py::test_a_check_can_read_the_source_position_of_its_test","case":null,"body":"0c57d747b0269d24","module":"50660ad3b146e080","closure":"c24efb7c54984116fb6056a9a751f9b7b16cf9ed","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828232}
+{"test":"tests/test_dependency_graph.py::test_a_check_can_read_the_source_position_of_its_test","case":null,"body":"0c57d747b0269d24","module":"50660ad3b146e080","closure":"ccb194fecfd0ae7f21681c4ebf78a9ddcdb31612","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830455}

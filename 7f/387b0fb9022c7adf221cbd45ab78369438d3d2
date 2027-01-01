@@ -1,0 +1,1 @@
+{"path":"tests/test_core_write_edits.py","names":["<toplevel>","TEXT","test_write_encodes_the_content_as_utf8"]}

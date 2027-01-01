@@ -1,0 +1,1 @@
+{"path":"tests/test_python_locals.py","names":["<toplevel>","BINDING","NAME","READ","SOURCE","test_missing_ambiguous_and_nonlocal_bindings_are_not_evidence"]}

@@ -1,0 +1,2 @@
+{"test":"tests/test_measure_verification.py::test_the_slow_tail_requires_twenty_observations","case":null,"body":"ce0c502a0e9b93ac","module":"08c9a84f0498247f","closure":"96d29982d6d636fa0cd09603c8541156301fedf9","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797725263}
+{"test":"tests/test_measure_verification.py::test_the_slow_tail_requires_twenty_observations","case":null,"body":"ce0c502a0e9b93ac","module":"08c9a84f0498247f","closure":"feabd85f265ddda78058cf3b149be8f5dee7792b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

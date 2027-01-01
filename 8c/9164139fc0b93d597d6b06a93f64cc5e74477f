@@ -1,0 +1,1 @@
+{"path":"tests/test_workers.py","names":["<toplevel>","STAGES","_collected","_say","test_an_error_finishes_the_stage_before_stopping_later_work"]}

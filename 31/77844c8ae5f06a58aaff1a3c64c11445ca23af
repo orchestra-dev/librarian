@@ -1,0 +1,1 @@
+{"path":"tests/test_library.py","names":["<toplevel>","AGENT","DOUBLED","FILES","OPENING","ROOT","SOURCE","_opened","_recorded_tests","_snapshot","_tested_snapshot","test_an_edit_to_the_test_file_invalidates_its_recording"]}

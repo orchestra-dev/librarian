@@ -1,0 +1,1 @@
+{"test":"tests/test_graph_store.py::test_claims_read_the_requested_definitions_and_follow_only_their_callers","case":null,"body":"769b64df3d21b007","module":"4fd0fa0915b97752","closure":"89abf5ebd6541612c2dea4dcd22395095cde209e","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1798828217}

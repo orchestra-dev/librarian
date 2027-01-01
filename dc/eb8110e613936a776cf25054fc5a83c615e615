@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","DISCOUNTED","IN_VENV","META_SOURCE","NO_SOURCES","ONE","OUTPUT","PRICE","REBUILT","SHOP","ShopIndex.__init__","ShopIndex.index","TWO","TYPESCRIPT","UI","USE","VENV","VERSION","_files","_project","_shop","_shop_build","_taken","test_a_different_project_cannot_reuse_the_same_source_index"]}

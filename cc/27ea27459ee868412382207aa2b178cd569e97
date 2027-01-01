@@ -1,0 +1,2 @@
+{"test":"tests/test_application.py::test_the_map_without_a_base_has_no_changes","case":null,"body":"1630e8ba3356ca9b","module":"5bf605ee52f8fde8","closure":"eb7ea534571b2bbb1ed6523e78e2a76b0057ec42","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797880137}
+{"test":"tests/test_application.py::test_the_map_without_a_base_has_no_changes","case":null,"body":"1630e8ba3356ca9b","module":"5bf605ee52f8fde8","closure":"ec07e9425bef970d6ca3add75e250914d431617c","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797875821}

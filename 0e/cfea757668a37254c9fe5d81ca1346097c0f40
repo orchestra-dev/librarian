@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/closures.py","names":["<toplevel>","BINARY_DIGITS","Closures.__init__","SymbolOrder.__init__","_advance","_layers","_mask","_more","_traversal","by_path","closure","members","own","reachable"]}

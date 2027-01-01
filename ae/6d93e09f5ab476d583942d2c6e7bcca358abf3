@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/shared/files.py","names":["<toplevel>","CACHE_ENV","HOME_CACHE","STATE_DIR","_opened_lock","_removed_tree","_try_lock","available","directories_below","ensure_directory","open_lock","read_optional","remove_tree","scratch_directory","stat_optional"]}

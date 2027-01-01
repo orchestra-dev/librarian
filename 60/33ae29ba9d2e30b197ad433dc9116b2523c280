@@ -1,0 +1,1 @@
+{"test":"tests/test_admission.py::test_a_later_request_cannot_take_the_slot_from_a_waiter","case":null,"body":"b4386d58b1664ae5","module":"e3b0c44298fc1c14","closure":"f22c18af27384e74e1f958157abf1b1f82efb97a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828242}

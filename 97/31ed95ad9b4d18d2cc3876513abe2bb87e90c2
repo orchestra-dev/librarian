@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_truncated_resolution_is_discarded_before_resolving_again","case":null,"body":"a77d6cfca79210da","module":"e01b78f73abf58b5","closure":"02890ed70bf080d6f97dd82074f1add94354fb30","opened":"215f1ae5cecd9519b60b7fe5efae10d4af1d43c8","noted_at":1798828223}

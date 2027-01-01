@@ -1,0 +1,1 @@
+{"path":"tests/test_language_capabilities.py","names":["<toplevel>","APP","CARGO_TEST","DISCOUNT_INDEX","ISOLATED","LIB","PLAN","PROFILE","RUST","SOURCE","TEST","VALUE","_imports","_interface","_rust_repinned","_snapshot","test_an_unknown_invocation_retains_analyzer_pins_for_graph_reads"]}

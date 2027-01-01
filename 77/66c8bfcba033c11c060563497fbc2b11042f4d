@@ -1,0 +1,1 @@
+{"test":"tests/test_history_storage.py::test_recording_rejects_drift_and_conflicting_bindings_before_advancing","case":null,"body":"a396bf6c8761b264","module":"e3b0c44298fc1c14","closure":"ff60770a76ee2b4ad6ac9411d12bc55b311c1e48","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

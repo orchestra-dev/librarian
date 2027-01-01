@@ -1,0 +1,1 @@
+{"path":"tests/test_workers.py","names":["<toplevel>","STAGES","test_a_failed_open_returns_every_slot_it_already_took"]}

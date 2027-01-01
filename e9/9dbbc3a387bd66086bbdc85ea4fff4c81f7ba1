@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/verification.py","names":["<toplevel>","Plan.expected","Resolution._item","Resolution._planned","Resolution._scan_error","Resolution.plan","ScopeName","_entries","_invalid","_reason","_scan","_scan_check","required","rule_scope","targets"]}

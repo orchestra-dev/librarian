@@ -1,0 +1,2 @@
+{"test":"tests/test_test_keys.py::test_an_inherited_autouse_fixture_only_rekeys_the_subclass","case":null,"body":"914b7f036e5bbd53","module":"cc46cb6ab2839d7c","closure":"602ffc33e18149d9e87e0f12a24177d32bea4414","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798830446}
+{"test":"tests/test_test_keys.py::test_an_inherited_autouse_fixture_only_rekeys_the_subclass","case":null,"body":"914b7f036e5bbd53","module":"cc46cb6ab2839d7c","closure":"a317ef09a50553109fc920fedbacac2e7e90fd5b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/trees.py","names":["<toplevel>","BWRAP","EXECUTABLE","GITLINK","HYPOTHESIS","MANIFEST","NAMESPACES","PLUGINS","REGULAR","SYNC_COMMAND","SYSTEM_MOUNTS","TREE","TrackedTree.of","TrackedTree.venv"]}

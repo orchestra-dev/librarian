@@ -1,0 +1,1 @@
+{"path":"tests/test_python_clean_plan.py","names":["<toplevel>","BOOLEAN","CALLER","DEFAULT","PROVIDER","SYMBOLS","_decision","_feature_plan","_scanned","test_matching_feature_answer_keeps_clean_files_but_rebinds_its_inputs"]}

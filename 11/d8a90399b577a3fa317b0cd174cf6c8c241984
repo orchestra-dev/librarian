@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/languages.py","names":["<toplevel>","COMMENTS","IDENTIFIERS","NAMED_PARAMETERS","NO_FIELDS","NO_TYPES","PYTHON","REGISTRY","RUST","SyntaxSites.of","TSX","TYPESCRIPT","_language","_site_query","parser_for","spec_for"]}

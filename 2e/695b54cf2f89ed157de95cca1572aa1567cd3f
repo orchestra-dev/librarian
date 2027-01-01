@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_part","_refresh","_rust_method_inputs","_rust_source","_source","_stored","test_only_missing_workspace_methods_reduce_rust_coverage"]}

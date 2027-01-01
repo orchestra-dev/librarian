@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","UNPACK","_DOCUMENT","_FIELD","test_snapshot_reuse_rechecks_each_file_and_rejects_a_link_to_the_same_bytes"]}

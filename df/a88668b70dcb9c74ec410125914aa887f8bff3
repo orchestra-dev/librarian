@@ -1,0 +1,1 @@
+{"test":"tests/test_scip_edges.py::test_unmatched_rust_enclosures_cannot_redirect_to_another_file","case":null,"body":"da46eb81a0f8cc10","module":"94fc65aad9af0e62","closure":"bd8534111c1e30f438fa3a23ae0d0d62d03d90ae","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

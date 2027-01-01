@@ -1,0 +1,2 @@
+{"test":"tests/test_cli.py::test_outside_a_repository_is_refused","case":null,"body":"0c4a739d389201dd","module":"01726fd0d7cd9806","closure":"b9fae11fa359339858addb1dbfe9528b1f0cd153","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797849719}
+{"test":"tests/test_cli.py::test_outside_a_repository_is_refused","case":null,"body":"0c4a739d389201dd","module":"01726fd0d7cd9806","closure":"eb184d27f91d22e61c06575ca885846542036283","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797757257}

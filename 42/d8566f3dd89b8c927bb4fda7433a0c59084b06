@@ -1,0 +1,1 @@
+{"test":"tests/test_history_storage.py::test_a_supplied_object_cannot_hide_damage_in_the_stored_copy","case":null,"body":"a8afb6a114c974a1","module":"e3b0c44298fc1c14","closure":"106aaceecef18d7b7a667f606dfa07e4ebfd9670","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

@@ -1,0 +1,1 @@
+{"test":"tests/test_receipts.py::test_a_mixed_receipt_depends_on_reusable_work_in_other_stages","case":null,"body":"7a8bd20ff8fb0bf1","module":"bc6ae1c5a9bf1166","closure":"4c1fcaa24ae44ad2983f59f5249096db7480d078","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012422}

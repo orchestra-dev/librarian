@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/infrastructure/python_sources.py","names":["<toplevel>","_LIST_DIRECTORY","_RESOLVE","_Search.__init__","_Search._probe","_Search._provider","_Search.leaf","_Search.unknown","_Sources.module","_candidates","_files","_initializers","_lookup","_paths","_project_sites","_stat","_workspace","source_reader"]}

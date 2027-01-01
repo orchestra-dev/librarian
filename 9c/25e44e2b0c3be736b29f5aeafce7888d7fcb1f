@@ -1,0 +1,1 @@
+{"test":"tests/test_cli.py::test_an_explicit_index_build_precedes_the_map_on_a_trusted_checkout","case":null,"body":"4899da79760f97b1","module":"e9c8538383bed34f","closure":"9bae66b48bfe1857adc477a812897b870de968cf","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

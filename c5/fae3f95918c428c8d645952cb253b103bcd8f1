@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_an_empty_index_plan_records_an_empty_index_without_starting_a_tool","case":null,"body":"339b4fbf1a751862","module":"9d20c3b8cfdb094e","closure":"da6992c11ff8cd53de9743c2e7ca15cd3d9bbb04","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402069}

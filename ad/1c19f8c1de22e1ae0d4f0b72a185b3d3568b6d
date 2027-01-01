@@ -1,0 +1,1 @@
+{"path":"tests/test_claim_indexes.py","names":["<toplevel>","_product","_project","_proofs","_section","_view","test_missing_duplicate_and_unexpected_documents_cannot_supply_a_command"]}

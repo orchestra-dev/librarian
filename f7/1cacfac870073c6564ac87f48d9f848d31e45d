@@ -1,0 +1,1 @@
+{"path":"tests/test_resolution.py","names":["<toplevel>","CALLER","OTHER","PROVIDER","RUST_CLONE","SOURCES","UNRELATED","_compiler_outputs","_mixed_build","_mixed_documents","_mixed_sources","_observed","_part","_resolved_claim","_source","_stored","test_a_changed_compiler_document_invalidates_the_saved_resolution"]}

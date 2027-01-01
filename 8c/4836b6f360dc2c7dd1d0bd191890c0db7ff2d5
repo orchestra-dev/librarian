@@ -1,0 +1,1 @@
+{"test":"tests/test_claim_recovery.py::test_the_failed_attempt_must_still_describe_the_checkout","case":null,"body":"19f8e26d37124b9b","module":"d7a87af747f1ef43","closure":"57972283e53307dadc942f062f16360afb292848","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

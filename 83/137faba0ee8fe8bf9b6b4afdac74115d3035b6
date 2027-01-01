@@ -1,0 +1,1 @@
+{"path":"tests/test_language_capabilities.py","names":["<toplevel>","APP","CARGO_TEST","DISCOUNT_INDEX","ISOLATED","LIB","PLAN","PROFILE","RUST","SOURCE","TEST","VALUE","_imports","_interface","_rust_repinned","_snapshot","test_rust_analyzer_rekeys_only_python_interfaces_with_transitive_rust_support"]}

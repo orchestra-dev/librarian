@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/codebase.py","names":["<toplevel>","CALLS","Codebase.body_digest","Codebase.changed","Codebase.consumers","Codebase.dependencies_of","Codebase.files_in","Codebase.symbol","Codebase.tests_in","_inside"]}

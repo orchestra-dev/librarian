@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","DISCOUNTED","IN_VENV","META_SOURCE","NO_SOURCES","ONE","ORDERED","OUTPUT","PRICE","REBUILT","SHOP","ShopIndex.__init__","ShopIndex.index","TWO","TYPESCRIPT","UI","UNORDERED","USE","VENV","VERSION","_at_commit","_files","_project","_shop","_shop_build","_taken","test_new_resolution_inputs_prevent_reusing_a_typed_body"]}

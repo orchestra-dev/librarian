@@ -1,0 +1,1 @@
+{"test":"tests/test_integration.py::test_a_commit_in_another_worktree_notifies_the_holds_reading_it","case":null,"body":"fc22aa9b3349ebf1","module":"f3e99ba978b88524","closure":"6b49531fb8741e9f19ad19df132e2c41849d2000","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828234}

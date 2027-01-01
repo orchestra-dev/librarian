@@ -1,0 +1,1 @@
+{"test":"tests/test_graph_store.py::test_retargeting_an_unchanged_caller_replaces_both_directions","case":null,"body":"f5440de0bb4d65aa","module":"4fd0fa0915b97752","closure":"95baa2af2f65e22a55bb47abb88a2f2c52540cb5","opened":"8b8abdda1d21eba7160d7e74f5dd6505b9899e28","noted_at":1797793586}

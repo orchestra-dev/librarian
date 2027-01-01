@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/lockfiles.py","names":["<toplevel>","Configs.digest_of","Configs.of","DistributionFile","ENTRY_DEPTH","MODULE_SUFFIXES","NO_CONFIGS","NO_ENVIRONMENT","NO_IMPORTS","NO_KEYS","NO_LOCKS","NO_MODULES","NO_PATHS","NO_PLUGINS","NO_TOP_LEVEL","NPM_PACKAGES","PACKAGE","PYTEST","SEPARATORS"]}

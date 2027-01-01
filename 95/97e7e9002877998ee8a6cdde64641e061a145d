@@ -1,0 +1,1 @@
+{"path":"tests/test_workspace_keys.py","names":["<toplevel>","MANDATORY","OPTIONAL","TWO_HOPS","_indexed_workspace","test_local_stages_share_only_the_same_indexes_and_bind_the_latest_outcomes"]}

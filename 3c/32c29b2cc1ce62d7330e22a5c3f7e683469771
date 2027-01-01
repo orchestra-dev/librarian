@@ -1,0 +1,1 @@
+{"test":"tests/test_index_storage.py::test_incomplete_rust_components_require_the_pinned_install","case":"rustc-host\\ncargo-host\\nrust-std-other\\nrust-analyzer-host\\nrust-src","body":"b6db465f0199997a","module":"7991f79952dfd8a1","closure":"7ff77a57a95006f62a6df03ba5bbf12fed46f80b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828223}

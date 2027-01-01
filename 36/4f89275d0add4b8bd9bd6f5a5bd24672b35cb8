@@ -1,0 +1,1 @@
+{"test":"tests/test_library.py::test_a_kill_observed_through_keys_is_kept_by_its_mutant","case":null,"body":"a5dc130e7da2b5a6","module":"5a3486414200a797","closure":"677ea82b8230678e3c14ffaf4b5c48dec58d2567","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828225}

@@ -1,0 +1,1 @@
+{"path":"tests/test_paired_observations.py","names":["<toplevel>","test_raw_findings_compare_positions_when_both_runners_find_issues","test_reuse_requires_matching_warm_dependency_answers","test_reuse_requires_the_proven_reason","test_trace_rejects_reuse_without_proof","test_warm_proof_content_must_match_the_warm_inventory"]}

@@ -1,0 +1,1 @@
+{"path":"tests/test_read_filesystem.py","names":["<toplevel>","files","test_a_missed_lookup_is_stable_for_the_run","test_directory_contents_are_stable_in_one_view","test_only_consumed_files_can_cover_a_check","test_unknown_lookups_disqualify_the_whole_run"]}

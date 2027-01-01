@@ -1,0 +1,1 @@
+{"path":"tests/test_receipts.py","names":["<toplevel>","BOTH","CHECKOUT","FIRST","LAST","_fresh","_runs","test_a_checkout_probe_cannot_confirm_a_superseded_receipt"]}

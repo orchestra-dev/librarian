@@ -1,0 +1,1 @@
+{"path":"tests/test_outcome_publication.py","names":["<toplevel>","LIVE","NO_ENVIRONMENT","OTHER","REMOVED","_publish","checkout","test_lifecycle_flags_refuse_incompatible_requests"]}

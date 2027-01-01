@@ -1,0 +1,1 @@
+{"test":"tests/test_file_presence.py::test_a_name_can_change_kind_despite_a_restored_directory_mtime","case":null,"body":"f4a43a62cb21b784","module":"e3b0c44298fc1c14","closure":"a56bea341a1d7e220643e90183ac345354e3e0d3","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402074}

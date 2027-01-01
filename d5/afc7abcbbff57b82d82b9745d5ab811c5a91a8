@@ -1,0 +1,1 @@
+{"test":"tests/test_runner_inventory.py::test_an_inventory_cannot_confirm_a_different_snapshot","case":null,"body":"6f03102f88b6a87d","module":"bdd91bb71966010f","closure":"7f0863a46dfb798453536d5923e62ba260f7df4f","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797744849}

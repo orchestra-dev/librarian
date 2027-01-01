@@ -1,0 +1,1 @@
+{"path":"tests/test_index_files.py","names":["<toplevel>","CountingIndex.__init__","CountingIndex.starts","INVALID_ENCODING","INVALID_OCCURRENCE","ORDERED","UNORDERED","_DOCUMENT","_FIELD","_billing_project","test_the_index_build_rejects_sources_that_changed_after_the_copy"]}

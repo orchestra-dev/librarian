@@ -1,0 +1,1 @@
+{"test":"tests/test_code_graph.py::test_packages_fold_by_the_innermost_root","case":null,"body":"b76501b714a39228","module":"374146573ce1bf80","closure":"bc0449995b45c44c8633934d9557f5eb48bd2a4b","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828219}

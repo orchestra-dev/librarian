@@ -1,0 +1,2 @@
+{"test":"tests/test_agents.py::test_a_name_joins_the_session_and_the_subagent","case":"agent0-a","body":"a8b7014031ba63b1","module":"c86ea7fe328d5dcf","closure":"1095701f7d959b1635a76a47b7260ed6427b826a","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1797721799}
+{"test":"tests/test_agents.py::test_a_name_joins_the_session_and_the_subagent","case":"agent0-a","body":"a8b7014031ba63b1","module":"c86ea7fe328d5dcf","closure":"9dbde9db90cbbfb7d1636ca6af15ae991bfc92f4","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012406}

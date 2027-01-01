@@ -1,0 +1,1 @@
+{"test":"tests/test_resolution.py::test_a_changed_compiler_document_invalidates_the_saved_resolution","case":null,"body":"958b27932df2a06f","module":"e01b78f73abf58b5","closure":"2015716c0b12f02671b8160a778984c9d4dc7bcb","opened":"215f1ae5cecd9519b60b7fe5efae10d4af1d43c8","noted_at":1798828223}

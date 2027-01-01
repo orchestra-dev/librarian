@@ -1,0 +1,1 @@
+{"path":"src/librarian/core/claims.py","names":["<toplevel>","ClaimResult.ok","DEFAULT_MAX_PER_AGENT","DEFAULT_TTL","ReadOnly.__str__","_file_of","_granted","_read_only","_refused","edit_sources","plan_claim","target_subject"]}

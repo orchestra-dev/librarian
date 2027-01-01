@@ -1,0 +1,1 @@
+{"test":"tests/test_project_protocol.py::test_invalid_attachments_drop_their_descriptors","case":"\\xff","body":"b8a693ce126e9e41","module":"e3b0c44298fc1c14","closure":"ea8ef9426bd7662067da774953ac6d3553104a4e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828224}

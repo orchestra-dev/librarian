@@ -1,0 +1,1 @@
+{"test":"tests/test_python_locals.py::test_a_change_to_any_other_input_keeps_the_source_distinct","case":"def convert(items: int) -> int:\\n    counter = items + 1\\n    return counter * items\\n","body":"f59dba4af4a4579a","module":"9bcd54e78eda6dd0","closure":"44cb5c65a4f69cd146630ab13ed87a7fe7b9ac76","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402064}

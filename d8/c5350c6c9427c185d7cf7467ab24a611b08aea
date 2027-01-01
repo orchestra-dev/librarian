@@ -1,0 +1,1 @@
+{"test":"tests/test_integration.py::test_a_cancelled_claim_keeps_completed_index_work_without_a_hold","case":null,"body":"8066fbdc93e760c1","module":"f3e99ba978b88524","closure":"68a397587fbad309531ec318bf0e5e420e6a2c17","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828234}

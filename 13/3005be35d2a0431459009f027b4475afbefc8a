@@ -1,0 +1,2 @@
+{"test":"tests/test_dependencies.py::test_keying_refuses_while_a_locked_dependency_is_unindexed","case":null,"body":"1704f755a05b44a7","module":"f7406af829011ce5","closure":"146ae5f3de3b5bce70b57a88d0ffcac2077f0530","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798402069}
+{"test":"tests/test_dependencies.py::test_keying_refuses_while_a_locked_dependency_is_unindexed","case":null,"body":"1704f755a05b44a7","module":"f7406af829011ce5","closure":"b34d6af27ede2d7013295d27124a87da20acb1db","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828244}

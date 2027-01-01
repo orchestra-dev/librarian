@@ -1,0 +1,1 @@
+{"test":"tests/test_application.py::test_notice_checks_only_open_a_snapshot_for_local_holds_on_an_older_base","case":null,"body":"bcee1ac1143289a3","module":"08f62ed565d8ba7e","closure":"ce91b8908eea5a570c299f8e1fd521b3092b7547","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828242}

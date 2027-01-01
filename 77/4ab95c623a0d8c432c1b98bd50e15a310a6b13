@@ -1,0 +1,1 @@
+{"path":"tests/test_index_storage.py","names":["<toplevel>","AGENT_A","AGENT_B","EDITED","LIB","MAIN","ORIGINAL","QUEUED","QUEUED_INDEX","TARGET","TYPESCRIPT","_active","_continue","_indexer","_started_rust","test_a_cold_claim_waits_only_for_the_shared_rust_invocation"]}

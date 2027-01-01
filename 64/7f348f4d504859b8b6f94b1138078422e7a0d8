@@ -1,0 +1,1 @@
+{"path":"tests/test_scip_edges.py","names":["<toplevel>","ALIASED","ALIAS_USER","BASE","BASE_SOURCE","CLS","CONSTANTS","CRATE","DEFINITION","F","FF","IMPORT","METHOD","MODULE_NAME","PARAMETER","RUST","SITED","SOURCE","_edge","document","edges","occurrence","test_references_become_typed_edges_from_their_innermost_owner"]}

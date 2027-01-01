@@ -1,0 +1,1 @@
+{"path":"src/librarian/shell/installations.py","names":["<toplevel>","DIRECT_URL","DIST_INFO","FILE_URL","_installations","_located","_location","_source","installed","uv_environment","venv_listing"]}

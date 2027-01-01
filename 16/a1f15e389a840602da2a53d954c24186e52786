@@ -1,0 +1,2 @@
+{"test":"tests/test_callers.py::test_a_recorded_caller_is_read_once","case":"caller2","body":"0438877bd7e21ee8","module":"e3b0c44298fc1c14","closure":"7f4681ae727b2d47fcd8ed2c94f2c4a707db938e","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798012419}
+{"test":"tests/test_callers.py::test_a_recorded_caller_is_read_once","case":"caller2","body":"0438877bd7e21ee8","module":"e3b0c44298fc1c14","closure":"d62c8707cd218ca4a416faecbaf91bd60b339152","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798015976}

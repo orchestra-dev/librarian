@@ -1,0 +1,1 @@
+{"test":"tests/test_admission.py::test_a_cancelled_request_leaves_no_ticket","case":null,"body":"db0960237efe73a8","module":"e3b0c44298fc1c14","closure":"5cd045ac7a08ba22961fd2e0598d19ceaa1477ac","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828242}

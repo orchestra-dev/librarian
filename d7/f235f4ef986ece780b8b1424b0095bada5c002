@@ -1,0 +1,1 @@
+{"test":"tests/test_claim_recovery.py::test_a_queued_build_validates_the_published_index_before_copying","case":"None","body":"56e7aed66d389bbf","module":"d7a87af747f1ef43","closure":"5c2a7dfca9cbc2e4f80ecf1ecc7c26d13c851365","opened":"59ab1d97df824e5323c48e3b3027f221c8ce9c73","noted_at":1798828221}

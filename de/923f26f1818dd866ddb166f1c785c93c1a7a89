@@ -1,0 +1,1 @@
+{"path":"tests/test_index_worker.py","names":["<toplevel>","READER","REQUEST","TERMINAL","_read","test_only_a_preparation_handoff_can_advance_the_next_checkout"]}

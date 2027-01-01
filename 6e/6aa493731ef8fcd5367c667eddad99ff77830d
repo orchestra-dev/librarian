@@ -1,0 +1,1 @@
+{"path":"tests/test_symbol_extraction.py","names":["<toplevel>","BOUND","OWNED","PY","PY_PATH","RS","RS_PATH","RUST_SLICE_IMPL","TS","TS_PATH","test_a_line_of_a_file_without_a_language_belongs_to_the_whole_file"]}

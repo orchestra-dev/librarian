@@ -1,0 +1,1 @@
+{"path":"tests/test_shared_indexers.py","names":["<toplevel>","BUMPED","CountingInstaller.__call__","CountingInstaller.installs","Interrupted.__call__","OTHER_PATCH","PATCHED","REPATCHED","_installer","test_an_interrupted_install_is_not_used_and_installs_again"]}
