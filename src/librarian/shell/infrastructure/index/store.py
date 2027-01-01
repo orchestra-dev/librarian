@@ -9,7 +9,7 @@ from stat import S_ISREG
 from subprocess import CalledProcessError, SubprocessError
 from sys import executable
 from typing import Final, Protocol, assert_never, final, override
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Iterator
 lazy from sqlite3 import Connection
 
 from std.codec import Json, Tags, Utf8
@@ -21,7 +21,6 @@ from std.collections import (
     OrderedSequence,
 )
 from std.command import CommandFailed, detached
-from std.effect import effect
 from std.files import renamed, write
 from std.record import record, replace, stateful
 from std.result import (
@@ -101,11 +100,9 @@ from librarian.core.scip import (
     unchanged,
 )
 from librarian.shell.file_reads import (
-    FILE_BYTES,
     FILE_LSTAT,
     file_stamp,
     read_all,
-    read_values,
 )
 from librarian.shell.history_objects import HistoryError, Object
 from librarian.shell.index_command import REBUILD
@@ -159,6 +156,7 @@ from librarian.shell.infrastructure.index.proofs import (
     GENERATION,
     CommandStore,
 )
+from librarian.shell.infrastructure.index.snapshots import SnapshotFiles
 from librarian.shell.infrastructure.shared.database import selected, transaction
 from librarian.shell.infrastructure.shared.files import (
     available,
@@ -438,94 +436,19 @@ SNAPSHOTS: Final = "snapshots"
 
 
 @final
-@record
-class _Verified:
-    stamp: str
-    node: Object
-
-
-type VerifiedFiles = OrderedMapping[str, _Verified]
-
-
-@catching(OSError)
-def _snapshot_file(path: Path, *, previous: VerifiedFiles) -> _Verified:
-    found = raised(FILE_LSTAT(path))
-    if not S_ISREG(found.st_mode):
-        raise InvalidAnalysisError(path)
-    stamp = file_stamp(found)
-    known = previous.get(path.name)
-    if known is not None and known.stamp == stamp:
-        return known
-    data = raised(FILE_BYTES(path))
-    node = Object.of(data)
-    after = raised(FILE_LSTAT(path))
-    if node.id != path.name or file_stamp(after) != stamp:
-        raise InvalidAnalysisError(path)
-    return _Verified(stamp=stamp, node=node)
-
-
-@effect
-async def _write_snapshots(
-    root: Path,
-    additions: OrderedSequence[Object],
-) -> Ok[None]:
-    for item in additions:
-        path = root / item.id
-        raised(await (item.data >> write(bytes, mode="replace") >> path))
-    return Ok(None)
-
-
-@final
 class _Snapshots:
     def __init__(self, directory: Path) -> None:
-        self.root = directory / SNAPSHOTS
-        self.previous: VerifiedFiles = FrozenOrderedDict()
-
-    def _observed(self, keys: Iterable[Digest]) -> VerifiedFiles:
-        read_file = partial(_snapshot_file, previous=self.previous)
-        return read_values(self.root, keys, reader=read_file)
-
-    def _required(self, meta: IndexManifest) -> StoredMeta:
-        keys = FrozenOrderedSet(ref.digest for ref in meta.files)
-        if not all(fullmatch(GENERATION, key) for key in keys):
-            raise InvalidAnalysisError(self.root)
-        found = self._observed(keys)
-        self.previous = found
-        snapshots = FrozenList(
-            file.node
-            for ref in meta.files
-            if (file := found.get(ref.digest)) is not None
-        )
-        if len(snapshots) != len(meta.files):
-            raise InvalidAnalysisError(self.root)
-        return StoredMeta(meta=meta, snapshots=snapshots)
+        self.files: Final = SnapshotFiles(directory / SNAPSHOTS)
 
     def stored(self, meta: IndexManifest) -> StoredMeta | None:
-        match catching(OSError)(self._required)(meta):
-            case Ok(stored):
-                return stored
-            case _:
-                return None
+        return value(self.files.stored(meta) > run)
 
     def install(self, items: OrderedSequence[Object]) -> None:
-        if not items:
-            return
-        ensure_directory(self.root.parent)
-        ensure_directory(self.root)
-        additions = FrozenOrderedSet(item.id for item in items)
-        found = self._observed(additions)
-        if missing := FrozenList(
-            item for item in items if item.id not in found
-        ):
-            value(_write_snapshots(self.root, missing) > run)
-        if found:
-            self.previous = FrozenOrderedDict.of(self.previous) | found
+        if items:
+            raised(self.files.install(items) > run)
 
     def publish(self, meta: IndexUpdate) -> EncodedMeta:
-        encoded = EncodedMeta.of(meta)
-        self.install(encoded.additions)
-        _ = self._required(encoded.manifest)
-        return encoded
+        return raised(self.files.publish(meta) > run)
 
 
 @final

@@ -37,6 +37,7 @@ _MODULES: Final = FrozenList[str]((
     __name__,
     "librarian.shell.infrastructure.index.python",
     "librarian.shell.infrastructure.index.runtime",
+    "librarian.shell.infrastructure.index.snapshots",
     "librarian.shell.infrastructure.index.store",
     "librarian.shell.infrastructure.index.typescript",
     "librarian.shell.infrastructure.shared.installation",
