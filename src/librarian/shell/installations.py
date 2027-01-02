@@ -277,7 +277,7 @@ def _inventory(
     details: PackageDetails,
     reads: DirectoryReads | None,
 ) -> Steps[OrderedMapping[str, _Package], Unscanned]:
-    sites = yield from blocking.call(partial(site_packages, venv))
+    sites = yield from (venv >> blocking.step(site_packages))
     scanning = (
         _packages(parent, venv=venv, details=details, reads=reads)
         for parent in sorted(sites)

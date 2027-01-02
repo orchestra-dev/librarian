@@ -8,7 +8,6 @@ lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
 from pygit2 import Commit, Diff, GitError, init_repository
 from pygit2.enums import ApplyLocation, ResetMode
-from std import blocking
 from std.codec import Json, Tags
 from std.collections import (
     FrozenList,
@@ -17,7 +16,15 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import File, FileKind, file_kind, read, renamed, unlinked
+from std.files import (
+    File,
+    FileKind,
+    ensured_directory,
+    file_kind,
+    read,
+    renamed,
+    unlinked,
+)
 from std.record import amend, record, stateful, to
 from std.result import Err, FailureError, Ok, catching, raised, value
 from std.schema import camel, keyed
@@ -279,12 +286,12 @@ def _patch_source(source: Path) -> None:
 @effect
 async def _bundled(built: Path, *, into: Path) -> Ok[None]:
     package = into / SCIP_PYTHON_PACKAGE
-    _ = await blocking.call(partial(package.mkdir, parents=True))
+    raised(await (package >> ensured_directory))
     for part in SCIP_PYTHON_BUNDLE:
         _ = (built / part).rename(package / part)
     (package / "index.js").chmod(EXECUTABLE)
     entry = into / SCIP_PYTHON_ENTRY
-    _ = await blocking.call(partial(entry.parent.mkdir, parents=True))
+    raised(await (entry.parent >> ensured_directory))
     entry.symlink_to(Path("..") / SCIP_PYTHON_PACKAGE.name / "index.js")
     return Ok(None)
 

@@ -1,6 +1,5 @@
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager
-from functools import partial
 from itertools import islice
 from os import environ
 from pathlib import Path
@@ -13,7 +12,6 @@ import std.files
 import std.record
 from pygit2 import Oid, Repository, init_repository
 from pygit2.enums import ResetMode, SortMode
-from std import blocking
 from std.codec import decode
 from std.collections import (
     FrozenList,
@@ -24,7 +22,7 @@ from std.collections import (
 )
 from std.command import INHERIT, MERGED, Argv, Stops, ToFile, executed
 from std.effect import TimedOut, effect
-from std.files import read, text
+from std.files import ensured_directory, read, text
 from std.record import amend, to
 from std.result import Err, Ok, raised, value
 
@@ -742,7 +740,7 @@ async def scratch_at(root: Path) -> Ok[Scratch]:
         logs=root / "logs",
     )
     for directory in (scratch.database.parent, scratch.logs):
-        _ = await blocking.call(partial(directory.mkdir, parents=True))
+        raised(await (directory >> ensured_directory))
     return Ok(scratch)
 
 

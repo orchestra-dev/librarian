@@ -16,11 +16,10 @@ from std.collections import (
     FrozenOrderedSet,
 )
 from std.consumers import duplicated
-from std.effect import Steps, do, effect
+from std.effect import Effect, Steps, do
 from std.record import amend, record, to
-from std.result import catching
+from std.result import Ok, catching
 lazy from std.collections import OrderedMapping, OrderedSequence, OrderedSet
-lazy from std.result import Result
 
 from librarian.core.digests import (
     Digest,
@@ -479,6 +478,7 @@ def _valid(inputs: ProcessInputs, *, folder: Path | None) -> bool:
     )
 
 
+@blocking.step
 @catching(OSError, ValueError, RuntimeError)
 def _capture(
     inputs: OrderedMapping[str, ProcessInputs],
@@ -522,16 +522,13 @@ def _capture(
     )
 
 
-@effect
-async def process_group(
+def process_group(
     inputs: OrderedMapping[str, ProcessInputs],
     *,
     folder: Path | None = None,
     binary: BinaryRead | None = None,
-) -> Result[ProcessGroup | None, OSError | ValueError | RuntimeError]:
-    return await blocking.call(
-        partial(_capture, inputs, folder=folder, binary=binary)
-    )
+) -> Effect[ProcessGroup | None, OSError | ValueError | RuntimeError]:
+    return Ok(inputs) >> _capture(folder=folder, binary=binary)
 
 
 @do
