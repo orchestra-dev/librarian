@@ -96,9 +96,6 @@ lazy from librarian.core.units import Reach, Subject
 lazy from librarian.shell.interfaces.library import UnitComparison
 
 SHOP: Final = shop_files().repo.name
-INDEX: Final = recorded(shop_files())
-INDEXED: Final = RecordedIndex(data=INDEX.index)
-WITH_SETUP: Final = RecordedIndex(data=INDEX.index + doc("conftest.py"))
 WHO: Final = Signature("fixture", "fixture@localhost", 0, 0)
 REMOTE: Final = "origin"
 BRANCH: Final = "main"
@@ -620,7 +617,7 @@ def pytest_sessionfinish():
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     report = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -684,7 +681,7 @@ def shared():
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -703,17 +700,30 @@ def shared():
     assert not _matching_functions(keys)
 
 
-def test_a_read_while_a_module_loads_rejects_only_tests_using_the_module(
+CACHED_READ: Final = """from functools import cache
+
+@cache
+def notes():
+    return open("notes.txt").read()
+
+NOTES = notes()
+"""
+
+
+@pytest.mark.parametrize(
+    "reading",
+    FrozenList('NOTES = open("notes.txt").read()\n', CACHED_READ),
+)
+def test_a_read_a_module_keeps_rejects_only_tests_using_the_module(
     tmp_path: Path,
+    reading: str,
 ) -> None:
     shops = _audit_shops(tmp_path)
     root = shops.baseline
     _ = (root / "pyproject.toml").write_text(shops.declared)
     _ = (root / "notes.txt").write_text("read on import")
     module = root / "tests/test_other.py"
-    _ = module.write_text(
-        f'{module.read_text()}\n\nNOTES = open("notes.txt").read()\n'
-    )
+    _ = module.write_text(f"{module.read_text()}\n\n{reading}")
     _committed(Repository(root), "Read notes while a test module loads")
     keys = _keys(root, shops.environment)
     execution = _audit_shop(
@@ -749,7 +759,7 @@ def test_only_loading_the_interpreter_itself_leaves_tests_reusable(
     _ = (root / "notes.txt").write_text("read while starting")
     _ = (root / "conftest.py").write_text(setup)
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -854,7 +864,7 @@ subprocess.run([sys.executable, "-c", "pass"], check=True)
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -888,7 +898,7 @@ def reaching(request):
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -925,26 +935,68 @@ def reaching(request):
 """
 
 
-def _shared_launch(tmp_path: Path, *, conftest: str) -> OrderedSet[str]:
+SERIAL: Final = FrozenOrderedDict[str, str]()
+PARALLEL: Final = FrozenOrderedDict(("PYTEST_ADDOPTS", "-q -p xdist -n 2"))
+
+
+def _shared_launch(
+    tmp_path: Path,
+    *,
+    conftest: str,
+    options: OrderedMapping[str, str] = SERIAL,
+) -> OrderedSet[str]:
     shops = _audit_shops(tmp_path)
     root = shops.baseline
     _ = (root / "pyproject.toml").write_text(shops.declared)
     _ = (root / "conftest.py").write_text(conftest)
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
-        keys, root, directory=tmp_path, environment=shops.environment
+        keys,
+        root,
+        directory=tmp_path,
+        environment=FrozenOrderedDict.of(shops.environment) | options,
     )
     _ = keys.pytest.audit(execution, commit=shops.revision, enforced=ENFORCED)
     return _matching_functions(keys)
 
 
+@pytest.mark.parametrize("options", FrozenList(SERIAL, PARALLEL))
 def test_a_launch_in_shared_setup_rejects_every_test_that_uses_it(
     tmp_path: Path,
+    options: OrderedMapping[str, str],
 ) -> None:
-    assert _shared_launch(tmp_path, conftest=SHARED_LAUNCH) == FrozenOrderedSet(
-        "pytest:tests/test_billing.py::test_total"
+    assert _shared_launch(
+        tmp_path, conftest=SHARED_LAUNCH, options=options
+    ) == FrozenOrderedSet("pytest:tests/test_billing.py::test_total")
+
+
+def test_parallel_workers_keep_every_clean_test(tmp_path: Path) -> None:
+    assert (
+        _shared_launch(tmp_path, conftest="", options=PARALLEL)
+        == REACHING_RATES | REACHING_SCALE
     )
+
+
+LAUNCH_FOR_WORKER: Final = """def pytest_configure_node(node):
+    open(__file__).close()
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+"""
+LOSE_WORKER: Final = """def pytest_sessionfinish(session):
+    if hasattr(session.config, "workerinput"):
+        worker = os.environ["PYTEST_XDIST_WORKER"]
+        trail = os.environ["LIBRARIAN_PYTEST_READS"]
+        os.mkdir(f"{trail}.{worker}")
+"""
+
+
+@pytest.mark.parametrize("launch", FrozenList(LAUNCH_FOR_WORKER, LOSE_WORKER))
+def test_a_parallel_run_with_unrecorded_work_keeps_no_test(
+    tmp_path: Path,
+    launch: str,
+) -> None:
+    conftest = f"import os\nimport subprocess\nimport sys\n\n{launch}"
+    assert not _shared_launch(tmp_path, conftest=conftest, options=PARALLEL)
 
 
 def test_shared_setup_that_looks_up_fixtures_rejects_the_whole_run(
@@ -1018,7 +1070,7 @@ def test_files_a_run_creates_outside_the_repository_are_not_its_inputs(
     _ = (root / "pyproject.toml").write_text(shops.declared)
     _ = (root / "conftest.py").write_text(SCRATCH)
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -1050,7 +1102,7 @@ def test_installed_library_reads_block_reuse_without_a_lock_file_in_the_key(
     _ = (root / "pyproject.toml").write_text(shops.declared)
     _ = (root / "conftest.py").write_text(LIBRARIES)
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -1085,7 +1137,7 @@ def reaching(request):
 """
     )
     _committed(Repository(root), "Track the pytest configuration")
-    keys = _keys(root, shops.environment, indexer=WITH_SETUP)
+    keys = _keys(root, shops.environment, indexer=_with_setup())
     execution = _audit_shop(
         keys, root, directory=tmp_path, environment=shops.environment
     )
@@ -1175,15 +1227,24 @@ def _sync(clone: Path, environment: OrderedMapping[str, str]) -> None:
     )
 
 
+def _indexed() -> RecordedIndex:
+    return RecordedIndex(data=recorded(shop_files()).index)
+
+
+def _with_setup() -> RecordedIndex:
+    return RecordedIndex(data=recorded(shop_files()).index + doc("conftest.py"))
+
+
 def _keys(
     clone: Path,
     environment: OrderedMapping[str, str],
     *,
-    indexer: RecordedIndex = INDEXED,
+    indexer: RecordedIndex | None = None,
 ) -> Keys:
     librarian = Librarian.at(clone, environment=environment)
     assert librarian is not None
-    keys = Keys.opened(amend(librarian, to(Librarian, indexer=indexer)))
+    chosen = indexer if indexer is not None else _indexed()
+    keys = Keys.opened(amend(librarian, to(Librarian, indexer=chosen)))
     assert isinstance(keys, Keys)
     return keys
 
@@ -1212,8 +1273,9 @@ def _shop_runner(clone: Path, *, mode: str) -> Keys:
 
     tracked_tree = TrackedTree.of(Repository(clone))
     tree = amend(tracked_tree, to(TrackedTree, start=start))
+    indexer = _indexed()
     keys = Keys.opened(
-        amend(librarian, to(Librarian, indexer=INDEXED, tree=tree))
+        amend(librarian, to(Librarian, indexer=indexer, tree=tree))
     )
     assert isinstance(keys, Keys)
     return keys
