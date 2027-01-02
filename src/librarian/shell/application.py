@@ -1209,16 +1209,23 @@ class _Workspace:
         *,
         claim: _PreparedIndex | None = None,
     ) -> Generator[tuple[_Sources, WorktreeStatus]]:
-        status = self.repo.checkout.status()
-        reads = ConfigReads(self.repo.checkout.contents, tracked=status.tracked)
         with ExitStack() as session:
-            graph = self._editing_graph(
-                session,
-                status,
-                view=view,
-                claim=claim,
-                collection=reads.collection,
-            )
+            if claim is not None and claim.pending is not None:
+                status = self.repo.checkout.status()
+                reads = ConfigReads(
+                    self.repo.checkout.contents, tracked=status.tracked
+                )
+                graph = self._editing_graph(
+                    session,
+                    status,
+                    view=view,
+                    claim=claim,
+                    collection=reads.collection,
+                )
+            else:
+                opening = _editing_refresh(self.repo, view=view, claim=claim)
+                status, reads = raised(opening > run)
+                graph = session.enter_context(self.repo.graph.pinned())
             yield (
                 _Sources(
                     index=view.state,
@@ -1710,6 +1717,22 @@ def _refreshed_now(
         repo, status, view=view, collection=collection, claim=None
     )
     return refreshed
+
+
+@do
+def _editing_refresh(
+    repo: _Repository,
+    *,
+    view: IndexView,
+    claim: _PreparedIndex | None,
+) -> Steps[tuple[WorktreeStatus, ConfigReads], OSError]:
+    status = yield from repo.checkout.reads.status()
+    reads = ConfigReads(repo.checkout.contents, tracked=status.tracked)
+    yield from _tracked_loaded(reads.collecting(), repo=repo, reads=reads)
+    yield from _refreshing(
+        repo, status, view=view, collection=reads.collection, claim=claim
+    )
+    return status, reads
 
 
 @do
@@ -2766,6 +2789,26 @@ class _IndexNeeds:
         return _Checked(selected=selected, needed=needed)
 
     @do
+    def preparing(
+        self,
+        trigger: IndexTrigger,
+        *,
+        policy: IndexPolicy,
+        claiming: PrepareGraph | None,
+    ) -> Steps[_Checked | IndexPending, OSError]:
+        if claiming is not None:
+            status = yield from self.repo.index.reading_status() >> (
+                worker_status(worker=claiming)
+            )
+            if status.activity:
+                return IndexPending(activity=status.activity.stage)
+        selected = yield from self.selecting(DependencyCheck.BEFORE_BUILD)
+        if policy is IndexPolicy.EXISTING:
+            return _Checked(selected=selected, needed=False)
+        needed = yield from self.needing(selected, trigger=trigger).merged()
+        return _Checked(selected=selected, needed=needed)
+
+    @do
     def depending(
         self,
         reads: ConfigReads,
@@ -3038,39 +3081,32 @@ class _Indexes:
         policy: IndexPolicy,
     ) -> _PreparedIndex | EnvironmentFailed | IndexFailure | IndexPending:
         report("Checking the worktree's compiler index")
+        claiming = self.worker if policy is IndexPolicy.CLAIM else None
+        preparing = self.needs.preparing(
+            trigger, policy=policy, claiming=claiming
+        )
+        match raised(preparing > run):
+            case IndexPending() as pending:
+                return pending
+            case checked:
+                selected = checked.selected
+        match checked.needed:
+            case InstallationError():
+                return INVALID_INSTALLATION
+            case True:
+                pass
+            case _:
+                return checked.ready(policy)
         if (
-            self.worker is not None
-            and policy is IndexPolicy.CLAIM
-            and (
-                active := _claim_status(
-                    self.repo.index, worker=self.worker
-                ).activity
-            )
-        ):
-            return IndexPending(activity=active.stage)
-        selected = self.selection(DependencyCheck.BEFORE_BUILD)
-        if (
-            self.worker is not None
-            and policy is IndexPolicy.CLAIM
+            claiming is not None
             and self.repo.indexers == Detect()
             and selected.plan.commands
         ):
-            match _validated(
-                catching(InstallationError)(self.needed)(
-                    selected, trigger=trigger
-                )
-            ):
-                case EnvironmentFailed() as problem:
-                    return problem
-                case False:
-                    return selected
-                case _:
-                    pass
             return _prepare_claim(
-                self, self.worker, selected=selected, trigger=trigger
+                self, claiming, selected=selected, trigger=trigger
             )
         return _validated(
-            self.build_index(selected, trigger=trigger, policy=policy)
+            catching(InstallationError)(self._rebuilt)(selected, policy=policy)
         )
 
     def for_claim(self) -> _PreparedIndex | EnvironmentFailed | IndexProblem:
