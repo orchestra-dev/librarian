@@ -1,8 +1,8 @@
 from pathlib import Path
 from typing import Final, final
 
-from std.codec import Json
-from std.files import read, write
+from std.codec import Json, decode, encode
+from std.files import File, read
 from std.record import record
 from std.result import Ok, catching
 
@@ -42,7 +42,7 @@ class PythonCleanStore:
     identity: str
 
     def load(self) -> PythonScanEvidence:
-        match self.path >> read(_STORED) > run:
+        match self.path >> read >> decode(_STORED) > run:
             case Ok(data) if content_digest(data.proof.encode()) == data.digest:
                 match _PROOFS.parse(data.proof):
                     case Ok(proof) if proof.identity == self.identity:
@@ -62,7 +62,7 @@ class PythonCleanStore:
                 )
                 ensure_parents(self.path.parent)
                 return isinstance(
-                    data >> write(_STORED, mode="replace") >> self.path > run,
+                    data >> encode(_STORED) >> File(self.path) > run,
                     Ok,
                 )
             case _:

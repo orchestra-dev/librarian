@@ -236,7 +236,7 @@ class _Fixture:
             ("NO_COLOR", "1"),
         )
         result = await (
-            Argv.of(*arguments) >> executed(cwd=self.crate, env=environment)
+            Argv(*arguments) >> executed(cwd=self.crate, env=environment)
         ).limited(seconds=45)
         match result:
             case Ok():

@@ -117,7 +117,7 @@ def _pull(remote: SnapshotRemote, *, number: int) -> PullRequest:
             reason="GitHub CLI is required for PR publication"
         )
     result = raised(
-        Argv.of(
+        Argv(
             executable,
             "api",
             "--hostname",

@@ -9,7 +9,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.consumers import tallied
-from std.files import ensured_directory, read, resolved_path
+from std.files import ensured_directory, read, resolved_path, text
 from std.record import record
 from std.result import Ok, raised
 
@@ -96,7 +96,7 @@ def coverage_gaps(expected: Results, direct: Results) -> FrozenList[str]:
 
 
 def file_matches(reference: Path, actual: Path) -> bool:
-    inputs = (reference >> read(bytes)) & (actual >> read(bytes))
+    inputs = (reference >> read) & (actual >> read)
     match inputs > run:
         case Ok(value=(left, right)):
             return left == right
@@ -152,7 +152,8 @@ def paired_samples(folder: Path) -> Paired:
 
 def pair_completed(paired: Path) -> bool:
     state = raised(
-        ((paired / "state") >> read(str)).on(FileNotFoundError) | Ok("") > run
+        ((paired / "state") >> read >> text).on(FileNotFoundError) | Ok("")
+        > run
     )
     return state.strip() == "completed"
 
@@ -266,7 +267,7 @@ def outcome_refs(arm: Arm) -> str:
 def input_gaps(arm: Arm, *, refs: str) -> FrozenList[str]:
     changed = git(arm.root, arm.env, "status", "--porcelain")
     evidence = FrozenList.of(
-        (arm.root / name) >> read(bytes) > run for name in (RECEIPT, CURRENT)
+        (arm.root / name) >> read > run for name in (RECEIPT, CURRENT)
     )
     return FrozenList(
         *(

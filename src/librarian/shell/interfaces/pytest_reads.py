@@ -20,6 +20,8 @@ lazy from collections.abc import Generator, Iterable
 lazy from types import CodeType, FrameType
 
 import pytest
+import std.files
+from std.codec import decode, encode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -27,7 +29,7 @@ from std.collections import (
     OrderedSequence,
 )
 from std.effect import effect
-from std.files import read, write
+from std.files import File
 from std.record import amend, to
 from std.result import Ok, catching, raised
 
@@ -189,7 +191,7 @@ def _path(target: str, *, root: Path) -> RepoPath | None:
 
 
 def _inputs(trail: Path, *, session: str) -> AuditInputs | None:
-    parsed = trail >> read(AUDIT_INPUTS) > run
+    parsed = trail >> std.files.read >> decode(AUDIT_INPUTS) > run
     return (
         parsed.value
         if isinstance(parsed, Ok) and parsed.value.session == session
@@ -410,7 +412,7 @@ async def _write(path: Path, trail: ReadTrail) -> Ok[None]:
         if any(opened != opened.resolve() for opened in paths)
         else trail
     )
-    raised(await (complete >> write(READ_TRAIL, mode="replace") >> path))
+    _ = raised(await (complete >> encode(READ_TRAIL) >> File(path)))
     return Ok(None)
 
 

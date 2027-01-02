@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from std.files import write
+from std.files import File
 from std.result import raised, value
 lazy from pygit2 import Repository
 
@@ -27,7 +27,7 @@ def attest(
     git_dir = common_git_dir(Path(repository.path))
     path = _receipt(git_dir, revision)
     value(directories_below(git_dir, path.parent) > run)
-    raised(fingerprint >> write(bytes, mode="replace") >> path > run)
+    _ = raised(fingerprint >> File(path) > run)
 
 
 def attested(

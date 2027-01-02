@@ -9,6 +9,7 @@ from typing import Final, final
 lazy from collections.abc import Iterator
 
 from pygit2 import Repository
+from std.codec import decode
 from std.collections import FrozenList, FrozenOrderedDict
 from std.command import INHERIT, MERGED, Argv, executed
 from std.effect import effect
@@ -164,7 +165,7 @@ class Runner:
         cleared = (destination >> unlinked).on(FileNotFoundError) | Ok(None)
         raised(await cleared)
         invocation = FrozenList(executable, "-m", PYTEST, *OPTIONS, *arguments)
-        launch = Argv.of(*invocation) >> executed(
+        launch = Argv(*invocation) >> executed(
             cwd=self.root,
             env=self.environment
             | FrozenOrderedDict((RESULT_ENV, str(destination))),
@@ -176,7 +177,7 @@ class Runner:
             raise SuiteError(
                 process.status, root=self.root, output=process.stdout
             )
-        suite = raised(await (destination >> read(RESULTS)))
+        suite = raised(await (destination >> read >> decode(RESULTS)))
         return Ok(suite)
 
 

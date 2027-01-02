@@ -8,7 +8,7 @@ from typing import Final, final
 
 import pytest
 from coverage import CoverageData
-from std.codec import Json, Tags
+from std.codec import Json, Tags, decode, encode
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -20,7 +20,7 @@ from std.collections import (
 )
 from std.consumers import related
 from std.effect import effect
-from std.files import ensured_directory, read, write
+from std.files import File, ensured_directory, read, text
 from std.record import record
 from std.result import Ok, raised, value
 from std.stream import streamed
@@ -333,7 +333,7 @@ def _resolved(
 @effect
 async def _calls(into: Path) -> Ok[OrderedSequence[Call]]:
     paths = value(await glob_paths(into, f"{CALLS}*.jsonl"))
-    records = raised(await (streamed(paths) >> read(str) ^ FrozenList))
+    records = raised(await (streamed(paths) >> read >> text ^ FrozenList))
     calls = FrozenList.of(
         raised(CALL.parse(line))
         for document in records
@@ -467,7 +467,7 @@ def measure(root: Path) -> Report:
 @effect
 async def _write_report(target: Path, *, report: Report) -> Ok[None]:
     _ = raised(await (target.parent >> ensured_directory))
-    _ = raised(await (report >> write(REPORT) >> target))
+    _ = raised(await (report >> encode(REPORT) >> File(target)))
     return Ok(None)
 
 
@@ -488,8 +488,8 @@ def main(arguments: Iterable[str] | None = None) -> int:
             )
             return 0
         case ["compare", before, after]:
-            baseline = raised(Path(before) >> read(REPORT) > run)
-            current = raised(Path(after) >> read(REPORT) > run)
+            baseline = raised(Path(before) >> read >> decode(REPORT) > run)
+            current = raised(Path(after) >> read >> decode(REPORT) > run)
             found = new_misses(baseline, after=current)
             _ = stdout.write("\n".join(found or ("no new misses",)) + "\n")
             return 1 if found else 0
