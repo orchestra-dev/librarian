@@ -239,7 +239,7 @@ from librarian.shell.measuring import source_counts
 from librarian.shell.results import Results, outcomes_at
 from librarian.shell.runtime import run
 from librarian.shell.syntax import parser_digested
-from librarian.shell.tracked_files import attempted_inputs, mounted_digests
+from librarian.shell.tracked_files import attempted_inputs, mounted_digested
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest, granted_writes, hold_tests
@@ -1698,6 +1698,38 @@ def _refreshing(
     )
 
 
+@do
+def _refreshed_now(
+    repo: _Repository,
+    *,
+    view: IndexView,
+    collection: PytestDiscovery | Miscollected | None,
+) -> Steps[Refresh, OSError]:
+    status = yield from repo.checkout.reads.status()
+    refreshed = yield from _refreshing(
+        repo, status, view=view, collection=collection, claim=None
+    )
+    return refreshed
+
+
+@do
+def _refresh(repo: _Repository) -> Steps[Refresh, OSError]:
+    status = yield from repo.checkout.reads.status()
+    view = yield from repo.index.viewing()
+    refreshed = yield from _refreshing(
+        repo, status, view=view, collection=None, claim=None
+    )
+    return refreshed
+
+
+@do
+def _refreshed_view(repo: _Repository) -> Steps[IndexView, OSError]:
+    view = yield from repo.index.viewing()
+    status = yield from repo.checkout.reads.status()
+    yield from _refreshing(repo, status, view=view, collection=None, claim=None)
+    return view
+
+
 def _tracked_loaded(
     paths: Iterable[RepoPath],
     *,
@@ -2439,10 +2471,7 @@ class _Edits:
         )
 
     def planned(self, agent: Identity, *, terms: Terms) -> ClaimResult:
-        view = self.repo.index.view()
-        _ = _Workspace(repo=self.repo).refreshed(
-            self.repo.checkout.status(), view=view
-        )
+        view = raised(_refreshed_view(self.repo) > run)
         match self.repo.checkout.tree(mounted=view.state.mounted()):
             case InvalidPath() as invalid:
                 return amend(_NOTHING, to(ClaimResult, error=str(invalid)))
@@ -2677,91 +2706,100 @@ def _recheck_sources(
     return None
 
 
+@stream.step
+def _locked(
+    inventory: Inventory,
+    *,
+    reads: ConfigReads,
+) -> OrderedSequence[Dependency]:
+    return dependencies(reads.lock.sources, installed=inventory.packages)
+
+
 @final
 @stateful
-class _Indexes:
-    repo: _Repository
-    directories: DirectoryReads | None = None
-    worker: PrepareGraph | None = None
-    claim_policy: ClaimPolicy = ClaimPolicy.REQUIRE_INDEX
-    recheck: Callable[[BuildSources], None] | None = None
+class _Checked:
+    selected: _PreparedIndex
+    needed: bool | InstallationError
 
-    def behind(self, selected: _PreparedIndex) -> bool:
-        view = selected.view
-        built = view.state.built
-        if built is None:
-            previous = view.state.failed_inputs
-            if previous is None:
-                if selected.check is DependencyCheck.BEFORE_BUILD:
-                    _ = self.dependencies(selected.reads)
-                return False
-            taken = self.build_sources(selected.reads)
-            return attempted_inputs(taken, plan=selected.plan) != previous
-        checkout = self.repo.checkout
-        match checkout.tree(mounted=()):
-            case InvalidPath():
-                return False
-            case tree:
-                tracked = checkout.digests(tree, status=checkout.status())
-        return index_behind(
-            built, files=tracked
-        ) is not None or self.dependencies_behind(
-            tracked, view=view, reads=selected.reads, check=selected.check
-        )
-
-    def dependencies_behind(
-        self,
-        tracked: OrderedMapping[RepoPath, FileDigest],
-        *,
-        view: IndexView,
-        reads: ConfigReads,
-        check: DependencyCheck,
-    ) -> bool:
-        wanted = (
-            self.dependencies(reads)
-            if check is DependencyCheck.BEFORE_BUILD
-            else view.state.dependencies
-        )
-        mounted = FrozenOrderedDict.of_pairs(
-            (path, FileDigest(content=digest, mode=Mode.REGULAR))
-            for dependency in view.state.dependencies
-            for path, digest in mounted_digests(dependency)
-        )
-        return (
-            dependency_refused(
-                wanted,
-                indexes=view.state.dependency_indexes(wanted),
-                files=FrozenOrderedDict.of(tracked) | mounted,
+    def ready(self, policy: IndexPolicy) -> _PreparedIndex:
+        if policy is IndexPolicy.EXISTING:
+            return amend(
+                self.selected,
+                to(_PreparedIndex, check=DependencyCheck.BEFORE_BUILD),
             )
-            is not None
+        return self.selected
+
+
+@final
+@stateful
+class _IndexNeeds:
+    repo: _Repository
+    directories: DirectoryReads | None
+    policy: ClaimPolicy
+
+    @do
+    def selecting(
+        self,
+        check: DependencyCheck,
+    ) -> Steps[_PreparedIndex, Never]:
+        repo = self.repo
+        reads = _Workspace(repo=repo).config_reads()
+        planning = _planning(repo.indexers, reads=reads)
+        yield from _tracked_loaded(planning, repo=repo, reads=reads)
+        plan = _index_plan(repo.indexers, reads=reads)
+        view = yield from repo.index.viewing()
+        return _PreparedIndex(
+            reads=reads, plan=plan, view=view, check=check, policy=self.policy
         )
 
-    def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
+    @do
+    def checking(
+        self,
+        check: DependencyCheck,
+        *,
+        policy: IndexPolicy,
+    ) -> Steps[_Checked, Never]:
+        selected = yield from self.selecting(check)
+        if policy is IndexPolicy.EXISTING:
+            return _Checked(selected=selected, needed=False)
+        needed = yield from self.needing(selected).merged()
+        return _Checked(selected=selected, needed=needed)
+
+    @do
+    def depending(
+        self,
+        reads: ConfigReads,
+    ) -> Steps[OrderedSequence[Dependency], InstallationError]:
+        yield from _tracked_loaded((LOCKFILE,), repo=self.repo, reads=reads)
+        if not uses_python(reads.tracked):
+            return dependencies(
+                reads.lock.sources, installed=NOTHING_INSTALLED.packages
+            )
         scanning = Inventory.for_checkout(
             self.repo.checkout.root / VENV,
             tracked=reads.tracked,
             details=PackageDetails.CONTENTS,
             reads=self.directories,
         )
-        inventory = (
-            raised(scanning > run)
-            if uses_python(reads.tracked)
-            else NOTHING_INSTALLED
-        )
-        return dependencies(reads.lock.sources, installed=inventory.packages)
+        found = yield from scanning >> _locked(reads=reads)
+        return found
 
-    def build_sources(
+    @do
+    def sourcing(
         self,
         reads: ConfigReads,
-    ) -> BuildSources:
+    ) -> Steps[BuildSources, InstallationError]:
         checkout = self.repo.checkout
         settings = FrozenList.of(
             path
             for name in filter(index_setting, reads.tracked)
             if isinstance(path := parse_path(name), RepoPath)
         )
-        reads.load(settings)
-        contents = checkout.contents(filter(indexed, reads.tracked))
+        yield from _tracked_loaded(settings, repo=self.repo, reads=reads)
+        contents = yield from checkout.reads.contents(
+            filter(indexed, reads.tracked)
+        )
+        wanted = yield from self.depending(reads)
         return BuildSources(
             commit=checkout.head_commit(),
             sources=FrozenOrderedDict.of(contents),
@@ -2771,8 +2809,112 @@ class _Indexes:
                 for path in settings
                 if (data := reads.data(path)) is not None
             ),
-            dependencies=FrozenList.of(self.dependencies(reads)),
+            dependencies=FrozenList.of(wanted),
         )
+
+    @do
+    def _dependencies_behind(
+        self,
+        tracked: OrderedMapping[RepoPath, FileDigest],
+        *,
+        selected: _PreparedIndex,
+    ) -> Steps[bool, InstallationError]:
+        state = selected.view.state
+        wanted = (
+            (yield from self.depending(selected.reads))
+            if selected.check is DependencyCheck.BEFORE_BUILD
+            else state.dependencies
+        )
+        found = yield from mounted_digested(state.dependencies)
+        mounted = FrozenOrderedDict.of_pairs(
+            (path, FileDigest(content=digest, mode=Mode.REGULAR))
+            for path, digest in found.items()
+        )
+        refused = dependency_refused(
+            wanted,
+            indexes=state.dependency_indexes(wanted),
+            files=FrozenOrderedDict.of(tracked) | mounted,
+        )
+        return refused is not None
+
+    @do
+    def _unbuilt_behind(
+        self,
+        selected: _PreparedIndex,
+    ) -> Steps[bool, InstallationError]:
+        previous = selected.view.state.failed_inputs
+        if previous is None:
+            if selected.check is DependencyCheck.BEFORE_BUILD:
+                yield from self.depending(selected.reads)
+            return False
+        taken = yield from self.sourcing(selected.reads)
+        return attempted_inputs(taken, plan=selected.plan) != previous
+
+    @do
+    def _behind(
+        self,
+        selected: _PreparedIndex,
+    ) -> Steps[bool, InstallationError]:
+        built = selected.view.state.built
+        if built is None:
+            unbuilt = yield from self._unbuilt_behind(selected)
+            return unbuilt
+        checkout = self.repo.checkout
+        match checkout.tree(mounted=()):
+            case InvalidPath():
+                return False
+            case tree:
+                status = yield from checkout.reads.status()
+                tracked = yield from checkout.reads.digests(tree, status=status)
+        behind = index_behind(built, files=tracked) is not None or (
+            yield from self._dependencies_behind(tracked, selected=selected)
+        )
+        return behind
+
+    @do
+    def needing(
+        self,
+        selected: _PreparedIndex,
+        *,
+        trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
+    ) -> Steps[bool, InstallationError]:
+        view, chosen = selected.view, selected.plan
+        if trigger is IndexTrigger.RETRY_FAILED:
+            return isinstance(view.state.last, FailedBuild)
+        built = view.state.built
+        empty = not chosen.commands and (built is None or bool(built.commands))
+        stale = empty or _index_stale(
+            self.repo.checkout, built=view.state.last, plan=chosen
+        )
+        needed = stale or (yield from self._behind(selected))
+        return needed
+
+
+@final
+@stateful
+class _Indexes:
+    repo: _Repository
+    directories: DirectoryReads | None = None
+    worker: PrepareGraph | None = None
+    claim_policy: ClaimPolicy = ClaimPolicy.REQUIRE_INDEX
+    recheck: Callable[[BuildSources], None] | None = None
+
+    @property
+    def needs(self) -> _IndexNeeds:
+        return _IndexNeeds(
+            repo=self.repo,
+            directories=self.directories,
+            policy=self.claim_policy,
+        )
+
+    def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
+        return raised(self.needs.depending(reads) > run)
+
+    def build_sources(
+        self,
+        reads: ConfigReads,
+    ) -> BuildSources:
+        return raised(self.needs.sourcing(reads) > run)
 
     def needed(
         self,
@@ -2780,30 +2922,10 @@ class _Indexes:
         *,
         trigger: IndexTrigger = IndexTrigger.AUTOMATIC,
     ) -> bool:
-        view, chosen = selected.view, selected.plan
-        if trigger is IndexTrigger.RETRY_FAILED:
-            return isinstance(view.state.last, FailedBuild)
-        built = view.state.built
-        empty = not chosen.commands and (built is None or bool(built.commands))
-        return (
-            empty
-            or _index_stale(
-                self.repo.checkout,
-                built=view.state.last,
-                plan=chosen,
-            )
-            or self.behind(selected)
-        )
+        return raised(self.needs.needing(selected, trigger=trigger) > run)
 
     def selection(self, check: DependencyCheck) -> _PreparedIndex:
-        reads = _Workspace(repo=self.repo).config_reads()
-        return _PreparedIndex(
-            reads=reads,
-            plan=_index_plan(self.repo.indexers, reads=reads),
-            view=self.repo.index.view(),
-            check=check,
-            policy=self.claim_policy,
-        )
+        return value(self.needs.selecting(check) > run)
 
     def _build(
         self,
@@ -2855,6 +2977,14 @@ class _Indexes:
             )
         if not self.needed(initial, trigger=trigger):
             return initial
+        return self._rebuilt(initial, policy=policy)
+
+    def _rebuilt(
+        self,
+        initial: _PreparedIndex,
+        *,
+        policy: IndexPolicy,
+    ) -> _PreparedIndex | EnvironmentFailed:
         report("Preparing the tracked worktree for compiler indexing")
         with self.repo.tree.indexing(policy=policy) as prepare:
             check_request()
@@ -3053,10 +3183,18 @@ class _Indexes:
         check: DependencyCheck,
         indexing: Callable[[], AbstractContextManager[None]],
     ) -> _KeyInputs:
-        workspace = _Workspace(repo=self.repo)
         with indexing():
-            initial = self.selection(check)
-            built = self.build_index(initial, policy=policy)
+            checked = value(self.needs.checking(check, policy=policy) > run)
+            initial = checked.selected
+            match checked.needed:
+                case InstallationError() as error:
+                    built = Err(error)
+                case True:
+                    built = catching(InstallationError)(self._rebuilt)(
+                        initial, policy=policy
+                    )
+                case _:
+                    built = Ok(checked.ready(policy))
         match _validated(built):
             case EnvironmentFailed() as failure:
                 return _KeyInputs(
@@ -3066,11 +3204,12 @@ class _Indexes:
                     check=check,
                 )
             case selected:
-                _ = workspace.refreshed(
-                    self.repo.checkout.status(),
+                refreshing = _refreshed_now(
+                    self.repo,
                     view=selected.view,
                     collection=selected.reads.collection,
                 )
+                _ = raised(refreshing > run)
                 return _KeyInputs(
                     reads=selected.reads,
                     plan=selected.plan,
@@ -3136,9 +3275,7 @@ class _Repository(ABC):
         )
 
     def refresh(self) -> Refresh:
-        return self._workspace.refreshed(
-            self.checkout.status(), view=self.index.view()
-        )
+        return raised(_refresh(self) > run)
 
     def claim(self, agent: Identity, *, request: ClaimRequest) -> ClaimResult:
         for _ in range(2):
