@@ -4,33 +4,39 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 from std.codec import Json, Tags, decode, encode
-from std.effect import do
-from std.files import File, optional, read, unlinked
+from std.effect import do, effect
+from std.files import (
+    File,
+    Held,
+    exclusive,
+    locked,
+    optional,
+    read,
+    unlinked,
+)
 from std.record import field, stateful
 from std.result import Ok
 from std.schema import Malformed
 lazy from std.effect import Effect, Steps
+lazy from std.result import Result
 
 from librarian.core.index_view import IndexActivity
 from librarian.shell.index_progress import track, tracked
-from librarian.shell.infrastructure.shared.files import (
-    free_claim,
-    released,
-    writer_busy,
-)
+from librarian.shell.infrastructure.shared.files import writer_busy
 lazy from librarian.shell.index_progress import StageUpdate
 
 ACTIVITY: Final = Json(IndexActivity, tags=Tags.OMITTED)
 
 
-@do
-def _stopped(
-    descriptor: int,
-    *,
-    previous: StageUpdate | None,
-) -> Steps[None, Never]:
+@effect
+async def _ended(*, previous: StageUpdate | None) -> Ok[None]:
     track(previous)
-    yield from released(descriptor)
+    return Ok(None)
+
+
+@effect
+async def _finished[T, E](work: Effect[T, E]) -> Ok[Result[T, E]]:
+    return Ok(await work)
 
 
 @stateful
@@ -62,13 +68,22 @@ class IndexMonitor:
                 pass
 
     @do
-    def recorded[T, E](self, work: Effect[T, E]) -> Steps[T, E]:
-        descriptor = yield from (free_claim(self.lock) | Ok(None))
-        if descriptor is None:
-            done = yield from work
-            return done
+    def _recording[T, E](
+        self,
+        work: Effect[T, E],
+    ) -> Steps[Result[T, E], Never]:
         yield from self.updating("Reading compiler inputs")
-        stopping = _stopped(descriptor, previous=tracked())
+        stopping = _ended(previous=tracked())
         track(self.updating)
-        done = yield from work.ensuring(stopping)
+        done = yield from _finished(work).ensuring(stopping)
+        return done
+
+    @do
+    def recorded[T, E](self, work: Effect[T, E]) -> Steps[T, E]:
+        recording = locked[self.lock >> exclusive()](self._recording(work))
+        match (yield from recording.merged()):
+            case Held() | OSError():
+                done = yield from work
+            case finished:
+                done = yield from finished
         return done

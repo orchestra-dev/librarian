@@ -72,7 +72,7 @@ class Ledger:
     current: Path
     receipt: Path
 
-    def _guarded[T, E](self, work: Effect[T, E]) -> Effect[T, E]:
+    def _guarded[T, E](self, work: Effect[T, E]) -> Effect[T, E | OSError]:
         lock = self.current.with_name(f"{self.current.name}.lock")
         return exclusively(lock, work)
 

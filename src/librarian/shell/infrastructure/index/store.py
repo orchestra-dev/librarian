@@ -166,13 +166,13 @@ from librarian.shell.infrastructure.index.views import (
 )
 from librarian.shell.infrastructure.shared.database import transaction
 from librarian.shell.infrastructure.shared.files import (
-    available,
+    contended,
+    occupying,
     cache_home,
     ensure_parents,
     read_optional,
     same_place,
     scratch,
-    waiting,
     when_free,
 )
 from librarian.shell.process_environment import EnvironmentVariables
@@ -492,8 +492,7 @@ class AnalysisStore:
 
 
 def busy(index: IndexFiles) -> bool:
-    with available(index.store.lock_path) as free:
-        return not free
+    return raised(contended(index.store.lock_path) > run)
 
 
 def started(index: IndexFiles, *, spawn: Callable[[], None]) -> bool:
@@ -710,7 +709,7 @@ class DependencyIndexes:
         )
         entry = self._entry(indexed)
         ensure_parents(entry)
-        with waiting(entry / LOCK):
+        with occupying(entry / LOCK):
             return (
                 indexed
                 if (

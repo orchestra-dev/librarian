@@ -2,7 +2,7 @@ import asyncio
 import os
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from enum import Enum, auto
-from fcntl import LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN, flock
+from fcntl import LOCK_EX, LOCK_NB, LOCK_UN, flock
 from functools import partial
 from os import (
     O_APPEND,
@@ -20,18 +20,23 @@ from os import (
 from pathlib import Path
 from shutil import rmtree
 from time import sleep
-from typing import Final, Never, final
+from typing import Final, final
 lazy from collections.abc import Callable, Generator
 
 from std import blocking, effect
 from std.collections import FrozenList
-from std.effect import do
+from std.effect import do, settled
 from std.files import (
+    Held,
     allocate_directory,
     ensured_directory,
+    exclusive,
     file_stat,
+    locked,
     read,
     resolved_path,
+    shared,
+    waiting,
 )
 from std.record import stateful
 from std.result import Err, Ok, catching, raised, value
@@ -403,69 +408,36 @@ def in_turn[T, E](
     return entered.ensuring(blocking.call(owner.close))
 
 
-def waiting(lock: Path) -> AbstractContextManager[int]:
+def occupying(lock: Path) -> AbstractContextManager[int]:
     return _locked(lock, mode=LOCK_EX)
 
 
-@do
-def _after[T, E](descriptor: int, work: Effect[T, E]) -> Steps[T, E]:
-    _ = yield from blocking.call(partial(flock, descriptor, LOCK_EX))
-    done = yield from work
-    return done
+def _still_held(busy: Held) -> Err[OSError]:
+    return Err(BlockingIOError(busy.path))
 
 
-@do
-def exclusively[T, E](lock: Path, work: Effect[T, E]) -> Steps[T, E]:
-    opening = partial(os.open, lock, O_WRONLY | O_APPEND | O_CREAT, 0o666)
-    descriptor = yield from blocking.call(opening)
-    closing = blocking.call(partial(close, descriptor))
-    done = yield from _after(descriptor, work).ensuring(closing)
-    return done
+def exclusively[T, E](
+    lock: Path,
+    work: Effect[T, E],
+) -> Effect[T, E | OSError]:
+    guard = locked[lock >> waiting(exclusive())]
+    return guard(work).on(Held) | _still_held
 
 
-def free_claim(lock: Path) -> Effect[int | None, OSError]:
-    flags = O_WRONLY | O_APPEND | O_CREAT
-    claim = _claimed(lock, mode=LOCK_EX | LOCK_NB, flags=flags)
-    return claim.on(BlockingIOError) | Ok(None)
-
-
-def released(descriptor: int) -> Effect[None]:
-    return blocking.call(partial(close, descriptor))
-
-
-@do
 def when_free[T, E](
     lock: Path,
     work: Effect[T, E],
-) -> Steps[T | None, E | OSError]:
-    descriptor = yield from free_claim(lock)
-    if descriptor is None:
-        return None
-    done = yield from work.ensuring(released(descriptor))
-    return done
+) -> Effect[T | None, E | OSError]:
+    return locked[lock >> exclusive()](work).on(Held) | Ok(None)
 
 
-def _idle(_taken: None) -> bool:
-    return False
+def contended(lock: Path) -> Effect[bool, OSError]:
+    looked = locked[lock >> shared()](settled(Ok(False)))
+    return looked.on(Held) | Ok(True)
 
 
-def _contended(descriptor: int) -> Effect[bool]:
-    probing = partial(flock, descriptor, LOCK_SH | LOCK_NB)
-    probe = blocking.call(probing, catching=OSError) >> _idle
-    return (probe.on(BlockingIOError) | Ok(True)) | Ok(False)
-
-
-@do
-def writer_busy(lock: Path) -> Steps[bool, Never]:
-    opening = partial(os.open, lock, O_RDONLY | O_NOFOLLOW)
-    descriptor = yield from (
-        blocking.call(opening, catching=OSError) | Ok(None)
-    )
-    if descriptor is None:
-        return False
-    closing = blocking.call(partial(close, descriptor))
-    busy = yield from _contended(descriptor).ensuring(closing)
-    return busy
+def writer_busy(lock: Path) -> Effect[bool]:
+    return contended(lock) | Ok(False)
 
 
 def writer_active(lock: Path) -> bool:
