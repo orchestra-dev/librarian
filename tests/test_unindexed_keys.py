@@ -178,7 +178,8 @@ def test_units_keyed_together_match_each_unit_keyed_alone(
     )
     together = unit_keys(units, snapshot=snapshot)
     alone = FrozenOrderedDict.of_pairs(
-        (unit, unit_keys((unit,), snapshot=snapshot)[unit]) for unit in units
+        (unit, unit_keys((unit,), snapshot=snapshot).get(unit))
+        for unit in units
     )
     assert Unindexed(path=repo_path(CALLER)) in together.values()
     assert together == alone
