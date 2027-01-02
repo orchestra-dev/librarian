@@ -243,8 +243,8 @@ class FakeTree:
         _ = arguments, profile
         return self.failed
 
-    def provenance(self) -> FrozenList[Installed]:
-        return self.tested
+    def provenance(self) -> Effect[FrozenList[Installed]]:
+        return settled(Ok(self.tested))
 
     def interpreter(self) -> Interpreter | None:
         return self.resolved

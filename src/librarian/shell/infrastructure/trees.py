@@ -741,8 +741,8 @@ class _Projection:
         lock: ProjectLock,
     ) -> bool:
         venv = self.owner.venv
-        current = catching(InstallationError)(Inventory.at)
-        match found := current(venv, details=PackageDetails.CONTENTS):
+        scanning = Inventory.at(venv, details=PackageDetails.CONTENTS)
+        match found := scanning > run:
             case Err():
                 return False
             case _:
@@ -763,6 +763,10 @@ class _Projection:
             )
             == expected
         )
+
+
+def _packages(inventory: Inventory) -> OrderedSequence[Installed]:
+    return inventory.packages
 
 
 @final
@@ -794,8 +798,11 @@ class TrackedTree:
             else self.path / "venv"
         )
 
-    def provenance(self) -> FrozenList[Installed]:
-        return Inventory.at(self.venv, details=PackageDetails.METADATA).packages
+    def provenance(
+        self,
+    ) -> Effect[OrderedSequence[Installed], InstallationError]:
+        scanning = Inventory.at(self.venv, details=PackageDetails.METADATA)
+        return scanning >> _packages
 
     def interpreter(self) -> Interpreter | None:
         python = self.venv / "bin" / "python"

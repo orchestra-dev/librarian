@@ -334,23 +334,28 @@ async def view_entries(path: Path) -> OrderedMapping[str, FileKind]:
 
 
 @effect.catching(OSError)
-async def in_directory[T](
+async def in_directory[T, E = Never](
     path: Path,
     *,
-    read: Callable[[OpenDirectory], T],
+    read: Callable[[OpenDirectory], Result[T, E] | T],
     reads: DirectoryReads | None = None,
-) -> T:
+) -> Result[T, E | OSError]:
     descriptor = os.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
     try:
         initial = fstat(descriptor)
         opened = _directory(path, descriptor=descriptor, reads=reads)
         capture = partial(read, opened)
-        reading: Effect[T, OSError] = blocking.call(capture, catching=OSError)
-        result = raised(await reading)
-        current = raised(FILE_LSTAT(path))
-        if file_stamp(initial) != file_stamp(current):
-            raise OSError(path)
-        return result
+        reading: Effect[T, E | OSError] = blocking.call(
+            capture, catching=OSError
+        )
+        match await reading:
+            case Ok() as found:
+                current = raised(FILE_LSTAT(path))
+                if file_stamp(initial) != file_stamp(current):
+                    raise OSError(path)
+                return found
+            case failed:
+                return failed
     finally:
         close(descriptor)
 

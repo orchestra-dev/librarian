@@ -13,7 +13,7 @@ from pathlib import Path, PurePath
 from typing import Final, Never, Protocol, final, override
 lazy from collections.abc import Callable, Generator, Iterable, Iterator
 
-from std import blocking, stream
+from std import stream
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.consumers import related
 from std.effect import do, settled
@@ -220,6 +220,7 @@ from librarian.shell.infrastructure.inventory import read_inventory
 from librarian.shell.infrastructure.notes.store import RecordingNotes
 from librarian.shell.infrastructure.trees import SYNC_COMMAND, tree_under
 from librarian.shell.installations import (
+    NOTHING_INSTALLED,
     InstallationError,
     Inventory,
     PackageDetails,
@@ -696,7 +697,9 @@ class Tree(Protocol):
         profile: ProcessProfile,
     ) -> PytestResult | Unrunnable: ...
 
-    def provenance(self) -> FrozenList[Installed]: ...
+    def provenance(
+        self,
+    ) -> Effect[OrderedSequence[Installed], InstallationError]: ...
 
     def interpreter(self) -> Interpreter | None: ...
 
@@ -1409,15 +1412,28 @@ class _CheckoutInputs:
         self.repo = repo
         self.tracked = tracked
         self.directories = directories
+        self._inventory: Inventory | None = None
 
-    @cached_property
-    def inventory(self) -> Inventory:
-        return Inventory.for_checkout(
+    @do
+    def scanning(self) -> Steps[Inventory, InstallationError]:
+        if self._inventory is not None:
+            return self._inventory
+        found = yield from Inventory.for_checkout(
             self.repo.checkout.root / VENV,
             tracked=self.tracked,
             details=PackageDetails.PROVIDERS,
             reads=self.directories,
         )
+        self._inventory = found
+        return found
+
+    @property
+    def inventory(self) -> Inventory:
+        if self._inventory is not None:
+            return self._inventory
+        if not uses_python(self.tracked):
+            return NOTHING_INSTALLED
+        return raised(self.scanning() > run)
 
     def pins(
         self,
@@ -1448,7 +1464,9 @@ class _CheckoutInputs:
         if issue := self.unready(snapshot, reads=reads, index=index):
             return issue
         tested = (
-            self.repo.tree.provenance() if LOCKFILE in snapshot.files else ()
+            raised(self.repo.tree.provenance() > run)
+            if LOCKFILE in snapshot.files
+            else ()
         )
         return self.unlocked(snapshot, reads=reads, tested=tested)
 
@@ -1483,9 +1501,6 @@ class _CheckoutInputs:
         return lock.refused(self.inventory.packages) or (
             lock.refused(found) if found else None
         )
-
-    def scanned(self) -> Inventory:
-        return self.inventory
 
     @catching(InstallationError)
     def projected(
@@ -1822,10 +1837,7 @@ class _Keying:
         self.tracked: Final = snapshots.tracked
 
     def _scanned(self) -> Effect[Inventory | None]:
-        scanning = blocking.call(
-            self.inputs.scanned, catching=InstallationError
-        )
-        return scanning | Ok(None)
+        return self.inputs.scanning() | Ok(None)
 
     @do
     def _digests(
@@ -1987,10 +1999,7 @@ class _Keying:
     ) -> Effect[OrderedSequence[Installed] | None]:
         if LOCKFILE not in snapshot.files:
             return settled(NOTHING_TESTED)
-        reading = blocking.call(
-            self.repo.tree.provenance, catching=InstallationError
-        )
-        return reading | Ok(None)
+        return self.repo.tree.provenance() | Ok(None)
 
     @do
     def _resyncing(
@@ -2624,11 +2633,16 @@ class _Indexes:
         )
 
     def dependencies(self, reads: ConfigReads) -> OrderedSequence[Dependency]:
-        inventory = Inventory.for_checkout(
+        scanning = Inventory.for_checkout(
             self.repo.checkout.root / VENV,
             tracked=reads.tracked,
             details=PackageDetails.CONTENTS,
             reads=self.directories,
+        )
+        inventory = (
+            raised(scanning > run)
+            if uses_python(reads.tracked)
+            else NOTHING_INSTALLED
         )
         return dependencies(reads.lock.sources, installed=inventory.packages)
 
