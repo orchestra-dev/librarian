@@ -5,6 +5,8 @@ import pytest
 from pygit2 import Repository
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import amend, to
+from std.result import value
+from std.runtime import run
 
 from librarian.core.hermetic import (
     EnvironmentFailed,
@@ -245,7 +247,7 @@ def test_a_tree_without_an_environment_resolves_no_interpreter(
     tree = tracked_trees.tree(
         tracked_trees.repo(tmp_path), starts=tracked_trees.starting(log)
     )
-    assert tree.interpreter() is None
+    assert value(tree.interpreter() > run) is None
     assert not log.calls
 
 
@@ -261,7 +263,7 @@ def test_the_interpreter_is_the_one_the_trees_environment_resolves(
     python = tree.venv / "bin/python"
     python.parent.mkdir(parents=True)
     python.touch()
-    assert tree.interpreter() == interpreter_of(printed)
+    assert value(tree.interpreter() > run) == interpreter_of(printed)
     assert log.calls == FrozenList(
         call(
             "start",

@@ -35,6 +35,7 @@ from std.files import (
     read,
     resolved_path,
     shared,
+    unlinked,
     waiting,
 )
 from std.record import stateful
@@ -157,6 +158,17 @@ async def removed_tree(path: Path, *, mode: Removal) -> Ok[None]:
     remove = partial(rmtree, ignore_errors=mode is Removal.BEST_EFFORT)
     _ = await (path >> blocking.step(remove))
     return Ok(None)
+
+
+@do
+def discarded(path: Path) -> Steps[None, OSError]:
+    match (yield from (path >> unlinked).merged()):
+        case FileNotFoundError():
+            pass
+        case OSError() as error:
+            yield from Err(error)
+        case _:
+            pass
 
 
 def remove_tree(path: Path, *, mode: Removal) -> None:

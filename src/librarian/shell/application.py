@@ -730,7 +730,7 @@ class Tree(Protocol):
         self,
     ) -> Effect[OrderedSequence[Installed], InstallationError]: ...
 
-    def interpreter(self) -> Interpreter | None: ...
+    def interpreter(self) -> Effect[Interpreter | None]: ...
 
 
 @record
@@ -1368,7 +1368,7 @@ class _CheckoutInputs:
             key_format=KEY_FORMAT,
             librarian=VERSION,
             python=python_pin(reads.data(PYTHON_VERSION)),
-            interpreter=self.repo.tree.interpreter()
+            interpreter=value(self.repo.tree.interpreter() > run)
             if LOCKFILE in digests and interpreter is InterpreterEvidence.PROBE
             else None,
             indexers=built.indexers if built is not None else FrozenList(),

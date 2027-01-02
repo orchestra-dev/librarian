@@ -251,8 +251,8 @@ class FakeTree:
     def provenance(self) -> Effect[FrozenList[Installed]]:
         return settled(Ok(self.tested))
 
-    def interpreter(self) -> Interpreter | None:
-        return self.resolved
+    def interpreter(self) -> Effect[Interpreter | None]:
+        return settled(Ok(self.resolved))
 
 
 @stateful
