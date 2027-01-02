@@ -71,9 +71,12 @@ def _traversal(order: SymbolOrder, *, links: Links) -> Trace:
     def reached(bit: int) -> int:
         return _mask(following(bit))
 
+    def joined(mask: int, bit: int) -> int:
+        return mask | reached(bit)
+
     def advance(layer: tuple[int, int], _: None) -> tuple[int, int]:
         seen, pending = layer
-        linked = reduce(int.__or__, map(reached, _bits(pending)), 0)
+        linked = reduce(joined, _bits(pending), 0)
         return seen | linked, linked & ~seen
 
     @cache
