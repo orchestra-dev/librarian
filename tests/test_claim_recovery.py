@@ -1,13 +1,19 @@
+from asyncio import TaskGroup
+from contextvars import copy_context
 from pathlib import Path, PurePosixPath
 from typing import Final
+lazy from asyncio import Task
 
 import pytest
+from anyio import from_thread
+from std import blocking
 from std.collections import (
     FrozenList,
     FrozenOrderedDict,
 )
+from std.effect import effect
 from std.record import amend, to
-from std.result import raised
+from std.result import Ok, raised, value
 from std.runtime import run
 
 from librarian.core.agents import AgentName
@@ -29,6 +35,8 @@ from librarian.shell.application import (
     ClaimPolicy,
     Librarian,
 )
+from librarian.shell.index_progress import IndexProgress, observing
+from librarian.shell.index_worker import ClaimWorker, GraphPreparation
 from librarian.shell.interfaces.rebuild.command import main
 from tests import program, settings_inputs
 from tests.billing_workspace import (
@@ -50,6 +58,8 @@ from tests.support import (
     symbol,
     write_file,
 )
+lazy from librarian.core.claims import ClaimResult
+lazy from librarian.shell.index_worker import Preparation, PreparationReader
 
 INDEX: Final = FrozenList("index")
 
@@ -355,6 +365,51 @@ def test_a_failed_claim_retries_with_the_requesting_workers_inputs(
     server = amend(initial, to(Librarian, claim_worker=recover))
     assert isinstance(server.retry_index(), IndexPlan)
     assert claim(server, "a", Aspect.BODY, TARGET).ok
+
+
+@effect
+async def _hosted(server: Librarian, stages: CallLog) -> Ok[ClaimResult]:
+    @blocking.step
+    def prepared(reader: PreparationReader) -> PreparedGraph:
+        answer = _prepared(server.checkout.root)
+        assert reader.progress is not None
+        from_thread.run_sync(reader.progress, "Publishing")
+        return answer
+
+    async def launch(
+        request: Analysis,
+        reader: PreparationReader,
+    ) -> Preparation:
+        assert request.root == server.checkout.root
+        return value(await (reader >> prepared))
+
+    def send(stage: str) -> None:
+        from_thread.run_sync(stages.add, stage)
+
+    progress = IndexProgress(send=send, check=from_thread.check_cancelled)
+    session = copy_context()
+
+    async with TaskGroup() as group:
+
+        def schedule(job: GraphPreparation) -> Task[None]:
+            return group.create_task(job.execute(), context=session.copy())
+
+        worker = ClaimWorker(launch=launch, schedule=schedule)
+        hosted = amend(server, to(Librarian, claim_worker=worker))
+
+        def asked() -> ClaimResult:
+            with observing(progress):
+                return claim(hosted, "a", Aspect.BODY, TARGET)
+
+        answer = value(await blocking.call(asked))
+    return Ok(answer)
+
+
+def test_a_claim_waits_for_the_index_its_host_prepares(tmp_path: Path) -> None:
+    stages = CallLog()
+    result = value(_hosted(_checkout(tmp_path), stages) > run)
+    assert result.ok
+    assert call("Publishing") in stages.calls
 
 
 def test_a_recovered_index_ends_source_only_claims(repo: Path) -> None:
