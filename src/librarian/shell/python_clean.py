@@ -74,14 +74,12 @@ class ModuleOverlay(Protocol):
     def __call__(name: str, /, *, read: ReadModule) -> ModuleLookup | None: ...
 
 
-@final
 @stateful
 class PythonFeatureQuery:
     key: str
     evaluate: Callable[[ReadModule], OrderedSet[str]]
 
 
-@final
 @stateful
 class PythonScanPolicy:
     key: str
@@ -95,7 +93,6 @@ class PythonScanPolicy:
         ))
 
 
-@final
 @record
 class PythonCleanDecision:
     reason: str
@@ -197,7 +194,6 @@ def _interpreter_libraries() -> Iterator[Path]:
     return iter(raised(_libraries() > run))
 
 
-@final
 @record
 class ParserEnvironment:
     settings: str

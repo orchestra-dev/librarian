@@ -168,7 +168,6 @@ def closed(seeds: Selection, *, reach: Reach) -> int:
     return reach.closed(seeds)
 
 
-@final
 @record
 class _Link:
     trigger: int

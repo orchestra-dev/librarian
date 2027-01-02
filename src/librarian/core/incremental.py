@@ -1,6 +1,6 @@
 from itertools import accumulate, chain, pairwise
 from pathlib import PurePosixPath
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterator
 
 from std.codec import Json, Tags
@@ -75,7 +75,6 @@ PYTHON_COMMANDS: Final = FrozenOrderedSet.of(
 )
 
 
-@final
 @record
 class AnalysisIdentity:
     context: IndexContext
@@ -88,7 +87,6 @@ class AnalysisIdentity:
         )
 
 
-@final
 @record
 class AnalysisEnvironment:
     location: str
@@ -266,7 +264,6 @@ def _sources(
     )
 
 
-@final
 @record
 class IndexProducts:
     decoded: FrozenList[DecodedDocument]
@@ -421,7 +418,6 @@ def _retained(
             return FrozenOrderedDict()
 
 
-@final
 @record
 class _Source:
     snapshot: IndexFile
@@ -447,7 +443,6 @@ class _Source:
         )
 
 
-@final
 @record
 class SourceSnapshots:
     files: FrozenOrderedDict[RepoPath, IndexFile]
@@ -476,7 +471,6 @@ class SourceSnapshots:
         )
 
 
-@final
 @record
 class IndexPublication:
     data: bytes
@@ -485,7 +479,6 @@ class IndexPublication:
     working: ParsedFiles
 
 
-@final
 @record
 class IndexChange:
     files: FrozenList[ScipPath]
@@ -526,7 +519,6 @@ class IndexChange:
         )
 
 
-@final
 @record
 class PythonPatch:
     plan: IndexPlan
@@ -567,7 +559,6 @@ class PythonPatch:
         )
 
 
-@final
 @record
 class CommandRefresh:
     plan: IndexPlan
@@ -730,7 +721,6 @@ def proposed(
     )
 
 
-@final
 @record
 class _Previous:
     basis: IndexRevision
@@ -889,7 +879,6 @@ def _python_change(
     )
 
 
-@final
 @record
 class _Parts:
     fields: FrozenList[IndexField]
@@ -959,7 +948,6 @@ def _validated(
     return None
 
 
-@final
 @record
 class PatchedIndex:
     data: bytes

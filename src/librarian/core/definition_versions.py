@@ -1,6 +1,5 @@
 from json import dumps
 from operator import attrgetter
-from typing import final
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -21,7 +20,6 @@ lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol, SymbolId
 
 
-@final
 @record
 class Definition:
     version: Digest

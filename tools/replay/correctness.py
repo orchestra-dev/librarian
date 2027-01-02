@@ -3,7 +3,7 @@ from pathlib import Path
 from shutil import copytree, ignore_patterns
 from sys import executable, stdout
 from time import monotonic
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 import std.files
@@ -91,14 +91,12 @@ UNSTABLE: Final = """\n\ndef test_unstable() -> None:
 """
 
 
-@final
 @record
 class Edit:
     path: Path
     text: str | None
 
 
-@final
 @record
 class Revision:
     name: str

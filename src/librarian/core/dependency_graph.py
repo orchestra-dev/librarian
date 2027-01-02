@@ -1,7 +1,7 @@
 from enum import StrEnum, auto
 from functools import cache, partial
 from itertools import accumulate, chain, repeat, takewhile
-from typing import Final, assert_never, final, override
+from typing import Final, assert_never, override
 lazy from collections.abc import Iterable, Iterator
 
 from std.collections import (
@@ -84,7 +84,6 @@ class Direction(StrEnum):
     CONSUMERS = auto()
 
 
-@final
 @record
 class KeyInput:
     request: Read | Lookup
@@ -95,14 +94,12 @@ class KeyInput:
         return hash(self.digest)
 
 
-@final
 @record
 class Execution:
     commit: Commit
     case: str | None
 
 
-@final
 @record
 class Unresolved:
     reason: Unkeyable
@@ -113,14 +110,12 @@ type Node = (
 )
 
 
-@final
 @record
 class AspectLink:
     kind: DependencyKind
     aspect: Aspect
 
 
-@final
 @record
 class LookupLink:
     presence: Presence
@@ -139,7 +134,6 @@ def _lookup(*, presence: Presence) -> LookupLink:
 type Relationship = DependencyKind | AspectLink | LookupLink
 
 
-@final
 @record
 class Dependency:
     consumer: Node
@@ -169,7 +163,6 @@ class Dependency:
                 return None
 
 
-@final
 @record
 class Annotations:
     outcomes: FrozenOrderedDict[Key, Noted] = FrozenOrderedDict()
@@ -180,7 +173,6 @@ class Annotations:
 NO_ANNOTATIONS: Final = Annotations()
 
 
-@final
 @record
 class DependencyGraph:
     context: Pins
@@ -222,7 +214,6 @@ class DependencyGraph:
         )
 
 
-@final
 @record
 class _Walk:
     seen: FrozenOrderedSet[Node]

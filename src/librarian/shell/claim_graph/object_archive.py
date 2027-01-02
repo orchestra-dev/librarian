@@ -1,7 +1,7 @@
 from compression.zstd import ZstdError, ZstdFile
 from io import BytesIO
 from stat import S_ISREG
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 
@@ -24,7 +24,6 @@ from librarian.shell.index_wire import ENVELOPE
 from librarian.shell.runtime import run
 
 
-@final
 @record
 class _Directory:
     identity: Digest
@@ -54,7 +53,6 @@ class _Directory:
 _DIRECTORY: Final = Json(_Directory, tags=Tags.OMITTED)
 
 
-@final
 @record
 class ObjectArchive:
     path: Path

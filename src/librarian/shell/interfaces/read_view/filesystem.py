@@ -26,7 +26,6 @@ DIRECTORY: Final = FrozenOrderedDict.of({
 })
 
 
-@final
 @record
 class _Listing:
     names: FrozenList[str]

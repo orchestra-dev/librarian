@@ -3,7 +3,7 @@ from itertools import zip_longest
 from math import isfinite
 from pathlib import Path, PurePosixPath
 from string import hexdigits
-from typing import Final, Literal, assert_never, final
+from typing import Final, Literal, assert_never
 
 import std.files
 from std.codec import Json, Tags
@@ -24,14 +24,12 @@ from librarian.shell.runtime import run
 from tools.measure.paired_results import Diagnostic, diagnostic_order
 
 
-@final
 @record
 class File:
     path: PurePosixPath
     sha256: str
 
 
-@final
 @record
 class Begin:
     record: Literal["begin"]
@@ -41,14 +39,12 @@ class Begin:
     inventory: FrozenList[File]
 
 
-@final
 @record
 class Dependency:
     key: str
     answer: str
 
 
-@final
 @record
 class Proof:
     context_sha256: str
@@ -67,7 +63,6 @@ class Proof:
         )
 
 
-@final
 @record
 class Visit:
     record: Literal["visit"]
@@ -78,7 +73,6 @@ class Visit:
     parse: Literal["parsed", "unparsed"]
 
 
-@final
 @record
 class Reuse:
     record: Literal["reuse"]
@@ -88,14 +82,12 @@ class Reuse:
     proof: Proof | None
 
 
-@final
 @record
 class End:
     record: Literal["end"]
     validation_seconds: float
 
 
-@final
 @record
 class Observation:
     begin: Begin

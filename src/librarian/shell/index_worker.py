@@ -64,7 +64,6 @@ def _interrupted(line: Result[str, StreamFailure]) -> IndexFailure:
             return INCOMPLETE
 
 
-@final
 @stateful
 class PreparationReader:
     progress: Callable[[str | None], None] | None = None
@@ -117,7 +116,6 @@ def _awaited(messages: Queue[Reply]) -> Reply:
     return from_thread.run(messages.get)
 
 
-@final
 @stateful
 class _Reply:
     messages: Queue[Reply] = field(default_factory=Queue)
@@ -151,7 +149,6 @@ class _Reply:
                     return answer
 
 
-@final
 @stateful
 class GraphPreparation:
     launch: Launch

@@ -1,5 +1,5 @@
 from enum import Enum, auto
-from typing import Final, assert_never, final
+from typing import Final, assert_never
 lazy from collections.abc import Iterable
 
 from std.collections import (
@@ -35,13 +35,11 @@ lazy from librarian.core.units import UnknownTest
 CONSTRUCTOR: Final = Name("__init__")
 
 
-@final
 @record
 class ModuleStart:
     path: RepoPath
 
 
-@final
 @record
 class CodeStart:
     path: RepoPath
@@ -51,7 +49,6 @@ class CodeStart:
 type Start = ModuleStart | CodeStart
 
 
-@final
 @record
 class CaseRecording:
     test: SymbolId
@@ -61,7 +58,6 @@ class CaseRecording:
     opened: FrozenOrderedSet[RepoPath]
 
 
-@final
 @record
 class ModuleRecording:
     path: RepoPath
@@ -70,7 +66,6 @@ class ModuleRecording:
     opened: FrozenOrderedSet[RepoPath]
 
 
-@final
 @record
 class Recording:
     test: RepoPath
@@ -80,14 +75,12 @@ class Recording:
     cases: FrozenList[CaseRecording]
 
 
-@final
 @record
 class ModuleName:
     path: RepoPath
     body: Digest
 
 
-@final
 @record
 class CaseName:
     test: SymbolId
@@ -139,14 +132,12 @@ def _toplevel(path: RepoPath) -> SymbolId:
     return SymbolId(path=path, qualname=TOPLEVEL)
 
 
-@final
 @record
 class UnparsableTest:
     path: RepoPath
     test: str
 
 
-@final
 @record
 class UnknownModule:
     path: RepoPath
@@ -213,7 +204,6 @@ def declared(symbols: Iterable[Symbol]) -> Declared:
     )
 
 
-@final
 @record
 class Started:
     enclosing: FrozenOrderedDict[CodeStart, SymbolId]

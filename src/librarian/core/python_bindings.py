@@ -45,7 +45,7 @@ from ast import (
 from enum import Enum, auto
 from functools import cache
 from itertools import chain
-from typing import NewType, final, override
+from typing import NewType, override
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import PurePath
 
@@ -84,19 +84,16 @@ def site(node: expr) -> Site:
     return point(node), (node.end_lineno, node.end_col_offset)
 
 
-@final
 @record
 class EnumMembers:
     names: FrozenOrderedSet[str]
 
 
-@final
 @record
 class NoEnum:
     pass
 
 
-@final
 @record
 class SymbolFact:
     kind: SymbolKind
@@ -120,7 +117,6 @@ def _source_index() -> Callable[[ModuleSource], ModuleBindings]:
     return cache(_indexed)
 
 
-@final
 @stateful
 class ModuleSource:
     module: ModuleName
@@ -144,14 +140,12 @@ class LookupFailure(Enum):
     UNCONTROLLED = auto()
 
 
-@final
 @record
 class Provider:
     path: PurePath
     digest: Digest
 
 
-@final
 @record
 class ModuleSearch:
     roots: FrozenList[PurePath] = FrozenList()
@@ -159,14 +153,12 @@ class ModuleSearch:
     providers: FrozenList[Provider] = FrozenList()
 
 
-@final
 @stateful
 class FoundModule:
     source: ModuleSource
     search: ModuleSearch
 
 
-@final
 @record
 class MissingModule:
     search: ModuleSearch
@@ -176,7 +168,6 @@ class MissingModule:
         return None
 
 
-@final
 @stateful
 class UnknownModule:
     search: ModuleSearch
@@ -188,7 +179,6 @@ class UnknownModule:
 type ModuleLookup = FoundModule | MissingModule | UnknownModule
 
 
-@final
 @record
 class ModuleEvidence:
     search: ModuleSearch
@@ -205,7 +195,6 @@ class ModuleEvidence:
         return "Python import absent"
 
 
-@final
 @stateful
 class Frame:
     owner: AST
@@ -232,14 +221,12 @@ class Frame:
         )
 
 
-@final
 @record
 class Imported:
     module: ModuleName
     name: str = ""
 
 
-@final
 @stateful
 class Assignment:
     end: Point
@@ -247,7 +234,6 @@ class Assignment:
     annotation: expr | None
 
 
-@final
 @stateful
 class Defined:
     fact: SymbolFact
@@ -259,7 +245,6 @@ class Defined:
 type Binding = Defined | Imported
 
 
-@final
 @stateful
 class Declaration:
     frame: Frame
@@ -268,21 +253,18 @@ class Declaration:
     binding: Binding
 
 
-@final
 @stateful
 class Use:
     frame: Frame
     node: Name | Attribute
 
 
-@final
 @stateful
 class ClassBody:
     frame: Frame
     node: ClassDef
 
 
-@final
 @stateful
 class Directive:
     frame: Frame
@@ -352,7 +334,6 @@ def _import(node: Import, *, frame: Frame) -> Iterator[Entry]:
         )
 
 
-@final
 @stateful
 class _Statements:
     owner: _Collect
@@ -454,7 +435,6 @@ class _Statements:
                 yield from self.owner.children(node, frame=frame)
 
 
-@final
 @stateful
 class _Collect:
     source: ModuleSource
@@ -668,7 +648,6 @@ def _exports(entries: Iterable[Declaration]) -> OrderedSet[str] | None:
     return None
 
 
-@final
 @stateful
 class ModuleBindings:
     source: ModuleSource
@@ -754,7 +733,6 @@ def _indexed(source: ModuleSource) -> ModuleBindings:
     )
 
 
-@final
 @record
 class ModuleImports:
     modules: FrozenOrderedSet[ModuleName]

@@ -1,6 +1,6 @@
 from hashlib import sha256
 from pathlib import Path
-from typing import Final, final
+from typing import Final
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
@@ -29,7 +29,6 @@ REPATCHED: Final = f"{SCIP_PYTHON_TAG}-{OTHER_PATCH}"
 BUMPED: Final = amend(SCIP_PYTHON, to(IndexerPin, version=REPATCHED))
 
 
-@final
 @record
 class CountingInstaller:
     journal: Path
@@ -48,7 +47,6 @@ class CountingInstaller:
         return FrozenList.of(self.journal.read_text(encoding="utf-8").split())
 
 
-@final
 @record
 class Interrupted:
     def __call__(self, spec: IndexerPin, into: Path) -> None:
@@ -56,7 +54,6 @@ class Interrupted:
         raise KeyboardInterrupt(spec)
 
 
-@final
 @record
 class Recorder:
     journal: Path

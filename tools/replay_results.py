@@ -26,7 +26,6 @@ class Outcome(StrEnum):
     XPASSED = auto()
 
 
-@final
 @record
 class CaseResult:
     node: str
@@ -56,7 +55,6 @@ class CaseResult:
                 return failure
 
 
-@final
 @record
 class Suite:
     cases: FrozenList[CaseResult]

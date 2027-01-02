@@ -1,7 +1,7 @@
 from os import environ
 from pathlib import Path
 from sys import prefix
-from typing import Final, final
+from typing import Final
 
 import pytest
 from pygit2 import (
@@ -188,7 +188,6 @@ def _ensure_python_indexer() -> None:
         _ = SharedInstalls(path=cache).tool(SCIP_PYTHON)
 
 
-@final
 @record
 class Checkout:
     clone: Path

@@ -69,7 +69,6 @@ PLUGINS: Final = "pytest_plugins"
 DECORATED: Final = "decorated_definition"
 
 
-@final
 @record
 class Fixture:
     id: SymbolId
@@ -85,7 +84,6 @@ class RequestKind(StrEnum):
     HOOK = auto()
 
 
-@final
 @record
 class FixtureRequest:
     requester: SymbolId
@@ -93,7 +91,6 @@ class FixtureRequest:
     kind: RequestKind = RequestKind.LOOKUP
 
 
-@final
 @record
 class FixtureSites:
     fixtures: FrozenList[Fixture]
@@ -120,7 +117,6 @@ class FixtureUse(Enum):
     AUTOMATIC = auto()
 
 
-@final
 @record
 class Declared:
     fixture: Fixture
@@ -309,7 +305,6 @@ def _strings(value: Node) -> Iterator[str]:
             yield found
 
 
-@final
 @record
 class CollectIgnore:
     paths: FrozenList[RepoPath]
@@ -566,7 +561,6 @@ def _use(source: SymbolId, target: SymbolId) -> Edge:
     )
 
 
-@final
 @record
 class _Scopes:
     parents: FrozenOrderedDict[SymbolId, FrozenOrderedSet[SymbolId]]

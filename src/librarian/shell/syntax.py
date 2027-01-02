@@ -1,7 +1,7 @@
 from functools import cache, lru_cache
 from pathlib import Path
 from sys import implementation, modules, version
-from typing import Final, Never, final
+from typing import Final, Never
 lazy from collections.abc import Callable, Iterator
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -119,7 +119,6 @@ def _fingerprint(sources: ParserFiles, *, read: ReadParser) -> Digest:
     return chunks_digest(_inputs(data))
 
 
-@final
 @record
 class ParserIdentity:
     paths: FrozenList[Path]
@@ -167,7 +166,6 @@ def parser_digest() -> Digest | None:
     return implementation_digest(MODULES)
 
 
-@final
 @record
 class _Remembered:
     sources: ParserFiles

@@ -2,7 +2,7 @@ from importlib.metadata import version
 from os import environ
 from pathlib import Path
 from sys import stderr
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Iterator
 
 import pytest
@@ -38,7 +38,6 @@ INVALID_NAME: Final = f"{NAME_OPTION} expects an identifier"
 NOT_COLLECTING: Final = "Librarian inventory requires --collect-only"
 
 
-@final
 @stateful
 class Started:
     librarian: Librarian
