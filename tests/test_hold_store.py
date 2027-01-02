@@ -12,7 +12,10 @@ from std.collections import (
     FrozenOrderedSet,
     OrderedSequence,
 )
-from std.result import raised
+from std.effect import settled
+from std.result import Ok, raised
+from std.runtime import run
+lazy from std.effect import Effect
 
 from librarian.core.agents import AgentName, Named, SessionId, Subagent, name_of
 from librarian.core.claims import (
@@ -95,17 +98,19 @@ def _claim(
     who = Named(name=AgentName(agent)) if isinstance(agent, str) else agent
     name = name_of(who)
 
-    def plan(live: OrderedSequence[Held], cap: int) -> ClaimPlan:
-        return plan_claim(
+    def plan(live: OrderedSequence[Held], cap: int) -> Effect[ClaimPlan]:
+        planned = plan_claim(
             name, terms=terms, snapshot=SNAPSHOT, live=live, cap=cap
         )
+        return settled(Ok(planned))
 
-    return store.claim(
+    claiming = store.claiming(
         who,
         plan=plan,
         base=None,
         worktree=WorktreeRoot("repo"),
     )
+    return raised(claiming > run)
 
 
 def _owners(store: HoldStore, symbol_id: SymbolId) -> OrderedSequence[Held]:
