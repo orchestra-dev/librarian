@@ -16,7 +16,7 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.symbols import Position, SymbolId
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, updating
 from tests.recorded import stored
 from tests.scip_fixtures import (
     CALLER,
@@ -74,7 +74,7 @@ def named_graph(
 def indexed_graph(tmp_path: Path) -> GraphStore:
     graph = GraphStore.open(tmp_path / "graph.db")
     new_contents = partial(contents, billing_index(), ORIGINAL)
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         assert writer.load_index("fixture", contents=new_contents)
     _ = stored(graph, encoded(ORIGINAL))
     return graph

@@ -203,7 +203,7 @@ from librarian.shell.environment import (
 )
 from librarian.shell.index_progress import check_request, report
 from librarian.shell.infrastructure.checkout import Checkout
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, parser_changed
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index.commands import (
     Indexer,
@@ -238,6 +238,7 @@ from librarian.shell.manifests import (
 from librarian.shell.measuring import source_counts
 from librarian.shell.results import Results, outcomes_at
 from librarian.shell.runtime import run
+from librarian.shell.syntax import parser_digested
 from librarian.shell.tracked_files import attempted_inputs, mounted_digests
 from librarian.shell.version import VERSION
 lazy from librarian.core import resync
@@ -299,7 +300,6 @@ lazy from librarian.core.sync import (
     FileStat,
     ParsedFiles,
     ReadChanges,
-    ReadFile,
     SyncReport,
     WorktreeStatus,
 )
@@ -420,6 +420,11 @@ class WorktreeReads(Protocol):
         status: WorktreeStatus,
     ) -> Effect[OrderedMapping[RepoPath, FileDigest]]: ...
 
+    def stats(
+        self,
+        path_names: Iterable[str],
+    ) -> Effect[OrderedMapping[str, FileStat]]: ...
+
 
 class Worktree(RevisionHistory, Protocol):
     @property
@@ -446,11 +451,6 @@ class Worktree(RevisionHistory, Protocol):
         self,
         path_names: Iterable[str],
     ) -> OrderedMapping[str, bytes]: ...
-
-    def stats(
-        self,
-        path_names: Iterable[str],
-    ) -> OrderedMapping[str, FileStat]: ...
 
     def tree(
         self,
@@ -574,6 +574,15 @@ class GraphUpdate(Protocol):
         contents: Callable[[], IndexInput],
     ) -> bool: ...
 
+    def wants_index(self, stamp: str) -> bool: ...
+
+    def unread(
+        self,
+        present: OrderedMapping[str, FileStat],
+        *,
+        status: WorktreeStatus,
+    ) -> OrderedMapping[str, FileStat]: ...
+
     def store(
         self,
         present: OrderedMapping[str, FileStat],
@@ -586,7 +595,11 @@ class GraphUpdate(Protocol):
 
 
 class SymbolGraph(RunStore, Protocol):
-    def updating(self) -> AbstractContextManager[GraphUpdate]: ...
+    def update(
+        self,
+        parser: Digest | None,
+        /,
+    ) -> AbstractContextManager[GraphUpdate]: ...
 
     def symbols_by_id(
         self,
@@ -633,9 +646,13 @@ class IndexView(Protocol):
 
     def load(self) -> IndexInput: ...
 
+    def loading(self) -> Effect[None, OSError]: ...
+
     def contents(self) -> IndexContents: ...
 
     def superseded(self) -> bool: ...
+
+    def superseding(self) -> Effect[bool]: ...
 
 
 class Index(Protocol):
@@ -890,6 +907,13 @@ class _PreparedIndex:
             self.pending is not None and not self.pending.active()
         )
 
+    @do
+    def superseding(self) -> Steps[bool, Never]:
+        replaced = yield from self.view.superseding()
+        return replaced or (
+            self.pending is not None and not self.pending.active()
+        )
+
     def unavailable(self) -> IndexProblem | None:
         state = self.view.state
         if state.failure is not None:
@@ -1101,44 +1125,10 @@ class _Workspace:
         collection: PytestDiscovery | Miscollected | None = None,
         claim: _PreparedIndex | None = None,
     ) -> Refresh:
-        checkout = self.repo.checkout
-        mounted = InstalledFiles(view.state.dependencies)
-        paths = checkout.tracked_files(status=status)
-        tracked = checkout.stats(graphed(paths))
-        combined_items = chain(tracked.items(), mounted.stats().items())
-        present = FrozenOrderedDict.of_pairs(combined_items)
-        selected = (
-            collection
-            if collection is not None
-            else ConfigReads(
-                checkout.contents, tracked=status.tracked
-            ).collection
+        refreshing = _refreshing(
+            self.repo, status, view=view, collection=collection, claim=claim
         )
-
-        def read(
-            stale: OrderedMapping[str, FileStat],
-        ) -> OrderedSequence[ReadFile]:
-            contents = _Snapshots(
-                repo=self.repo, tracked=status.tracked
-            ).contents(FrozenList.of(stale), mounted=mounted)
-            return read_files(stale, contents=contents)
-
-        with self.repo.graph.updating() as writer:
-            if claim is not None and claim.superseded():
-                raise _SupersededClaimError
-            reindexed = writer.load_index(view.state.stamp, contents=view.load)
-            return Refresh(
-                files=writer.store(
-                    present,
-                    read=read,
-                    prepared=view.working,
-                    collection=_fixtures(selected),
-                    status=status,
-                ),
-                index=IndexRefresh.PERFORMED
-                if reindexed
-                else IndexRefresh.UNCHANGED,
-            )
+        return raised(refreshing > run)
 
     def current(self) -> SymbolGraph:
         reads = self.config_reads()
@@ -1617,6 +1607,95 @@ def _merged(
     found = yield from first
     more = yield from second
     return FrozenOrderedDict.of(found) | more
+
+
+@do
+def _present(
+    repo: _Repository,
+    status: WorktreeStatus,
+    *,
+    mounted: InstalledFiles,
+) -> Steps[OrderedMapping[str, FileStat], Never]:
+    paths = repo.checkout.tracked_files(status=status)
+    tracked = yield from repo.checkout.reads.stats(graphed(paths))
+    installed = yield from mounted.stats()
+    return FrozenOrderedDict.of(tracked) | installed
+
+
+@do
+def _collected(
+    repo: _Repository,
+    status: WorktreeStatus,
+) -> Steps[PytestDiscovery | Miscollected, Never]:
+    reads = ConfigReads(repo.checkout.contents, tracked=status.tracked)
+    yield from _tracked_loaded(reads.collecting(), repo=repo, reads=reads)
+    return reads.collection
+
+
+@do
+def _reindexed(
+    writer: GraphUpdate,
+    *,
+    view: IndexView,
+) -> Steps[bool, OSError]:
+    stamp = view.state.stamp
+    if writer.wants_index(stamp):
+        yield from view.loading()
+    return writer.load_index(stamp, contents=view.load)
+
+
+@do
+def _changed_files(
+    repo: _Repository,
+    stale: OrderedMapping[str, FileStat],
+    *,
+    mounted: InstalledFiles,
+) -> Steps[ReadChanges, Never]:
+    local = FrozenList.of(path for path in stale if path not in mounted.files)
+    contents = yield from _merged(
+        mounted.reading(stale), repo.checkout.reads.contents(local)
+    )
+    return partial(read_files, contents=contents)
+
+
+@do
+def _refreshing(
+    repo: _Repository,
+    status: WorktreeStatus,
+    *,
+    view: IndexView,
+    collection: PytestDiscovery | Miscollected | None,
+    claim: _PreparedIndex | None,
+) -> Steps[Refresh, OSError]:
+    mounted = InstalledFiles(view.state.dependencies)
+    present = yield from _present(repo, status, mounted=mounted)
+    selected = (
+        collection
+        if collection is not None
+        else (yield from _collected(repo, status))
+    )
+    parser = yield from parser_digested()
+    with repo.graph.update(parser) as writer:
+        replaced = claim is not None and (yield from claim.superseding())
+        if replaced:
+            raise _SupersededClaimError
+        reindexed = yield from _reindexed(writer, view=view)
+        stale = writer.unread(present, status=status)
+        read = yield from _changed_files(repo, stale, mounted=mounted)
+        files = writer.store(
+            present,
+            read=read,
+            prepared=view.working,
+            collection=_fixtures(selected),
+            status=status,
+        )
+        after = yield from parser_digested()
+        if parser is not None and parser != after:
+            raise parser_changed()
+    return Refresh(
+        files=files,
+        index=IndexRefresh.PERFORMED if reindexed else IndexRefresh.UNCHANGED,
+    )
 
 
 def _tracked_loaded(

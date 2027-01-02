@@ -7,7 +7,7 @@ from librarian.core.indexers import detected
 from librarian.core.keys import Snapshot
 from librarian.core.scip import IndexMeta
 from librarian.core.tree import file_tree
-from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.graph import GraphStore, updating
 from tests import position_index
 from tests.position_index import (
     PROBE,
@@ -37,7 +37,7 @@ def _key(root: Path, *, prefix: str, value: int) -> str:
     assert isinstance(files.built(), IndexMeta)
     index_view = files.view()
     graph = GraphStore.open(root / "graph.db")
-    with graph.updating() as writer:
+    with updating(graph) as writer:
         _ = writer.load_index(index_view.state.stamp, contents=index_view.load)
     _ = stored(graph, FrozenOrderedDict((PROBE, text.encode())), mtime_ns=value)
     reopened = GraphStore.open(root / "graph.db")
