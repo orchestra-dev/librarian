@@ -37,7 +37,6 @@ from librarian.core.holds import (
     unit_keyer,
     versioned_reads,
 )
-from librarian.core.indexers import expected_index_input
 from librarian.core.keys import AnalysisScope
 from librarian.core.probes import (
     LOCK_NAMES,
@@ -58,7 +57,6 @@ from librarian.core.selection import (
     Reached,
     Settings,
     Under,
-    Union,
     UnknownName,
     Unparsed,
     Uses,
@@ -69,7 +67,6 @@ from librarian.core.selection import (
     package_inits,
     probed_inits,
     select,
-    symbols_of,
     unknown_names,
     unparsed_in,
 )
@@ -747,46 +744,11 @@ def _unparsed(reads: Iterable[Read], *, reach: Reach) -> Unparsed | None:
     return next((found for found in unparsed if found is not None), None)
 
 
-def _stepped(selection: Selection) -> OrderedSequence[Selection]:
-    match selection:
-        case Uses(of=of):
-            return FrozenList(of, *_stepped(of))
-        case Closure(step=Uses() as step):
-            return _stepped(step)
-        case Union(parts=parts):
-            return FrozenList.of(
-                each for part in parts for each in _stepped(part)
-            )
-        case _:
-            return FrozenList()
-
-
-def _stepped_paths(
-    selection: Selection,
-    *,
-    reach: Reach,
-) -> OrderedSet[RepoPath]:
-    snapshot = reach.snapshot
-    match selection:
-        case Reached(of=of):
-            return closure_paths(closed(of, reach=reach), reach=reach)
-        case _:
-            return FrozenOrderedSet.of(
-                symbol.id.path
-                for each in _stepped(selection)
-                for symbol in symbols_of(
-                    select(each, tree=snapshot.tree, graph=snapshot.graph)
-                )
-            )
-
-
 def _unindexed(reads: Iterable[Read], *, reach: Reach) -> Unindexed | None:
     found = (
         Unindexed(path=path)
         for read in reads
-        for path in _stepped_paths(read.selection, reach=reach)
-        if not expected_index_input(str(path))
-        and path not in reach.snapshot.indexed_sources
+        if (path := reach.unindexed(read.selection)) is not None
     )
     return next(found, None)
 

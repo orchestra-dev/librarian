@@ -1,5 +1,5 @@
 from functools import cache, reduce
-from itertools import accumulate, compress, pairwise, repeat, takewhile
+from itertools import accumulate, compress, count, pairwise, repeat, takewhile
 from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Iterator
 
@@ -39,6 +39,11 @@ def _mask(positions: Iterable[int]) -> int:
     return reduce(include, positions, 0)
 
 
+def _bits(mask: int) -> Iterator[int]:
+    digits = format(mask, "b").encode().translate(BINARY_DIGITS)
+    return compress(count(), reversed(digits))
+
+
 def _traversal(order: SymbolOrder, *, links: Links) -> Trace:
     def targets(symbol: SymbolId) -> OrderedSequence[int]:
         return FrozenList.of(
@@ -62,26 +67,22 @@ def _traversal(order: SymbolOrder, *, links: Links) -> Trace:
             case position:
                 return (position,)
 
-    def advance(
-        layer: tuple[int, FrozenOrderedSet[int]],
-        _: None,
-    ) -> tuple[int, FrozenOrderedSet[int]]:
+    @cache
+    def reached(bit: int) -> int:
+        return _mask(following(bit))
+
+    def joined(mask: int, bit: int) -> int:
+        return mask | reached(bit)
+
+    def advance(layer: tuple[int, int], _: None) -> tuple[int, int]:
         seen, pending = layer
-        fresh = FrozenOrderedSet.of(
-            target
-            for bit in pending
-            for target in following(bit)
-            if not seen & (1 << target)
-        )
-        return seen | _mask(fresh), fresh
+        linked = reduce(joined, _bits(pending), 0)
+        return seen | linked, linked & ~seen
 
     @cache
     def trace(seeds: OrderedSequence[SymbolId]) -> int:
-        starts = FrozenOrderedSet.of(
-            root for seed in seeds for root in roots(seed)
-        )
-        first = _mask(starts), starts
-        layers = accumulate(repeat(None), advance, initial=first)
+        starts = _mask(root for seed in seeds for root in roots(seed))
+        layers = accumulate(repeat(None), advance, initial=(starts, starts))
         return next(seen for seen, pending in layers if not pending)
 
     return trace

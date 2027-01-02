@@ -163,6 +163,28 @@ def test_a_file_without_an_index_leaves_its_interface_unkeyable(
     ))
 
 
+def test_units_keyed_together_match_each_unit_keyed_alone(
+    tmp_path: Path,
+) -> None:
+    sources = FrozenOrderedDict(
+        *repo_sources(billing_files()).items(), *CALLING.items()
+    )
+    snapshot = _snapshot(tmp_path / "graph.db", sources)
+    units = FrozenList.of(
+        unit
+        for node in snapshot.tree.nodes.values()
+        if isinstance(node, File)
+        for unit in _file_units(node, snapshot=snapshot)
+    )
+    together = unit_keys(units, snapshot=snapshot)
+    alone = FrozenOrderedDict.of_pairs(
+        (unit, unit_keys((unit,), snapshot=snapshot).get(unit))
+        for unit in units
+    )
+    assert Unindexed(path=repo_path(CALLER)) in together.values()
+    assert together == alone
+
+
 def test_a_rust_file_in_the_index_has_an_interface_key(tmp_path: Path) -> None:
     sources = FrozenOrderedDict(
         *repo_sources(billing_files()).items(), *CALLING.items()

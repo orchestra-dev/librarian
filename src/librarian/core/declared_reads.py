@@ -22,6 +22,7 @@ from librarian.core.closures import (
     own,
 )
 from librarian.core.declarations import AlwaysRuns, Misdeclared
+from librarian.core.indexers import expected_index_input
 from librarian.core.symbols import NO_CODE, TOPLEVEL, SymbolId, TopLevel
 from librarian.core.tree import (
     SEPARATOR,
@@ -41,6 +42,7 @@ lazy from librarian.core.probes import (
     config_probe,
 )
 lazy from librarian.core.selection import (
+    Closure,
     Defines,
     Exactly,
     Followed,
@@ -49,10 +51,13 @@ lazy from librarian.core.selection import (
     Selection,
     Under,
     Union,
+    Uses,
     preceding,
     relation_links,
     seeded,
+    select,
     stored_ids,
+    symbols_of,
 )
 lazy from librarian.core.units import NamedTest, Subject, TestCase
 
@@ -237,11 +242,23 @@ class Reach:
         self.snapshot = snapshot
         self.closed = cache(self._closed)
         self.closure_paths = cache(self._closure_paths)
+        self.unindexed = cache(self._unindexed)
 
     def _closed(self, seeds: Selection) -> int:
         snapshot = self.snapshot
         found = seeded(seeds, tree=snapshot.tree, graph=snapshot.graph)
         return closure(found, closures=self.forward)
+
+    def _unindexed(self, selection: Selection) -> RepoPath | None:
+        sources = self.snapshot.indexed_sources
+        return next(
+            (
+                path
+                for path in stepped_paths(selection, reach=self)
+                if not expected_index_input(str(path)) and path not in sources
+            ),
+            None,
+        )
 
     def _closure_paths(self, mask: int) -> OrderedSet[RepoPath]:
         return FrozenOrderedSet.of(
@@ -344,6 +361,39 @@ def _covered(target: Target, *, closures: Closures) -> int:
                     if symbol.path.parts[: len(parts)] == parts
                 ),
                 closures=closures,
+            )
+
+
+def _stepped(selection: Selection) -> OrderedSequence[Selection]:
+    match selection:
+        case Uses(of=of):
+            return FrozenList(of, *_stepped(of))
+        case Closure(step=Uses() as step):
+            return _stepped(step)
+        case Union(parts=parts):
+            return FrozenList.of(
+                each for part in parts for each in _stepped(part)
+            )
+        case _:
+            return FrozenList()
+
+
+def stepped_paths(
+    selection: Selection,
+    *,
+    reach: Reach,
+) -> OrderedSet[RepoPath]:
+    snapshot = reach.snapshot
+    match selection:
+        case Reached(of=of):
+            return closure_paths(closed(of, reach=reach), reach=reach)
+        case _:
+            return FrozenOrderedSet.of(
+                symbol.id.path
+                for each in _stepped(selection)
+                for symbol in symbols_of(
+                    select(each, tree=snapshot.tree, graph=snapshot.graph)
+                )
             )
 
 
