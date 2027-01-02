@@ -92,7 +92,8 @@ class PytestAudit:
 
     @property
     def tracked(self) -> Path:
-        return self.root if self.repository is None else self.repository
+        found = self.repository
+        return found if found is not None else self.root
 
     @property
     def environment(self) -> FrozenOrderedDict[str, str]:

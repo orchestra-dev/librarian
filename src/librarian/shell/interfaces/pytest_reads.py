@@ -125,7 +125,8 @@ def _framework(frame: FrameType) -> bool:
 
 @catching(OSError, ValueError, RuntimeError)
 def _path(target: str, *, root: Path) -> RepoPath | None:
-    path = Path(normpath(absolute(Path(target))))
+    located = absolute(Path(target))
+    path = Path(normpath(located))
     if not path.is_relative_to(root):
         return None
     relative = path.relative_to(root)
