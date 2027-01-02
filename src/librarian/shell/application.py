@@ -3595,7 +3595,7 @@ class _ClaimGraph:
     @effect.catching(_SupersededClaimError)
     @do
     def _attempting(self, index: IndexFiles) -> Steps[Preparation, _Unbuilt]:
-        repo = yield from blocking.call(partial(self._repository, index))
+        repo = yield from (index >> blocking.step(self._repository))
         attempt = amend(self, to(_ClaimGraph, repo=repo))
         prepared = yield from attempt.building()
         return prepared
@@ -3636,7 +3636,7 @@ class _ClaimGraph:
             or current.dependencies
         ):
             return
-        saving = blocking.call(partial(cache.save, current.stored))
+        saving = current.stored >> blocking.step(cache.save)
         _ = yield from saving.merged()
 
     @do
