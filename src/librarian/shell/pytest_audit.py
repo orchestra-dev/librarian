@@ -19,6 +19,7 @@ from librarian.core.declared_reads import Reach
 from librarian.core.holds import Read
 from librarian.core.outcomes import Evidence, Observed, Passed
 from librarian.core.probes import Presence, lookup_presences
+lazy from librarian.core.probes import Lookup
 from librarian.core.reaches import ReadAnalysis
 from librarian.core.read_audit import source_paths, uncovered
 from librarian.core.settings import LOCKFILES
@@ -214,6 +215,20 @@ class _Evidence:
     snapshot: Snapshot
     blocked: FrozenOrderedDict[Unit, AlwaysRuns]
 
+    def _read_by_modules(
+        self,
+        inputs: Iterable[Read | Lookup],
+    ) -> Iterator[RepoPath]:
+        if not self.imported:
+            return
+        sources = FrozenOrderedSet.of(source_paths(inputs, reach=self.reach))
+        yield from (
+            path
+            for module, paths in self.imported.items()
+            if module in sources
+            for path in paths
+        )
+
     def test(
         self,
         unit: Unit,
@@ -347,6 +362,15 @@ def assess(
         loaded=FrozenOrderedDict.of_pairs(
             _loaded(report, keyed=keyed, snapshot=snapshot)
         ),
+        imported=FrozenOrderedDict.of(
+            (
+                (read.module, read.path)
+                for read in report.reads
+                if read.module is not None
+            )
+            ^ related()
+        ),
+        reach=Reach(snapshot),
         snapshot=snapshot,
     )
     return AuditResult(
