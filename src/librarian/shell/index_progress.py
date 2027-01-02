@@ -1,9 +1,13 @@
+from asyncio import CancelledError
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
+from threading import get_ident
 from typing import Final, Literal, final
 lazy from collections.abc import Generator
 
+from anyio import from_thread
 from std.effect import Steps, do
 from std.record import record, stateful
 lazy from std.effect import Effect
@@ -51,6 +55,39 @@ def observing(progress: IndexProgress | None) -> Generator[None]:
 
 @final
 @stateful
+class _Home:
+    """The thread that started the effect, whose request the callbacks serve."""
+
+    thread: int
+
+    def call[*A](self, callback: Callable[[*A], None], *given: *A) -> None:
+        if get_ident() == self.thread:
+            callback(*given)
+            return
+
+        def attempt() -> CancelledError | None:
+            try:
+                callback(*given)
+            except CancelledError as cancelled:
+                return cancelled
+            return None
+
+        cancelled = from_thread.run_sync(attempt)
+        if cancelled is not None:
+            raise cancelled
+
+    def carried(self, progress: IndexProgress) -> IndexProgress:
+        pending, release = progress.pending, progress.release
+        return IndexProgress(
+            send=partial(self.call, progress.send),
+            check=partial(self.call, progress.check),
+            pending=partial(self.call, pending) if pending else None,
+            release=partial(self.call, release) if release else None,
+        )
+
+
+@final
+@stateful
 class _Followers:
     progress: IndexProgress | None
     activity: Callable[[str], None] | None
@@ -58,7 +95,9 @@ class _Followers:
 
 @do
 def _observed[T, E](work: Effect[T, E], *, by: _Followers) -> Steps[T, E]:
-    _ = _OBSERVER.set(by.progress)
+    home = _Home(thread=get_ident())
+    progress = by.progress
+    _ = _OBSERVER.set(home.carried(progress) if progress else None)
     track(by.activity)
     done = yield from work
     return done
