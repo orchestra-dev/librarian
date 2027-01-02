@@ -1411,12 +1411,7 @@ def test_a_refresh_that_fails_in_a_step_releases_the_graph(
     worktree = FakeWorktree(tmp_path, billing_workspace.FILES)
     server = amend(
         billing_workspace.librarian(worktree),
-        to(
-            Librarian,
-            graph=GraphStore(
-                path=tmp_path / "graph.db", nodes=tmp_path / "nodes.db"
-            ),
-        ),
+        to(Librarian, graph=GraphStore.open(tmp_path / "graph.db")),
     )
 
     def broken(names: OrderedSequence[str]) -> None:
